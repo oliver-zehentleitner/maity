@@ -457,7 +457,7 @@ def test_the_lists_are_the_hubs() -> None:
         "harness_exited", "not_waiting", "wait_deaf", "never_joined", "usage_limit",
         "login_invalid", "pickup_refused", "unknown",
     )  # fmt: skip
-    assert watch.PANE_CODES == ("usage_limit", "login_prompt")
+    assert watch.PANE_CODES == ("usage_limit", "login_prompt", "question_prompt")
     restarting = {"harness_exited", "wait_deaf", "never_joined", "unknown"}
     assert set(watch.RESTART_CAUSES) == restarting
 

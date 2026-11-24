@@ -43,7 +43,7 @@ CAUSES = (
 # The causes whose reaction is a restart: only they count toward `auto_restarts` (§15.14,
 # "The second failure stops").
 RESTART_CAUSES = ("harness_exited", "wait_deaf", "never_joined", "unknown")
-PANE_CODES = ("usage_limit", "login_prompt")
+PANE_CODES = ("usage_limit", "login_prompt", "question_prompt")
 PROCESS = ("alive", "gone")
 BELOW = ("waiting", "working", "idle", "unknown")
 LOGIN = ("ok", "needed", "unknown")
