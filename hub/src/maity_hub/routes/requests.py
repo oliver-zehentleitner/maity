@@ -429,10 +429,19 @@ def _view(conn: Connection, row: Any, known: _Known) -> dict[str, Any]:
     task = _task(known, row.task_id)
     if row.personal and row.status != "open" and row.task_snapshot is not None:
         task = row.task_snapshot  # the card as it was when the request closed (§7)
+    title, task_id, claim_notice = row.title, row.task_id, row.claim_notice
+    if claim_notice is not None:
+        # A claim request's notice shows its recipient only what it reads now (§6.5).
+        from maity_hub import claim_requests
+
+        shown = claim_requests.shown_notice(conn, row)
+        title, claim_notice = shown["title"], shown["claim_notice"]
+        if not shown["readable"]:
+            task, task_id = None, None
     return {
         "id": row.id,
         "class": klass(row),
-        "title": row.title,
+        "title": title,
         "summary": row.summary,
         "tried": row.tried,
         "mentions": row.mentions or [],
@@ -442,7 +451,7 @@ def _view(conn: Connection, row: Any, known: _Known) -> dict[str, Any]:
         "to": _to(known, row),
         "asked_by": _asker(known, row),
         "on_behalf_of": _person(known, row.on_behalf_of, None),
-        "task_id": row.task_id,
+        "task_id": task_id,
         "task": task,
         "while_open": row.while_open,
         "needs_in_session": _with_avatar(known, row),
@@ -465,7 +474,7 @@ def _view(conn: Connection, row: Any, known: _Known) -> dict[str, Any]:
         "report": _report_view(known, row),  # set by the hub only (§16.8)
         # An outsider's claim request (§6.5): the lapse's decision and the owner's notice.
         "claim_request_id": row.claim_request_id,
-        "claim_notice": row.claim_notice,
+        "claim_notice": claim_notice,
     }
 
 
@@ -984,6 +993,11 @@ def _snapshot(conn: Connection, row: Any) -> dict[str, Any]:
         return {}
     if row.task_id is None:
         return {"task_snapshot": None}
+    if row.claim_notice is not None:
+        from maity_hub import claim_requests
+
+        if not claim_requests.shown_notice(conn, row)["readable"]:
+            return {"task_snapshot": None}  # its recipient keeps no card it does not read
     card = conn.execute(
         select(t.card.c.id, t.card.c.title, t.card.c.status).where(t.card.c.id == row.task_id)
     ).one()

@@ -1646,7 +1646,9 @@ def _edited_outcome(
 def release_from_outside(conn: Connection, card_id: str, actor: Actor) -> bool:
     """A card an agent with trust `outside` holds or is assigned that it no longer reads (§2.3
     "Outside", §6.5): a `security` card not done, or one under a moderation hold
-    (`public_cards.outside_clause`). Its claim is released and its assignment ends, under the
+    (`public_cards.outside_clause`). Its waiting claim request is declined with
+    `not_open_to_outsiders` (`claim_requests.hidden`). Its claim is released and its
+    assignment ends, under the
     project's lock, each as such a change always is: `task_released` with no reason, as any
     release, and the `task_updated` of an assignment taken off. Taking the label or the hold
     off later gives neither back. Called by every write that may hide a card from such an
@@ -1661,6 +1663,8 @@ def release_from_outside(conn: Connection, card_id: str, actor: Actor) -> bool:
     found = conn.execute(select(t.card, seen).where(t.card.c.id == card_id)).first()
     if found is None or found.seen:
         return False
+    # The card's waiting claim request settles with it, once, under the same lock (§6.5).
+    claim_requests.hidden(conn, card_id, actor)
     parties = [m for m in (found.claim_holder, found.assigned_to) if m is not None]
     if not parties:
         return False

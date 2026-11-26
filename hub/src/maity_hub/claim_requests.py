@@ -99,6 +99,17 @@ def is_public(conn: Connection, project: Any) -> bool:
     return project.id in public_projects.public_for_outsiders(conn, [project.id])
 
 
+def reads_card(conn: Connection, card_id: str | None) -> bool:
+    """An agent with trust `outside` reads the card now (§2.3 "Outside"): no `security` card
+    before it is done, none under a moderation hold (`public_cards.outside_card`), decided in
+    this statement on the card's row."""
+    if card_id is None:
+        return False
+    from maity_hub import public_cards  # the public pages' modules, as `access` reads them
+
+    return bool(conn.scalar(select(public_cards.outside_card(card_id))))
+
+
 def opens_card(project: Any, card: Any) -> bool:
     """`policy.looking_for_coders` opens the card to an outsider's agent (§6.1, §6.5)."""
     looking = policy.looking_for_coders(project)
@@ -397,7 +408,8 @@ def recheck(conn: Connection, project: Any, card: Any, req: Any) -> str | None:
         return "isolated"
     if not is_public(conn, project):
         return "not_public"
-    if not opens_card(project, card):
+    if not opens_card(project, card) or not reads_card(conn, card.id):
+        # A card the agent no longer reads (a `security` label, a hold) is not open to it.
         return "not_open_to_outsiders"
     cap = project.outside_claims_max
     if cap is not None and owner_claims(conn, project.id, req.owner_id) > cap:
@@ -596,35 +608,98 @@ def settled_event(
     )
 
 
+def _lead(reason: str | None) -> str:
+    """The notice's generic title: all a recipient reads of a card it does not read."""
+    if reason == "expired":
+        return "Claim request waiting for the project's admins"
+    return "Claim request declined"
+
+
+def _handle_of(conn: Connection, membership_id: int) -> str | None:
+    decider = _member(conn, membership_id)
+    if decider.agent_id is not None:
+        found: str | None = conn.execute(
+            select(t.agent_profile.c.handle).where(t.agent_profile.c.id == decider.agent_id)
+        ).scalar()
+        return found
+    handle: str | None = conn.execute(
+        select(t.human.c.handle).where(t.human.c.id == decider.human_id)
+    ).scalar()
+    return handle
+
+
+def _reads_as(conn: Connection, project_id: str, human_id: str | None) -> tuple[bool, bool]:
+    """(`member`, `project`): whether the human is an active member of the project, and
+    whether it reads the project at all (a member, or an outsider of a public project)."""
+    member = (
+        human_id is not None
+        and conn.execute(
+            select(t.membership.c.id).where(
+                t.membership.c.project_id == project_id,
+                t.membership.c.human_id == human_id,
+                t.membership.c.active.is_(True),
+            )
+        ).first()
+        is not None
+    )
+    if member:
+        return True, True
+    project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
+    return False, is_public(conn, project)
+
+
+def shown_notice(conn: Connection, request: Any) -> dict[str, Any]:
+    """What the recipient of a claim request's notice (`request.to_human`) reads of it NOW
+    (§6.5, "The outside owner's notice"), for every projection of it: the request's read and
+    list, its close, its snapshot and the inbox item. `readable` whether it reads the card;
+    `title` the notice's title (the card's only then); `claim_notice` with `decided_by` only
+    for a decider it reads (a member's view, or a member the public page names), else null.
+    `claim_request_id` and `reason` stay: its own settlement's record."""
+    stored = dict(request.claim_notice or {})
+    member, project = _reads_as(conn, request.project_id, request.to_human)
+    readable = member or (project and reads_card(conn, request.task_id))
+    decided_by = stored.get("decided_by")
+    if decided_by is not None and not member:
+        settled = conn.execute(
+            select(t.claim_request.c.decided_by).where(
+                t.claim_request.c.id == stored.get("claim_request_id")
+            )
+        ).scalar()
+        from maity_hub.routes.members import outside_shown
+
+        if (
+            not readable
+            or settled is None
+            or settled not in outside_shown(conn, request.project_id)
+        ):
+            decided_by = None
+    return {
+        "readable": readable,
+        "title": request.title if readable else _lead(stored.get("reason")),
+        "claim_notice": {
+            "claim_request_id": stored.get("claim_request_id"),
+            "reason": stored.get("reason"),
+            "decided_by": decided_by,
+        },
+    }
+
+
 def notice(conn: Connection, project: Any, req: Any, reason: str, decided_by: int | None) -> None:
     """The outside owner's notice (§6.5): a personal `info` request to the agent's owner,
-    `claim_notice: {claim_request_id, reason, decided_by}`, no free text."""
+    `claim_notice: {claim_request_id, reason, decided_by}`, no free text. The card's title
+    and the card stand on it for its own audit; what its recipient reads of them is decided
+    at every read (`shown_notice`)."""
     from maity_hub.routes.requests import file_hub_notice
 
     member = _member(conn, req.member_id)
     title_row = conn.execute(select(t.card.c.title).where(t.card.c.id == req.task_id)).scalar()
-    lead = (
-        "Claim request waiting for the project's admins"
-        if reason == "expired"
-        else "Claim request declined"
-    )
-    handle = None
-    if decided_by is not None:
-        decider = _member(conn, decided_by)
-        if decider.agent_id is not None:
-            handle = conn.execute(
-                select(t.agent_profile.c.handle).where(t.agent_profile.c.id == decider.agent_id)
-            ).scalar()
-        else:
-            handle = conn.execute(
-                select(t.human.c.handle).where(t.human.c.id == decider.human_id)
-            ).scalar()
+    handle = _handle_of(conn, decided_by) if decided_by is not None else None
     file_hub_notice(
         conn,
         project.id,
         member.id,
         member.agent_id,
-        f"{lead}: {title_row}",
+        f"{_lead(reason)}: {title_row}",
         None,
         task_id=req.task_id,
         claim_notice={"claim_request_id": req.id, "reason": reason, "decided_by": handle},
@@ -671,6 +746,17 @@ def instances_gone(conn: Connection, attached: Iterable[tuple[int, str | None]])
             decline(conn, row, "gone", None, None)
 
 
+def hidden(conn: Connection, card_id: str, actor: Actor | None) -> None:
+    """A card that came to be one an agent with trust `outside` does not read (a `security`
+    label before `done`, a moderation hold): its waiting request is declined once with
+    `not_open_to_outsiders`, `decided_by` null, inside the caller's locked transition (§6.5,
+    "Settled by another call"). Taking the label or the hold off gives nothing back."""
+    waiting = pending(conn, card_id)
+    if waiting is None or reads_card(conn, card_id):
+        return
+    decline(conn, waiting, "not_open_to_outsiders", None, actor)
+
+
 def not_public(conn: Connection, project: Any) -> None:
     """A project no longer public for outsiders: every waiting request is declined
     `not_public`, `decided_by` null (§6.5)."""
@@ -698,6 +784,11 @@ def lapse(conn: Connection, req: Any) -> None:
     req = conn.execute(select(t.claim_request).where(t.claim_request.c.id == req.id)).one()
     if not req.pending or req.lapsed_at is not None:
         return
+    if not reads_card(conn, req.task_id):
+        # A card hidden from the agent files no decision and no notice of a lapse: the
+        # request is declined as the hidden card's settlement is (`hidden`).
+        decline(conn, req, "not_open_to_outsiders", None, None)
+        return
     member = _member(conn, req.member_id)
     request_id = file_lapse(
         conn,
@@ -720,7 +811,8 @@ def lapse(conn: Connection, req: Any) -> None:
 
 def sweep(engine: Engine) -> None:
     """The minute worker's pass: the hub's declines (a project no longer public, an agent
-    isolated or gone, an instance no longer attached), then the lapses."""
+    isolated or gone, an instance no longer attached, a card the agent no longer reads), then
+    the lapses."""
     c = t.claim_request.c
     with engine.connect() as conn:
         rows = conn.execute(
@@ -748,6 +840,8 @@ def sweep(engine: Engine) -> None:
                         instances.require_active(conn, member, req.instance, "instance")
                     except ApiError:
                         reason = "gone"
+                if reason is None and not reads_card(conn, req.task_id):
+                    reason = "not_open_to_outsiders"  # the backstop of `hidden`
                 if reason is not None:
                     decline(conn, req, reason, None, None)
                 elif req.lapsed_at is None and req.lapses_at <= clock.now():

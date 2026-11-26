@@ -639,6 +639,11 @@ HUMANS_ONLY_KINDS = frozenset(
 # the changes of its own membership and credentials (`OUTSIDE_OWN_KINDS`); no other kind, a
 # kind added later included.
 OUTSIDE_CARD_KINDS = CARD_KINDS | NOTE_KINDS
+# An outsider's claim request on a card (§6.5): read as the card's events are, for a card the
+# agent reads now, and only within their audience (the requesting instance). Their payload
+# names no card field, so no card projection applies to them (`views.event_views`).
+OUTSIDE_CLAIM_KINDS = frozenset({"claim_requested", "claim_declined"})
+OUTSIDE_READ_KINDS = OUTSIDE_CARD_KINDS | OUTSIDE_CLAIM_KINDS
 OUTSIDE_OWN_KINDS = MEMBER_KINDS | frozenset({"credential_revoked"})
 OUTSIDE_CARD = "outside_card:"  # a card a reader with trust `outside` reads now (`hidden`)
 
@@ -659,7 +664,7 @@ def _outside_cards(conn: Connection, rows: Sequence[Any], membership: Any) -> se
     statement on the cards' rows; nothing for any other reader."""
     if getattr(membership, "trust", None) != OUTSIDE:
         return set()
-    named = {event_card(r) for r in rows if r.kind in OUTSIDE_CARD_KINDS} - {None}
+    named = {event_card(r) for r in rows if r.kind in OUTSIDE_READ_KINDS} - {None}
     if not named:
         return set()
     from maity_hub import public_cards  # the public pages' modules read events
@@ -673,7 +678,7 @@ def _outside_cards(conn: Connection, rows: Sequence[Any], membership: Any) -> se
 def _outside_reads(row: Any, principal: str, hidden: frozenset[str]) -> bool:
     """Whether a reader with trust `outside` reads `row` (§2.3 "Outside", §8.2): an event of a
     card it reads now (`_outside_cards`), or a change of its own membership or credentials."""
-    if row.kind in OUTSIDE_CARD_KINDS:
+    if row.kind in OUTSIDE_READ_KINDS:
         card_id = event_card(row)
         return card_id is not None and f"{OUTSIDE_CARD}{card_id}" in hidden
     if row.kind in OUTSIDE_OWN_KINDS:

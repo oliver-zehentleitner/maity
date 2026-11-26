@@ -789,13 +789,19 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                 if request.asked_by
                 else inviters.get(request.asked_by_human, "Maity")
             )
+            shown_title = request.title
+            if request.claim_notice is not None:
+                # A claim request's notice: only what its recipient reads now (§6.5).
+                from maity_hub import claim_requests
+
+                shown_title = claim_requests.shown_notice(conn, request)["title"]
             items.append(
                 Item(
                     kind=_personal_kind(request),
                     at=row.at,
                     record=row.n,
                     project_id=request.project_id,
-                    title=_cut(where.say("asks_you", who=asker, title=request.title)),
+                    title=_cut(where.say("asks_you", who=asker, title=shown_title)),
                     target={"type": "request", "id": request.id},
                     url=_url(where, f"/requests/{request.id}"),
                     read=row.read_at is not None,
