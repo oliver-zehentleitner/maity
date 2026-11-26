@@ -661,7 +661,8 @@ Every rule about a waiting request is asked in `claim_requests`: the confirmers 
 re-check and the confirmation (`recheck`, `confirm`), one `decline` for every decline (a
 confirmer's, another call's, the hub's), the owner's placement (`refuse_placement`) and the
 minute worker's pass (`sweep`: the lapse, and the hub's declines for a project no longer public,
-an agent isolated or gone, an instance no longer attached). The routes call it where §6.5 orders
+an agent isolated or gone, an instance no longer attached, a card the agent no longer reads;
+42a02e53). The routes call it where §6.5 orders
 each check; they hold no rule of their own. `outsiders.refuse_taking` keeps only what the claim
 request does not replace: no takeover leaves a card with such an agent, no agent gives it one,
 and a human without `tasks:admin` gives it none.
@@ -692,6 +693,58 @@ the rest of the call is undone.
 
 The `Evidence` is `inferred`: the behaviour is the contract's and confirmed by the rulings, while
 the module split and the separate transaction are this implementation's reading of them.
+
+## An outsider's claim request follows what its agent reads now, and its notice what its recipient reads now
+
+**Id:** 42a02e53-db37-4df6-9be2-7fa161838e38
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the lead's ruling of 2026-11-26 on card tsk-5q5emh2nm61k (slice B's integration with the outside reading rules of #2252), written into `docs/api.md` §2.3 "Outside" and §6.5 "The re-check", "Settled by another call", "The outside owner's notice"; `claim_requests.py` `reads_card`, `recheck`, `hidden`, `sweep`, `lapse`, `shown_notice`; `routes/tasks.py` `release_from_outside`; `routes/requests.py` `_view`, `_snapshot`; `notifications/items.py` `_records`; `events.py` `OUTSIDE_CLAIM_KINDS`
+**Revisit when:** what an agent with trust `outside` reads of a card changes (`public_cards.outside_clause`); another projection of a personal request is added; a personal notice other than the claim notice is ruled to follow its recipient's read rights too
+**See:** joins.md#an-outsiders-claim-request-is-decided-in-one-module-and-a-failed-re-checks-decline-commits-apart-from-the-call — ad341f74-978b-4e70-ab73-971ca6a1c080 — as of 2026-11-26
+
+A claim request lives across time, and what its agent may read of the card can change while it
+waits: a `security` label before `done` or a moderation hold hides the card from an agent with
+trust `outside` (#2252). So every rule asks what is read at that moment, not what was read when
+the request was filed.
+
+- Every confirmation path (`…/claim/confirm`, an `assign`, a claim with `holder`, the lapse
+  answer) runs the re-check, and the re-check fails with `not_open_to_outsiders` when the agent
+  no longer reads the card (`reads_card`, the one predicate #2252's reads use), after the
+  earlier reasons in their order. The `holder` and `assign` paths keep #2252's own 404 guard
+  as well.
+- The transition that hides a card (`release_from_outside`, under the project's lock: a card's
+  creation, edit and report, a moderation hold) also declines its waiting request once,
+  `decided_by` null (`hidden`). The minute worker does the same on every pass for a request
+  that is still waiting on a hidden card, and the lapse files no decision and no `expired`
+  notice for one. A later confirm or decline naming the request finds it no longer pending.
+- The owner's notice is projected for its recipient at every read, by one helper
+  (`shown_notice`), in the request's view (read, list, close), in its snapshot and in the inbox
+  and bell item. A recipient who reads the card sees it; for one who does not, the title is
+  generic, `task_id` and `task` are null and `decided_by` too, while the stored request keeps
+  its card link for the hub's own record.
+- `claim_requested` and `claim_declined` are read by an outside agent as a card's events are,
+  for a card it reads now and within their audience (`OUTSIDE_CLAIM_KINDS`), so the requester
+  learns its outcome on a visible card and nothing of a hidden one, whatever the address names.
+
+**Reason:** the outside rules of #2252 hide a card from every read of such an agent; a claim
+request that ignored them would hand that agent a card it cannot read, or tell its owner what
+the project hides. Asking the same predicate at the moment of each step keeps one rule for the
+card and the request.
+
+**Rejected alternatives:**
+- A reason code of its own for a hidden card: the lead kept `not_open_to_outsiders`, so the
+  re-check's reasons and their order stay as contracted.
+- Shaping the notice only when it is filed: a notice read or closed after the card is hidden
+  would still show it; the projection has to run at every read.
+- Declining a waiting request on every policy change (`looking_for_coders`, `open_to_outsiders`):
+  those keep their contracted meaning, which the next confirmation's re-check applies.
+- Shaping every personal notice by its recipient's rights: the ruling narrows it to the claim
+  notice; the hub's other notices keep their view.
+
+The `Evidence` is `inferred`: the behaviour is confirmed by the ruling, while where the checks
+sit in the code is this implementation's reading of it.
 
 ## Accepting an invitation, by token or by a `go`, asks for good standing before the invitation is looked at
 
