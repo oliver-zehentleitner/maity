@@ -11,7 +11,7 @@ Both nullable, no backfill: no request filed before carries either. The downgrad
 both, and with them what they say on the requests filed since.
 
 Revision ID: 20261126180000_claim_notice
-Revises: 20261126090000_outside_claims
+Revises: 20261125120000_steward_role
 Create Date: 2026-11-26
 """
 
@@ -22,7 +22,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "20261126180000_claim_notice"
-down_revision: str | None = "20261126090000_outside_claims"
+down_revision: str | None = "20261125120000_steward_role"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
