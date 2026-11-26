@@ -1888,6 +1888,9 @@ def claim(
             # tasks:admin gives an outsider's agent a card.
             claim_requests.refuse_placement(conn, mine, holder_row)
             outsiders.refuse_taking(holder_row, mine)
+            # A card an outside holder cannot read is not there for it, a confirmation by
+            # this claim included, which returns below before the general check.
+            _require_visible_to_assignee(conn, card.id, holder_row)
             waiting = claim_requests.pending(conn, card.id)
             if waiting is not None and waiting.member_id == holder_id:
                 # A human admin's claim with `holder` naming the requesting agent is the

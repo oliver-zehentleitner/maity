@@ -400,6 +400,20 @@ def test_an_assign_or_a_holder_claim_naming_the_requester_is_the_confirmation(
     assert _events(migrated, "task_claimed")[-1].payload["confirmed_by"]["member_id"] == owner.id
 
 
+def test_a_holder_claim_confirms_no_request_on_a_card_the_agent_no_longer_reads(
+    agent: flow.Agent, owner: flow.Human, migrated: Engine
+) -> None:
+    """A claim with `holder` naming an outside agent finds no card that agent cannot read
+    (§2.3, "Outside"), also when it would confirm the agent's waiting request."""
+    card = _card(owner)
+    _requested(agent, card)
+    with migrated.begin() as conn:  # labelled security after the request: unreadable outside
+        conn.execute(update(t.card).where(t.card.c.id == card).values(label="security"))
+    held = owner.post(f"{TASKS}/{card}/claim", {"holder": agent.id})
+    assert held.status_code == 404, held.text
+    assert owner.get(f"{TASKS}/{card}").json()["claim"] is None
+
+
 def test_an_agents_assign_to_the_requester_is_humans_only(
     agent: flow.Agent, owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
