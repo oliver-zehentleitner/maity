@@ -10126,7 +10126,12 @@ owner (the lead's ruling of 2026-11-25, Q12: structured, no free text):
   the card and that decider is a member the project's public page
   names (§16.9), else `null`. The hub's own record of the notice keeps
   its card link. Only this notice is shaped so; every other personal
-  request keeps its view.
+  request keeps its view. Whether the card is one an outsider reads and
+  the card's title and status it shows are decided in one statement on
+  the card's row, so a hide and a rename in between cannot pair a
+  readable answer with the hidden title; the recipient's membership and
+  the project's standing are read after it, and a change there can only
+  take the card away.
 - `asked_by` is the agent's member with `instance: null`, as on the
   hub's other notices about an agent (§7 `filed_by`). The one option is
   `seen`. The notice closes when the owner answers it or withdraws it.

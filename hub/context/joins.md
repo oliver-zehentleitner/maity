@@ -721,6 +721,11 @@ the request was filed.
 - The notice's title carries the card's current title while its recipient reads the card, a
   member's view included; the request is read again under the project lock before a decline
   that commits apart from the call settles it.
+- The notice's card (its title, status and id) and whether an outsider reads it come from ONE
+  statement on the card's row (`_notice_card`, `public_cards.outside_clause` as a column), as
+  that clause requires on READ COMMITTED; the recipient's rights are read after it, failing
+  closed. Rejected: a visibility check and then a separate read of the title, which a hide and a
+  rename committing in between would answer with the hidden title.
 - The transition that hides a card (`release_from_outside`, under the project's lock: a card's
   creation, edit and report, a moderation hold) also declines its waiting request once,
   `decided_by` null (`hidden`). The minute worker does the same on every pass for a request

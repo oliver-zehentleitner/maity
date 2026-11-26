@@ -438,6 +438,10 @@ def _view(conn: Connection, row: Any, known: _Known) -> dict[str, Any]:
         title, claim_notice = shown["title"], shown["claim_notice"]
         if not shown["readable"]:
             task, task_id = None, None
+        elif not (row.status != "open" and row.task_snapshot is not None):
+            # The live card as read with the decision (`_notice_card`); a closed notice keeps
+            # its snapshot's content.
+            task = {**(task or {}), **shown["task"]}
     return {
         "id": row.id,
         "class": klass(row),
@@ -996,8 +1000,9 @@ def _snapshot(conn: Connection, row: Any) -> dict[str, Any]:
     if row.claim_notice is not None:
         from maity_hub import claim_requests
 
-        if not claim_requests.shown_notice(conn, row)["readable"]:
-            return {"task_snapshot": None}  # its recipient keeps no card it does not read
+        # The card read with its recipient's decision, in one statement (`_notice_card`).
+        shown = claim_requests.shown_notice(conn, row)
+        return {"task_snapshot": shown["task"]}  # None for a card it does not read
     card = conn.execute(
         select(t.card.c.id, t.card.c.title, t.card.c.status).where(t.card.c.id == row.task_id)
     ).one()

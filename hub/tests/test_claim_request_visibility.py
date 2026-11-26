@@ -571,6 +571,121 @@ def test_a_readable_notice_shows_the_current_title_and_a_hidden_one_the_lead(
     assert (again["task_id"], again["title"]) == (card, "Claim request declined: Third name")
 
 
+def _hide_and_rename(conn: Any, card: str, title: str) -> None:
+    """A hide and a rename that commit between two statements of a read: written on the
+    read's own connection, so its next statement sees them as READ COMMITTED would."""
+    conn.execute(update(t.card).where(t.card.c.id == card).values(label="security", title=title))
+
+
+def _declined_notice(agent: flow.Agent, owner: flow.Human, migrated: Engine, card: str) -> Any:
+    request = _requested(agent, card)
+    owner.post(f"{TASKS}/{card}/claim/decline", {"request_id": request["id"], "reason": "declined"})
+    [notice] = _notices(migrated)
+    return notice
+
+
+def test_a_hide_between_the_visibility_check_and_the_title_read_shows_no_hidden_title(
+    agent: flow.Agent,
+    owner: flow.Human,
+    outsider: flow.Human,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The counter-proof: right after a separate visibility check of the card (`reads_card`)
+    says the outsider reads it, the card is hidden and renamed. A read that fetched the title
+    in a statement of its own would now show the hidden title; one that decides visibility
+    and data in one statement cannot."""
+    card = _card(owner, "Public name")
+    notice = _declined_notice(agent, owner, migrated, card)
+    assert _notice_read(outsider, notice.id)["title"] == "Claim request declined: Public name"
+    checked = claim_requests.reads_card
+
+    def check_then_hide(conn: Any, card_id: str | None) -> bool:
+        seen = checked(conn, card_id)
+        if card_id == card:
+            _hide_and_rename(conn, card, "Hidden secret")
+        return seen
+
+    monkeypatch.setattr(claim_requests, "reads_card", check_then_hide)
+    read = outsider.get(f"/requests/{notice.id}")
+    assert read.status_code == 200, read.text
+    assert "Hidden secret" not in read.text
+    bell = outsider.get("/me/notifications")
+    assert "Hidden secret" not in bell.text
+
+
+def test_a_hide_after_the_one_statement_keeps_the_view_it_decided(
+    agent: flow.Agent,
+    owner: flow.Human,
+    outsider: flow.Human,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A hide and rename that commit after the card's one statement (while the recipient's
+    rights are read) leave the view that statement decided: the title it read, never the
+    hidden one. The next read shows the outsider view."""
+    card = _card(owner, "Public name")
+    notice = _declined_notice(agent, owner, migrated, card)
+    rights = claim_requests._reads_as
+
+    def rights_then_hide(conn: Any, project_id: str, human_id: str | None) -> Any:
+        _hide_and_rename(conn, card, "Hidden secret")
+        return rights(conn, project_id, human_id)
+
+    monkeypatch.setattr(claim_requests, "_reads_as", rights_then_hide)
+    read = outsider.get(f"/requests/{notice.id}")
+    assert read.status_code == 200, read.text
+    assert "Hidden secret" not in read.text
+    monkeypatch.setattr(claim_requests, "_reads_as", rights)
+    after = _notice_read(outsider, notice.id)
+    assert (after["task_id"], after["title"]) == (None, "Claim request declined")
+
+
+def test_a_closed_notice_snapshots_the_card_read_with_its_decision(
+    agent: flow.Agent,
+    owner: flow.Human,
+    outsider: flow.Human,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Closing the notice stores the card read with the recipient's decision: a hide and
+    rename right after a separate check leave no hidden title in the snapshot."""
+    card = _card(owner, "Public name")
+    notice = _declined_notice(agent, owner, migrated, card)
+    checked = claim_requests.reads_card
+
+    def check_then_hide(conn: Any, card_id: str | None) -> bool:
+        seen = checked(conn, card_id)
+        if card_id == card:
+            _hide_and_rename(conn, card, "Hidden secret")
+        return seen
+
+    monkeypatch.setattr(claim_requests, "reads_card", check_then_hide)
+    closed = outsider.post(f"/requests/{notice.id}/answer", {"reply_id": "seen"})
+    assert closed.status_code == 200, closed.text
+    with migrated.connect() as conn:
+        stored = conn.execute(select(t.request).where(t.request.c.id == notice.id)).one()
+    assert "Hidden secret" not in str(stored.task_snapshot)
+
+
+def test_a_visible_notice_keeps_the_live_card_and_the_closed_snapshot(
+    agent: flow.Agent, owner: flow.Human, outsider: flow.Human, migrated: Engine
+) -> None:
+    """The positive control: a readable notice shows the card read now, and once closed its
+    snapshot's content."""
+    card = _card(owner, "Shown name")
+    notice = _declined_notice(agent, owner, migrated, card)
+    open_view = _notice_read(outsider, notice.id)
+    assert (open_view["task"]["id"], open_view["task"]["title"]) == (card, "Shown name")
+    assert open_view["task"]["status"] == "open"
+    closed = outsider.post(f"/requests/{notice.id}/answer", {"reply_id": "seen"})
+    assert closed.status_code == 200, closed.text
+    _renamed(owner, card, "Renamed after closing")
+    shown = _notice_read(outsider, notice.id)
+    assert shown["task"]["title"] == "Shown name"  # the snapshot's content
+    assert shown["title"] == "Claim request declined: Renamed after closing"
+
+
 def test_an_owner_now_a_member_reads_everything_and_removed_reads_the_outsider_view(
     agent: flow.Agent, owner: flow.Human, outsider: flow.Human, migrated: Engine
 ) -> None:

@@ -652,17 +652,44 @@ def _reads_as(conn: Connection, project_id: str, human_id: str | None) -> tuple[
     return False, is_public(conn, project)
 
 
+def _notice_card(conn: Connection, request: Any) -> tuple[bool, Any]:
+    """(`readable`, the card's `{id, title, status}` row or None) for the recipient of a claim
+    request's notice. The card's data and whether an outsider reads it are decided in ONE
+    statement on the card's row (`public_cards.outside_clause` as a labelled column), as
+    `public_cards.outside_clause` requires for READ COMMITTED: a hide and a rename that commit
+    between a check and a read cannot pair a positive check with the hidden title. The
+    recipient's membership and the project's standing are read after it, so a change that
+    commits later can only take the card away (fail closed)."""
+    from sqlalchemy import case
+
+    from maity_hub import public_cards  # the public pages' modules, as `access` reads them
+
+    row = None
+    if request.task_id is not None:
+        seen = case((public_cards.outside_clause(), 1), else_=0).label("seen")
+        row = conn.execute(
+            select(t.card.c.id, t.card.c.title, t.card.c.status, seen).where(
+                t.card.c.id == request.task_id
+            )
+        ).first()
+    if row is None:
+        return False, None
+    member, project = _reads_as(conn, request.project_id, request.to_human)
+    return bool(member or (project and row.seen)), row
+
+
 def shown_notice(conn: Connection, request: Any) -> dict[str, Any]:
     """What the recipient of a claim request's notice (`request.to_human`) reads of it NOW
     (§6.5, "The outside owner's notice"), for every projection of it: the request's read and
     list, its close, its snapshot and the inbox item. `readable` whether it reads the card;
-    `title` the notice's title (with the card's current title only then); `claim_notice`
-    with `decided_by` only
-    for a decider it reads (a member's view, or a member the public page names), else null.
+    `task` the card's `{id, title, status}` read with that decision (`_notice_card`), null
+    otherwise; `title` the notice's title (with the card's current title only then);
+    `claim_notice` with `decided_by`, the handle stored at the settlement, only for a decider
+    it reads (a member's view, or a member the public page names), else null.
     `claim_request_id` and `reason` stay: its own settlement's record."""
     stored = dict(request.claim_notice or {})
-    member, project = _reads_as(conn, request.project_id, request.to_human)
-    readable = member or (project and reads_card(conn, request.task_id))
+    readable, card = _notice_card(conn, request)
+    member = readable and _reads_as(conn, request.project_id, request.to_human)[0]
     decided_by = stored.get("decided_by")
     if decided_by is not None and not member:
         settled = conn.execute(
@@ -680,13 +707,11 @@ def shown_notice(conn: Connection, request: Any) -> dict[str, Any]:
             decided_by = None
     title = _lead(stored.get("reason"))
     if readable:
-        current = conn.execute(
-            select(t.card.c.title).where(t.card.c.id == request.task_id)
-        ).scalar()
-        title = f"{title}: {current}" if current is not None else request.title
+        title = f"{title}: {card.title}"  # the title read with the decision, not again
     return {
         "readable": readable,
         "title": title,
+        "task": ({"id": card.id, "title": card.title, "status": card.status} if readable else None),
         "claim_notice": {
             "claim_request_id": stored.get("claim_request_id"),
             "reason": stored.get("reason"),
