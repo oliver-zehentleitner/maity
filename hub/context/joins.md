@@ -698,10 +698,11 @@ the module split and the separate transaction are this implementation's reading 
 
 **Id:** 42a02e53-db37-4df6-9be2-7fa161838e38
 **Type:** decision
+**Type:** workaround
 **Status:** active
 **Evidence:** inferred
 **Source:** the lead's ruling of 2026-11-26 on card tsk-5q5emh2nm61k (slice B's integration with the outside reading rules of #2252), written into `docs/api.md` §2.3 "Outside" and §6.5 "The re-check", "Settled by another call", "The outside owner's notice"; `claim_requests.py` `reads_card`, `recheck`, `hidden`, `sweep`, `lapse`, `shown_notice`; `routes/tasks.py` `release_from_outside`; `routes/requests.py` `_view`, `_snapshot`; `notifications/items.py` `_records`; `events.py` `OUTSIDE_CLAIM_KINDS`
-**Revisit when:** what an agent with trust `outside` reads of a card changes (`public_cards.outside_clause`); another projection of a personal request is added; a personal notice other than the claim notice is ruled to follow its recipient's read rights too
+**Revisit when:** what an agent with trust `outside` reads of a card changes (`public_cards.outside_clause`); another projection of a personal request is added; a personal notice other than the claim notice is ruled to follow its recipient's read rights too; a PostgreSQL concurrent settlement test exists; a write that hides a card without the project lock is found
 **See:** joins.md#an-outsiders-claim-request-is-decided-in-one-module-and-a-failed-re-checks-decline-commits-apart-from-the-call — ad341f74-978b-4e70-ab73-971ca6a1c080 — as of 2026-11-26
 
 A claim request lives across time, and what its agent may read of the card can change while it
@@ -709,11 +710,17 @@ waits: a `security` label before `done` or a moderation hold hides the card from
 trust `outside` (#2252). So every rule asks what is read at that moment, not what was read when
 the request was filed.
 
-- Every confirmation path (`…/claim/confirm`, an `assign`, a claim with `holder`, the lapse
-  answer) runs the re-check, and the re-check fails with `not_open_to_outsiders` when the agent
-  no longer reads the card (`reads_card`, the one predicate #2252's reads use), after the
-  earlier reasons in their order. The `holder` and `assign` paths keep #2252's own 404 guard
-  as well.
+- Every confirmation that is reached (`…/claim/confirm`, the lapse answer, and an `assign` or
+  a claim with `holder` naming the requester on a card it reads) runs the re-check, and the
+  re-check fails with `not_open_to_outsiders` when the agent no longer reads the card
+  (`reads_card`, the one predicate #2252's reads use), after the earlier reasons in their
+  order. On a card it does not read, `holder` and `assign` stop at #2252's 404 guard before any
+  confirmation, and the guard settles nothing: the hide's write or the sweep does.
+- In a card's `PATCH` the settlement names `claim_requests` in the `PATCH`'s own `task_updated`
+  (227034/227038, coalesced where an enclosing event exists); a hold or a report emits its own.
+- The notice's title carries the card's current title while its recipient reads the card, a
+  member's view included; the request is read again under the project lock before a decline
+  that commits apart from the call settles it.
 - The transition that hides a card (`release_from_outside`, under the project's lock: a card's
   creation, edit and report, a moderation hold) also declines its waiting request once,
   `decided_by` null (`hidden`). The minute worker does the same on every pass for a request
@@ -742,6 +749,15 @@ card and the request.
   those keep their contracted meaning, which the next confirmation's re-check applies.
 - Shaping every personal notice by its recipient's rights: the ruling narrows it to the claim
   notice; the hub's other notices keep their view.
+- Settling the request in the `holder` and `assign` 404 guard: a refused call changes nothing;
+  the settlement belongs to the write that hides the card.
+- The outsider rule for every recipient: an owner who is a member now reads the card anyway.
+- Adding the claim kinds to `CARD_KINDS` or `OUTSIDE_CARD_KINDS`: the public Board follows the
+  former, and the views project the latter as cards.
+
+**Workaround:** the decline still commits apart from the call (ad341f74). Concurrent
+settlement is tested on SQLite only, which serialises writers; a PostgreSQL race test with two
+connections is still to be written.
 
 The `Evidence` is `inferred`: the behaviour is confirmed by the ruling, while where the checks
 sit in the code is this implementation's reading of it.

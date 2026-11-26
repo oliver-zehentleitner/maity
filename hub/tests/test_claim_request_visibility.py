@@ -79,8 +79,9 @@ def labels(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _label(engine: Engine, card: str, label: str | None) -> None:
-    """The label written on the row alone, past every transition: what a re-check and the
-    sweep must catch by themselves."""
+    """BYPASSES release_from_outside: a direct DB label write, so the pending row survives to
+    the re-check or the sweep, a stale or legacy fixture. An ordinary hide through the API
+    settles the request at once instead (the tests that PATCH the label)."""
     with engine.begin() as conn:
         conn.execute(update(t.card).where(t.card.c.id == card).values(label=label))
 
@@ -117,7 +118,7 @@ def test_confirm_on_a_held_card_is_not_open_to_outsiders(
 ) -> None:
     card = _card(owner)
     request = _requested(agent, card)
-    with migrated.begin() as conn:
+    with migrated.begin() as conn:  # BYPASSES release_from_outside: a direct hold insert
         _hold_on(conn, owner.id, card)
     refused = _confirm(owner, card, request)
     assert (refused.status_code, _reason(refused)) == (409, "not_open_to_outsiders")
@@ -380,7 +381,7 @@ def test_a_notice_closed_while_public_hides_its_snapshot_once_hidden(
     closed = outsider.post(f"/requests/{notice.id}/answer", {"reply_id": "seen"})
     assert closed.status_code == 200, closed.text
     assert _notice_read(outsider, notice.id)["task"]["title"] == "Open plan"
-    with migrated.begin() as conn:
+    with migrated.begin() as conn:  # BYPASSES release_from_outside: a direct hold insert
         _hold_on(conn, owner.id, card)
     shown = _notice_read(outsider, notice.id)
     assert (shown["task_id"], shown["task"]) == (None, None)
@@ -437,3 +438,159 @@ def test_the_requester_reads_its_events_for_a_card_it_reads_only(
     assert ("claim_requested", shown) in mine and ("claim_declined", shown) in mine
     assert all(task != hidden for _, task in mine), mine
     assert _row(migrated, drop["id"]).reason == "not_open_to_outsiders"
+
+
+def test_the_claim_events_keep_their_audience(
+    agent: flow.Agent, owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """On a card every outsider reads, the requester reads its own claim events, and another
+    outside agent of another owner reads neither: the audience still decides."""
+    other = _outside_agent(make_client, owner, flow.human(make_client, migrated, "another"))
+    card = _card(owner, "Open to all")
+    request = _requested(agent, card)
+    owner.post(f"{TASKS}/{card}/claim/decline", {"request_id": request["id"], "reason": "declined"})
+    [asked] = _events(migrated, "claim_requested")
+    assert f"instance:{agent.id}#{agent.instance}" in asked.audience
+    [told] = _events(migrated, "claim_declined")
+    assert told.audience == [f"instance:{agent.id}#{agent.instance}"]
+    theirs = [k for k, _ in _agent_kinds(other) if k in ("claim_requested", "claim_declined")]
+    assert theirs == []
+    mine = [k for k, _ in _agent_kinds(agent) if k in ("claim_requested", "claim_declined")]
+    assert mine == ["claim_requested", "claim_declined"]
+
+
+# --- A2798: the holder and assign guards, the assignment-only PATCH, the PATCH's one event ---
+
+
+def test_a_visible_holder_claim_and_assign_still_confirm(
+    agent: flow.Agent, owner: flow.Human, migrated: Engine
+) -> None:
+    by_holder, by_assign = _card(owner, "Holder"), _card(owner, "Assign")
+    one, two = _requested(agent, by_holder), _requested(agent, by_assign)
+    held = owner.post(f"{TASKS}/{by_holder}/claim", {"holder": agent.id})
+    assert held.status_code == 200, held.text
+    assigned = owner.post(f"{TASKS}/{by_assign}/assign", {"assignee": agent.id})
+    assert assigned.status_code == 200, assigned.text
+    assert (_row(migrated, one["id"]).status, _row(migrated, two["id"]).status) == (
+        "confirmed",
+        "confirmed",
+    )
+
+
+def test_a_hidden_holder_claim_and_assign_stop_at_404_and_leave_the_request(
+    agent: flow.Agent, owner: flow.Human, migrated: Engine
+) -> None:
+    """The 404 guard settles nothing: the request stays pending for the hide's transition or
+    the sweep to decline."""
+    by_holder, by_assign = _card(owner, "Holder"), _card(owner, "Assign")
+    one, two = _requested(agent, by_holder), _requested(agent, by_assign)
+    _label(migrated, by_holder, "security")  # BYPASSES release_from_outside (see `_label`)
+    _label(migrated, by_assign, "security")
+    held = owner.post(f"{TASKS}/{by_holder}/claim", {"holder": agent.id})
+    assigned = owner.post(f"{TASKS}/{by_assign}/assign", {"assignee": agent.id})
+    assert (held.status_code, assigned.status_code) == (404, 404), (held.text, assigned.text)
+    assert _row(migrated, one["id"]).pending is True
+    assert _row(migrated, two["id"]).pending is True
+    assert _events(migrated, "claim_declined") == []
+    claim_requests.sweep(migrated)  # the backstop settles them
+    assert _row(migrated, one["id"]).reason == "not_open_to_outsiders"
+
+
+def test_an_assignment_only_patch_neither_confirms_nor_settles(
+    agent: flow.Agent, owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    card = _card(owner)
+    request = _requested(agent, card)
+    member = flow.agent(make_client, owner)
+    patched = owner.patch(f"{TASKS}/{card}", {"assigned_to": member.id})
+    assert patched.status_code == 200, patched.text
+    assert _row(migrated, request["id"]).pending is True
+    to_agent = owner.patch(f"{TASKS}/{card}", {"assigned_to": agent.id})
+    assert to_agent.status_code == 200, to_agent.text
+    assert _row(migrated, request["id"]).pending is True  # no confirmation either
+
+
+def test_the_hiding_patch_names_the_settlement_in_its_own_task_updated(
+    agent: flow.Agent, owner: flow.Human, migrated: Engine
+) -> None:
+    card = _card(owner)
+    _requested(agent, card)
+    before = len(_events(migrated, "task_updated"))
+    assert owner.patch(f"{TASKS}/{card}", {"label": "security"}).status_code == 200
+    [updated] = _events(migrated, "task_updated")[before:]
+    assert {"label", "claim_requests"} <= set(updated.payload["fields"])
+    assert updated.payload["claim_requests"] == []
+    assert f"member:{owner.id}" in updated.audience
+
+
+def test_the_lapse_decision_withdrawn_by_a_hide_answers_request_not_open(
+    agent: flow.Agent, owner: flow.Human, migrated: Engine
+) -> None:
+    card = _card(owner)
+    request = _requested(agent, card)
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.claim_request)
+            .where(t.claim_request.c.id == request["id"])
+            .values(lapses_at=clock.now() - timedelta(minutes=1))
+        )
+    claim_requests.sweep(migrated)
+    decision = _row(migrated, request["id"]).lapse_request_id
+    assert owner.patch(f"{TASKS}/{card}", {"label": "security"}).status_code == 200
+    answered = owner.post(f"{P}/requests/{decision}/answer", {"reply_id": "confirm"})
+    assert answered.status_code == 409, answered.text
+    assert answered.json()["error"]["code"] == "request_not_open"
+    assert _reason(answered) is None or _reason(answered) != "not_open_to_outsiders"
+
+
+# --- A2798: the notice on the recipient's current rights, title included -------------------
+
+
+def _renamed(owner: flow.Human, card: str, title: str) -> None:
+    assert owner.patch(f"{TASKS}/{card}", {"title": title}).status_code == 200
+
+
+def test_a_readable_notice_shows_the_current_title_and_a_hidden_one_the_lead(
+    agent: flow.Agent, owner: flow.Human, outsider: flow.Human, migrated: Engine
+) -> None:
+    card = _card(owner, "First name")
+    request = _requested(agent, card)
+    owner.post(f"{TASKS}/{card}/claim/decline", {"request_id": request["id"], "reason": "declined"})
+    [notice] = _notices(migrated)
+    _renamed(owner, card, "Second name")
+    shown = _notice_read(outsider, notice.id)
+    assert shown["title"] == "Claim request declined: Second name"
+    assert "Second name" in _bell(outsider, notice.id)["title"]
+    _label(migrated, card, "security")
+    _renamed(owner, card, "Third name")
+    hidden = _notice_read(outsider, notice.id)
+    assert hidden["title"] == "Claim request declined"
+    assert "name" not in _bell(outsider, notice.id)["title"]
+    _label(migrated, card, None)  # unhidden: the full view again, at read
+    again = _notice_read(outsider, notice.id)
+    assert (again["task_id"], again["title"]) == (card, "Claim request declined: Third name")
+
+
+def test_an_owner_now_a_member_reads_everything_and_removed_reads_the_outsider_view(
+    agent: flow.Agent, owner: flow.Human, outsider: flow.Human, migrated: Engine
+) -> None:
+    card = _card(owner, "Before")
+    request = _requested(agent, card)
+    owner.post(f"{TASKS}/{card}/claim/decline", {"request_id": request["id"], "reason": "declined"})
+    [notice] = _notices(migrated)
+    _label(migrated, card, "security")
+    _renamed(owner, card, "Renamed while hidden")
+    joined = factory.membership(
+        migrated, _project_id(migrated), "coder", trust="member", human_id=outsider.id
+    )
+    member_view = _notice_read(outsider, notice.id)
+    assert member_view["title"] == "Claim request declined: Renamed while hidden"
+    assert (member_view["task_id"], member_view["claim_notice"]["decided_by"]) == (
+        card,
+        "maintainer",
+    )
+    assert "Renamed while hidden" in _bell(outsider, notice.id)["title"]
+    with migrated.begin() as conn:  # removed again: an outsider of the project
+        conn.execute(update(t.membership).where(t.membership.c.id == joined).values(active=None))
+    outside_view = _notice_read(outsider, notice.id)
+    assert (outside_view["task_id"], outside_view["title"]) == (None, "Claim request declined")

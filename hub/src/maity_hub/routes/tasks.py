@@ -1584,11 +1584,17 @@ def patch_task(
         )
         _touch_partners(conn, mine, caller, partners, fg)
         _touch_partners(conn, mine, caller, related, fg, "related")
+        # A change that hides the card settles its waiting claim request here, so the one
+        # `task_updated` of this write names it and reaches the confirmers too (§6.5).
+        settled = claim_requests.hidden(conn, card.id, caller.actor(mine.id), task_updated=False)
+        if settled is not None:
+            payload["claim_requests"] = []
+            fields.append("claim_requests")
         seq = emit(
             conn,
             mine.project.id,
             "task_updated",
-            audience(conn, card),
+            list(dict.fromkeys([*audience(conn, card), *(settled or [])])),
             {
                 **payload,
                 **({"signature": signature} if signature else {}),

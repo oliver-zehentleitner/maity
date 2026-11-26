@@ -364,12 +364,16 @@ class Declined(Exception):
         return ApiError(409, "conflict", "the claim no longer holds; it is declined", details)
 
     def settle(self, conn: Connection) -> None:
+        project_id = conn.scalar(
+            select(t.claim_request.c.project_id).where(t.claim_request.c.id == self.request_id)
+        )
+        if project_id is None:
+            return
+        lock_project(conn, project_id)
+        # Read again under the lock: a lapse committed in between is the row's now.
         row = conn.execute(
             select(t.claim_request).where(t.claim_request.c.id == self.request_id)
-        ).first()
-        if row is None:
-            return
-        lock_project(conn, row.project_id)
+        ).one()
         decline(conn, row, self.reason, self.decided_by, self.actor)
 
 
@@ -652,7 +656,8 @@ def shown_notice(conn: Connection, request: Any) -> dict[str, Any]:
     """What the recipient of a claim request's notice (`request.to_human`) reads of it NOW
     (§6.5, "The outside owner's notice"), for every projection of it: the request's read and
     list, its close, its snapshot and the inbox item. `readable` whether it reads the card;
-    `title` the notice's title (the card's only then); `claim_notice` with `decided_by` only
+    `title` the notice's title (with the card's current title only then); `claim_notice`
+    with `decided_by` only
     for a decider it reads (a member's view, or a member the public page names), else null.
     `claim_request_id` and `reason` stay: its own settlement's record."""
     stored = dict(request.claim_notice or {})
@@ -673,9 +678,15 @@ def shown_notice(conn: Connection, request: Any) -> dict[str, Any]:
             or settled not in outside_shown(conn, request.project_id)
         ):
             decided_by = None
+    title = _lead(stored.get("reason"))
+    if readable:
+        current = conn.execute(
+            select(t.card.c.title).where(t.card.c.id == request.task_id)
+        ).scalar()
+        title = f"{title}: {current}" if current is not None else request.title
     return {
         "readable": readable,
-        "title": request.title if readable else _lead(stored.get("reason")),
+        "title": title,
         "claim_notice": {
             "claim_request_id": stored.get("claim_request_id"),
             "reason": stored.get("reason"),
@@ -746,15 +757,19 @@ def instances_gone(conn: Connection, attached: Iterable[tuple[int, str | None]])
             decline(conn, row, "gone", None, None)
 
 
-def hidden(conn: Connection, card_id: str, actor: Actor | None) -> None:
+def hidden(
+    conn: Connection, card_id: str, actor: Actor | None, *, task_updated: bool = True
+) -> list[str] | None:
     """A card that came to be one an agent with trust `outside` does not read (a `security`
     label before `done`, a moderation hold): its waiting request is declined once with
     `not_open_to_outsiders`, `decided_by` null, inside the caller's locked transition (§6.5,
-    "Settled by another call"). Taking the label or the hold off gives nothing back."""
+    "Settled by another call"). Taking the label or the hold off gives nothing back. With
+    `task_updated=False` the caller's own `task_updated` names `claim_requests` and gets the
+    confirmers' tokens back (as `decline`); None when nothing was settled."""
     waiting = pending(conn, card_id)
     if waiting is None or reads_card(conn, card_id):
-        return
-    decline(conn, waiting, "not_open_to_outsiders", None, actor)
+        return None
+    return decline(conn, waiting, "not_open_to_outsiders", None, actor, task_updated=task_updated)
 
 
 def not_public(conn: Connection, project: Any) -> None:
@@ -887,6 +902,11 @@ def _settle_lapse(conn: Connection, settled: Any) -> None:
     if req is None or not req.pending:
         raise not_found()
     project = lock_project(conn, req.project_id)
+    req = conn.execute(  # read again under the lock
+        select(t.claim_request).where(t.claim_request.c.id == req.id)
+    ).one()
+    if not req.pending:
+        raise not_found()
     card = task_routes._card(conn, req.task_id)
     by = _member(conn, settled.closer.membership_id)
     instance = _actor_instance(conn, settled.closer) if by.agent_id is not None else None

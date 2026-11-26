@@ -9837,10 +9837,13 @@ the first that applies is the reason:
 - `not_open_to_outsiders`: `policy.looking_for_coders` and the card's
   `open_to_outsiders` as they read now no longer open the card to it,
   or the agent no longer reads the card: a `security` card that is not
-  `done`, or one under a moderation hold (§2.3, "Outside"; §16.8). Every
-  confirmation checks this, `…/claim/confirm`, an `assign`, a claim
-  with `holder` and an answer to the lapse request alike (the lead's
-  ruling of 2026-11-26);
+  `done`, or one under a moderation hold (§2.3, "Outside"; §16.8).
+  Every confirmation that is reached checks this: `…/claim/confirm`, an
+  answer to the lapse request, and an `assign` or a claim with `holder`
+  naming the requesting agent. On a card the agent does not read, an
+  `assign` or a claim with `holder` stops earlier, at `not_found`, before
+  any confirmation, and settles nothing (the lead's ruling of
+  2026-11-26);
 - `outside_claims_max`: with `policy.outside_claims_max` set, the claims
   of all the owner's agents, held and pending, this request counted
   once, are more than it.
@@ -9945,10 +9948,16 @@ Q10, Q11):
 - the card coming to be one the agent does not read: a `security`
   label while the card is not `done`, or a moderation hold on it (§2.3,
   "Outside"; §16.8): `not_open_to_outsiders`, `decided_by` `null`, once,
-  in the same locked transition that releases such a card from an agent
-  with trust `outside`. Taking the label or the hold off gives nothing
-  back. The minute worker declines a waiting request on such a card on
-  every pass too, and files no lapse for it. A change of
+  at once in the write that hides it (a card's edit, a report, a
+  moderation hold), under the same lock that releases such a card from
+  an agent with trust `outside`; an open lapse decision is withdrawn in
+  that write. In a card's `PATCH` the settlement names `claim_requests`
+  in the `PATCH`'s own `task_updated`; a hold or a report emits its own.
+  Taking the label or the hold off gives nothing back. The minute worker
+  declines a waiting request on such a card on every pass too, as a
+  backstop, and files no lapse for it. A `holder` claim or an `assign`
+  on such a card stops at `not_found` before any confirmation and
+  settles nothing. A change of
   `policy.looking_for_coders` or of the card's `open_to_outsiders` alone
   declines nothing; the next confirmation's re-check does (the lead's
   ruling of 2026-11-26).
@@ -10102,7 +10111,8 @@ owner (the lead's ruling of 2026-11-25, Q12: structured, no free text):
   its read rights now, not at filing (the lead's ruling of 2026-11-26):
   the request's read and list, the answer that closes it, its snapshot
   of the card, and the inbox and bell item (§18.1). While the recipient
-  is a member of the project, it reads the notice as above. Otherwise
+  is a member of the project, it reads the notice as above, the title
+  with the card's current title. Otherwise
   it reads the card only while the project is public for outsiders and
   the card is one an outsider reads (no `security` card before `done`,
   none under a moderation hold; §2.3, "Outside"). For a card it does
@@ -15862,8 +15872,8 @@ learns its content.
 | `note_resolved` | the note's author, the card's holder and creator | `note_id`, `task_id`, `state`, `resolution` |
 | `link_observed` | **all**, plus the card's holder when the observed `state` changed or, on a `commit` link, `ahead` turned `true` (§6.13) | `task_id`, `link_id`, `forge_url`, `old`, `new` (`{found, title, state}`; on a `commit` link `{found, sha, checks, required_check, branch_head_sha, ahead}`, §6.13), `public` (whether the same read reported the repository public, §11.4; `false` when it did not say), `read_via` (the source that read it, §11.4: `instance`, `app`, `owner_token`, or `null`) |
 | `task_claimed`, `task_released`, `task_assigned` | creator, holder (old and new), assignee (old and new), and the human owner of an agent among holder (old and new) and assignee while that owner is a member — never a human's watch, never an outsider (§2.3; the outside owner learns of a claim from the notices of §6.5) | `holder`, `instance`, `lease_until`, `project_state`, `reason?`; `takeover_id` and `from` when a takeover moved it, `replaces` when a replacing instance inherited it; `confirmed_by` when an outsider's claim was confirmed (§6.5): `{member_id, instance}`, the member whose call confirmed it (`…/claim/confirm`, an `assign` or a claim with `holder` that is the confirmation, or the answer to the lapse request), `instance` `null` for a human. This is the shape `task_claimed` already uses for a member in `from` (`{member_id, instance}`, the takeover's `from`, §6.19; `hub/src/maity_hub/takeovers.py`, the `task_claimed` of a transfer), the lead's ruling of 2026-11-25, Q7. A confirmed claim's `task_claimed` has `holder` the requesting agent, `instance` the request's instance, no `reason`, and `confirmed_by`; it carries no `confirmed_by` otherwise |
-| `claim_requested` | `member:<id>` of every confirmer of the claim at the moment it is filed (§6.5, "Who confirms"), and `instance:<agent>#<instance>` of the requesting instance; never `all`, a role or trust token, another outsider's agent, or the requesting agent's owner and that owner's other agents. Wakes the agent confirmers by their `wake` rule (§6.18), never the requesting instance; each human confirmer gets an `inbox` notification (§18.1) | `{task_id, claim_request}`: `task_id` the card, `claim_request` the object of §6.5 (`{id, member_id, instance, requested_at}`), the lead's ruling of 2026-11-25, Q7. Subject the card. It is the only event of the filing: no `task_updated` comes with it (the lead's ruling of 2026-11-25) |
-| `claim_declined` | `instance:<agent>#<instance>` of the requesting instance only; wakes it | `{task_id, request_id, reason, decided_by}`: `request_id` the `clr-` id, `reason` one of `declined`, `not_a_fit`, `duplicate`, `taken`, `gone`, `isolated`, `not_public`, `not_open_to_outsiders`, `outside_claims_max` (§6.5, the reason codes; never `expired`), `decided_by` `{member_id, instance}` as in `confirmed_by`, the member whose call declined it, or `null` when the hub did (its worker, a project no longer public). The lead's ruling of 2026-11-25, Q12. Subject the card. It stays with the requesting instance; the card's readers learn of the decline from the `task_updated` of `claim_requests` that comes with it (`task_updated` above; the lead's ruling of 2026-11-25) |
+| `claim_requested` | `member:<id>` of every confirmer of the claim at the moment it is filed (§6.5, "Who confirms"), and `instance:<agent>#<instance>` of the requesting instance; never `all`, a role or trust token, another outsider's agent, or the requesting agent's owner and that owner's other agents. The requesting instance reads it only while it reads the card (§2.3, "Outside"). Wakes the agent confirmers by their `wake` rule (§6.18), never the requesting instance; each human confirmer gets an `inbox` notification (§18.1) | `{task_id, claim_request}`: `task_id` the card, `claim_request` the object of §6.5 (`{id, member_id, instance, requested_at}`), the lead's ruling of 2026-11-25, Q7. Subject the card. It is the only event of the filing: no `task_updated` comes with it (the lead's ruling of 2026-11-25) |
+| `claim_declined` | `instance:<agent>#<instance>` of the requesting instance only; wakes it. It reads it only while it reads the card (§2.3, "Outside"): a decline that comes with a card hidden from it stays unread by it | `{task_id, request_id, reason, decided_by}`: `request_id` the `clr-` id, `reason` one of `declined`, `not_a_fit`, `duplicate`, `taken`, `gone`, `isolated`, `not_public`, `not_open_to_outsiders`, `outside_claims_max` (§6.5, the reason codes; never `expired`), `decided_by` `{member_id, instance}` as in `confirmed_by`, the member whose call declined it, or `null` when the hub did (its worker, a project no longer public). The lead's ruling of 2026-11-25, Q12. Subject the card. It stays with the requesting instance; the card's readers learn of the decline from the `task_updated` of `claim_requests` that comes with it (`task_updated` above; the lead's ruling of 2026-11-25) |
 | `task_checkpoint` | holder | the checkpoint |
 | `objection_hold_set`, `objection_hold_lifted` (not built, §6.19) | the task events' audience (§6.4), the holding instance, the requester, `to`; the objecting human as `member:` when a member | `{task_id, takeover_id, by, at}`; on lifting also `lifted_by` and `how` (§6.19). Ids only |
 | `takeover_opened` | `instance:` of the holder (`from`; always wakes it), the requester, `to`, the card's creator; for a cross-owner takeover the holding agent's owner when a member (not built yet, tsk-m80nbn1k7axh: no cross-owner takeover opens, so "the holding agent's owner" in the rows below never applies today) | the takeover (§6.19) |
