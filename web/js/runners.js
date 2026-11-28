@@ -7,7 +7,8 @@
 // removes them. What a runner advertises is data and rendered as text.
 // Pair a runner is one button at the head that opens the pairing form, as Join an agent opens
 // its panel (tsk-raghxwjf3e0e): closed by default, open at once at /runners/pair (the "+"
-// menu's Runner, the project's "Pair one" link) and while no runner is paired yet.
+// menu's Runner, the project's "Pair one" link) and while no runner is paired yet. The address
+// follows what the person does with it (/runners/pair open, /runners closed).
 "use strict";
 
 window.Maity = window.Maity || {};
@@ -555,7 +556,7 @@ window.Maity = window.Maity || {};
         boxes.map(({ p, box }) => h("label", { class: "check", for: box.id }, box, " " + p.name))) : null,
       h("label", { for: "pair-ttl" }, M.t("runners.pair.ttl")), ttl,
       h("div", { class: "actions" },
-        h("button", { type: "button", class: "pair-cancel", onclick: () => closePair(true) }, M.t("runners.pair.cancel")),
+        h("button", { type: "button", class: "pair-cancel", onclick: () => { closePair(true); follow(false); } }, M.t("runners.pair.cancel")),
         h("button", { type: "submit" }, M.t("runners.pair.submit"))));
     }
 
@@ -565,6 +566,17 @@ window.Maity = window.Maity || {};
     const formSlot = h("div", { class: "pair-form-slot", id: "pair-form-slot" }, pairForm());
     const pairOpen = h("button", { type: "button", class: "primary pair-open", "aria-expanded": "false", "aria-controls": "pair-form-slot" },
       M.t("runners.pair.title"));
+    // What the person does with the form, the address follows: /runners/pair open, /runners
+    // closed, the entry changed in place and nothing drawn again (route.go quiet), so what is
+    // typed stays and Back leaves the page as before. A link to /runners/pair (the "+" menu's
+    // Runner) is then never the address one is at with the form closed, which the router would
+    // skip, leaving the form shut (review of #2263, web/context/views.md a7a3cb2a).
+    function follow(open) {
+      const at = M.route.current();
+      if (at.path !== "/runners" && at.path !== "/runners/pair") return;
+      const query = at.query.toString();
+      M.route.go((open ? "/runners/pair" : "/runners") + (query ? "?" + query : ""), { quiet: true });
+    }
     function openPair(focus) {
       formSlot.hidden = false;
       pairOpen.setAttribute("aria-expanded", "true");
@@ -580,13 +592,23 @@ window.Maity = window.Maity || {};
       pairOpen.setAttribute("aria-expanded", "false");
       if (refocus) pairOpen.focus();
     }
-    pairOpen.addEventListener("click", () => (formSlot.hidden ? openPair(true) : closePair(false)));
+    pairOpen.addEventListener("click", () => {
+      const opening = formSlot.hidden;
+      if (opening) openPair(true); else closePair(false);
+      follow(opening);
+    });
     formSlot.hidden = true;
 
+    let hadLive = null; // whether the last drawing listed a runner
     function drawRunners(items) {
       clear(list);
       const live = items.filter((r) => !r.removed_at);
       if (!live.length) append(list, h("div", { class: "empty-state" }, h("p", null, M.t("runners.empty"))));
+      // The last runner gone (removed here or elsewhere): the form opens, as on a page drawn with
+      // none, no focus move. Only on that change, so a Cancel on the empty page stays closed
+      // through the periodic reads.
+      if (!live.length && hadLive) openPair(false);
+      hadLive = live.length > 0;
       live.forEach((r) => append(list, runnerCard(r)));
       // The pairing on screen, also while no runner is paired yet: say when its runner has paired and come online;
       // once the line is used or expired it leaves the page.

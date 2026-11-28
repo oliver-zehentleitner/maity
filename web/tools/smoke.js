@@ -3393,16 +3393,22 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await prPress();
     expect(prShown() && prExpanded() === "true" && document.activeElement === byId("pair-name"),
       "runners: the button opens the pairing form, says expanded, the focus in the name field");
+    // The address follows the form (review of #2263): /runners/pair open, /runners closed, the
+    // entry changed in place and nothing drawn again, so what is typed stays.
+    expect(win.location.hash === "#/runners/pair", "runners: opened by the button, the address is /runners/pair " + JSON.stringify(win.location.hash));
     byId("pair-name").value = "draft-name";
     const prCancel = prSlot() ? btn(prSlot(), "Cancel") : null;
     if (prCancel) prCancel.click();
     await tick();
     expect(prCancel && !prShown() && prExpanded() === "false" && document.activeElement === prOpen(),
       "runners: Cancel closes the form, says collapsed, the focus back on the button");
+    expect(win.location.hash === "#/runners", "runners: closed by Cancel, the address is /runners again " + JSON.stringify(win.location.hash));
     await prPress();
-    expect(prShown() && byId("pair-name").value === "draft-name", "runners: opened again, what was typed is still there");
+    expect(prShown() && byId("pair-name").value === "draft-name" && win.location.hash === "#/runners/pair",
+      "runners: opened again, what was typed is still there, the address /runners/pair " + JSON.stringify(win.location.hash));
     await prPress();
-    expect(prOpen() && !prShown() && prExpanded() === "false", "runners: a second press closes the form");
+    expect(prOpen() && !prShown() && prExpanded() === "false" && win.location.hash === "#/runners",
+      "runners: a second press closes the form, the address /runners " + JSON.stringify(win.location.hash));
     // Opened directly from the "+" menu's Runner (and the project's Pair one link): /runners/pair.
     document.activeElement = undefined;
     await go("#/all"); await tick();
@@ -3416,6 +3422,26 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(prHref === "#/runners/pair" && prShown() && prExpanded() === "true" && document.activeElement === byId("pair-name")
       && main.querySelectorAll("article.runner").length === 3 && plainTitle() === "Runners · Maity",
       "runners: the \"+\" menu's Runner opens the page with the form open, the focus in the name field, the runners listed " + JSON.stringify(prHref));
+    // Cancel there, then the "+" menu's Runner again (review of #2263): the form opens again,
+    // the focus in its name field. A link to the address one is at changes nothing, in a
+    // browser as in the router (js/route.js go), so the menu's link is followed as a browser
+    // follows it: only to another address.
+    const prFollow = async (to) => { if (to && to !== win.location.hash) await go(to); for (let k = 0; k < 4; k++) await tick(); await new Promise((r) => setTimeout(r, 5)); };
+    const prCancel2 = prSlot() ? btn(prSlot(), "Cancel") : null;
+    if (prCancel2) prCancel2.click();
+    await tick();
+    expect(prCancel2 && !prShown() && prExpanded() === "false" && document.activeElement === prOpen() && win.location.hash === "#/runners",
+      "runners: Cancel at /runners/pair closes the form, the focus on the button, the address /runners " + JSON.stringify(win.location.hash));
+    document.activeElement = undefined;
+    header.querySelector(".add-menu").click(); await tick();
+    const prMenu = header.querySelectorAll(".menu-box").find((b) => b.querySelector(".add-menu"));
+    const prItem2 = prMenu ? prMenu.querySelectorAll("a").find((a) => text(a) === "Runner") : null;
+    const prHref2 = prItem2 ? prItem2.getAttribute("href") : null;
+    if (header.querySelector(".add-menu").getAttribute("aria-expanded") === "true") header.querySelector(".add-menu").click();
+    await tick();
+    await prFollow(prHref2);
+    expect(prHref2 === "#/runners/pair" && prShown() && prExpanded() === "true" && document.activeElement === byId("pair-name"),
+      "runners: after Cancel the \"+\" menu's Runner opens the form again, says expanded, the focus in the name field " + JSON.stringify([prHref2, win.location.hash]));
     prProto.focus = prFocus; document.activeElement = undefined;
   }
   // Pair: the name is checked first; the line is shown once, with the starter configuration.
@@ -3593,12 +3619,39 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && JSON.stringify(rAgain.on_runner_revoke) === JSON.stringify(rApplied),
     "runners: a second DELETE answers again what the removal applied (§15.3)");
   const realAll2 = win.Maity.api.getAll;
+  const emptyProto = Object.getPrototypeOf(main);
+  const emptyFocus = emptyProto.focus;
+  let emptyFocused = [];
+  emptyProto.focus = function () { emptyFocused.push(this.id || this.tagName); document.activeElement = this; };
+  const emptySlot = () => byId("pair-form-slot");
+  const emptyOpen = () => main.querySelector("button.pair-open");
+  const emptyShown = () => !!emptySlot() && !emptySlot().hidden && !!emptyOpen() && emptyOpen().getAttribute("aria-expanded") === "true";
+  // The last runner gone while the page is open (review of #2263): the next read draws the empty
+  // state and opens the form, as a page drawn with none does, the focus left where it was.
+  if (emptyOpen() && emptyOpen().getAttribute("aria-expanded") === "true") { emptyOpen().click(); await tick(); }
+  document.activeElement = undefined; emptyFocused = [];
+  const emptyClosedBefore = !!emptySlot() && emptySlot().hidden;
   win.Maity.api.getAll = (p) => (p === "/runners" || p === "/runners/enrollments" ? Promise.resolve({ items: [], next_cursor: null }) : realAll2(p));
+  await fireIntervals(); await tick(); await tick();
+  await new Promise((r) => setTimeout(r, 5));
+  expect(emptyClosedBefore && text(main).includes("No runner yet.") && emptyShown() && !emptyFocused.includes("pair-name") && document.activeElement === undefined,
+    "runners: the last runner gone, the empty state opens the pairing form, no focus move " + JSON.stringify(emptyFocused));
+  // Closed there, it stays closed through the next periodic reads: only the change opens it.
+  const emptyCancel = emptySlot() ? btn(emptySlot(), "Cancel") : null;
+  if (emptyCancel) emptyCancel.click();
+  await tick();
+  await fireIntervals(); await tick(); await tick();
+  expect(emptyCancel && emptySlot().hidden && emptyOpen().getAttribute("aria-expanded") === "false",
+    "runners: Cancel on the empty page, the next periodic read leaves the form closed");
+  document.activeElement = undefined; emptyFocused = [];
   await go("#/all"); await go("#/runners"); await tick();
+  await new Promise((r) => setTimeout(r, 5));
   expect(text(main).includes("No runner yet. A runner is a small service on your machine that starts agents for you.") && byId("pair-name")
-    && byId("pair-form-slot") && !byId("pair-form-slot").hidden && main.querySelector("button.pair-open")
-    && main.querySelector("button.pair-open").getAttribute("aria-expanded") === "true",
+    && emptyShown(),
     "runners: the empty state, with the pairing form open at once (tsk-raghxwjf3e0e)");
+  expect(!emptyFocused.includes("pair-name") && document.activeElement !== byId("pair-name"),
+    "runners: the empty state's open form takes no focus, nothing was pressed " + JSON.stringify(emptyFocused));
+  emptyProto.focus = emptyFocus; document.activeElement = undefined;
   win.Maity.api.getAll = realAll2;
   // Leaving a view: until the next one is drawn, the old one stays on screen but takes no
   // click (inert), so an action there cannot be answered into a view that is gone.

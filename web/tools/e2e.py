@@ -5296,6 +5296,8 @@ def runners_pair_layout(run: Run, browser) -> None:
                 run.shot(page, f"fixtures-runners-pair-{width}-{scheme}-closed")
                 button.click()
                 expect(page.locator("#pair-name")).to_be_focused()
+                # The address follows the form (review of #2263): /runners/pair open, /runners closed.
+                expect(page).to_have_url(re.compile(r"#/runners/pair$"))
                 opened = page.evaluate(RUNNERS_PAIR_MEASURE)
                 lines = page.evaluate(LINES_MEASURE, "main .page-head, main .pair-form-slot")
                 assert not lines["problems"] and not errors, f"{where}, open: {lines['problems'] + errors}"
@@ -5303,6 +5305,7 @@ def runners_pair_layout(run: Run, browser) -> None:
                 run.shot(page, f"fixtures-runners-pair-{width}-{scheme}-open")
                 page.locator("main .pair-form-slot").get_by_role("button", name="Cancel", exact=True).click()
                 expect(button).to_be_focused()
+                expect(page).to_have_url(re.compile(r"#/runners$"))
                 closed = page.evaluate(RUNNERS_PAIR_MEASURE)
                 assert (closed["expanded"], closed["open"]) == ("false", False), f"{where}, cancelled: {closed}"
                 assert (closed["head"], closed["button_box"]) == (fresh["head"], fresh["button_box"]), (
@@ -5313,6 +5316,15 @@ def runners_pair_layout(run: Run, browser) -> None:
                 expect(page.locator("#pair-name")).to_be_focused()
                 direct = page.evaluate(RUNNERS_PAIR_MEASURE)
                 assert (direct["expanded"], direct["open"]) == ("true", True) and not errors, f"{where}, /runners/pair: {direct} {errors}"
+                # Cancel there, then the "+" menu's Runner again: the form opens again, the focus in
+                # its name field (review of #2263: the link to the address one was at did nothing).
+                page.locator("main .pair-form-slot").get_by_role("button", name="Cancel", exact=True).click()
+                expect(page.locator("main .page-head-actions button.pair-open")).to_be_focused()
+                page.locator("header .add-menu").click()
+                page.get_by_role("menuitem", name="Runner", exact=True).click()
+                expect(page.locator("#pair-name")).to_be_focused()
+                again = page.evaluate(RUNNERS_PAIR_MEASURE)
+                assert (again["expanded"], again["open"]) == ("true", True) and not errors, f"{where}, + › Runner after Cancel: {again} {errors}"
             finally:
                 context.close()
 
@@ -5420,8 +5432,10 @@ def runners_step(run: Run, page: Page) -> None:
         "runners: pair a runner from the dashboard, exchange the line, rename, re-pair, revoke, remove"
     )
     expect(view).to_contain_text("No runner yet.")
-    # No runner yet: the form behind Pair a runner is open at once (tsk-raghxwjf3e0e).
+    # No runner yet: the form behind Pair a runner is open at once (tsk-raghxwjf3e0e), the focus
+    # not moved into it, since nothing was pressed.
     expect(page.locator("main .page-head button.pair-open")).to_have_attribute("aria-expanded", "true")
+    expect(page.locator("#pair-name")).not_to_be_focused()
     page.locator("#pair-name").fill("e2e-runner")
     page.get_by_role("button", name="Create the pairing line", exact=True).click()
     # Two ways (tsk-2k0jcaxfd0ja): the service on Linux is chosen first, the terminal's steps hidden.

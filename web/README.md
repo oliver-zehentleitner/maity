@@ -1210,7 +1210,13 @@ expanded or collapsed (`aria-expanded`); the focus goes to the name, and
 **Cancel** or a second press closes it, the focus back on the button. The
 form is closed by default and open at once at `/runners/pair` (the
 **"+"** menu's **Runner** and the project's **Pair one on the Runners
-page** link there) and while no runner is paired yet (`web/context/views.md`).
+page** link there) and while no runner is paired yet, also when the last one
+goes while the page is open (`web/context/views.md`).
+The address follows what the person does with the form: the button opens
+it at `/runners/pair`, **Cancel** or the second press closes it at
+`/runners`, the entry changed in place (`M.route.go` with `quiet`), nothing
+drawn again and what is typed kept; so **Runner** in the **"+"** menu opens
+it again after a **Cancel**.
 The form creates a pairing (`POST /runners/enrollments`) with a
 name, the projects to allow it in and how long the line stays valid, and
 shows the steps for the machine (the name follows the handle rule, said
