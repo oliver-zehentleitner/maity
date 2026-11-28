@@ -134,6 +134,13 @@ window.Maity = window.Maity || {};
       reporting ? [h("p", { class: "report-row" }, reporting.button), reporting.slot] : null);
     append(root, h("h3", null, own ? M.t("person.projects.yours") : M.t("person.projects")),
       projectList(p, org ? M.t("person.projects.none_org") : own ? M.t("person.projects.none_own") : M.t("person.projects.none")));
+    // On one's own page, where one's agents work from outside (tsk-qjszqrnqxssd): GET /agents is the
+    // owner's read and lists those memberships, which the person's own project list leaves out. A
+    // failed read leaves the section out; /agents says the same and says its own failures.
+    if (own && M.outsideAgents && ctx.me.kind === "human") {
+      const profiles = await M.api.getAll("/agents").then((r) => r.items.filter((a) => a.owner_id === ctx.me.id && !a.deleted_at), () => []);
+      append(root, M.outsideAgents.section(profiles));
+    }
     // A person's agents, §6.27's `agents`, the list their public page shows (§16.9), so a reader
     // sees here what a visitor sees there. An organisation has none.
     if (!org) append(root, h("h3", null, M.t("visitor.agents")), agentList(p.agents));

@@ -4302,6 +4302,27 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   }
   await go("#/maintainer/maity/overview"); for (let k = 0; k < 4; k++) await tick();
   expect(!main.querySelector(".org-tree"), "org: no longer in the Overview");
+  // The Team card shows an outsider's agent (trust outside) in a row of its own, as from outside (tsk-qjszqrnqxssd).
+  {
+    const otGet = win.Maity.api.get;
+    win.Maity.api.get = (p, o) => (p === "/projects/maintainer/maity/members"
+      ? otGet(p, o).then((r) => {
+        const b = r.items.find((m) => m.id === "agt-b");
+        return Object.assign({}, r, { items: r.items.concat([Object.assign({}, b, { id: "agt-out9", handle: "outer-nine", name: "visitor/outer-nine",
+          display_name: "Outer Nine", trust: "outside", owner_id: "hum-visitor" })]) });
+      })
+      : otGet(p, o));
+    await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+    await go("#/maintainer/maity/overview"); for (let k = 0; k < 6; k++) await tick();
+    win.Maity.api.get = otGet;
+    const otRows = main.querySelectorAll(".overview-role");
+    const otLast = otRows[otRows.length - 1];
+    const otNames = otRows.map((r) => text(r.querySelector(".overview-role-name")));
+    expect(otLast && otNames[otNames.length - 1] === "from outside" && text(otLast).includes("outer-nine")
+      && otRows.filter((r) => text(r).includes("outer-nine")).length === 1,
+      "overview: the Team card shows an outsider's agent in a row of its own, from outside " + JSON.stringify(otNames));
+    await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+  }
   await go("#/maintainer/maity/team"); for (let k = 0; k < 4; k++) await tick();
   expect(teamTabs().length === 2 && teamTabs()[0].getAttribute("aria-current") === "page", "members: the Team page's tabs, Members marked");
 
@@ -19528,6 +19549,26 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await go("#/maintainer"); for (let k = 0; k < 4; k++) await tick();
   expect(text(pvView()).includes("@maintainer · you") && text(pvView()).includes("Your projects") && pvProjects().length >= 1,
     "person: one's own handle is oneself, with one's projects");
+  // Where one's agents work from outside (tsk-qjszqrnqxssd): one's own page and /agents list each membership with trust
+  // outside from GET /agents, the project linked to its address; with none, no section.
+  {
+    const osAgent = win.Maity.api.fixturesLive()["agents.json"].items.find((a) => a.id === "agt-x");
+    const osWas = osAgent.memberships;
+    const osSec = () => main.querySelector("section.outside-agents");
+    const osSaid = () => (osSec() ? [text(osSec().querySelector("h3")), osSec().querySelectorAll("li").map(text), osSec().querySelector("li a").attrs.href] : null);
+    const osWant = (said) => !!said && said[0] === "Your agents in projects you are not in" && said[1].length === 1
+      && said[1][0].includes("visitor/open-lab") && said[1][0].includes("Spare") && said[1][0].includes("from outside · coder") && said[2].endsWith("/visitor/open-lab");
+    await go("#/maintainer"); for (let k = 0; k < 4; k++) await tick();
+    const osNone = !!osSec();
+    osAgent.memberships = osWas.concat([{ project: "visitor/open-lab", trust: "outside", role: "coder" }]);
+    await go("#/wolfgang"); await go("#/maintainer"); for (let k = 0; k < 6; k++) await tick();
+    const osOwn = osSaid();
+    await go("#/agents"); for (let k = 0; k < 6; k++) await tick();
+    const osList = osSaid();
+    osAgent.memberships = osWas;
+    expect(!osNone && osWant(osOwn) && osWant(osList),
+      "outside agents: one's own page and /agents say where one's agent works from outside, none without " + JSON.stringify([osNone, osOwn, osList]));
+  }
   win.Maity.api.get = pvGet;
   // An agent's owner sets whom it reports to without members:admin (§2.3, tsk-0s3gztb6jba7): Manage on Members, and on Agents.
   const orGet = win.Maity.api.get, orPatch = win.Maity.api.patch;

@@ -843,6 +843,14 @@
     "en": "bec638b32fbc01f7",
     "text": "7a567caed3a17598"
   },
+  "agents.outside.hint": {
+    "en": "1ff20b4078bcf447",
+    "text": "ad3a5e959feaaeff"
+  },
+  "agents.outside.title": {
+    "en": "babfaa3ad1ab6363",
+    "text": "c10ef94796e91503"
+  },
   "agents.project.hint": {
     "en": "ef61ab5d1a64a967",
     "text": "25c1324b26eac035"
@@ -20978,6 +20986,10 @@
   "trust.word.member": {
     "en": "68884b2d004b2e09",
     "text": "621e0ea037ded0d9"
+  },
+  "trust.word.outside": {
+    "en": "4093f33612e2931c",
+    "text": "05671ca6dba083fd"
   },
   "trust.word.owner": {
     "en": "622f06cbcd2e7e61",

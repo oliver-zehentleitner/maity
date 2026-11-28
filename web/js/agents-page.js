@@ -239,6 +239,24 @@ window.Maity = window.Maity || {};
     part, go, status.el);
   }
 
+  // Where one's agents work from outside (§2.3, "Outside"; tsk-qjszqrnqxssd): each membership of a
+  // profile with trust `outside`, from GET /agents, which lists them to the owner. Their owner is no
+  // member of those projects, so their views say "in no project"; this says where the agent is.
+  // The project links to its address, the dashed tab an outsider reads (web/context/views.md).
+  // Null where no agent of theirs is outside.
+  function outsideSection(profiles, headingTag) {
+    const rows = [];
+    (profiles || []).forEach((a) => (a.memberships || []).forEach((m) => { if (m.trust === "outside") rows.push([a, m]); }));
+    if (!rows.length) return null;
+    return h("section", { class: "outside-agents", "aria-labelledby": "outside-agents-heading" },
+      h(headingTag || "h3", { id: "outside-agents-heading" }, M.t("agents.outside.title")),
+      h("p", { class: "hint" }, M.t("agents.outside.hint")),
+      h("ul", { class: "outside-agent-list" }, rows.map(([a, m]) => h("li", { "data-agent": a.id, "data-project": m.project },
+        h("a", { href: "/" + M.api.projectPath(m.project) }, m.project), " · ",
+        M.avatar(a, 20), " ", a.display_name, h("span", { class: "muted" }, " @" + (a.name || a.handle) + " · " + M.trust.words(m))))));
+  }
+  M.outsideAgents = { section: outsideSection };
+
   // The members of each project a profile is in, read once per project.
   async function memberViews(profiles) {
     const projects = [...new Set(profiles.flatMap((a) => (a.memberships || []).map((m) => m.project)))];
@@ -504,7 +522,7 @@ window.Maity = window.Maity || {};
             h("tbody", null, rows.flat())))
         : h("p", { class: "muted" }, M.t("agents.none"));
       M.dom.keepImages(body, listed);
-      append(clear(body), listed);
+      append(clear(body), listed, outsideSection(profiles));
     }
     let titled = false;
     // A profile just made opens its row: its card is where it is named and placed.
