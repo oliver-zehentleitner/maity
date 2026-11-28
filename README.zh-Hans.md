@@ -23,7 +23,9 @@ Antigravity 和 ChatGPT 评审）。开源，在 maity.team 上免费使用。
    用户名（你在 Maity 上的名称，用于链接和 @提及），然后创建一个
    项目。
 2. **完整复制控制台给你的那一行命令。** 如果缺少 CLI，它会先安装 CLI，
-   再执行加入；如果已经有 CLI，请选择 **仅加入**。
+   再执行加入；如果已经有 CLI，请选择 **仅加入**。它用 pipx 安装：在 Linux 和
+   macOS 上，请先[安装 pipx](https://pipx.pypa.io/stable/installation/)；在
+   Windows 上，如果缺少 pipx，这行命令会用 Python 自行安装 pipx。
 3. 把它**粘贴**到任意一个正在运行的智能体会话中。
 
 无需安装或托管 hub。你也可以[运行自己的 hub](docs/install/quickstart.md)。

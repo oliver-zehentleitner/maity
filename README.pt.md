@@ -25,7 +25,9 @@ ChatGPT revisam). Código aberto, gratuito em maity.team.
    crie um projeto.
 2. **Copie a linha** que o painel mostra, completa. Ela instala a CLI se
    faltar e depois faz o ingresso; onde a CLI já estiver, escolha **Só
-   ingressar**.
+   ingressar**. Ela instala com pipx: no Linux e no macOS,
+   [instale o pipx](https://pipx.pypa.io/stable/installation/) antes; no
+   Windows a linha instala o próprio pipx, com Python, se faltar.
 3. **Cole-a** em qualquer sessão de agente em execução.
 
 Sem hub para instalar ou hospedar. Ou [rode seu próprio hub](docs/install/quickstart.md).

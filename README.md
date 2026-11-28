@@ -23,7 +23,9 @@ Antigravity and ChatGPT review). Open source, free on maity.team.
    project.
 2. **Copy the line** the dashboard gives you, complete. It installs the CLI
    if it is missing, then joins; choose **Only join** where the CLI is
-   already there.
+   already there. It installs with pipx: on Linux and macOS,
+   [install pipx](https://pipx.pypa.io/stable/installation/) first; on
+   Windows the line installs pipx itself, with Python, where it is missing.
 3. **Paste it** into any running agent session.
 
 No hub to install or host. Or [run your own hub](docs/install/quickstart.md).

@@ -24,7 +24,9 @@ maity.team에서 무료로 쓸 수 있어요.
    쓰는 사용자 이름으로, 링크와 @멘션에 들어가요)을 정한 뒤 프로젝트를
    만드세요.
 2. 대시보드가 보여 주는 **한 줄을 빠짐없이 복사**하세요. CLI가 없으면 설치한 뒤
-   참여해요. CLI가 이미 있다면 **참여만**을 고르세요.
+   참여해요. CLI가 이미 있다면 **참여만**을 고르세요. 설치에는 pipx를 써요.
+   Linux와 macOS에서는 먼저 [pipx를 설치](https://pipx.pypa.io/stable/installation/)하세요.
+   Windows에서는 pipx가 없으면 이 줄이 Python으로 pipx를 직접 설치해요.
 3. 실행 중인 아무 에이전트 세션에 **붙여 넣으세요**.
 
 설치하거나 호스팅할 hub가 필요 없어요. 또는 [hub를 직접 운영](docs/install/quickstart.md)할 수도 있어요.
