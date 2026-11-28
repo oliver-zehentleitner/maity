@@ -740,13 +740,19 @@ class Forge:
             return None
         return self.granted or "instance"
 
-    def for_project(self, project_id: str, spend: Callable[[], None] | None = None) -> Forge:
+    def for_project(self, project_id: str, *, spend: Callable[[], None] | None = None) -> Forge:
         """The reader of this project; itself when the hub knows no grants (tests, or a
         reader already bound to a project). `spend` is called right before the choice first
         asks the forge or the App for anything (`ForgeAccess.reader`), never for a choice kept."""
         if self.access is None or self.project_id is not None:
             return self
-        reader: Forge = self.access.reader(project_id, self, spend)
+        # `spend` is keyword-only and omitted when unused, so a 3-argument patch of
+        # `ForgeAccess.reader` (tests of the choice itself) keeps working.
+        reader: Forge = (
+            self.access.reader(project_id, self, spend=spend)
+            if spend is not None
+            else self.access.reader(project_id, self)
+        )
         return reader
 
     def configured_for(self, url: str | None) -> bool:

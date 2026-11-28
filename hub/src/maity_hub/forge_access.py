@@ -104,7 +104,7 @@ class ForgeAccess:
         ] = OrderedDict()
 
     def reader(
-        self, project_id: str, base: forge.Forge, spend: Callable[[], None] | None = None
+        self, project_id: str, base: forge.Forge, *, spend: Callable[[], None] | None = None
     ) -> forge.Forge:
         """`spend`, when given, is called right before the choice first needs an outbound call
         (the App's installation, an installation's token, a read with the owner's token), at
@@ -123,7 +123,7 @@ class ForgeAccess:
         ):
             return kept[2]
         try:
-            chosen, until = self._choose(project_id, facts, base, spend)
+            chosen, until = self._choose(project_id, facts, base, spend=spend)
         except forge.ForgeUnavailableError:
             # The forge did not answer the choice: a reader without a token, whose reads
             # fail as unavailable (or read a public repository anonymously); kept for
@@ -208,6 +208,7 @@ class ForgeAccess:
         project_id: str,
         facts: _Facts,
         base: forge.Forge,
+        *,
         spend: Callable[[], None] | None = None,
     ) -> tuple[forge.Forge, datetime | None]:
         """The reader, and until when it may be kept at most (None: KEEP_SECONDS only)."""
@@ -223,7 +224,7 @@ class ForgeAccess:
             facts.token is not None and facts.token[0] == "active"
         )
         if facts.confirmed:
-            via_app, owner_reason, until, served = self._by_app(facts, repository, spend)
+            via_app, owner_reason, until, served = self._by_app(facts, repository, spend=spend)
             if via_app is not None:
                 bound = self._bound(base, project_id, repository, "app", via_app)
                 # only a link on a forge organisation keeps its grant for a time (`_by_org_link`),
@@ -237,7 +238,7 @@ class ForgeAccess:
                 return bound, until
             # A link that serves nothing is not the project's source: the choice goes on with
             # the owner's token, then the operator's where it may serve (§11.4).
-            via_token, token_reason = self._by_token(facts, repository, spend)
+            via_token, token_reason = self._by_token(facts, repository, spend=spend)
             if via_token is not None:
                 grant = (facts.owner_id, _digest(facts.token[2])) if facts.token else None
                 bound = self._bound(base, project_id, repository, "owner_token", via_token, grant)
@@ -257,7 +258,11 @@ class ForgeAccess:
         return instance, until
 
     def _by_app(
-        self, facts: _Facts, repository: str, spend: Callable[[], None] | None = None
+        self,
+        facts: _Facts,
+        repository: str,
+        *,
+        spend: Callable[[], None] | None = None,
     ) -> tuple[str | None, str | None, datetime | None, forge_links.Link | None]:
         """An installation token when the owner's linked installation covers the
         repository; else None and the reason it no longer does, if it once did; until
@@ -361,7 +366,7 @@ class ForgeAccess:
             wakeups.forget_token_everywhere(conn, self.app, link.installation_id)
 
     def _by_token(
-        self, facts: _Facts, repository: str, spend: Callable[[], None] | None = None
+        self, facts: _Facts, repository: str, *, spend: Callable[[], None] | None = None
     ) -> tuple[str | None, str | None]:
         """The owner's token when a read of the repository with it answers."""
         if facts.token is None or self.secret_key is None:

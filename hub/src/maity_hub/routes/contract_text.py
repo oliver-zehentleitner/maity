@@ -54,7 +54,7 @@ def read_contract(slug: str, card_id: str, request: Request, caller: AnyCaller) 
         raise _nothing("contract.section", "unset", "the card names no section")
     project = mine.project
     spend = contract_text.spent_once(_spender(mine))  # one per request, from the choice on
-    fg = reader_of(request).for_project(project.id, spend)
+    fg = reader_of(request).for_project(project.id, spend=spend)
     if not fg.configured_for(project.repository_url):
         raise _refusal(forge.unread_reason(fg, project.repository_url), mine, caller)
     # Only the project's own repository (§6.13): the card names a path in it, never another.
@@ -93,7 +93,7 @@ def read_whole_contract(slug: str, request: Request, caller: AnyCaller) -> Respo
     project = mine.project
     path = (project.settings or {}).get("contract_path") or contract_text.DEFAULT_PATH
     spend = contract_text.spent_once(_spender(mine))  # one per request, from the choice on
-    fg = reader_of(request).for_project(project.id, spend)
+    fg = reader_of(request).for_project(project.id, spend=spend)
     if not fg.configured_for(project.repository_url):
         raise _refusal(forge.unread_reason(fg, project.repository_url), mine, caller)
     repository = forge.repository_of(project.repository_url)
