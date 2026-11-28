@@ -18478,6 +18478,73 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         && !main.querySelector("nav.team-tabs") && !main.querySelectorAll("a").some((a) => (a.getAttribute("href") || "").endsWith("/stranger/tool/agents")),
         "outsider: the Team has no write control: no Invite user, no Only my agents, no Chat, no Manage (their own agent's neither), no Organisation tab, no way to join an agent");
     }
+    // The direct chat of one's own agent from outside (trust outside) with its owner, who is no member (§9.1,
+    // "An outsider's agent and its owner"; tsk-0mm651tfss4a): the Chat tab and the chat open in the dashed tab,
+    // the messages drawn, a message sent to the conversation; no file, no meat-proxy switch. The hub's answers
+    // for that chat are stood in for here; without an agent from outside there is no Chat tab.
+    {
+      const ocGet = M_.api.get, ocAll = M_.api.getAll, ocPost = M_.api.post;
+      const ocSent = [];
+      const ocMsgs = [{ seq: 900, from: "agt-tool-mine", body: "Hello from Helper", sent_at: "2026-11-28T20:00:00Z", delivered_at: "2026-11-28T20:00:00Z", verdicts: [] }];
+      const ocConv = { kind: "direct", id: "agt-tool-mine", agent_id: "agt-tool-mine", unread: 1, last_message_at: "2026-11-28T20:00:00Z",
+        last_message: { seq: 900, from: "agt-tool-mine", body: "Hello from Helper" },
+        participants: [{ member_id: "hum-maintainer", kind: "human", handle: "maintainer", meat_proxy_lead: false, meat_proxy_chat: null },
+          { member_id: "agt-tool-mine", kind: "agent", handle: "helper" }] };
+      let ocTrust = "outside";
+      const ocOutside = (r) => Object.assign({}, r, { items: r.items.map((m) => (m.id === "agt-tool-mine" ? Object.assign({}, m, { trust: ocTrust }) : m)) });
+      const ocConvs = /^\/projects\/stranger\/tool\/conversations(\?|$)/;
+      const ocMsgPath = /^\/projects\/stranger\/tool\/conversations\/agt-tool-mine\/messages/;
+      M_.api.get = (p, o) => (p === "/projects/stranger/tool/members" ? ocGet(p, o).then(ocOutside)
+        : ocConvs.test(p) ? Promise.resolve({ items: [ocConv], next_cursor: null })
+        : ocMsgPath.test(p) ? Promise.resolve({ items: ocMsgs.slice(), cursor: 900, earlier: null })
+        : ocGet(p, o));
+      M_.api.getAll = (p, f) => (p === "/projects/stranger/tool/members" ? ocAll(p, f).then(ocOutside)
+        : ocConvs.test(p) ? Promise.resolve({ items: [ocConv], next_cursor: null }) : ocAll(p, f));
+      M_.api.post = (p, b) => {
+        if (!ocMsgPath.test(p)) return ocPost(p, b);
+        ocSent.push([p, b]);
+        return Promise.resolve({ seq: 901, from: "hum-maintainer", body: b.body, sent_at: "2026-11-28T20:01:00Z", delivered_at: null, verdicts: [] });
+      };
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/stranger/tool/chat/agt-tool-mine"); for (let k = 0; k < 8; k++) await tick();
+      const ocPane = main.querySelector("section.chat-pane");
+      const ocTabs = otShown().map((x) => x[0]);
+      expect(ocTabs.includes("Chat") && ocPane && text(ocPane).includes("Hello from Helper") && !text(ocPane).includes("undefined") && byId("chat-text")
+        && !ocPane.querySelector(".attach") && !ocPane.querySelector(".attach-button") && !ocPane.querySelector(".meat-chat"),
+        "outside chat: the owner who is no member gets the Chat tab and the chat with their agent from outside, its messages, no file and no meat-proxy switch "
+        + JSON.stringify([ocTabs, !!ocPane, ocPane && text(ocPane).slice(0, 120)]));
+      byId("chat-text").value = "Hi Helper";
+      ocPane.querySelector("form.compose").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+      expect(JSON.stringify(ocSent) === JSON.stringify([["/projects/stranger/tool/conversations/agt-tool-mine/messages", { body: "Hi Helper" }]])
+        && text(main.querySelector("section.chat-pane")).includes("Hi Helper"),
+        "outside chat: the owner's message goes to the conversation's messages and is drawn " + JSON.stringify(ocSent));
+      // The bell item (account record outside_chat) leads to that chat; another item of a project one is no member of to /all.
+      const ocBell = M_.notify.linkOf({ kind: "chat", project: { full_name: "stranger/tool", member: false }, target: { type: "conversation", id: "agt-tool-mine" } });
+      const ocOther = M_.notify.linkOf({ kind: "mention", project: { full_name: "stranger/tool", member: false }, target: { type: "task", id: "tsk-t001" } });
+      expect(ocBell === "/stranger/tool/chat/agt-tool-mine" && ocOther === "/all",
+        "outside chat: the owner's bell item opens the chat at the project's address, any other item of a project they are not in /all " + JSON.stringify([ocBell, ocOther]));
+      // Chats lists the chat beside the member projects' (GET /me/conversations), in the outsider's context, and opens it there.
+      const ocMeAll = M_.api.getAll;
+      M_.api.getAll = (p, f) => (p === "/me/conversations?observed=true"
+        ? ocMeAll(p, f).then((r) => Object.assign({}, r, { items: r.items.concat([Object.assign({}, ocConv, { project: { full_name: "stranger/tool", name: "Tool", member: false } })]) }))
+        : ocMeAll(p, f));
+      await go("#/chats"); for (let k = 0; k < 8; k++) await tick();
+      const ocRow = main.querySelectorAll("a.conv").find((a) => (a.getAttribute("href") || "").endsWith("/chats/stranger/tool/agt-tool-mine"));
+      await go("#/chats/stranger/tool/agt-tool-mine"); for (let k = 0; k < 8; k++) await tick();
+      const ocChatsPane = main.querySelector("section.chat-pane");
+      expect(ocRow && text(ocRow).includes("Helper") && ocChatsPane && text(ocChatsPane).includes("Hello from Helper") && !ocChatsPane.querySelector(".meat-chat"),
+        "outside chat: Chats lists the chat with the agent from outside and opens it, no meat-proxy switch " + JSON.stringify([!!ocRow, ocChatsPane && text(ocChatsPane).slice(0, 80)]));
+      M_.api.getAll = ocMeAll;
+      // Their agent there as a member (not from outside): no Chat tab, and its chat is no page for them.
+      ocTrust = "member";
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/stranger/tool/chat/agt-tool-mine"); for (let k = 0; k < 8; k++) await tick();
+      const ocTabsMember = otShown().map((x) => x[0]);
+      expect(!ocTabsMember.includes("Chat") && !main.querySelector("section.chat-pane"),
+        "outside chat: without an agent from outside, no Chat tab and no chat for an outsider " + JSON.stringify(ocTabsMember));
+      M_.api.get = ocGet; M_.api.getAll = ocAll; M_.api.post = ocPost;
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+    }
     await go("#/stranger/tool/team/agt-tool-mine"); for (let k = 0; k < 6; k++) await tick();
     {
       const tabs = main.querySelectorAll("a.member-tab").map(text);

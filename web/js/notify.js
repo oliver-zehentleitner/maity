@@ -90,9 +90,12 @@ window.Maity = window.Maity || {};
     // A registration waiting for the instance admin (§16.4): Admin → Registration.
     if (t0.type === "registration") return "/admin/registration";
     const full = item.project && item.project.full_name;
+    const t = item.target || {};
+    // The direct chat of an outsider's agent with its owner, who is no member (§9.1, the account
+    // record `outside_chat`): the chat at the project's address, which opens for its owner there.
+    if (full && item.project.member === false && t.type === "conversation") return "/" + M.api.projectPath(full) + "/chat/" + encodeURIComponent(t.id);
     if (!full || item.project.member === false) return "/all";
     const base = "/" + M.api.projectPath(full) + "/";
-    const t = item.target || {};
     if (t.type === "conversation") return base + "chat/" + encodeURIComponent(t.id);
     if (t.type === "task") return base + "tasks/" + encodeURIComponent(t.id);
     if (t.type === "request") return base + "inbox/" + encodeURIComponent(t.id);

@@ -187,7 +187,7 @@ window.Maity = window.Maity || {};
   function conversations(ctx, currentId) {
     const ul = h("ul", { class: "chat-list" });
     const status = M.statusLine();
-    let mine = ctx.members.filter((m) => m.kind === "agent" && m.owner_id === ctx.me.id);
+    let mine = ownChatAgents(ctx, ctx.members);
     let byAgent = {};
     let groups = [];
     // Reading along at /observe/ (outsider): only one's agents' group chats are listed, so "no agents" is never true there.
@@ -221,7 +221,7 @@ window.Maity = window.Maity || {};
       byAgent = {};
       groups = [];
       list.items.forEach((c, i) => { c.rank = i; if (c.kind === "direct") byAgent[c.agent_id || c.id] = c; else groups.push(c); });
-      if (members) mine = members.items.filter((m) => m.kind === "agent" && m.owner_id === ctx.me.id);
+      if (members) mine = ownChatAgents(ctx, members.items);
       draw();
       status.done();
     }).catch((err) => status.fail(M.t("chat.read_failed.list"), err));
@@ -243,7 +243,8 @@ window.Maity = window.Maity || {};
     // nor one read along from outside the project.
     const closedProject = ctx.outsider || ctx.project.state === "archived";
     const el = h("nav", { class: "chat-list-pane", "aria-label": M.t("chat.conversations") },
-      h("div", { class: "toolbar chat-actions" }, h("h2", null, ctx.outsider ? M.t("chat.title.group_chats") : M.t("chat.title")),
+      // An owner outside the project with an agent there has its direct chat in the list (§9.1): Chat.
+      h("div", { class: "toolbar chat-actions" }, h("h2", null, ctx.outsider && !mine.length ? M.t("chat.title.group_chats") : M.t("chat.title")),
         // A human guest creates no group chat (§2.3, §9.2).
         closedProject || M.trust.guest(ctx) ? null : iconLink("new-group", ctx.link("chat", "new"), M.t("chat.new_group"), M.icons.newGroup),
         // A message to the project is talk too (the maintainer's wish,
@@ -917,8 +918,12 @@ window.Maity = window.Maity || {};
 
   // given.list: a conversation list of the caller's (the global chat's,
   // js/chats.js), which refreshes itself; the project's own otherwise.
+  // One's own agents with a direct chat here: every one for a member, only those from outside (trust
+  // `outside`) for an owner who is no member (§9.1, "An outsider's agent and its owner").
+  const ownChatAgents = (ctx, members) => members.filter((m) => m.kind === "agent" && m.owner_id === ctx.me.id
+    && (!M.trust.outsider(ctx) || m.trust === "outside"));
   M.views.chat = async function (ctx, root, args, given) {
-    const mine = ctx.members.filter((m) => m.kind === "agent" && m.owner_id === ctx.me.id);
+    const mine = ownChatAgents(ctx, ctx.members);
     const agent = args[0] ? mine.find((m) => m.id === args[0]) : null;
     const list = (given && given.list) || conversations(ctx, args[0] || null);
     // given.holder: where the pane goes, for the caller to put in place when it is ready.
@@ -982,7 +987,10 @@ window.Maity = window.Maity || {};
     // The human party deletes a file of the chat (§8.7), whoever sent it.
     // The human party gives a verdict on the agent's messages (§9.7).
     const verdictDraws = new Map();
-    const drawOpts = { onRedact: ctx.canAdmin ? redactDirect : null, canDeleteFile: () => true, target: M.route.seqTarget(), verdictPath: path, verdictDraws };
+    // An owner outside the project (§9.1, "An outsider's agent and its owner"): no file in this chat,
+    // no removal (`observer`), no meat-proxy switch and no project mention; the rest as any direct chat.
+    const outsideOwner = M.trust.outsider(ctx);
+    const drawOpts = { onRedact: ctx.canAdmin ? redactDirect : null, canDeleteFile: () => !outsideOwner, target: M.route.seqTarget(), verdictPath: path, verdictDraws };
     let draw = timeline(ctx, pending, firstUnread, quote, drawOpts);
     const messages = h("ol", { class: "messages", "aria-live": "polite" });
     // Everything loaded drawn again as one timeline (days, groups): after
@@ -1084,6 +1092,23 @@ window.Maity = window.Maity || {};
     }
 
     const mentions = (e) => isChat(e) && e.payload.conversation_id === agent.id && !shown.has(e.seq);
+    // What came after the newest message drawn, read on an event or on the round below.
+    async function readNew() {
+      try {
+        const fresh = await M.api.get(path + "?after=" + encodeURIComponent(cursor));
+        // Someone else's message never pulls a reader who scrolled up down.
+        fresh.items.forEach((m) => add(m, m.from === ctx.me.id));
+        if (fresh.cursor && fresh.cursor > cursor) cursor = fresh.cursor;
+        pollStatus.done();
+        // The list read on the same event may predate this read.
+        list.refresh(false);
+      } catch (err) {
+        pollStatus.fail(M.t("chat.read_failed.new"), err);
+      }
+    }
+    // An owner outside the project reads no events feed there (§2.3): in its dashed tab the chat reads
+    // what came after on the list's round, and on Chats the notifications stream says so (js/chats.js).
+    if (outsideOwner && !given) ctx.every(LIST_MS, () => (document.visibilityState === "hidden" ? null : readNew().then(checkDelivery)));
     ctx.onEvents(async (events) => {
       // The global chat has no feed to say what changed in what is shown: it
       // asks for the newest page again (before=, which marks nothing read)
@@ -1098,17 +1123,7 @@ window.Maity = window.Maity || {};
         .forEach((e) => M.attachments.markDeleted(messages, e.payload.attachment_id));
       if (events.some((e) => e.actor && e.actor.member_id === agent.id)) await checkDelivery();
       if (!events.some(mentions)) return;
-      try {
-        const fresh = await M.api.get(path + "?after=" + encodeURIComponent(cursor));
-        // Someone else's message never pulls a reader who scrolled up down.
-        fresh.items.forEach((m) => add(m, m.from === ctx.me.id));
-        if (fresh.cursor && fresh.cursor > cursor) cursor = fresh.cursor;
-        pollStatus.done();
-        // The list read on the same event may predate this read.
-        list.refresh(false);
-      } catch (err) {
-        pollStatus.fail(M.t("chat.read_failed.new"), err);
-      }
+      await readNew();
     });
     // One page per nudge, newest first, walking back over what is shown and
     // starting at the newest again once it reached the oldest.
@@ -1180,7 +1195,8 @@ window.Maity = window.Maity || {};
     // A short handle or owner/handle, either with an instance's #id (§6.17).
     const MENTIONED = /(^|[^A-Za-z0-9_.@/+-])@([a-z0-9-]*[a-z0-9](?:\/[a-z0-9-]*[a-z0-9])?(?:#[2-9a-hjkmnp-z]{4,5})?)(?![A-Za-z0-9_])/;
     function hintMention() {
-      const found = MENTIONED.exec(withoutCode(text.value));
+      // An owner outside the project writes no project message, so the hint has nowhere to lead.
+      const found = outsideOwner ? null : MENTIONED.exec(withoutCode(text.value));
       clear(mentionHint);
       mentionHint.hidden = !found;
       if (!found) return;
@@ -1211,11 +1227,14 @@ window.Maity = window.Maity || {};
     }
 
     // Files go with the message (§8.7): uploaded when chosen or pasted, named when sent.
+    // None for an owner outside the project, whose chat takes no file (`outside_chat`): the picker
+    // offers none to an outsider's context already (js/attachments.js).
     const files0 = M.attachments ? M.attachments.picker(ctx, "chat") : null;
     if (files0) files0.pasteInto(text);
-    // The meat-proxy mode for this chat (§9.3), from one's own entry in the list's participants.
+    // The meat-proxy mode for this chat (§9.3), from one's own entry in the list's participants; not
+    // for an owner outside the project, whose chat has no such switch (not_found).
     const ownEntry = listed && (listed.participants || []).find((p) => p.member_id === ctx.me.id);
-    const meat = M.meatProxy ? M.meatProxy.toggle(ctx, ctx.base + "/conversations/" + encodeURIComponent(agent.id), ownEntry || null) : null;
+    const meat = M.meatProxy && !outsideOwner ? M.meatProxy.toggle(ctx, ctx.base + "/conversations/" + encodeURIComponent(agent.id), ownEntry || null) : null;
     async function send(e) {
       e.preventDefault();
       const body = text.value.trim();
@@ -1262,7 +1281,7 @@ window.Maity = window.Maity || {};
       pollStatus.el,
       append(composeForm,
         composeHead(composeForm, text, h("label", { for: "chat-text" }, M.t("chat.message"), h("span", { class: "visually-hidden" }, " " + M.t("chat.send_keys", { keys: M.dom.SEND_KEYS })))),
-        text, M.projectMentionPicker(ctx, text, { onPick: typedInChat }), mentionHint, files0 ? files0.el : null, actionRow(files0, button, meat, status)));
+        text, outsideOwner ? null : M.projectMentionPicker(ctx, text, { onPick: typedInChat }), mentionHint, files0 ? files0.el : null, actionRow(files0, button, meat, status)));
     // Sizing, scrolling and focus need the view in the page, which the
     // router does once this function has returned.
     window.setTimeout(() => {

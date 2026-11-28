@@ -133,7 +133,8 @@ window.Maity = window.Maity || {};
       const byAgent = {};
       const groups = [];
       items.forEach((c) => { if (c.kind === "direct") byAgent[c.agent_id || c.id] = c; else groups.push(c); });
-      const mine = pctx.members.filter((m) => m.kind === "agent" && m.owner_id === pctx.me.id);
+      // Outside a project, only one's agents that are there from outside have a chat with one (§9.1).
+      const mine = pctx.members.filter((m) => m.kind === "agent" && m.owner_id === pctx.me.id && (!pctx.outsider || m.trust === "outside"));
       read[slug] = { chats: P.chatsOf(pctx, mine, byAgent, groups), groups, items };
     }
     // One read across projects (docs/api.md §9.3, GET /me/conversations).
@@ -147,7 +148,15 @@ window.Maity = window.Maity || {};
       }
       const bySlug = {};
       list.items.forEach((c, i) => { c.rank = i; const slug = c.project && c.project.full_name; (bySlug[slug] = bySlug[slug] || []).push(c); });
-      Object.keys(pctxs).forEach((slug) => take(slug, bySlug[slug] || []));
+      // A project one is no member of, where an agent of one's own is from outside, lists its direct
+      // chat with them (§9.1, "An outsider's agent and its owner"; tsk-0mm651tfss4a): its context is the
+      // outsider's reads, made once. Only that chat is taken there; a group chat read along stays on
+      // /observe, as before.
+      const fresh = Object.keys(bySlug).filter((slug) => slug && !pctxs[slug] && !ctx.projects.some((p) => p.full_name === slug)
+        && bySlug[slug].some((c) => c.kind === "direct"));
+      await Promise.all(fresh.map((slug) => M.outsiderProjectContext(ctx, slug, chatLink)
+        .then((x) => { pctxs[slug] = x; }, () => null)));
+      Object.keys(pctxs).forEach((slug) => take(slug, (bySlug[slug] || []).filter((c) => !pctxs[slug].outsider || c.kind === "direct")));
       clear(failed);
     }
     // The cross-project chats, a list of their own (docs/api.md §9.5).
