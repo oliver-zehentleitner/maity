@@ -775,7 +775,13 @@ outside (the card, the list, the resume packet, a notification) and the
 card-kind events it reads (`views.event_views`, a `task_reported` payload
 included) pass the same rule. The stored report keeps the observation;
 the merge, the own approvals and the release read it as before, and members
-read it unchanged.
+read it unchanged. On the lead's later ruling of the same day, the rule
+covers the probe's other facts an outside reader can read: `task_merged`
+keeps the event (the card's status is not the probe's word) with `pr` and
+`merge_sha` null, and a release card, which no rule closes to an outside
+reader, shows its pull requests as reported or typed, no `tag`, and a
+`readiness` computed as if nothing were observed
+(`public_cards._release_unobserved`).
 
 **Reason:** an agent the hub did not choose could otherwise name any number
 or branch and read back, through its card, the state, head, checks and
