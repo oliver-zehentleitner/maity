@@ -1,9 +1,10 @@
-"""The three questions left open by round 1 of #2236 (JOINS_ON), each pinned as the hub answers
-it today (tsk-25n9d8a64w7a), with the joins switch on and off: what of the forge probe's
-observation of a pull request an agent with trust `outside` reports reaches it and its owner;
-what a group chat a human of the project adds it to opens to it and to its owner; and whether
-messages to `all`, to a role or to a trust reach it, and whether it may send them (docs/api.md
-§2.3 "Outside", "What it reads", "What it writes"; §6.6; §8.2; §9.2)."""
+"""The three questions left open by round 1 of #2236 (JOINS_ON), pinned by tests
+(tsk-25n9d8a64w7a), with the joins switch on and off: what of the forge probe's observation of
+a pull request an agent with trust `outside` reports reaches it and its owner (none, unless the
+hub last found the repository public: tsk-9hnwbv794z1c); what a group chat a human of the
+project adds it to opens to it and to its owner; and whether messages to `all`, to a role or to
+a trust reach it, and whether it may send them (it may not: tsk-9hnwbv794z1c) (docs/api.md §2.3
+"Outside", "What it reads", "What it writes"; §6.6; §8.2; §8.4; §9.2)."""
 
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from typing import Any
 import pytest
 from sqlalchemy import select, update
 
-from maity_hub import chat_gate, forge, probe
+from maity_hub import chat_gate, forge, probe, project_roles
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -65,20 +66,55 @@ def _reported(team: Team) -> str:
     return card_id
 
 
-def test_a_reported_pull_request_is_observed_and_its_state_is_on_the_card_it_and_its_owner_read(
-    team: Team, github: FakeGitHub, switch: str, make_client: ClientFactory
-) -> None:
-    """Today: the probe reads the pull request and the branch the agent named with the
-    project's own reader, whatever the hub last found of the repository's visibility, and
-    stores the forge's answer on the card's `report` (`observed`, `mismatch`). The agent reads
-    it on its card, and so does its owner, an outsider, through the outsider's card read. The
-    `probe_observed` event reaches neither: it is no kind the agent reads (§2.3), and the
-    outsider reads no events. The card's public page carries no report.
+def _stored(team: Team, card_id: str) -> dict[str, Any]:
+    """The card's report as the hub stores it, whoever reads it."""
+    with team.engine.connect() as conn:
+        report: dict[str, Any] = conn.execute(
+            select(t.card.c.report).where(t.card.c.id == card_id)
+        ).scalar_one()
+    return report
 
-    Open for launch (tsk-25n9d8a64w7a, (a)): where that reader covers a private repository
-    (the namespace owner's grant), `observed` hands an agent the hub did not choose, and its
-    owner, the state, head and checks of a pull request or branch of a private repository,
-    and `mismatch` whether one exists, for any number or branch name it reports."""
+
+def _reports_from_outside(team: Team, card_id: str) -> list[dict[str, Any]]:
+    """Every report of the card a reader from outside reads: the agent's card, list and resume
+    packet and its `task_reported` events, and its owner's card and list (an outsider)."""
+    found = []
+    for reader in (team.agent, team.outsider):
+        found.append(reader.get(f"{P}/tasks/{card_id}").json()["report"])
+        listed = _items(reader.get(f"{P}/tasks"))
+        found += [card["report"] for card in listed if card["id"] == card_id]
+    claims = team.agent.resume().json()["claims"]
+    found += [card["report"] for card in claims if card["id"] == card_id]
+    events = _items(team.agent.get(f"{P}/events", params={"after": 0}))
+    found += [
+        e["payload"]
+        for e in events
+        if e["kind"] == "task_reported" and e["subject"] == {"type": "task", "id": card_id}
+    ]
+    assert len(found) == 6, found
+    return found
+
+
+@pytest.mark.parametrize("visibility", [False, None])
+def test_a_reported_pull_request_is_observed_and_its_state_reaches_neither_it_nor_its_owner(
+    team: Team,
+    github: FakeGitHub,
+    switch: str,
+    make_client: ClientFactory,
+    visibility: bool | None,
+) -> None:
+    """The probe reads the pull request and the branch the agent named with the project's own
+    reader, also on a private repository (the namespace owner's grant), and stores the forge's
+    answer on the card's `report` (`observed`, `mismatch`): the merge and the own approvals
+    read it. A reader from outside — the agent and its owner, an outsider — reads that report
+    as it was written, `observed: null` and `mismatch: null`, on every path, while the hub did
+    not last find the repository public (`false`, or `null` before it looked): on its card, the
+    list, its resume packet and the `task_reported` events (tsk-9hnwbv794z1c). The
+    `probe_observed` event reaches neither: it is no kind the agent reads (§2.3), and the
+    outsider reads no events. The card's public page carries no report. Members read the
+    observation as before."""
+    with team.engine.begin() as conn:
+        conn.execute(update(t.project).values(repository_public=visibility))
     github.pull(7)
     github.branch("agent-b/probe")
     card_id = _reported(team)
@@ -86,15 +122,28 @@ def test_a_reported_pull_request_is_observed_and_its_state_is_on_the_card_it_and
     assert "/repos/acme/maity/pulls/7" in github.calls
     assert "/repos/acme/maity/branches/agent-b%2Fprobe" in github.calls
     expected = {"pr_state": "open", "pr_head_sha": SHA, "checks": "success"}
-    for reader in (team.agent, team.outsider):
-        report = reader.get(f"{P}/tasks/{card_id}").json()["report"]
-        assert report["mismatch"] is False
-        assert {k: report["observed"][k] for k in expected} == expected
-        assert report["observed"]["branch_head_sha"] == SHA
+    stored = _stored(team, card_id)
+    assert stored["mismatch"] is False and stored["observed"]["pr_state"] == "open"
+    # A `task_reported` payload that carried an observation is read without it too.
+    with team.engine.begin() as conn:
+        conn.execute(
+            update(t.event)
+            .where(t.event.c.kind == "task_reported", t.event.c.subject_id == card_id)
+            .values(payload={**stored, "status_before": "in_progress", "status_after": "review"})
+        )
+    for report in _reports_from_outside(team, card_id):
+        assert report["observed"] is None and report["mismatch"] is None, report
+        assert report["head"] == SHA and report["pr"]["number"] == 7  # its own report stays
     kinds = {e["kind"] for e in _items(team.agent.get(f"{P}/events", params={"after": 0}))}
     assert "probe_observed" not in kinds and "task_reported" in kinds
     _gone(team.outsider.get(f"{P}/events", params={"after": 0}))
-    # The counter-check: the project's owner reads the event the agent does not.
+    # The counter-check: the project's owner and a member's agent read the observation, and
+    # the owner the event the agent does not.
+    for member in (team.owner, team.member):
+        report = member.get(f"{P}/tasks/{card_id}").json()["report"]
+        assert report["mismatch"] is False
+        assert {k: report["observed"][k] for k in expected} == expected
+        assert report["observed"]["branch_head_sha"] == SHA
     owners = {e["kind"] for e in _items(team.owner.get(f"{P}/events", params={"after": 0}))}
     assert "probe_observed" in owners
     page = make_client().get(f"/api/v1/public/pages{P[len('/projects') :]}/tasks/{card_id}")
@@ -103,17 +152,59 @@ def test_a_reported_pull_request_is_observed_and_its_state_is_on_the_card_it_and
     assert SHA not in page.text
 
 
-def test_a_pull_request_the_forge_does_not_have_is_told_to_it_as_a_mismatch(
+def test_a_pull_request_the_forge_does_not_have_is_no_mismatch_told_to_it_or_its_owner(
     team: Team, github: FakeGitHub, switch: str
 ) -> None:
     """The existence answer of (a): a number the forge does not answer reads `found: false`,
-    so the card the agent reads says `mismatch: true` with no state, where an existing one says
-    `false`."""
+    so the stored report says `mismatch: true` with no state. A reader from outside reads
+    `mismatch: null` and `observed: null`, as for a pull request that exists, so the answer
+    tells it nothing of whether the private repository has it (tsk-9hnwbv794z1c); a member
+    reads the mismatch."""
     github.branch("agent-b/probe")  # no pull request 7
     card_id = _reported(team)
     assert probe.observe_report(team.engine, READER, card_id) is True
-    report = team.agent.get(f"{P}/tasks/{card_id}").json()["report"]
-    assert report["mismatch"] is True and report["observed"]["pr_state"] is None
+    stored = _stored(team, card_id)
+    assert stored["mismatch"] is True and stored["observed"]["pr_state"] is None
+    for report in _reports_from_outside(team, card_id):
+        assert report["observed"] is None and report["mismatch"] is None, report
+    for member in (team.owner, team.member):
+        report = member.get(f"{P}/tasks/{card_id}").json()["report"]
+        assert report["mismatch"] is True and report["observed"]["pr_state"] is None
+
+
+def test_a_report_without_code_reads_from_outside_as_it_was_written(
+    team: Team, github: FakeGitHub, switch: str
+) -> None:
+    """A report without code is never probed and says `mismatch: false` (§6.6); a reader from
+    outside reads it so too, the report as written."""
+    card_id = team.card("Advice from outside")
+    given = team.owner.post(f"{P}/tasks/{card_id}/claim", {"holder": team.agent.id})
+    assert given.status_code == 200, given.text
+    body = {"summary": "No code here.", "code": False, "pr_status": "none"}
+    stored = team.agent.post(f"{P}/tasks/{card_id}/report", body)
+    assert stored.status_code == 200, stored.text
+    assert probe.observe_report(team.engine, READER, card_id) is False
+    for report in _reports_from_outside(team, card_id):
+        assert report["observed"] is None and report["mismatch"] is False, report
+
+
+def test_while_the_repository_was_last_seen_public_it_and_its_owner_read_the_observation(
+    team: Team, github: FakeGitHub, switch: str
+) -> None:
+    """While the hub last found the project's repository public, what the probe read is what
+    anyone reads on the forge: the agent and its owner read `observed` and `mismatch` as a
+    member does (tsk-9hnwbv794z1c)."""
+    with team.engine.begin() as conn:
+        conn.execute(update(t.project).values(repository_public=True))
+    github.pull(7)
+    github.branch("agent-b/probe")
+    card_id = _reported(team)
+    assert probe.observe_report(team.engine, READER, card_id) is True
+    for report in _reports_from_outside(team, card_id)[:5]:  # the event carries none
+        assert report["mismatch"] is False, report
+        assert report["observed"]["pr_state"] == "open" and report["observed"]["checks"] == (
+            "success"
+        )
 
 
 # --- (b) a group chat a human of the project adds it to -----------------------------------------
@@ -244,62 +335,88 @@ def test_no_message_reaches_it_to_all_a_role_a_trust_or_itself(team: Team, switc
 
 
 @pytest.mark.parametrize("firewall", ["on", "off"])
-def test_it_may_send_to_all_to_a_role_and_to_a_trust(
+def test_it_sends_only_to_itself_and_the_members_it_reads(
     team: Team,
     colleague: flow.Human,
     switch: str,
     firewall: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Today: its `POST …/events` takes `all`, a role and a trust as `to`, as a member's agent's
-    does; only a member or instance it names is held to the public page (§2.3 "What it
-    reads"). The humans those tokens name read it at once. Another owner's agent reads it at
-    once while the agent firewall is off (`MAITY_AGENT_FIREWALL`, off unless switched on);
-    with it on, only on its owner's yes (§9.6): the message waits for it and its owner gets one
-    `chat_access` request for the outsider's side. A role is checked against the project's
-    roles, so `unknown_role` tells it whether the project has a role of that name, one of its
-    own included, which no read open to it lists (`GET …/roles` is `not_found`)."""
+    """Its `POST …/events` names as `to` only itself and the members the public page names
+    (§2.3 "What it reads", §8.4; tsk-9hnwbv794z1c). `all`, any role and any trust are refused
+    with the same answer as a member it does not read, `invalid` with `to: not_a_member`,
+    before any role is looked up: a role the project has, one it does not have, its own and
+    one added later answer alike, so the answer tells it nothing of the project's roles,
+    which no read open to it lists (`GET …/roles` is `not_found`). Nothing is stored and
+    nobody is asked. With the agent firewall (§9.6) on and off."""
     monkeypatch.setattr(chat_gate, "ON", firewall == "on")
-    for to in ("all", "role:coder", "trust:admin", "trust:owner"):
-        said = team.agent.post(f"{P}/events", _message(to, f"from outside to {to}"))
-        assert said.status_code == 201, (to, said.text)
-    unknown = team.agent.post(f"{P}/events", _message("role:legal", "x"))
-    assert unknown.status_code == 400, unknown.text
-    assert unknown.json()["error"]["details"]["fields"] == {"to": "unknown_role"}
+    looked: list[Any] = []
+    names = project_roles.names
+
+    def counted(project: Any) -> Any:
+        looked.append(project)
+        return names(project)
+
+    monkeypatch.setattr(project_roles, "names", counted)
+    role = team.owner.get(f"{P}/members/{team.agent.id}").json()["role"]
+    refused = (
+        "all",
+        f"role:{role}",
+        "role:coder",
+        "role:legal",
+        "trust:admin",
+        "trust:owner",
+        "trust:member",
+        "trust:outside",
+        "trust:nonesuch",
+        "agt-000000000000",  # a member it does not read answers the same
+    )
+
+    def answers() -> list[tuple[int, Any]]:
+        return [
+            (said.status_code, said.json())
+            for said in (
+                team.agent.post(f"{P}/events", _message(to, f"from outside to {to}"))
+                for to in refused
+            )
+        ]
+
+    before = answers()
+    assert before[0][0] == 400 and before[0][1]["error"]["code"] == "invalid", before[0]
+    assert before[0][1]["error"]["details"] == {"fields": {"to": "not_a_member"}}
+    assert all(answer == before[0] for answer in before), before
     legal = {"name": "legal", "base": "reviewer", "description": "Checks licences"}
     assert flow.put_roles(team.owner, P, [legal]).status_code == 200
     _gone(team.agent.get(f"{P}/roles"))
-    known = team.agent.post(f"{P}/events", _message("role:legal", "x"))
-    assert known.status_code == 201, known.text
-    human = str(_items(colleague.get(f"{P}/events", params={"after": 0})))
-    assert "from outside to all" in human
-    owners = str(_items(team.owner.get(f"{P}/events", params={"after": 0})))
-    for to in ("all", "role:coder", "trust:admin", "trust:owner"):
-        assert f"from outside to {to}" in owners, to
-    member = str(_items(team.member.get(f"{P}/events", params={"after": 0})))
+    assert answers() == before  # a role added since answers as before
+    assert looked == []  # no role was looked up for it
     with team.engine.connect() as conn:
-        audiences = list(
-            conn.execute(
-                select(t.event.c.audience)
-                .where(t.event.c.kind == "message", t.event.c.actor_membership.is_not(None))
-                .order_by(t.event.c.seq)
-            ).scalars()
-        )
-        asked = conn.execute(select(t.request.c.to_human, t.request.c.proposal)).all()
-    mine = f"member:{team.agent.id}"
-    held = [f"held:{team.member.id}"] if firewall == "on" else []
-    assert audiences == [
-        ["all", mine, *held],
-        ["role:coder", mine, *held],
-        ["trust:admin", mine],
-        ["trust:owner", mine],
-        ["role:legal", mine],
-    ]
-    if firewall == "off":  # the member's agent reads both and nobody is asked
-        assert "from outside to all" in member and "from outside to role:coder" in member
-        assert asked == []
-    else:  # held for its owner's yes, who is asked once for the outsider's side
-        assert "from outside to" not in member
-        assert [(r.to_human, r.proposal["kind"], r.proposal["side"]) for r in asked] == [
-            (team.owner.id, "chat_access", team.outsider.id)
-        ]
+        stored = conn.execute(
+            select(t.event.c.payload, t.event.c.audience).where(
+                t.event.c.kind == "message", t.event.c.actor_membership.is_not(None)
+            )
+        ).all()
+        asked = conn.execute(select(t.request.c.id)).all()
+    assert stored == [] and asked == []
+    # What it may name: itself and a member it reads.
+    for to in (team.agent.id, team.member.id):
+        said = team.agent.post(f"{P}/events", _message(to, f"from outside to {to}"))
+        assert said.status_code == 201, (to, said.text)
+    member = str(_items(team.member.get(f"{P}/events", params={"after": 0})))
+    assert ("from outside to " + team.member.id in member) is (firewall == "off")
+    for reader in (colleague, team.owner):
+        text = str(_items(reader.get(f"{P}/events", params={"after": 0})))
+        for to in refused:
+            assert f"from outside to {to}'" not in text, to
+    # The counter-check: a member's agent names `all`, a role and a trust as before, and its
+    # unknown role is told to it as one.
+    looked.clear()
+    for to in ("all", "role:coder", "role:legal", "trust:admin", "trust:owner"):
+        said = team.member.post(f"{P}/events", _message(to, f"from a member to {to}"))
+        assert said.status_code == 201, (to, said.text)
+    unknown = team.member.post(f"{P}/events", _message("role:nonesuch", "x"))
+    assert unknown.status_code == 400, unknown.text
+    assert unknown.json()["error"]["details"]["fields"] == {"to": "unknown_role"}
+    assert looked != []
+    human = str(_items(colleague.get(f"{P}/events", params={"after": 0})))
+    assert "from a member to all" in human
