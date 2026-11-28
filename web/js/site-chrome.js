@@ -63,30 +63,37 @@ window.Maity = window.Maity || {};
   // maity_hub/shell.py `page_in_shell`): the same frame as drawn below, so a visitor without
   // script has the links. Drawn once the read answers, they are replaced by this file's own;
   // while the read is pending or fails, they stay. A view that leaves the frame removes them.
-  // Sign in (`next=`) and the footer's language links belong to the route that supplied the
-  // frame (`data-served-path`). A later enter() on another public path rewrites those while
-  // they stand, so a failed read after an in-app move does not send the visitor back (A2820).
+  // Sign in (`next=`) and the footer's language links belong to the route that stands
+  // (`data-served-path`). A later enter() rewrites only those two, from the current route's
+  // own path and query (only `lang` is replaced on a language link, as language() does once
+  // the frame is taken over), including a query-only change on the same path. Other anchors
+  // (an operator-configured header CTA to a project) stay as they are, so a failed read
+  // after an in-app move does not send the visitor back and does not retarget the CTA (A2820).
   function served() {
     return ["site-header", "site-footer"].map((id) => document.getElementById(id))
       .filter((el) => el && el.getAttribute("data-served-frame") != null);
   }
-  function retargetServed(path) {
-    if (!path || typeof path !== "string") return;
+  function retargetServed() {
+    const at = M.route && M.route.current ? M.route.current() : null;
+    const path = at && at.path;
+    if (!path) return;
     served().forEach((el) => {
-      const from = el.getAttribute("data-served-path");
-      if (!from || from === path) return;
-      el.querySelectorAll("a").forEach((a) => {
-        const href = a.getAttribute("href") || "";
+      const sign = el.querySelector("a.signin");
+      if (sign) {
+        const href = sign.getAttribute("href") || "";
         const cut = href.indexOf("#");
         const before = cut < 0 ? href : href.slice(0, cut);
         const hash = cut < 0 ? "" : href.slice(cut);
         if (/^\/login(?:\?|$)/.test(before) && /[?&]next=/.test(before)) {
-          a.setAttribute("href", before.replace(/([?&])next=[^&]*/, "$1next=" + encodeURIComponent(path)) + hash);
-          return;
+          sign.setAttribute("href", before.replace(/([?&])next=[^&]*/, "$1next=" + encodeURIComponent(path)) + hash);
         }
-        if (before === from || before.startsWith(from + "?")) {
-          a.setAttribute("href", path + before.slice(from.length) + hash);
-        }
+      }
+      el.querySelectorAll("p.langs a").forEach((a) => {
+        const tag = a.getAttribute("lang");
+        if (!tag) return;
+        const query = new URLSearchParams(at.query);
+        query.set("lang", tag);
+        a.setAttribute("href", path + "?" + query.toString());
       });
       el.setAttribute("data-served-path", path);
     });
@@ -215,7 +222,7 @@ window.Maity = window.Maity || {};
   // comes back to (a visitor's page).
   async function enter(current, drawn, options) {
     const mine = ++round;
-    retargetServed((options && options.next) || current);
+    retargetServed();
     // Every read holds the line back until it decides, also one a page starts itself without
     // render() (the login's language picker), after an earlier read failed and let it go.
     line(undefined, true);

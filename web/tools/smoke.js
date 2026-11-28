@@ -12315,10 +12315,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && lpLegal && lpLegal.querySelectorAll("a").map((a) => a.getAttribute("href") + "=" + text(a)).join() === "/impressum=Imprint",
     "frame: a failed read draws the login without it, the app's bar shown, the legal pages linked under the form, the product line at the end");
   win.Maity.api.get = frGet;
-  // A served frame (the hub put it in the first HTML) stays when the chrome read fails, scoped
-  // to the route that supplied it: a move to another public page rewrites Sign in and the
-  // languages; a later successful read takes it over; leave() removes it (A2820).
-  const frServed = (path) => {
+  // A served frame (the hub put it in the first HTML) stays when the chrome read fails: a move
+  // to another public page rewrites only Sign in and the language links, from that route's own
+  // query; an operator CTA is left pointing at the project it was set to; a later successful
+  // read takes it over; leave() removes it (A2820).
+  const frServed = (path, query) => {
     ["site-header", "site-footer"].forEach((id) => {
       const el = document.getElementById(id);
       if (el && el.getAttribute("data-served-frame") != null) el.remove();
@@ -12337,39 +12338,60 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     sign.setAttribute("href", "/login?lang=en&next=" + encodeURIComponent(path));
     sign.textContent = "Sign in";
     sh.appendChild(sign);
+    // An operator-configured header CTA to project A: retargeting must not rewrite it to B.
+    const cta = document.createElement("a");
+    cta.className = "btn btn-primary";
+    cta.setAttribute("href", "/stranger/tool");
+    cta.textContent = "Try it";
+    sh.appendChild(cta);
     const sf = mk("footer", "site-footer", "site-footer");
     const langs = document.createElement("p");
     langs.className = "langs";
     const de = document.createElement("a");
     de.setAttribute("lang", "de");
-    de.setAttribute("href", path + "?lang=de");
+    de.setAttribute("href", path + (query ? "?" + query + "&" : "?") + "lang=de");
     de.textContent = "Deutsch";
     langs.appendChild(de);
     sf.appendChild(langs);
     body.insertBefore(sh, main);
     body.insertBefore(sf, main.nextSibling);
     header.hidden = true;
-    return { sh, sf };
+    return { sh, sf, cta };
   };
   const frIsServed = (el) => !!(el && el.getAttribute("data-served-frame") != null);
+  const frSign = () => document.getElementById("site-header").querySelector("a.signin");
+  const frLang = () => document.getElementById("site-footer").querySelector("p.langs a");
+  const frCta = () => document.getElementById("site-header").querySelector("a.btn.btn-primary");
   win.Maity.api.get = (p) => (p.startsWith("/site/chrome") ? Promise.reject(Object.assign(new Error("down"), { status: 503 })) : frGet(p));
-  const frKept = frServed("/stranger/tool");
+  win.location.hash = "#/stranger/tool?report=1";
+  const frKept = frServed("/stranger/tool", "report=1");
   const frFirstFail = await win.Maity.siteChrome.enter("/stranger/tool", undefined, { next: "/stranger/tool" });
   expect(!frFirstFail && frIsServed(document.getElementById("site-header")) && frIsServed(document.getElementById("site-footer"))
     && document.getElementById("site-header") === frKept.sh
-    && document.getElementById("site-header").querySelector("a.signin").getAttribute("href") === "/login?lang=en&next=" + encodeURIComponent("/stranger/tool")
-    && document.getElementById("site-footer").querySelector("p.langs a").getAttribute("href") === "/stranger/tool?lang=de"
+    && frSign().getAttribute("href") === "/login?lang=en&next=" + encodeURIComponent("/stranger/tool")
+    && frLang().getAttribute("href") === "/stranger/tool?report=1&lang=de"
+    && frCta().getAttribute("href") === "/stranger/tool"
     && document.getElementById("site-header").getAttribute("data-served-path") === "/stranger/tool"
     && header.hidden === true,
     "frame: a failed first read keeps the served frame of this route, Sign in and the languages on it, the app's bar hidden");
+  win.location.hash = "#/alice/maity?flag=1";
   const frMovedFail = await win.Maity.siteChrome.enter("/alice/maity", undefined, { next: "/alice/maity" });
   expect(!frMovedFail && frIsServed(document.getElementById("site-header")) && document.getElementById("site-header") === frKept.sh
-    && document.getElementById("site-header").querySelector("a.signin").getAttribute("href") === "/login?lang=en&next=" + encodeURIComponent("/alice/maity")
-    && document.getElementById("site-footer").querySelector("p.langs a").getAttribute("href") === "/alice/maity?lang=de"
+    && frSign().getAttribute("href") === "/login?lang=en&next=" + encodeURIComponent("/alice/maity")
+    && frLang().getAttribute("href") === "/alice/maity?flag=1&lang=de"
+    && frCta().getAttribute("href") === "/stranger/tool"
     && document.getElementById("site-header").getAttribute("data-served-path") === "/alice/maity"
     && document.getElementById("site-footer").getAttribute("data-served-path") === "/alice/maity"
     && header.hidden === true,
-    "frame: a failed read after a move to another public page keeps the served frame and rewrites Sign in and the languages to the new route");
+    "frame: a failed read after a move to another public page keeps the served frame, rewrites Sign in and the languages from the new route's query, and leaves an operator CTA to project A");
+  win.location.hash = "#/alice/maity?tag=a&tag=b";
+  const frQueryOnly = await win.Maity.siteChrome.enter("/alice/maity", undefined, { next: "/alice/maity" });
+  expect(!frQueryOnly && frIsServed(document.getElementById("site-header")) && document.getElementById("site-header") === frKept.sh
+    && frSign().getAttribute("href") === "/login?lang=en&next=" + encodeURIComponent("/alice/maity")
+    && frLang().getAttribute("href") === "/alice/maity?tag=a&tag=b&lang=de"
+    && frCta().getAttribute("href") === "/stranger/tool"
+    && header.hidden === true,
+    "frame: a failed read after a query-only change on the same path rewrites the languages from the new query, including a repeated key, and leaves the operator CTA");
   win.Maity.api.get = (p) => (p.startsWith("/site/chrome") ? Promise.resolve(frModel({})) : frGet(p));
   const frTook = await win.Maity.siteChrome.enter("/alice/maity", undefined, { next: "/alice/maity" });
   const frTookHead = frHead(), frTookFoot = frFoot();

@@ -271,17 +271,20 @@ def answer(
 
 def _language_query(request: Request, extra: list[tuple[str, str]] | None = None) -> str:
     """The query the footer's language links keep, as `js/site-chrome.js` does: every pair
-    the request already has, except `lang` itself (each link then sets `lang=`). `extra`
-    comes first (`as=public` on a stored page served in the frame)."""
+    the request already has, including repeated keys, except `lang` itself (each link then
+    sets `lang=`). `extra` is added first for a key the request does not already carry
+    (`as=public` on a stored page served in the frame)."""
     from urllib.parse import quote
 
-    pairs: list[tuple[str, str]] = list(extra or [])
-    seen = {key for key, _ in pairs}
+    pairs: list[tuple[str, str]] = []
+    seen: set[str] = set()
     for key, value in request.query_params.multi_items():
-        if key == "lang" or key in seen:
+        if key == "lang":
             continue
         pairs.append((key, value))
         seen.add(key)
+    if extra:
+        pairs = [(key, value) for key, value in extra if key not in seen] + pairs
     return "&".join(f"{quote(key, safe='')}={quote(value, safe='')}" for key, value in pairs)
 
 

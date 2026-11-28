@@ -304,6 +304,22 @@ def test_the_footers_languages_keep_the_pages_query(world: World) -> None:
     ]
     assert kept
 
+    repeated = [
+        h
+        for _, h in Frame(world.anyone.get(f"{path}?tag=a&tag=b").text).footer
+        if h.startswith(f"{path}?tag=a&tag=b&lang=")
+    ]
+    assert repeated
+
+    framed_repeated = [
+        h
+        for _, h in Frame(
+            world.anyone.get(f"{path}?as=public&tag=a&tag=b").text, served=False
+        ).footer
+        if h.startswith("?as=public&tag=a&tag=b&lang=")
+    ]
+    assert framed_repeated
+
 
 def test_the_frame_is_part_of_the_pages_tag(world: World) -> None:
     """A change of the frame's words changes the bytes, so it changes the tag: a cache is never

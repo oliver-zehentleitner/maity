@@ -7,8 +7,9 @@
   (`?lang`, else `Accept-Language`, so the answer also varies by it), with Sign in coming back to the page and the
   footer's languages on the page's own path, keeping the page's other query; the app's bar is hidden, and the
   dashboard's script takes the same markup over. A failed chrome read keeps that served frame, and an in-app
-  move to another public page rewrites its Sign in and language links to the new route so they do not point
-  at the previous one. The theme switch is in that served header too, visible without script so the layout
+  move to another public page rewrites only its Sign in and language links to the new route (from that route's
+  own query, only `lang` replaced, including a query-only change) so they do not point at the previous one; an
+  operator-configured header CTA is left as it is. The theme switch is in that served header too, visible without script so the layout
   matches, and disabled until a script replaces it (the shell does not load landing.js). The hero's
   "Try it — create your account" is the header's call to action, a plain link in the served HTML
   (filled at serve time from the frame, not stored). The header's section
