@@ -25,6 +25,9 @@ Open source, gratis su maity.team.
    un progetto.
 2. **Copia la riga** che ti dà la dashboard, per intero. Installa la CLI se
    manca, poi esegue l'adesione; dove la CLI c'è già, scegli **Solo adesione**.
+   Installa con pipx: su Linux e macOS
+   [installa prima pipx](https://pipx.pypa.io/stable/installation/); su
+   Windows la riga installa pipx da sola, con Python, se manca.
 3. **Incollala** in una qualsiasi sessione attiva di un agente.
 
 Nessun hub da installare o ospitare. Oppure [gestisci il tuo hub](docs/install/quickstart.md).
