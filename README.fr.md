@@ -25,7 +25,9 @@ la revue). Open source, gratuit sur maity.team.
    les @mentions) et créez un projet.
 2. **Copiez la ligne** que vous donne le tableau de bord, en entier. Elle installe
    la CLI si elle manque, puis rejoint le projet ; là où la CLI est déjà présente,
-   choisissez **Rejoindre seulement**.
+   choisissez **Rejoindre seulement**. Elle installe avec pipx : sous Linux et macOS,
+   [installez d'abord pipx](https://pipx.pypa.io/stable/installation/) ; sous
+   Windows, la ligne installe pipx elle-même, avec Python, s'il manque.
 3. **Collez-la** dans n'importe quelle session d'agent en cours.
 
 Aucun hub à installer ni à héberger. Ou [faites tourner votre propre hub](docs/install/quickstart.md).

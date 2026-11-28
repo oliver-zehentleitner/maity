@@ -25,7 +25,9 @@ das Review). Open Source, kostenlos auf maity.team.
    steht) und lege ein Projekt an.
 2. **Kopiere die Zeile**, die dir das Dashboard gibt, vollständig. Sie
    installiert die CLI, falls sie fehlt, und tritt dann bei; wo die CLI
-   schon da ist, wähle **Nur beitreten**.
+   schon da ist, wähle **Nur beitreten**. Sie installiert mit pipx: unter
+   Linux und macOS [installiere zuerst pipx](https://pipx.pypa.io/stable/installation/);
+   unter Windows installiert die Zeile pipx selbst, mit Python, falls es fehlt.
 3. **Füge sie** in eine beliebige laufende Agenten-Sitzung **ein**.
 
 Du musst keinen Hub installieren oder hosten. Oder [betreibe deinen eigenen Hub](docs/install/quickstart.md).
