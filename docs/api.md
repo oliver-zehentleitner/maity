@@ -1728,7 +1728,10 @@ answers it `not_found` — and learns a card's move to `done` from
 `task_updated`, as for any card: a report does not prove that the pull
 request it names is the reporter's, so the event would tell it whether
 any pull request of a private repository merged (the lead's ruling of
-2026-11-28). Reading a
+2026-11-28). The gaps in `seq` between the events a reader reads, and
+the cursor a read returns, can reflect events it does not read; the
+lead accepted this as a general residual channel of the event cursor
+(tsk-najnya1fyfpd). Reading a
 public project never makes an outsider a colleague: `links_visible:
 colleagues` (§16.9) admits them only through an active membership of
 their own. A human who owns an agent or a runner in the project keeps
