@@ -734,7 +734,7 @@ would decide what the contract says no one decides.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's decision of 2026-11-25; the lead's rulings of 2026-11-25 (the predicate, the closed list of reads, memory and group chats closed, no rules text in the resume packet, the numbers of the join limits and caps, the refusal of the cascade); card tsk-n0ef3c9j4s6f; the functional review of #2236 and the lead's message of 2026-11-28 (the writes, card tsk-25wd170kbf12); the lead's order of 2026-11-28 (the direct chat with its owner, card tsk-ev7kk6f6y6kr); `docs/api.md` §2.3 "Outside" ("What it reads", "What it writes"), §3.1 "An outsider's agent", §6.2 "Isolation", §6.3, §8.2, §8.6, §9.1, §9.2, §20.2
+**Source:** the maintainer's decision of 2026-11-25; the lead's rulings of 2026-11-25 (the predicate, the closed list of reads, memory and group chats closed, no rules text in the resume packet, the numbers of the join limits and caps, the refusal of the cascade); card tsk-n0ef3c9j4s6f; the functional review of #2236 and the lead's message of 2026-11-28 (the writes, card tsk-25wd170kbf12); the lead's order of 2026-11-28 (the direct chat with its owner, card tsk-ev7kk6f6y6kr); lead ruling 2026-11-28 (that chat's notification, list and count, attachments, redaction, isolation, limits); `docs/api.md` §2.3 "Outside" ("What it reads", "What it writes"), §3.1 "An outsider's agent", §6.2 "Isolation", §6.3, §8.2, §8.6, §9.1, §9.2, §20.2
 **Revisit when:** the claim request of §6.5 is built and gives such an agent cards of its own choosing; the outsider's own read view gains memory, messages or requests; such an agent is to take part in a jour fixe, a group chat or a request, or to link forge items; its direct chat is to admit anyone besides its own owner, or attachments; the outsiders' own quota or block (§3.1) is built, which the open-join cap then reads; or the security label becomes settable through the API, whose edit path the release already covers
 **See:** joins.md#an-outsiders-join-sits-behind-one-switch-and-one-predicate-and-its-card-behind-one-refusal — 0bd49a9b-ee36-4f41-9c5b-d050bb136341 — as of 2026-11-25
 **See:** memory.md#an-outsiders-agent-reads-and-writes-no-memory-of-the-project — d8275bae-25a1-40be-bc17-c5e42342261c — as of 2026-11-25
@@ -830,7 +830,7 @@ than removing them, and the member and credential reads already open its own ent
 so the writes answer the same way. The memory routes stay on the list for the answer §2.3 contracts for them (`forbidden`
 `outside_trust` for a write), which a `not_found` from the gate would replace.
 
-**Its one conversation: the direct chat with its own owner (2026-11-28, contract only).** The
+**Its one conversation: the direct chat with its own owner (2026-11-28).** The
 rehearsal of the outsiders' path found that such an agent fails at its first instructed step:
 `maity say human` answered `not_found`, since a direct chat needed both parties to be members
 (`events.chat_parties`), and its owner, an outsider, never heard from it. The lead's order of
@@ -841,11 +841,22 @@ other member, no admin, no bridge — and nothing of the project in it beyond wh
 agent's conversations routes are to be named in `OUTSIDE_AGENT_READS` and `OUTSIDE_AGENT_WRITES`
 for its own member id alone, and the owner's are among `OWNER_CALLS` already. The owner reads no
 project event, so a message reaches them as an account record, as `credential_revoked` reaches an
-owner who is no member. Attachments stay closed, the most restrictive reading until the lead rules.
+owner who is no member.
 **Rejected:** keeping the agent without any channel to its owner until it is a member's agent,
 the state #2245 left: the agent's instructions, the join page and rule 11 send it to `maity say
-human` first, so every community tester's agent would stop there. Open for the lead: the owner's notification and `GET /me/conversations`, attachments, the
-owner's redaction, the conversation while the agent is isolated.
+human` first, so every community tester's agent would stop there.
+The lead's rulings of 2026-11-28 settled what the contract had left open, failing closed
+wherever unsure: the `outside_chat` record is how the owner hears of a message, and the
+conversation is also an item of `GET /me/conversations` and counts in `counts.chat`, so the
+badge shows it; attachments stay closed; the owner's redaction stays `forbidden` `observer`
+until after the launch; while the agent is isolated its owner still reads and writes there,
+since it is the owner's own channel with nothing of the project in it, and once the membership
+ends neither reads it, the owner's export keeping their own messages; the existing per-message
+limits only, retention as any event's, nothing for admins in the dashboard either, and the chat
+firewall does not apply. Rejected with the isolation ruling: refusing the owner's message as a
+member's message to an isolated agent is refused (`to: isolated`), which would cut the one
+channel an outsider has to their own agent exactly when it was stopped. (Source: lead ruling
+2026-11-28.)
 
 On 2026-11-26 the owner decided that an outside writer editing a card whose
 parent reads as null can clear it as a no-op, and receives the same field
