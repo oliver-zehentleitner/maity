@@ -758,7 +758,7 @@ narrower fix).
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the lead's rulings on tsk-9hnwbv794z1c, 2026-11-28 (the merge event's rule in its corrected ruling of that day), after the tests of tsk-25n9d8a64w7a; review of #2269 round 1; docs/api.md §2.3 ("What an outsider reads"), §6.6 ("Read from outside"); `public_cards.without_observation`, `hub/tests/test_outside_open_questions.py`
+**Source:** the lead's rulings on tsk-9hnwbv794z1c, 2026-11-28 (the merge event's rule in its corrected ruling of that day, the release card's in a ruling after round 2), after the tests of tsk-25n9d8a64w7a; review of #2269 rounds 1 and 2; docs/api.md §2.3 ("What an outsider reads"), §6.6 ("Read from outside"); `public_cards.without_observation`, `hub/tests/test_outside_open_questions.py`
 **Revisit when:** the probe reads an outside agent's pull request with a source that holds no grant to a private repository, or the hub stops storing `repository_public`
 
 The probe reads whatever pull request number and branch a report names, with
@@ -780,13 +780,15 @@ covers the probe's other facts an outside reader can read. An agent with
 trust `outside` does not read `task_merged` at all under the same condition
 (`events.PROBE_KINDS`, decided in `events._outside_reads`, the one check of
 its event reads, wait and resume packet included); it learns the card's
-move to `done` from `task_updated`, as for any card. A release card, which
-no rule closes to an outside reader, shows its pull requests as reported or
-typed and no `tag`, and its `readiness` is `releases.readiness` itself, fed
-with those entries, the shipped cards the reader reads and their own
-reports, so it is the hub's answer with nothing observed by construction;
-its `ready` never turns true where the hub's was false
-(`public_cards._release_unobserved`).
+move to `done` from `task_updated`, as for any card. No reader from outside
+reads a release card at all, whatever the repository's visibility
+(`public_cards.outside_clause`, so the card, the list, the board, the
+resume packet, its events and every id of it in another card's view follow
+the same statement as a hidden card).
+
+The release card's rule, in the lead's words: a projected release view
+leaked merges and could not be kept consistent; the outsider has no
+business with releases.
 
 The merge event's rule, in the lead's words: a report does not prove that
 the pull request it names is the reporter's (no author or branch ownership
@@ -815,10 +817,15 @@ outside readers what members see.
   existence still tells the agent that the pull request it named merged at
   the head it reported, an oracle on private pull requests, since a report
   does not prove whose pull request it is.
-- Re-derive a release's readiness for outside readers by hand from the
-  shaped blockers (the first version): it decided a group's blocker from
-  which card owned a pull request entry, not from the group cards' own
-  reports, so a group whose card shared another card's pull request number
-  lost its `group_incomplete` once the forge said merged, and it turned a
-  release held back only by a card the reader does not read ready (review
-  of #2269, round 1).
+- Project the release card for outside readers (its pull requests as
+  reported or typed, no `tag`, a readiness with nothing observed, hidden
+  cards left out): the first version re-derived the readiness by hand and
+  let a merge show through a group whose card shared another card's pull
+  request number, and turned a release held back only by a hidden card
+  ready (review of #2269, round 1); the second fed `releases.readiness`
+  with the live shipped cards beside the view's own entries, and crashed
+  (`KeyError`) when a hidden and a visible card reported the same pull
+  request, or when a past event's or a frozen release's entries met a
+  later report, and mixed live statuses into a past view (round 2). Each
+  fix left another divergence between the view and the cards it names, so
+  the lead closed the release card to outside readers instead.
