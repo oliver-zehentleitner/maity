@@ -365,10 +365,11 @@ def _direct_item(conn: Connection, mine: Any, caller: Caller, agent_id: str) -> 
 
 
 def _direct_unread(conn: Connection, mine: Any, caller: Caller, agent: Any, human: Any) -> int:
-    """The other party's messages after what this reader has seen (§9.1): an owner outside
-    the project reads by its mark on the agent's membership (`outside_chat.mark`)."""
+    """The other party's messages after what this reader has seen (§9.1): the owner of an
+    agent with trust `outside` reads by its mark on the agent's membership, member or not
+    (`outside_chat.reader`)."""
     agent_id = agent.agent_id
-    if caller.kind == "human" and outside_chat.owner_party(human):
+    if caller.kind == "human" and outside_chat.is_outside(agent):
         return outside_chat.unread(conn, agent)
     if caller.kind == "human":
         seen = _read_mark(conn, mine.id, agent_id)
@@ -379,7 +380,7 @@ def _direct_unread(conn: Connection, mine: Any, caller: Caller, agent: Any, huma
         t.event.c.kind == "message",
         t.event.c.conversation_id == agent_id,
         t.event.c.seq > seen,
-        outside_chat.others_messages(mine.id),
+        outside_chat.others_messages(mine.id, mine.principal_id),
     )
     visible = events.outside_windows(getattr(mine, "row", None))
     count = conn.execute(counted if visible is None else counted.where(visible)).scalar_one()
@@ -983,8 +984,9 @@ def read_messages(
                 events.mark_delivered(conn, rows, mine.principal_id)
             # A direct chat's human party, a group chat's participant; never an observer.
             marks = found == "participant" if group is not None else mine.kind == "human"
-            if rows and marks and not carried and outside_chat.owner_party(human):
-                # An owner outside: its mark on the agent's membership (§9.1).
+            if rows and marks and not carried and outside_chat.is_outside(agent):
+                # The owner of an agent with trust `outside`, member or not: its mark on the
+                # agent's membership (§9.1, `outside_chat.reader`).
                 outside_chat.move_mark(
                     conn, agent.id, conversation_id, rows[-1].seq, mine.principal_id
                 )
@@ -1140,7 +1142,8 @@ def _verdict(
             raise not_found()
         if row.redacted:
             raise invalid({"seq": "redacted"}, "a redacted message takes no verdict")
-        author = principal_id(conn, row.actor_membership)
+        # An owner outside the project writes with no membership (§9.1): its human id.
+        author = principal_id(conn, row.actor_membership) or row.actor_human_id
         if author == human_id:
             raise invalid({"seq": "own_message"}, "a verdict is on someone else's message")
         value = body.value if body is not None else None

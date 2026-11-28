@@ -12,9 +12,10 @@ is told it does not exist.
 The owner's read mark is the `conversation_read` row keyed by the agent's membership and the
 conversation's id (the agent's member id): a direct conversation's agent side reads by its event
 cursor and never writes that row, the agent has exactly one owner, and the row goes with the
-membership (hub/context/joins.md ca6ae088). Each message from the agent writes the owner an
-account record `outside_chat` `{project, agent_id, seq}`, which is their `chat` notification
-(§18.1): no project event reaches a human who is no member.
+membership (hub/context/joins.md ca6ae088). It stays there while the owner is a member too
+(`reader`), so joining or leaving neither resets nor splits it. Each message from the agent
+writes the owner an account record `outside_chat` `{project, agent_id, seq}`, which is their
+`chat` notification (§18.1): no project event reaches a human who is no member.
 """
 
 from __future__ import annotations
@@ -77,9 +78,17 @@ def move_mark(
     move_read_mark(conn, agent_membership, agent_id, seq)
 
 
-def _agents(conn: Connection, human_id: str, project_ids: list[str] | None = None) -> list[Any]:
+def _agents(
+    conn: Connection,
+    human_id: str,
+    project_ids: list[str] | None = None,
+    *,
+    members_too: bool = False,
+) -> list[Any]:
     """The active memberships with trust `outside` of the human's agents in projects the human
-    is no active member of, with the project row's id: the outside chats they have."""
+    is no active member of, with the project row's id: the outside chats they have. With
+    `members_too` also those in projects the human is a member of, where the human's read mark
+    of the chat stays on the agent's membership all the same (`reader`)."""
     m = t.membership.c
     own = t.membership.alias("own")
     member = (
@@ -99,10 +108,11 @@ def _agents(conn: Connection, human_id: str, project_ids: list[str] | None = Non
             m.active.is_(True),
             m.trust == OUTSIDE,
             t.agent_profile.c.owner_id == human_id,
-            ~member,
         )
         .order_by(m.project_id, t.agent_profile.c.handle)
     )
+    if not members_too:
+        query = query.where(~member)
     if project_ids is not None:
         query = query.where(m.project_id.in_(project_ids))
     return list(conn.execute(query).all())
@@ -115,16 +125,50 @@ def owner_reads(conn: Connection, project_id: str, human_id: str, conversation_i
     return any(row.agent_id == conversation_id for row in _agents(conn, human_id, [project_id]))
 
 
-def others_messages(own: int | None) -> Any:
-    """SQL for the messages someone other than the reader whose membership is `own` wrote: a
-    member's, or one of an owner who is no member (`actor_human_id`, no membership). An owner
+def owned(conn: Connection, human_id: str) -> list[Any]:
+    """The active memberships with trust `outside` of the human's agents, in every project,
+    member or not: each holds the human's read mark of its chat (`reader`)."""
+    return _agents(conn, human_id, members_too=True)
+
+
+def owner_marks(
+    conn: Connection, human_id: str, project_ids: list[str] | None = None
+) -> dict[tuple[str, str], int]:
+    """Per `(project id, conversation id)` of the human's outside chats, member of the project
+    or not, how far the human has read it: the mark on the agent's membership (`reader`)."""
+    return {
+        (row.project_id, row.agent_id): mark(conn, row.id, row.agent_id)
+        for row in _agents(conn, human_id, project_ids, members_too=True)
+    }
+
+
+def reader(conn: Connection, project_id: str, human_id: str, conversation_id: str, own: int) -> int:
+    """Whose `conversation_read` row holds the human's read mark of a direct conversation: for
+    an agent of theirs with trust `outside` the agent's membership, also once the human is a
+    member (`own`, their membership), so the mark neither resets nor splits when they join or
+    leave (§9.1, the same conversation member or not); else `own`."""
+    found = next(
+        (
+            row.id
+            for row in _agents(conn, human_id, [project_id], members_too=True)
+            if row.agent_id == conversation_id
+        ),
+        None,
+    )
+    return own if found is None else int(found)
+
+
+def others_messages(own: int | None, principal: str | None = None) -> Any:
+    """SQL for the messages someone other than the reader whose membership is `own` and whose
+    id is `principal` wrote: a member's, or one of an owner who is no member (`actor_human_id`,
+    no membership) unless that owner is the reader, who wrote it before they joined. An owner
     who is no member (`own` None) counts the messages of a membership."""
     if own is None:
         return t.event.c.actor_membership.is_not(None)
-    return or_(
-        t.event.c.actor_membership != own,
-        and_(t.event.c.actor_membership.is_(None), t.event.c.actor_human_id.is_not(None)),
-    )
+    outside = and_(t.event.c.actor_membership.is_(None), t.event.c.actor_human_id.is_not(None))
+    if principal is not None:
+        outside = and_(outside, t.event.c.actor_human_id != principal)
+    return or_(t.event.c.actor_membership != own, outside)
 
 
 def person(conn: Connection, human_id: str) -> dict[str, Any]:
@@ -196,8 +240,8 @@ def entries(
             .limit(1)
         ).first()
         sender = None
-        if last is not None:
-            sender = agent.agent_id if last.actor_membership == agent.id else last.actor_human_id
+        if last is not None:  # else the owner's, who may have written it as a member then
+            sender = agent.agent_id if last.actor_membership == agent.id else human_id
         found.append(
             {
                 "id": agent.agent_id,
@@ -259,9 +303,12 @@ __all__ = [
     "move_mark",
     "notify",
     "others_messages",
+    "owned",
+    "owner_marks",
     "owner_party",
     "owner_reads",
     "person",
+    "reader",
     "record_live",
     "unread",
     "unread_by_project",

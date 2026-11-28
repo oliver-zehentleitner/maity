@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, select, update
 
 from maity_hub import access, listening
 from maity_hub import tables as t
@@ -328,6 +328,213 @@ def test_a_bridge_serving_an_outside_agent_reaches_nothing_of_its_chat(
     _gone(calls.post(f"{P}/events", body, served.agent_id))
     # The counter-check: the agent itself, whose owner is a member here, reads its chat.
     assert Calls(make_client(), served).get(chat).status_code == 200
+
+
+class _Bridged:
+    """An agent with trust `outside` whose owner is a member here, a bridge serving it, and
+    in its chat a message each way and the owner's verdict on the agent's (`seq`)."""
+
+    def __init__(self, make_client: ClientFactory, engine: Engine) -> None:
+        self.owner = flow.human(make_client, engine)
+        flow.project(self.owner)
+        with engine.connect() as conn:
+            project_id = conn.execute(select(t.project.c.id)).scalar_one()
+        self.served = factory.agent(engine, project_id, self.owner.id, "coder", trust="outside")
+        self.bridge = factory.agent(engine, project_id, self.owner.id, "coder", instance="brg1")
+        made = self.owner.post(
+            f"{P}/members/{self.served.agent_id}/bridges",
+            {"bridge": self.bridge.agent_id, "purpose": "git"},
+        )
+        assert made.status_code == 201, made.text
+        self.chat = f"{P}/conversations/{self.served.agent_id}"
+        self.agent = Calls(make_client(), self.served)
+        self.seq = _said(self.agent.post(f"{self.chat}/messages", {"body": "agent secret"}))["seq"]
+        _said(self.owner.post(f"{self.chat}/messages", {"body": "owner secret"}))
+        given = self.owner.client.put(
+            f"/api/v1{self.chat}/messages/{self.seq}/verdict",
+            json={"value": "agree"},
+            headers={"X-CSRF-Token": self.owner.csrf},
+        )
+        assert given.status_code == 200, given.text
+        self.calls = Calls(make_client(), self.bridge)
+        self.make_client = make_client
+
+
+def _no_chat_events(listed: Any) -> None:
+    assert listed.status_code == 200, listed.text
+    kinds = {i["kind"] for i in listed.json()["items"]}
+    assert not kinds & {"message", "chat_verdict", "event_redacted"}, listed.text
+    assert "secret" not in listed.text
+
+
+@pytest.mark.parametrize("path", ["maity_for", "for", "single", "wait", "resume"])
+def test_a_bridge_serving_an_outside_agent_reads_and_wakes_on_nothing_of_its_chat_events(
+    make_client: ClientFactory, migrated: Engine, path: str
+) -> None:
+    """Review A2823 finding 2: the events routes, with `Maity-For` and with `?for=`, list no
+    message, verdict or redaction of the chat, return none by its seq, and a held wait does
+    not wake on one; the bridge's own packet carries none either."""
+    it = _Bridged(make_client, migrated)
+    served = it.served.agent_id
+    if path == "maity_for":
+        _no_chat_events(it.calls.get(f"{P}/events?after=0", served))
+    elif path == "for":
+        _no_chat_events(it.calls.get(f"{P}/events?after=0&for={served}"))
+    elif path == "single":
+        _gone(it.calls.get(f"{P}/events/{it.seq}", served))
+    elif path == "wait":
+        head = it.calls.get(f"{P}/events?after=latest&for={served}")
+        assert head.status_code == 200, head.text
+        cursor = head.json()["cursor"]
+        _said(it.owner.post(f"{it.chat}/messages", {"body": "wake secret"}))
+        waited = it.calls.get(f"{P}/events?after={cursor}&wait=1&for={served}")
+        assert waited.status_code == 200 and waited.json()["items"] == [], waited.text
+    else:
+        packet = it.make_client().post(
+            "/api/v1/me/resume",
+            json={"client": "test"},
+            headers={"Authorization": f"Bearer {it.bridge.value}"},
+        )
+        assert packet.status_code == 200, packet.text
+        assert "secret" not in packet.text
+        assert served not in {c["id"] for c in packet.json()["conversations"]}
+    # The counter-check: the agent itself reads its chat's events.
+    own = it.agent.get(f"{P}/events?after=0")
+    assert "agent secret" in own.text and "owner secret" in own.text
+
+
+def test_the_swarm_statistic_counts_nothing_of_it(team: Team, make_client: ClientFactory) -> None:
+    """Security review A2822 P2-1: §6.22, §9.1, the chat is in no statistic of the project's
+    admins or members; a member's direct chat still counts."""
+    from maity_hub import swarm
+
+    colleague = flow.human(make_client, team.engine, "colleague")
+    _member_now(team.engine, colleague)
+    _said(_say(team.agent, team, "one"))
+    _said(_say(team.agent, team, "two"))
+    _said(_say(team.outsider, team, "three"))
+    counted = team.owner.post(f"{P}/conversations/{team.member.id}/messages", {"body": "m"})
+    assert counted.status_code == 201, counted.text
+    for who in (team.owner, colleague):  # an admin (the project's owner), a member human
+        swarm.CACHE.clear()  # read now, not a window cached before the messages
+        shown = who.get(f"{P}/swarm?days=30")
+        assert shown.status_code == 200, shown.text
+        assert shown.json()["totals"]["messages"]["chat"] == 1  # the member's chat alone
+
+
+# --- review A2823: the bell and the read mark, the verdict, a membership later -------------
+
+
+def _chat_items(bell: dict[str, Any]) -> list[dict[str, Any]]:
+    return [i for i in bell["items"] if i["kind"] == "chat"]
+
+
+def _project_chat(bell: dict[str, Any]) -> int:
+    return int(bell["by_project"].get("maintainer/maity", {}).get("chat", 0))
+
+
+@pytest.mark.parametrize("how", ["ids", "up_to"])
+def test_marking_the_bell_item_read_reads_the_chat(team: Team, how: str) -> None:
+    """Review A2823 finding 1: a `chat` item shares the conversation's read mark (§18.3)."""
+    _said(_say(team.agent, team, "one"))
+    _said(_say(team.agent, team, "two"))
+    bell = team.outsider.get("/me/notifications").json()
+    items = _chat_items(bell)
+    assert len(items) == 2 and bell["counts"]["chat"] == 2 and _project_chat(bell) == 2
+    if how == "ids":  # the newer item alone: the older one is read with it
+        newest = max(items, key=lambda i: int(i["record"].removeprefix("acr-")))
+        body: dict[str, Any] = {"ids": [newest["id"]]}
+    else:
+        body = {"up_to": bell["next_after"]}
+    marked = team.outsider.post("/me/notifications/read", body)
+    assert marked.status_code == 200, marked.text
+    answer = marked.json()
+    assert answer["counts"]["chat"] == 0
+    assert answer["counts"]["total"] == bell["counts"]["total"] - 2
+    assert _project_chat(answer) == 0
+    again = team.outsider.get("/me/notifications").json()
+    assert [i["read"] for i in _chat_items(again)] == [True, True]
+    assert again["counts"]["chat"] == 0
+    assert team.outsider.get(_chat(team)).json()["unread"] == 0
+    mine = team.outsider.get("/me/conversations").json()
+    assert mine["totals"]["unread"] == 0 and mine["items"][0]["unread"] == 0
+
+
+def test_reading_the_chat_moves_the_bell_stamp(team: Team) -> None:
+    """Review A2823 finding 1: a held bell's stamp sees the owner's mark on the agent's
+    membership move, as it sees a member's chat mark."""
+    from maity_hub.notifications import listing
+
+    _said(_say(team.agent, team, "one"))
+    with team.engine.connect() as conn:
+        before = listing.stamp(conn, team.outsider.id)
+    assert _bodies(team.outsider.get(f"{_chat(team)}/messages")) == ["one"]
+    with team.engine.connect() as conn:
+        assert listing.stamp(conn, team.outsider.id) != before
+
+
+def test_the_owner_gives_no_verdict_on_their_own_message(team: Team) -> None:
+    """Review A2823 finding 3: §9.7, a human's own message takes no verdict."""
+    seq = _said(_say(team.outsider, team, "my own"))["seq"]
+    given = team.outsider.client.put(
+        f"/api/v1{_chat(team)}/messages/{seq}/verdict",
+        json={"value": "agree"},
+        headers={"X-CSRF-Token": team.outsider.csrf},
+    )
+    assert given.status_code == 400, given.text
+    assert given.json()["error"]["details"]["fields"] == {"seq": "own_message"}
+    with team.engine.connect() as conn:
+        stored = conn.execute(select(t.event.c.seq).where(t.event.c.kind == "chat_verdict"))
+        assert stored.all() == []
+
+
+def test_an_owner_who_becomes_a_member_keeps_unread_and_read_mark(team: Team) -> None:
+    """Review A2823 finding 4: the owner's own messages from before are no unread of theirs,
+    and what they read before stays read."""
+    _said(_say(team.agent, team, "one"))
+    _said(_say(team.agent, team, "two"))
+    assert _bodies(team.outsider.get(f"{_chat(team)}/messages")) == ["one", "two"]
+    _said(_say(team.outsider, team, "mine, as an outsider"))
+    assert team.outsider.get(_chat(team)).json()["unread"] == 0
+    _member_now(team.engine, team.outsider)
+    assert team.outsider.get(_chat(team)).json()["unread"] == 0
+    listed = team.outsider.get(f"{P}/conversations").json()["items"]
+    assert [(i["id"], i["unread"]) for i in listed if i["id"] == team.agent.id] == [
+        (team.agent.id, 0)
+    ]
+    assert team.outsider.get("/me/conversations").json()["totals"]["unread"] == 0
+    assert team.outsider.get("/me/notifications").json()["counts"]["chat"] == 0
+    _said(_say(team.agent, team, "three"))
+    assert team.outsider.get(_chat(team)).json()["unread"] == 1
+    assert team.outsider.get("/me/conversations").json()["totals"]["unread"] == 1
+    assert _bodies(team.outsider.get(f"{_chat(team)}/messages", params={"after": 0}))[-1] == (
+        "three"
+    )
+    assert team.outsider.get(_chat(team)).json()["unread"] == 0
+    assert team.outsider.get("/me/conversations").json()["totals"]["unread"] == 0
+    assert team.outsider.get("/me/notifications").json()["counts"]["chat"] == 0
+
+
+def test_an_owner_who_wrote_as_a_member_and_left_is_the_last_messages_sender(
+    team: Team,
+) -> None:
+    """Review A2823 finding 4: `last_message.from` names the owner, member then or not."""
+    _said(_say(team.agent, team, "hello"))
+    _member_now(team.engine, team.outsider)
+    _said(_say(team.outsider, team, "as a member"))
+    assert _bodies(team.outsider.get(f"{_chat(team)}/messages")) == ["hello", "as a member"]
+    with team.engine.begin() as conn:  # the owner leaves the project again
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.human_id == team.outsider.id)
+            .values(active=None)
+        )
+    assert team.outsider.get(_chat(team)).json()["last_message"]["from"] == team.outsider.id
+    listed = team.outsider.get(f"{P}/conversations").json()["items"]
+    assert [i["last_message"]["from"] for i in listed] == [team.outsider.id]
+    mine = team.outsider.get("/me/conversations").json()["items"]
+    assert [i["last_message"]["from"] for i in mine] == [team.outsider.id]
+    assert mine[0]["unread"] == 0
 
 
 # --- isolation and the end of the membership ---------------------------------------------------
