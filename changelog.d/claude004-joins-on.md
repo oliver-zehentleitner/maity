@@ -24,3 +24,7 @@
   new card or card edit is `forbidden` (`outside_trust`, `field: assigned_to`) before the member is
   looked up; a contract's `watchers` name only members the public page names; and its takeover is
   refused (`not_open_to_outsiders`) before `to` is looked up (tsk-25wd170kbf12).
+- hub: a `reports_to` that names anyone but the owner of an agent with trust `outside` is refused
+  (`forbidden`, `member_join_limit`, `field: reports_to`) before the member it names is looked
+  up, so its owner calling from outside no longer learns from the answer whether an id is an
+  active member or a guest (docs/api.md §2.3 "Outside"; tsk-25wd170kbf12).

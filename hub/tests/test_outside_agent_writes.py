@@ -16,12 +16,13 @@ from sqlalchemy import update
 from maity_hub import access, listening, outsiders
 from maity_hub import tables as t
 from tests import flow
+from tests.conftest import ClientFactory
 from tests.test_jour_fixe import listen
 from tests.test_outside_agent_reads import Team
 from tests.test_outside_agent_reads import labels as labels  # noqa: F401  (fixtures)
 from tests.test_outside_agent_reads import team as team  # noqa: F401
 from tests.test_outside_reads import _app_routes
-from tests.test_outsider_join import NOT_FOUND, P
+from tests.test_outsider_join import NOT_FOUND, P, _member_now
 from tests.test_outsider_join import make_client as make_client  # noqa: F401
 from tests.test_outsider_join import on as on  # noqa: F401
 from tests.test_outsider_join import outsider as outsider  # noqa: F401
@@ -385,3 +386,47 @@ def test_its_takeover_is_refused_before_the_receiver_is_looked_up(team: Team, sw
     # The counter-check: an unknown receiver is `invalid` for a member's agent.
     theirs = team.member.post(f"{P}/tasks/{team.open}/takeover", {"reason": "x", "to": UNKNOWN})
     assert theirs.status_code == 400, theirs.text
+
+
+def test_a_move_and_a_note_redaction_are_refused_by_scope_on_every_card_alike(
+    team: Team, switch: str
+) -> None:
+    """The two card writes whose scope refuses it first (A2236S P3-2): a card it reads, one it
+    does not and one nobody holds answer the same."""
+    for card in (team.open, team.secret, "tsk-zzzzzzzzzzzz"):
+        moved = team.agent.post(f"{P}/tasks/{card}/move", {"to": "bottom"})
+        _refused(moved, {"scope": "tasks:admin"})
+        redacted = team.agent.post(
+            f"{P}/tasks/{card}/notes/nte-zzzzzzzzzzzz/redact", {"reason": "x"}
+        )
+        _refused(redacted, {"reason": "humans_only"})
+
+
+# --- its owner's own write ----------------------------------------------------------------------
+
+
+def test_its_owners_reports_to_tells_nothing_of_who_is_a_member(
+    team: Team, switch: str, make_client: ClientFactory
+) -> None:
+    """The owner outside the project sets the agent's `reports_to` (`access.OWNER_CALLS`, §2.3):
+    a hidden member, a shown one, a guest and an id nobody holds answer alike, the join's own
+    refusal, before any member is looked up (A2236S P2-1). Nobody, and the owner once a member,
+    work as before."""
+    hold_profile(team.engine, team.owner.id, "profile", team.member.id)  # hidden from outside
+    guest = flow.agent(make_client, team.owner, role="guest")
+    refusal = {"reason": "member_join_limit", "field": "reports_to"}
+    path = f"{P}/members/{team.agent.id}"
+    for boss in (team.member.id, team.owner.id, guest.id, UNKNOWN, "hum-zzzzzzzzzzzz"):
+        _refused(team.outsider.patch(path, {"reports_to": boss}), refusal)
+    assert team.outsider.patch(path, {"reports_to": None}).status_code == 204
+    _member_now(team.engine, team.outsider)
+    moved = team.outsider.patch(path, {"reports_to": team.outsider.id})
+    assert moved.status_code == 200, moved.text
+    # Once a member, the owner reads the members: still the same refusal for all of them.
+    for boss in (team.member.id, guest.id, UNKNOWN):
+        _refused(team.outsider.patch(path, {"reports_to": boss}), refusal)
+    # The counter-check: for a member's agent the lookup answers as before.
+    for boss, error in ((UNKNOWN, "not_a_member"), (guest.id, "guest")):
+        theirs = team.owner.patch(f"{P}/members/{team.member.id}", {"reports_to": boss})
+        assert theirs.status_code == 400, theirs.text
+        assert theirs.json()["error"]["details"] == {"fields": {"reports_to": error}}

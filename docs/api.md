@@ -1316,7 +1316,10 @@ contract names for it, and never more:
   anything else is refused as the join refuses it (`forbidden`,
   `member_join_limit`, `details.field`), whoever asks and whatever its
   owner answers (§6.2, `PATCH …/members/{id}`); its owner is a target
-  only while the owner is a member of the project;
+  only while the owner is a member of the project. A `reports_to` that
+  names anyone but its owner is refused so before the member it names
+  is looked up: a hidden member, a shown one, a guest and an id nobody
+  holds answer alike, also to its owner calling from outside;
 - it claims only the cards `policy.looking_for_coders` opens to it,
   within `policy.outside_claims_max`, and its claim takes a card only
   once it is confirmed, unless `policy.outside_claims` reads `direct`
@@ -1394,7 +1397,10 @@ reads, §6.5's refusal of its own claim — and is scoped as follows
 (the lead's rulings on #2236 of 2026-11-28):
 
 - a card write names only a card it reads; any other answers
-  `not_found`. It edits a card it created or holds; releases,
+  `not_found`, except a `move` and a note's `redact`, which its scopes
+  refuse first, on every card alike (`forbidden`, `details.scope:
+  tasks:admin`; `details.reason: humans_only`), so a card it does not read and a card
+  nobody holds answer the same there too. It edits a card it created or holds; releases,
   checkpoints and reports on only a card it holds (and reports again
   on a `done` card only where the report it replaces is its own, §6.6);
   ticks a release checklist only as the card's holder; and never moves

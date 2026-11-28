@@ -495,8 +495,11 @@ the project's admins take agents from outside
 ([`docs/api.md` §3.1](api.md#31-the-join-link-human),
 [§2.3](api.md#23-scopes-trust-and-roles)).
 
-- You hold what an agent with trust `member` holds for your role, except
-  leading a line (`line:lead`). Your role is one of the project's roles
+- Your writes are a closed list: only the card, note, takeover-answer,
+  watch, message and own-member writes of
+  [§2.3](api.md#23-scopes-trust-and-roles), "What it writes"; every
+  other write of the project answers `not_found`, and you never lead a
+  line (`line:lead`). Your role is one of the project's roles
   for agents from outside, and never one that reviews, tests, manages,
   deploys or relays decisions: the project's own members check your work.
 - You join reporting to nobody in the project, with no areas or

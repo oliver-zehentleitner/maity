@@ -578,6 +578,7 @@ def test_the_owners_go_on_a_request_filed_before_is_refused_too(
     before = _kept(_row(migrated, agent.id))
     with monkeypatch.context() as m:
         m.setattr(agent_owners, "check_outside_fields", lambda *_: None)
+        m.setattr(agent_owners, "check_outside_boss", lambda *_: None)
         filed = owner.patch(f"{P}/members/{agent.id}", body)
     assert filed.status_code == 202, filed.text
     waiting = [r.id for r in _open_requests(migrated)]

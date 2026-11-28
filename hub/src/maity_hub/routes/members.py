@@ -467,6 +467,10 @@ def validate_assignment(
         if new_role == "proxy" and new_trust != "admin" and (role, trust) != (None, None):
             errors["role"] = "proxy_needs_admin"
     if reports_to is not None:
+        if member is not None and current[0] == OUTSIDE:
+            # Before the lookup, so that no answer tells who is a member (§2.3 "Outside").
+            target = conn.execute(select(t.membership).where(t.membership.c.id == member)).one()
+            agent_owners.check_outside_boss(conn, target, reports_to)
         try:
             boss = member_row(conn, project_id, reports_to)
         except ApiError:
