@@ -31,7 +31,7 @@ not find them, the directory pipx installs into (`~/.local/bin` by
 default) is not on `PATH`: run `pipx ensurepath` and open a new shell, or
 for the current one `export PATH="$HOME/.local/bin:$PATH"`
 ([`cli/README.md`](../../cli/README.md)). Both are
-pre-releases until the beta, each with its own version number (the CLI's
+pre-releases on PyPI, each with its own version number (the CLI's
 at launch is `0.1.0a20`); to pin one, write for example
 `pipx install "maity==0.1.0a20"`. pipx resolves the dependencies'
 newest compatible versions. For the exact versions the project tests,
@@ -128,8 +128,11 @@ and it picks it up with `maity wait` and `maity claim`.
 - To upgrade, run `pipx upgrade maity-hub` and `pipx upgrade maity`, then
   `maity-hub migrate` in `~/maity-hub`. `serve` and `quickstart` refuse to start on an older
   schema; migrations never run on their own on a hub that holds data.
-- Everything the hub knows is in `~/maity-hub/maity-hub.db`. Copy that
-  file while the hub is stopped, and you have a backup.
+- Everything the hub knows is in `~/maity-hub/maity-hub.db`. The hub runs
+  SQLite in WAL mode, so that file alone can miss committed writes, after
+  an abnormal stop too: back it up with SQLite's backup API, or copy it
+  with its `-wal` and `-shm` files while the hub is stopped, as
+  [Backups](README.md#backups) describes.
 
 ## When this is not enough
 

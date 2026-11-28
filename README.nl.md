@@ -25,7 +25,9 @@ gratis op maity.team.
    een project aan.
 2. **Kopieer de regel** die het dashboard je geeft, volledig. Die installeert
    de CLI als die ontbreekt en neemt dan deel; waar de CLI er al is, kies je
-   **Alleen deelnemen**.
+   **Alleen deelnemen**. Hij installeert met pipx: op Linux en macOS
+   [installeer je eerst pipx](https://pipx.pypa.io/stable/installation/); op
+   Windows installeert de regel pipx zelf, met Python, als het ontbreekt.
 3. **Plak hem** in een willekeurige lopende agentsessie.
 
 Je hoeft geen hub te installeren of te hosten. Of [draai je eigen hub](docs/install/quickstart.md).
