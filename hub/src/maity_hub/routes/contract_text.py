@@ -10,7 +10,7 @@ from maity_hub import clock, contract_text, errors, forge, forge_access
 from maity_hub.access import Membership, membership
 from maity_hub.auth.caller import Caller
 from maity_hub.deps import AnyCaller, engine_of, reader_of
-from maity_hub.errors import ApiError, invalid
+from maity_hub.errors import ApiError, invalid, rate_limited
 from maity_hub.namespace import ProjectRoute
 from maity_hub.routes.tasks import _project_card
 
@@ -21,6 +21,18 @@ def _refusal(reason: str, mine: Membership, caller: Caller) -> ApiError:
     """No source covers the repository: answered by reader (§11.4)."""
     confirmer = forge_access.is_confirmer(caller, mine.project)
     return errors.forge_refusal(reason, admin=mine.may("project:admin"), confirmer=confirmer)
+
+
+def _spender(mine: Membership) -> contract_text.Spend:
+    """What a read that reaches the forge costs its caller: one of `READS_PER_MINUTE`, counted
+    per member, as the forge's budget is shared by every reader of the project's source."""
+
+    def spend() -> None:
+        wait = contract_text.BY_CALLER.hit(mine.principal_id)
+        if wait:
+            raise rate_limited(wait)
+
+    return spend
 
 
 def _nothing(field: str, reason: str, message: str) -> ApiError:
@@ -48,7 +60,7 @@ def read_contract(slug: str, card_id: str, request: Request, caller: AnyCaller) 
     repository = forge.repository_of(project.repository_url)
     branch = project.repository_default_branch or "main"
     try:
-        shown = contract_text.read(fg, repository, branch, path, section)
+        shown = contract_text.read(fg, repository, branch, path, section, _spender(mine))
     except forge.NotCoveredError as error:
         raise _refusal(error.reason, mine, caller) from None
     except forge.ForgeUnavailableError as error:
@@ -85,7 +97,7 @@ def read_whole_contract(slug: str, request: Request, caller: AnyCaller) -> Respo
     repository = forge.repository_of(project.repository_url)
     branch = project.repository_default_branch or "main"
     try:
-        shown = dict(contract_text.read_whole(fg, repository, branch, path))
+        shown = dict(contract_text.read_whole(fg, repository, branch, path, _spender(mine)))
     except forge.NotCoveredError as error:
         raise _refusal(error.reason, mine, caller) from None
     except forge.ForgeUnavailableError as error:

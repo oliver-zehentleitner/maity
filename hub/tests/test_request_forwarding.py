@@ -284,3 +284,47 @@ def test_a_forward_by_a_membership_that_ended_under_the_lock_is_not_found(
             select(t.membership.c.id).where(t.membership.c.human_id == admin.id)
         ).scalar_one()
     assert (holder, len(steps)) == (first, 1)  # still the admin's, one step
+
+
+def lowered_to_guest(owner: flow.Human, who: flow.Human) -> None:
+    response = owner.patch(f"/projects/maintainer/maity/members/{who.id}", {"trust": "guest"})
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("held", ["forwarded", "addressed"])
+def test_a_holder_lowered_to_guest_forwards_nothing(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, held: str
+) -> None:
+    """§2.3 "Guest", §7: whoever forwards a request may answer it. A guest answers none, so a
+    request it holds (forwarded to it, or filed to it before the demotion) stays where it is:
+    it forwards it neither to the owner nor to the admins' pool, and it answers it no more."""
+    agent = flow.agent(make_client, owner)
+    admin = admin_human(make_client, migrated, "admin")
+    request = asked(agent, to=admin.id) if held == "addressed" else asked(agent)
+    if held == "forwarded":
+        assert forward(owner, request, admin.id).status_code == 200
+    lowered_to_guest(owner, admin)
+    for target in (owner.id, "trust:admin"):
+        refused = forward(admin, request, target)
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["error"]["details"] == {"scope": "requests:answer"}
+    assert answer(admin, request, text="yes").status_code == 403
+    after = owner.get(f"/projects/maintainer/maity/requests/{request['id']}").json()
+    assert len(after["forwarding"]) == (1 if held == "forwarded" else 0)
+    assert len(_events(migrated, "request_forwarded")) == (1 if held == "forwarded" else 0)
+
+
+def test_a_holder_who_may_answer_still_forwards_after_a_demotion_to_member(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The counter-check of the test above: the refusal is the guest's, not every demotion's;
+    a member addressed by name answers its request and so forwards it."""
+    agent = flow.agent(make_client, owner)
+    admin = admin_human(make_client, migrated, "admin")
+    other = admin_human(make_client, migrated, "bea")
+    request = asked(agent, to=admin.id)
+    lowered = owner.patch(f"/projects/maintainer/maity/members/{admin.id}", {"trust": "member"})
+    assert lowered.status_code == 200, lowered.text
+    moved = forward(admin, request, other.id)
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["holder"] == other.id

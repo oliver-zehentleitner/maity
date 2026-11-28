@@ -1724,6 +1724,35 @@ def _refuse_by_kind(conn: Connection, row: Any, who: Any) -> None:
         raise ApiError(403, "forbidden", "this request is not theirs to answer", {"reason": reason})
 
 
+def _refuse_unless_answerer(conn: Connection, row: Any, mine: Membership) -> None:
+    """Whoever forwards a request may answer it (§2.3, §7): the checks of `answer` that
+    concern the one answering, in its order, refused with its reasons. A holder demoted to
+    `guest`, a human's call held by an agent, a proxy's call, a placement's consent request,
+    and a proposal's kind the member's scope does not open, hold the request on paper only:
+    the forward would hand on what the holder could not do itself."""
+    proposals.require_known(row)
+    if inbox.needs_the_owner(row, mine):
+        raise ApiError(
+            403,
+            "forbidden",
+            "only a human with trust owner answers a proxy's call, directly",
+            {"reason": "action_needs_owner"},
+        )
+    refusal = inbox.needs_a_human(row, mine)
+    if refusal is not None:
+        raise humans_only(refusal)
+    if inbox.not_the_runner_owner(conn, row, mine):
+        raise ApiError(
+            403,
+            "forbidden",
+            "only the runner's owner answers a placement's consent request",
+            {"reason": "runner_owner_only"},
+        )
+    _refuse_by_kind(conn, row, mine)
+    if not inbox.may_answer(conn, row, mine):
+        raise forbidden(inbox.answer_scope(row))
+
+
 def _refuse_unless_open(row: Any) -> None:
     if row.status != "open":
         raise ApiError(
@@ -2046,6 +2075,7 @@ def forward(
         row = _open_decision(conn, mine, request_id)
         if not _holds(conn, row, mine):
             raise _not_holder()
+        _refuse_unless_answerer(conn, row, mine)  # a holder who may not answer passes nothing on
         values: dict[str, Any]
         alone = bool(inbox.owners_alone(conn, [row]))
         if body.to == "trust:admin":

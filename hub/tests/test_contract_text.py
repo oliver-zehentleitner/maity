@@ -492,3 +492,87 @@ def test_the_kept_heads_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     assert [key[2] for key in contract_text._heads] == ["b2", "b3", "b4"]
     section(fg, branch="b0")  # dropped: read again
     assert len(heads.calls) == 6
+
+
+# --- what a read that reaches the forge costs its caller -----------------------------------
+
+
+def test_a_read_spends_once_when_it_reaches_the_forge_and_never_when_a_kept_read_answers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    heads = Heads(monkeypatch)
+    spent: list[int] = []
+    fg = forge.Forge(TOKEN)
+
+    def read_with(selection: str) -> Any:
+        return contract_text.read(
+            fg, "acme/maity", "main", "docs/api.md", selection, lambda: spent.append(1)
+        )
+
+    read_with("6.2")
+    assert spent == [1], "a cold head and a cold text are one read"
+    read_with("6.2")
+    assert spent == [1], "a kept head and a kept text cost the forge nothing"
+    read_with("6.20")
+    assert spent == [1, 1], "a text no read kept asks the forge again, behind a kept head"
+    assert len(heads.calls) == 1
+
+
+def test_a_read_the_caller_may_not_spend_asks_the_forge_nothing_and_keeps_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    heads = Heads(monkeypatch)
+    fg = forge.Forge(TOKEN)
+
+    def refuse() -> None:
+        raise RuntimeError("over the limit")
+
+    with pytest.raises(RuntimeError):
+        contract_text.read(fg, "acme/maity", "main", "docs/api.md", "6.2", refuse)
+    assert heads.calls == [] and contract_text._reads == {} and contract_text._pending == {}
+    whole = contract_text.read_whole
+    with pytest.raises(RuntimeError):
+        whole(fg, "acme/maity", "main", "docs/api.md", refuse)
+    assert heads.calls == [] and contract_text._reads == {} and contract_text._pending == {}
+    assert section(fg)["heading"] == "### 6.2 Members"  # no refusal is kept for the next caller
+
+
+def test_the_kept_texts_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    Heads(monkeypatch)
+    monkeypatch.setattr(contract_text, "READS_KEPT", 2)
+    fg = forge.Forge(TOKEN)
+    for selection in ("6", "6.2", "6.20", "7"):
+        contract_text.read(fg, "acme/maity", "main", "docs/api.md", selection)
+    assert [key[3] for key in contract_text._reads] == ["6.20", "7"]
+
+
+def test_repeated_reads_of_a_caller_are_limited_and_kept_reads_are_not(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Item 3 of tsk-v8tv4jgzseq9: what reaches the forge is counted per caller, so that one
+    member's reads cannot spend the source's shared budget; a read the kept head and text
+    answer costs nothing, and another member is not held back by the first one's reads."""
+    monkeypatch.setattr(contract_text.BY_CALLER, "limit", 2)  # counted exactly, as at 20
+    other = flow.agent(make_client, owner)
+    cards = [contract(owner, section=s) for s in ("6.2", "6.20", "7", "6")]
+    assert read(owner, cards[0]).status_code == 200  # head and text: one
+    assert read(owner, cards[1]).status_code == 200  # a new text: two
+    calls = len(github.calls)
+    for _ in range(3):
+        assert read(owner, cards[0]).status_code == 200  # kept: free
+    assert len(github.calls) == calls
+    limited = read(owner, cards[2])
+    assert limited.status_code == 429, limited.text
+    assert limited.json()["error"]["code"] == "rate_limited"
+    assert int(limited.headers["Retry-After"]) >= 1
+    assert len(github.calls) == calls, "a refused read asks the forge nothing"
+    whole = owner.get("/projects/maintainer/maity/contract")
+    assert whole.status_code == 429, whole.text
+    # Another member reads what is kept for free, and its own cold read is its own.
+    path = f"/projects/maintainer/maity/tasks/{cards[3]}/contract"
+    assert other.get(f"/projects/maintainer/maity/tasks/{cards[0]}/contract").status_code == 200
+    assert other.get(path).status_code == 200
+    assert read(owner, cards[0]).status_code == 200, "the limit never touches a kept read"

@@ -354,3 +354,20 @@ not know about open proposals.
 **Rejected alternatives:** withdrawing the open proposals on each such
 change — every path that lowers standing would need to find them, and
 one missed would leave a go acting on authority that is gone.
+
+
+## A request is forwarded only by a holder who may answer it, by the checks of the answer
+
+**Id:** ef1bb84e-afb1-432e-a98e-c5c0081b9988
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-v8tv4jgzseq9 (the security team's route-by-route pass, round 3: "forwarding a request refuses whoever may not answer it, same rule as answering"); `docs/api.md` §2.3, §7
+
+`POST …/requests/{id}/forward` held the request by `_holds` (the member it was forwarded to, or the one `to` named before the first forward) and by the target's rules, but never asked whether the forwarder may answer it. A holder lowered to guest, or one a proxy's call, a placement's consent request or a `humans_only` request shuts out, kept the right to hand the request on. `_refuse_unless_answerer` now runs after `_holds` with the answer's own checks, in its order and with its refusals: an unknown proposal kind, a proxy's call (`action_needs_owner`), `humans_only`, a placement's consent request (`runner_owner_only`), the kind's own rule and last `inbox.may_answer`, whose `forbidden` names the scope (`requests:answer`, or the one the kind asks for). `claim` already ran the kind's rule and the admin and `humans_only` checks on its own.
+
+**Reason:** a forward is an answer's cousin: it moves the request to someone who then answers on the addressee's behalf. Whoever may not answer should not decide who does, and a demotion must end that at once, as it ends the answer.
+
+**Rejected alternatives:**
+- Sharing the whole check with `answer` in one helper: `answer` interleaves it with the relayed owner, the holder test and the self-answer check, whose order is the contract's; moving them would change which refusal a caller sees first. The forward repeats the four calls instead, and a change of one is a change of the other.
+- A guest test alone: it closes the report and leaves a proxy's call or a `humans_only` request forwardable by a holder that cannot answer it.
