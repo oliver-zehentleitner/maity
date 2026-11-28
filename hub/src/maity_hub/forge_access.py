@@ -123,7 +123,12 @@ class ForgeAccess:
         ):
             return kept[2]
         try:
-            chosen, until = self._choose(project_id, facts, base, spend=spend)
+            # Omit spend when unused so a 3-argument patch of `_choose` keeps working.
+            chosen, until = (
+                self._choose(project_id, facts, base, spend=spend)
+                if spend is not None
+                else self._choose(project_id, facts, base)
+            )
         except forge.ForgeUnavailableError:
             # The forge did not answer the choice: a reader without a token, whose reads
             # fail as unavailable (or read a public repository anonymously); kept for
@@ -224,7 +229,11 @@ class ForgeAccess:
             facts.token is not None and facts.token[0] == "active"
         )
         if facts.confirmed:
-            via_app, owner_reason, until, served = self._by_app(facts, repository, spend=spend)
+            via_app, owner_reason, until, served = (
+                self._by_app(facts, repository, spend=spend)
+                if spend is not None
+                else self._by_app(facts, repository)
+            )
             if via_app is not None:
                 bound = self._bound(base, project_id, repository, "app", via_app)
                 # only a link on a forge organisation keeps its grant for a time (`_by_org_link`),
@@ -238,7 +247,11 @@ class ForgeAccess:
                 return bound, until
             # A link that serves nothing is not the project's source: the choice goes on with
             # the owner's token, then the operator's where it may serve (§11.4).
-            via_token, token_reason = self._by_token(facts, repository, spend=spend)
+            via_token, token_reason = (
+                self._by_token(facts, repository, spend=spend)
+                if spend is not None
+                else self._by_token(facts, repository)
+            )
             if via_token is not None:
                 grant = (facts.owner_id, _digest(facts.token[2])) if facts.token else None
                 bound = self._bound(base, project_id, repository, "owner_token", via_token, grant)
