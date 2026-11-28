@@ -136,8 +136,9 @@ def outside_views(conn: Connection, views: list[dict[str, Any]]) -> list[dict[st
     """Card views as a public project's outsider reads them (§2.3): no trace of a card it does
     not read (a not-done `security` card, a card under a hold), neither in `depends_on`,
     `ships_with`, `related`, `parent`, the `children` counts nor a release's pull requests,
-    groups and blockers; and no probe observation on a report unless the hub last found the
-    project's repository public (`without_observation`).
+    groups and blockers; and no probe observation on a report, in a `task_merged` payload or
+    on a release unless the hub last found the project's repository public
+    (`without_observation`, `_release_unobserved`).
 
     One statement, read after every other read of the views, decides it all on the rows it
     returns (`outside_clause`): the views' own cards, the cards they name and their children.
@@ -160,14 +161,15 @@ def outside_views(conn: Connection, views: list[dict[str, Any]]) -> list[dict[st
     c = t.card.c
     seen = case((outside_clause(), 1), else_=0).label("seen")
     rows = conn.execute(
-        select(c.id, c.parent, c.status, seen, t.project.c.repository_public)
+        select(c.id, c.parent, c.status, c.report, seen, t.project.c.repository_public)
         .select_from(t.card.join(t.project, t.project.c.id == c.project_id))
         .where(or_(c.id.in_(referenced | own), c.parent.in_(own)))
     ).all()
     kept = {row.id for row in rows if row.seen}
-    # The probe's observation stays on a card's report for an outside reader only while the
-    # hub last found the project's repository public (`without_observation`).
+    # The probe's observations stay on a card for an outside reader only while the hub last
+    # found the project's repository public (`without_observation`, `_release_unobserved`).
     observable = {row.id for row in rows if row.repository_public is True}
+    reports = {row.id: row.report for row in rows}
     hidden = referenced - kept
     children = {card: {"open": 0, "total": 0} for card in own}
     for row in rows:
@@ -193,8 +195,69 @@ def outside_views(conn: Connection, views: list[dict[str, Any]]) -> list[dict[st
                 view["report"] = without_observation(view["report"])
             if "observed" in view or "mismatch" in view:  # a `task_reported` payload (§8.2)
                 view = without_observation(view)
+            if "merge_sha" in view:  # a `task_merged` payload (§6.6, §8.2): the event stays
+                view = {**view, "pr": None, "merge_sha": None}
+            if isinstance(view.get("release"), dict) and not view["release"].get("redacted"):
+                view["release"] = _release_unobserved(view["release"], reports)
         shaped.append(view)
     return shaped
+
+
+# What the forge's word sets on a release's pull request entry (`releases._entry`); `url`,
+# `title`, `state` and `head_sha` are taken back to what was reported or typed.
+_FORGE_ONLY = ("found", "checks", "merged_at", "observed_at")
+# The blockers a pull request's observation decides (`releases.readiness`).
+_PR_BLOCKERS = ("pr_unverified", "pr_not_found", "pr_open", "pr_mismatch")
+
+
+def _release_unobserved(release: dict[str, Any], reports: dict[str, Any]) -> dict[str, Any]:
+    """The release object as a reader from outside reads it while the hub did not last find
+    the project's repository public (§2.3, §6.7): every pull request entry as if the forge had
+    not been read (`releases._entry` with no observation: what the shipped card's report or
+    the typed entry says, `found`, `checks`, `merged_at` and `observed_at` null), no `tag`, and
+    `readiness` as `releases.readiness` computes it from such entries: each pull request
+    `pr_unverified`, each group that holds a card with a reported pull request incomplete, so
+    `ready` is false while any pull request is listed. `reports` holds the reports of the
+    cards the entries name, read in `outside_views`' statement."""
+    typed = {entry["number"]: entry for entry in release.get("pull_requests_typed") or []}
+    entries = []
+    for entry in release.get("pull_requests") or []:
+        if entry.get("source") == "reported":
+            attested = ((reports.get(entry.get("task_id")) or {}).get("pr")) or {}
+            if attested.get("number") != entry["number"]:
+                attested = {}
+        else:
+            attested = typed.get(entry["number"]) or {}
+        entries.append(
+            {
+                **entry,
+                **dict.fromkeys(_FORGE_ONLY),
+                "url": attested.get("url"),
+                "title": attested.get("title"),
+                "state": attested.get("state"),
+                "head_sha": attested.get("head"),
+            }
+        )
+    readiness = dict(release.get("readiness") or {})
+    blocking = list(readiness.get("blocking") or [])
+    if blocking != [{"reason": "probe_not_configured"}]:
+        with_pr = {entry["task_id"] for entry in entries if entry.get("task_id")}
+        incomplete = [b["tasks"] for b in blocking if b.get("reason") == "group_incomplete"]
+        for group in release.get("groups") or []:
+            if group not in incomplete and with_pr & set(group):
+                incomplete.append(group)
+        blocking = (
+            [b for b in blocking if b.get("reason") == "task_open"]
+            + [{"reason": "pr_unverified", "pr": entry["number"]} for entry in entries]
+            + [{"reason": "group_incomplete", "tasks": group} for group in incomplete]
+            + [
+                b
+                for b in blocking
+                if b.get("reason") not in ("task_open", "group_incomplete", *_PR_BLOCKERS)
+            ]
+        )
+        readiness = {**readiness, "blocking": blocking, "ready": not blocking}
+    return {**release, "pull_requests": entries, "tag": None, "readiness": readiness}
 
 
 def without_observation(report: dict[str, Any]) -> dict[str, Any]:

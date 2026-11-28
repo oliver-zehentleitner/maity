@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from sqlalchemy import select, update
 
-from maity_hub import chat_gate, forge, probe, project_roles
+from maity_hub import chat_gate, forge, probe, project_roles, releases
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -205,6 +205,167 @@ def test_while_the_repository_was_last_seen_public_it_and_its_owner_read_the_obs
         assert report["observed"]["pr_state"] == "open" and report["observed"]["checks"] == (
             "success"
         )
+
+
+def _merged(team: Team, reader: Any, card_id: str) -> list[dict[str, Any]]:
+    events = _items(reader.get(f"{P}/events", params={"after": 0}))
+    return [
+        e["payload"]
+        for e in events
+        if e["kind"] == "task_merged" and e["subject"] == {"type": "task", "id": card_id}
+    ]
+
+
+@pytest.mark.parametrize("visibility", [False, None])
+def test_a_merge_the_probe_saw_reaches_it_without_its_pull_request_and_merge_commit(
+    team: Team, github: FakeGitHub, switch: str, visibility: bool | None
+) -> None:
+    """When the probe sees the reported pull request merged, `task_merged` is emitted and the
+    agent, its holder, reads it; while the hub did not last find the repository public its
+    `pr` and `merge_sha` are null for it, the event itself stays (tsk-9hnwbv794z1c). The
+    owner and a member's agent read both."""
+    with team.engine.begin() as conn:
+        conn.execute(update(t.project).values(repository_public=visibility))
+    github.branch("agent-b/probe")
+    card_id = _reported(team)
+    github.pull(7, merged=True)
+    assert probe.observe_report(team.engine, READER, card_id) is True
+    with team.engine.connect() as conn:
+        stored = conn.execute(
+            select(t.event.c.payload).where(
+                t.event.c.kind == "task_merged", t.event.c.subject_id == card_id
+            )
+        ).scalar_one()
+    assert (stored["pr"], stored["merge_sha"]) == (7, "f" * 40)
+    seen = _merged(team, team.agent, card_id)
+    assert len(seen) == 1, seen
+    assert (seen[0]["pr"], seen[0]["merge_sha"]) == (None, None)
+    assert seen[0]["task"] == card_id
+    assert ("f" * 40) not in str(_items(team.agent.get(f"{P}/events", params={"after": 0})))
+    # The counter-check: the project's owner, a member, reads both on the same event.
+    with team.engine.connect() as conn:
+        seq = conn.execute(
+            select(t.event.c.seq).where(
+                t.event.c.kind == "task_merged", t.event.c.subject_id == card_id
+            )
+        ).scalar_one()
+    theirs = team.owner.get(f"{P}/events/{seq}")
+    assert theirs.status_code == 200, theirs.text
+    assert (theirs.json()["payload"]["pr"], theirs.json()["payload"]["merge_sha"]) == (7, "f" * 40)
+    mine = team.agent.get(f"{P}/events/{seq}")
+    assert mine.status_code == 200, mine.text
+    assert (mine.json()["payload"]["pr"], mine.json()["payload"]["merge_sha"]) == (None, None)
+
+
+def _release_with(team: Team, card_id: str, monkeypatch: pytest.MonkeyPatch) -> str:
+    """A release card of the owner shipping the agent's card, with a typed pull request 9; the
+    probe counts as configured for its readiness (the fake forge answers every read)."""
+    monkeypatch.setattr(releases, "probe_configured", lambda *_: True)
+    made = team.owner.post(
+        f"{P}/tasks",
+        {"title": "0.1.0", "kind": "release", "release": {"version": "0.1.0"}},
+    )
+    assert made.status_code == 201, made.text
+    release: str = made.json()["id"]
+    changed = team.owner.patch(
+        f"{P}/tasks/{release}",
+        {"depends_on": [card_id], "release": {"pull_requests_typed": [{"number": 9}]}},
+    )
+    assert changed.status_code == 200, changed.text
+    return release
+
+
+def _releases_from_outside(team: Team, release: str) -> list[dict[str, Any]]:
+    """The release object as the agent and its owner read it: the card and the list."""
+    found = []
+    for reader in (team.agent, team.outsider):
+        found.append(reader.get(f"{P}/tasks/{release}").json()["release"])
+        listed = _items(reader.get(f"{P}/tasks"))
+        found += [card["release"] for card in listed if card["id"] == release]
+    assert len(found) == 4, found
+    return found
+
+
+@pytest.mark.parametrize("visibility", [False, None])
+def test_a_release_card_reads_from_outside_without_what_the_forge_said(
+    team: Team,
+    github: FakeGitHub,
+    switch: str,
+    visibility: bool | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A release card is a card an outside reader reads (§2.3: no rule closes it). While the
+    hub did not last find the repository public, its pull request entries read as if the forge
+    had not been read (what the report or the typed entry says; `found`, `checks`,
+    `merged_at` and `observed_at` null; no forge title), its `tag` is null, and `readiness`
+    names each pull request `pr_unverified`, so whether one exists, is open or merged, or
+    whether the tag is there, does not reach the agent or its owner (tsk-9hnwbv794z1c). The
+    owner and a member's agent read what the forge said."""
+    with team.engine.begin() as conn:
+        conn.execute(update(t.project).values(repository_public=visibility))
+    github.pull(7)
+    github.branch("agent-b/probe")
+    card_id = _reported(team)
+    assert probe.observe_report(team.engine, READER, card_id) is True
+    release = _release_with(team, card_id, monkeypatch)
+    github.tag("v0.1.0")  # pull request 9 the forge does not have
+    with team.engine.connect() as conn:
+        project_id = conn.execute(t.project.select()).one().id
+    probe.observe_release(team.engine, READER, project_id)
+    for member in (team.owner, team.member):
+        view = member.get(f"{P}/tasks/{release}").json()["release"]
+        by = {pr["number"]: pr for pr in view["pull_requests"]}
+        assert (by[7]["found"], by[7]["title"], by[7]["checks"]) == (True, "PR 7", "success")
+        assert by[9]["found"] is False and view["tag"]["found"] is True
+        assert view["readiness"]["blocking"] == [
+            {"reason": "task_open", "task": card_id},
+            {"reason": "pr_open", "pr": 7},
+            {"reason": "pr_not_found", "pr": 9},
+        ]
+    for view in _releases_from_outside(team, release):
+        by = {pr["number"]: pr for pr in view["pull_requests"]}
+        assert set(by) == {7, 9}
+        for pr in by.values():
+            assert (pr["found"], pr["checks"], pr["merged_at"], pr["observed_at"]) == (
+                None,
+                None,
+                None,
+                None,
+            ), pr
+        assert (by[7]["state"], by[7]["head_sha"], by[7]["title"]) == ("open", SHA, None)
+        assert by[7]["url"] == "https://github.com/acme/maity/pull/7"
+        assert (by[9]["state"], by[9]["head_sha"], by[9]["title"]) == (None, None, None)
+        assert view["tag"] is None
+        assert view["readiness"] == {
+            "ready": False,
+            "blocking": [
+                {"reason": "task_open", "task": card_id},
+                {"reason": "pr_unverified", "pr": 7},
+                {"reason": "pr_unverified", "pr": 9},
+            ],
+        }
+
+
+def test_a_release_card_reads_from_outside_as_members_read_it_while_the_repository_is_public(
+    team: Team, github: FakeGitHub, switch: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While the hub last found the repository public, an outside reader reads the release
+    card's pull requests, tag and readiness as a member does (tsk-9hnwbv794z1c)."""
+    with team.engine.begin() as conn:
+        conn.execute(update(t.project).values(repository_public=True))
+    github.pull(7)
+    github.branch("agent-b/probe")
+    card_id = _reported(team)
+    assert probe.observe_report(team.engine, READER, card_id) is True
+    release = _release_with(team, card_id, monkeypatch)
+    github.tag("v0.1.0")
+    with team.engine.connect() as conn:
+        project_id = conn.execute(t.project.select()).one().id
+    probe.observe_release(team.engine, READER, project_id)
+    theirs = team.owner.get(f"{P}/tasks/{release}").json()["release"]
+    assert theirs["tag"]["found"] is True
+    for view in _releases_from_outside(team, release):
+        assert view == theirs
 
 
 # --- (b) a group chat a human of the project adds it to -----------------------------------------

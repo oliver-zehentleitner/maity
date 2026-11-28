@@ -1603,6 +1603,9 @@ def event_views(conn: Connection, rows: Sequence[Any], reader: Any = None) -> li
                     "report",
                     "observed",
                     "mismatch",
+                    "merge_sha",
+                    # A merge's pull request; a report's own `pr` is the agent's (§6.6).
+                    *(("pr",) if row.kind == "task_merged" else ()),
                 ):
                     if key in payload:
                         payload[key] = projected_card[key]
