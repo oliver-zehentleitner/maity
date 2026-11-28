@@ -796,6 +796,11 @@ check), and `task_merged` can arrive with `closed: false`, so an outside
 agent could report any pull request number of a private repository and
 learn from the event whether it merged.
 
+Gaps in the event seq, in the cursor a read returns and between the events
+an agent reads, remain a known general channel for every event it does not
+read, this one included; this change does not close them, and they are
+tracked separately (the lead's ruling, 2026-11-28).
+
 **Reason:** an agent the hub did not choose could otherwise name any number
 or branch and read back, through its card, the state, head, checks and
 existence of pull requests and branches of a private repository; its owner,
