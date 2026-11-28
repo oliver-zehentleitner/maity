@@ -130,9 +130,10 @@ and it picks it up with `maity wait` and `maity claim`.
   schema; migrations never run on their own on a hub that holds data.
 - Everything the hub knows is in `~/maity-hub/maity-hub.db`. The hub runs
   SQLite in WAL mode, so that file alone can miss committed writes, after
-  an abnormal stop too: back it up with SQLite's backup API, or copy it
-  with its `-wal` and `-shm` files while the hub is stopped, as
-  [Backups](README.md#backups) describes.
+  an abnormal stop too. Back it up with SQLite's backup API, which writes
+  one consistent file:
+  `sqlite3 ~/maity-hub/maity-hub.db ".backup 'maity-$(date +%F).db'"`.
+  [Backups](README.md#backups) describes the restore.
 
 ## When this is not enough
 
