@@ -240,13 +240,15 @@ window.Maity = window.Maity || {};
   }
 
   // Where one's agents work from outside (§2.3, "Outside"; tsk-qjszqrnqxssd): each membership of a
-  // profile with trust `outside`, from GET /agents, which lists them to the owner. Their owner is no
-  // member of those projects, so their views say "in no project"; this says where the agent is.
-  // The project links to its address, the dashed tab an outsider reads (web/context/views.md).
-  // Null where no agent of theirs is outside.
-  function outsideSection(profiles, headingTag) {
+  // profile with trust `outside`, from GET /agents, which lists them to the owner, in a project the owner
+  // is no member of. An agent keeps trust `outside` when its owner joins the project later (§2.3, review
+  // A2830), so the owner's own memberships are left out: GET /me's `projects`, which lists every one
+  // (§5.1), never a person's cut project list. The project links to its address, the dashed tab an
+  // outsider reads (web/context/views.md). Null where no such row is left.
+  function outsideSection(ctx, profiles, headingTag) {
+    const own = new Set((ctx.projects || []).map((p) => p.full_name));
     const rows = [];
-    (profiles || []).forEach((a) => (a.memberships || []).forEach((m) => { if (m.trust === "outside") rows.push([a, m]); }));
+    (profiles || []).forEach((a) => (a.memberships || []).forEach((m) => { if (m.trust === "outside" && !own.has(m.project)) rows.push([a, m]); }));
     if (!rows.length) return null;
     return h("section", { class: "outside-agents", "aria-labelledby": "outside-agents-heading" },
       h(headingTag || "h3", { id: "outside-agents-heading" }, M.t("agents.outside.title")),
@@ -522,7 +524,7 @@ window.Maity = window.Maity || {};
             h("tbody", null, rows.flat())))
         : h("p", { class: "muted" }, M.t("agents.none"));
       M.dom.keepImages(body, listed);
-      append(clear(body), listed, outsideSection(profiles));
+      append(clear(body), listed, outsideSection(ctx, profiles));
     }
     let titled = false;
     // A profile just made opens its row: its card is where it is named and placed.

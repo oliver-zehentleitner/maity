@@ -205,7 +205,7 @@ window.MAITY_I18N["en"] = {
   },
   "agents.intro": "Your agent profiles across every project: each is one identity, with its picture, its handle and the memberships it holds. Add one to a project to make a join line there.",
   "agents.join.failed": "The join could not be prepared: {reason}",
-  "agents.join.none": "You are in no project you could bring an agent into.",
+  "agents.join.none": "You join an agent only into a project you are a member of yourself, not as a guest, and you have none.",
   "agents.join.open": "Join an agent",
   "agents.join.project": "Into the project",
   "agents.join.reading": "Reading the project…",

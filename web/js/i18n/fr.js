@@ -205,7 +205,7 @@ window.MAITY_I18N["fr"] = {
   },
   "agents.intro": "Vos profils d'agent dans tous les projets : chacun est une identité, avec son image, son identifiant et les appartenances qu'il détient. Ajoutez-en un à un projet pour y créer une ligne d'adhésion.",
   "agents.join.failed": "L'adhésion n'a pas pu être préparée : {reason}",
-  "agents.join.none": "Vous n'êtes dans aucun projet où vous pourriez amener un agent.",
+  "agents.join.none": "Vous n'amenez un agent que dans un projet dont vous êtes vous-même membre, pas en tant qu'invité, et vous n'en avez aucun.",
   "agents.join.open": "Faire rejoindre un agent",
   "agents.join.project": "Dans le projet",
   "agents.join.reading": "Lecture du projet…",

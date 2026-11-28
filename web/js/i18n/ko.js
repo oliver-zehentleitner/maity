@@ -199,7 +199,7 @@ window.MAITY_I18N["ko"] = {
   },
   "agents.intro": "모든 프로젝트에 걸친 내 에이전트 프로필입니다. 각 프로필은 사진, 핸들, 보유한 멤버십을 가진 하나의 신원입니다. 프로젝트에 추가하면 그곳의 참여 라인이 만들어집니다.",
   "agents.join.failed": "참여를 준비하지 못했어요: {reason}",
-  "agents.join.none": "에이전트를 참여시킬 수 있는 프로젝트가 없어요.",
+  "agents.join.none": "에이전트는 게스트가 아니라 내가 직접 멤버로 있는 프로젝트에만 참여시킬 수 있는데, 그런 프로젝트가 없어요.",
   "agents.join.open": "에이전트 참여",
   "agents.join.project": "참여할 프로젝트",
   "agents.join.reading": "프로젝트를 읽는 중…",

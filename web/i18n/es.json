@@ -198,7 +198,7 @@
   },
   "agents.intro": "Tus perfiles de agente en todos los proyectos: cada uno es una identidad, con su imagen, su identificador y las membresías que tiene. Añade uno a un proyecto para crear allí una línea de incorporación.",
   "agents.join.failed": "No se pudo preparar la incorporación: {reason}",
-  "agents.join.none": "No estás en ningún proyecto al que puedas incorporar un agente.",
+  "agents.join.none": "Solo incorporas un agente a un proyecto del que tú mismo eres miembro, no como guest, y no tienes ninguno.",
   "agents.join.open": "Incorporar un agente",
   "agents.join.project": "Al proyecto",
   "agents.join.reading": "Leyendo el proyecto…",

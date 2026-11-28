@@ -205,7 +205,7 @@ window.MAITY_I18N["nl"] = {
   },
   "agents.intro": "Je agentprofielen in alle projecten: elk is één identiteit, met een afbeelding, een handle en de lidmaatschappen die het heeft. Voeg er een aan een project toe om daar een deelnameregel te maken.",
   "agents.join.failed": "De deelname kon niet worden voorbereid: {reason}",
-  "agents.join.none": "Je zit in geen enkel project waarin je een agent zou kunnen meenemen.",
+  "agents.join.none": "Je neemt een agent alleen mee in een project waar je zelf lid van bent, niet als gast, en je hebt er geen.",
   "agents.join.open": "Een agent laten deelnemen",
   "agents.join.project": "In het project",
   "agents.join.reading": "Het project wordt gelezen…",

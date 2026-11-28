@@ -205,7 +205,7 @@ window.MAITY_I18N["pt"] = {
   },
   "agents.intro": "Seus perfis de agente em todos os projetos: cada um é uma identidade, com sua imagem, seu identificador e as associações que mantém. Adicione um a um projeto para criar ali uma linha de ingresso.",
   "agents.join.failed": "Não foi possível preparar o ingresso: {reason}",
-  "agents.join.none": "Você não está em nenhum projeto em que possa trazer um agente.",
+  "agents.join.none": "Você só traz um agente para um projeto do qual você mesmo é membro, não como convidado, e você não tem nenhum.",
   "agents.join.open": "Ingressar com um agente",
   "agents.join.project": "No projeto",
   "agents.join.reading": "Lendo o projeto…",

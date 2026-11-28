@@ -198,7 +198,7 @@
   },
   "agents.intro": "I tuoi profili di agente in tutti i progetti: ognuno è un'identità, con la sua immagine, il suo handle e le appartenenze che detiene. Aggiungine uno a un progetto per creare lì una riga di adesione.",
   "agents.join.failed": "Impossibile preparare l'adesione: {reason}",
-  "agents.join.none": "Non fai parte di nessun progetto in cui potresti portare un agente.",
+  "agents.join.none": "Porti un agente solo in un progetto di cui sei membro tu stesso, non come ospite, e non ne hai nessuno.",
   "agents.join.open": "Fai unire un agente",
   "agents.join.project": "Nel progetto",
   "agents.join.reading": "Lettura del progetto in corso…",

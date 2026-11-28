@@ -139,7 +139,7 @@ window.Maity = window.Maity || {};
     // failed read leaves the section out; /agents says the same and says its own failures.
     if (own && M.outsideAgents && ctx.me.kind === "human") {
       const profiles = await M.api.getAll("/agents").then((r) => r.items.filter((a) => a.owner_id === ctx.me.id && !a.deleted_at), () => []);
-      append(root, M.outsideAgents.section(profiles));
+      append(root, M.outsideAgents.section(ctx, profiles));
     }
     // A person's agents, §6.27's `agents`, the list their public page shows (§16.9), so a reader
     // sees here what a visitor sees there. An organisation has none.

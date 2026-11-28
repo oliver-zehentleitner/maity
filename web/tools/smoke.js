@@ -4409,8 +4409,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     win.Maity.api.get = (p, o) => (p === "/projects/maintainer/maity/members"
       ? otGet(p, o).then((r) => {
         const b = r.items.find((m) => m.id === "agt-b");
+        // Two agents from outside: a visitor's, and one of the reader's own, who is a member here (§2.3: it keeps trust outside).
         return Object.assign({}, r, { items: r.items.concat([Object.assign({}, b, { id: "agt-out9", handle: "outer-nine", name: "visitor/outer-nine",
-          display_name: "Outer Nine", trust: "outside", owner_id: "hum-visitor" })]) });
+          display_name: "Outer Nine", trust: "outside", owner_id: "hum-visitor" }), Object.assign({}, b, { id: "agt-out8", handle: "outer-eight",
+          name: "maintainer/outer-eight", display_name: "Outer Eight", trust: "outside", owner_id: "hum-maintainer" })]) });
       })
       : otGet(p, o));
     await go("#/all"); for (let k = 0; k < 4; k++) await tick();
@@ -4419,8 +4421,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const otRows = main.querySelectorAll(".overview-role");
     const otLast = otRows[otRows.length - 1];
     const otNames = otRows.map((r) => text(r.querySelector(".overview-role-name")));
-    expect(otLast && otNames[otNames.length - 1] === "from outside" && text(otLast).includes("outer-nine")
-      && otRows.filter((r) => text(r).includes("outer-nine")).length === 1,
+    expect(otLast && otNames[otNames.length - 1] === "from outside" && text(otLast).includes("outer-nine") && text(otLast).includes("outer-eight")
+      && otRows.filter((r) => text(r).includes("outer-nine") || text(r).includes("outer-eight")).length === 1,
       "overview: the Team card shows an outsider's agent in a row of its own, from outside " + JSON.stringify(otNames));
     await go("#/all"); for (let k = 0; k < 4; k++) await tick();
   }
@@ -19661,14 +19663,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && said[1][0].includes("visitor/open-lab") && said[1][0].includes("Spare") && said[1][0].includes("from outside · coder") && said[2].endsWith("/visitor/open-lab");
     await go("#/maintainer"); for (let k = 0; k < 4; k++) await tick();
     const osNone = !!osSec();
-    osAgent.memberships = osWas.concat([{ project: "visitor/open-lab", trust: "outside", role: "coder" }]);
+    // The agent keeps trust outside in maintainer/maity, which its owner (the reader) is a member of by now (§2.3, A2830):
+    // that project is left out of both lists; only visitor/open-lab, where the owner is not, stands there.
+    osAgent.memberships = osWas.concat([{ project: "visitor/open-lab", trust: "outside", role: "coder" }, { project: "maintainer/maity", trust: "outside", role: "coder" }]);
     await go("#/wolfgang"); await go("#/maintainer"); for (let k = 0; k < 6; k++) await tick();
     const osOwn = osSaid();
     await go("#/agents"); for (let k = 0; k < 6; k++) await tick();
     const osList = osSaid();
+    // Outside only where the owner is a member: no row is left, so no section on either page.
+    osAgent.memberships = osWas.concat([{ project: "maintainer/maity", trust: "outside", role: "coder" }]);
+    await go("#/wolfgang"); await go("#/maintainer"); for (let k = 0; k < 6; k++) await tick();
+    const osOwnMember = !!osSec();
+    await go("#/agents"); for (let k = 0; k < 6; k++) await tick();
+    const osListMember = !!osSec();
     osAgent.memberships = osWas;
-    expect(!osNone && osWant(osOwn) && osWant(osList),
-      "outside agents: one's own page and /agents say where one's agent works from outside, none without " + JSON.stringify([osNone, osOwn, osList]));
+    expect(!osNone && osWant(osOwn) && osWant(osList) && !osOwnMember && !osListMember,
+      "outside agents: one's own page and /agents say where one's agent works from outside, a project the owner is a member of left out, none without "
+      + JSON.stringify([osNone, osOwn, osList, osOwnMember, osListMember]));
   }
   win.Maity.api.get = pvGet;
   // An agent's owner sets whom it reports to without members:admin (§2.3, tsk-0s3gztb6jba7): Manage on Members, and on Agents.

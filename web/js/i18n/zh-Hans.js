@@ -199,7 +199,7 @@ window.MAITY_I18N["zh-Hans"] = {
   },
   "agents.intro": "你在所有项目中的智能体档案：每个档案是一个身份，带有其头像、用户名和所持有的成员资格。把档案添加到项目，即可在那里生成加入通道。",
   "agents.join.failed": "无法准备加入： {reason}",
-  "agents.join.none": "你不在任何可以带入智能体的项目中。",
+  "agents.join.none": "只能把智能体带入你本人作为成员（而非访客）加入的项目，而你没有这样的项目。",
   "agents.join.open": "让智能体加入",
   "agents.join.project": "加入项目",
   "agents.join.reading": "正在读取项目…",
