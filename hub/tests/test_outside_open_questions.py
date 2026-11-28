@@ -216,45 +216,52 @@ def _merged(team: Team, reader: Any, card_id: str) -> list[dict[str, Any]]:
     ]
 
 
-@pytest.mark.parametrize("visibility", [False, None])
-def test_a_merge_the_probe_saw_reaches_it_without_its_pull_request_and_merge_commit(
+@pytest.mark.parametrize("visibility", [False, None, True])
+def test_a_merge_the_probe_saw_reaches_it_only_while_the_repository_was_last_seen_public(
     team: Team, github: FakeGitHub, switch: str, visibility: bool | None
 ) -> None:
-    """When the probe sees the reported pull request merged, `task_merged` is emitted and the
-    agent, its holder, reads it; while the hub did not last find the repository public its
-    `pr` and `merge_sha` are null for it, the event itself stays (tsk-9hnwbv794z1c). The
-    owner and a member's agent read both."""
+    """When the probe sees the reported pull request merged, `task_merged` is emitted to the
+    card's holder, here the agent. A report does not prove that the pull request it names is
+    the reporter's, so while the hub did not last find the repository public (`false`, or
+    `null` before it looked) the agent does not read the event at all: not in `GET …/events`,
+    not as `GET …/events/{seq}` (`not_found`, as an event it may not read), not in a wait and
+    not in its resume packet; the card's status reaches it through `task_updated` as for any
+    card (the lead's ruling on tsk-9hnwbv794z1c). While the repository was last seen public it
+    reads the event as before. The owner reads it in every case."""
     with team.engine.begin() as conn:
         conn.execute(update(t.project).values(repository_public=visibility))
     github.branch("agent-b/probe")
     card_id = _reported(team)
+    cursor = team.agent.get(f"{P}/events", params={"after": "latest"}).json()["cursor"]
     github.pull(7, merged=True)
     assert probe.observe_report(team.engine, READER, card_id) is True
     with team.engine.connect() as conn:
-        stored = conn.execute(
-            select(t.event.c.payload).where(
+        seq, stored = conn.execute(
+            select(t.event.c.seq, t.event.c.payload).where(
                 t.event.c.kind == "task_merged", t.event.c.subject_id == card_id
             )
-        ).scalar_one()
+        ).one()
     assert (stored["pr"], stored["merge_sha"]) == (7, "f" * 40)
     seen = _merged(team, team.agent, card_id)
-    assert len(seen) == 1, seen
-    assert (seen[0]["pr"], seen[0]["merge_sha"]) == (None, None)
-    assert seen[0]["task"] == card_id
-    assert ("f" * 40) not in str(_items(team.agent.get(f"{P}/events", params={"after": 0})))
-    # The counter-check: the project's owner, a member, reads both on the same event.
-    with team.engine.connect() as conn:
-        seq = conn.execute(
-            select(t.event.c.seq).where(
-                t.event.c.kind == "task_merged", t.event.c.subject_id == card_id
-            )
-        ).scalar_one()
+    waited = team.agent.get(f"{P}/events", params={"after": cursor, "wait": 1})
+    assert waited.status_code == 200, waited.text
+    woken = [e for e in waited.json()["items"] if e["kind"] == "task_merged"]
+    single = team.agent.get(f"{P}/events/{seq}")
+    packet = str(team.agent.resume().json())
+    if visibility is True:
+        assert [(p["pr"], p["merge_sha"]) for p in seen] == [(7, "f" * 40)], seen
+        assert single.status_code == 200 and single.json()["payload"]["merge_sha"] == "f" * 40
+    else:
+        assert seen == [] and woken == [], (seen, woken)
+        _gone(single)
+        assert "task_merged" not in packet and "f" * 40 not in packet
+        assert ("f" * 40) not in str(_items(team.agent.get(f"{P}/events", params={"after": 0})))
+    # Its owner, an outsider, reads no events of the project at all (§2.3).
+    _gone(team.outsider.get(f"{P}/events/{seq}"))
+    # The counter-check: the project's owner reads the event and both values.
     theirs = team.owner.get(f"{P}/events/{seq}")
     assert theirs.status_code == 200, theirs.text
     assert (theirs.json()["payload"]["pr"], theirs.json()["payload"]["merge_sha"]) == (7, "f" * 40)
-    mine = team.agent.get(f"{P}/events/{seq}")
-    assert mine.status_code == 200, mine.text
-    assert (mine.json()["payload"]["pr"], mine.json()["payload"]["merge_sha"]) == (None, None)
 
 
 def _release_with(team: Team, card_id: str, monkeypatch: pytest.MonkeyPatch) -> str:
@@ -344,6 +351,96 @@ def test_a_release_card_reads_from_outside_without_what_the_forge_said(
                 {"reason": "pr_unverified", "pr": 9},
             ],
         }
+
+
+def _release_of(team: Team, shipped: list[str], monkeypatch: pytest.MonkeyPatch) -> str:
+    """A release card of the owner shipping `shipped`; the probe counts as configured."""
+    monkeypatch.setattr(releases, "probe_configured", lambda *_: True)
+    made = team.owner.post(
+        f"{P}/tasks",
+        {"title": "0.2.0", "kind": "release", "release": {"version": "0.2.0"}},
+    )
+    assert made.status_code == 201, made.text
+    release: str = made.json()["id"]
+    changed = team.owner.patch(f"{P}/tasks/{release}", {"depends_on": shipped})
+    assert changed.status_code == 200, changed.text
+    return release
+
+
+def _readiness_from_outside(team: Team, release: str) -> list[Any]:
+    found = [view["readiness"] for view in _releases_from_outside(team, release)]
+    assert all(one == found[0] for one in found), found
+    return found
+
+
+def test_a_merge_does_not_show_in_a_release_s_readiness_through_a_shared_pull_request(
+    team: Team, github: FakeGitHub, switch: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The review's configuration (A2824, P2-1): the agent's card A and a member's card C both
+    report pull request 7; C ships with D, which reports nothing; the release ships A, C and D.
+    The pull request entry belongs to A, the lower id, but C's group counts C's report. An
+    outside reader reads the release's `readiness` the same before anything is observed, with
+    pull request 7 open and with it merged: what the hub computes with nothing observed,
+    `group_incomplete` for C and D included (tsk-9hnwbv794z1c). The owner reads the merge."""
+    with team.engine.begin() as conn:
+        conn.execute(update(t.project).values(repository_public=False))
+        project_id = conn.execute(t.project.select()).one().id
+    github.branch("agent-b/probe")
+    # Card ids are random: A takes the lower one, so pull request 7's entry is A's.
+    card_a, card_c = sorted([team.card("Delivered from outside"), team.card("A member's half")])
+    card_d = team.card("Its partner")
+    given = team.owner.post(f"{P}/tasks/{card_a}/claim", {"holder": team.agent.id})
+    assert given.status_code == 200, given.text
+    stored = team.agent.post(f"{P}/tasks/{card_a}/report", _report())
+    assert stored.status_code == 200, stored.text
+    assert team.owner.post(f"{P}/tasks/{card_c}/claim", {"holder": team.member.id}).status_code == (
+        200
+    )
+    reported = team.member.post(f"{P}/tasks/{card_c}/report", _report())
+    assert reported.status_code == 200, reported.text
+    partnered = team.owner.patch(f"{P}/tasks/{card_c}", {"ships_with": [card_d]})
+    assert partnered.status_code == 200, partnered.text
+    release = _release_of(team, [card_a, card_c, card_d], monkeypatch)
+    expected = {
+        "ready": False,
+        "blocking": [
+            *({"reason": "task_open", "task": card} for card in sorted([card_a, card_c, card_d])),
+            {"reason": "pr_unverified", "pr": 7},
+            {"reason": "group_incomplete", "tasks": sorted([card_c, card_d])},
+        ],
+    }
+    assert _readiness_from_outside(team, release)[0] == expected  # nothing observed yet
+    github.pull(7)
+    probe.observe_release(team.engine, READER, project_id, max_age=0)
+    assert _readiness_from_outside(team, release)[0] == expected
+    github.pull(7, merged=True)
+    probe.observe_release(team.engine, READER, project_id, max_age=0)
+    assert _readiness_from_outside(team, release)[0] == expected
+    # The counter-check: the owner reads the merge, and the group's blocker gone with it.
+    theirs = team.owner.get(f"{P}/tasks/{release}").json()["release"]
+    assert {pr["number"]: pr["state"] for pr in theirs["pull_requests"]} == {7: "merged"}
+    assert not [b for b in theirs["readiness"]["blocking"] if b["reason"] == "group_incomplete"]
+
+
+@pytest.mark.parametrize("visibility", [False, True])
+def test_a_release_held_back_by_a_card_it_does_not_read_never_reads_ready_from_outside(
+    team: Team,
+    github: FakeGitHub,
+    switch: str,
+    visibility: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A release that ships only a not-done `security` card, with no pull request: the hub's
+    `ready` is false, and an outside reader reads it false too, with no blocker naming the
+    card it does not read, whether the hub last found the repository public or not (§2.3:
+    `readiness.ready` stays as the hub computed it; A2824, P3-1)."""
+    with team.engine.begin() as conn:
+        conn.execute(update(t.project).values(repository_public=visibility))
+    release = _release_of(team, [team.secret], monkeypatch)
+    theirs = team.owner.get(f"{P}/tasks/{release}").json()["release"]["readiness"]
+    assert theirs == {"ready": False, "blocking": [{"reason": "task_open", "task": team.secret}]}
+    for readiness in _readiness_from_outside(team, release):
+        assert readiness == {"ready": False, "blocking": []}, readiness
 
 
 def test_a_release_card_reads_from_outside_as_members_read_it_while_the_repository_is_public(

@@ -665,16 +665,33 @@ def _outside_cards(conn: Connection, rows: Sequence[Any], membership: Any) -> se
     from maity_hub import public_cards  # the public pages' modules read events
 
     read = conn.execute(
-        select(t.card.c.id).where(t.card.c.id.in_(named), public_cards.outside_clause())
-    ).scalars()
-    return {f"{OUTSIDE_CARD}{card_id}" for card_id in read}
+        select(t.card.c.id, t.project.c.repository_public)
+        .select_from(t.card.join(t.project, t.project.c.id == t.card.c.project_id))
+        .where(t.card.c.id.in_(named), public_cards.outside_clause())
+    ).all()
+    return {f"{OUTSIDE_CARD}{row.id}" for row in read} | {
+        f"{OUTSIDE_OBSERVABLE}{row.id}" for row in read if row.repository_public is True
+    }
+
+
+# A card whose project's repository the hub last found public (`_outside_cards`): only there
+# does a reader with trust `outside` read the probe's own events about it (`PROBE_KINDS`).
+OUTSIDE_OBSERVABLE = "outside_observable:"
+# The card events that exist only because the probe observed the forge (§6.6): a merge the
+# probe saw. A report does not prove that the pull request it names is the reporter's, so on
+# a repository not last seen public the event's existence would tell an outside reader
+# whether any pull request it names merged (hub/context/probe.md).
+PROBE_KINDS = frozenset({"task_merged"})
 
 
 def _outside_reads(row: Any, principal: str, hidden: frozenset[str]) -> bool:
     """Whether a reader with trust `outside` reads `row` (§2.3 "Outside", §8.2): an event of a
-    card it reads now (`_outside_cards`), or a change of its own membership or credentials."""
+    card it reads now (`_outside_cards`), but of `PROBE_KINDS` only while the hub last found the
+    project's repository public, or a change of its own membership or credentials."""
     if row.kind in OUTSIDE_CARD_KINDS:
         card_id = event_card(row)
+        if row.kind in PROBE_KINDS and f"{OUTSIDE_OBSERVABLE}{card_id}" not in hidden:
+            return False
         return card_id is not None and f"{OUTSIDE_CARD}{card_id}" in hidden
     if row.kind in OUTSIDE_OWN_KINDS:
         if row.subject_type == "member":

@@ -1718,16 +1718,22 @@ carries `observed: null` and `mismatch` as the report was written
 (`false` without code, `null` otherwise), unless the hub's last look
 found the project's repository public (§6.6; tsk-9hnwbv794z1c): the
 probe still observes the report, and the merge and the own approvals
-still read what it found. Under the same condition a `task_merged`
-event such an agent reads carries `pr` and `merge_sha` `null` (the
-event itself stays), and a release card (§6.7) reads as if the forge
-had not been read: each of its `pull_requests` with `url`, `title`,
-`state` and `head_sha` as the shipped card's report or the typed entry
-says and `found`, `checks`, `merged_at` and `observed_at` `null`, its
-`tag` `null`, and `readiness` as the hub computes it from such entries
-(each pull request `pr_unverified`, each group with a reported pull
-request `group_incomplete`, so `ready` is false while any pull request
-is listed). Reading a
+still read what it found. Under the same condition an agent with
+trust `outside` does not read `task_merged` at all — not in `GET
+…/events`, a wait or its resume packet, and `GET …/events/{seq}`
+answers it `not_found` — and learns a card's move to `done` from
+`task_updated`, as for any card: a report does not prove that the pull
+request it names is the reporter's, so the event would tell it whether
+any pull request of a private repository merged (the lead's ruling of
+2026-11-28). A release card (§6.7) reads as if the forge had not been
+read: each of its `pull_requests` with `url`, `title`, `state` and
+`head_sha` as the shipped card's report or the typed entry says and
+`found`, `checks`, `merged_at` and `observed_at` `null`, its `tag`
+`null`, and `readiness` as the hub computes it with nothing observed,
+from those entries, the shipped cards the outsider reads and their own
+reports (each pull request `pr_unverified`, so `ready` is false while
+any pull request is listed), with `ready` never true where the hub's
+is false. Reading a
 public project never makes an outsider a colleague: `links_visible:
 colleagues` (§16.9) admits them only through an active membership of
 their own. A human who owns an agent or a runner in the project keeps
@@ -10149,9 +10155,11 @@ the card's `approvals` stay. Every replacement clears `approvals`
   repository public (§16.9; `null`, not looked yet, counts as private).
   The stored report keeps the observation, and the probe, the merge and
   the own approvals below read it as for any card (tsk-9hnwbv794z1c).
-  Under the same condition such a reader gets `pr` and `merge_sha`
-  `null` in `task_merged` (below), and a release card without the
-  forge's word (§2.3, "What an outsider reads").
+  Under the same condition such an agent does not read `task_merged`
+  (below) at all, since a report does not prove that the pull request
+  it names is the reporter's (the lead's ruling of 2026-11-28), and a
+  release card reads without the forge's word (§2.3, "What an outsider
+  reads").
 - **A merge closes the loop.** When the probe first observes the
   report's pull request `merged` (`observed.pr_state`) with `mismatch`
   false, on a card in `review` or, except under `reviewer_and_tester`,
