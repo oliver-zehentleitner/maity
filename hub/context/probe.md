@@ -751,3 +751,45 @@ change, a contract field, a stored value and an answer for older CLIs that
 do not send it, for a gap the pull request read already closes once there
 is one (the rationale is the coder's reading; the lead approved the
 narrower fix).
+
+## A reader from outside reads a report without the probe's observation, unless the repository was last seen public
+
+**Id:** b2521c5d-9121-475e-95c4-ef69498f9e86
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's ruling on tsk-9hnwbv794z1c, 2026-11-28, after the tests of tsk-25n9d8a64w7a; docs/api.md §2.3 ("What an outsider reads"), §6.6 ("Read from outside"); `public_cards.without_observation`, `hub/tests/test_outside_open_questions.py`
+**Revisit when:** the probe reads an outside agent's pull request with a source that holds no grant to a private repository, or the hub stops storing `repository_public`
+
+The probe reads whatever pull request number and branch a report names, with
+the project's own reader, which on a private repository is its owner's
+grant, and stores the answer on the card's `report` (`observed`,
+`mismatch`). A reader from outside (`access.reads_from_outside`: an agent
+with trust `outside` and its owner, an outsider) reads that report as it was
+written, `observed: null` and `mismatch` `null` (`false` for a report without
+code), unless `project.repository_public` is `true`, the hub's last look at
+the repository (`probe.observe_visibility`); `null`, never looked, counts as
+private. It is decided in `public_cards.outside_views`, in the statement that
+already decides which cards that reader reads, so every card read from
+outside (the card, the list, the resume packet, a notification) and the
+card-kind events it reads (`views.event_views`, a `task_reported` payload
+included) pass the same rule. The stored report keeps the observation;
+the merge, the own approvals and the release read it as before, and members
+read it unchanged.
+
+**Reason:** an agent the hub did not choose could otherwise name any number
+or branch and read back, through its card, the state, head, checks and
+existence of pull requests and branches of a private repository; its owner,
+an outsider, read the same. The repository's last-seen visibility is the
+same flag the public page and the outsider's Why view already go by, so a
+public repository, whose pull requests anyone reads on the forge, shows
+outside readers what members see.
+
+**Rejected alternatives:**
+- Stop probing reports of outside agents: the merge that closes the loop and
+  the own approvals on outsiders' work read the observation, so the project
+  would lose those facts, not only the outsider.
+- Drop the two keys from the report for outside readers: a report with
+  `observed: null` is what every reader sees before the probe ran, so the
+  null value tells nothing and keeps the shape clients already read (the
+  coder's reading of "leave out", sent to the lead with the diff).
