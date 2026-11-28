@@ -264,97 +264,11 @@ def test_a_merge_the_probe_saw_reaches_it_only_while_the_repository_was_last_see
     assert (theirs.json()["payload"]["pr"], theirs.json()["payload"]["merge_sha"]) == (7, "f" * 40)
 
 
-def _release_with(team: Team, card_id: str, monkeypatch: pytest.MonkeyPatch) -> str:
-    """A release card of the owner shipping the agent's card, with a typed pull request 9; the
-    probe counts as configured for its readiness (the fake forge answers every read)."""
-    monkeypatch.setattr(releases, "probe_configured", lambda *_: True)
-    made = team.owner.post(
-        f"{P}/tasks",
-        {"title": "0.1.0", "kind": "release", "release": {"version": "0.1.0"}},
-    )
-    assert made.status_code == 201, made.text
-    release: str = made.json()["id"]
-    changed = team.owner.patch(
-        f"{P}/tasks/{release}",
-        {"depends_on": [card_id], "release": {"pull_requests_typed": [{"number": 9}]}},
-    )
-    assert changed.status_code == 200, changed.text
-    return release
-
-
-def _releases_from_outside(team: Team, release: str) -> list[dict[str, Any]]:
-    """The release object as the agent and its owner read it: the card and the list."""
-    found = []
-    for reader in (team.agent, team.outsider):
-        found.append(reader.get(f"{P}/tasks/{release}").json()["release"])
-        listed = _items(reader.get(f"{P}/tasks"))
-        found += [card["release"] for card in listed if card["id"] == release]
-    assert len(found) == 4, found
-    return found
-
-
-@pytest.mark.parametrize("visibility", [False, None])
-def test_a_release_card_reads_from_outside_without_what_the_forge_said(
-    team: Team,
-    github: FakeGitHub,
-    switch: str,
-    visibility: bool | None,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A release card is a card an outside reader reads (§2.3: no rule closes it). While the
-    hub did not last find the repository public, its pull request entries read as if the forge
-    had not been read (what the report or the typed entry says; `found`, `checks`,
-    `merged_at` and `observed_at` null; no forge title), its `tag` is null, and `readiness`
-    names each pull request `pr_unverified`, so whether one exists, is open or merged, or
-    whether the tag is there, does not reach the agent or its owner (tsk-9hnwbv794z1c). The
-    owner and a member's agent read what the forge said."""
-    with team.engine.begin() as conn:
-        conn.execute(update(t.project).values(repository_public=visibility))
-    github.pull(7)
-    github.branch("agent-b/probe")
-    card_id = _reported(team)
-    assert probe.observe_report(team.engine, READER, card_id) is True
-    release = _release_with(team, card_id, monkeypatch)
-    github.tag("v0.1.0")  # pull request 9 the forge does not have
-    with team.engine.connect() as conn:
-        project_id = conn.execute(t.project.select()).one().id
-    probe.observe_release(team.engine, READER, project_id)
-    for member in (team.owner, team.member):
-        view = member.get(f"{P}/tasks/{release}").json()["release"]
-        by = {pr["number"]: pr for pr in view["pull_requests"]}
-        assert (by[7]["found"], by[7]["title"], by[7]["checks"]) == (True, "PR 7", "success")
-        assert by[9]["found"] is False and view["tag"]["found"] is True
-        assert view["readiness"]["blocking"] == [
-            {"reason": "task_open", "task": card_id},
-            {"reason": "pr_open", "pr": 7},
-            {"reason": "pr_not_found", "pr": 9},
-        ]
-    for view in _releases_from_outside(team, release):
-        by = {pr["number"]: pr for pr in view["pull_requests"]}
-        assert set(by) == {7, 9}
-        for pr in by.values():
-            assert (pr["found"], pr["checks"], pr["merged_at"], pr["observed_at"]) == (
-                None,
-                None,
-                None,
-                None,
-            ), pr
-        assert (by[7]["state"], by[7]["head_sha"], by[7]["title"]) == ("open", SHA, None)
-        assert by[7]["url"] == "https://github.com/acme/maity/pull/7"
-        assert (by[9]["state"], by[9]["head_sha"], by[9]["title"]) == (None, None, None)
-        assert view["tag"] is None
-        assert view["readiness"] == {
-            "ready": False,
-            "blocking": [
-                {"reason": "task_open", "task": card_id},
-                {"reason": "pr_unverified", "pr": 7},
-                {"reason": "pr_unverified", "pr": 9},
-            ],
-        }
-
-
-def _release_of(team: Team, shipped: list[str], monkeypatch: pytest.MonkeyPatch) -> str:
-    """A release card of the owner shipping `shipped`; the probe counts as configured."""
+def _release_of(
+    team: Team, shipped: list[str], monkeypatch: pytest.MonkeyPatch, typed: bool = False
+) -> str:
+    """A release card of the owner shipping `shipped`, with a typed pull request 9 if `typed`;
+    the probe counts as configured for its readiness (the fake forge answers every read)."""
     monkeypatch.setattr(releases, "probe_configured", lambda *_: True)
     made = team.owner.post(
         f"{P}/tasks",
@@ -362,26 +276,151 @@ def _release_of(team: Team, shipped: list[str], monkeypatch: pytest.MonkeyPatch)
     )
     assert made.status_code == 201, made.text
     release: str = made.json()["id"]
-    changed = team.owner.patch(f"{P}/tasks/{release}", {"depends_on": shipped})
+    body: dict[str, Any] = {"depends_on": shipped}
+    if typed:
+        body["release"] = {"pull_requests_typed": [{"number": 9}]}
+    changed = team.owner.patch(f"{P}/tasks/{release}", body)
     assert changed.status_code == 200, changed.text
     return release
 
 
-def _readiness_from_outside(team: Team, release: str) -> list[Any]:
-    found = [view["readiness"] for view in _releases_from_outside(team, release)]
-    assert all(one == found[0] for one in found), found
-    return found
+def _release_events(team: Team, release: str) -> list[int]:
+    with team.engine.connect() as conn:
+        seqs = conn.execute(select(t.event.c.seq).where(t.event.c.subject_id == release)).scalars()
+        return list(seqs)
 
 
-def test_a_merge_does_not_show_in_a_release_s_readiness_through_a_shared_pull_request(
+def _no_release_from_outside(team: Team, release: str, cursor: Any) -> None:
+    """Nothing of the release card reaches the agent or its owner, an outsider: the card is
+    `not_found`, in no list, no resume packet, no event (the list, a wait from `cursor`, each
+    event by its seq), and no other card it reads names it."""
+    seqs = _release_events(team, release)
+    assert seqs, "the release card's own events"
+    for reader in (team.agent, team.outsider):
+        _gone(reader.get(f"{P}/tasks/{release}"))
+        listed = _items(reader.get(f"{P}/tasks"))
+        assert release not in str(listed), listed
+        for seq in seqs:
+            _gone(reader.get(f"{P}/events/{seq}"))
+    assert release not in str(_items(team.agent.get(f"{P}/events", params={"after": 0})))
+    waited = team.agent.get(f"{P}/events", params={"after": cursor, "wait": 1})
+    assert waited.status_code == 200, waited.text
+    assert release not in str(waited.json()["items"])
+    assert release not in str(team.agent.resume().json())
+
+
+@pytest.mark.parametrize("visibility", [False, None, True])
+def test_a_release_card_is_not_read_from_outside(
+    team: Team,
+    github: FakeGitHub,
+    switch: str,
+    visibility: bool | None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No reader from outside reads a release card, whatever the hub last found of the
+    repository: a projected release view leaked merges and could not be kept consistent with
+    the cards it names (the lead's ruling on tsk-9hnwbv794z1c). The agent and its owner get
+    `not_found` for it, and no list, event, wait or resume packet carries it, while its
+    shipped card, the agent's, reads as before. The owner and a member read the release with
+    what the forge said."""
+    with team.engine.begin() as conn:
+        conn.execute(update(t.project).values(repository_public=visibility))
+        project_id = conn.execute(t.project.select()).one().id
+    github.pull(7)
+    github.branch("agent-b/probe")
+    card_id = _reported(team)
+    assert probe.observe_report(team.engine, READER, card_id) is True
+    cursor = team.agent.get(f"{P}/events", params={"after": "latest"}).json()["cursor"]
+    release = _release_of(team, [card_id], monkeypatch, typed=True)
+    github.tag("v0.2.0")
+    probe.observe_release(team.engine, READER, project_id)
+    _no_release_from_outside(team, release, cursor)
+    mine = team.agent.get(f"{P}/tasks/{card_id}")
+    assert mine.status_code == 200 and release not in mine.text, mine.text
+    # The counter-check: members read the release card and what the forge said.
+    for member in (team.owner, team.member):
+        view = member.get(f"{P}/tasks/{release}").json()["release"]
+        by = {pr["number"]: pr for pr in view["pull_requests"]}
+        assert (by[7]["found"], by[7]["title"], by[7]["checks"]) == (True, "PR 7", "success")
+        assert by[9]["found"] is False and view["tag"]["found"] is True
+        assert release in str(_items(member.get(f"{P}/tasks")))
+
+
+def _hidden_and_visible_on_one_pull_request(team: Team) -> tuple[str, str]:
+    """A not-done `security` card H and a visible card V that both report pull request 7, H
+    with the lower id, so the release's one entry for 7 is H's (the review's P2-1 of round 2)."""
+    secret = team.secret
+    visible = team.card("A visible half")
+    while visible < secret:  # card ids are random
+        visible = team.card("A visible half")
+    for card in (secret, visible):
+        given = team.owner.post(f"{P}/tasks/{card}/claim", {"holder": team.member.id})
+        assert given.status_code == 200, given.text
+        stored = team.member.post(f"{P}/tasks/{card}/report", _report())
+        assert stored.status_code == 200, stored.text
+    return secret, visible
+
+
+@pytest.mark.parametrize("visibility", [False, True])
+def test_a_release_with_a_hidden_and_a_visible_card_on_one_pull_request_stays_unread(
+    team: Team,
+    github: FakeGitHub,
+    switch: str,
+    visibility: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The configuration that crashed the outside projection of round 2 (P2-1): a hidden card
+    and a visible card with a higher id report the same pull request and ship in one release.
+    An outside reader gets `not_found` and nothing of the release; members read it."""
+    with team.engine.begin() as conn:
+        conn.execute(update(t.project).values(repository_public=visibility))
+    github.pull(7)
+    secret, visible = _hidden_and_visible_on_one_pull_request(team)
+    cursor = team.agent.get(f"{P}/events", params={"after": "latest"}).json()["cursor"]
+    release = _release_of(team, [secret, visible], monkeypatch)
+    _no_release_from_outside(team, release, cursor)
+    theirs = team.owner.get(f"{P}/tasks/{release}")
+    assert theirs.status_code == 200, theirs.text
+    assert [pr["task_id"] for pr in theirs.json()["release"]["pull_requests"]] == [secret]
+
+
+def test_a_release_s_past_events_and_frozen_view_stay_unread_from_outside(
     team: Team, github: FakeGitHub, switch: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The review's configuration (A2824, P2-1): the agent's card A and a member's card C both
-    report pull request 7; C ships with D, which reports nothing; the release ships A, C and D.
-    The pull request entry belongs to A, the lower id, but C's group counts C's report. An
-    outside reader reads the release's `readiness` the same before anything is observed, with
-    pull request 7 open and with it merged: what the hub computes with nothing observed,
-    `group_incomplete` for C and D included (tsk-9hnwbv794z1c). The owner reads the merge."""
+    """The second configuration of round 2 (P2-2): the release card's `task_created` carries no
+    pull request, and a closed release its frozen view, while a card it ships reports one
+    later. An outside reader reads none of it (the events, a wait, its resume packet, the
+    card); members read the frozen view as it was frozen."""
+    github.branch("agent-b/probe")
+    card_id = team.card("Delivered from outside")
+    given = team.owner.post(f"{P}/tasks/{card_id}/claim", {"holder": team.agent.id})
+    assert given.status_code == 200, given.text
+    cursor = team.agent.get(f"{P}/events", params={"after": "latest"}).json()["cursor"]
+    release = _release_of(team, [card_id], monkeypatch)
+    closed = team.owner.patch(f"{P}/tasks/{release}", {"status": "cancelled"})
+    assert closed.status_code == 200 and closed.json()["status"] == "cancelled", closed.text
+    stored = team.agent.post(f"{P}/tasks/{card_id}/report", _report())
+    assert stored.status_code == 200, stored.text
+    _no_release_from_outside(team, release, cursor)
+    # Members read the frozen view, the shipped card's later report not in it, and no crash.
+    frozen = team.owner.get(f"{P}/tasks/{release}")
+    assert frozen.status_code == 200, frozen.text
+    assert frozen.json()["status"] == "cancelled"
+    assert frozen.json()["release"]["pull_requests"] == []
+    assert team.owner.get(f"{P}/tasks").status_code == 200
+    seqs = _release_events(team, release)
+    for seq in seqs:
+        assert team.owner.get(f"{P}/events/{seq}").status_code == 200
+
+
+def test_a_merge_does_not_show_through_a_release_with_a_shared_pull_request(
+    team: Team, github: FakeGitHub, switch: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The configuration of round 1 (A2824, P2-1): the agent's card A and a member's card C
+    both report pull request 7; C ships with D, which reports nothing; the release ships A, C
+    and D. Before anything is observed, with pull request 7 open and with it merged, an
+    outside reader reads nothing of the release (tsk-9hnwbv794z1c). The owner reads the
+    merge."""
     with team.engine.begin() as conn:
         conn.execute(update(t.project).values(repository_public=False))
         project_id = conn.execute(t.project.select()).one().id
@@ -400,22 +439,15 @@ def test_a_merge_does_not_show_in_a_release_s_readiness_through_a_shared_pull_re
     assert reported.status_code == 200, reported.text
     partnered = team.owner.patch(f"{P}/tasks/{card_c}", {"ships_with": [card_d]})
     assert partnered.status_code == 200, partnered.text
+    cursor = team.agent.get(f"{P}/events", params={"after": "latest"}).json()["cursor"]
     release = _release_of(team, [card_a, card_c, card_d], monkeypatch)
-    expected = {
-        "ready": False,
-        "blocking": [
-            *({"reason": "task_open", "task": card} for card in sorted([card_a, card_c, card_d])),
-            {"reason": "pr_unverified", "pr": 7},
-            {"reason": "group_incomplete", "tasks": sorted([card_c, card_d])},
-        ],
-    }
-    assert _readiness_from_outside(team, release)[0] == expected  # nothing observed yet
+    _no_release_from_outside(team, release, cursor)  # nothing observed yet
     github.pull(7)
     probe.observe_release(team.engine, READER, project_id, max_age=0)
-    assert _readiness_from_outside(team, release)[0] == expected
+    _no_release_from_outside(team, release, cursor)
     github.pull(7, merged=True)
     probe.observe_release(team.engine, READER, project_id, max_age=0)
-    assert _readiness_from_outside(team, release)[0] == expected
+    _no_release_from_outside(team, release, cursor)
     # The counter-check: the owner reads the merge, and the group's blocker gone with it.
     theirs = team.owner.get(f"{P}/tasks/{release}").json()["release"]
     assert {pr["number"]: pr["state"] for pr in theirs["pull_requests"]} == {7: "merged"}
@@ -430,39 +462,16 @@ def test_a_release_held_back_by_a_card_it_does_not_read_never_reads_ready_from_o
     visibility: bool,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A release that ships only a not-done `security` card, with no pull request: the hub's
-    `ready` is false, and an outside reader reads it false too, with no blocker naming the
-    card it does not read, whether the hub last found the repository public or not (§2.3:
-    `readiness.ready` stays as the hub computed it; A2824, P3-1)."""
+    """A release that ships only a not-done `security` card (A2824, P3-1): the hub's `ready`
+    is false for members, and an outside reader reads no release at all, whether the hub last
+    found the repository public or not."""
     with team.engine.begin() as conn:
         conn.execute(update(t.project).values(repository_public=visibility))
+    cursor = team.agent.get(f"{P}/events", params={"after": "latest"}).json()["cursor"]
     release = _release_of(team, [team.secret], monkeypatch)
     theirs = team.owner.get(f"{P}/tasks/{release}").json()["release"]["readiness"]
     assert theirs == {"ready": False, "blocking": [{"reason": "task_open", "task": team.secret}]}
-    for readiness in _readiness_from_outside(team, release):
-        assert readiness == {"ready": False, "blocking": []}, readiness
-
-
-def test_a_release_card_reads_from_outside_as_members_read_it_while_the_repository_is_public(
-    team: Team, github: FakeGitHub, switch: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """While the hub last found the repository public, an outside reader reads the release
-    card's pull requests, tag and readiness as a member does (tsk-9hnwbv794z1c)."""
-    with team.engine.begin() as conn:
-        conn.execute(update(t.project).values(repository_public=True))
-    github.pull(7)
-    github.branch("agent-b/probe")
-    card_id = _reported(team)
-    assert probe.observe_report(team.engine, READER, card_id) is True
-    release = _release_with(team, card_id, monkeypatch)
-    github.tag("v0.1.0")
-    with team.engine.connect() as conn:
-        project_id = conn.execute(t.project.select()).one().id
-    probe.observe_release(team.engine, READER, project_id)
-    theirs = team.owner.get(f"{P}/tasks/{release}").json()["release"]
-    assert theirs["tag"]["found"] is True
-    for view in _releases_from_outside(team, release):
-        assert view == theirs
+    _no_release_from_outside(team, release, cursor)
 
 
 # --- (b) a group chat a human of the project adds it to -----------------------------------------
