@@ -339,6 +339,20 @@ def check_outside_fields(conn: Connection, row: Any, values: dict[str, Any]) -> 
         raise member_join_limit("capabilities")
 
 
+def check_outside_boss(conn: Connection, row: Any, principal_id: str) -> None:
+    """A `reports_to` naming anyone but the owner, for an agent with trust `outside`, refused
+    by the principal id alone, before any member is looked up: a hidden member, a shown one, a
+    guest and an id nobody holds answer alike (§2.3 "Outside", "whoever asks"); the owner who
+    calls learns nothing of who is a member. `check_outside_fields` holds the same rule for the
+    membership the lookup finds."""
+    if row.trust != OUTSIDE or row.agent_id is None:
+        return
+    if principal_id != owner_of(conn, row):
+        from maity_hub.routes.joins import member_join_limit  # the join's error, one definition
+
+        raise member_join_limit("reports_to")
+
+
 def _owner_membership(conn: Connection, row: Any) -> int | None:
     """The active membership of the agent's owner in the agent's project, if any."""
     found = conn.execute(
