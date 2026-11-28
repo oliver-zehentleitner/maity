@@ -10472,8 +10472,9 @@ keeps no copy:
   after one the commit shown may be older than the default branch's
   head while the file is the same. A read that reaches the forge, because
   no kept head or text answers it, counts against its caller (the
-  member) at 20 a minute and is refused as `rate_limited` (`429`,
-  `Retry-After`) beyond it, so that repeated reads cannot spend the
+  member) at 20 a minute, from the choice of the source (§11.4) on, and
+  is refused as `rate_limited` (`429`, `Retry-After`) beyond it, before
+  anything is asked of the App or the forge, so that repeated reads cannot spend the
   source's shared budget; a read the kept head and text answer counts for
   nothing, and the card's section read (above) is counted the same way.
   The hub may keep one read
@@ -15447,7 +15448,9 @@ POST /projects/{owner}/{slug}/requests/{id}/claim
   "requests:answer"`, or the scope the proposal's kind asks for), and the
   refusals of an answer by what the request is (`action_needs_owner`,
   `humans_only`, `runner_owner_only`, or the kind's own reason) are the
-  forward's too; the request stays where it is. A forward to an agent the request is held
+  forward's too, and so is the asker's own request (`self_answer`, `409`:
+  a role in `to` can make the asker its original addressee); the request
+  stays where it is. A forward to an agent the request is held
   for (`held`), or that the gate of §9.6 would hold it for were the
   asker to file it to that agent now, is `forbidden` (`details.reason:
   "held_by_gate"`): the text is the asker's, so the asker's side is

@@ -53,14 +53,15 @@ def read_contract(slug: str, card_id: str, request: Request, caller: AnyCaller) 
     if section is None:
         raise _nothing("contract.section", "unset", "the card names no section")
     project = mine.project
-    fg = reader_of(request).for_project(project.id)
+    spend = contract_text.spent_once(_spender(mine))  # one per request, from the choice on
+    fg = reader_of(request).for_project(project.id, spend)
     if not fg.configured_for(project.repository_url):
         raise _refusal(forge.unread_reason(fg, project.repository_url), mine, caller)
     # Only the project's own repository (§6.13): the card names a path in it, never another.
     repository = forge.repository_of(project.repository_url)
     branch = project.repository_default_branch or "main"
     try:
-        shown = contract_text.read(fg, repository, branch, path, section, _spender(mine))
+        shown = contract_text.read(fg, repository, branch, path, section, spend)
     except forge.NotCoveredError as error:
         raise _refusal(error.reason, mine, caller) from None
     except forge.ForgeUnavailableError as error:
@@ -91,13 +92,14 @@ def read_whole_contract(slug: str, request: Request, caller: AnyCaller) -> Respo
         mine.require("project:read")
     project = mine.project
     path = (project.settings or {}).get("contract_path") or contract_text.DEFAULT_PATH
-    fg = reader_of(request).for_project(project.id)
+    spend = contract_text.spent_once(_spender(mine))  # one per request, from the choice on
+    fg = reader_of(request).for_project(project.id, spend)
     if not fg.configured_for(project.repository_url):
         raise _refusal(forge.unread_reason(fg, project.repository_url), mine, caller)
     repository = forge.repository_of(project.repository_url)
     branch = project.repository_default_branch or "main"
     try:
-        shown = dict(contract_text.read_whole(fg, repository, branch, path, _spender(mine)))
+        shown = dict(contract_text.read_whole(fg, repository, branch, path, spend))
     except forge.NotCoveredError as error:
         raise _refusal(error.reason, mine, caller) from None
     except forge.ForgeUnavailableError as error:

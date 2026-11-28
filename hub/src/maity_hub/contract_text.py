@@ -301,8 +301,9 @@ def _head(
     return found
 
 
-def _spent_once(spend: Spend | None) -> Spend | None:
-    """`spend` for one read: called the first time only, however many forge reads it makes."""
+def spent_once(spend: Spend | None) -> Spend | None:
+    """`spend` for one request: called the first time only, however many reads of the forge
+    it makes: the choice of the source (`Forge.for_project`) and the head and the text."""
     if spend is None:
         return None
     called = False
@@ -382,7 +383,7 @@ def read(
     url, truncated, fetched_at}`. `forge.ForgeUnavailableError` when the forge does not
     answer; `ContractTextError` when there is nothing to show. `spend` is called once,
     before the first read of the forge, and not at all when kept reads answer."""
-    spend = _spent_once(spend)
+    spend = spent_once(spend)
     head = _head(fg, repository, branch, spend)
     if not head["found"]:
         raise ContractTextError("contract.path", "not_found_on_forge")
@@ -429,7 +430,7 @@ def read_whole(
     over the repository, `path` and the bytes. `forge.ForgeUnavailableError` when the
     forge does not answer; `ContractTextError` under `settings.contract_path` when there
     is nothing to show. `spend` as for `read`."""
-    spend = _spent_once(spend)
+    spend = spent_once(spend)
     reason = setting_error(path)
     if reason is not None:  # a setting stored before the rule: the read checks it too
         raise ContractTextError(SETTING, reason)

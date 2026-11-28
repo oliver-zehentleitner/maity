@@ -1726,7 +1726,8 @@ def _refuse_by_kind(conn: Connection, row: Any, who: Any) -> None:
 
 def _refuse_unless_answerer(conn: Connection, row: Any, mine: Membership) -> None:
     """Whoever forwards a request may answer it (§2.3, §7): the checks of `answer` that
-    concern the one answering, in its order, refused with its reasons. A holder demoted to
+    concern the one answering, in its order, refused with its reasons (the asker's own
+    request included: `self_answer`, as `answer` refuses it). A holder demoted to
     `guest`, a human's call held by an agent, a proxy's call, a placement's consent request,
     and a proposal's kind the member's scope does not open, hold the request on paper only:
     the forward would hand on what the holder could not do itself."""
@@ -1751,6 +1752,8 @@ def _refuse_unless_answerer(conn: Connection, row: Any, mine: Membership) -> Non
     _refuse_by_kind(conn, row, mine)
     if not inbox.may_answer(conn, row, mine):
         raise forbidden(inbox.answer_scope(row))
+    if inbox.is_asker(row, mine):  # a role can make the asker the original addressee (§7)
+        raise _self_answer()
 
 
 def _refuse_unless_open(row: Any) -> None:

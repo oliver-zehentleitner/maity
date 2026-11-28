@@ -328,3 +328,31 @@ def test_a_holder_who_may_answer_still_forwards_after_a_demotion_to_member(
     moved = forward(admin, request, other.id)
     assert moved.status_code == 200, moved.text
     assert moved.json()["holder"] == other.id
+
+
+def test_the_one_a_request_was_filed_for_forwards_it_no_more_than_it_answers(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§7: nobody answers a request it asked or that was filed for it (`self_answer`), and a
+    role the asker holds makes it the original addressee, so `_holds` alone proves nothing: a
+    forward refuses it the same way, before the holder, the history or the audience change."""
+    admin = admin_human(make_client, migrated, "admin")
+    writer = flow.agent(make_client, owner, role="admin")
+    worker = flow.agent(make_client, owner)  # a coder
+    # Filed by the admin agent for the worker, to the role the worker holds.
+    filed = asked(writer, on_behalf_of=worker.id, to="role:coder")
+    own = asked(worker, to="role:coder")  # and the asker holding its own request by that role
+    for request in (filed, own):
+        assert request["id"] in mine(worker)
+        refused = forward(worker, request, admin.id, reason="yours")
+        assert (refused.status_code, refused.json()["error"]["code"]) == (409, "self_answer")
+        assert answer(worker, request, text="x").headers["Maity-Error"] == "self_answer"
+        again = owner.get(f"/projects/maintainer/maity/requests/{request['id']}").json()
+        assert again["forwarding"] == []
+        assert again["holder"] == request["holder"]
+    assert _events(migrated, "request_forwarded") == []
+    # A holder who is neither: the same role, another coder, forwards it as before.
+    other = flow.agent(make_client, owner)
+    moved = forward(other, filed, admin.id)
+    assert moved.status_code == 200, moved.text
+    assert [e.kind for e in _events(migrated, "request_forwarded")] == ["request_forwarded"]
