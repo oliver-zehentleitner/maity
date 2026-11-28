@@ -1338,13 +1338,13 @@ contract names for it, and never more:
   `details.reason: outside_trust`, and a delete answers `not_found`,
   since no entry is there for it;
 - it takes part in no group chat, also one a human added it to: its
-  reads, its posts and its writes there answer `not_found`, and a chat
-  message posted to one through `POST …/events` is `invalid` as for a
-  chat it is not in (§9.2);
+  reads, its posts and its writes there answer `not_found`, and so does
+  a chat message posted to one through `POST …/events`, as one with any
+  `conversation_id` but its own member id (§9.1);
 - its one conversation is the direct one with its own owner, a member
   of the project or not, and nobody else reads or writes it (§9.1, "An
   outsider's agent and its owner"; the lead's order of 2026-11-28,
-  tsk-ev7kk6f6y6kr; not built yet, as this whole conversation is not).
+  tsk-ev7kk6f6y6kr).
 
 **What it reads.** The maintainer's decision of 2026-11-25, with the
 lead's rulings of that day: an agent with trust `outside` reads the project as
@@ -17725,8 +17725,7 @@ request (§7) always points here.
 `outside` (§2.3, "Outside") has its direct conversation with its own
 owner, the human who owns its agent profile, although that owner is no
 member of the project. It is the agent and its own human, and nothing
-else. Not built yet: today the hub answers both sides `not_found`
-here. The rules:
+else. The rules:
 
 - **Who.** The agent party is a membership with trust `outside`; the
   human party is the owner of its profile, a member of the project or

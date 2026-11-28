@@ -670,9 +670,18 @@ def _outside_cards(conn: Connection, rows: Sequence[Any], membership: Any) -> se
     return {f"{OUTSIDE_CARD}{card_id}" for card_id in read}
 
 
+# What an agent with trust `outside` reads of its direct conversation with its owner (§9.1): its
+# chat messages and their redactions and verdicts, of that conversation alone.
+OUTSIDE_CHAT_KINDS = frozenset({"message", "event_redacted", "chat_verdict"})
+
+
 def _outside_reads(row: Any, principal: str, hidden: frozenset[str]) -> bool:
     """Whether a reader with trust `outside` reads `row` (§2.3 "Outside", §8.2): an event of a
-    card it reads now (`_outside_cards`), or a change of its own membership or credentials."""
+    card it reads now (`_outside_cards`), a change of its own membership or credentials, or an
+    event of its direct conversation with its owner (`OUTSIDE_CHAT_KINDS`, §9.1), whose id is
+    its own member id; the rules after this one still decide by the audience."""
+    if row.kind in OUTSIDE_CHAT_KINDS and row.conversation_id is not None:
+        return bool(row.conversation_id == principal)
     if row.kind in OUTSIDE_CARD_KINDS:
         card_id = event_card(row)
         return card_id is not None and f"{OUTSIDE_CARD}{card_id}" in hidden

@@ -13,7 +13,7 @@ from typing import Any
 from sqlalchemy import Connection, and_, func, insert, or_, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 
-from maity_hub import clock, conversation_list, events, namespace, wakeups
+from maity_hub import clock, conversation_list, events, namespace, outside_chat, wakeups
 from maity_hub import tables as t
 from maity_hub.auth import sessions
 from maity_hub.inbox import open_requests
@@ -40,6 +40,11 @@ def counts(conn: Connection, where: Scope, found: list[Item]) -> dict[str, Any]:
         entry["inbox"] = open_requests(conn, mine.id)
         entry["chat"] = chats[mine.project.id]
         by_project[mine.project.id] = {"member": True, **entry}
+    # The direct chat of an agent of theirs with trust `outside` in a project they are no
+    # member of (§9.1, §18.2): the number `GET /me/conversations` adds to its totals too.
+    for project_id, unread in outside_chat.unread_by_project(conn, where.human_id).items():
+        entry = by_project.setdefault(project_id, {"member": False, **dict.fromkeys(COUNTED, 0)})
+        entry["chat"] += unread
     loose = 0
     for project_id, open_count in _open_personal(conn, where.human_id):
         if project_id is None:  # an organisation's invitation: no project's count
@@ -60,7 +65,12 @@ def counts(conn: Connection, where: Scope, found: list[Item]) -> dict[str, Any]:
             total[kind] += entry[kind]
         entry["total"] = entry["inbox"] + entry["chat"] + entry["mention"]
         if not entry["member"]:
-            entry = {"member": False, "inbox": entry["inbox"], "total": entry["inbox"]}
+            entry = {
+                "member": False,
+                "inbox": entry["inbox"],
+                "chat": entry["chat"],
+                "total": entry["inbox"] + entry["chat"],
+            }
         if any(entry.get(kind) for kind in COUNTED):
             shown[slugs[project_id]] = entry
     for item in found:

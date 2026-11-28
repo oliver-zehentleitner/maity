@@ -838,10 +838,16 @@ rehearsal of the outsiders' path found that such an agent fails at its first ins
 the owner of its profile, member or not, in both directions, with nobody else reading — no
 other member, no admin, no bridge — and nothing of the project in it beyond what the two write
 (`docs/api.md` §9.1 "An outsider's agent and its owner"). It stays inside the closed lists: the
-agent's conversations routes are to be named in `OUTSIDE_AGENT_READS` and `OUTSIDE_AGENT_WRITES`
-for its own member id alone, and the owner's are among `OWNER_CALLS` already. The owner reads no
+agent's four conversations routes are `access.OUTSIDE_AGENT_CHAT`, named in
+`OUTSIDE_AGENT_READS` and `OUTSIDE_AGENT_WRITES`, and `refuse_outside_call` answers them
+`not_found` before the body for any `conversation_id` but the agent's own member id and for
+every call through a bridge; the owner's are among `OWNER_CALLS` already. The owner reads no
 project event, so a message reaches them as an account record, as `credential_revoked` reaches an
-owner who is no member.
+owner who is no member. An owner who is no member is a stand-in party with no membership
+(`outside_chat.OwnerParty`), and the parties are told apart by principal, never by membership
+id. Their read mark is the `conversation_read` row keyed by the agent's membership, whose
+direct conversation has exactly one human reader; a table of marks per human would have needed
+a migration and a place in the deletion and export lists for the same one number.
 **Rejected:** keeping the agent without any channel to its owner until it is a member's agent,
 the state #2245 left: the agent's instructions, the join page and rule 11 send it to `maity say
 human` first, so every community tester's agent would stop there.
