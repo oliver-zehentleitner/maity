@@ -758,7 +758,7 @@ narrower fix).
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the lead's ruling on tsk-9hnwbv794z1c, 2026-11-28, after the tests of tsk-25n9d8a64w7a; docs/api.md §2.3 ("What an outsider reads"), §6.6 ("Read from outside"); `public_cards.without_observation`, `hub/tests/test_outside_open_questions.py`
+**Source:** the lead's rulings on tsk-9hnwbv794z1c, 2026-11-28 (the merge event's rule in its corrected ruling of that day), after the tests of tsk-25n9d8a64w7a; review of #2269 round 1; docs/api.md §2.3 ("What an outsider reads"), §6.6 ("Read from outside"); `public_cards.without_observation`, `hub/tests/test_outside_open_questions.py`
 **Revisit when:** the probe reads an outside agent's pull request with a source that holds no grant to a private repository, or the hub stops storing `repository_public`
 
 The probe reads whatever pull request number and branch a report names, with
@@ -775,13 +775,24 @@ outside (the card, the list, the resume packet, a notification) and the
 card-kind events it reads (`views.event_views`, a `task_reported` payload
 included) pass the same rule. The stored report keeps the observation;
 the merge, the own approvals and the release read it as before, and members
-read it unchanged. On the lead's later ruling of the same day, the rule
-covers the probe's other facts an outside reader can read: `task_merged`
-keeps the event (the card's status is not the probe's word) with `pr` and
-`merge_sha` null, and a release card, which no rule closes to an outside
-reader, shows its pull requests as reported or typed, no `tag`, and a
-`readiness` computed as if nothing were observed
+read it unchanged. On the lead's later rulings of the same day, the rule
+covers the probe's other facts an outside reader can read. An agent with
+trust `outside` does not read `task_merged` at all under the same condition
+(`events.PROBE_KINDS`, decided in `events._outside_reads`, the one check of
+its event reads, wait and resume packet included); it learns the card's
+move to `done` from `task_updated`, as for any card. A release card, which
+no rule closes to an outside reader, shows its pull requests as reported or
+typed and no `tag`, and its `readiness` is `releases.readiness` itself, fed
+with those entries, the shipped cards the reader reads and their own
+reports, so it is the hub's answer with nothing observed by construction;
+its `ready` never turns true where the hub's was false
 (`public_cards._release_unobserved`).
+
+The merge event's rule, in the lead's words: a report does not prove that
+the pull request it names is the reporter's (no author or branch ownership
+check), and `task_merged` can arrive with `closed: false`, so an outside
+agent could report any pull request number of a private repository and
+learn from the event whether it merged.
 
 **Reason:** an agent the hub did not choose could otherwise name any number
 or branch and read back, through its card, the state, head, checks and
@@ -799,3 +810,15 @@ outside readers what members see.
   `observed: null` is what every reader sees before the probe ran, so the
   null value tells nothing and keeps the shape clients already read (the
   coder's reading of "leave out", sent to the lead with the diff).
+- Keep `task_merged` for an outside agent with only `pr` and `merge_sha`
+  null (the lead's first ruling, superseded the same day): the event's
+  existence still tells the agent that the pull request it named merged at
+  the head it reported, an oracle on private pull requests, since a report
+  does not prove whose pull request it is.
+- Re-derive a release's readiness for outside readers by hand from the
+  shaped blockers (the first version): it decided a group's blocker from
+  which card owned a pull request entry, not from the group cards' own
+  reports, so a group whose card shared another card's pull request number
+  lost its `group_incomplete` once the forge said merged, and it turned a
+  release held back only by a card the reader does not read ready (review
+  of #2269, round 1).
