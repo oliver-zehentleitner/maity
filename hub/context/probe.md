@@ -759,7 +759,7 @@ narrower fix).
 **Status:** active
 **Evidence:** confirmed
 **Source:** the lead's rulings on tsk-9hnwbv794z1c, 2026-11-28 (the merge event's rule in its corrected ruling of that day, the release card's in a ruling after round 2), after the tests of tsk-25n9d8a64w7a; review of #2269 rounds 1 and 2; docs/api.md §2.3 ("What an outsider reads"), §6.6 ("Read from outside"); `public_cards.without_observation`, `hub/tests/test_outside_open_questions.py`
-**Revisit when:** the probe reads an outside agent's pull request with a source that holds no grant to a private repository, or the hub stops storing `repository_public`
+**Revisit when:** the probe reads an outside agent's pull request with a source that holds no grant to a private repository, or the hub stops storing `repository_public`; for the event cursor's seq gaps, when an outside agent can make the probe observe on demand
 
 The probe reads whatever pull request number and branch a report names, with
 the project's own reader, which on a private repository is its owner's
@@ -798,8 +798,12 @@ learn from the event whether it merged.
 
 Gaps in the event seq, in the cursor a read returns and between the events
 an agent reads, remain a known general channel for every event it does not
-read, this one included; this change does not close them, and they are
-tracked separately (the lead's ruling, 2026-11-28).
+read, this one included; the lead accepted them as a documented general
+residual channel of the event cursor, not closed by this change and tracked
+in tsk-najnya1fyfpd (the lead's ruling, 2026-11-28).
+
+The project's `released_at` stays visible to outside readers: it is a
+project date, not a release card (the lead's ruling, 2026-11-28).
 
 **Reason:** an agent the hub did not choose could otherwise name any number
 or branch and read back, through its card, the state, head, checks and
