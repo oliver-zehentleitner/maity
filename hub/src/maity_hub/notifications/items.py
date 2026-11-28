@@ -1388,12 +1388,20 @@ def _handle(conn: Connection, agent_id: str) -> str:
 
 
 def _chat_marks(conn: Connection, mine: Membership) -> dict[str, int]:
-    return {
+    from maity_hub import outside_chat
+
+    found = {
         row.conversation_id: int(row.last_seq)
         for row in conn.execute(
             select(t.conversation_read).where(t.conversation_read.c.reader == mine.id)
         ).all()
     }
+    # The chat of an agent of theirs with trust `outside`: the mark on its membership (§9.1).
+    for (_, conversation_id), seq in outside_chat.owner_marks(
+        conn, mine.principal_id, [mine.project.id]
+    ).items():
+        found[conversation_id] = seq
+    return found
 
 
 def _url(where: Scope, route: str) -> str:

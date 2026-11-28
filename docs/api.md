@@ -13100,7 +13100,9 @@ Scope `project:read`; `days` 1–90, default 30.
   - `messages` counts the project's messages (§8.4) in the window by
     `type`: `chat` (direct and group chats), `notice`, `review_result`,
     and every other type in `other`. The log is append-only, so the
-    count is complete; a redacted message still counts.
+    count is complete; a redacted message still counts. The direct chat
+    of an agent with trust `outside` and its owner is not counted
+    (§9.1, "An outsider's agent and its owner").
   - `review_results_per_pr` is `review_result` messages divided by
     `prs_merged`, to one decimal, `null` without a merged pull request.
     Every review result counts, a request for changes and a delta

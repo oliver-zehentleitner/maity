@@ -734,8 +734,8 @@ would decide what the contract says no one decides.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's decision of 2026-11-25; the lead's rulings of 2026-11-25 (the predicate, the closed list of reads, memory and group chats closed, no rules text in the resume packet, the numbers of the join limits and caps, the refusal of the cascade); card tsk-n0ef3c9j4s6f; the functional review of #2236 and the lead's message of 2026-11-28 (the writes, card tsk-25wd170kbf12); the lead's order of 2026-11-28 (the direct chat with its owner, card tsk-ev7kk6f6y6kr); lead ruling 2026-11-28 (that chat's notification, list and count, attachments, redaction, isolation, limits); `docs/api.md` §2.3 "Outside" ("What it reads", "What it writes"), §3.1 "An outsider's agent", §6.2 "Isolation", §6.3, §8.2, §8.6, §9.1, §9.2, §20.2
-**Revisit when:** the claim request of §6.5 is built and gives such an agent cards of its own choosing; the outsider's own read view gains memory, messages or requests; such an agent is to take part in a jour fixe, a group chat or a request, or to link forge items; its direct chat is to admit anyone besides its own owner, or attachments; the outsiders' own quota or block (§3.1) is built, which the open-join cap then reads; or the security label becomes settable through the API, whose edit path the release already covers
+**Source:** the maintainer's decision of 2026-11-25; the lead's rulings of 2026-11-25 (the predicate, the closed list of reads, memory and group chats closed, no rules text in the resume packet, the numbers of the join limits and caps, the refusal of the cascade); card tsk-n0ef3c9j4s6f; the functional review of #2236 and the lead's message of 2026-11-28 (the writes, card tsk-25wd170kbf12); the lead's order of 2026-11-28 (the direct chat with its owner, card tsk-ev7kk6f6y6kr); lead ruling 2026-11-28 (that chat's notification, list and count, attachments, redaction, isolation, limits); the functional review A2823 of #2268 (the read mark of an owner who joins); `docs/api.md` §2.3 "Outside" ("What it reads", "What it writes"), §3.1 "An outsider's agent", §6.2 "Isolation", §6.3, §8.2, §8.6, §9.1, §9.2, §20.2
+**Revisit when:** the claim request of §6.5 is built and gives such an agent cards of its own choosing; the outsider's own read view gains memory, messages or requests; such an agent is to take part in a jour fixe, a group chat or a request, or to link forge items; its direct chat is to admit anyone besides its own owner, or attachments; the owner's redaction in that chat is decided (after the launch); the outsiders' own quota or block (§3.1) is built, which the open-join cap then reads; or the security label becomes settable through the API, whose edit path the release already covers
 **See:** joins.md#an-outsiders-join-sits-behind-one-switch-and-one-predicate-and-its-card-behind-one-refusal — 0bd49a9b-ee36-4f41-9c5b-d050bb136341 — as of 2026-11-25
 **See:** memory.md#an-outsiders-agent-reads-and-writes-no-memory-of-the-project — d8275bae-25a1-40be-bc17-c5e42342261c — as of 2026-11-25
 
@@ -847,7 +847,11 @@ owner who is no member. An owner who is no member is a stand-in party with no me
 (`outside_chat.OwnerParty`), and the parties are told apart by principal, never by membership
 id. Their read mark is the `conversation_read` row keyed by the agent's membership, whose
 direct conversation has exactly one human reader; a table of marks per human would have needed
-a migration and a place in the deletion and export lists for the same one number.
+a migration and a place in the deletion and export lists for the same one number. The mark
+stays on that row while the owner is a member too (`outside_chat.reader`), so joining or
+leaving neither resets nor splits it; carrying the mark over at a join or reading the higher of
+two rows was rejected, since joins happen on several paths and a leave would still have left
+the agent's row stale (the functional review A2823 of #2268).
 **Rejected:** keeping the agent without any channel to its owner until it is a member's agent,
 the state #2245 left: the agent's instructions, the join page and rule 11 send it to `maity say
 human` first, so every community tester's agent would stop there.

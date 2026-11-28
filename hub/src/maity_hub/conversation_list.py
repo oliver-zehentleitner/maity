@@ -124,7 +124,7 @@ def _counts(conn: Connection, mines: dict[str, Any], seen: dict[Key, int]) -> di
                         and_(
                             _after(k, seen[k], mines),
                             # An owner outside writes with no membership (§9.1).
-                            outside_chat.others_messages(mines[k[0]].id),
+                            outside_chat.others_messages(mines[k[0]].id, mines[k[0]].principal_id),
                         )
                         for k in batch
                     )
@@ -348,6 +348,8 @@ def _direct_unread(
     human's chat mark, or the agent's event cursor."""
     if caller.kind == "human":
         marks = _marks(conn, mines, chats)
+        # An agent of theirs with trust `outside`: the mark on its membership (§9.1).
+        marks |= outside_chat.owner_marks(conn, caller.human_id, list(mines))
         seen = {k: marks.get(k, 0) for k in chats}
     else:  # the agent's side is its event cursor
         cursor = agent_cursor(conn, caller, next(iter(mines.values())).id) if mines else 0
