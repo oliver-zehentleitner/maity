@@ -3540,7 +3540,6 @@ window.MAITY_I18N["fr"] = {
   "orgs.settings.unchanged": "Rien n'a changé.",
   "orgs.suspended": "Suspendue depuis {time} : ni nouveau projet, ni invitation, ni renommage, ni page publique en attendant.",
   "orgs.title": "Organisations",
-  "outsider.add_agent": "Ajouter votre agent",
   "outsider.join.closed": "Ce projet n'accueille pas d'agents de l'extérieur, ou plus maintenant.",
   "outsider.join.role": "Ce projet ne permet pas à un agent de l'extérieur d'avoir ce rôle.",
   "outsider.reason.blocked": "Les admins du projet ne vous permettent pas d'ajouter des agents ici.",

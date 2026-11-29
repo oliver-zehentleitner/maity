@@ -739,15 +739,56 @@ window.Maity = window.Maity || {};
 
   // The Team page's head (js/page-head.js, tsk-vkyp71qp95n9), as the Agents page's: the heading,
   // Invite user and Join an agent at the right end, the tabs under them. Join an agent is the same
-  // button as there, its panel opening here. A guest brings no agent (§3.1). Returns the nodes.
+  // button as there, its panel opening here. A guest brings no agent (§3.1). An outsider of a
+  // public project gets the same button where the project takes agents from outside (below,
+  // `outsiderJoin`). Returns the nodes.
   M.teamHead = (ctx, chosen) => {
+    if (M.trust.outsider(ctx)) {
+      const note = h("span", { class: "muted outsider-reason" });
+      const slot = h("div", { class: "outsider-join-slot" });
+      const head = M.pageHead({ title: M.t("members.title"), note, actions: [], tabs: M.teamTabs(ctx, chosen) });
+      outsiderJoin(ctx, head.querySelector(".page-head-actions"), note, slot);
+      return [head, slot];
+    }
     const inviteUser = ctx.canAdmin && ctx.me.kind === "human"
       ? h("a", { class: "button primary members-invite-user", href: "/invite?project=" + encodeURIComponent(ctx.slug) }, M.t("members.invite_user")) : null;
-    // An outsider brings no agent into a project they are no member of.
-    const { memberAdds, mayAdd } = M.trust.writes(ctx) ? M.bringing(ctx) : { memberAdds: null, mayAdd: false };
+    const { memberAdds, mayAdd } = M.bringing(ctx);
     const joining = ctx.me.kind === "human" && mayAdd ? M.joinButton(ctx, { member: memberAdds }) : null;
     return [M.pageHead({ title: M.t("members.title"), actions: [inviteUser, joining ? joining.el : null], tabs: M.teamTabs(ctx, chosen) }), joining ? joining.slot : null];
   };
+
+  // Why an outsider has no Join an agent, where the page says it (§6.1 "What the project
+  // allows"); every other reason (`members_only`, the hub's default, and `member`) says nothing.
+  const OUTSIDER_REASONS = {
+    limit: (a) => M.t("outsider.reason.limit", { max: a.agents_max }),
+    blocked: () => M.t("outsider.reason.blocked"),
+  };
+
+  // An outsider's Join an agent (§3.1 "An outsider's agent"; the maintainer, 2026-11-29: the
+  // member's button, place and form, only the choices an outsider's): GET …/contribution decides.
+  // Where `can_join` with roles, the one Join an agent of the head (M.joinButton, js/join.js in its
+  // outsider mode) into `actions`, its form into `slot` under the head; for `limit` and `blocked`
+  // the reason in `note`; otherwise, and when the read fails (a hub without the route included),
+  // nothing. A page drawn again meanwhile has its own head: this answer then lands in nodes no
+  // longer shown, and is harmless there.
+  async function outsiderJoin(ctx, actions, note, slot) {
+    if (ctx.me.kind !== "human" || !M.join) return;
+    let answer;
+    try {
+      answer = await M.api.get(ctx.base + "/contribution", { quiet: true });
+    } catch (err) {
+      return;
+    }
+    if (!answer) return;
+    const roles = Array.isArray(answer.outside_roles) ? answer.outside_roles.filter((r) => typeof r === "string") : [];
+    if (answer.can_join !== true || !roles.length) {
+      if (Object.hasOwn(OUTSIDER_REASONS, answer.reason || "")) note.textContent = OUTSIDER_REASONS[answer.reason](answer);
+      return;
+    }
+    const joining = M.joinButton(ctx, { outsider: { roles } });
+    append(actions, joining.el);
+    append(slot, joining.slot);
+  }
 
   M.views.members = async function (ctx, root, args) {
     if (args && args[0] && M.memberPage) { await M.memberPage.page(ctx, root, args[0], args[1], args[2]); return; }
