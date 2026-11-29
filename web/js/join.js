@@ -1,4 +1,5 @@
-// Joining an agent, inside a project's Agents view (js/agents-page.js): a panel that
+// Joining an agent: the panel behind Join an agent (M.joinButton, js/page-head.js) on a
+// project's Agents and Team pages, and on /agents (js/agents-page.js): a panel that
 // creates a join for one of the human's agent profiles (or a new one) and
 // shows the paste line once (docs/api.md §3.1); the open joins as seats under
 // the cards; the others folded at the view's end. The

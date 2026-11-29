@@ -574,7 +574,8 @@ window.Maity = window.Maity || {};
 
   // Messages of one sender this close together are one group.
   const GROUP_MS = 5 * 60 * 1000;
-  // The history is read to its end in pages of this size (the hub's maximum).
+  // A page of the hub's maximum size, for the reads that go over a stretch of the history
+  // rather than draw it: a resync back to what is drawn, and the delivery check.
   const HISTORY_PAGE = 200;
   // Days in the account's time zone (docs/api.md §5.1): a separator falls at its midnight.
   const dayOf = (iso) => M.fmt.day(iso);
@@ -1091,12 +1092,12 @@ window.Maity = window.Maity || {};
         // From just before the oldest pending message on (after=<seq>,
         // oldest first, docs/api.md §9), one page.
         const after = Math.max(Math.min(...pending.keys()) - 1, deliveryFrom || 0);
-        const page = await M.api.get(path + "?after=" + encodeURIComponent(after) + "&limit=200");
+        const page = await M.api.get(path + "?after=" + encodeURIComponent(after) + "&limit=" + HISTORY_PAGE);
         page.items.forEach((m) => {
           const update = pending.get(m.seq);
           if (update && m.delivered_at) { update(m); pending.delete(m.seq); }
         });
-        deliveryFrom = page.items.length === 200 && pending.size ? page.items[page.items.length - 1].seq : null;
+        deliveryFrom = page.items.length === HISTORY_PAGE && pending.size ? page.items[page.items.length - 1].seq : null;
       } catch (err) {
         // The chat closed meanwhile (the hub answers not_found): said once, by closeGone.
         if (err && err.status === 404 && outsideChat) closeGone();
