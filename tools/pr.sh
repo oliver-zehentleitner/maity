@@ -206,7 +206,12 @@ if [ "$action" = open ]; then
   local_head=$(git rev-parse --verify --quiet "refs/heads/$branch^{commit}") \
     || refuse "no local branch $branch"
   remote=$(git ls-remote origin "refs/heads/$branch") || die "cannot read origin's branches (git ls-remote)"
-  remote_head=${remote%%[[:space:]]*}
+  # ls-remote matches the pattern at the end of a ref, so refs/heads/x/refs/heads/<branch> is in
+  # its answer too: only the line whose ref is exactly refs/heads/<branch> counts.
+  remote_head=""
+  while read -r sha ref; do
+    [ "$ref" = "refs/heads/$branch" ] && remote_head=$sha
+  done <<<"$remote"
   [ -n "$remote_head" ] || refuse "origin has no branch $branch: push it first"
   [ "$remote_head" = "$local_head" ] \
     || refuse "origin's $branch is at ${remote_head:0:12}, the local one at ${local_head:0:12}: push first"
@@ -232,7 +237,8 @@ current=$(gh api --hostname "$repo_host" "repos/$repo/pulls/$number") \
   || die "reading pull request #$number of $repo ($repo_host) failed (gh api)"
 head_ref=$(field head.ref <<<"$current") || die "cannot read #$number's head from GitHub's answer"
 head_repo=$(field head.repo.full_name <<<"$current") || die "cannot read #$number's head from GitHub's answer"
-[ "$head_repo" = "$repo" ] || refuse "#$number's head is in ${head_repo:-a deleted repository}, not $repo"
+# GitHub's owner and repository names ignore case: origin written Acme/Widget is acme/widget.
+[ "$(origin_lower "$head_repo")" = "$(origin_lower "$repo")" ] || refuse "#$number's head is in ${head_repo:-a deleted repository}, not $repo"
 [ "$head_ref" = "$branch" ] || refuse "#$number's head is $head_ref, not $branch: edit only your own pull request"
 args=()
 [ "$title_set" = 1 ] && args+=(title "$title")

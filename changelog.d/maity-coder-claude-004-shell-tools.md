@@ -3,4 +3,12 @@
 - tools: `pr.sh`, `overlap.sh` and `coverage.sh` read origin's host, owner and repository with
   one parser, `tools/lib/origin.sh`, on pr.sh's strict rules: overlap.sh and coverage.sh now
   refuse an origin URL with more path segments than owner/repo instead of reading its last two,
-  and a host such as `127.999.999.999` is no longer taken for the loopback.
+  and a host such as `127.999.999.999` is no longer taken for the loopback. On a loopback host
+  only the proxy's `/git/owner/repo` is read, as the docs say.
+
+### Fixed
+
+- tools: `pr.sh open` takes origin's branch only by its exact ref, not
+  `refs/heads/x/refs/heads/<branch>`; `pr.sh edit` compares the head's owner and repository
+  without case; a refused origin URL is printed without its user and password part; pr.sh no
+  longer uses bash 4's `${var,,}`.

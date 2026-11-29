@@ -2808,7 +2808,7 @@ a tool that only sends what it is given is the place to refuse one before it is 
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** clean-up card tsk-hq56zjtmx55j (audit tsk-hgnbapyw7hnh, group G6, item 1), with the two P3 notes on overlap.sh's URL rules from tsk-dest4a10zfw9; `tools/lib/origin.sh`, `tools/test_origin.py`
+**Source:** clean-up card tsk-hq56zjtmx55j (audit tsk-hgnbapyw7hnh, group G6, item 1), with the two P3 notes on overlap.sh's URL rules from tsk-dest4a10zfw9; the loopback `/git/` rule and the redacted refusal from card tsk-3jdm7gbxgtek (post-merge re-check of #1507); `tools/lib/origin.sh`, `tools/test_origin.py`
 **Revisit when:** a tool needs an origin form the parser refuses (a nested GitLab group, a fork's `upstream`), or the cloud sessions' proxy stops serving the repository under `/git/`
 **See:** process.md#cloud-sessions-open-and-edit-their-own-pull-requests-over-rest-with-toolsprsh-kept-to-their-own-branch-by-its-head — fa985d49-8a00-4e9a-b05a-a16d7cd1fd58 — as of 2026-11-29
 
@@ -2816,7 +2816,12 @@ a tool that only sends what it is given is the place to refuse one before it is 
 origin's host, owner and repository from it alone. It takes pr.sh's rules: exactly owner/repo
 after the host in the scp, `ssh://`, `https://` and `http://` forms, or the loopback proxy's
 `/git/owner/repo`, and refuses every other URL. Loopback is checked as a real address (each part
-of 127.a.b.c at most 255), and a host of digits and dots that is no IPv4 address is refused.
+of 127.a.b.c at most 255), and a host of digits and dots that is no IPv4 address is refused. On
+the loopback only the `/git/` path is read: pr.sh's first version stripped `git/` only where it
+was there, so any `owner/repo` on a loopback host went to github.com, and its card
+(tsk-3jdm7gbxgtek) offered either documenting that or requiring `/git/`; the parser requires it,
+since the proxy is the one loopback server that stands for github.com. A refusal names the URL
+without its userinfo, so a token in origin's URL is not printed.
 `tools/test_origin.py` holds the one table of URLs, run against the shared file; the three tools'
 tests keep a few forms each, end to end.
 
@@ -2834,6 +2839,8 @@ wrong repository's pull requests or runs gives a wrong answer that reads as a ri
 - The loose rule for all three: it is what let a URL name another repository in pr.sh's review.
 - A Python helper: the three tools are bash and already call no Python for this; a sourced file
   keeps them one language and adds no interpreter start.
+- Documenting that any `owner/repo` path on a loopback host is read: a local server that is not
+  the proxy would have its path taken for a github.com repository.
 
 **Consequence:** an origin URL with extra path segments, which overlap.sh and coverage.sh accepted
 by reading its last two parts, is refused by them now (exit 2, the reason on stderr).

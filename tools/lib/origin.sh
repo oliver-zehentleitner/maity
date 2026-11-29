@@ -16,7 +16,9 @@
 # Only these forms are read, with exactly owner/repo after the host (".git" and one trailing "/"
 # allowed): scp-style `[user@]host:owner/repo`, `ssh://`, `https://` or `http://`
 # `[user@]host[:port]/owner/repo`, and a loopback proxy (`http://127.0.0.1:<port>/git/owner/repo`,
-# which stands for github.com; cloud sessions fetch through one). Any other URL (a local path,
+# which stands for github.com; cloud sessions fetch through one), on the loopback only with that
+# `/git/` prefix. origin_error names the URL without its userinfo (a token in
+# `https://user:token@host/...` is not printed). Any other URL (a local path,
 # `file://`, another scheme), a query, a fragment, more or fewer path segments, or "." and ".." as
 # a name, is refused. Loopback is the literal `localhost`, `[::1]` or 127.a.b.c: a name such as
 # 127.example.com is a server of its own. A host of digits and dots is an IPv4 address with four
@@ -42,9 +44,38 @@ _origin_ipv4() {
   return 0
 }
 
+# $1 with the ASCII letters A-Z in lower case, in bash alone: ${1,,} needs bash 4, which macOS's
+# own bash is not, and no other program (tr) can fail on the way.
+origin_lower() {
+  local upper=ABCDEFGHIJKLMNOPQRSTUVWXYZ lower=abcdefghijklmnopqrstuvwxyz out="" c rest i
+  for ((i = 0; i < ${#1}; i++)); do
+    c=${1:i:1}
+    if [[ $c == [ABCDEFGHIJKLMNOPQRSTUVWXYZ] ]]; then
+      rest=${upper%%"$c"*}
+      c=${lower:${#rest}:1}
+    fi
+    out+=$c
+  done
+  printf '%s' "$out"
+}
+
+# $1 without its userinfo, for a message: `https://user:token@host/...` prints as
+# `https://host/...`, and an scp-style `user@host:...` as `host:...`. Everything up to the last
+# "@" before the first "/" after the scheme is userinfo, as git reads it.
+_origin_shown() {
+  if [[ $1 =~ ^([A-Za-z][A-Za-z0-9+.-]*://)[^/]*@(.*)$ ]]; then
+    printf '%s' "${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+  elif [[ $1 != *://* && $1 =~ ^[^/]*@(.*)$ ]]; then
+    printf '%s' "${BASH_REMATCH[1]}"
+  else
+    printf '%s' "$1"
+  fi
+}
+
 origin_parse() {
-  local url=$1 authority path host owner name
-  local unreadable="cannot read an owner and a repository from origin's URL $url (supported: [user@]host:owner/repo, ssh://, https:// or http://[user@]host[:port]/owner/repo)"
+  local url=$1 authority path host owner name shown
+  shown=$(_origin_shown "$url")
+  local unreadable="cannot read an owner and a repository from origin's URL $shown (supported: [user@]host:owner/repo, ssh://, https:// or http://[user@]host[:port]/owner/repo)"
   origin_error="" repo_host="" repo_owner="" repo_name=""
   # No query, fragment, whitespace or backslash anywhere: git and this parser could read them apart.
   if [[ -z $url || $url == *[?#\\[:space:]]* ]]; then
@@ -70,20 +101,25 @@ origin_parse() {
       ;;
     *) host=${authority%%:*} ;;
   esac
-  host=${host,,}
+  host=$(origin_lower "$host")
   path=${path%/}
   path=${path%.git}
   if [[ $host =~ ^[0-9.]+$ ]] && ! _origin_ipv4 "$host"; then
-    origin_error="cannot read a host from origin's URL $url"
+    origin_error="cannot read a host from origin's URL $shown"
     return 1
   fi
-  # A host on the loopback is a proxy in front of github.com, which serves the repository under /git/.
+  # A host on the loopback is a proxy in front of github.com, which serves the repository under
+  # /git/, and only there: any other path on the loopback is no repository of github.com's.
   if [[ $host == localhost || $host == "[::1]" || $host == 127.* && $host =~ ^[0-9.]+$ ]]; then
+    if [[ $path != git/* ]]; then
+      origin_error=$unreadable
+      return 1
+    fi
     host=github.com
     path=${path#git/}
   fi
   if ! [[ $host =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]]; then
-    origin_error="cannot read a host from origin's URL $url"
+    origin_error="cannot read a host from origin's URL $shown"
     return 1
   fi
   if ! [[ $path =~ ^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)$ ]]; then

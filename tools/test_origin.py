@@ -63,6 +63,10 @@ REFUSED = {
     "FILE://localhost/srv/git/acme/widgets.git": OWNER,
     "File://127.0.0.1/srv/git/acme/widgets.git": OWNER,
     "https://ghe.example.com/git/acme/widget": OWNER,  # /git/ only for the loopback proxy
+    # On the loopback only the proxy's /git/ path (tsk-3jdm7gbxgtek).
+    "http://127.0.0.1:9/acme/widget": OWNER,
+    "http://localhost:9/gitx/acme/widget": OWNER,
+    "http://[::1]:9/other/acme/widget": OWNER,
     # Digits and dots that are no IPv4 address: not the loopback, and no server (tsk-dest4a10zfw9).
     "http://127.999.999.999:9/git/acme/widget": HOST,
     "http://127.0.0.256:9/git/acme/widget": HOST,
@@ -94,7 +98,22 @@ class OriginParser(unittest.TestCase):
         for url, reason in REFUSED.items():
             with self.subTest(url=url):
                 got = self.parse(url)
-                self.assertTrue(got.startswith(f"refused: {reason} {url}".rstrip()), got)
+                shown = url.removeprefix("git@")  # a message names no userinfo
+                self.assertTrue(got.startswith(f"refused: {reason} {shown}".rstrip()), got)
+
+    def test_a_refusal_names_the_url_without_its_userinfo(self) -> None:
+        cases = {
+            "https://user:tok3n@github.com/acme": f"{OWNER} https://github.com/acme ",
+            "ssh://tok3n@ghe.example.com:22/a/b/c": f"{OWNER} ssh://ghe.example.com:22/a/b/c ",
+            "https://u:tok3n@300.1.1.1/acme/widget": f"{HOST} https://300.1.1.1/acme/widget",
+            "tok3n@github.com:acme": f"{OWNER} github.com:acme ",
+            "https://u:tok3n@github.com/a b/c": f"{OWNER} https://github.com/a b/c ",
+        }
+        for url, want in cases.items():
+            with self.subTest(url=url):
+                got = self.parse(url)
+                self.assertIn(want, got + " ")
+                self.assertNotIn("tok3n", got)
 
 
 if __name__ == "__main__":
