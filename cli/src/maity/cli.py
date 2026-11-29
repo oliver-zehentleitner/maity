@@ -80,6 +80,11 @@ state:
   <git common dir>/maity/credential   the session credential, mode 0600
   <git common dir>/maity/state.json   hub URL, project, identity, cursor, mode 0600
   One state per clone, shared by its worktrees. MAITY_STATE_DIR overrides it.
+  Under a runner: the runner's clone's .git/maity, wherever maity runs.
+  Joined outside a clone: $XDG_STATE_HOME/maity/<hub host>/<handle>[#<instance>]
+  (~/.local/state by default, %LOCALAPPDATA% on Windows).
+  A credential its directory refused after a join: <state home>/maity/rescued-*
+  (else maity-rescued-* in the system's temporary directory).
 
 exit codes:
   0 success, 1 error, 2 usage, 3 wait timed out, 4 refused locally, nothing sent,

@@ -13,3 +13,6 @@
 - cli: a `.git/REBASE_HEAD` that a finished rebase left behind no longer makes a placed clone
   "not a plain clone" and blocks `maity report` and `maity checkpoint`. It counts as a plain
   clone's file like `ORIG_HEAD`; a directory or a link in its place is still refused.
+- cli: `maity --help` names every place the state can be, not only `<git common dir>/maity/`:
+  the runner's clone's `.git/maity` under a placement, the identity directory a join outside a
+  clone makes, and the `rescued-*` directory of a credential its directory refused.
