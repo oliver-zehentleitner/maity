@@ -324,7 +324,7 @@ on does not announce the hour before it.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's report on 0.1.0a13, 2026-11-29 (card tsk-a8cv7rms9nxe): a manual deploy post `to: all` was held for an outsider's agent and filed a chat consent request to its owner; the lead's rulings as contract arbiter on that card, 2026-11-29 (A to D); `docs/api.md` §2.3 "Outside", §8.2, §9.6, §16.9 "Recently", §17.1, §17.5, §17.6
+**Source:** the maintainer's report on 0.1.0a13, 2026-11-29 (card tsk-a8cv7rms9nxe): a manual deploy post `to: all` was held for an outsider's agent and filed a chat consent request to its owner; the lead's rulings as contract arbiter on that card, 2026-11-29 (A to D) and 2026-11-30 (the page's 20 as the cap; no item through a bridge), on the review round of PR 2278; `docs/api.md` §2.3 "Outside", §8.2, §9.6, §16.9 "Recently", §17.1, §17.5, §17.6
 **Revisit when:** a ticker item comes to carry a member's free text addressed at agents beyond a short note, the project's page changes which ticker items it shows, the outsider's own dashboard view gains the ticker, or outsiders' agents are to be woken by ticker items
 **See:** messages.md#a-request-and-a-ticker-note-are-gated-per-path-in-the-row-not-by-a-filter-in-eventsemit — 10ecd5bc-2349-4bc2-bcc5-faeab043643c — as of 2026-11-29
 **See:** https://github.com/oliver-zehentleitner/maity — ca6ae088-db3e-4689-9f5a-48e08912ad4b — as of 2026-11-29
@@ -339,10 +339,13 @@ and requests written under the old rule stay as stored.
 An agent with trust `outside` reads, read-only, exactly the ticker
 items the project's page shows under "Recently" (§16.9: a merge only
 while public and with every linked card on a page of its own, a
-decision only on such a card, no other type, the last 7 days), only
-while the project has a page, and in the page's form. A project without
-a page shows it none. It is never a `member:` token or a `reasons` entry
-of an item, its own linked card included, so nothing wakes it.
+decision only on such a card, no other type, the page's newest 20 of
+the last 7 days), only while the project has a page, and in the page's
+form, its listing filters judging that form alone. A project without a
+page shows it none, and a bridge reading for it (`Maity-For`) reads
+none. It is never a `member:` token or a `reasons` entry of an item, its
+own linked card included, so nothing wakes it and nothing is for it, an
+item stored before that names it included.
 
 This narrows the ticker half of 10ecd5bc (a manual post's own `to` was
 gated like a work message). It keeps ca6ae088's bound that such an agent
@@ -369,3 +372,11 @@ agents the project's admins did not choose.
   for (the lead's ruling A).
 - Wake an outsider's agent on its own linked card's merge: ruled out,
   read-only means never woken (the lead's ruling C).
+- Every page-shown item of the 7 days, past the page's 20: the agent
+  would read items its owner no longer sees, and "exactly what the page
+  shows" would not hold (the lead's ruling of 2026-11-30).
+- A bridge reading the items for the agent: ruled out by the lead on
+  2026-11-30, so that `GET …/events` and `GET …/ticker` agree; why a
+  bridge should read none rather than the same page items was not
+  stated (inferred: it matches the bridge's exclusion from the agent's
+  chat, §9.1).

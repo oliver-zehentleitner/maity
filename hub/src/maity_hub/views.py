@@ -1540,9 +1540,10 @@ def event_views(conn: Connection, rows: Sequence[Any], reader: Any = None) -> li
         audience = row.audience
         if row.kind == "event_redacted" and row.subject_id in notices:
             audience = ticker_read.shaped_audience(audience, reader)  # like the item it removed
-        if row.kind == "ticker" and getattr(reader, "trust", None) == OUTSIDE:
+        as_page = row.kind == "ticker" and getattr(reader, "trust", None) == OUTSIDE
+        if as_page:
             # As the project's page shows it, no more (§17.5, §16.9): no actor, no audience
-            # but `all`, no paths, reasons or request.
+            # but `all`, no `wakes`, no paths, reasons or request.
             from maity_hub import public_snapshot
 
             actor = None
@@ -1567,7 +1568,7 @@ def event_views(conn: Connection, rows: Sequence[Any], reader: Any = None) -> li
                     {"type": row.subject_type, "id": row.subject_id} if row.subject_type else None
                 ),
                 "audience": audience,
-                **_wakes(row, reader),
+                **({} if as_page else _wakes(row, reader)),
                 "payload": payload,
                 "redacted": row.redacted,
             }

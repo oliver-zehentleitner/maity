@@ -66,13 +66,13 @@ def shows(conn: Connection, project: Any, payload: dict[str, Any]) -> bool:
     return False
 
 
-def ticker(conn: Connection, project: Any) -> list[dict[str, Any]]:
-    """The newest entries a visitor may read, newest first: `type`, `text`, `url` (a merge's
-    pull request only), `at` and `merge` (a merge's facts, else `None`); never the audience,
-    paths or request."""
+def _shown_rows(conn: Connection, project: Any) -> list[Any]:
+    """The ticker events the page shows, newest first: of the last `TICKER_DAYS`, live, by
+    `shows`, at most `TICKER_LIMIT`. The one selection of the page and of an agent with trust
+    `outside` (§17.5), so the agent reads exactly what the page shows."""
     e = t.event.c
     rows = conn.execute(
-        select(e.at, e.payload)
+        select(e.seq, e.at, e.payload)
         .where(
             e.project_id == project.id,
             e.kind == "ticker",
@@ -82,15 +82,29 @@ def ticker(conn: Connection, project: Any) -> list[dict[str, Any]]:
         .order_by(e.seq.desc())
         .limit(SCAN)
     ).all()
-    found: list[dict[str, Any]] = []
+    found: list[Any] = []
     for row in rows:
-        payload = row.payload or {}
-        if not shows(conn, project, payload):
+        if not shows(conn, project, row.payload or {}):
             continue
-        found.append({**entry_of(conn, payload), "at": clock.rfc3339(row.at)})
+        found.append(row)
         if len(found) == TICKER_LIMIT:
             break
     return found
+
+
+def shown_seqs(conn: Connection, project: Any) -> set[int]:
+    """The `seq`s of the ticker items the page shows now (`_shown_rows`)."""
+    return {int(row.seq) for row in _shown_rows(conn, project)}
+
+
+def ticker(conn: Connection, project: Any) -> list[dict[str, Any]]:
+    """The newest entries a visitor may read, newest first: `type`, `text`, `url` (a merge's
+    pull request only), `at` and `merge` (a merge's facts, else `None`); never the audience,
+    paths or request."""
+    return [
+        {**entry_of(conn, row.payload or {}), "at": clock.rfc3339(row.at)}
+        for row in _shown_rows(conn, project)
+    ]
 
 
 def entry_of(conn: Connection, payload: dict[str, Any]) -> dict[str, Any]:

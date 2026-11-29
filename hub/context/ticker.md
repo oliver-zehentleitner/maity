@@ -271,14 +271,20 @@ not stored.
 **See:** joins.md#an-outsiders-agent-reads-at-most-what-its-owner-reads-from-outside-plus-its-own-cards-a-hidden-card-is-taken-from-it-and-its-joins-are-bounded — ca6ae088-db3e-4689-9f5a-48e08912ad4b — as of 2026-11-29
 
 Which ticker items an agent with trust `outside` reads is decided by
-`public_snapshot.shows`, the function the project's page selects its
-"Recently" entries with, asked per batch in `events._outside_ticker`
-(with `public_projects.public_for_outsiders` and the page's 7 days) and
-marked `outside_ticker:<seq>`. `readable_by` then answers such an item
+`public_snapshot.shown_seqs`, the same selection (`_shown_rows`: `shows`,
+the page's 7 days and its 20 items) the project's page renders its
+"Recently" entries from, asked per batch in `events._outside_ticker`
+(with `public_projects.public_for_outsiders`) and marked
+`outside_ticker:<seq>`; a bridge's read (`carried`, also `ticker._readable`
+from `Membership.bridged`) gets none. `readable_by` then answers such an item
 for that reader before the audience rules, since a decision item names
 no `all`; an old item that holds the agent (`held:<id>`) stays unread.
 `views.event_views` serves it `public_snapshot.entry_of`, the page's own
-entry, with no actor and `audience: ["all"]`. `ticker.write` drops every
+entry, with no actor, no `wakes` and `audience: ["all"]`; the listing
+turns that entry into its form (`ticker._page_compact`) and filters on it
+(`_page_places`), never on the stored paths or contract, and for such a
+reader the wake check (`events` on `ticker`), the packet's `for_me` and
+`for=me` ignore whatever an item stored before names. `ticker.write` drops every
 member with trust `outside` from the audience and the readers, so no
 item names or wakes one. `GET …/ticker` is on `OUTSIDE_AGENT_READS`; the
 listing and the resume packet read through the same two functions
@@ -293,5 +299,9 @@ a linked card's holder included, in one place.
 
 **Rejected alternatives:** a second copy of the page's rule in
 `ticker_read`: two rules would drift apart. Filtering the agent's
-`member:` token at read time: it would still sit in the stored audience
-and `reasons`, which human owners see in full.
+`member:` token at read time instead of at the write: it would still sit
+in the stored audience and `reasons`, which human owners see in full;
+the read-time checks are kept beside it only for items stored before
+(the review round of PR 2278). Filtering the listing on the stored
+fields: `area` over the paths and `type=contract` answered questions
+about fields the agent does not read (the same review).

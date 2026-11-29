@@ -22,7 +22,6 @@ from collections.abc import (
 )
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
-from datetime import timedelta
 from functools import partial
 from typing import Any, cast
 
@@ -682,9 +681,9 @@ OUTSIDE_TICKER = "outside_ticker:"
 
 def _outside_ticker(conn: Connection, rows: Sequence[Any], membership: Any) -> set[str]:
     """For a reader with trust `outside`, `outside_ticker:<seq>` for each live ticker item of
-    the batch that the project's page shows now (`public_snapshot.shows`), within the page's
-    window, while the project has a page and the instance serves public pages
-    (`public_projects.public_for_outsiders`); nothing for any other reader."""
+    the batch that the project's page shows now (`public_snapshot.shown_seqs`: its rule, its
+    7 days and its 20 items), while the project has a page and the instance serves public
+    pages (`public_projects.public_for_outsiders`); nothing for any other reader."""
     if getattr(membership, "trust", None) != OUTSIDE:
         return set()
     items = [r for r in rows if r.kind == "ticker" and not r.redacted]
@@ -696,17 +695,10 @@ def _outside_ticker(conn: Connection, rows: Sequence[Any], membership: Any) -> s
     shown = public_projects.public_for_outsiders(conn, project_ids)
     if not shown:
         return set()
-    projects = {
-        p.id: p for p in conn.execute(select(t.project).where(t.project.c.id.in_(shown))).all()
-    }
-    since = clock.now() - timedelta(days=public_snapshot.TICKER_DAYS)
-    return {
-        f"{OUTSIDE_TICKER}{r.seq}"
-        for r in items
-        if r.project_id in projects
-        and r.at >= since
-        and public_snapshot.shows(conn, projects[r.project_id], r.payload or {})
-    }
+    seqs: set[int] = set()
+    for project in conn.execute(select(t.project).where(t.project.c.id.in_(shown))).all():
+        seqs |= public_snapshot.shown_seqs(conn, project)
+    return {f"{OUTSIDE_TICKER}{r.seq}" for r in items if r.seq in seqs}
 
 
 # A card whose project's repository the hub last found public (`_outside_cards`): only there
@@ -1353,6 +1345,10 @@ def wakes(
         chosen = (row.wakes or {}).get(principal)
         return chosen is None or instance is None or instance in chosen
     if row.kind == "ticker":
+        # An agent with trust `outside` reads an item only as the page shows it and is woken by
+        # none, also by an item stored before with its token and a waking reason (§17.5).
+        if getattr(membership, "trust", None) == OUTSIDE:
+            return False
         return ticker_read.wakes(row, principal, instance)
     if row.kind in ROUND_THREAD_KINDS and (row.payload or {}).get("jour_fixe"):
         # A round's thread, its statement and its posts wake nobody: each step wakes its

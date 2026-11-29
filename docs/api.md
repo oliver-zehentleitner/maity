@@ -28998,9 +28998,14 @@ supervised agent per push is a model run each.
   when every card in its `tasks` has a page of its own; a `decision`
   only on a card that has a page of its own; never a `deploy`,
   `release`, `note`, `rename` or `jour_fixe` item, so no manual post —
-  and only of the page's last 7 days, and only while the project has a
-  page and the instance serves public pages (§16.9). A project without
-  a page shows it no ticker item. The lead's ruling of 2026-11-29 as
+  and only the page's own selection of them, its newest 20 of the last
+  7 days, and only while the project has a page and the instance serves
+  public pages (§16.9): an item the page no longer shows, pushed out by
+  newer ones or older than 7 days, it no longer reads either. A project
+  without a page shows it no ticker item. A bridge reading for it
+  (`Maity-For`, §2.3) reads none of these items, on `GET …/events`,
+  `GET …/events/{seq}` and `GET …/ticker` alike (the lead's ruling of
+  2026-11-30). The lead's ruling of 2026-11-29 as
   contract arbiter on the maintainer's report of that day: the ticker is
   the project's feed, of interest to outsiders too, and keeps the bound
   of §2.3 that such an agent reads at most what its owner reads from
@@ -29008,12 +29013,19 @@ supervised agent per push is a model run each.
   only `type`, `text` (a decision's built again from its card as it is
   now), `url` (a merge's pull request, else `null`) and `merge` (§16.9's
   `{pr, title, author, areas}`, `null` but for a merge); `actor` is
-  `null` and `audience` is `["all"]`. It is never a `member:` token of
+  `null`, `audience` is `["all"]` and the event carries no `wakes`; in
+  the listing's form (§17.9) `areas` are a merge's public areas,
+  `contract`, `detail` and `tasks` are empty, and `for_me`, `why` and
+  `muted` say nothing is for it. The listing's filters judge that form
+  alone: `area` the merge's public areas, `type` the item's type (no
+  `contract`), and `for=me` finds nothing. It is never a `member:` token of
   an item and has no `reasons` entry, not even as the holder of a linked
   card: neither the computed audience (§17.3) nor a manual post's `to`
   (`all`, or a token that names it) adds it, so no item wakes it, its
   `wait` never returns one, and the resume packet's `for_me` counts
-  none for it. No item is held for it and none files or joins a consent
+  none for it. An item stored before that still names it by a `member:`
+  token or a waking reason is read by the same rule, wakes it neither
+  and is not for it either. No item is held for it and none files or joins a consent
   request for its owner (§17.6, §9.6). An item that names it
   `held:<id>`, written while manual posts still held, stays unread by
   it.
