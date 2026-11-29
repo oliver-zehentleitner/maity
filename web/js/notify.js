@@ -132,7 +132,10 @@ window.Maity = window.Maity || {};
   // What asks for the human in one project of theirs, as the hub counts it.
   function projectCount(p) {
     const c = state.byProject[p.full_name];
-    if (!c || c.member === false) return { requests: p.open_requests || 0, chat: 0, total: p.open_requests || 0 };
+    if (!c) return { requests: p.open_requests || 0, chat: 0, total: p.open_requests || 0 };
+    // A project one is no member of: its requests as before, and the unread of the direct chat with one's
+    // agent from outside, which the hub counts in this entry (§9.1, §18.2), so its Chat tab says it too.
+    if (c.member === false) return { requests: p.open_requests || 0, chat: c.chat || 0, total: (p.open_requests || 0) + (c.chat || 0) };
     return { requests: c.inbox || 0, chat: c.chat || 0, total: badgeCount(c) };
   }
 

@@ -18659,6 +18659,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(JSON.stringify(ocSent) === JSON.stringify([["/projects/stranger/tool/conversations/agt-tool-mine/messages", { body: "Hi Helper" }]])
         && text(main.querySelector("section.chat-pane")).includes("Hi Helper"),
         "outside chat: the owner's message goes to the conversation's messages and is drawn " + JSON.stringify(ocSent));
+      // The Chat tab's count: the hub counts the chat's unread in the project's by_project entry, member: false (§18.2),
+      // and the dashed tab's Chat pill says it (the tester's note on #2270). The counts read is answered here.
+      {
+        const pcGet = M_.api.get;
+        M_.api.get = (p, o) => (String(p).startsWith("/me/notifications")
+          ? pcGet(p, o).then((r) => Object.assign({}, r, { counts: Object.assign({}, r.counts, { chat: ((r.counts || {}).chat || 0) + 2 }),
+            by_project: Object.assign({}, r.by_project, { "stranger/tool": { member: false, chat: 2, inbox: 0 } }) }))
+          : pcGet(p, o));
+        await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+        await go("#/stranger/tool/chat/agt-tool-mine"); for (let k = 0; k < 8; k++) await tick();
+        const pcChat = (header.querySelector("nav.views") ? header.querySelector("nav.views").querySelectorAll("a") : []).find((a) => text(a).startsWith("Chat"));
+        const pcCount = pcChat && pcChat.querySelector(".count");
+        M_.api.get = pcGet;
+        await M_.notify.read().catch(() => null);
+        expect(pcCount && text(pcCount) === "2",
+          "outside chat: the dashed tab's Chat pill shows the chat's unread from the hub's by_project entry " + JSON.stringify(pcChat && text(pcChat)));
+      }
       // The hub no longer lists the chat (its agent gone): on the next round the open chat is closed, its composer
       // taken away, and the list holds no row for it, though the member list read once still names the agent (A2831).
       ocListed = false;
