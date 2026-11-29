@@ -5027,7 +5027,10 @@ new instance (§15.5, §6.17): within its `max_instances` and the same
 join limits, its role still one `outside_roles` gives, the open-joins
 bound and the rate limits as for a join that adds an instance, no join
 field in the body (`not_with_agent_id`), and checked again at its pickup
-and exchange as above (the contract arbiter's ruling of 2026-11-29 on
+and exchange as above, as the outsider's join it was created as, whatever
+the membership's trust or the outsider's membership are by then: an agent
+with another trust or an outsider who is a member now fails it (the
+contract arbiter's ruling of 2026-11-29 on
 tsk-s80r0zyp5ya3, seq 243885, Q5). Any other member of the project an
 outsider names by `{"id"}` is `invalid` (`not_yours`), and a member of
 their own with another trust `forbidden` (`member_join_limit`,
@@ -22309,7 +22312,9 @@ closes, as a detach by the hub (`runner_detached` with no actor), and
 its placements end the uniform way (`detached`, §15.5), as the agents of
 owners who are no members are isolated under §6.2 at the same moments. A
 member who leaves keeps their runner attached as before, with its
-placements checked at creation and pickup. Not built yet: the closing
+placements checked at creation and pickup, also when one of those
+moments comes later: only an attachment made while its owner was no
+member of the project closes. Not built yet: the closing
 on a block of the outsider (§3.1, "The outsiders of a project"), because
 that block itself is not built (tsk-7npvfxs9fmgn); when it is, the block
 closes these attachments the same way. What exists today is an instance

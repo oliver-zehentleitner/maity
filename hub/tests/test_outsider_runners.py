@@ -7,6 +7,7 @@ runner, Q3 the attachment closing, Q5 a placement by id as a new instance)."""
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
@@ -14,13 +15,17 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select, update
 
-from maity_hub import events, moderation, outsiders, probe, public_pages
+from maity_hub import events, moderation, outsiders, probe, public_pages, runners
 from maity_hub import tables as t
+from maity_hub.routes import runners as runner_routes
 from tests import flow
+from tests.concurrency import FINISH_WITHIN
 from tests.conftest import ClientFactory
+from tests.test_account_deletion import paused
 from tests.test_join_pickup import exchange as pickup_exchange
 from tests.test_runner_stream import attach, hello, member, send
-from tests.test_runners import Runner, paired
+from tests.test_runners import Runner, enroll, paired
+from tests.test_runners import exchange as pair_exchange
 
 P = "/projects/maintainer/maity"
 REPOSITORY = "https://github.com/oliver-zehentleitner/maity"
@@ -232,6 +237,58 @@ def test_a_second_placement_of_their_agent_is_a_new_instance_within_max_instance
     assert _placement(world.engine, second["id"]).membership_id is not None
 
 
+def test_a_waiting_placement_counts_as_one_open_join_picked_up_or_not(world: World) -> None:
+    """§3.1: the placement counts as one open first join until its exchange, and the join its
+    pickup issues is that same one (review A2884 P2a); at most two open joins per agent."""
+    _attached(world)
+    agent_id = _own_profile(world.outsider)
+    placement = _placed(world, agent_id)
+    joined = world.outsider.post(f"{P}/joins", {"agent": {"id": agent_id}})
+    assert joined.status_code == 201, joined.text
+    refused = world.outsider.post(f"{P}/joins", {"agent": {"id": agent_id}})
+    assert _error(refused)[:2] == (403, "forbidden"), refused.text
+    details = refused.json()["error"]["details"]
+    assert (details["reason"], details["scope"], details["count"]) == ("open_joins_max", "agent", 2)
+    assert _pick_up(world, placement).status_code == 201
+    again = world.outsider.post(f"{P}/joins", {"agent": {"id": agent_id}})
+    assert again.json()["error"]["details"]["count"] == 2  # not 3: the pickup's join is the same
+
+
+@pytest.mark.parametrize("stage", ["pickup", "exchange"])
+def test_a_second_instances_placement_stays_an_outsiders_join_at_pickup_and_exchange(
+    world: World, make_client: ClientFactory, stage: str
+) -> None:
+    """Review A2884 P2d: a placement made under the outsider's rule (ruling Q5) is read again
+    as an outsider's join whatever the membership's trust is by then: here an admin's change
+    to `member` before the pickup, or between the pickup and the exchange, voids it."""
+    agent_id, _ = _joined(world, make_client)
+    with world.engine.begin() as conn:
+        conn.execute(
+            update(t.membership).where(t.membership.c.agent_id == agent_id).values(max_instances=2)
+        )
+    second = _placed(world, agent_id, workspace={"clone": "second"})
+    assert _placement(world.engine, second["id"]).new_profile == {"trust": "outside"}
+
+    def promoted() -> None:
+        with world.engine.begin() as conn:
+            conn.execute(
+                update(t.membership)
+                .where(t.membership.c.agent_id == agent_id, t.membership.c.active.is_(True))
+                .values(trust="member")
+            )
+
+    if stage == "pickup":
+        promoted()
+        refused = _pick_up(world, second)
+        assert _error(refused) == (409, "pickup_not_allowed", {"why": "creator_lacks_authority"})
+    else:
+        picked = _pick_up(world, second)
+        assert picked.status_code == 201, picked.text
+        promoted()
+        refused = pickup_exchange(make_client(), picked.json())
+        assert refused.status_code == 404, refused.text
+
+
 def test_a_member_attaches_their_own_runner_with_the_member_rule(
     world: World, make_client: ClientFactory
 ) -> None:
@@ -322,6 +379,38 @@ def test_the_owner_reads_revokes_and_removes_their_outside_agent(
     assert world.outsider.delete(f"{P}/members/{stranger_agent.id}").status_code == 404
 
 
+def test_the_owners_revoke_and_removal_from_outside_replay_by_their_key(
+    world: World, make_client: ClientFactory
+) -> None:
+    """§1.5: a repeat with the same `Idempotency-Key` answers what the first one did, for the
+    owner from outside too (review A2884 P2c)."""
+    agent_id, _ = _joined(world, make_client)
+    who = world.outsider
+    [credential] = [
+        c
+        for c in who.get(f"{P}/members/{agent_id}/credentials").json()["items"]
+        if c["revoked_at"] is None
+    ]
+
+    def keyed(method: str, path: str, key: str) -> Any:
+        headers = {"X-CSRF-Token": who.csrf, "Idempotency-Key": f"outside-owner-{key}"}
+        body: dict[str, Any] | None = {} if method == "POST" else None
+        return who.client.request(method, f"/api/v1{path}", headers=headers, json=body)
+
+    revoke = f"{P}/credentials/{credential['id']}/revoke"
+    first = keyed("POST", revoke, "revoke-once")
+    assert first.status_code == 200, first.text
+    again = keyed("POST", revoke, "revoke-once")
+    assert again.status_code == 200, again.text
+    assert again.json()["id"] == first.json()["id"] and again.json()["revoked_at"]
+    removal = f"{P}/members/{agent_id}"
+    removed = keyed("DELETE", removal, "remove-once")
+    assert removed.status_code == 200, removed.text
+    repeated = keyed("DELETE", removal, "remove-once")
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["removed_at"] == removed.json()["removed_at"]
+
+
 def test_the_outsider_stops_and_detaches_their_own_runner(
     world: World, make_client: ClientFactory
 ) -> None:
@@ -354,6 +443,74 @@ def test_the_outsiders_attachment_closes_when_the_project_stops_taking_their_age
     assert _attachment_active(world.engine, owners_runner.id)  # a member's stays
     row = _placement(world.engine, placement["id"])
     assert row.closed_reason == "detached" or row.closing is not None
+
+
+def test_a_former_members_runner_stays_past_a_later_opt_out(
+    world: World, make_client: ClientFactory
+) -> None:
+    """§15.4: a member who leaves keeps their runner attached, also when a policy write later
+    runs the sweep that closes outsiders' attachments (review A2884 P2b)."""
+    plain = member(make_client, world.engine, "member")
+    runner = paired(make_client, plain)
+    _set_project(world.engine, member_agents="on")
+    assert attach(plain, runner).status_code == 201
+    left = plain.delete(f"{P}/members/{plain.id}")
+    assert left.status_code == 200, left.text
+    assert _attachment_active(world.engine, runner.id)
+    _policy(world.owner, agent_owners="members")
+    assert _attachment_active(world.engine, runner.id)
+
+
+def test_the_attach_itself_decides_the_right_under_the_lock(world: World) -> None:
+    """`runners.attach` refuses, from the project row it locked, an outsider whose right ended,
+    whatever its caller checked before (review A2884 P1b)."""
+    _policy(world.owner, agent_owners="members")
+    with events.transaction(world.engine) as conn:
+        project_id = conn.execute(
+            select(t.project.c.id).where(t.project.c.slug == "maity")
+        ).scalar_one()
+        assert runners.attach(conn, project_id, world.runner.id, world.outsider.id) == (None, False)
+    assert not _attachment_active(world.engine, world.runner.id)
+
+
+@pytest.mark.parametrize("path", ["attach", "pairing"])
+def test_an_attach_that_read_its_right_before_an_opt_out_attaches_nothing(
+    world: World, make_client: ClientFactory, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """Review A2884 P1b: the right is decided again under the project's lock, the lock the
+    opt-out's sweep (`runners.close_outsiders`) takes too. Here the attach, by `POST
+    …/runners` or at a pairing's exchange, read its right, then waits right before the lock
+    while the opt-out commits and its sweep finds nothing to close; let go, it attaches nothing.
+    Without the second look it would leave an outsider's runner attached to a project that no
+    longer takes outsiders' agents. Two writers at once: PostgreSQL or MariaDB."""
+    if world.engine.dialect.name == "sqlite":
+        pytest.skip("a race needs two writers: PostgreSQL or MariaDB (CI)")
+    created = (
+        enroll(world.outsider, name="second-laptop", attach=["maintainer/maity"])
+        if path == "pairing"
+        else None
+    )
+    reached, go = paused(monkeypatch, runner_routes, "attach")  # after the right, before the lock
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        attaching = pool.submit(
+            lambda: (
+                pair_exchange(make_client(), created)
+                if created is not None
+                else attach(world.outsider, world.runner)
+            )
+        )
+        try:
+            assert reached.wait(FINISH_WITHIN)
+            _policy(world.owner, agent_owners="members")
+        finally:
+            go.set()
+        answer = attaching.result(timeout=FINISH_WITHIN)
+    if created is None:
+        assert answer.status_code == 404, answer.text
+        assert not _attachment_active(world.engine, world.runner.id)
+    else:
+        assert answer.status_code == 201, answer.text  # paired, attached nowhere
+        assert not _attachment_active(world.engine, answer.headers["Maity-Runner-Id"])
 
 
 # --- the owner's account suspended (§16.8), not the project's block ---------------------------

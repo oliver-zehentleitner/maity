@@ -602,7 +602,10 @@ def _outsider_places(
             raise joins.member_join_limit("agent")
         if not agent_owners.outside_role_allowed(project, existing.role, existing.role_base):
             raise joins.member_join_limit("role")
-        agent_values = {"membership_id": existing.id}
+        # The rule it was placed under, kept: its pickup and exchange read it again as an
+        # outsider's join whatever the membership's trust is then (`joins.outside_origin`;
+        # review A2884 P2d). No other join field: a placement never changes a membership.
+        agent_values = {"membership_id": existing.id, "new_profile": {"trust": OUTSIDE}}
     joins._refuse_open_joins(conn, project, human, body.agent.id)
     first = existing is None
     arrival = f"{project.id}:{human}"
