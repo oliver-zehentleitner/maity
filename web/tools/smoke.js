@@ -1321,6 +1321,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   try { await win.Maity.api.get("/projects/maity/tasks"); } catch (err) { nsOld = err; }
   expect(nsOld && nsOld.status === 410 && nsOld.code === "project_path_outdated", "namespace: the fixture hub refuses an old project path with 410");
   expect(win.Maity.api.projectPath("ma int/ma ity") === "ma%20int/ma%20ity", "namespace: a full name's path keeps its one slash, each part encoded");
+  // A route's project segments never leave the project's path (tsk-t232a5ttpeer): "." and ".." and an encoded slash are
+  // not found, nothing read under the API base; projectPath refuses such a name outright.
+  const rsAsked = [], rsGet = win.Maity.api.get;
+  win.Maity.api.get = (p, o) => { rsAsked.push(p); return rsGet(p, o); };
+  const rsFound = [];
+  for (const at of ["/maintainer/%2E%2E/board", "/maintainer/./board", "/maintainer/a%2Fb/board", "/observe/maintainer/%2e%2e/cnv-0301", "/chats/maintainer/%2E%2E/cnv-0301"]) {
+    rsAsked.length = 0;
+    await go("#" + at); for (let k = 0; k < 4; k++) await tick();
+    if (!text(main).includes("Page not found") || rsAsked.some((p) => /^\/projects(\/|$|\?)/.test(p) && !/^\/projects\/[^/]+\/[^/]+(\/|$|\?)/.test(p)) || rsAsked.some((p) => p.includes("/../") || p.endsWith("/..") || p.includes("/a/b/"))) rsFound.push([at, rsAsked.slice()]);
+  }
+  win.Maity.api.get = rsGet;
+  expect(!rsFound.length, "route: a project segment of . or .. or with an encoded slash is not found, no API path built from it " + JSON.stringify(rsFound));
+  const ppRefuses = (full) => { try { win.Maity.api.projectPath(full); return false; } catch (e) { return true; } };
+  expect(ppRefuses("maintainer/..") && ppRefuses("../maity") && ppRefuses("maintainer/.") && ppRefuses("a/b/c") && ppRefuses("maity") && ppRefuses("maintainer/")
+    && !ppRefuses("maintainer/maity"), "namespace: projectPath refuses a name that is not two plain segments");
   // Outside its project a card or request id carries the project (§6.25, tsk-cns4d1d7ht4j); inside it stands alone.
   const nsIdText = (at) => win.Maity.dom.h("p", null, win.Maity.ids.link("see tsk-0123456789ab and agt-0123456789ab", at)).querySelectorAll("a").map((a) => a.textContent + "=" + a.getAttribute("href")).join(" ");
   expect(nsIdText({ slug: "maintainer/maity", outside: true }) === "maintainer/maity/tsk-0123456789ab=#/maintainer/maity/tasks/tsk-0123456789ab agt-0123456789ab=#/maintainer/maity/team/agt-0123456789ab"
@@ -8630,6 +8645,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     .el.querySelectorAll(".card-links li").map((li) => text(li));
   expect(JSON.stringify(cpLinks) === JSON.stringify(["Pull request acme/widget#7: Add the API (merged)", "Issue acme/widget#8", "The spec"]),
     "card panel: the links in words, a pull request with its observed title and state " + JSON.stringify(cpLinks));
+  // A link with a hidden character goes through safeUrl first: its words as text, the panel drawn (tsk-t232a5ttpeer).
+  let cpHidden = null;
+  try {
+    cpHidden = win.Maity.cardPanel.render({ base: "/projects/maintainer/maity", slug: "maity", project: { state: "archived" }, link: () => "#" },
+      { id: "tsk-0001", title: "Links", links: [{ kind: "url", url: "https://exa\u200bmple.com/spec", label: "Hidden" },
+        { kind: "url", url: "https://example.com/a\\b", label: "Backslash" }, { kind: "url", url: "https://example.com/ok", label: "Fine" }] },
+      win.Maity.dom.h("article"), () => {}).el.querySelectorAll(".card-links li");
+  } catch (e) { cpHidden = String(e); }
+  expect(Array.isArray(cpHidden) && JSON.stringify(cpHidden.map((li) => text(li))) === JSON.stringify(["Hidden", "Backslash", "Fine"])
+    && !cpHidden[0].querySelector("a") && !cpHidden[1].querySelector("a") && cpHidden[2].querySelector("a").getAttribute("href") === "https://example.com/ok",
+    "card panel: a link with a hidden character or a backslash is text, the panel still drawn " + (Array.isArray(cpHidden) ? cpHidden.length : cpHidden));
   expect((await picksOn(byId("card-note-body"), "@agent-a")).includes("@agent-a"), "mentions: a note offers the members");
   byId("card-note-body").value = ""; byId("card-note-body").dispatch("input");
   byId("card-note-body").value = "  "; cpPanel().querySelector("form.card-note-form").dispatch("submit"); await tick();
@@ -19859,6 +19885,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(text(main).includes("This page does not exist, or you cannot see it.") && !main.querySelector(".person-name") && pvAsked.length === pvBefore
       && win.location.hash === "#/" + at + "/agents",
       "person: signed in, /" + at + "/agents is the dashboard's not found, from no read, at the same address " + JSON.stringify([pvAsked.slice(pvBefore), win.location.hash]));
+  }
+  {
+    // A website or a network's link with a hidden character is text, and the view still draws (tsk-t232a5ttpeer).
+    const pvHidden = win.Maity.api.get;
+    win.Maity.api.get = (p) => (p === "/people/wolfgang" ? pvHidden(p).then((x) => Object.assign({}, x,
+      { website: "https://exa\u202emple.org", social: Object.assign({}, x.social, { github: "https://github.com/wolf\u200bgang" }) })) : pvHidden(p));
+    await go("#/wolfgang"); for (let k = 0; k < 4; k++) await tick();
+    win.Maity.api.get = pvHidden;
+    expect(pvView() && pvName() === "Wolfgang" && !main.querySelector(".page-failed")
+      && JSON.stringify(pvLinks().map((a) => a.getAttribute("href"))) === JSON.stringify(["https://mastodon.social/@wolfgang"])
+      && text(pvView().querySelector("ul.person-links")).includes("GitHub: https://github.com/wolf\u200bgang"),
+      "person: a website or a link with a hidden character is shown as text, the view drawn " + JSON.stringify(pvLinks().map((a) => a.getAttribute("href"))));
   }
   await go("#/wolf"); for (let k = 0; k < 4; k++) await tick();
   expect(win.location.hash === "#/wolfgang" && pvName() === "Wolfgang", "person: an alias goes to the current handle");

@@ -48,7 +48,11 @@ zero-width characters: each reads as one address and goes to another. Since 2026
 (tsk-rrvff1qjdr2k) also one with a backslash anywhere: a browser reads `\` in an https URL as
 `/`, so `https://evil.example\.bank.example` goes to `evil.example`. Anywhere rather than only
 before the path, as KtW's `safeUrl` draws it: the hub's website check already refuses one in
-the host, and a backslash in a path is no address anyone writes on purpose. The paste line a
+the host, and a backslash in a path is no address anyone writes on purpose. The hidden set is
+every control and format character (Unicode Cc, Cf) by category, as the hub's plain-text rule
+refuses them in a link (§1.7.1), and a card's link and a person's website and networks go
+through `safeUrl` before `h()`, so one refused value is text instead of a throw that leaves
+the view undrawn (tsk-t232a5ttpeer). The paste line a
 join returns, with its single-use code, is kept in the join view's own
 variables only: it is not stored in the page's storage, not put into the
 URL, not logged, and leaving the view drops it.
