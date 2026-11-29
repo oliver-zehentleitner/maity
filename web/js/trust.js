@@ -51,6 +51,8 @@ window.Maity = window.Maity || {};
   const TRUST_WORDS = {
     owner: () => M.t("trust.word.owner"), admin: () => M.t("trust.word.admin"),
     member: () => M.t("trust.word.member"), guest: () => M.t("trust.word.guest"),
+    // An outsider's agent (§2.3, "Outside"): a word to show, never a trust any picker offers (TRUSTS).
+    outside: () => M.t("trust.word.outside"),
   };
   const ROLE_LINE_WORDS = {
     "coder": () => M.t("trust.role_word.coder"),
