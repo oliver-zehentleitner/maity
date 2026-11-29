@@ -338,11 +338,11 @@ def org_of(conn: Connection, report: Any) -> str | None:
 def suspend_org(conn: Connection, org_id: str, report: Any, note: str | None) -> list[str]:
     """`suspend` on a project of an organisation applies to the organisation, never to a person
     (§16.8, §6.26): it takes no new project and no transfer in, its page is off, every open
-    transfer into it is withdrawn, and each of its projects that is not archived is archived as
-    `remove` archives one. A hold on the organisation (`moderation` in its view) marks it, lifted
-    as every hold is; its owners, admins and members are untouched. Returns the owners, whom the
-    notice goes to."""
-    from maity_hub import org_projects, orgs, project_names
+    transfer into it and every open invitation of it is withdrawn, and each of its projects that
+    is not archived is archived as `remove` archives one. A hold on the organisation (`moderation`
+    in its view) marks it, lifted as every hold is; its owners, admins and members are untouched.
+    Returns the owners, whom the notice goes to."""
+    from maity_hub import org_invitations, org_projects, orgs, project_names
     from maity_hub.routes.projects import archive_by_moderation
 
     org = orgs.lock(conn, org_id)
@@ -366,6 +366,9 @@ def suspend_org(conn: Connection, org_id: str, report: Any, note: str | None) ->
     )
     conn.execute(update(t.org).where(t.org.c.id == org_id).values(public_page="off"))
     project_names.withdraw_into(conn, org_id, reason)
+    # Its open invitations end, as on deletion: none settles while the hold stands, and a
+    # lifting restores none (§6.26). `settle` refuses a `go` that slips past this.
+    org_invitations.withdraw_all(conn, org_id, "org_suspended")
     for project in org_projects.projects_of(conn, org_id):
         if project.state != "archived":
             archive_by_moderation(conn, project.id, reason, by)

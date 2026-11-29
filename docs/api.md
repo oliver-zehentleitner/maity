@@ -13796,7 +13796,10 @@ no new project and no transfer in or out, its page is off, every one of its
 projects that was not `archived` is archived with the same hold
 (§16.8), and a `PATCH` that turns `public_page` on or renames it and
 every new invitation are `forbidden` (`details.reason:
-moderation_hold`). Changes of its members and roles, removing its
+moderation_hold`). Every invitation of it still open is withdrawn with
+its request, as on deletion, and lifting the suspension brings none
+back; a `go` on one still open nevertheless is `forbidden` the same way,
+and its request stays open. Changes of its members and roles, removing its
 avatar, and deleting it stay allowed; an owner added meanwhile joins its
 archived projects as every owner does (below).
 
@@ -13827,11 +13830,12 @@ a personal `consent` request (§7, "Personal requests") to that human,
 organisation and the role, with the replies `go` and `no`; it reaches
 them through the account records of §18.1 like every personal request.
 `go` makes them a member with that role, in one transaction with the
-checks that the invitation is still open, the organisation not
-deleted and the inviter still able to send it — still an owner, or an
+checks that the invitation is still open, the organisation neither
+deleted nor suspended and the inviter still able to send it — still an owner, or an
 admin for the role `member` or `admin`, with an account not suspended
 (§16.8); otherwise the `go` is `409 invalid_transition` with
-`details.reason: invitation_stale`. A `go` while the invited human's
+`details.reason: invitation_stale`, and while the organisation is
+suspended `forbidden` (`details.reason: moderation_hold`, above). A `go` while the invited human's
 own account is suspended (§16.8) is `403 account_suspended`, and the
 request stays open with the invitation: a lifted suspension lets the
 same `go` through while the invitation lasts. A suspended account's
@@ -13866,7 +13870,7 @@ invitation they said `go` to, whatever the others offered; the others
 leave the list of open invitations like any withdrawn one, and nobody
 is notified of it (below, "Events and the inbox"). An invitation expires after 14 days; the hub withdraws it
 and its request then, when the invited human's account is deleted, when
-the organisation is deleted, and when the inviter loses the role that
+the organisation is deleted or suspended, and when the inviter loses the role that
 allowed it: an owner demoted to `admin` loses only their open
 invitations for the role `owner`; demoted to `member`, leaving or
 removed, they lose all of their open invitations. At most 20 invitations per organisation per 24 hours
@@ -27156,7 +27160,9 @@ report with `action` and `at`.
   are refused the same way, so an archived project cannot leave its
   hold behind), its `public_page` is
   set to `off` (§16.9), every open transfer into it is withdrawn (a `go`
-  on one still open is refused the same way), and each of its projects
+  on one still open is refused the same way), so is every open invitation
+  to join it with its request (§6.26; a `go` on one still open is refused
+  the same way, and the lifting brings none back), and each of its projects
   that is not `archived` is archived as `remove` archives a project,
   with the same hold. While it is suspended, `public_page: on` (its own
   and that of each of its projects), a rename and new invitations are

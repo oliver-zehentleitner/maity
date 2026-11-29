@@ -440,6 +440,39 @@ place that has to be kept in step. No migration is needed.
   that undoes a suspension. Instead the transfer out is refused (`moderation_hold`) at the filing and
   at the `go`, as the transfer in is; the contract says "no transfer in or out".
 
+## An organisation's suspension withdraws its open invitations; a `go` past it meets the hold
+
+**Id:** a2607701-059b-4ab9-8e9d-91b76f9fe77c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** security round 5, finding S188, and its card tsk-syysxtjgfqma; `docs/api.md` §6.26 "Suspended", §16.8; `moderation.suspend_org`, `org_invitations.settle`
+**See:** orgs.md#an-organisations-suspension-is-a-hold-on-the-organisation-in-the-table-of-holds — b0e24313-9d64-473d-bcd3-d8a73b1524ce — as of 2026-11-29
+**See:** orgs.md#a-go-on-an-organisations-invitation-to-a-suspended-account-is-refused-and-leaves-the-request-open — f0597e82-f3ee-4d9a-9fde-b207f65821c0 — as of 2026-11-29
+**Revisit when:** a lifted suspension should give the owners back what it withdrew, or invitations get a closing path that holds no organisation lock
+
+`suspend_org` closes every open invitation of the organisation with its request
+(`withdraw_all`, reason `org_suspended`), as deletion does, under the organisation's row lock;
+lifting the hold reopens none. `settle` also refuses a `go` while the hold stands, with the
+`forbidden` / `moderation_hold` that `create` gives, after the stale checks and before the
+invitee's own suspension; the request stays open. Since `settle` takes the same row lock, no `go`
+races the withdrawal: the refusal is a backstop for an invitation that is open under a hold
+anyway (one opened before this rule, or by a future path).
+
+**Reason:** an invitation that survived a suspension let a `go` after it add a member, and an
+`owner` with seats in every project of the organisation, to an organisation a moderator had
+stopped (S188). Withdrawing at the suspension is what the card asked for and matches the open
+transfers into the organisation, which the suspension withdraws too; "lifting restores nothing
+by itself" (§16.8) then also covers invitations, so the owners send again what they still want.
+The decision and the refusal's shape are confirmed by the card; why withdrawing beats keeping
+the invitations open is this entry's reading, hence `inferred`.
+
+**Rejected alternative:** keep the invitations open and only refuse the `go` until the hold is
+lifted, as for an invitee whose own account is suspended (f0597e82). There the invitation was
+not wrong and the person may come back; here the offer came from the organisation under the
+hold, and an invitation for `owner` waiting through a suspension would hand the organisation's
+projects to someone the moment the hold is lifted, without anyone deciding it again.
+
 ## The caps on organisations and agent profiles are one admin section, and the agent cap is gated in `create_profile`
 
 **Id:** 9cbe5347-9e39-45ca-8749-74353a852ca9
