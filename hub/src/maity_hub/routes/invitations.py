@@ -166,7 +166,7 @@ def create_invitation(
             invitations.invitee(conn, person_id, mine.project.id) if person_id is not None else None
         )
         if person is not None:
-            invitations.check_invitee_rate(conn, person.id)
+            invitations.check_invitee_rate(conn, person.id, mine.project.id)
         token = new_token()  # an invitation by handle keeps one too, which nobody is given
         now = clock.now()
         invitation_id = new_id("invitation")

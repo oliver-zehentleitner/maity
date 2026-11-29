@@ -24,7 +24,7 @@ from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, Engine, insert, select, update
+from sqlalchemy import Connection, Engine, insert, or_, select, update
 
 from maity_hub import clock, maintenance, proposals, worker_runs
 from maity_hub import tables as t
@@ -441,41 +441,65 @@ def invitee(conn: Connection, human_id: str, project_id: str) -> Any:
     return found
 
 
-def invitee_wait(conn: Connection, human_id: str) -> int | None:
-    """None while the person may get one more invitation, else the seconds until the oldest
-    of the last 24 hours leaves. At most `INVITATIONS_PER_INVITEE_PER_DAY` in 24 hours, one
-    count for a project's invitations by handle (§3.4) and an organisation's invitations
-    whose request went to the person (§6.26), counted from the rows under the person's row
-    lock, so two projects or organisations at once count both."""
+def invitee_wait(
+    conn: Connection, human_id: str, *, project_id: str | None = None, org_id: str | None = None
+) -> int | None:
+    """None while the person may get one more invitation from the issuer — the project
+    `project_id` or the organisation `org_id` — else the seconds until the oldest invitation
+    that holds the count leaves. Two counts of `INVITATIONS_PER_INVITEE_PER_DAY` in 24 hours,
+    each over a project's invitations by handle (§3.4) and an organisation's invitations whose
+    request went to the person (§6.26): the issuer's own to the person, revoked ones included,
+    so issuing and revoking in turn cannot flood one person; and all issuers' together, revoked
+    ones left out, so one issuer's revoked invitations use up no other issuer's room
+    (hub/context/orgs.md 440a01b9). Counted from the rows under the person's row lock, so two
+    projects or organisations at once count both."""
     from maity_hub.notifications import records
 
     records.lock_human(conn, human_id)
     since = clock.now() - timedelta(hours=24)
     limit = INVITATIONS_PER_INVITEE_PER_DAY
-    by_projects = conn.execute(
-        select(t.invitation.c.created_at)
-        .where(t.invitation.c.invitee_id == human_id, t.invitation.c.created_at > since)
-        .order_by(t.invitation.c.created_at.desc())
-        .limit(limit)
-    ).scalars()
-    by_orgs = conn.execute(
-        select(t.org_invitation.c.created_at)
-        .join(t.request, t.request.c.id == t.org_invitation.c.request_id)
-        .where(t.request.c.to_human == human_id, t.org_invitation.c.created_at > since)
-        .order_by(t.org_invitation.c.created_at.desc())
-        .limit(limit)
-    ).scalars()
-    times = sorted([*by_projects, *by_orgs], reverse=True)[:limit]
-    if len(times) < limit:
-        return None
-    wait = times[-1] + timedelta(hours=24) - clock.now()
-    return max(1, int(wait.total_seconds()) + 1)
+    inv, org_inv = t.invitation.c, t.org_invitation.c
+
+    def by_projects(*where: Any) -> list[datetime]:
+        return list(
+            conn.execute(
+                select(inv.created_at)
+                .where(inv.invitee_id == human_id, inv.created_at > since, *where)
+                .order_by(inv.created_at.desc())
+                .limit(limit)
+            ).scalars()
+        )
+
+    def by_orgs(*where: Any) -> list[datetime]:
+        return list(
+            conn.execute(
+                select(org_inv.created_at)
+                .join(t.request, t.request.c.id == org_inv.request_id)
+                .where(t.request.c.to_human == human_id, org_inv.created_at > since, *where)
+                .order_by(org_inv.created_at.desc())
+                .limit(limit)
+            ).scalars()
+        )
+
+    not_revoked = or_(org_inv.closed_by.is_(None), org_inv.closed_by != "revoked")
+    counts = [[*by_projects(inv.revoked_at.is_(None)), *by_orgs(not_revoked)]]
+    if project_id is not None:
+        counts.append(by_projects(inv.project_id == project_id))
+    if org_id is not None:
+        counts.append(by_orgs(org_inv.org_id == org_id))
+    waits = []
+    for times in counts:
+        held = sorted(times, reverse=True)[:limit]
+        if len(held) >= limit:
+            wait = held[-1] + timedelta(hours=24) - clock.now()
+            waits.append(max(1, int(wait.total_seconds()) + 1))
+    return max(waits, default=None)
 
 
-def check_invitee_rate(conn: Connection, human_id: str) -> None:
-    """`invitee_wait` for a project's invitation by handle: over the count, 429 with
+def check_invitee_rate(conn: Connection, human_id: str, project_id: str) -> None:
+    """`invitee_wait` for a project's invitation by handle: over either count, 429 with
     `Retry-After` (§3.4)."""
-    wait = invitee_wait(conn, human_id)
+    wait = invitee_wait(conn, human_id, project_id=project_id)
     if wait is not None:
         raise rate_limited(wait)
 

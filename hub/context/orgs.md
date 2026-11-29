@@ -223,6 +223,37 @@ answer never tells an active person from other names (§6.26), unlike an invitat
 
 **Rejected alternative:** a 429 on the organisation path too: it would reveal that the handle names an active account.
 
+## The per-person count leaves revoked invitations out; each issuer has a count of its own that keeps them
+
+**Id:** fef1823b-1102-459c-8644-7bd8a7046347
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** security round 5, finding S187, and the card tsk-1vxx9p9gmjjp ("count per issuer or per inviting project and invitee"); `invitations.invitee_wait`
+**See:** orgs.md#one-count-of-invitations-per-person-across-projects-and-organisations-an-organisations-inviter-over-it-gets-the-same-202 — 440a01b9-9d47-4dbe-a3e9-a746c7191b0d — as of 2026-11-29
+**Revisit when:** a request or notification gets a reliable "seen by the person" marker, or many projects or organisations under one hand turn out to flood a person with revoked invitations
+
+`invitations.invitee_wait` takes two counts of 10 in 24 hours, both over a project's invitations by handle and an
+organisation's that reached the person: all issuers' together without the revoked ones, and the asking issuer's own
+(the project, or the organisation) with them. Over either, the project's inviter gets 429 and the organisation's the
+silent 202, as before.
+
+**Reason:** counting every row across the instance let one issuer use up a person's day for every other project by
+issuing and revoking, while the person saw nothing (S187). The issuer's own count, revoked ones included, still keeps
+that issuer from flooding the person by issuing and revoking in turn, which is what the old count guarded against.
+The issuer is the project, not the issuing human: a project's admins share one count, as they share the project's
+20 per hour, so a second admin gives no second room.
+
+**Rejected alternatives:** leaving out only invitations revoked before the person saw them: nothing records reliably
+that a person saw a request. The bell's read mark on the request's account record is set only when the person marks
+it; the inbox list and a notification mail show the request and mark nothing. A real marker would need a migration;
+every revocation is taken as unseen instead. Counting per issuing human: several admins of one
+project would multiply the room.
+
+**Consequence:** several projects or organisations under one hand can each send a person ten revoked invitations a
+day; each one's request is withdrawn with the revocation, and each is bounded by its 20 per hour (a project) or 20 per
+day (an organisation).
+
 ## A project's owner is a human or an organisation: `owner_id` for readers, two foreign keys for the database
 
 **Id:** 5332d7e2-c492-4083-8527-9cff0630e16a

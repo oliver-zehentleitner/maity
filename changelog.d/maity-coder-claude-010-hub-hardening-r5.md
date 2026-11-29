@@ -4,3 +4,6 @@
   `Maity-On-Request`, is kept apart per served member and per request, so the
   same key and body for another member or another go runs instead of answering
   as a replay of the first call.
+- hub: one project's or organisation's revoked invitations no longer use up a
+  person's daily invitation limit for every other issuer; each project and
+  organisation has its own daily limit per person, revoked invitations included.

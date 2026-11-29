@@ -151,7 +151,7 @@ def create(
         # One count with the projects' invitations by handle (§3.4). Over it the inviter
         # gets the same answer and no request is filed: a 429 here would tell an active
         # person from every other name, which the answer never does (§6.26).
-        if invitations.invitee_wait(conn, invitee) is not None:
+        if invitations.invitee_wait(conn, invitee, org_id=org.id) is not None:
             invitee = None
     request_id = None
     if invitee is not None:
