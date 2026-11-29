@@ -176,8 +176,8 @@ def starter_config(base: str) -> str:
         "# Written by `maity runner pair`. Add [limits] and at least one [harness.<id>],\n"
         "# then run `maity runner check` (every default: `maity runner check --explain`).\n"
         "[hub]\n"
-        f"url = {json.dumps(base)}\n"
-        f"state_dir = {json.dumps(config.DEFAULT_STATE_DIR)}\n"
+        f"url = {install.toml_str(base)}\n"
+        f"state_dir = {install.toml_str(config.DEFAULT_STATE_DIR)}\n"
     )
 
 

@@ -428,7 +428,10 @@ def command(
         if not NUMBER.fullmatch(args.selector):
             raise Refused(f"{args.selector!r}: a merge names the pull request by its number")
         if not SHA.fullmatch(args.head_commit):
-            raise Refused(f"--match-head-commit {args.head_commit!r}: the head's full sha")
+            raise Refused(
+                f"--match-head-commit {args.head_commit!r}: the head's full sha, "
+                "40 lowercase hex characters"
+            )
         if not args.subject.strip() or not args.subject.isprintable():
             raise Refused("--subject: one line of text")
         argv += ["--squash", f"--match-head-commit={args.head_commit}",
@@ -580,7 +583,9 @@ def _run_command(args: argparse.Namespace, argv: list[str]) -> list[str]:
     """`run list --commit <sha>` and `run view <id> [--job <id>] [--log-failed]`, read only."""
     if args.gh_command == "list":
         if not SHA.fullmatch(args.commit):
-            raise Refused(f"--commit {args.commit!r}: the commit's full sha")
+            raise Refused(
+                f"--commit {args.commit!r}: the commit's full sha, 40 lowercase hex characters"
+            )
         return [*argv, f"--commit={args.commit}", f"--json={','.join(RUN_FIELDS)}",
                 "--limit=50"]  # fmt: skip
     if not RUN_ID.fullmatch(args.selector):

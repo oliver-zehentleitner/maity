@@ -1253,6 +1253,18 @@ def test_a_lead_command_takes_only_its_shapes(
     assert ran(lead) is None
 
 
+def test_an_uppercase_sha_is_refused_with_the_form_it_takes(
+    lead: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Tester note on #2054: gh and git print a sha in lowercase; the refusal of any other
+    form says which form is taken."""
+    err = refused(["gh", "pr", "merge", "2045", "--match-head-commit", SHA.upper(),
+                   "--subject", "s", "--body", "b"], capsys)  # fmt: skip
+    assert "40 lowercase hex characters" in err and ran(lead) is None
+    err = refused(["gh", "run", "list", "--commit", SHA.upper()], capsys)
+    assert "40 lowercase hex characters" in err and ran(lead) is None
+
+
 def edit_patch(number: str) -> list[str]:
     """The one REST call `pr edit` makes (tsk-bmknv06ps0c6), on the pinned repository."""
     return ["api", "--hostname=github.com", "--method=PATCH",
@@ -1398,6 +1410,24 @@ def test_edit_keeps_an_address_with_a_line_break_on_its_line(
     assert cli.main(["gh", "pr", "edit", "2045", "--body", "b"]) == 0
     seen = capsys.readouterr().out
     assert seen == "edited pull request #2045 https://example.org/p\\nforged line\n"
+
+
+@runs_gh
+def test_a_failed_edit_passes_gh_exit_code_through_with_both_streams_cleaned(
+    lead: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review A1852 of #2081: a PATCH gh fails passes its exit code through, prints no
+    "edited" line, and both of gh's streams go through `_clean`."""
+    Path(lead["gh"]).write_text(
+        f"#!{sys.executable}\nimport sys\n"
+        "sys.stdout.write('{\"message\": \"Validation Failed\\x1b[2J\"}\\n')\n"
+        "sys.stderr.write('gh: Validation Failed (HTTP 422)\\x1b]0;x\\x07\\n')\n"
+        "sys.exit(1)\n"
+    )
+    assert cli.main(["gh", "pr", "edit", "2045", "--body", "b"]) == 1
+    seen = capsys.readouterr()
+    assert "Validation Failed" in seen.out and "edited pull request" not in seen.out
+    assert "HTTP 422" in seen.err and "\x1b" not in seen.out + seen.err
 
 
 @runs_gh

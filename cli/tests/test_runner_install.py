@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from maity import cli, state
-from maity.runner import install
+from maity.runner import commands, install
 
 URL = "https://hub.example.org/r/tok-abc"
 
@@ -575,6 +575,13 @@ def test_the_starter_configuration_quotes_any_url_as_toml_reads_it() -> None:
     """`json.dumps` would write the non-BMP character as a surrogate pair, which TOML refuses."""
     url = 'https://h\U0001f600.example/a"b\\c\x7f'
     assert tomllib.loads(install.starter_config(url))["hub"]["url"] == url
+
+
+def test_pair_s_starter_configuration_quotes_any_url_as_toml_reads_it() -> None:
+    """`runner pair` writes its starter configuration with the same quote as install (from the
+    #1590 R7 review): a hub name outside the BMP still parses."""
+    url = 'https://h\U0001f600.example/a"b\\c\x7f'
+    assert tomllib.loads(commands.starter_config(url))["hub"]["url"] == url
 
 
 def test_a_purge_without_install_s_account_or_record_keeps_etc_maity_runner(

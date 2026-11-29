@@ -148,6 +148,14 @@ def test_a_stop_with_a_binary_outside_the_tests_tmp_dir_fails_the_test(
     codex_guard.clear()
 
 
+def test_no_test_sees_the_shells_codex_home() -> None:
+    """Review A1823 of #2054: run from inside a Codex placement, the tests read that
+    placement's Codex home through CODEX_HOME. conftest's `_isolate` drops it, and HOME (which
+    every other harness home hangs from) is the test's own."""
+    assert "CODEX_HOME" not in os.environ
+    assert Path(os.environ["HOME"]).name == "isolated-home"
+
+
 def test_a_slow_home_check_is_bounded_and_does_not_refuse_the_start(
     world: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

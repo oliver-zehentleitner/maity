@@ -166,6 +166,10 @@ def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # Nor a placement of the shell's: a test that wants one sets it (`placed`).
     monkeypatch.delenv("MAITY_PLACEMENT", raising=False)
     monkeypatch.delenv("MAITY_GIT_PRIVATE", raising=False)
+    # Nor a real harness home: a Codex launch on the direct side links the login of the shell's
+    # CODEX_HOME (adapters._codex), which inside a Codex placement is the placement's own and
+    # outside its sandbox (review A1823 of #2054). Every other harness home is read from HOME.
+    monkeypatch.delenv("CODEX_HOME", raising=False)
     isolate_git(monkeypatch)
     isolate_proxy(monkeypatch)
     # Nor the host's managed Claude Code settings (runner/capabilities.claude_hooks_off).
