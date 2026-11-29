@@ -1794,30 +1794,41 @@ fault close to the change that caused it without making every author wait for it
 - Notify agents directly from the workflow: that needs a Maity credential in the repository's secrets; the issue is the
   channel the workflow can use without one.
 
-## The MariaDB run's checkouts are commits of main, and a test holds every one of them to it
+## The MariaDB suites check out only a validated commit of main, and a test holds every checkout step to it
 
 **Id:** c4c37421-e251-4f98-840b-4754000692d9
 **Type:** constraint
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-jvxasxxe5hna, 2026-11-29 (a review of the repository's code-scanning findings)
-**Revisit when:** `hub-mariadb.yml` gets a trigger from outside main (a pull request, `workflow_run`), restores or saves a cache, or a job checks out anything but decide's `sha`
+**Source:** card tsk-jvxasxxe5hna, 2026-11-29 (a review of the repository's code-scanning findings, and the pull request's review round)
+**Revisit when:** `hub-mariadb.yml` gets a trigger from outside main (a pull request, `workflow_run`), restores or saves a cache, a job checks out anything but decide's `sha`, or a job fetches code another way than an `actions/checkout` step
 **See:** process.md#mariadb-checks-main-after-every-ci-run-and-every-hour-not-every-pull-request-postgresql-and-sqlite-stay-in-the-gate — 75a2382c-6a3d-450d-873e-8aade80d6e3b — as of 2026-11-29
 
 `hub-mariadb.yml` runs in the default branch's context (the clock, a start from `ci`) and, with `HUB_RUNNER_LABEL` set,
-on the self-hosted runner, and its suites run `make install` and `make test` from the commit they check out. That is safe
-only because the commit is always one of main: `decide` checks out the event's own commit, or for a hand start the `sha`
-input, which it refuses unless it is an ancestor of `origin/main` before it outputs it; every other job checks out
-decide's `sha` output. A scanner that cannot follow the ancestry check reads the suites' steps as running untrusted code
+its suites run on the self-hosted runner, where they run `make install` and `make test` from the commit they check out.
+Two kinds of checkout are involved. The first is `decide`'s, on a hosted runner: it checks out the candidate before
+anything is checked, the event's own commit or for a hand start the free-text `sha` input, and its script then refuses a
+hand start's commit that is not an ancestor of `origin/main`, with a nonzero status before it outputs anything, and
+outputs the commit as `sha` once only after that check. Every other job, the two suites among them, checks out that
+validated `sha` output. A scanner that cannot follow the ancestry check reads the suites' steps as running untrusted code
 in main's context; what it would guard against (code from outside main writing to main's cache scope or reaching the
-runner) cannot happen while those checkouts hold. `tools/test_mariadb_workflow.py` reads the workflow as text and fails
-when one of them changes: decide's ref, its `HAND` expression, the ancestry check before the output, and the ref of every
-other job's checkout.
+runner) cannot happen while those checkouts hold. `tools/test_mariadb_workflow.py` parses the workflow and finds every
+`actions/checkout` step of every job whatever the order of its keys: decide's must be the candidate's ref, every other
+job's decide's `sha`, and the suites must have one each. It runs decide's script with bash against stand-ins for git and
+gh, on a commit of main and one outside it: the outside one must end nonzero with no `sha` output, a commit of main in
+exactly one `sha` output, the checked one. A checkout made another way (a `git clone` or `git fetch` in a run script,
+another action that fetches code) is outside what the test sees and stays for review.
 
-**Reason:** the guarantee lives in four lines spread over three jobs, and the entry above records it only as a rejected
+**Reason:** the guarantee lives in a few lines spread over three jobs, and the entry above records it only as a rejected
 alternative; an edit that drops the check, or a new job that checks out `inputs.sha`, would look harmless in review.
 
 **Rejected alternatives:**
+- Reading the workflow as text and matching the refusal line: a checkout step whose `name` comes before `uses`, a
+  refusal turned into a no-op that still ends in `exit 1`, and a second `sha` output after the checked one all stayed
+  green, while a refusal with another nonzero status, which still refuses, turned red. Parsing the steps and running the
+  script judge what the workflow does instead.
+- PyYAML as the parser: the tools' tests run on the standard library; a small strict reader that raises on any form it
+  does not know is used instead, and it is compared with PyYAML where that is installed (ci installs it for the docs).
 - Checking out only `github.sha` in the suites: the hand start for a deploy candidate or a release tag, which
   `tools/release_gate.py` reads, would then test the head of main instead of the commit asked for.
 - Changing the steps only so that the scanner stops reporting them: the steps are already safe, and the reason would
