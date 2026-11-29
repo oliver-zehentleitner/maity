@@ -485,9 +485,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(header).includes("Build") && text(header).includes("Fixtures") && header.querySelectorAll("button").some((b) => (b.getAttribute("aria-label") || "").startsWith("Your profile: ")), "project header: state, fixtures label, sign out");
   expect(chip("Maity").getAttribute("aria-current") === "page", "switcher marks the current project");
   const sRow = header.querySelector(".switcher-row");
-  expect(sRow && sRow.childNodes.length === 3 && sRow.childNodes[0].className === "switcher" && sRow.childNodes[1].className === "tabs-menu-box"
-    && sRow.childNodes[2].className === "explore-link" && (sRow.childNodes[2].getAttribute("href") || "").replace(/^#/, "") === "/explore" && text(sRow.childNodes[2]) === "Explore",
-    "header: the tabs menu at the projects' right, then the link to Explore at the row's end (tsk-r6bk2py3ezwg)");
+  expect(sRow && sRow.childNodes.length === 2 && sRow.childNodes[0].className === "switcher" && sRow.childNodes[1].className === "tabs-menu-box",
+    "header: the tabs menu at the projects' right ends the row, no Explore link beside it (tsk-hfxadm6w4s6p)");
   // The project's tabs and, at their right, its links and state share one row (tsk-dradpje67ak1).
   const vRow = header.querySelector(".views-row");
   expect(vRow && vRow.childNodes.length === 2 && vRow.childNodes[0].tagName === "NAV" && vRow.childNodes[0].className === "views"
@@ -19347,7 +19346,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await otFreshMenu();
     otItems().find((i) => i.textContent === "stranger/toolnot a member").click(); await tick();
     // Explore inside the dashboard (tsk-r6bk2py3ezwg; docs/api.md §16.9, "Explore, signed in"; web/context/views.md):
-    // the row's Explore link and the tabs menu's Explore open a tab of its own for the browser session at /explore,
+    // the tabs menu's Explore opens a tab of its own for the browser session at /explore (the row has no Explore link
+    // of its own, tsk-hfxadm6w4s6p),
     // without a project's views, its list GET /public/explore's; a project one is no member of opens from it as the
     // dashed tab, whose star sends PATCH /me with the id its view read; a member's opens as its own tab; the × closes it.
     {
@@ -19361,20 +19361,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       viPages["/public/explore"] = { projects: exAnswer.projects.filter((p) => p.full_name !== "maintainer/maity").concat({ name: "Maity", full_name: "maintainer/maity" }) };
       const exTab = () => otNav().querySelector("a.explore-tab");
       const exClose = () => otNav().querySelector("button.tab-close");
-      const exLink = () => header.querySelector(".switcher-row").querySelectorAll("a").find((a) => a.classList.contains("explore-link")) || null;
       const exCard = (full) => main.querySelectorAll("a.explore-card").find((a) => a.getAttribute("data-full-name") === full) || null;
       const exHref = (a) => (a.getAttribute("href") || "").replace(/^#/, "");
       const exPath = () => M_.route.current().path;
-      // Signed in, nothing open yet: the link at the row's end, no Explore tab.
+      // Signed in, nothing open yet: no Explore tab, and no Explore link in the row; the tabs menu has Explore.
       await go("#/all"); for (let k = 0; k < 3; k++) await tick();
-      expect(exLink() && exHref(exLink()) === "/explore" && !exTab() && !ssStore[EXPLORE], "explore: the row's Explore link stands there, no Explore tab before it is opened");
+      expect(!exTab() && !ssStore[EXPLORE] && !header.querySelector(".switcher-row").querySelectorAll("a").some((a) => exHref(a) === "/explore"),
+        "explore: no Explore tab before it is opened, and no Explore link in the tab row (tsk-hfxadm6w4s6p)");
+      await otFreshMenu();
+      const exMenuItem = otItems().find((i) => i.textContent === "Explore");
+      expect(exMenuItem && exHref(exMenuItem) === "/explore", "explore: the tabs menu's Explore links to /explore");
+      otButton().click(); await tick();
       const exFrom = viAll.length;
-      await go("#" + exHref(exLink())); for (let k = 0; k < 6; k++) await tick();
+      await go("#" + exHref(exMenuItem)); for (let k = 0; k < 6; k++) await tick();
       expect(exPath() === "/explore" && main.querySelector("section.view-explore") && exTab() && exTab().getAttribute("aria-current") === "page"
         && otLinks()[otLinks().length - 1] === exTab() && !exTab().getAttribute("data-project") && !exTab().attrs.draggable && !header.querySelector("nav.views")
         && text(header.querySelector(".bar .project")) === "Explore" && ssStore[EXPLORE] === "1" && /^Explore · Maity/.test(plainTitle())
         && viAll.slice(exFrom).includes("/public/explore"),
-        "explore: the link opens the Explore tab at /explore, last in the row, current, kept for the session, with no project views, its list read from GET /public/explore "
+        "explore: the tabs menu's Explore opens the Explore tab at /explore, last in the row, current, kept for the session, with no project views, its list read from GET /public/explore "
         + JSON.stringify([exPath(), ssStore[EXPLORE], plainTitle()]));
       const exTool = exCard("stranger/tool");
       expect(exTool && exHref(exTool) === "/stranger/tool/overview" && text(exTool).includes("Tool") && !exTool.querySelector(".explore-mark")
@@ -19418,10 +19422,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       }
       // The × beside the tab, away from it: the tab goes for the session, nothing is sent, the page stays.
       otPatches.length = 0;
-      let focusedExploreLink = false;
-      exLink().focus = () => { focusedExploreLink = true; };
+      let focusedTabsMenu = false;
+      otButton().focus = () => { focusedTabsMenu = true; };
       exClose().click(); for (let k = 0; k < 3; k++) await tick();
-      expect(focusedExploreLink, "explore: closing its tab elsewhere focuses the Explore link");
+      expect(focusedTabsMenu, "explore: closing its tab elsewhere focuses the tabs menu, where Explore opens again");
       expect(!exTab() && !(EXPLORE in ssStore) && exPath() === "/maintainer/maity/inbox" && !otPatches.length && otSaid() === "Explore is no longer a tab",
         "explore: its × closes the tab elsewhere, nothing sent, the page stays, and says so");
       // The menu's Explore opens it again; its × on its own page leads to All projects.

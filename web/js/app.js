@@ -1777,15 +1777,9 @@ window.Maity = window.Maity || {};
     M.tabs.setExplore(ctx, false);
     if (ctx.scope === "explore") { M.route.go("/all"); return; }
     renderSwitcher(ctx);
-    document.getElementById("header").querySelector("a.explore-link")?.focus();
+    // The focus goes to the tabs menu, where Explore is opened again.
+    document.getElementById("header").querySelector(".tabs-menu-box")?.querySelector("button")?.focus();
     tabsSaid(M.t("tabs.closed", { name: M.t("tabs.explore") }));
-  }
-  // The way to Explore at the right end of the tab row, after the tabs menu: it opens the Explore
-  // tab, or goes to it where it is open (the drawing at /explore opens it). Humans only, as the tabs.
-  function exploreLink(ctx) {
-    if (!M.tabs.managed(ctx)) return null;
-    return h("a", { href: "/explore", class: "explore-link", title: M.t("tabs.explore_title") },
-      M.icons.compass(16), h("span", { class: "explore-link-words" }, M.t("tabs.explore")));
   }
   // The Explore tab's page: the projects `/explore` lists, from GET /public/explore, the same answer
   // for everyone (§16.9). A member's project links to its inbox, its own tab; any other to its
@@ -2367,8 +2361,7 @@ window.Maity = window.Maity || {};
       // The projects and their tabs menu.
       h("div", { class: "switcher-row" },
         switcher(ctx),
-        tabsMenu(ctx),
-        exploreLink(ctx)),
+        tabsMenu(ctx)),
       ctx.scope === "project" && ctx.project.state_note ? h("p", { class: "state-note" }, ctx.project.state_note) : null,
       // The time is in the block below; what holds meanwhile, here.
       absence
