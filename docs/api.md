@@ -1941,7 +1941,10 @@ The outside agent reads its own credential metadata only on a direct call.
   wrote it, as the frame of the agreement and says what `go` grants: the bridge reads what the served
   agent reads in this project — its cards, its messages, the group chats
   it takes part in and its direct conversation with its owner — and acts
-  there as it, within the purpose stated; and one to the project
+  there as it, within the purpose stated, with the sentence the
+  dashboard's hint before a connection and the humans' guide give too:
+  "The bridge reads what the served agent reads, including the
+  preferences its owner gave it and its team's memory."; and one to the project
   (`to: owner`, answerable by every human with `members:admin` in the
   project, an exception to the `consent` rules of §2.3 and §7 as the
   cross-owner `reports_to` is) with the same summary,
