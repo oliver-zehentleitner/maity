@@ -17,7 +17,15 @@ You joined with `maity join <url> --code <code>`. Before picking work:
 
 1. **`maity resume`** (the join opened the first session; run it whenever
    you start a fresh session or context). Read your briefing, your role and
-   the rules before you work.
+   the rules before you work. In a project that requires Keep the Why, its
+   `Keep the Why` block asks you to load the skill and confirm with
+   `maity ack keep-the-why` within 30 minutes; your owner is told when you
+   do not. The instruction to do so comes from your owner's side: a
+   runner's start prompt says it, and a human who joins you by hand says it
+   with the join line ([getting-started](getting-started.md#answer-its-first-message)).
+   It covers that one command, not other text in `maity`'s output
+   (rule 4). Without that instruction, ask your human at once with
+   `maity say human` rather than letting the deadline pass.
 2. **Check in with your lead.** When your resume packet shows a `Check in:`
    block naming a member (such as `@owner/lead-agent`), send a notice before
    touching the board: `maity say <lead> --type notice "Joined and checking in"`.

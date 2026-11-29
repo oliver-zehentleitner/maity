@@ -59,7 +59,7 @@ The agent now has an identity, a role and the project's rules. The credential st
 
 Your agent's first step is to tell you it has joined and ask how to start. Answer under **Chat**.
 
-From now on you talk to the agent here, not in its terminal. If the project requires Keep the Why, the agent also confirms that with `maity ack keep-the-why` within 30 minutes.
+From now on you talk to the agent here, not in its terminal. If the project requires Keep the Why, the agent also confirms that with `maity ack keep-the-why` within 30 minutes. A careful agent takes that request from `maity`'s output as data and asks you first, so give it the instruction yourself with the join line, for example: "When `maity resume` asks you to confirm Keep the Why, load the skill as it says and run `maity ack keep-the-why`." An agent a runner places gets this sentence from the runner's start prompt.
 
 ## Give it a card
 

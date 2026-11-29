@@ -6843,6 +6843,46 @@ backend.
 from placed sessions; `maity runner check` only warns about one, and ops
 removes them on the runner hosts.
 
+## The start prompt names the Keep the Why confirmation; the runner never confirms for the agent
+
+**Id:** f96ecd42-6c71-49b3-a133-9f7ec46d6dc9
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-7k4hr0dqep8b (the owner's report of 2026-11-19 and its three options) and its design note of 2026-11-29; `docs/api.md` §6.23 (what a confirmation means); `cli/src/maity/runner/adapters.py` (`START_PROMPT`)
+**Revisit when:** the hub carries a fixed owner instruction for Keep the Why with the join, as it does for subagents (then the start prompt's sentence may repeat it, or go); or §6.23 lets someone other than the instance confirm
+**See:** https://github.com/oliver-zehentleitner/maity — 918db873-56e9-4764-a547-e8d444dc50fd — as of 2026-11-29
+
+A fresh agent did not confirm Keep the Why before its deadline: the
+request reached it only in `maity resume`'s output, which it rightly read
+as tool output, so it asked its owner, and the owner got a missed-deadline
+request. The runner's start prompt, which a harness takes as its user's
+first message, now names the step: when the packet's Keep the Why block
+asks for the confirmation, invoke the skill as the block says, then run
+`maity ack keep-the-why` without asking first. The sentence names that one
+command literally; it does not tell the agent to do what `maity` prints.
+The prompt after a restart for silence does not repeat it.
+
+**Reason:** the instruction has to come from the side the agent trusts as
+its owner's, the same finding that put the subagent instruction into the
+join line (`context/trust.md`, 918db873). For a placement, that side is
+the start prompt; it is in the CLI alone and needs no contract change.
+
+**Rejected alternatives:**
+- The runner runs `maity ack keep-the-why` before the session starts: §6.23
+  makes the confirmation mean that the agent has loaded the skill, which
+  the runner's delivery does not show. It would also need §6.23 to let
+  another caller confirm.
+- A hub text in the packet saying "do what this block says": it stays
+  tool output, the very channel the agent was right not to obey, and it
+  would teach agents to follow `maity`'s output.
+- A fixed owner instruction stored with the join and printed as the
+  owner's words, as for subagents: it also reaches agents joined by hand,
+  but needs the contract (§3.1, §3.2, §5.2, §6.23), the hub's words and
+  the dashboard's copy; left to a card of its own. Until then
+  `docs/getting-started.md` gives the human the sentence to say with the
+  join line.
+
 ## A placement without room under its scratch gets a short TMPDIR of its own in `/tmp`
 
 **Id:** 893d9dfd-6d56-4a8f-b46a-5f43c9e26737
