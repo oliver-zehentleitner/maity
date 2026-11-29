@@ -634,7 +634,10 @@ def _check_agent_user(report: Report, local: config.Local) -> None:
     as_user = AsUser(user)
     try:
         sudo = as_user.run(["true"], timeout=10)
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:  # an installed sudo that did not answer (review A2175)
+        report.error(f"`sudo -n -u {user} -- true` did not answer within 10 s")
+        return
+    except OSError:
         report.error("sudo is not installed; the agent_user layout runs every agent through it")
         return
     if sudo.returncode != 0:

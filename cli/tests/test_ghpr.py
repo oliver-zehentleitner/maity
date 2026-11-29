@@ -705,6 +705,25 @@ def test_find_gh_searches_the_recorded_path_at_each_call(
     elsewhere.mkdir()
     (elsewhere / "gh").symlink_to(gh)
     assert ghpr.find_gh(str(elsewhere), clone) == str(elsewhere / "gh")
+    # A link outside whose target names the clone with a leading `//` (review A2174 of #2125):
+    # the kernel reads `//` as `/`, so the target is inside the clone and refused.
+    (elsewhere / "gh").unlink()
+    (planted / "gh").unlink()
+    (planted / "gh").write_text("#!/bin/sh\nexit 0\n")
+    (planted / "gh").chmod(0o755)
+    (elsewhere / "gh").symlink_to("/" + str(planted / "gh"))
+    with pytest.raises(ghpr.Refused, match="which this session can write"):
+        ghpr.find_gh(str(elsewhere), clone)
+
+
+def test_a_double_slash_root_is_read_as_the_kernel_reads_it(tmp_path: Path) -> None:
+    """Review A2174 of #2125: `//x` passes through `/x`, not through a root of its own."""
+    if os.sep != "/":
+        pytest.skip("a POSIX root")
+    target = tmp_path / "t"
+    target.mkdir()
+    passed, end = ghpr.visited("/" + str(target))
+    assert end == str(target) and str(target) in passed
 
 
 @runs_gh  # Windows' lookup simulated here; on Windows the fixture itself shows it
