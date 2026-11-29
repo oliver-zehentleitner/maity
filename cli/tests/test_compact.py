@@ -180,6 +180,7 @@ def test_a_request_to_answer_keeps_its_whole_summary() -> None:
 
 WAIT_ON = (
     ", then start maity wait in the background and keep working from what it returns. "
+    "It ends after every wake: start it again each time, never poll on a timer. "
     "Do not wait for your human in the terminal."
 )
 

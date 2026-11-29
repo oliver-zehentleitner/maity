@@ -37,6 +37,11 @@ def test_default_checkin_and_no_briefing(owner: flow.Human, make_client: ClientF
     assert packet["onboarding"]["check_in_with"]["member_id"] == owner.id
     assert packet["onboarding"]["check_in_with"]["kind"] == "human"
     assert "before taking any work" in packet["onboarding"]["instruction"]
+    # The answer comes through a wait, which ends after every wake (tsk-dakxd0tnj9hr).
+    assert packet["onboarding"]["instruction"].endswith(
+        "say that you joined and ask how to start. The answer reaches you through maity "
+        "wait, which ends after every wake: start it again each time, never poll on a timer."
+    )
     assert put(owner, {}).status_code == 200
     assert "onboarding" not in agent.resume().json()
     assert put(owner, None).status_code == 200

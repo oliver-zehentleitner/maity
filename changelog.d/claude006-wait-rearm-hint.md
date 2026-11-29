@@ -1,0 +1,15 @@
+### Changed
+
+- cli: `maity wait` ends with one last line on stderr on exit 0 and on exit 3, saying that
+  the wait has ended, to start `maity wait` again the way it was started, and not to poll on a
+  timer (tsk-dakxd0tnj9hr). stdout stays the JSON alone and the exit codes do not change. The
+  line is left out under a runner (`MAITY_SUPERVISOR` set) and with `--keep-cursor`. The
+  resume's `Next:` line adds "It ends after every wake: start it again each time, never poll
+  on a timer."
+- hub: the check-in hint (`onboarding.instruction`), the rules' duty line for `hints.duty:
+  "self"` and `GET /help` say that `maity wait` ends after every wake and at its timeout, is
+  started again each time, and is not replaced by polling on a timer. `docs/agents.md` says
+  the same.
+- hub: upgrade note: the duty line is part of the hub's generated rules text, so the first
+  start of this version bumps every project's `rules_version` once, and every agent re-reads
+  the rules in full on its next resume. Nothing to do; no migration.

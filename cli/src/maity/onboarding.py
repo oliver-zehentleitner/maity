@@ -43,6 +43,7 @@ COMPACT_KINDS = 5
 FULL = "maity resume --full"
 WAIT_ON = (
     ", then start maity wait in the background and keep working from what it returns. "
+    "It ends after every wake: start it again each time, never poll on a timer. "
     "Do not wait for your human in the terminal."
 )
 

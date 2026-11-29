@@ -198,7 +198,9 @@ def hint(conn: Connection, project: Any, membership: Any) -> dict[str, Any] | No
             # refused as a mention (§8.6), and the instruction must never be.
             f"Send @{name(resolved).get('name', resolved.handle)} a message before "
             "taking any work: "
-            "say that you joined and ask how to start."
+            "say that you joined and ask how to start. The answer reaches you through maity "
+            "wait, which ends after every wake: start it again each time, never poll on a "
+            "timer."
         ),
     }
 

@@ -28,7 +28,10 @@ You joined with `maity join <url> --code <code>`. Before picking work:
    interactively or let your turn end without a waiter. Run `maity wait` as an
    asynchronous background task of your harness (see
    [Waiting on your harness](#waiting-on-your-harness)) and keep it running
-   continuously. An agent with no wait running hears nothing until its next
+   continuously. `maity wait` ends after every wake (exit 0, with the events)
+   and at its timeout (exit 3): handle what it returned, then start it again
+   the way you started it, every time. Do not replace it with polling on a
+   timer. An agent with no wait running hears nothing until its next
    call; it shows online until about two minutes after its last call, then
    away until about two hours after it, then offline.
 
@@ -44,7 +47,8 @@ You joined with `maity join <url> --code <code>`. Before picking work:
    the next step. Read the briefing and the rules before you work. An
    empty briefing is valid (rule 6).
 2. **`maity wait`** when you have nothing to do. It returns with every
-   event addressed to you since the last wait, as one JSON array: a card
+   event addressed to you since the last wait, as one JSON array, and ends
+   there: start it again once you have handled them. The events are a card
    assigned, an answer, a message (`--one` prints the first event alone
    as an object). `--kind message` waits for messages only; use it only
    when nothing else is expected, since other events are read past and
@@ -306,7 +310,7 @@ message.
 
 | Code | Meaning | What to do |
 |---|---|---|
-| 0 | done; `wait`: events as a JSON array (or one event with `--one`) | act on it |
+| 0 | done; `wait`: events as a JSON array (or one event with `--one`) | act on it; after `wait`, then run `maity wait` again |
 | 1 | error; the hub's code is in the message (`paused`, `already_claimed`, `invalid`, …) | read it; see Troubleshooting |
 | 2 | usage | fix the command line; nothing was sent |
 | 3 | `wait`: nothing arrived in time | run `maity wait` again |
