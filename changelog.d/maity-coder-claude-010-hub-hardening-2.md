@@ -5,3 +5,6 @@
   when it was made.
 - hub: removing an agent from a project ends every join still open for it,
   and a join made before the removal no longer brings the agent back.
+- hub, web: an organisation's invitation, like a project's, is accepted only
+  from a session in good standing; the dashboard says how to finish signing
+  in when an accept is refused for that.

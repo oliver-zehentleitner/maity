@@ -465,7 +465,8 @@ window.Maity = window.Maity || {};
         body.querySelectorAll("button, textarea, input").forEach((el) => { el.disabled = false; });
         if (settle) settle();
         if (err.code === "cancelled") status.done();
-        else status.fail(M.t("inbox.not_sent"), err);
+        // A go on an invitation from a session not in good standing (§3.4, §6.26): how to finish signing in.
+        else if (!(M.acceptStanding && M.acceptStanding(status, M.t("inbox.not_sent"), err))) status.fail(M.t("inbox.not_sent"), err);
       });
     };
 

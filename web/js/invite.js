@@ -110,7 +110,9 @@ window.Maity = window.Maity || {};
         await M.api.post("/invitations/" + encodeURIComponent(token) + "/accept", {});
       } catch (err) {
         accept.disabled = false;
-        status.fail(M.t("invite.not_joined"), { message: refusal(err) ? M.t("invite.refusal", { reason: err.message, code: refusal(err) }) : err.message });
+        if (!M.acceptStanding(status, M.t("invite.not_joined"), err)) {
+          status.fail(M.t("invite.not_joined"), { message: refusal(err) ? M.t("invite.refusal", { reason: err.message, code: refusal(err) }) : err.message });
+        }
         status.el.focus();
         return;
       }
@@ -126,6 +128,17 @@ window.Maity = window.Maity || {};
       h("span", { class: "muted" }, M.t("invite.signed_in_as", { name: me.display_name }), " · @" + me.handle),
       M.logout ? h("button", { type: "button", class: "link-button", onclick: () => M.logout(here) }, M.t("invite.not_you")) : null), accept, status.el);
   }
+
+  // An accept refused to a session not in good standing (§2.6.5): by link here, by `go` on an
+  // invitation by handle or an organisation's in the inbox (§3.4, §6.26). Said as the way to
+  // finish signing in, the session list one click away; false for any other refusal.
+  M.acceptStanding = (status, failed, err) => {
+    if (!(err && err.code === "forbidden" && err.details && err.details.reason === "not_in_good_standing")) return false;
+    status.fail(failed, { message: "" });
+    append(status.el, M.tn("invite.not_in_good_standing", {
+      sessions: h("a", { href: "/account/security/sessions" }, M.t("invite.not_in_good_standing.sessions")) }));
+    return true;
+  };
 
   // The reason a refusal names, beside the hub's words.
   function refusal(err) {

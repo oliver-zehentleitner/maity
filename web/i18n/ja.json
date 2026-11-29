@@ -1752,6 +1752,8 @@
   "invite.no_registration": "このハブは新しいアカウントを作成しません。お持ちのアカウントでサインインするか、別の方法について {who} に問い合わせてください。",
   "invite.none": "過去 30 日間の招待はありません。",
   "invite.not_created": "作成されませんでした: {reason}",
+  "invite.not_in_good_standing": "このセッションのサインインはまだ確認されていないため、招待を承諾できません。サインインを完了してください。以前にサインインした端末から {sessions} でこのセッションを確認するか、パスワードでもう一度サインインしてください。",
+  "invite.not_in_good_standing.sessions": "あなたのセッション",
   "invite.not_joined": "参加できませんでした: {reason}",
   "invite.not_revoked": "失効させられませんでした: {reason}",
   "invite.not_you": "ご本人ではありませんか? サインアウト",

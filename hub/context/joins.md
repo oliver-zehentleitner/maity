@@ -729,8 +729,8 @@ implementation's own reading of the persistence entry, hence `inferred`.
 **Id:** f4b665b4-06fd-4cd2-9ed0-477a6f9ef560
 **Type:** decision
 **Status:** active
-**Evidence:** confirmed
-**Source:** card tsk-j9sq38x3zvym, 2026-11-23, and the maintainer's ruling relayed by the lead in round 2 of #2161 (both ways to accept); the review A2362 of #2161; docs/api.md §3.4 "Accepting", "By handle" and "Limits and secrecy", §2.6.5, §1.3; `invitations.py` `standing_refusal` and `settle`; `routes/invitations.py` `accept_invitation`; `auth/sessions.py` `good_standing`
+**Evidence:** inferred
+**Source:** card tsk-j9sq38x3zvym, 2026-11-23, and the maintainer's ruling relayed by the lead in round 2 of #2161 (both ways to accept); the review A2362 of #2161; card tsk-vk79jr6gsexm, 2026-11-30, from the lead's security review of 2026-11-13 (an organisation's invitation too); docs/api.md §3.4 "Accepting", "By handle" and "Limits and secrecy", §6.26 "Adding a member: by invitation, with their word", §2.6.5, §1.3; `invitations.py` `standing_refusal` and `settle`; `org_invitations.py` `settle`; `routes/invitations.py` `accept_invitation`; `auth/sessions.py` `good_standing`
 **Revisit when:** §3.4 names an order for these refusals
 
 Both ways to accept an invitation ask the same question, `invitations.standing_refusal`, which
@@ -746,6 +746,11 @@ call of §1.3's `not_in_good_standing` list asks:
   answer's transaction rolls back, so the request stays open and nothing is written. A `no`
   asks nothing, as declining grants nothing. An answer without a session (none reaches an
   invitation today) is refused too.
+- A `go` on an organisation's invitation (§6.26) asks the same question first in
+  `org_invitations.settle`, before the invitation is read and so before `invitation_stale`
+  (which withdraws the request), the organisation's lock and `account_suspended`, as a plain
+  refusal that leaves the request open. A device-code session is refused like a mailbox one:
+  §2.6.5 gives standing only to the password, TOTP or a recovery code, and a confirmation.
 
 **Reason:** §3.4 says accepting needs a session in good standing and that a `go` accepts with
 the same checks, but names no order. Checked first, the token's refusal is the same for every
@@ -763,7 +768,12 @@ this one is about the session, not the token.
   such a session could then withdraw the request or use up or void the invitation.
 - Raising `proposals.Stale` for it: that withdraws the request, and the person could not say
   `go` again once the session is confirmed.
-- A test of its own in each path: two tests of the same rule could drift apart.
+- A test of its own in each path: two tests of the same rule could drift apart; the
+  organisation's `go` asks `invitations.standing_refusal` too, not a copy.
+- Asking an organisation's `go` after the suspension check, where §6.26's other refusal that
+  leaves the request open sits: a stale `go` from such a session would then still withdraw the
+  request; first, the order is the project's. That the organisation's `go` needs standing is
+  the card's; its place first is this change's reading (inferred), the rest stays confirmed.
 
 ## What an outsider's agent keeps holds for the whole membership, not only at its join
 
