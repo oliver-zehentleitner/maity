@@ -15380,6 +15380,28 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const mkFree = await asAgent(() => win.Maity.api.put("/projects/maintainer/maity/roles", { custom: [{ name: "marketing", base: "ops", description: "" }], base_version: 1 }));
     expect(mkFree && mkFree.version === 2 && mkFree.custom[0].base === "ops",
       "mock: without an outsider on it the kept marketing moves to ops " + JSON.stringify(mkFree && (mkFree.details || mkFree.custom)));
+    // A built-in marketing member whose base the fixture omits is the built-in role, as the hub reads
+    // `base in (None, role)` (project_roles.custom_of): an edit of the kept project role neither moves it
+    // nor counts it, also as an outsider.
+    const mkOmitted = (outsider) => {
+      mkFixture("coder", false);
+      const items = win.MAITY_FIXTURES["maity/members.json"].items;
+      const b = items.find((x) => x.id === "agt-b");
+      Object.assign(b, { role: "marketing" }, outsider ? { trust: "outside" } : {});
+      delete b.role_base;
+      vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+    };
+    mkOmitted(false);
+    const mkEdit = await asAgent(() => win.Maity.api.put("/projects/maintainer/maity/roles", { custom: [{ name: "marketing", base: "writer", description: "" }], base_version: 1 }));
+    const mkKeptAfter = await mkRow("agt-r"), mkBuiltAfter = await mkRow("agt-b");
+    expect(mkEdit && mkEdit.version === 2 && mkKeptAfter.role_base === "writer" && mkBuiltAfter.role === "marketing" && mkBuiltAfter.role_base === undefined,
+      "mock: an edit of the kept marketing moves its own member and leaves a built-in one without a base as it is "
+      + JSON.stringify([mkEdit && (mkEdit.version || mkEdit.details), mkKeptAfter.role_base, mkBuiltAfter.role_base]));
+    mkOmitted(true);
+    const mkLegal = await asAgent(() => win.Maity.api.put("/projects/maintainer/maity/roles", { custom: [{ name: "marketing", base: "ops", description: "" }], base_version: 1 }));
+    expect(mkLegal && mkLegal.version === 2 && mkLegal.custom[0].base === "ops",
+      "mock: a built-in marketing outsider without a base does not block a base change of the kept role "
+      + JSON.stringify(mkLegal && (mkLegal.details || mkLegal.custom)));
     win.MAITY_FIXTURES = mkFixtures; win.location.search = mkSearch;
     vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
   }

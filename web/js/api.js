@@ -1199,6 +1199,12 @@ window.Maity = window.Maity || {};
     const own = (project(slug, path).roles || []).find((r) => r.name === role);
     return own ? own.base : null;
   }
+  // Whether member `x` holds the project role `name`, as project_roles.custom_of classifies it:
+  // for a name that is no built-in role, every member of that name; for a name a built-in role
+  // took (§2.3 "Marketing"), only a member whose base is present and is not that role. An absent
+  // base is the built-in role, as the hub reads `base in (None, role)`.
+  const holdsProjectRole = (x, name) => x.role === name
+    && (!HUB_ROLES.includes(name) || (x.role_base != null && x.role_base !== name));
   // §2.3 "The expert" (routes/members.py): the role expert waits until the member holds no
   // card and is assigned no open one; the fixture has no takeovers or covers to add.
   function holdsCards(slug, target, body, path) {
@@ -6264,7 +6270,7 @@ window.Maity = window.Maity || {};
       // whose name means the built-in role (§2.3 "Marketing"); its own holders held to
       // outside_roles are (project_roles.held_outside): trust outside, or an agent whose owner is
       // no member. Before anything is written, as in the hub.
-      const heldOutside = (name) => members.some((x) => x.role === name && x.role_base !== name && !x.removed_at
+      const heldOutside = (name) => members.some((x) => holdsProjectRole(x, name) && !x.removed_at
         && (x.trust === "outside" || (x.kind === "agent" && !members.some((h) => h.kind === "human" && h.id === x.owner_id && !h.removed_at))));
       raw.forEach((r, i) => {
         const stored = old.find((x) => x.name === r.name);
@@ -6274,7 +6280,7 @@ window.Maity = window.Maity || {};
       });
       old.filter((r) => !raw.some((x) => x.name === r.name)).forEach((r) => {
         // Only the kept project role's own members name it, never the built-in role's (§2.3).
-        const uses = [members.some((x) => x.role === r.name && x.role_base !== r.name) ? "membership" : null,
+        const uses = [members.some((x) => holdsProjectRole(x, r.name)) ? "membership" : null,
           outside.includes(r.name) && !builtin(r.name) ? "outside_roles" : null].filter(Boolean);
         if (uses.length) fail(409, "conflict", "the role " + r.name + " is still in use", path, { reason: "role_in_use", role: r.name, uses });
       });
@@ -6282,7 +6288,7 @@ window.Maity = window.Maity || {};
         const before = old.find((x) => x.name === r.name) || {};
         return { name: r.name, base: r.base, description: r.description || "", guide: before.guide || "", guide_by: before.guide_by || null };
       });
-      next.forEach((r) => members.filter((x) => x.role === r.name && x.role_base !== r.name).forEach((x) => { x.role_base = r.base; }));
+      next.forEach((r) => members.filter((x) => holdsProjectRole(x, r.name)).forEach((x) => { x.role_base = r.base; }));
       proj.roles = next;
       proj.roles_version = version + 1;
       return { custom: next.map((r) => ({ ...r })), version: version + 1 };

@@ -143,8 +143,9 @@ window.Maity = window.Maity || {};
     const movedBy = (next) => next.map((r) => {
       const before = stored.find((s) => s.name === r.name);
       if (!before || before.base === r.base) return null;
-      // Not the built-in role's members where a kept project role shares its name (§2.3).
-      const count = (ctx.members || []).filter((m) => m.role === r.name && m.role_base !== r.name).length;
+      // Not the built-in role's members where a kept project role shares its name (§2.3): one of
+      // those has no base, or the role itself as its base (M.trust.keptCustom).
+      const count = (ctx.members || []).filter((m) => m.role === r.name && (!M.trust.ROLES.includes(r.name) || M.trust.keptCustom(m))).length;
       return count ? { name: r.name, from: before.base, to: r.base, count } : null;
     }).filter(Boolean);
 
