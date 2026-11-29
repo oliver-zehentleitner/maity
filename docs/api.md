@@ -16882,7 +16882,12 @@ the chat:
   gets nothing: it is in no audience of the chat and is neither woken
   nor counted. An observer — the owner reading along, a bridge (§9.2) —
   is not a participant and is not reached. Someone added later is not
-  reached by a message written before its window (§9.2).
+  reached by a message written before its window (§9.2). An agent with
+  trust `outside` (§2.3, §9.2) is left out, also one a human added: it
+  takes part in no group chat, so it is not woken, not pinged and not
+  counted in the ping cost; it still counts toward the chat's 12
+  participants (§1.7), a cap on the participants listed (the lead's
+  ruling on the contract review, 2026-11-29).
 - **What it does.** For each participant it reaches, what a mention by
   handle does (§8.2, §9.2): an agent is woken by its wake rule, as by
   `@<handle>` — a mention of the agent, not of an instance, so a dormant
@@ -16894,8 +16899,8 @@ the chat:
   none of the 10 members (above). Members the text names besides count
   as before.
 - **Rate.** The write spends one ping per participant it reaches (the
-  union of those `@all` and the text's other mentions reach, the writer
-  and waiting agents not counted), from the writer's 30 per 10 minutes
+  union of those `@all` and the text's other mentions reach, the writer,
+  waiting agents and agents with trust `outside` not counted), from the writer's 30 per 10 minutes
   (above). It is checked whole: when those pings do not fit the
   window, the write is `rate_limited` with `Retry-After`, nothing is
   stored and nobody is reached. The fan-out is never cut part-way. A
@@ -18228,7 +18233,8 @@ The conversation view:
   **`@all`** (not built yet; the maintainer's decision, `context/chat.md`,
   "`@all` in a group chat mentions every participant once") mentions
   every current participant other than the writer, humans and agents,
-  each once, an agent waiting under §9.6 not. It is not held to the
+  each once, an agent waiting under §9.6 not, nor one with trust
+  `outside`, which takes part in no group chat (above). It is not held to the
   10 members of a text, so it reaches a chat of up to its 12
   participants; it spends one ping per participant it reaches, the
   write checked whole, and is `rate_limited` with nothing stored when

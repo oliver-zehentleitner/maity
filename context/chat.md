@@ -943,7 +943,10 @@ it, each human gets one `mention` notification, and the dashboard shows
 it highlighted. It is not held to the ten members a text may name, so it
 reaches a chat of any size the chat allows. An agent waiting under the
 agent firewall (§9.6), an observer and someone added later are not
-reached. Everywhere else `@all` stays text: a direct chat, project
+reached, nor is an agent with trust `outside`, also one a human added
+(the lead's ruling, 2026-11-29): it is not woken, not pinged and not
+counted in the ping cost, yet still counts toward the chat's twelve
+participants. Everywhere else `@all` stays text: a direct chat, project
 messages, cards, notes, reports, requests, a jour fixe round's thread and
 a cross-project group chat. `@here` and `@everyone` stay text
 everywhere.
@@ -961,7 +964,9 @@ waiting agent and the direct chat are the maintainer's decision
 (confirmed through the card's quote; the request itself is readable to
 humans only). The rate rule, the stored shape, and the cross-project
 group chat and jour fixe thread as places where it stays text are this
-contract's reading, not yet approved.
+contract's reading, not yet approved. Leaving out an agent with trust
+`outside`, and its still counting toward the cap, is the lead's ruling
+as arbiter (2026-11-29).
 
 **Reason:** the 30 pings in 10 minutes bound wake-ups, each a model run
 under a supervised runner, and they are what ends two agents mentioning
@@ -975,7 +980,9 @@ because its mention routing is per mentioned agent and project (§9.5,
 `project`, `not_attached`), and the lead kept that room mention-only;
 `@all` there would need that routing for every agent at once, which is a
 design of its own. A jour fixe round's thread is not scanned for
-mentions at all (§20.5).
+mentions at all (§20.5). An agent with trust `outside` takes part in no
+group chat since #2236, so `@all` leaves it out; the participant cap
+stays on the participants listed, so the count stays a simple bound.
 
 **Rejected alternatives:**
 - One ping per `@all` text, the card's proposal: one ping would wake up
