@@ -3883,10 +3883,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "roles: marketing is built in after writer; a project role that kept the name reads as custom");
   {
     const sel = win.Maity.dom.h("select", { id: "smoke-kept-marketing" });
-    rlT.fillRoles(sel, ["writer", "marketing"], "marketing", "writer", [], keptMk);
+    rlT.fillRoles(sel, ["writer", "marketing"], rlT.currentValue(keptMk), "writer", [], keptMk);
     const opts = sel.querySelectorAll("option");
-    expect(opts.length === 2 && opts[1].getAttribute("value") === "marketing" && opts[1].textContent === "marketing (custom)" && sel.value === "marketing",
-      "roles: the picker of a member who holds the kept project role marketing shows it as its current role, custom");
+    expect(opts.length === 3 && opts[1].getAttribute("value") === "kept:marketing" && opts[1].textContent === "marketing (custom)"
+      && opts[2].getAttribute("value") === "marketing" && opts[2].textContent === "Marketing" && sel.value === "kept:marketing"
+      && rlT.currentValue(builtMk) === "marketing" && !rlT.isKeptValue("marketing"),
+      "roles: the picker of a member who holds the kept project role marketing keeps it by a value of its own, the built-in one beside it");
   }
   expect(rlT.tests({ trust: "member", role: "red-team" }) && !rlT.reviews({ trust: "member", role: "red-team" })
     && rlT.reviews({ trust: "member", role: "purple-team" }) && rlT.releases({ trust: "member", role: "purple-team" })
@@ -20055,6 +20057,36 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && hsInput("sources").value === "context/" && text(hsRow).includes("Expert for"),
       "expert: Manage on a human steward's row offers a human admin its Expert for and Sources, prefilled with context/");
     win.Maity.api.get = orGet; win.Maity.api.getAll = orAll;
+    await go("#/maintainer/maity/inbox");
+  }
+  // A member of a project role that kept the name marketing (§2.3 "Marketing"): Manage keeps it
+  // by a choice of its own, and the built-in marketing is a change it sends.
+  {
+    const mkMember = { id: "hum-mk", kind: "human", handle: "mkt", display_name: "Mark Eting", trust: "member", role: "marketing", role_base: "coder", reports_to: null,
+      areas: [], capabilities: [], expert_for: null, expert_sources: [], last_seen_at: "2026-11-01T09:00:00Z", presence: "offline", paused: null, removed_at: null, joined_at: "2026-11-01T09:00:00Z", placements: [] };
+    const mkWith = (r) => Object.assign({}, r, { items: r.items.concat([mkMember]) });
+    const mkPatches = [];
+    const mkPatch = win.Maity.api.patch;
+    win.Maity.api.getAll = (p) => (p.startsWith("/projects/maintainer/maity/members") ? orAll(p).then(mkWith) : orAll(p));
+    win.Maity.api.get = (p) => (p.startsWith("/projects/maintainer/maity/members") ? orGet(p).then((r) => (r && r.items ? mkWith(r) : r)) : orGet(p));
+    win.Maity.api.patch = (p, b) => { mkPatches.push([p, b]); return Promise.resolve(Object.assign({}, mkMember, b || {})); };
+    await go("#/maintainer/maity/team"); for (let k = 0; k < 6; k++) await tick();
+    const mkManage = main.querySelectorAll("button").find((b) => (b.getAttribute("aria-label") || "") === "Manage Mark Eting");
+    if (mkManage) mkManage.click();
+    for (let k = 0; k < 4; k++) await tick();
+    const mkRole = byId("member-role-hum-mk");
+    const mkOpts = mkRole ? mkRole.querySelectorAll("option").map((o) => o.getAttribute("value") + ":" + text(o)) : [];
+    expect(mkRole && mkRole.value === "kept:marketing"
+      && mkOpts.indexOf("kept:marketing:marketing (custom)") >= 0
+      && mkOpts.indexOf("marketing:Marketing") === mkOpts.indexOf("kept:marketing:marketing (custom)") + 1,
+      "roles: Manage of a kept marketing member starts on keeping it, the built-in marketing a choice beside it " + JSON.stringify(mkOpts));
+    const mkForm = mkRole ? main.querySelectorAll("form.member-edit").find((f) => f.querySelectorAll("select").includes(mkRole)) : null;
+    if (mkForm) { mkForm.dispatch("submit"); for (let k = 0; k < 4; k++) await tick(); }
+    const keptSent = mkPatches.length;
+    if (mkForm) { mkRole.value = "marketing"; mkRole.dispatch("change"); mkForm.dispatch("submit"); for (let k = 0; k < 4; k++) await tick(); }
+    expect(mkForm && keptSent === 0 && mkPatches.length === 1 && mkPatches[0][1].role === "marketing",
+      "roles: keeping the kept marketing sends no role, choosing the built-in marketing sends role marketing " + JSON.stringify(mkPatches));
+    win.Maity.api.get = orGet; win.Maity.api.getAll = orAll; win.Maity.api.patch = mkPatch;
     await go("#/maintainer/maity/inbox");
   }
   // Lead routing and the direct/group boundary.

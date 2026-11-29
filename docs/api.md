@@ -1224,7 +1224,19 @@ Where the hub checks what still names the project role (`role_in_use`,
 below), it counts only the memberships whose `role_base` is not
 `marketing`; every other use of the name is the built-in role's. To
 give new members that project role, an admin adds it under a new name
-and moves its members, as for any rename (below).
+and moves its members, as for any rename (below). A move between the
+project role and the built-in role changes only `role_base`, and it is
+a role change wherever the hub reacts to one: an admin agent's move of
+a member whose base is `reviewer` or `tester` waits for a human's go
+(ᵃ below), and the move bumps the rules (§6.9) and ends the signatures
+and seats the new role does not give (§6.4, §6.2), as any role change
+does. A request that waits to apply `role: marketing` resolves the name
+at its go, so it gives the built-in role whatever base it stored. A
+`PUT …/roles` that moves the project role to a base an agent held to
+`policy.outside_roles` may not hold (§6.1: `reviewer`, `tester`, `ops`)
+is `invalid` (`details.fields["custom[<i>].base"]: "outside_roles"`)
+while such an agent holds it; the list itself is not read for it,
+since `marketing` there means the built-in role.
 
 **Project roles.** A project may add roles of its own next to the
 built-in ones above, for work the built-in names do not say (`legal`,

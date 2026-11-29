@@ -38,7 +38,7 @@ def project_id(migrated: Engine) -> str:
         return str(conn.execute(select(t.project.c.id).where(t.project.c.slug == "maity")).one().id)
 
 
-def keep_project_role(migrated: Engine) -> str:
+def keep_project_role(migrated: Engine, base: str = "coder") -> str:
     """Store a project role `marketing` as a hub from before the built-in role holds it: a
     `PUT` can no longer add one."""
     pid = project_id(migrated)
@@ -46,9 +46,28 @@ def keep_project_role(migrated: Engine) -> str:
         conn.execute(
             update(t.project)
             .where(t.project.c.id == pid)
-            .values(roles=[{**KEPT, "guide": "", "guide_by": None}], roles_version=1)
+            .values(roles=[{**KEPT, "base": base, "guide": "", "guide_by": None}], roles_version=1)
         )
     return pid
+
+
+def make_kept(migrated: Engine, member_id: str, base: str) -> None:
+    """Make the member with the global id `member_id` a holder of the kept project role."""
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where((t.membership.c.agent_id == member_id) | (t.membership.c.human_id == member_id))
+            .values(role="marketing", role_base=base)
+        )
+
+
+def membership_row(migrated: Engine, member_id: str) -> Any:
+    with migrated.connect() as conn:
+        return conn.execute(
+            select(t.membership).where(
+                (t.membership.c.agent_id == member_id) | (t.membership.c.human_id == member_id)
+            )
+        ).one()
 
 
 def member(migrated: Engine, pid: str, owner_id: str, base: str) -> int:
@@ -193,3 +212,157 @@ def test_only_the_kept_project_role_s_own_members_keep_it_in_use(
             ).all()
         )
     assert bases == {custom: "writer", builtin: "marketing"}
+
+
+def test_moving_a_reviewer_based_kept_member_to_the_built_in_role_waits_for_the_go(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§2.3 ᵃ: the move changes only `role_base`, and with it the review authority."""
+    keep_project_role(migrated, base="reviewer")
+    admin = flow.agent(make_client, owner, role="admin")
+    target = flow.agent(make_client, owner, role="reviewer")
+    make_kept(migrated, target.id, "reviewer")
+    waiting = admin.patch(f"{BASE}/members/{target.id}", {"role": "marketing"})
+    assert waiting.status_code == 202, waiting.text
+    assert waiting.json()["class"] == "consent"
+    assert membership_row(migrated, target.id).role_base == "reviewer"  # the whole PATCH waits
+    go = owner.post(f"{BASE}/requests/{waiting.json()['id']}/answer", {"reply_id": "go"})
+    assert go.status_code == 200, go.text
+    assert membership_row(migrated, target.id).role_base == "marketing"
+
+
+def test_a_change_filed_before_the_upgrade_settles_with_the_built_in_role(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A proposal stored when `marketing` named only the project role (on `reviewer`) carries
+    that base; its go gives the built-in role, as the name means now (§2.3 "Marketing")."""
+    admin = flow.agent(make_client, owner, role="admin")
+    target = flow.agent(make_client, owner, role="reviewer")
+    waiting = admin.patch(f"{BASE}/members/{target.id}", {"role": "marketing"})
+    assert waiting.status_code == 202, waiting.text
+    request_id = waiting.json()["id"]
+    with migrated.begin() as conn:
+        proposal = conn.execute(
+            select(t.request.c.proposal).where(t.request.c.id == request_id)
+        ).scalar_one()
+        assert proposal["values"]["role_base"] == "marketing"
+        proposal = {**proposal, "values": {**proposal["values"], "role_base": "reviewer"}}
+        conn.execute(
+            update(t.request).where(t.request.c.id == request_id).values(proposal=proposal)
+        )
+    go = owner.post(f"{BASE}/requests/{request_id}/answer", {"reply_id": "go"})
+    assert go.status_code == 200, go.text
+    row = membership_row(migrated, target.id)
+    assert (row.role, row.role_base) == ("marketing", "marketing")
+
+
+def test_a_move_between_the_kept_and_the_built_in_role_is_a_role_change(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only `role_base` changes, and the rules bump, the signatures' check and the seats'
+    check run as for any role change (§6.4, §6.9)."""
+    from maity_hub import bridges, cards, seats
+
+    pid = keep_project_role(migrated, base="reviewer")
+    target = flow.agent(make_client, owner, role="reviewer")
+    make_kept(migrated, target.id, "reviewer")
+    dropped: list[Any] = []
+    demoted: list[Any] = []
+    bridged: list[Any] = []
+    drop, demote, bridge = cards.drop_signatures, seats.demoted, bridges.after_role_change
+
+    def counted_bridge(conn: Any, project: Any, row: Any, actor: Any) -> Any:
+        bridged.append(row.id)
+        return bridge(conn, project, row, actor)
+
+    monkeypatch.setattr(bridges, "after_role_change", counted_bridge)
+
+    def counted_drop(conn: Any, project: str, who: Any, actor: Any) -> Any:
+        dropped.append(who)
+        return drop(conn, project, who, actor)
+
+    def counted_demote(conn: Any, project: str, row: Any, actor: Any) -> Any:
+        demoted.append(row.id)
+        return demote(conn, project, row, actor)
+
+    monkeypatch.setattr(cards, "drop_signatures", counted_drop)
+    monkeypatch.setattr(seats, "demoted", counted_demote)
+    with migrated.connect() as conn:
+        before = conn.execute(
+            select(t.project.c.rules_version).where(t.project.c.id == pid)
+        ).scalar_one()
+    changed = owner.patch(f"{BASE}/members/{target.id}", {"role": "marketing"})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["role_base"] == "marketing"
+    with migrated.connect() as conn:
+        after = conn.execute(
+            select(t.project.c.rules_version).where(t.project.c.id == pid)
+        ).scalar_one()
+    assert after == before + 1
+    assert target.id in dropped
+    row_id = membership_row(migrated, target.id).id
+    assert row_id in demoted
+    assert row_id in bridged
+
+
+def test_a_former_reviewer_s_signature_goes_with_the_move_to_the_built_in_role(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§6.4: a signature counts while its signer may give it. A kept marketing member on
+    `reviewer` signs a card in review; the move to the built-in role, which reviews nothing,
+    takes the signature off the card."""
+    from tests.test_card_approvals import _authority, _in_review, _person, _sign
+
+    _authority(owner, "reviewer_and_tester")
+    keep_project_role(migrated, base="reviewer")
+    signer = _person(make_client, migrated, "chk", "coder")
+    make_kept(migrated, signer.id, "reviewer")
+    worker = _person(make_client, migrated, "wor", "coder")
+    card = _in_review(owner, worker)
+    signed = _sign(signer, card)
+    assert signed.status_code == 200, signed.text
+    assert signed.json()["approvals"]["review"]["by"] == signer.id
+    moved = owner.patch(f"{BASE}/members/{signer.id}", {"role": "marketing"})
+    assert moved.status_code == 200, moved.text
+    after = owner.get(f"{BASE}/tasks/{card['id']}").json()
+    assert after["status"] == "review"
+    assert after["approvals"] == {"review": None, "test": None}
+    # Nor can it sign again: the built-in role holds no `tasks:review`.
+    again = _sign(signer, card)
+    assert again.status_code == 403, again.text
+
+
+def test_an_outside_holder_of_the_kept_role_blocks_a_base_no_outsider_may_hold(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    """§6.1: no base change gives an agent held to `outside_roles` a role it may not hold."""
+    pid = keep_project_role(migrated)
+    free = put(owner, [{**KEPT, "base": "ops"}], 1)  # no outsider holds it yet
+    assert free.status_code == 200, free.text
+    back = put(owner, [KEPT], 2)
+    assert back.status_code == 200, back.text
+    outsider = factory.agent(migrated, pid, owner.id, "marketing", trust="outside")
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.id == outsider.membership_id)
+            .values(role_base="coder")
+        )
+    refused = put(owner, [{**KEPT, "base": "ops"}], 3)
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["error"]["details"]["fields"] == {"custom[0].base": "outside_roles"}
+    # Atomic: the list, its version and the outsider's base are as before the refusal.
+    with migrated.connect() as conn:
+        stored = conn.execute(
+            select(t.project.c.roles, t.project.c.roles_version).where(t.project.c.id == pid)
+        ).one()
+        base = conn.execute(
+            select(t.membership.c.role_base).where(t.membership.c.id == outsider.membership_id)
+        ).scalar_one()
+    assert ([r["base"] for r in stored.roles], stored.roles_version, base) == (
+        ["coder"],
+        3,
+        "coder",
+    )
+    allowed = put(owner, [{**KEPT, "base": "writer"}], 3)
+    assert allowed.status_code == 200, allowed.text

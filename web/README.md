@@ -312,7 +312,9 @@ offer. A project role that kept the name of a built-in role added after it
 (`marketing`, §2.3 "Marketing") is no choice of its own: the pickers offer the
 built-in one, and a member who holds the project's (its `role_base` is not the
 role itself, `M.trust.keptCustom`) reads as "marketing (custom)" in the member
-list, in its picker's current option and in Settings → Roles. Every picker drops the steward where the project's memory provider
+list and in Settings → Roles. Its pickers in Manage keep that role by a value of
+its own (`kept:marketing`, `M.trust.currentValue`), which sends no role, and
+offer the built-in marketing beside it, which sends `role: "marketing"`. Every picker drops the steward where the project's memory provider
 is `none` (`M.trust.offered`); a member that already is a steward keeps
 its role. For a steward, Join shows the Expert for and Sources the hub
 fills (`context/`), and Manage shows both fields editable, prefilled with

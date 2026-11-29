@@ -121,23 +121,33 @@ window.Maity = window.Maity || {};
   // project's own roles among `offered`, read by projectRoles.
   const hints = new WeakMap();
   const owns = new WeakMap();
-  // `member`: the member whose role the picker changes, where it holds a project role that kept
-  // a built-in role's name (keptCustom): that option is its current role and reads as such,
-  // "marketing (custom)", so that saving other fields leaves it.
+  // A member who holds a project role that kept a built-in role's name (keptCustom) has two
+  // choices under that name: keep the project's role, or move to the built-in one. Keeping it
+  // has a value of its own, which no role name can be (a role name has no colon), so that a
+  // save of other fields sends no role, and choosing the built-in role sends `role` (§2.3).
+  const keptValue = (r) => "kept:" + r;
+  const isKeptValue = (v) => typeof v === "string" && v.startsWith("kept:");
+  // The picker's value for a member's current role: the keep choice for a kept project role.
+  const currentValue = (x) => (keptCustom(x) ? keptValue(x.role) : x.role);
+  // `member`: the member whose role the picker changes; where it holds a kept project role, its
+  // keep choice, "marketing (custom)", stands before the built-in one, which keeps its label.
   function fillRoles(select, offered, wanted, fallback, own, member) {
     const { h, append, clear } = M.dom;
     owns.set(select, own || []);
     const kept = keptCustom(member) ? member.role : null;
-    append(clear(select), offered.map((r) => (r === kept
-      ? h("option", { value: r, title: M.t("role.custom.help") }, customWord(r))
-      : h("option", { value: r, title: roleHelp(r, own) }, roleLabel(r, own)))));
-    select.value = offered.includes(wanted) ? wanted : fallback;
+    const values = [];
+    offered.forEach((r) => { if (r === kept) values.push(keptValue(r)); values.push(r); });
+    if (kept && !values.includes(keptValue(kept))) values.push(keptValue(kept));
+    append(clear(select), values.map((v) => (isKeptValue(v)
+      ? h("option", { value: v, title: M.t("role.custom.help") }, customWord(v.slice(5)))
+      : h("option", { value: v, title: roleHelp(v, own) }, roleLabel(v, own)))));
+    select.value = values.includes(wanted) ? wanted : fallback;
     if (hints.has(select)) hints.get(select)();
   }
   // The help line under a role picker: what the chosen role does.
   function roleHint(select) {
     const el = M.dom.h("p", { class: "hint role-help", id: select.id + "-help" });
-    const set = () => { el.textContent = roleHelp(select.value, owns.get(select)); };
+    const set = () => { el.textContent = isKeptValue(select.value) ? M.t("role.custom.help") : roleHelp(select.value, owns.get(select)); };
     hints.set(select, set);
     select.setAttribute("aria-describedby", el.id);
     select.addEventListener("change", set);
@@ -208,5 +218,5 @@ window.Maity = window.Maity || {};
     return token;
   }
 
-  M.trust = { trustWord, roleWord, keptCustom, customWord, memberRoleWord, TRUSTS, ROLES, NEEDS_ROLES, MEMBER_TRUSTS, MEMBER_ROLES, EXPERT_FIELD_ROLES, STEWARD_EXPERT_FOR, STEWARD_SOURCES, offered, roleLabel, roleHelp, projectRoles, fillRoles, roleHint, governs, owner, guest, roleIs, reviews, tests, releases, outsider, writes, opensViews, words, tokenWords };
+  M.trust = { trustWord, roleWord, keptCustom, customWord, memberRoleWord, keptValue, isKeptValue, currentValue, TRUSTS, ROLES, NEEDS_ROLES, MEMBER_TRUSTS, MEMBER_ROLES, EXPERT_FIELD_ROLES, STEWARD_EXPERT_FOR, STEWARD_SOURCES, offered, roleLabel, roleHelp, projectRoles, fillRoles, roleHint, governs, owner, guest, roleIs, reviews, tests, releases, outsider, writes, opensViews, words, tokenWords };
 })(window.Maity);

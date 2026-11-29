@@ -221,6 +221,23 @@ def uses(conn: Connection, project: Any, name: str) -> list[str]:
     return found
 
 
+def held_outside(conn: Connection, project: Any, name: str) -> bool:
+    """Whether an active member held to `outside_roles` (§6.2, `agent_owners`) holds the
+    project role `name`. For a name that is a built-in role too (§2.3 "Marketing"), only the
+    project role's own members count: those whose `role_base` is not that built-in role."""
+    from maity_hub import agent_owners
+
+    rows = conn.execute(
+        select(t.membership).where(
+            t.membership.c.project_id == project.id,
+            t.membership.c.active.is_(True),
+            t.membership.c.role == name,
+            t.membership.c.role_base != name,
+        )
+    ).all()
+    return any(agent_owners.bound_by_outside_roles(conn, project, row) for row in rows)
+
+
 def rebase(conn: Connection, project: Any, new: list[dict[str, Any]], actor: Any) -> None:
     """The memberships of a role whose base a `PUT` changed take the new base, in the
     same transaction (§2.3); a signature a new base no longer gives goes (§6.4)."""

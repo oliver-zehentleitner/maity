@@ -13,7 +13,12 @@
   text in the guide and the rules text; joins, invitations, `PATCH`, `needs`, `role:` tokens
   and `outside_roles` take it. A project role that kept the name stays: its members keep
   their `role_base`, which the rules text, the guide, `role_in_use` and a base change read, and
-  a `PUT …/roles` keeps it while a new one is `reserved`.
+  a `PUT …/roles` keeps it while a new one is `reserved`. A move between the two changes only
+  `role_base` and counts as a role change: an admin agent's move of a reviewer or tester waits
+  for the owner's go, and the rules bump and the signature and seat checks run; a waiting
+  change resolves the name at its go; and the kept role takes no base an outsider holding it
+  may not hold.
 - web: every role picker offers marketing after writer, Settings offers it for outside
   agents, and a member who holds a project's own role named marketing reads as
-  "marketing (custom)", in all ten languages.
+  "marketing (custom)", in all ten languages; Manage keeps that role by a choice of its own
+  and offers the built-in marketing beside it.

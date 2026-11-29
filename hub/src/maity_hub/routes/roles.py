@@ -109,6 +109,22 @@ def put_roles(slug: str, body: RolesIn, request: Request, caller: HumanCaller) -
             )
         if body.base_version != version:
             raise _conflict(version, body.base_version)
+        for index, role in enumerate(parsed):
+            stored = old.get(role["name"])
+            if (
+                role["name"] in ROLES
+                and stored is not None
+                and stored["base"] != role["base"]
+                and role["base"] not in policy.OUTSIDE_BASES
+                and project_roles.held_outside(conn, project, role["name"])
+            ):
+                # A project role that kept a built-in role's name is not checked against the
+                # list above, whose name means the built-in role (§2.3 "Marketing"); its own
+                # outsider holders are: the base change would give them one §6.1 excludes.
+                raise invalid(
+                    {f"custom[{index}].base": "outside_roles"},
+                    f"an agent held to policy.outside_roles holds the role {role['name']}",
+                )
         for name in old.keys() - {r["name"] for r in parsed}:
             found = project_roles.uses(conn, project, name)
             if found:

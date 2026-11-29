@@ -183,6 +183,18 @@ role memory, `outside_roles`) is the built-in role's. `rebase` moves only member
 not the role itself, so a base change of the kept project role leaves the built-in role's members. The PUT's
 `outside_roles` base check skips a listed name that is a built-in role.
 
+A move between the kept project role and the built-in one changes only `role_base`, so the hub counts
+`role_base` wherever it asks whether a role changed (the review of PR 2283, codex-009 findings 1, 3 and 5):
+`admin_agents.needs_consent` compares it with `trust` and `role`, so an admin agent's move of a member on
+`reviewer` or `tester` waits for the human's go; `members.apply_patch` treats a changed `role_base` as a role
+change for the rules bump, the signatures' drop before and after, the seats and the bridges. A `go` on an
+admin agent's waiting change resolves `role` again (`admin_agents.settle`) instead of applying the stored
+`role_base`: a change filed before the upgrade stored the project role's base, and the agreed meaning of the
+name is now the built-in role; a role the project no longer has is `409 role_unknown` there, as the
+consent path answers it. `PUT …/roles` refuses a base change of the kept project role to a base
+`policy.OUTSIDE_BASES` does not hold while a member held to `outside_roles` holds it
+(`project_roles.held_outside`), since the list's check above no longer reads that name.
+
 **Reason:** the stored name alone cannot tell the two apart, and `role_base` is already on every row
 (entry 25a99503); passing it from the three callers is smaller than a second column or a rename.
 
@@ -193,6 +205,8 @@ not the role itself, so a base change of the kept project role leaves the built-
   project role's rules and guide, and a base change of the project role would move the built-in members.
 - Rewriting stored joins, invitations or open proposals that name `marketing`: no migration, as decided;
   the contract says they give the built-in role when used.
+- Comparing only `role` names for consent and role-change effects, as before: the move between the two
+  roles would skip the owner's go and leave a former reviewer's signatures standing.
 
 ## The owner's go opens a scope per call, and the proxy's listed scopes stay without it
 
