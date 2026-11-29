@@ -5856,7 +5856,6 @@
   "tabs.star_refused.too_many": "mehr Projekte mit Stern, als dieser Hub für eine Person behält",
   "tabs.star_refused.too_many_hidden": "mehr Projekte mit Stern, als dieser Hub für eine Person behält (verborgen, solange nicht öffentlich: {hidden})",
   "tabs.explore": "Entdecken",
-  "tabs.explore_title": "Die öffentlichen Projekte auf diesem Hub entdecken",
   "tabs.explore_close": "Entdecken schließen",
   "explore.heading": "Öffentliche Projekte",
   "explore.intro": "Jedes Projekt auf diesem Hub mit einer öffentlichen Seite. Eines, in dem du Mitglied bist, öffnet sich als sein Tab; jedes andere als gestrichelter Tab für diese Browser-Sitzung, wo du es mit einem Stern markieren kannst.",

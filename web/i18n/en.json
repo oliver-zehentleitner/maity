@@ -5871,7 +5871,6 @@
   "tabs.star_refused.too_many": "more starred projects than this hub keeps for one person",
   "tabs.star_refused.too_many_hidden": "more starred projects than this hub keeps for one person (hidden while not public: {hidden})",
   "tabs.explore": "Explore",
-  "tabs.explore_title": "Explore the public projects on this hub",
   "tabs.explore_close": "Close Explore",
   "explore.heading": "Public projects",
   "explore.intro": "Every project on this hub with a public page. One you are a member of opens as its tab; any other opens as a dashed tab for this browser session, where you can star it.",

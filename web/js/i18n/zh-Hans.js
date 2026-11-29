@@ -5261,7 +5261,6 @@ window.MAITY_I18N["zh-Hans"] = {
   "tabs.closed": "{name} 已不再是标签页",
   "tabs.explore": "探索",
   "tabs.explore_close": "关闭探索",
-  "tabs.explore_title": "探索此 hub 上的公开项目",
   "tabs.keep_at_start": "启动时打开这些标签页",
   "tabs.keep_failed": "未保存：{reason}",
   "tabs.kept": "已保存：尚无自己标签页的浏览器会打开这些。",

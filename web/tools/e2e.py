@@ -4214,10 +4214,7 @@ def chat_phone_head(run: Run, browser) -> None:
                     assert menu[2] <= width, f"{where}: tabs menu past the window {menu}"
                     if phone:
                         assert tabs.evaluate("(el) => el.scrollWidth > el.clientWidth"), f"{where}: the tabs do not overflow, nothing tested"
-                        # The Explore link holds the row's right end (views.md dd8eaa01); the menu stays just before it.
-                        link = page.locator(".switcher-row > a.explore-link").evaluate(box)
-                        assert menu[2] <= link[0], f"{where}: the tabs menu does not end before the Explore link {menu} {link}"
-                        assert width - 24 <= link[2] <= width, f"{where}: the Explore link is not at the row's right end {link}"
+                        assert menu[2] >= width - 24, f"{where}: the tabs menu is not at the row's right end {menu}"
                     # Tab from the heading reaches the button next, past the heading's own links, wherever it is drawn.
                     heading.focus()
                     for _ in range(4):
@@ -5998,14 +5995,13 @@ def outsider_tab_round(run: Run, browser) -> None:
 
 
 EXPLORE_TAB = "header nav.switcher a.explore-tab"
-EXPLORE_LINK = "header .switcher-row > a.explore-link"
 
 
 def explore_tab_round(run: Run, browser) -> None:
     """Explore inside the dashboard (docs/api.md §16.9, "Explore, signed in"; tsk-r6bk2py3ezwg;
     web/context/views.md), on the hub. For REPORTER, who has no project of their own and is no member
-    of e2e-alpha: the tabs menu is there all the same; the row's Explore link opens the Explore tab
-    at `/explore`, current, with no project views, listing e2e-alpha from `GET /public/explore`; its
+    of e2e-alpha: the tabs menu is there all the same, and the tab row has no Explore link of its
+    own (tsk-hfxadm6w4s6p); the menu's Explore opens the Explore tab at `/explore`, current, with no project views, listing e2e-alpha from `GET /public/explore`; its
     card opens the dashed tab, whose star sends `PATCH /me` with the id the view read from `GET
     /projects/owner/e2e-alpha`; a reload of `/explore` keeps the tab, `?as=public` is the hub's page;
     the menu's Explore goes to the tab, and its × closes it. For the owner, a member, the card opens
@@ -6017,9 +6013,8 @@ def explore_tab_round(run: Run, browser) -> None:
     fill_sign_in(page, address, password)
     expect(page.locator("header .me")).to_contain_text(name)
     tab = page.locator(EXPLORE_TAB)
-    link = page.locator(EXPLORE_LINK)
-    expect(link).to_have_attribute("href", "/explore")
     expect(tab).to_have_count(0)
+    expect(page.locator("header .switcher-row > a[href='/explore']")).to_have_count(0)
     # The tabs menu for a human without projects too: New project and Explore, no project switch.
     menu = page.locator(".tabs-menu-box")
     menu.get_by_role("button", name="Project tabs", exact=True).click()
@@ -6027,11 +6022,10 @@ def explore_tab_round(run: Run, browser) -> None:
     expect(menu.get_by_role("menuitem", name="Explore", exact=True)).to_be_visible()
     expect(menu.get_by_role("menuitemcheckbox")).to_have_count(0)
     expect(menu.get_by_role("menuitem", name="Keep these tabs at start", exact=True)).to_have_count(0)
-    page.keyboard.press("Escape")
     # A new document would lose this marker. The dashboard should only change the route.
     page.evaluate("window.exploreRouteMarker = true")
     with page.expect_response(lambda r: r.url == f"{run.base}/api/v1/public/explore") as listed:
-        link.click()
+        menu.get_by_role("menuitem", name="Explore", exact=True).click()
     assert listed.value.status == 200, listed.value.status
     assert {"full_name": "owner/e2e-alpha", "name": "E2E Alpha"} in listed.value.json()["projects"], listed.value.text()
     expect(page).to_have_url(f"{run.base}/explore")
@@ -6048,16 +6042,16 @@ def explore_tab_round(run: Run, browser) -> None:
             page.emulate_media(color_scheme=scheme)
             where = f"the Explore tab at {width}x{height} {scheme}"
             expect(tab).to_be_visible()
-            expect(link).to_be_visible()
             settle(page, NOT_WIDER, None)
             wide = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
             assert wide <= 0, f"{where}: {wide} px wider than the window"
-            # The menu stays on the tabs' line, the link at the row's end inside the window.
+            # The menu stays on the tabs' line, inside the window, and ends the row: nothing after it.
             got = page.evaluate("(() => { const r = (s) => document.querySelector(s).getBoundingClientRect();"
-                                " const m = r('.tabs-menu-box .menu-button'), l = r('.switcher-row > a.explore-link');"
-                                " return { menuTop: m.top, linkTop: l.top, linkRight: l.right, menuRight: m.right, linkLeft: l.left, vw: innerWidth }; })()")
-            assert abs(got["menuTop"] - got["linkTop"]) <= 1, f"{where}: {got}"
-            assert got["linkRight"] <= got["vw"] and got["menuRight"] <= got["linkLeft"], f"{where}: {got}"
+                                " const m = r('.tabs-menu-box .menu-button'), t = r('header nav.switcher');"
+                                " return { menuMid: (m.top + m.bottom) / 2, tabsMid: (t.top + t.bottom) / 2, menuRight: m.right, vw: innerWidth,"
+                                " last: document.querySelector('.switcher-row').lastElementChild.className }; })()")
+            assert abs(got["menuMid"] - got["tabsMid"]) < 8, f"{where}: {got}"
+            assert got["menuRight"] <= got["vw"] and got["last"] == "tabs-menu-box", f"{where}: {got}"
             run.shot(page, f"explore-tab-{width}-{scheme}")
             if (width, scheme) == (1280, "light"):
                 run.a11y(page, "the Explore tab, signed in")
@@ -9215,7 +9209,7 @@ def project_tabs_step(run: Run, page: Page) -> None:
     assert 0 <= gap[0] <= 24 and gap[1], f"the tabs menu is not right after the tabs: {gap}"
     # The tabs menu is drawn as the row's last tab (tsk-qa2r972wjsws): the tabs' height, top, pill and gap, light and
     # dark, at 1280 and 390 px; still a menu button, not a tab; outside the tabs, so no drag or key moves it, and on a
-    # phone it keeps the row's end, or the spot just before the Explore link where it is shown, while the tabs scroll.
+    # phone it keeps the row's right end while the tabs scroll.
     like_tab = ("(() => { const ts = Array.from(document.querySelectorAll('nav.switcher a[data-project]')); const t = ts[ts.length - 1];"
                 " const b = document.querySelector('.tabs-menu-box .menu-button'); const r = (e) => e.getBoundingClientRect();"
                 " const s = (e) => { const c = getComputedStyle(e); return [c.borderTopLeftRadius, c.paddingTop, c.paddingLeft, c.fontSize,"

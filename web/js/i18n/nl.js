@@ -5393,7 +5393,6 @@ window.MAITY_I18N["nl"] = {
   "tabs.closed": "{name} is geen tabblad meer",
   "tabs.explore": "Verkennen",
   "tabs.explore_close": "Verkennen sluiten",
-  "tabs.explore_title": "De openbare projecten op deze hub verkennen",
   "tabs.keep_at_start": "Deze tabbladen openen bij het starten",
   "tabs.keep_failed": "Niet opgeslagen: {reason}",
   "tabs.kept": "Opgeslagen: een browser zonder eigen tabbladen opent deze.",
