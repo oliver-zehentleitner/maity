@@ -405,6 +405,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(main.querySelectorAll(".project-label .project-mark").length === 8, "logo: every #/all entry carries its project's mark");
   expect(!gets.includes("/projects"), "logo: with logos on /me's projects, no extra read of the project views");
   const refuses = (src) => { try { win.Maity.dom.h("img", { src }); return false; } catch (e) { return true; } };
+  // A backslash is no part of a link (tsk-rrvff1qjdr2k): a browser reads it as "/", so the link would go to another
+  // host than it reads; the hub's website check and KtW refuse it too.
+  const safeUrl = win.Maity.dom.safeUrl;
+  expect(safeUrl("https://bank.example/a") === "https://bank.example/a" && safeUrl("https://evil.example\\.bank.example/") === null
+    && safeUrl("https://evil.example\\@bank.example/") === null && safeUrl("https://bank.example/a\\b") === null
+    && safeUrl("https://bank.example/?q=\\") === null,
+    "dom: safeUrl refuses a backslash anywhere in a URL");
   expect(refuses("https://evil.example/x.png") && refuses("blob:https://evil.example/x") && refuses("//evil.example/x.png")
     && refuses("/api/v1/projects/../logo?v=1") && !refuses("fixtures/maity/logo.png") && !refuses("/api/v1/projects/maintainer/maity/logo?v=%22f1%22"),
     "dom: an image is a local file or the hub's own image, never another origin, not even https");
@@ -8168,6 +8175,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const pickedChanged = await picked.i18n.frame("en");
     expect(picked.i18n.language === "ko" && pickedChanged === false, "visitor language: a pick on the page holds against the frame");
     expect(picked.i18n.explicit() === "ko", "visitor language: a pick that holds against the frame is the person's choice for the account");
+    // The catalog's script is named only after a language of the list (tsk-rrvff1qjdr2k): a raw tag loads nothing,
+    // a close one (de-AT) loads its catalog's script.
+    const scripts = [];
+    const loader = visitor({ languages: ["en-US"], answer: frame(hubPage(TEN, "en", ["en-US"])) });
+    loader.page.MAITY_I18N = { en: {} };
+    loader.page.document.createElement = () => ({});
+    loader.page.document.head = { appendChild: (el) => { scripts.push(el.src); el.onerror(); } };
+    vm.runInContext(fs.readFileSync(path.join(WEB, "js/i18n.js"), "utf8"), vm.createContext(loader.page), { filename: "js/i18n.js" });
+    const loaderI18n = loader.page.Maity.i18n;
+    await loaderI18n.choose("../../evil");
+    await loaderI18n.choose("x/../de");
+    const rawLoaded = scripts.slice();
+    await loaderI18n.choose("de-AT");
+    expect(rawLoaded.length === 0 && scripts.length === 1 && /\/i18n\/de\.js$/.test(scripts[0]) && loaderI18n.language === "en",
+      "language: choose loads a script only for a known language, de-AT as de, a raw tag never " + JSON.stringify(scripts));
     // The frame's own read draws the page again once where it differs, never where it agrees.
     const drawn = visitor({ languages: ["de"], answer: () => new Promise(() => {}) });
     drawn.i18n.frameWait = 20;

@@ -44,7 +44,11 @@ release, say — becomes a link only when it is plain `https://`
 (`Maity.dom.safeUrl`); anything else is shown as text. Since 2026-10-22
 that also excludes a URL with user info before the host
 (`https://bank.example@evil.example`) and one with control, bidi or
-zero-width characters: each reads as one address and goes to another. The paste line a
+zero-width characters: each reads as one address and goes to another. Since 2026-11-29
+(tsk-rrvff1qjdr2k) also one with a backslash anywhere: a browser reads `\` in an https URL as
+`/`, so `https://evil.example\.bank.example` goes to `evil.example`. Anywhere rather than only
+before the path, as KtW's `safeUrl` draws it: the hub's website check already refuses one in
+the host, and a backslash in a path is no address anyone writes on purpose. The paste line a
 join returns, with its single-use code, is kept in the join view's own
 variables only: it is not stored in the page's storage, not put into the
 URL, not logged, and leaving the view drops it.
