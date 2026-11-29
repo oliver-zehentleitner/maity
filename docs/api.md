@@ -30687,7 +30687,13 @@ carries them (§19.4), `keep_the_why`, `onboarding` and `setup` when the
 packet would carry them, and `memory` in the packet's compact view
 (§19.3, with `total` and `truncated`); for an isolated agent, the small
 packet it would get (§6.2, "Isolation") and nothing more. Never events,
-cards, requests, the handover, a cursor or a credential.
+cards, requests, the handover, a cursor or a credential. The supervised
+parts (`onboarding`'s instruction and the rules' duty line, §15.11) are
+the ones a resume of the instance named by `?instance=` would get from
+the runner of its active placement, which supervises the session only
+when the placement's mode is not `interactive`; another instance's
+placement does not change them, and without `?instance=` the view names
+no session and shows the parts of a session that waits for itself.
 
 The view grants no right of its own: each part is shown only as far as
 the caller may read it where it is served, and otherwise as its outline
