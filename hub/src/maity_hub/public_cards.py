@@ -17,14 +17,15 @@ A public project's outsider reading the member routes (§2.3) reads the cards by
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from typing import Any
 
-from sqlalchemy import Connection, and_, case, func, or_, select
+from sqlalchemy import Connection, Select, and_, case, func, or_, select
 
 from maity_hub import clock, moderation, namespace, public_design, public_pages
 from maity_hub import tables as t
 from maity_hub.cards import CLOSED
+from maity_hub.chunks import chunks
 from maity_hub.config import Settings
 from maity_hub.public_members import holder_data, members
 from maity_hub.public_projects import served
@@ -71,13 +72,15 @@ def unheld_clause(card: Any = t.card) -> Any:
 
 def outside_clause(card: Any = t.card) -> Any:
     """The cards a public project's outsider reads through the member routes (§2.3): those the
-    public Board shows, `shown_clause` without a hold (`unheld_clause`).
+    public Board shows, `shown_clause` without a hold (`unheld_clause`), and never a release
+    card, read by no reader from outside in any project (the lead's ruling on
+    tsk-9hnwbv794z1c, hub/context/trust.md).
 
     Decided in the statement that reads the rows it returns, never in one before: on the
     server engines each statement reads its own snapshot (READ COMMITTED), so a card that
     became `security` or held after an earlier statement read it would otherwise reach the
     outsider (hub/context/public-pages.md, as #2005 decides a request on its full rows)."""
-    return and_(shown_clause(card), unheld_clause(card))
+    return and_(shown_clause(card), unheld_clause(card), card.c.kind != "release")
 
 
 def outside_card(card_id: Any) -> Any:
@@ -90,52 +93,13 @@ def outside_card(card_id: Any) -> Any:
 EDGE_FIELDS = ("depends_on", "ships_with", "related")
 
 
-def _release_ids(release: dict[str, Any]) -> set[str]:
-    """The card ids a release object names (`releases.release_view`)."""
-    found = {pr["task_id"] for pr in release.get("pull_requests") or [] if pr.get("task_id")}
-    found |= {card for group in release.get("groups") or [] for card in group}
-    for item in (release.get("readiness") or {}).get("blocking") or []:
-        if item.get("task"):
-            found.add(item["task"])
-        found |= set(item.get("tasks") or [])
-    return found
-
-
-def _release_without(release: dict[str, Any], hidden: set[str]) -> dict[str, Any]:
-    """The release object with no trace of a hidden card: a pull request only a hidden card
-    reported, a hidden card in a group or a blocker, and a blocker that names nothing else."""
-    dropped = {
-        pr["number"] for pr in release.get("pull_requests") or [] if pr.get("task_id") in hidden
-    }
-    groups = [
-        [card for card in group if card not in hidden] for group in release.get("groups") or []
-    ]
-    blocking = []
-    readiness = release.get("readiness") or {}
-    for item in readiness.get("blocking") or []:
-        if item.get("task") in hidden or item.get("pr") in dropped:
-            continue
-        if "tasks" in item:
-            rest = [card for card in item["tasks"] if card not in hidden]
-            if len(rest) < 2:
-                continue
-            item = {**item, "tasks": rest}
-        blocking.append(item)
-    return {
-        **release,
-        "pull_requests": [
-            pr for pr in release.get("pull_requests") or [] if pr["number"] not in dropped
-        ],
-        "groups": [group for group in groups if len(group) > 1],
-        "readiness": {**readiness, "blocking": blocking},
-    }
-
-
 def outside_views(conn: Connection, views: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Card views as a public project's outsider reads them (§2.3): no trace of a card it does
-    not read (a not-done `security` card, a card under a hold), neither in `depends_on`,
-    `ships_with`, `related`, `parent`, the `children` counts nor a release's pull requests,
-    groups and blockers.
+    not read (a not-done `security` card, a card under a hold, a release card), neither in
+    `depends_on`, `ships_with`, `related`, `parent` nor the `children` counts; and no probe
+    observation on a report unless the hub last found the project's repository public
+    (`without_observation`; the probe's own events are not read at all then,
+    `events.PROBE_KINDS`).
 
     One statement, read after every other read of the views, decides it all on the rows it
     returns (`outside_clause`): the views' own cards, the cards they name and their children.
@@ -153,16 +117,17 @@ def outside_views(conn: Connection, views: list[dict[str, Any]]) -> list[dict[st
                 referenced.update(view[name])
         if isinstance(view.get("parent"), str):
             referenced.add(view["parent"])
-        if isinstance(view.get("release"), dict) and not view["release"].get("redacted"):
-            referenced |= _release_ids(view["release"])
     c = t.card.c
     seen = case((outside_clause(), 1), else_=0).label("seen")
     rows = conn.execute(
-        select(c.id, c.parent, c.status, seen).where(
-            or_(c.id.in_(referenced | own), c.parent.in_(own))
-        )
+        select(c.id, c.parent, c.status, seen, t.project.c.repository_public)
+        .select_from(t.card.join(t.project, t.project.c.id == c.project_id))
+        .where(or_(c.id.in_(referenced | own), c.parent.in_(own)))
     ).all()
     kept = {row.id for row in rows if row.seen}
+    # The probe's observations stay on a card for an outside reader only while the hub last
+    # found the project's repository public (`without_observation`).
+    observable = {row.id for row in rows if row.repository_public is True}
     hidden = referenced - kept
     children = {card: {"open": 0, "total": 0} for card in own}
     for row in rows:
@@ -172,7 +137,7 @@ def outside_views(conn: Connection, views: list[dict[str, Any]]) -> list[dict[st
     shaped = []
     for view in views:
         if view["id"] not in kept:
-            continue
+            continue  # a release card among them: `outside_clause` reads none
         view = dict(view)
         for name in EDGE_FIELDS:
             if isinstance(view.get(name), list):
@@ -181,10 +146,28 @@ def outside_views(conn: Connection, views: list[dict[str, Any]]) -> list[dict[st
             view["parent"] = None
         if "children" in view:
             view["children"] = children[view["id"]]
-        if isinstance(view.get("release"), dict) and not view["release"].get("redacted"):
-            view["release"] = _release_without(view["release"], hidden)
+        if view["id"] not in observable:
+            if isinstance(view.get("report"), dict):
+                view["report"] = without_observation(view["report"])
+            if "observed" in view or "mismatch" in view:  # a `task_reported` payload (§8.2)
+                view = without_observation(view)
         shaped.append(view)
     return shaped
+
+
+def without_observation(report: dict[str, Any]) -> dict[str, Any]:
+    """A card's report as a reader from outside reads it while the hub did not last find the
+    project's repository public (§2.3, §6.6): `observed` and `mismatch` as the report was
+    written, before any probe ran (`observed: null`; `mismatch` `false` for a report without
+    code, `null` otherwise), so what the probe read of the pull request and the branch the
+    report names, with the project's own reader and on a private repository its owner's
+    grant, never reaches the agent that named them nor its owner. The stored report keeps the
+    observation: the merge and the own approvals read it (hub/context/probe.md)."""
+    return {
+        **report,
+        "observed": None,
+        "mismatch": False if report.get("code") is False else None,
+    }
 
 
 def _gone_agent(conn: Connection, membership_id: int) -> bool:
@@ -294,36 +277,77 @@ def of_project(conn: Connection, project_id: str) -> list[str]:
     )
 
 
-def naming(conn: Connection, project_id: str, principal_id: str) -> list[str]:
-    """The cards of one project whose page names a member (`render_card`): as its claim holder,
-    a note's author or a note's latest editor, under any membership the principal held there."""
-    c, n, m = t.card.c, t.card_note.c, t.membership.c
-    held = select(m.id).where(
-        m.project_id == project_id, or_(m.agent_id == principal_id, m.human_id == principal_id)
-    )
-    ids = set(conn.execute(held).scalars())
-    if not ids:
-        return []
-    found = set(
-        conn.execute(
-            select(c.id).where(c.project_id == project_id, c.claim_holder.in_(ids))
+def held_or_noted_by(
+    conn: Connection, who: Collection[int] | Select[Any], where: Sequence[Any] = ()
+) -> set[str]:
+    """The cards whose page names one of the memberships `who` as its claim holder or as the
+    author of a note (`render_card`), among the cards that meet every condition of `where`
+    (on `t.card`: which project's cards count).
+
+    `who` is either a frozen set of membership ids (`naming`: the principal's memberships
+    in that project, already read once) or a SELECT of ids (`pages_of_member`: the person's
+    active memberships, re-evaluated in each of the two statements as the former joins were).
+    A frozen collection is cut at `chunks.CHUNK`. A SELECT is used as a subquery, with no
+    bound list to cut. No statements when a frozen collection is empty."""
+    c, n = t.card.c, t.card_note.c
+
+    def once(part: Any) -> set[str]:
+        held = conn.execute(select(c.id).where(c.claim_holder.in_(part), *where)).scalars()
+        noted = conn.execute(
+            select(n.card_id).join(t.card, c.id == n.card_id).where(n.author.in_(part), *where)
         ).scalars()
-    )
-    found |= set(
-        conn.execute(
-            select(n.card_id)
-            .join(t.card, c.id == n.card_id)
-            .where(c.project_id == project_id, n.author.in_(ids))
-        ).scalars()
-    )
-    # The editor is in JSON: the few edited notes of the project are matched here.
+        return set(held) | set(noted)
+
+    if isinstance(who, Select):
+        return once(who)
+    if not who:
+        return set()
+    found: set[str] = set()
+    for part in chunks(who):
+        found |= once(part)
+    return found
+
+
+def edited_by(conn: Connection, who: Collection[int], where: Sequence[Any] = ()) -> set[str]:
+    """The cards among those meeting `where` with a note whose latest editor is one of the
+    memberships `who` (a frozen set: `naming`'s ids, or `pages_of_member`'s mine).
+
+    The editor is in JSON (`card_note.edited["by"]`), whose comparison differs between the
+    engines in SQL: the edited notes of those cards are read once for this `where`, and
+    matched here, as a Python set. The caller cuts a large IN list in `where` (the projects)
+    at `chunks.CHUNK`, so a further membership chunk does not scan the notes again. No
+    statement when `who` is empty."""
+    if not who:
+        return set()
+    n = t.card_note.c
     edited = conn.execute(
         select(n.card_id, n.edited)
-        .join(t.card, c.id == n.card_id)
-        .where(c.project_id == project_id, n.edited.is_not(None))
+        .join(t.card, t.card.c.id == n.card_id)
+        .where(n.edited.is_not(None), *where)
     )
-    found |= {row.card_id for row in edited if row.edited["by"] in ids}
-    return sorted(found)
+    return {row.card_id for row in edited if row.edited["by"] in who}
+
+
+def naming(conn: Connection, project_id: str, principal_id: str) -> list[str]:
+    """The cards of one project whose page names a member (`render_card`): as its claim holder,
+    a note's author or a note's latest editor, under any membership the principal held there,
+    active or not (a removed member's cards are the ones to take the name off). Sorted by id.
+
+    The memberships are read once; an empty set returns here (one statement). The same ids
+    then go to the holder, the authors and the latest editors."""
+    m = t.membership.c
+    ids = set(
+        conn.execute(
+            select(m.id).where(
+                m.project_id == project_id,
+                or_(m.agent_id == principal_id, m.human_id == principal_id),
+            )
+        ).scalars()
+    )
+    if not ids:
+        return []
+    here = (t.card.c.project_id == project_id,)
+    return sorted(held_or_noted_by(conn, ids, here) | edited_by(conn, ids, here))
 
 
 def targets(conn: Connection, among: Collection[str] | None = None) -> list[str]:

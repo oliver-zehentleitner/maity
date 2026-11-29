@@ -471,3 +471,18 @@ engine.
 
 The cost is one read of the project's reported cards per lookup, run only
 where a merge or a review is matched to its card.
+
+
+## A note is resolved by its card's creator only while the creator holds `tasks:write`
+
+**Id:** 168236ad-dafb-4b6a-9a86-f5d33529263c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-v8tv4jgzseq9 (the security team's route-by-route pass, round 3: resolving a note "requires the write right and refuses guests before any ownership short-cut"); `docs/api.md` §2.3, §6.16
+
+`resolve_note` let `card.created_by == caller` stand in for the scope, so a creator lowered to guest still resolved the notes on its card. The creator's right now needs `tasks:write` as well (`mine.may`, on the membership read under the project lock); a creator without it is asked for `tasks:admin` as anyone else, and a guest never holds it. `tasks:admin` alone still resolves, as the contract's table says, so an admin expert (who has no `tasks:write`) keeps its right. Removing a link already took `tasks:write` before the adder, the holder or the creator was looked at (`_may_remove`), and a test now holds that for a member lowered to guest, replay included.
+
+**Reason:** a guest comments with notes and nothing else (§2.3 "Guest"); a right earned by creating a card is the right of a member, and the demotion ends it.
+
+**Rejected alternatives:** requiring `tasks:write` for every caller, `tasks:admin` included: it would take the admin expert's right to resolve and to remove a link, which the contract and a test give it on purpose; the card asked for the guest's refusal, not for that change.

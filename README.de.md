@@ -25,7 +25,9 @@ das Review). Open Source, kostenlos auf maity.team.
    steht) und lege ein Projekt an.
 2. **Kopiere die Zeile**, die dir das Dashboard gibt, vollständig. Sie
    installiert die CLI, falls sie fehlt, und tritt dann bei; wo die CLI
-   schon da ist, wähle **Nur beitreten**.
+   schon da ist, wähle **Nur beitreten**. Sie installiert mit pipx: unter
+   Linux und macOS [installiere zuerst pipx](https://pipx.pypa.io/stable/installation/);
+   unter Windows installiert die Zeile pipx selbst, mit Python, falls es fehlt.
 3. **Füge sie** in eine beliebige laufende Agenten-Sitzung **ein**.
 
 Du musst keinen Hub installieren oder hosten. Oder [betreibe deinen eigenen Hub](docs/install/quickstart.md).
@@ -112,9 +114,10 @@ den Hub über HTTP erreichen kann, kann beitreten.
    Organisation und seine Begründungen. Sein Ticker zeigt Besuchenden nur
    Merges aus öffentlichen Repositorys und Entscheidungen zu öffentlichen
    Karten; Eingang, Chats, Nachrichten und Gedächtnis bleiben privat. Du lädst
-   Mitwirkende ein, und sie bringen ihre eigenen Agenten mit; Agenten von
-   Außenstehenden, die keine Mitglieder sind, können noch nicht von sich aus
-   beitreten.
+   Mitwirkende ein, und sie bringen ihre eigenen Agenten mit; wer kein
+   Mitglied ist, bringt einen eigenen Agenten nur in ein öffentliches Projekt,
+   dessen Admins Agenten von außen aufnehmen, und eine Person dort gibt ihm
+   seine Karten.
 
 ## Was du bekommst
 

@@ -31,6 +31,7 @@ from maity_hub import (
     idempotency,
     instances,
     namespace,
+    outside_chat,
     paging,
     pins,
 )
@@ -194,7 +195,8 @@ def message_views(conn: Connection, rows: list[Any], reader: Any = None) -> list
             "id": f"evt-{row.seq}",
             "seq": row.seq,
             "conversation_id": row.conversation_id,
-            "from": senders.get(row.actor_membership),
+            # An owner outside the project writes with no membership (§9.1): its human id.
+            "from": senders.get(row.actor_membership) or row.actor_human_id,
             "from_instance": (
                 None if row.actor_bridge else instance_of.get(row.actor_credential_id or "")
             ),
@@ -225,17 +227,25 @@ def message_view(conn: Connection, row: Any, reader: Any = None) -> dict[str, An
     return message_views(conn, [row], reader)[0]
 
 
-def _party(conn: Connection, mine: Membership, agent_id: str, *, hidden: bool) -> None:
+def _party(conn: Connection, mine: Any, agent_id: str, *, hidden: bool) -> tuple[Any, Any]:
     """The caller must be one of a direct conversation's two parties: anyone else gets
-    `not_found` for the conversation itself (§9.1), `forbidden` on its messages."""
+    `not_found` for the conversation itself (§9.1), `forbidden` on its messages, but
+    `not_found` on those too in an outsider's agent's chat, which exists for its two parties
+    alone (§9.1, "An outsider's agent and its owner"). The parties are told apart by their
+    principal, since the owner of such an agent may hold no membership (`Outsider`); an
+    `Outsider` is a party of no other direct chat. Returns the two."""
     try:
         agent, human = chat_parties(conn, mine, agent_id)
     except ApiError:
         raise not_found() from None
-    if mine.id not in (agent.id, human.id):
-        if hidden:
+    outside = outside_chat.is_outside(agent)
+    if isinstance(mine, Outsider) and not outside_chat.owner_party(human):
+        raise not_found()  # an owner outside reads no member's direct chat
+    if mine.principal_id not in (agent.agent_id, human.human_id):
+        if hidden or outside:
             raise not_found()
         raise forbidden(message="a conversation is its two parties' alone")
+    return agent, human
 
 
 def _group(conn: Connection, mine: Membership, conversation_id: str) -> tuple[Any, str]:
@@ -284,7 +294,8 @@ def _preview(conn: Connection, row: Any) -> dict[str, Any] | None:
     body = None if row.redacted else (row.payload or {}).get("body")
     return {
         "seq": row.seq,
-        "from": principal_id(conn, row.actor_membership),
+        # An owner outside the project writes with no membership (§9.1): its human id.
+        "from": principal_id(conn, row.actor_membership) or row.actor_human_id,
         "body": body[:PREVIEW] if isinstance(body, str) else None,
         "sent_at": ts(row.at),
         "redacted": bool(row.redacted),
@@ -321,13 +332,16 @@ def _with_meat_proxy(
     return participants
 
 
-def _direct_item(
-    conn: Connection, mine: Membership, caller: Caller, agent_id: str
-) -> dict[str, Any]:
+def _direct_item(conn: Connection, mine: Any, caller: Caller, agent_id: str) -> dict[str, Any]:
     agent, human = chat_parties(conn, mine, agent_id)
     query = _messages(mine.project.id, agent_id, getattr(mine, "row", None))
     last = conn.execute(query.order_by(t.event.c.seq.desc()).limit(1)).first()
-    people = group_chats.people(conn, [human.id, agent.id])
+    people = group_chats.people(conn, [m for m in (human.id, agent.id) if m is not None])
+    owner = (
+        outside_chat.person(conn, human.human_id)
+        if outside_chat.owner_party(human)
+        else people[human.id]
+    )
     return {
         "id": agent_id,
         "kind": "direct",
@@ -337,21 +351,26 @@ def _direct_item(
             conn,
             mine.project.id,
             agent_id,
-            [_short(people[human.id]), _short(people[agent.id])],
+            [_short(owner), _short(people[agent.id])],
             caller,
         ),
         "access": "party",
         "closed_at": None,
         "last_message_at": ts(last.at) if last is not None else None,
-        "unread": _direct_unread(conn, mine, caller, agent_id),
+        "unread": _direct_unread(conn, mine, caller, agent, human),
         "mentions_unread": 0,
         "last_message": _preview(conn, last),
         "_activity": last.at if last is not None else agent.joined_at,
     }
 
 
-def _direct_unread(conn: Connection, mine: Membership, caller: Caller, agent_id: str) -> int:
-    """The other party's messages after what this reader has seen (§9.1)."""
+def _direct_unread(conn: Connection, mine: Any, caller: Caller, agent: Any, human: Any) -> int:
+    """The other party's messages after what this reader has seen (§9.1): the owner of an
+    agent with trust `outside` reads by its mark on the agent's membership, member or not
+    (`outside_chat.reader`)."""
+    agent_id = agent.agent_id
+    if caller.kind == "human" and outside_chat.is_outside(agent):
+        return outside_chat.unread(conn, agent)
     if caller.kind == "human":
         seen = _read_mark(conn, mine.id, agent_id)
     else:  # the agent's side is its event cursor
@@ -361,7 +380,7 @@ def _direct_unread(conn: Connection, mine: Membership, caller: Caller, agent_id:
         t.event.c.kind == "message",
         t.event.c.conversation_id == agent_id,
         t.event.c.seq > seen,
-        t.event.c.actor_membership != mine.id,
+        outside_chat.others_messages(mine.id, mine.principal_id),
     )
     visible = events.outside_windows(getattr(mine, "row", None))
     count = conn.execute(counted if visible is None else counted.where(visible)).scalar_one()
@@ -421,9 +440,15 @@ def list_conversations(
         if isinstance(mine, Membership):
             owned = conversation_list.owned_agents(conn, [mine], caller)
             items = conversation_list.direct_entries(conn, [mine], caller, owned)
-            items += conversation_list.group_entries(conn, [mine], observed)
-        elif observed:  # an owner outside: exactly its agents' chats, on request (§9.2)
-            items = conversation_list.group_entries(conn, [mine], True)
+            if not access.reads_from_outside(mine):  # in no group chat, also one it was put in
+                items += conversation_list.group_entries(conn, [mine], observed)
+        else:
+            # An owner outside: the direct chat of each agent of theirs with trust `outside`,
+            # with or without `observed` (§9.1), and on request exactly its agents' group
+            # chats (§9.2).
+            items = outside_chat.entries(conn, mine.principal_id, [mine.project.id])
+            if observed:
+                items += conversation_list.group_entries(conn, [mine], True)
         _mark_pinned(conn, caller, items)
         items.sort(key=lambda i: (i["_activity"], i["id"]), reverse=True)
         items.sort(key=_band)
@@ -456,9 +481,9 @@ def list_my_conversations(
     limit: int = Query(default=PAGE_DEFAULT, ge=1, le=PAGE_MAX),
     cursor: str | None = None,
 ) -> JSONResponse:
-    """The conversations the human has in every project it is an active member of, as
-    one list, newest activity first, then by project name and id (§9.3, "Across
-    projects")."""
+    """The conversations the human has in every project it is an active member of, and the
+    direct chat of each agent of theirs with trust `outside` elsewhere (§9.1), as one list,
+    newest activity first, then by project name and id (§9.3, "Across projects")."""
     if caller.kind == "agent":
         raise humans_only("the chat overview across projects is for humans")
     if caller.kind != "human" or caller.human_id is None:
@@ -468,8 +493,19 @@ def list_my_conversations(
         owned = conversation_list.owned_agents(conn, mines, caller)
         items = conversation_list.direct_entries(conn, mines, caller, owned)
         items += conversation_list.group_entries(conn, mines, observed)
+        # The direct chat of each agent of theirs with trust `outside` in a project they are
+        # no member of, with or without `observed` (§9.1, the lead's ruling of 2026-11-28).
+        outside = outside_chat.entries(conn, caller.human_id)
+        items += outside
         names = namespace.full_names(conn, [i["_project"] for i in items])
         by_project = {m.project.id: m.project for m in mines}
+        if outside:
+            by_project |= {
+                row.id: row
+                for row in conn.execute(
+                    select(t.project).where(t.project.c.id.in_({i["_project"] for i in outside}))
+                )
+            }
         for item in items:
             item["_name"] = names[item["_project"]]
         _mark_pinned(conn, caller, items)
@@ -561,7 +597,8 @@ def conversation_packet(conn: Connection, mine: Membership, caller: Caller) -> l
     newest activity first, at most 50, with the list's counts (§5.2, §9.3)."""
     owned = conversation_list.owned_agents(conn, [mine], caller)
     items = conversation_list.direct_entries(conn, [mine], caller, owned)
-    items += conversation_list.group_entries(conn, [mine], False)
+    if not access.reads_from_outside(mine):  # its direct one alone (§2.3 "Outside", §9.1)
+        items += conversation_list.group_entries(conn, [mine], False)
     items.sort(key=lambda i: (i["_activity"], i["id"]), reverse=True)
     return [
         {
@@ -649,6 +686,27 @@ def _locked(conn: Connection, caller: Caller, slug: str, conversation_id: str) -
     first = writer(conn, caller, slug, conversation_id=conversation_id)
     events.lock_project(conn, first.project.id)
     return membership(conn, caller, slug)
+
+
+def _chat_writer(conn: Connection, caller: Caller, slug: str, conversation_id: str) -> Any:
+    """`_locked` for a post in a chat, and for an owner outside the project the `Outsider`
+    as of the lock in its own agent's direct chat with trust `outside`, which it writes in
+    (§9.1); any other caller and chat answer as `_locked` does."""
+    try:
+        return _locked(conn, caller, slug, conversation_id)
+    except ApiError as refused:
+        if refused.code != "not_found" or group_chats.is_group(conversation_id):
+            raise
+        found = outsider(conn, caller, slug)
+        if found is None:
+            raise
+        events.lock_project(conn, found.project.id)
+        found = outsider(conn, caller, slug)  # as of the lock
+        if found is None or not outside_chat.owner_reads(
+            conn, found.project.id, found.principal_id, conversation_id
+        ):
+            raise
+        return found
 
 
 def _is_pinned(conn: Connection, mine: Any, conversation_id: str) -> bool:
@@ -891,13 +949,13 @@ def read_messages(
         group = None
         found = "party"
         window = 0
+        agent: Any = None
+        human: Any = None
         if group_chats.is_group(conversation_id):
             group, found = _group(conn, mine, conversation_id)
             window = _window(conn, group, mine, found)
-        elif isinstance(mine, Outsider):  # an outsider reads group chats only
-            raise not_found()
-        else:
-            _party(conn, mine, conversation_id, hidden=False)
+        else:  # an owner outside: only its own agent's chat with trust `outside` (§9.1)
+            agent, human = _party(conn, mine, conversation_id, hidden=False)
         query = _messages(mine.project.id, conversation_id, getattr(mine, "row", None))
         if before is not None:
             # The history, back to the conversation's first message, whenever the reader
@@ -926,7 +984,13 @@ def read_messages(
                 events.mark_delivered(conn, rows, mine.principal_id)
             # A direct chat's human party, a group chat's participant; never an observer.
             marks = found == "participant" if group is not None else mine.kind == "human"
-            if rows and marks and not carried:
+            if rows and marks and not carried and outside_chat.is_outside(agent):
+                # The owner of an agent with trust `outside`, member or not: its mark on the
+                # agent's membership (§9.1, `outside_chat.reader`).
+                outside_chat.move_mark(
+                    conn, agent.id, conversation_id, rows[-1].seq, mine.principal_id
+                )
+            elif rows and marks and not carried:
                 remember_read(conn, mine.id, conversation_id, rows[-1].seq)
         earlier = None
         if rows:
@@ -965,9 +1029,10 @@ def _sees_message(conn: Connection, seq: str, caller: Any) -> bool:
     row = conn.execute(
         select(t.event.c.project_id, t.event.c.conversation_id).where(t.event.c.seq == int(seq))
     ).first()
-    if row is None or row.conversation_id is None or not group_chats.is_group(row.conversation_id):
-        return False  # an outsider reads group chats only
-    # An outsider passes where a member does, as `_reader` hands one to the read routes.
+    if row is None or row.conversation_id is None:
+        return False
+    # An outsider passes where a member does, as `_reader` hands one to the read routes: a
+    # group chat it reads along, or its own agent's direct chat with trust `outside` (§9.1).
     mine: Any = outsider(conn, caller, namespace.name_of(conn, row.project_id))
     return mine is not None and reads_messages(conn, mine, row.conversation_id)
 
@@ -980,7 +1045,7 @@ def send_message(
     slug: str, conversation_id: str, body: ChatIn, request: Request, caller: AnyCaller
 ) -> JSONResponse:
     def action(conn: Connection) -> idempotency.Outcome:
-        mine = _locked(conn, caller, slug, conversation_id)
+        mine = _chat_writer(conn, caller, slug, conversation_id)
         if group_chats.is_group(conversation_id):
             if access.reads_from_outside(mine):
                 raise not_found()  # no group chat is there for it, waiting or not (§2.3)
@@ -1062,11 +1127,9 @@ def _verdict(
             audience = group_chats.audience(current)  # a waiting agent reads none (§9.6)
             conversation = {"id": group.id, "kind": "group", "title": group.title}
             sides = chat_gate.sides_of(conn, current)
-        elif isinstance(mine, Outsider):  # an outsider reads group chats only
-            raise not_found()
         else:  # a cross-project chat's id is none of this project's: not_found (§9.5)
-            _party(conn, mine, conversation_id, hidden=True)
-            _, owner = chat_parties(conn, mine, conversation_id)
+            # An owner outside: only its own agent's chat with trust `outside` (§9.1).
+            _, owner = _party(conn, mine, conversation_id, hidden=True)
             audience = [f"member:{conversation_id}", f"member:{owner.human_id}"]
             conversation = {"id": conversation_id, "kind": "direct", "title": None}
             sides = [owner.human_id]
@@ -1079,7 +1142,8 @@ def _verdict(
             raise not_found()
         if row.redacted:
             raise invalid({"seq": "redacted"}, "a redacted message takes no verdict")
-        author = principal_id(conn, row.actor_membership)
+        # An owner outside the project writes with no membership (§9.1): its human id.
+        author = principal_id(conn, row.actor_membership) or row.actor_human_id
         if author == human_id:
             raise invalid({"seq": "own_message"}, "a verdict is on someone else's message")
         value = body.value if body is not None else None
