@@ -1783,7 +1783,8 @@ their own runners, a list of other placements left out and another id
 profile's owner and the runner's owner (`PATCH` with `desired` and
 `workspace_retention`, `DELETE`, `POST …/placements/{id}/workspace/remove`,
 and `desired: running`, `restart` and `nudge` only on a runner of their
-own). `GET …/members` still lists the agent with the outsider's keys
+own; `nudge` is not built yet, as the hub has no nudge route yet,
+§15.14, tsk-z23zf1bb41qy). `GET …/members` still lists the agent with the outsider's keys
 above; its own entry with the member's keys is read by id. A signed-in
 outsider, with an agent in the project or not, also calls, while their
 joins are open (§3.1, "An outsider's agent": the opt-in, the project
@@ -21394,7 +21395,7 @@ member's pull request, and nothing before the first report.
 | GET | `/projects/{owner}/{slug}/placements/{id}/reports` | as the list | 15.6 |
 | POST | `/projects/{owner}/{slug}/placements/{id}/restart` | the runner's side | 15.6 |
 | POST | `/projects/{owner}/{slug}/placements/{id}/workspace/remove` | the profile's owner or `members:admin`, humans only | 15.5, 15.6 |
-| POST | `/projects/{owner}/{slug}/placements/{id}/nudge` | as restart | 15.6, 15.14 |
+| POST | `/projects/{owner}/{slug}/placements/{id}/nudge` (not built yet, §15.14, tsk-z23zf1bb41qy) | as restart | 15.6, 15.14 |
 | POST | `/projects/{owner}/{slug}/placements/{id}/replace` (not built yet, §15.14) | `members:admin` + owner of both runners, `agents:propose` on the side of both runners | 15.6, 15.14 |
 | POST | `/projects/{owner}/{slug}/placements/{id}/handover` (not built yet, §15.14) | the placement's own instance | 15.6, 15.14 |
 | POST | `/runner/hello` | runner | 15.8 |
@@ -22308,9 +22309,13 @@ closes, as a detach by the hub (`runner_detached` with no actor), and
 its placements end the uniform way (`detached`, §15.5), as the agents of
 owners who are no members are isolated under §6.2 at the same moments. A
 member who leaves keeps their runner attached as before, with its
-placements checked at creation and pickup. A block of the outsider (§3.1,
-"The outsiders of a project") is to close them the same way once it is
-built (tsk-yr3ckca01b9q). The project's repository reaches such a runner
+placements checked at creation and pickup. Not built yet: the closing
+on a block of the outsider (§3.1, "The outsiders of a project"), because
+that block itself is not built (tsk-7npvfxs9fmgn); when it is, the block
+closes these attachments the same way. What exists today is an instance
+admin's suspension of the owner's account (§16.8), which revokes every
+credential of their agents and of their runners and stops their
+placements, in every project. The project's repository reaches such a runner
 only while the hub's last look found it public (§15.8; ruling Q1).
 
 ### 15.5 Placements
@@ -22780,7 +22785,7 @@ agents' shared home, which no removal of a clone reaches:
 | `PATCH /projects/{owner}/{slug}/placements/{id}` | `members:admin` and ownership of the runner, not the right to admit a profile that is not a member yet (below, "Who may do what"); or `agents:propose` under `spawn_requests`, for an agent on the runner's side, as a proposed change (below); `desired` and `workspace_retention` alone also by the agent profile's owner; `desired: stopped` alone also by the runner's owner, member of the project or not; `desired: stopped` and `workspace_retention` alone also by every agent with `agents:propose`; a change of spec and `desired: running` only on the runner's side (below, `runner_owner_only`) | any of `desired`, `harness`, `mode`, `model`, `effort`, `target`, `stop_grace_seconds`, `workspace_retention` (`model`, `effort` and `target` take `null`); a change of anything but `desired` and `workspace_retention` bumps `generation`, and a running agent is restarted on the new spec; `workspace_retention` alone is taken on a closed or closing placement too, since its clock runs on after the close (§15.5), where any other change is `invalid_transition`; on a `flapping` placement such a change by an agent without trust `admin` gets `placement_flapping` (§15.14) |
 | `POST /projects/{owner}/{slug}/placements/{id}/restart` | the runner's side (below): its owner with `members:admin` or as the agent profile's owner, or an agent with `agents:propose` whose own human owns the runner; anyone else `forbidden` (`runner_owner_only`) | `{rejoin?, fresh_session?}`; bumps `generation`, sets `desired: running`, clears a `crash_loop`; `fresh_session: true` makes it a **reset**: the new generation starts the agent on a fresh harness session instead of resuming the last one (`fresh_session` on the placement, §15.5; §15.14), the clone and its branches kept as by any restart. The same right as a restart, and it combines with `rejoin`; `rejoin: true` is `invalid` (`details.fields.rejoin: "credential_not_revoked"`) unless the placement's credential was revoked. A rejoin gives the agent a new credential, so only the agent profile's owner asks for one after any revocation; anyone else with this route's right only after the hub's own revocation of a clone the runner removed (`revoked_reason: workspace_removed`, `revoked_by` null) or set aside for a layout change (`workspace_set_aside`, `revoked_by` null, §15.5; not built yet, tsk-9f69y1hr1m6z: today no revocation carries that reason) or the runner owner's revocation of the runner (`runner_revoked`, `revoked_by` that owner). After a person's revocation, a leak's or a suspension's, anyone else gets `forbidden` with `details.reason: "owner_only"`; the reason a person writes is free text, so who revoked decides with it. The same holds for a `rejoin` already stored on the placement (the clone's removal or set-aside sets it, §15.5), and for one the clone's removal or set-aside may store later: after such a revocation, a `restart` with `{}` or a `PATCH desired: running` of a placement whose credential it revoked answers `forbidden` (`owner_only`) for anyone but the agent profile's owner, whether a `rejoin` is stored yet or not. A set-aside of a clone whose credential was revoked before keeps that revocation's `revoked_reason` and `revoked_by` (§15.8), so the `rejoin` it stores follows the rule of that revocation. A restart without `fresh_session` resumes the placement's session (§15.14); on a `flapping` placement an agent without trust `admin` gets `placement_flapping` |
 | `POST /projects/{owner}/{slug}/placements/{id}/workspace/remove` | humans only: the agent profile's owner, or `members:admin`; an agent credential is `forbidden` | `{}`; `202` with the placement: asks the runner to remove the clone of a stopped or closed placement whose `workspace_outcome` is `retained` or `kept`, unsaved work included (§15.5); sets `remove_requested` and `remove_requested_at`, emits `placement_updated`. Any other placement or outcome is `conflict` (`details.reason: "workspace_not_held"`). Works on a closed placement too, however long ago it closed |
-| `POST /projects/{owner}/{slug}/placements/{id}/nudge` | as restart | `{}`; `202` with the placement: the runner wakes or resumes the agent on its session (§15.14); does not bump `generation` |
+| `POST /projects/{owner}/{slug}/placements/{id}/nudge` (not built yet, tsk-z23zf1bb41qy) | as restart | `{}`; `202` with the placement: the runner wakes or resumes the agent on its session (§15.14); does not bump `generation` |
 | `POST /projects/{owner}/{slug}/placements/{id}/replace` (not built yet, §15.14) | `members:admin` and ownership of both runners, the old placement's and the new one's; or `agents:propose` under `spawn_requests`, for an agent whose own human owns both runners (`runner_owner_only` otherwise) | `{runner, target?, harness?, mode?, model?, workspace?, handover, keep_old?, reason?}`, `handover` one of `none`, `summary`, `full`, `keep_old` a boolean (the old instance stays dormant for 2 hours, §15.14); `201` with the new placement, which replaces this one after the handover (§15.14). `replace_open` while a replacement of either is open: until its old placement has closed after step 3, or its new one after an abort (§15.14) |
 | `POST /projects/{owner}/{slug}/placements/{id}/handover` (not built yet, §15.14) | the placement's own instance | `{note}`, at most 48 KiB, which leaves the request of 64 KiB room for plain text (§1.7; JSON escaping can still push a body under it over that, which is then `payload_too_large`): the handover note of a `summary` or `full` replacement (§15.14); `204` |
 | `DELETE /projects/{owner}/{slug}/placements/{id}` | `members:admin` and ownership of the runner; or `agents:propose` under every `spawn_requests`; or the agent profile's owner; or the runner's owner, member of the project with any trust or not | closes the placement the uniform way (`removed`, §15.5); `200` with the placement. A `DELETE` of a placement already closing closes it at once (`removed`); one of a closed placement answers `200` as it is |
@@ -24597,7 +24602,8 @@ so for it the grace period is only waiting. It is kept anyway because
 the hub cannot tell a stuck run from a busy, quiet one, and the ask
 costs a quiet one nothing.
 
-**A nudge.** `POST /projects/{owner}/{slug}/placements/{id}/nudge`
+**A nudge.** Not built yet: the hub has neither this route nor a nudge
+of its own (`by: "hub"`; tsk-z23zf1bb41qy). `POST /projects/{owner}/{slug}/placements/{id}/nudge`
 (`{}`) answers `202` with the placement. It sets `nudge: {id, at, by}`;
 the runner sees it in the placement it reads (§15.8) and decides,
 because only it sees the process:

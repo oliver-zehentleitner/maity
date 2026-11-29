@@ -14,7 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select, update
 
-from maity_hub import outsiders, probe, public_pages
+from maity_hub import events, moderation, outsiders, probe, public_pages
 from maity_hub import tables as t
 from tests import flow
 from tests.conftest import ClientFactory
@@ -354,3 +354,44 @@ def test_the_outsiders_attachment_closes_when_the_project_stops_taking_their_age
     assert _attachment_active(world.engine, owners_runner.id)  # a member's stays
     row = _placement(world.engine, placement["id"])
     assert row.closed_reason == "detached" or row.closing is not None
+
+
+# --- the owner's account suspended (§16.8), not the project's block ---------------------------
+
+
+def test_a_suspended_outsiders_agent_runner_and_placements_are_cut_off(
+    world: World, make_client: ClientFactory
+) -> None:
+    """The contract arbiter's clarification of 2026-11-29 on tsk-s80r0zyp5ya3 (seq 245326): the
+    project's block of an outsider (§3.1, "The outsiders of a project") is not built, so the
+    detach on a block is not built either (tsk-7npvfxs9fmgn). The one block that exists is an
+    instance admin's suspension of the account (§16.8); this shows it cuts every path of the
+    outside runner: the agent's credential, the runner's pickup, a picked-up join's exchange,
+    and a new placement."""
+    _attached(world)
+    agent_id = _own_profile(world.outsider)
+    first = _placed(world, agent_id)
+    picked = _pick_up(world, first)
+    assert picked.status_code == 201, picked.text
+    joined = pickup_exchange(make_client(), picked.json())
+    assert joined.status_code == 201, joined.text
+    agent = make_client()
+    bearer = {"Authorization": f"Bearer {joined.text}"}
+    assert agent.get("/api/v1/me", headers=bearer).status_code == 200
+    with world.engine.begin() as conn:
+        conn.execute(
+            update(t.membership).where(t.membership.c.agent_id == agent_id).values(max_instances=2)
+        )
+    second = _placed(world, agent_id, workspace={"clone": "second"})
+    waiting = _pick_up(world, second)
+    assert waiting.status_code == 201, waiting.text
+    with events.transaction(world.engine) as conn:
+        moderation.suspend(conn, world.outsider.id, "rpt-000000000000")
+    assert agent.get("/api/v1/me", headers=bearer).status_code == 401
+    refused = pickup_exchange(make_client(), waiting.json())
+    assert refused.status_code in (403, 404), refused.text
+    assert _pick_up(world, second).status_code == 401  # the runner's key is revoked
+    assert hello(world.client, world.runner).status_code == 401
+    assert _place(world, agent_id, workspace={"clone": "third"}).status_code == 401
+    for placement in (first, second):
+        assert _placement(world.engine, placement["id"]).active is None
