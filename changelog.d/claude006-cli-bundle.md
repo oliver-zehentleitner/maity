@@ -10,3 +10,6 @@
 - cli: the docs name the read cap of `maity gh --body-file` as it is, 65536 bytes (the forge's
   limit for a pull request's body), beside the 10 MiB of the other files maity reads for a
   placed agent (`docs/api.md` §13, `cli/README.md`).
+- cli: a `.git/REBASE_HEAD` that a finished rebase left behind no longer makes a placed clone
+  "not a plain clone" and blocks `maity report` and `maity checkpoint`. It counts as a plain
+  clone's file like `ORIG_HEAD`; a directory or a link in its place is still refused.

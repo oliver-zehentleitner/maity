@@ -3899,6 +3899,38 @@ every call can run that way.
 - A copy of the check in the CLI beside the runner's: two lists of
   allowed keys drift apart.
 
+## A `REBASE_HEAD` a finished rebase left is a plain clone's entry
+
+**Id:** 0c10f470-b17b-4afa-89c2-69236e28eed9
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-mqetv83r9y9c (a placement on 2026-11-19 whose finished rebase left `.git/REBASE_HEAD`, refused as not plain, `report` and `checkpoint` blocked, the file not removable from the sandbox; its options a to c); `cli/src/maity/clonecheck.py` (`GIT_FILES`)
+**See:** runner.md#under-the-runner-maitys-own-git-runs-only-in-the-runners-clone-and-only-while-it-is-plain — b4a8030d-3b24-4b76-81cc-a84b0ca84c11 — as of 2026-11-29
+**Revisit when:** git starts reading anything but a commit from `REBASE_HEAD`, or maity's own git starts copying pseudo-refs from the clone
+
+`REBASE_HEAD` is in the list of top-level files a plain clone's `.git`
+may hold, beside `ORIG_HEAD` and `CHERRY_PICK_HEAD`, as a regular file
+only: a directory or a link in its place is refused as before. It is
+taken whether or not a rebase directory exists, since `rebase-merge/` and
+`rebase-apply/` were already a plain clone's entries.
+
+**Reason:** it is a pseudo-ref, a commit id git reads for `git show
+REBASE_HEAD` and the like, never configuration, a path or a program, and
+maity's own git copies only HEAD and the refs, so it does not read it at
+all. Refusing it blocked reporting over a file the agent could not remove.
+
+**Rejected alternatives:**
+- Taking it only while no `rebase-merge/` or `rebase-apply/` exists (the
+  card's option a): those directories are already taken, so the condition
+  would refuse the same harmless file only mid-rebase, with no gain.
+- The runner removing it at the placement's start (option b): a session
+  stays blocked until its next start, and the runner would delete one
+  more thing in the clone, where it removes only leftover worktrees today.
+- Allowing `git update-ref -d REBASE_HEAD` in the session's grant
+  (option c): a new git write for every placement, to clear a file that
+  is harmless where it is.
+
 ## A placement's leftover subagent worktree is removed, not tolerated, and only when it is the clone's own
 
 **Id:** a01035af-a4c1-4ab7-83a7-91670439fa50
