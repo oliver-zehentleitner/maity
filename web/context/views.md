@@ -8235,7 +8235,7 @@ pairing, used to land on a form that was always open; with the form closed by de
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the lead's card tsk-0mm651tfss4a (2026-11-28: the owner's bell item links to the chat, `/{owner}/{slug}/chat/{agent}` loads for an owner who is no member, the chat is in their chat list and badge, members and admins see nothing of it; no files, no meat-proxy switch); docs/api.md §9.1 "An outsider's agent and its owner" as PR #2268 contracts it (the owner calls the chat's four routes "whether or not the project is still public"; the chat stays while the agent is isolated; files refused as `outside_chat`); the reviews of PR #2270: A2831 (codex), A2832 (Google), A2833 (Grok); the tester's end-to-end run on a local hub (the Chat tab's count)
+**Source:** the lead's card tsk-0mm651tfss4a (2026-11-28: the owner's bell item links to the chat, `/{owner}/{slug}/chat/{agent}` loads for an owner who is no member, the chat is in their chat list and badge, members and admins see nothing of it; no files, no meat-proxy switch); docs/api.md §9.1 "An outsider's agent and its owner" as PR #2268 contracts it (the owner calls the chat's four routes "whether or not the project is still public"; the chat stays while the agent is isolated; files refused as `outside_chat`); the reviews of PR #2270: A2831 (codex), A2832 (Google), A2833 (Grok); the tester's end-to-end run on a local hub (the Chat tab's count); the lead's card tsk-ckz2acstt3gz (2026-11-29: the dashed tab's chat address gave a load error for an outsider owner once the project was no longer public, while Chats opened the same chat)
 **See:** views.md#a-public-project-one-is-no-member-of-is-a-dashed-tab-for-the-browser-session-that-opens-the-projects-member-views-a-starred-one-is-a-dashed-tab-among-ones-tabs-opened-after-start_tabs — f461c919-3041-4558-af0e-e44127041a01 — as of 2026-11-29
 **Revisit when:** the hub sends an outsider events, presence or a session for their agent; it lists such a chat without the conversation item's `project` or `participants`; or the contract opens another owner call to the dashed tab
 
@@ -8249,8 +8249,10 @@ direct chats listed are those the hub's conversation list holds, and only those:
 named as the member list names it where it can, else from the chat item's participants
 (`chatAgent`, `outsideChats` in `js/chat.js`); on Chats the project's context is the dashed
 tab's reads, or, where those fail (the project no longer public), made from the chat item
-(`M.outsiderProjectContext`). A chat the hub stops listing, or whose messages answer
-`not_found`, is closed in place, its composer taken away. The dashed tab reads new messages on
+(`M.outsiderProjectContext`), and the dashed tab's own Chat does the same (`fromConversation`,
+tsk-ckz2acstt3gz), keeping nothing of it for the tab's other views, which stay not found. A
+chat the hub stops listing, or whose messages answer `not_found`, is closed in place, its
+composer taken away. The dashed tab reads new messages on
 the list's round, since an outsider has no events feed; Chats has the notifications stream.
 The chat with an agent from outside takes no file and has no meat-proxy switch for whoever
 owns it, a member who has joined since included. An outsider gets no group chat in the tab
@@ -8265,12 +8267,22 @@ agent out. So what decides whether the chat exists is the hub's own list, and th
 where that holds in every case. The rest follows what the hub answers: files refused for this
 chat whoever writes, no events or presence for an outsider, the switch `not_found`.
 
+The dashed tab's own chat address follows Chats once the project is no longer public
+(tsk-ckz2acstt3gz): when the project or member read answers `not_found` on the chat route, the
+context is made from the chat's item of GET /me/conversations (`fromConversation`, shared with
+`M.outsiderProjectContext`), and nothing of it is kept (`keptProject` null), so every other view
+reads the project again and stays not found.
+
+**Reason:** §9.1 gives the owner the chat's routes whether or not the project is public, and a
+second builder would drift from Chats'.
+
 **Rejected alternatives** (each the first version of #2270, changed in its reviews):
 - The owner's chats drawn from the member list (A2831, A2832): read once, so stale after a
   removal or a change of trust; it leaves an isolated agent out; it cannot be read once the
   project is no longer public.
-- The bell leading to the project's dashed tab (A2831): the tab needs the public project's
-  reads, so the link breaks when the project's page is turned off.
+- The bell leading to the project's dashed tab (A2831): the bell's chat lives on Chats, the one
+  list that holds every outside chat across projects, and the tab's chat address, which opens
+  since tsk-ckz2acstt3gz, is not where an owner who has no tab open would look.
 - No files and no switch only while the owner is no member (A2831, A2832): an owner who joins
   keeps the same chat with an agent still from outside, and the hub refuses its files.
 - Closing an open chat only on a `not_found` of its messages (A2833): Chats closed it when the
@@ -8278,6 +8290,14 @@ chat whoever writes, no events or presence for an outsider, the switch `not_foun
 - Group chats read along, `chat/new`, Report, the presence dot and the session line as for a
   member (A2831, A2832): the hub keeps group chats on `/observe`, takes no group chat or report
   from an outsider, and sends them no presence or session.
+
+**Rejected alternatives** for the dashed tab's chat address (tsk-ckz2acstt3gz):
+- Sending the address on to `/chats/<owner>/<slug>/<agent>`: it works, but the tab's own address
+  and Chat tab would stop being what the docs promise.
+- Keeping the context made from the chat item for the tab's next views: those views would draw
+  from a project view the hub no longer gives, and would show stale or empty data instead of not
+  found.
+- Falling back on any route: an outsider would get a tab of views the hub refuses.
 
 ## An outsider brings their agent in with the member's Join an agent, in the Team page's head; the dashed tab's own head holds no action
 

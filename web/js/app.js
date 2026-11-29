@@ -2619,10 +2619,26 @@ window.Maity = window.Maity || {};
     };
     // The project view movedTo read just now for this drawing, if it did; else read here.
     const readJustNow = known ? null : takeOutsideRead(where.slug);
-    const [project, members] = await Promise.all([
-      known ? known.project : readJustNow || M.api.get(ctx.base).catch(notMine),
-      known ? known.members : M.api.get(ctx.base + "/members").catch(notMine),
-    ]);
+    let project, members;
+    try {
+      [project, members] = await Promise.all([
+        known ? known.project : readJustNow || M.api.get(ctx.base).catch(notMine),
+        known ? known.members : M.api.get(ctx.base + "/members").catch(notMine),
+      ]);
+    } catch (err) {
+      // The project no longer public: its owner of an agent from outside still reads that agent's direct chat (§9.1),
+      // so the Chat tab is made from the chat's item of GET /me/conversations, as Chats does (tsk-ckz2acstt3gz).
+      // Nothing is kept for the next view, whose own reads are then not found as before.
+      const id = (where.args || [])[0];
+      const conv = err.status === 404 && where.route === "chat"
+        ? (await M.api.getAll("/me/conversations?observed=true").catch(() => ({ items: [] }))).items.find((c) => c.kind === "direct"
+          && c.project && c.project.full_name === where.slug && (!id || (c.agent_id || c.id) === id)) : null;
+      if (!conv) throw err;
+      ctx.eventCursor = null;
+      ctx.keptProject = null;
+      M.tabs.visit(ctx, { full_name: where.slug, name: conv.project.name });
+      return fromConversation(ctx, where.slug, conv);
+    }
     ctx.project = project;
     ctx.eventCursor = null;
     ctx.keptProject = { slug: where.slug, project, members };
@@ -2679,15 +2695,20 @@ window.Maity = window.Maity || {};
       return withMembers(pctx, members.items);
     } catch (err) {
       if (!conv || !conv.project) throw err;
-      pctx.project = Object.assign({ state: null }, conv.project, { full_name: slug });
-      const agentId = conv.agent_id || conv.id;
-      const fromItem = (conv.participants || []).filter((p) => p && p.member_id).map((p) => (p.member_id === agentId
-        ? { id: p.member_id, kind: "agent", handle: p.handle, display_name: p.display_name || p.handle || p.member_id, owner_id: ctx.me.id, trust: "outside" }
-        : { id: p.member_id, kind: p.kind || "human", handle: p.handle, display_name: p.display_name || p.handle || p.member_id }));
-      if (!fromItem.some((m) => m.id === agentId)) fromItem.push({ id: agentId, kind: "agent", display_name: conv.title || agentId, owner_id: ctx.me.id, trust: "outside" });
-      return withMembers(pctx, fromItem);
+      return fromConversation(pctx, slug, conv);
     }
   };
+  // An outsider's context made from their agent's direct chat, its item of GET /me/conversations, where the project
+  // and its members are not readable: its project, the agent among its participants (review A2831).
+  function fromConversation(pctx, slug, conv) {
+    pctx.project = Object.assign({ state: null }, conv.project, { full_name: slug });
+    const agentId = conv.agent_id || conv.id;
+    const fromItem = (conv.participants || []).filter((p) => p && p.member_id).map((p) => (p.member_id === agentId
+      ? { id: p.member_id, kind: "agent", handle: p.handle, display_name: p.display_name || p.handle || p.member_id, owner_id: pctx.me.id, trust: "outside" }
+      : { id: p.member_id, kind: p.kind || "human", handle: p.handle, display_name: p.display_name || p.handle || p.member_id }));
+    if (!fromItem.some((m) => m.id === agentId)) fromItem.push({ id: agentId, kind: "agent", display_name: conv.title || agentId, owner_id: pctx.me.id, trust: "outside" });
+    return withMembers(pctx, fromItem);
+  }
 
   // Timers belong to one render; the next render stops them.
   let timers = [];
