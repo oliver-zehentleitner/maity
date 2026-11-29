@@ -46,6 +46,21 @@ _WRITE = (
     'if cat > "$t" && chmod -- 600 "$t" && mv -f -- "$t" "$2"; then exit 0; fi; '
     'rm -f -- "$t"; exit 1'
 )
+# Each path ($@) resolved on the agents' side, one NUL after each, its name kept exactly (a
+# trailing newline too); exit 3 for one that is not. `realpath` gets no option: busybox's takes
+# not even `--` (tsk-3kzcxy6j37xw), BSD's and macOS's no `-e`, so a name that starts with `-`
+# goes in as `./-…`. REALPATHS takes what `realpath` takes (GNU's: a missing last part too);
+# REALPATHS_STRICT also wants the result to exist (`[ -e ]`), as realpath -e and
+# os.path.realpath(strict=True) do: a resolved path that exists has every part existing.
+_REALPATHS = r"""for p; do
+  case $p in -*) p=./$p ;; esac
+  r=$(realpath "$p" && printf x) || exit 3
+  r=${r%%?x}
+  %s
+  printf '%%s\0' "$r"
+done"""
+REALPATHS = _REALPATHS % ":"
+REALPATHS_STRICT = _REALPATHS % '[ -e "$r" ] || exit 3'
 REMOTE_HOME = re.compile(r"^/[A-Za-z0-9._/-]*$")
 SSH_UNREACHABLE = 255  # ssh's own exit code when the connection fails
 # A listing on the agents' side: one `find` walk with no `-printf` (GNU only; BSD, macOS and
