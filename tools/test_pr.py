@@ -38,10 +38,16 @@ FAKE_GH = textwrap.dedent(
 )
 
 
+# Without the caller's GIT_DIR or GIT_COMMON_DIR (a runner's placement sets the latter): git here
+# works on the test's own repositories.
+ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
 def git(cwd: Path, *args: str) -> str:
     return subprocess.run(
         ["git", "-c", "init.defaultBranch=main", *args],
         cwd=cwd,
+        env=ENV,
         check=True,
         capture_output=True,
         text=True,
@@ -87,14 +93,14 @@ class PrTool(unittest.TestCase):
             git(self.clone, "remote", "remove", "origin")
         git(self.clone, "remote", "add", "origin", url)
         key = f"url.{self.bare}.insteadOf"
-        subprocess.run(["git", "config", "--unset-all", key], cwd=self.clone, check=False)
+        subprocess.run(["git", "config", "--unset-all", key], cwd=self.clone, env=ENV, check=False)
         prefix = url.rsplit("acme/widget", 1)[0]
         for form in ("acme/widget.git", "acme/widget"):
             git(self.clone, "config", "--add", key, prefix + form)
 
     def run_pr(self, *args: str) -> subprocess.CompletedProcess[str]:
         (self.bin / "answers.json").write_text(json.dumps(self.answers))
-        env = {**os.environ, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}"}
+        env = {**ENV, "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}"}
         # Decoys: gh would follow these; the tool must name host and repository itself.
         env["GH_HOST"] = "evil.example"
         env["GH_REPO"] = "other/other"

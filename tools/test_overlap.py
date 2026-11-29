@@ -128,7 +128,9 @@ class OverlapTest(unittest.TestCase):
         gh.write_text(FAKE_GH)
         gh.chmod(0o755)
         self.env = {
-            **os.environ,
+            # Without the caller's GIT_DIR or GIT_COMMON_DIR (a runner's placement sets the
+            # latter): git here works on the test's own repositories.
+            **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
             "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             "MAITY_OVERLAP_NO_FETCH": "1",
             "GIT_CONFIG_GLOBAL": os.devnull,
@@ -478,7 +480,8 @@ class OverlapTest(unittest.TestCase):
 
     def test_the_repository_is_read_from_origins_url_in_each_form(self) -> None:
         """https with or without .git or a slash, ssh, and a proxy's path: each names acme/widgets
-        (the stand-in answers nothing else). A URL without an owner stops the check."""
+        (the stand-in answers nothing else). A URL without exactly an owner and a repository
+        stops the check."""
         prs = self.scenario()
         for url in (
             "https://github.com/acme/widgets",
@@ -492,7 +495,13 @@ class OverlapTest(unittest.TestCase):
                 got = self.run_check([prs[0]], "en")
                 self.assertEqual(got.returncode, 1, got.stderr)
                 self.assertEqual(got.stdout.splitlines(), ["#7 [a.txt]: CONFLICT in a.txt"])
-        for url in ("widgets", "https://github.com//widgets", "https://github.com/ac me/widgets"):
+        for url in (
+            "widgets",
+            "https://github.com//widgets",
+            "https://github.com/ac me/widgets",
+            # Exactly owner/repo after the host: the last two of more parts are no longer read.
+            "https://github.com/extra/acme/widgets",
+        ):
             with self.subTest(url=url):
                 self.set_origin(url)
                 got = self.run_check([prs[0]], "en")
@@ -504,7 +513,8 @@ class OverlapTest(unittest.TestCase):
     def test_the_list_comes_from_origins_host(self) -> None:
         """gh is asked origin's host, whatever GH_HOST says: another server with an empty list of
         a repository of the same name would read as "no open pull request" (exit 0). A loopback
-        proxy stands for github.com; a URL without a host stops the check."""
+        proxy stands for github.com; a URL without a host (a local path) stops the check. The
+        whole table of URLs is tools/test_origin.py's."""
         prs = self.scenario()
         cases = {
             "https://github.com/acme/widgets.git": "github.com",
@@ -533,7 +543,8 @@ class OverlapTest(unittest.TestCase):
                 self.set_origin(url)
                 got = self.run_check([prs[0]], "en")
                 self.assertEqual(got.returncode, 2, got.stdout)
-                self.assertIn(f"cannot read a host from origin's URL {url}", got.stderr)
+                self.assertIn(f"origin's URL {url}", got.stderr)
+                self.assertEqual(got.stdout, "")
 
     def test_an_empty_list_from_origins_host_exits_0(self) -> None:
         """No open pull request on the right server: nothing to check, exit 0."""

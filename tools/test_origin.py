@@ -1,0 +1,101 @@
+"""tools/lib/origin.sh: the one origin-URL parser of pr.sh, overlap.sh and coverage.sh. One table
+of URLs, each read to a host, owner and repository or refused, run against the shared file."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import unittest
+from pathlib import Path
+
+LIB = Path(__file__).parent / "lib" / "origin.sh"
+
+# Prints "host owner name" or "refused: <origin_error>"; the URL is an argument, never shell text.
+PROBE = 'source "$1"; if origin_parse "$2"; then echo "$repo_host $repo_owner $repo_name"; else echo "refused: $origin_error"; fi'
+
+READ = {
+    "https://github.com/acme/widget": "github.com acme widget",
+    "https://github.com/acme/widget.git": "github.com acme widget",
+    "https://github.com/acme/widget/": "github.com acme widget",
+    "http://github.com/acme/widget": "github.com acme widget",
+    "git@github.com:acme/widget.git": "github.com acme widget",
+    "github.com:acme/widget": "github.com acme widget",
+    "ssh://git@github.com/acme/widget.git": "github.com acme widget",
+    "ssh://git@ghe.example.com:2222/acme/widget.git": "ghe.example.com acme widget",
+    "https://user@GHE.example.com:8443/acme/widget": "ghe.example.com acme widget",
+    "https://ghe.example.com/Acme/Widget": "ghe.example.com Acme Widget",
+    "https://127.example.com/acme/widget.git": "127.example.com acme widget",
+    "https://10.0.0.255/acme/widget": "10.0.0.255 acme widget",
+    # A loopback proxy stands for github.com and serves the repository under /git/.
+    "http://127.0.0.1:41723/git/acme/widget": "github.com acme widget",
+    "http://local_proxy@127.0.0.1:9/git/acme/widget": "github.com acme widget",
+    "http://127.255.255.255:9/git/acme/widget": "github.com acme widget",
+    "http://LocalHost:9/git/acme/widget": "github.com acme widget",
+    "http://[::1]:9/git/acme/widget": "github.com acme widget",
+}
+
+OWNER = "cannot read an owner and a repository from origin's URL"
+HOST = "cannot read a host from origin's URL"
+REFUSED = {
+    "": OWNER,
+    "widget": OWNER,
+    "https://github.com/acme/widget.git?next=/other/repo": OWNER,
+    "https://github.com/acme/widget.git#/other/repo": OWNER,
+    "https://github.com/acme/widget/extra/other": OWNER,
+    "https://github.com/acme/..": OWNER,
+    "https://github.com/../..": OWNER,
+    "https://github.com/acme/.": OWNER,
+    "https://github.com/acme": OWNER,
+    "https://github.com:443/acme": OWNER,
+    "https://github.com//acme/widget": OWNER,
+    "https://github.com//widget": OWNER,
+    "https://github.com/ac me/widget": OWNER,
+    "https://github.com/": OWNER,
+    "git@github.com:acme": OWNER,
+    "git@github.com:/acme/widget": OWNER,
+    "git@github.com:acme/widget/other": OWNER,
+    "ftp://github.com/acme/widget": OWNER,
+    "file:///srv/acme/widget": OWNER,
+    "/srv/acme/widget": OWNER,
+    "/srv/git/acme/widgets.git": OWNER,
+    # A file URL in any case is a local path, never the loopback proxy (tsk-dest4a10zfw9).
+    "file://localhost/srv/git/acme/widgets.git": OWNER,
+    "FILE://localhost/srv/git/acme/widgets.git": OWNER,
+    "File://127.0.0.1/srv/git/acme/widgets.git": OWNER,
+    "https://ghe.example.com/git/acme/widget": OWNER,  # /git/ only for the loopback proxy
+    # Digits and dots that are no IPv4 address: not the loopback, and no server (tsk-dest4a10zfw9).
+    "http://127.999.999.999:9/git/acme/widget": HOST,
+    "http://127.0.0.256:9/git/acme/widget": HOST,
+    "https://300.1.1.1/acme/widget": HOST,
+    "https://1.2.3/acme/widget": HOST,
+    "https://[fe80::1]/acme/widget": HOST,
+    "https://-bad.example/acme/widget": HOST,
+}
+
+
+class OriginParser(unittest.TestCase):
+    def parse(self, url: str) -> str:
+        done = subprocess.run(
+            ["bash", "-c", PROBE, "probe", str(LIB), url],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "LC_ALL": "C"},
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stderr, "")
+        return done.stdout.strip()
+
+    def test_each_supported_form_reads_host_owner_and_repository(self) -> None:
+        for url, want in READ.items():
+            with self.subTest(url=url):
+                self.assertEqual(self.parse(url), want)
+
+    def test_every_other_url_is_refused_with_the_reason(self) -> None:
+        for url, reason in REFUSED.items():
+            with self.subTest(url=url):
+                got = self.parse(url)
+                self.assertTrue(got.startswith(f"refused: {reason} {url}".rstrip()), got)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2225,8 +2225,9 @@ Python 3.11 (the CLI's oldest) with `hub/requirements/dev.txt` as constraints (`
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-kpbatay0r79a, from the jour fixe of 2026-11-07 (proposal t5.s1, adopted by the maintainer as req-pcxh3qdmser4); the REST list from card tsk-epkk0yd19wxs, reported by a cloud coder; the not-counting rule is the author's and the review of #1462 agreed with it; `tools/overlap.sh`, `tools/test_overlap.py`, `CONTRIBUTING.md` ("The overlap check before a push")
+**Source:** card tsk-kpbatay0r79a, from the jour fixe of 2026-11-07 (proposal t5.s1, adopted by the maintainer as req-pcxh3qdmser4); the REST list from card tsk-epkk0yd19wxs, reported by a cloud coder; the not-counting rule is the author's and the review of #1462 agreed with it; the shared origin parser from the clean-up card tsk-hq56zjtmx55j; `tools/overlap.sh`, `tools/lib/origin.sh`, `tools/test_overlap.py`, `CONTRIBUTING.md` ("The overlap check before a push")
 **Revisit when:** git's `merge-tree --write-tree` changes its exit codes, the team wants a branch to stop for conflicts it does not cause, or GitHub's REST list of pull requests changes its fields or paging
+**See:** process.md#the-shell-tools-read-origin-with-one-parser-on-prshs-strict-rules — aeb11112-e42f-4eec-b03a-60a1b41c83c4 — as of 2026-11-29
 
 `tools/overlap.sh` checks a branch against every open pull request that changes one of its files. It
 fetches every open pull request's head and takes each one's files from git (`git diff --no-renames
@@ -2238,9 +2239,10 @@ so exit 1 means the branch adds a conflict. Path lists are sorted bytewise (`LC_
 compared in bash itself, while git keeps the reader's locale.
 
 It lists the open pull requests over GitHub's REST API, `gh api --paginate
-"repos/<owner>/<repo>/pulls?state=open&per_page=100"`, every page, with the owner and name taken from
-the last two parts of origin's URL as configured (https, ssh, or a proxy's path), never from `gh`'s
-default, and from origin's host (`--hostname`; a proxy on the loopback stands for github.com). Each line of the list must have the shape it writes (number, a commit id, whether the head is
+"repos/<owner>/<repo>/pulls?state=open&per_page=100"`, every page, with the owner and name read
+from origin's URL as configured by the shell tools' one parser (`tools/lib/origin.sh`: exactly
+owner/repo after the host, in the forms pr.sh reads), never from `gh`'s default, and from origin's
+host (`--hostname`; a proxy on the loopback stands for github.com). Each line of the list must have the shape it writes (number, a commit id, whether the head is
 in a fork, the branch name); a pull request whose fork was deleted has no head repository and counts
 as a fork.
 
@@ -2317,13 +2319,13 @@ server, count as minor (the coordinator's scope for #1475).
   (`GH_HOST`, or the one host it is logged in to) can be another server: a non-empty list from there
   names heads origin does not serve and stops the check, but an empty one has nothing to compare and
   read as "no open pull request", exit 0 (the review of #1475 found it). A host on the loopback
-  (`localhost` in any case, `[::1]`, or `127` and three more dot-separated groups of one to three
-  digits, which covers 127.0.0.0/8 and does not check each group's range, so `127.999.999.999`
-  passes too; a name such as `127.example.com` is a server of its own) is a proxy in front of
-  github.com, as in Claude Code's cloud sessions, which serves git and not the API, so it stands for
-  github.com. A URL without a host (a local path,
-  `file://` with or without `localhost`, the scheme in any case) names no server to ask and stops the
-  check.
+  (`localhost` in any case, `[::1]`, or an IPv4 address 127.a.b.c with each part at most 255; a
+  name such as `127.example.com` is a server of its own, and digits and dots that are no IPv4
+  address, such as `127.999.999.999`, are refused) is a proxy in front of github.com, as in Claude
+  Code's cloud sessions, which serves git and not the API, so it stands for github.com. A URL
+  without a host (a local path, `file://` with or without `localhost`, the scheme in any case) names
+  no server to ask and stops the check, as does any URL outside the forms the shared parser reads
+  (process.md, the entry on the one origin parser).
 
 **Rejected alternatives:**
 - `LC_ALL=C` for the whole script: it would also make git speak English and hide what the exit code
@@ -2751,11 +2753,12 @@ older entry; that entry is not changed. Which version holds, there and in the fi
 **Source:** jour fixe of 2026-11-08 (round jfx-x83wyff3vxm0, adopted by the maintainer as req-8pbgznkgfmkt); card tsk-b3mzbvb9mzgf, whose plan and boundary the lead approved (head-ref guard, attribution refusal), and the lead's later precision of the attribution list after the first review round of #1507, 2026-11-08; the write probe from a cloud session on 2026-11-08 (a REST PATCH answered 200 where GraphQL is refused); `tools/pr.sh`, `CONTRIBUTING.md`
 **Revisit when:** cloud sessions get a working GitHub tool or GraphQL access, agents push as separate GitHub accounts, or pull requests from forks are wanted
 **See:** process.md#the-overlap-check-before-a-push-decides-by-merge-trees-exit-code-and-counts-only-the-conflicts-the-branch-adds — 53705871-3016-476f-8482-392106c6f450 — as of 2026-11-08
+**See:** process.md#the-shell-tools-read-origin-with-one-parser-on-prshs-strict-rules — aeb11112-e42f-4eec-b03a-60a1b41c83c4 — as of 2026-11-29
 
 `tools/pr.sh open` and `tools/pr.sh edit` send `POST` and `PATCH` to `repos/{owner}/{repo}/pulls`
 through `gh api`, with owner, repository and host read from `remote.origin.url` in a few
-supported forms with exactly owner/repo after the host; any other URL is refused before GitHub
-is called. `open` needs the branch on origin at the local head; `edit` refuses a pull
+supported forms with exactly owner/repo after the host, by the parser the shell tools share
+(`tools/lib/origin.sh`); any other URL is refused before GitHub is called. `open` needs the branch on origin at the local head; `edit` refuses a pull
 request whose head is not the checked-out branch (or one named with `--branch`). The body comes
 from a file, and a body with one of a fixed list of lines is refused: `Generated with`,
 `Generated by`, `Co-Authored-By:`, `Claude-Session:` at a line's start after spaces, emoji,
@@ -2783,8 +2786,9 @@ a tool that only sends what it is given is the place to refuse one before it is 
 - Sharing the origin parsing with overlap.sh in this change: it would touch a tool in daily use.
   The first version copied overlap.sh's parsing, which takes the last two path pieces of any URL;
   the first review round showed a query, a fragment or extra segments could then name another
-  repository than the one git reads, so pr.sh now reads only the supported forms and overlap.sh,
-  which writes nothing to GitHub, is left as it is.
+  repository than the one git reads, so pr.sh read only the supported forms and overlap.sh,
+  which writes nothing to GitHub, was left as it was. A later clean-up moved pr.sh's parser into
+  `tools/lib/origin.sh` for all three shell tools (process.md, the entry on the one origin parser).
 - An open-ended attribution pattern (any line naming Claude Code, or symbols before only some of
   the forms): the first version missed the cloud session's own `_Generated by [Claude Code](…)_`
   footer and symbol-prefixed forms; a fixed, documented list at the line's start is what the lead
@@ -2797,6 +2801,42 @@ a tool that only sends what it is given is the place to refuse one before it is 
 - Chasing every Markdown form that renders a label (shortcut reference links were next, in round
   6): the lead stopped there, since the check guards against accidents, and the texts name what
   it does not detect instead.
+
+## The shell tools read origin with one parser, on pr.sh's strict rules
+
+**Id:** aeb11112-e42f-4eec-b03a-60a1b41c83c4
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** clean-up card tsk-hq56zjtmx55j (audit tsk-hgnbapyw7hnh, group G6, item 1), with the two P3 notes on overlap.sh's URL rules from tsk-dest4a10zfw9; `tools/lib/origin.sh`, `tools/test_origin.py`
+**Revisit when:** a tool needs an origin form the parser refuses (a nested GitLab group, a fork's `upstream`), or the cloud sessions' proxy stops serving the repository under `/git/`
+**See:** process.md#cloud-sessions-open-and-edit-their-own-pull-requests-over-rest-with-toolsprsh-kept-to-their-own-branch-by-its-head — fa985d49-8a00-4e9a-b05a-a16d7cd1fd58 — as of 2026-11-29
+
+`tools/pr.sh`, `tools/overlap.sh` and `tools/coverage.sh` source `tools/lib/origin.sh` and read
+origin's host, owner and repository from it alone. It takes pr.sh's rules: exactly owner/repo
+after the host in the scp, `ssh://`, `https://` and `http://` forms, or the loopback proxy's
+`/git/owner/repo`, and refuses every other URL. Loopback is checked as a real address (each part
+of 127.a.b.c at most 255), and a host of digits and dots that is no IPv4 address is refused.
+`tools/test_origin.py` holds the one table of URLs, run against the shared file; the three tools'
+tests keep a few forms each, end to end.
+
+**Reason:** the three tools asked the same question by two rules, pr.sh strictly and overlap.sh
+with coverage.sh by a copied loose parser that took the last two path parts of any URL, so
+`https://github.com/a/b/c` read as `b/c` and a fix to one copy (the P3 notes: a `FILE://` in upper
+case read as the loopback proxy, `127.999.999.999` as loopback) left the other with the bug. pr.sh's
+review already showed that the loose rule lets extra segments, a query or a fragment name another
+repository than the one git reads; overlap.sh and coverage.sh only read GitHub, but a check of the
+wrong repository's pull requests or runs gives a wrong answer that reads as a right one.
+
+**Rejected alternatives:**
+- Fixing the two P3 bugs in both loose copies: the duplication stays, and the next fix again lands
+  in one copy.
+- The loose rule for all three: it is what let a URL name another repository in pr.sh's review.
+- A Python helper: the three tools are bash and already call no Python for this; a sourced file
+  keeps them one language and adds no interpreter start.
+
+**Consequence:** an origin URL with extra path segments, which overlap.sh and coverage.sh accepted
+by reading its last two parts, is refused by them now (exit 2, the reason on stderr).
 
 ## The README's translations are held to README.md's headings by a check, and each names the commit it was translated from
 

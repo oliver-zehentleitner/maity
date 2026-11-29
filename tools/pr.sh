@@ -28,12 +28,8 @@
 # sanitiser (the lead's scope for #1507). Nothing else is sent, and nothing is added.
 #
 # Owner, repository and host are origin's, read from `remote.origin.url`, never gh's own choice
-# (GH_HOST, GH_REPO, `gh repo set-default`, another logged-in host). Only these forms are read,
-# with exactly owner/repo after the host (".git" and one trailing "/" allowed): scp-style
-# `[user@]host:owner/repo`, `ssh://`, `https://` or `http://` `[user@]host[:port]/owner/repo`, and
-# a loopback proxy (`http://127.0.0.1:<port>/git/owner/repo`, which stands for github.com). Any
-# other URL, a query, a fragment, more or fewer path segments, or "." and ".." as a name, is
-# refused before any call to GitHub.
+# (GH_HOST, GH_REPO, `gh repo set-default`, another logged-in host), by tools/lib/origin.sh, whose
+# header lists the forms it reads. Any other URL is refused before any call to GitHub.
 # On success it prints what GitHub answered: number, URL, head commit and title.
 #
 # Exit 0 done, 1 refused (the reason on stderr), 2 could not run (a git or gh call failed, or
@@ -119,46 +115,9 @@ while [ $# -gt 0 ]; do
 done
 
 # --- origin's repository and host ------------------------------------------------------------
-# The URL as configured: `git remote get-url` applies url.<base>.insteadOf, which can name a
-# mirror whose path is not the repository's on GitHub.
-origin=$(git config --get remote.origin.url) || die "no remote origin"
-unreadable() {
-  die "cannot read an owner and a repository from origin's URL $origin (supported: [user@]host:owner/repo, ssh://, https:// or http://[user@]host[:port]/owner/repo)"
-}
-# No query, fragment, whitespace or backslash anywhere: git and this parser could read them apart.
-[[ $origin != *[?#\\[:space:]]* && -n $origin ]] || unreadable
-if [[ $origin =~ ^(https?|ssh)://([^/@]*@)?([^/@]+)/(.*)$ ]]; then
-  authority=${BASH_REMATCH[3]}
-  path=${BASH_REMATCH[4]}
-elif [[ $origin =~ ^([^/@:]+@)?([^/@:]+):([^/].*)$ ]]; then # scp-style; no scheme, no port
-  authority=${BASH_REMATCH[2]}
-  path=${BASH_REMATCH[3]}
-else
-  unreadable
-fi
-case $authority in
-  \[*\]) repo_host=$authority ;;
-  \[*\]:*) repo_host=${authority%%]*}] ;;
-  *:*:*) unreadable ;;
-  *) repo_host=${authority%%:*} ;;
-esac
-repo_host=${repo_host,,}
-path=${path%/}
-path=${path%.git}
-# A host on the loopback is a proxy in front of github.com (cloud sessions fetch through one),
-# which serves the repository under /git/.
-if [[ $repo_host == localhost || $repo_host == "[::1]" || $repo_host =~ ^127(\.[0-9]{1,3}){3}$ ]]; then
-  repo_host=github.com
-  path=${path#git/}
-fi
-[[ $repo_host =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] \
-  || die "cannot read a host from origin's URL $origin"
-[[ $path =~ ^([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)$ ]] || unreadable
-repo_owner=${BASH_REMATCH[1]}
-repo_name=${BASH_REMATCH[2]}
-for name in "$repo_owner" "$repo_name"; do
-  [[ $name != . && $name != .. ]] || unreadable
-done
+# shellcheck source=lib/origin.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/origin.sh" || die "cannot read tools/lib/origin.sh"
+origin_read || die "$origin_error"
 repo="$repo_owner/$repo_name"
 
 # --- the body ---------------------------------------------------------------------------------

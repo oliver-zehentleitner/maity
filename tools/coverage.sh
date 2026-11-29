@@ -58,39 +58,11 @@ command -v gh >/dev/null || die "needs the gh CLI"
 [ $# -eq 1 ] && [[ $1 =~ ^[1-9][0-9]{0,8}$ ]] || die "usage: tools/coverage.sh <pull request number>"
 pr=$1
 
-# Origin's owner, name and host, read as tools/overlap.sh reads them (see there for why gh's own
-# choice of repository and host is never taken).
-origin=$(git config --get remote.origin.url) || die "no remote origin"
-slug=${origin%/}
-slug=${slug%.git}
-slug=${slug//:/\/}
-[[ $slug == */*/* || $slug == [!/]*/* ]] || die "cannot read an owner and a repository from origin's URL $origin"
-repo_name=${slug##*/}
-slug=${slug%/*}
-repo_owner=${slug##*/}
-[[ $repo_owner =~ ^[A-Za-z0-9._-]+$ && $repo_name =~ ^[A-Za-z0-9._-]+$ ]] \
-  || die "cannot read an owner and a repository from origin's URL $origin"
-case ${origin,,} in
-  file://*) authority="" ;;
-  *://*)
-    authority=${origin#*://}
-    authority=${authority%%/*}
-    ;;
-  */*:* | *:*) authority=${origin%%:*} ;;
-  *) authority="" ;;
-esac
-[[ $origin == *://* || $authority != */* ]] || authority=""
-authority=${authority##*@}
-case $authority in
-  \[*) repo_host=${authority%%]*}] ;;
-  *) repo_host=${authority%%:*} ;;
-esac
-repo_host=${repo_host,,}
-if [[ $repo_host == localhost || $repo_host == "[::1]" || $repo_host =~ ^127(\.[0-9]{1,3}){3}$ ]]; then
-  repo_host=github.com
-fi
-[[ $repo_host =~ ^[A-Za-z0-9][A-Za-z0-9.-]*[A-Za-z0-9]$ ]] \
-  || die "cannot read a host from origin's URL $origin"
+# Origin's owner, name and host (tools/lib/origin.sh says why gh's own choice of repository and
+# host is never taken).
+# shellcheck source=lib/origin.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/origin.sh" || die "cannot read tools/lib/origin.sh"
+origin_read || die "$origin_error"
 repo="repos/$repo_owner/$repo_name"
 
 api() {
