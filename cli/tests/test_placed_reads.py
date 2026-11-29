@@ -329,7 +329,7 @@ def test_a_failed_look_on_the_way_to_the_scratch_is_refused_and_leaks_no_descrip
         return real(fd)
 
     before = set(os.listdir("/proc/self/fd"))
-    monkeypatch.setattr(inclone.os, "fstat", fstat)
+    monkeypatch.setattr(os, "fstat", fstat)
     with pytest.raises(cli.UsageError, match="not plain directories"):
         cli._read_text_file(str(room / "body.md"), "--body-file")
     monkeypatch.undo()

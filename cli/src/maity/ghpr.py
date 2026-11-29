@@ -313,6 +313,7 @@ def _anchor(root: str, current: str) -> str:
         return os.path.splitdrive(current)[0] + root
     return root
 
+
 def lead_granted(root: Path, dot_git: int | None = None) -> None:
     """Refused unless the runner wrote its LEAD record for this clone (`lead = true` beside
     `pull_requests = true`): `lead` and a newline, in the runner's directory for the agent.

@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from maity import cli, state
-from maity.runner import commands, install
+from maity.runner import asuser, commands, install
 
 URL = "https://hub.example.org/r/tok-abc"
 
@@ -592,7 +592,7 @@ def test_check_tells_a_sudo_that_did_not_answer_from_one_not_installed(
     def run(self: object, argv: Sequence[str], **kwargs: object) -> None:
         raise error
 
-    monkeypatch.setattr(commands.AsUser, "run", run)
+    monkeypatch.setattr(asuser.AsUser, "run", run)
     report = commands.Report()
     local = argparse.Namespace(agent_user="agents")
     commands._check_agent_user(report, local)  # type: ignore[arg-type]

@@ -16,7 +16,7 @@ import fakehub
 import pytest
 from conftest import assert_private, fake_gh, fake_maity, git, posix
 
-from maity import cli, hub, pointer, proc, state
+from maity import cli, clonecheck, hub, pointer, proc, state
 
 COMMANDS = ("join", "resume", "wait", "report", "ask", "api", "help")
 
@@ -1011,11 +1011,11 @@ def test_hub_for_takes_the_stored_hub_refuses_a_placement_without_one_else_the_g
     assert cli.hub_for(stored, "https://hub.example:8443/j/abc") == stored
     with pytest.raises(cli.LocalRefusal, match="another origin"):
         cli.hub_for(stored, "https://other.example")
-    monkeypatch.setattr(cli.clonecheck, "placed", lambda: True)
+    monkeypatch.setenv(clonecheck.PLACEMENT_ENV, "plc-0003")
     with pytest.raises(cli.LocalRefusal) as refused:
         cli.hub_for(None, "https://hub.example/j/abc")
     assert str(refused.value) == cli.PLACED_NO_HUB
-    monkeypatch.setattr(cli.clonecheck, "placed", lambda: False)
+    monkeypatch.delenv(clonecheck.PLACEMENT_ENV)
     assert cli.hub_for(None, "https://hub.example/j/abc") == hub.hub_base(
         "https://hub.example/j/abc"
     )
