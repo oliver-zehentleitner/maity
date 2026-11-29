@@ -5357,7 +5357,10 @@ checked again at the exchange, under the project's lock, as an invitation
 checks its issuer at the accept (§3.4): its creator is still an active
 member with `members:admin`, and with trust `owner` when the join gives
 trust `admin` or the role `proxy`; otherwise the join is void and answers
-`not_found`. A member's join has its own check (§3.1), a runner's pickup
+`not_found`. For an agent that is a member at the exchange, what the join
+gives is the membership's trust and role at that moment, not those stored
+on the join: raised since, the creator needs what the raise needs; lowered
+since, no more. A member's join has its own check (§3.1), a runner's pickup
 its own (§15.9). A `replaces` join is checked again for the replaced
 instance's attachments: it must still be attached to this project
 alone, or the join's creator must be the profile's owner acting as a

@@ -723,3 +723,54 @@ def test_a_join_stands_while_the_creator_holds_members_admin(
     admin = _creator(make_client, migrated, "an-admin", "admin")
     created = flow.join(admin, "maity", areas=["hub/"], capabilities=["tag"])
     assert flow.exchange(make_client(), created).status_code == 201
+
+
+def _set_member(migrated: Engine, agent: flow.Agent, **values: object) -> None:
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership).where(t.membership.c.agent_id == agent.id).values(**values)
+        )
+
+
+def _instances(migrated: Engine, agent: flow.Agent) -> int:
+    query = select(t.credential.c.id).where(t.credential.c.agent_id == agent.id)
+    with migrated.connect() as conn:
+        return len(conn.execute(query).all())
+
+
+@pytest.mark.parametrize(
+    "raised",
+    [{"trust": "admin"}, {"role": "proxy", "role_base": "proxy"}],
+    ids=["trust-admin", "role-proxy"],
+)
+def test_a_new_instance_needs_what_the_member_holds_now(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, raised: dict[str, str]
+) -> None:
+    """A join for a member adds an instance to the membership as it is at the exchange: an
+    admin's join made while the agent was a plain member is void once an owner raised it
+    to trust `admin` or the role `proxy`, an owner's to give (§2.3, §3.1)."""
+    admin = _creator(make_client, migrated, "an-admin", "admin")
+    agent = flow.agent(make_client, admin, "maity")
+    _set_member(migrated, agent, max_instances=3)
+    created = flow.join(admin, "maity", agent={"id": agent.id}, new_instance=True)
+    _set_member(migrated, agent, **raised)
+    refused = flow.exchange(make_client(), created)
+    assert (refused.status_code, refused.headers["Maity-Error"]) == (404, "not_found")
+    assert _instances(migrated, agent) == 1
+
+
+def test_a_new_instance_follows_a_member_lowered_since(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The other way round: a co-owner's join for an admin agent, the co-owner now an admin
+    and the agent lowered to trust `member` meanwhile. The instance gets trust `member`,
+    which an admin gives, so the join stands."""
+    co_owner = _creator(make_client, migrated, "co-owner", "owner")
+    agent = flow.agent(make_client, co_owner, "maity")
+    _set_member(migrated, agent, trust="admin", max_instances=3)
+    created = flow.join(co_owner, "maity", agent={"id": agent.id}, new_instance=True)
+    _set_trust(migrated, co_owner, "admin")
+    _set_member(migrated, agent, trust="member")
+    joined = flow.exchange(make_client(), created)
+    assert joined.status_code == 201, joined.text
+    assert _instances(migrated, agent) == 2

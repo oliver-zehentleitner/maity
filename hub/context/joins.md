@@ -288,6 +288,40 @@ made.
 - Infer it from the join's values (trust `member`/`guest`, no areas):
   an admin's join can have the same values, so the two cannot be told apart.
 
+## A join for an existing member re-checks its creator against the membership's current trust and role
+
+**Id:** ffa1ab66-3ff7-4f8a-a981-e1e18cb55313
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** hardening card from the review of the creator re-check at the exchange, 2026-11-29 (tsk-07x1sxbtj4bc)
+**Revisit when:** a join for a member can carry trust or role of its own, or a trust change starts revoking a member's open joins
+
+A join made with `members:admin` for an agent that is a member at the
+exchange is checked with `issuer_holds` against that membership's trust
+and role as they are then, not the copy the join stored at creation. A
+join whose agent is no member (a first join) keeps the stored values.
+
+**Reason:** such a join gives no trust or role of its own; it adds an
+instance to the membership as it is (`_as_member`), and the creation
+checked the creator against the membership as it was. The stored copy
+is a snapshot of a fact that can change before the exchange. The
+current values say what the new credential will actually carry. The
+pickup's `admission_holds` already reads them for a profile that became
+a member, and the exchange now does the same.
+
+**Rejected alternatives:**
+- The stored values (the behaviour before): an admin's open join keeps
+  working after an owner raised the agent to trust `admin` or the role
+  `proxy`, so it hands out an owner's grant. It also voids a join after
+  the agent was lowered, when the creator could make it again at once.
+- The lower of the stored and the current values, as the card worded
+  it: lower in both directions means the stored values win after a
+  raise, which leaves that hole open. The card's own example, a lowered
+  membership, is covered by the current values too.
+- The stricter of the two: it voids the lowered case, which the card
+  asked to let through, for no grant the instance would get.
+
 ## An agent's allowed projects are asked in one function at every place an instance comes to be
 
 **Id:** 2079f951-b6a5-480a-8cc9-44350d31f882

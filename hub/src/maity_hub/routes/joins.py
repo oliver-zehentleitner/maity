@@ -921,13 +921,26 @@ def _recheck_member_rule(conn: Connection, row: Any, project: Any, member: Any) 
         raise _gone("member rule: member_agents_max reached", row)
 
 
-def _recheck_creator(conn: Connection, row: Any) -> None:
+def _recheck_creator(conn: Connection, row: Any, member: Any) -> None:
     """A join made with `members:admin` at the exchange, under the project lock (§3.3):
     its creator still an active member who may give what it carries, as an invitation's
     issuer (§3.4): `members:admin`, and trust `owner` for trust `admin` or the role
     `proxy`. Areas and capabilities need no more than `members:admin`. Otherwise it
-    answers as a revoked join. A runner's pickup has its own check."""
-    if not invitations.issuer_holds(conn, row):
+    answers as a revoked join. A runner's pickup has its own check.
+
+    For an agent that is a member, `member`, the join adds an instance to the membership as
+    it is now: what it carries is the member's current trust and role, not the copy the
+    join took at its creation. Raised since, the creator needs what the raise needs; lowered
+    since, no more than the lowered values (§3.1, as `admission_holds` for a pickup)."""
+    gives = row
+    if member is not None:
+        gives = SimpleNamespace(
+            project_id=row.project_id,
+            created_by=row.created_by,
+            trust=member.trust,
+            role=member.role,
+        )
+    if not invitations.issuer_holds(conn, gives):
         raise _gone("its creator may no longer give it (issuer_holds)", row)
 
 
@@ -1635,7 +1648,7 @@ def _consume(conn: Connection, row: Any, client: str) -> tuple[str, str, str, st
     elif row.member_rule:
         _recheck_member_rule(conn, row, project, _active_member(conn, row))
     elif row.placement_id is None:
-        _recheck_creator(conn, row)
+        _recheck_creator(conn, row, _active_member(conn, row))
     agent_id = row.agent_id or _create_for_join(conn, row)
     member = conn.execute(
         select(t.membership).where(
