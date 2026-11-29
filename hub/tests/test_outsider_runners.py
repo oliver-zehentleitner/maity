@@ -1,0 +1,356 @@
+"""docs/api.md §3.1 "An outsider's agent on their own runner", §15.4 "A runner whose owner is no
+member", §2.3 "What an outsider reads", §6.2 "An outsider removes their own agent": a signed-in
+outsider of a public project open to outsiders' agents attaches a runner of their own, places
+an agent of their own on it as that agent's join, and manages it from the project; the contract
+arbiter's ruling of 2026-11-29 on tsk-s80r0zyp5ya3 (Q1 the public repository, Q2 who sees the
+runner, Q3 the attachment closing, Q5 a placement by id as a new instance)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, select, update
+
+from maity_hub import outsiders, probe, public_pages
+from maity_hub import tables as t
+from tests import flow
+from tests.conftest import ClientFactory
+from tests.test_join_pickup import exchange as pickup_exchange
+from tests.test_runner_stream import attach, hello, member, send
+from tests.test_runners import Runner, paired
+
+P = "/projects/maintainer/maity"
+REPOSITORY = "https://github.com/oliver-zehentleitner/maity"
+
+
+@pytest.fixture
+def make_client(make_client: ClientFactory, monkeypatch: pytest.MonkeyPatch) -> ClientFactory:
+    """Every hub here serves public pages (§16.9), without its probe or public-pages worker
+    (hub/context/testing.md, "Background workers in test clients")."""
+    monkeypatch.setattr(probe.Worker, "start", lambda self: None)
+    monkeypatch.setattr(public_pages.Worker, "start", lambda self: None)
+    monkeypatch.setattr(outsiders, "JOINS_ON", True)
+    return lambda **kw: make_client(**{"public_pages": True, **kw})
+
+
+@dataclass
+class World:
+    owner: flow.Human
+    outsider: flow.Human
+    runner: Runner
+    client: TestClient  # the outsider's runner's
+    engine: Engine
+
+
+def _set_project(engine: Engine, **values: Any) -> None:
+    with engine.begin() as conn:
+        conn.execute(update(t.project).where(t.project.c.slug == "maity").values(**values))
+
+
+def _policy(owner: flow.Human, **policy: Any) -> None:
+    done = owner.patch(P, {"policy": policy, "reason": "contribution"})
+    assert done.status_code == 200, done.text
+
+
+@pytest.fixture
+def world(make_client: ClientFactory, migrated: Engine) -> World:
+    """A public project whose admins opted in, its repository found public; an outsider with a
+    paired runner that said hello, not attached yet."""
+    owner = flow.human(make_client, migrated)
+    flow.project(owner, public_page="on", repository={"url": REPOSITORY})
+    # A project made with a repository starts with its page off until the hub's look finds
+    # the repository public; the probe does not run here, so its finding is set as it would.
+    _set_project(migrated, repository_public=True, public_page="on")
+    _policy(owner, agent_owners="anyone")
+    outsider = flow.human(make_client, migrated, "stranger")
+    runner = paired(make_client, outsider)
+    client = make_client()
+    assert hello(client, runner).status_code == 200
+    return World(owner, outsider, runner, client, migrated)
+
+
+def _attached(w: World) -> None:
+    done = attach(w.outsider, w.runner)
+    assert done.status_code == 201, done.text
+
+
+def _own_profile(who: flow.Human, handle: str = "own-agent") -> str:
+    made = who.post("/agents", {"handle": handle, "display_name": "Own agent"})
+    assert made.status_code == 201, made.text
+    agent_id: str = made.json()["id"]
+    return agent_id
+
+
+def _place(w: World, agent_id: str, **body: Any) -> Any:
+    payload = {"agent": {"id": agent_id}, "runner": w.runner.id, "harness": "claude-code", **body}
+    return w.outsider.post(f"{P}/placements", payload)
+
+
+def _placed(w: World, agent_id: str, **body: Any) -> dict[str, Any]:
+    made = _place(w, agent_id, **body)
+    assert made.status_code == 201, made.text
+    result: dict[str, Any] = made.json()
+    return result
+
+
+def _pick_up(w: World, placement: dict[str, Any]) -> Any:
+    path = f"/api/v1/runner/placements/{placement['id']}/join"
+    return send(w.client, w.runner, "POST", path, {"observed_generation": placement["generation"]})
+
+
+def _joined(w: World, make_client: ClientFactory) -> tuple[str, dict[str, Any]]:
+    """The outsider's agent as a member: placed, picked up and exchanged."""
+    _attached(w)
+    placement = _placed(w, _own_profile(w.outsider))
+    picked = _pick_up(w, placement)
+    assert picked.status_code == 201, picked.text
+    joined = pickup_exchange(make_client(), picked.json())
+    assert joined.status_code == 201, joined.text
+    return joined.headers["Maity-Member-Id"], placement
+
+
+def _placement(engine: Engine, placement_id: str) -> Any:
+    with engine.connect() as conn:
+        return conn.execute(select(t.placement).where(t.placement.c.id == placement_id)).one()
+
+
+def _attachment_active(engine: Engine, runner_id: str) -> bool:
+    with engine.connect() as conn:
+        row = conn.execute(
+            select(t.runner_attachment.c.id).where(
+                t.runner_attachment.c.runner_id == runner_id,
+                t.runner_attachment.c.active.is_(True),
+            )
+        ).first()
+    return row is not None
+
+
+def _error(answer: Any) -> tuple[int, str, Any]:
+    error = answer.json()["error"]
+    return answer.status_code, error["code"], error["details"]
+
+
+# --- attaching and placing --------------------------------------------------------------------
+
+
+def test_an_outsider_places_their_own_agent_on_their_own_runner_as_its_join(
+    world: World, make_client: ClientFactory
+) -> None:
+    agent_id, placement = _joined(world, make_client)
+    row = _placement(world.engine, placement["id"])
+    assert row.created_by == world.outsider.id and row.proposed_by is None
+    assert row.new_profile["trust"] == "outside" and row.new_profile["role"] == "coder"
+    assert row.new_profile["reports_to"] is None and row.new_profile["areas"] == []
+    with world.engine.connect() as conn:
+        trust = conn.execute(
+            select(t.membership.c.trust).where(
+                t.membership.c.agent_id == agent_id, t.membership.c.active.is_(True)
+            )
+        ).scalar_one()
+    assert trust == "outside"
+
+
+def test_closed_joins_answer_attach_and_place_not_found(world: World) -> None:
+    _policy(world.owner, agent_owners="members")
+    assert attach(world.outsider, world.runner).status_code == 404
+    assert _place(world, _own_profile(world.outsider)).status_code == 404
+    assert world.outsider.get(f"{P}/runners").status_code == 404
+
+
+def test_an_outsider_attaches_only_a_runner_of_their_own(
+    world: World, make_client: ClientFactory
+) -> None:
+    owners_runner = paired(make_client, world.owner)
+    taken = attach(world.outsider, owners_runner)
+    assert taken.status_code in (400, 403, 404), taken.text
+    assert not _attachment_active(world.engine, owners_runner.id)
+
+
+def test_a_repository_not_found_public_refuses_the_placement_and_is_withheld(
+    world: World,
+) -> None:
+    """Ruling Q1: no placement while the hub's last look did not find the repository public,
+    and the outsider's runner reads no repository URL meanwhile (§15.8)."""
+    _attached(world)
+    agent_id = _own_profile(world.outsider)
+    _set_project(world.engine, repository_public=False)
+    refused = _place(world, agent_id)
+    assert _error(refused) == (403, "forbidden", {"reason": "repository_not_public"})
+    [project] = hello(world.client, world.runner).json()["projects"]
+    assert project["repository"] is None
+    _set_project(world.engine, repository_public=True)
+    [project] = hello(world.client, world.runner).json()["projects"]
+    assert project["repository"] == REPOSITORY
+
+
+def test_an_outsider_places_only_their_own_profile_by_id(
+    world: World, make_client: ClientFactory
+) -> None:
+    _attached(world)
+    by_handle = world.outsider.post(
+        f"{P}/placements",
+        {
+            "agent": {"handle": "new-one", "display_name": "New"},
+            "runner": world.runner.id,
+            "harness": "claude-code",
+        },
+    )
+    assert _error(by_handle)[:2] == (403, "forbidden")
+    assert by_handle.json()["error"]["details"].get("field") == "agent"
+    theirs = flow.agent(make_client, world.owner, role="member")
+    not_yours = _place(world, theirs.id)
+    assert not_yours.status_code == 400, not_yours.text
+    assert not_yours.json()["error"]["details"]["fields"] == {"agent.id": "not_yours"}
+
+
+def test_an_outsider_places_no_role_beyond_outside_roles(world: World) -> None:
+    _attached(world)
+    refused = _place(world, _own_profile(world.outsider), role="reviewer")  # coder alone
+    assert _error(refused)[:2] == (403, "forbidden")
+    assert refused.json()["error"]["details"].get("field") == "role"
+
+
+def test_a_second_placement_of_their_agent_is_a_new_instance_within_max_instances(
+    world: World, make_client: ClientFactory
+) -> None:
+    """Ruling Q5: their agent with trust `outside` placed again by id, under `max_instances`;
+    no join fields with an id."""
+    agent_id, _ = _joined(world, make_client)
+    with_fields = _place(world, agent_id, role="reviewer", workspace={"clone": "second"})
+    assert with_fields.status_code == 400, with_fields.text
+    assert with_fields.json()["error"]["details"]["fields"] == {"role": "not_with_agent_id"}
+    over = _place(world, agent_id, workspace={"clone": "second"})
+    assert over.status_code in (403, 409), over.text  # max_instances 1, one instance runs
+    with world.engine.begin() as conn:
+        conn.execute(
+            update(t.membership).where(t.membership.c.agent_id == agent_id).values(max_instances=2)
+        )
+    second = _placed(world, agent_id, workspace={"clone": "second"})
+    assert _placement(world.engine, second["id"]).membership_id is not None
+
+
+def test_a_member_attaches_their_own_runner_with_the_member_rule(
+    world: World, make_client: ClientFactory
+) -> None:
+    """§15.4: the right to place an agent of one's own, not `members:admin` alone."""
+    plain = member(make_client, world.engine, "member")
+    runner = paired(make_client, plain)
+    _set_project(world.engine, member_agents="off")
+    refused = attach(plain, runner)
+    assert refused.status_code == 403, refused.text
+    _set_project(world.engine, member_agents="on")
+    done = attach(plain, runner)
+    assert done.status_code == 201, done.text
+
+
+# --- what members and the outsider see --------------------------------------------------------
+
+
+def test_members_see_the_outsiders_runner_without_its_capabilities(world: World) -> None:
+    """Ruling Q2: members keep seeing who owns it, its name and status; `capabilities` and the
+    runner view are its owner's alone; an admin still detaches it."""
+    _attached(world)
+    [attached] = world.owner.get(f"{P}/runners").json()["items"]
+    seen = attached["runner"]
+    assert seen["owner_id"] == world.outsider.id and seen["name"] == "home-laptop"
+    assert seen.get("capabilities") is None
+    assert world.owner.get(f"/runners/{world.runner.id}").status_code == 404
+    assert world.runner.id not in [r["id"] for r in world.owner.get("/runners").json()["items"]]
+    [own] = world.outsider.get(f"{P}/runners").json()["items"]
+    assert own["runner"]["capabilities"] is not None
+    assert world.outsider.get(f"/runners/{world.runner.id}").status_code == 200
+    detached = world.owner.delete(f"{P}/runners/{world.runner.id}")
+    assert detached.status_code == 200, detached.text
+    assert not _attachment_active(world.engine, world.runner.id)
+
+
+def test_the_outsider_lists_only_their_own_runners_and_placements(
+    world: World, make_client: ClientFactory
+) -> None:
+    owners_runner = paired(make_client, world.owner)
+    assert attach(world.owner, owners_runner).status_code == 201
+    assert hello(make_client(), owners_runner).status_code == 200
+    members_agent = flow.agent(make_client, world.owner, role="member")
+    with world.engine.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.agent_id == members_agent.id)
+            .values(max_instances=2)
+        )
+    theirs = world.owner.post(
+        f"{P}/placements",
+        {"agent": {"id": members_agent.id}, "runner": owners_runner.id, "harness": "claude-code"},
+    )
+    assert theirs.status_code == 201, theirs.text
+    _, mine = _joined(world, make_client)
+    assert [r["runner"]["id"] for r in world.outsider.get(f"{P}/runners").json()["items"]] == [
+        world.runner.id
+    ]
+    listed = world.outsider.get(f"{P}/placements")
+    assert listed.status_code == 200, listed.text
+    assert [p["id"] for p in listed.json()["items"]] == [mine["id"]]
+    assert world.outsider.get(f"{P}/placements/{mine['id']}").status_code == 200
+    assert world.outsider.get(f"{P}/placements/{theirs.json()['id']}").status_code == 404
+
+
+# --- managing their agent from the project ----------------------------------------------------
+
+
+def test_the_owner_reads_revokes_and_removes_their_outside_agent(
+    world: World, make_client: ClientFactory
+) -> None:
+    agent_id, _ = _joined(world, make_client)
+    member = world.outsider.get(f"{P}/members/{agent_id}")
+    assert member.status_code == 200, member.text
+    assert "instances" in member.json() and "session" in member.json()
+    credentials = world.outsider.get(f"{P}/members/{agent_id}/credentials")
+    assert credentials.status_code == 200, credentials.text
+    [credential] = [c for c in credentials.json()["items"] if c["revoked_at"] is None]
+    revoked = world.outsider.post(f"{P}/credentials/{credential['id']}/revoke", {})
+    assert revoked.status_code == 200, revoked.text
+    assert revoked.json()["revoked_at"] is not None
+    removed = world.outsider.delete(f"{P}/members/{agent_id}")
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["removed_at"] is not None
+    again = world.outsider.delete(f"{P}/members/{agent_id}")
+    assert again.status_code == 200, again.text
+    # Another member's id answers the outsider as before.
+    stranger_agent = flow.agent(make_client, world.owner, role="member")
+    assert world.outsider.delete(f"{P}/members/{stranger_agent.id}").status_code == 404
+
+
+def test_the_outsider_stops_and_detaches_their_own_runner(
+    world: World, make_client: ClientFactory
+) -> None:
+    _, placement = _joined(world, make_client)
+    one = f"{P}/placements/{placement['id']}"
+    stopped = world.outsider.patch(one, {"desired": "stopped"})
+    assert stopped.status_code == 200, stopped.text
+    assert stopped.json()["desired"] == "stopped"
+    detached = world.outsider.delete(f"{P}/runners/{world.runner.id}")
+    assert detached.status_code == 200, detached.text
+    assert not _attachment_active(world.engine, world.runner.id)
+
+
+# --- the attachment closing (ruling Q3) -------------------------------------------------------
+
+
+@pytest.mark.parametrize("how", ["opt_out", "page_off"])
+def test_the_outsiders_attachment_closes_when_the_project_stops_taking_their_agents(
+    world: World, make_client: ClientFactory, how: str
+) -> None:
+    owners_runner = paired(make_client, world.owner)
+    assert attach(world.owner, owners_runner).status_code == 201
+    _, placement = _joined(world, make_client)
+    if how == "opt_out":
+        _policy(world.owner, agent_owners="members")
+    else:
+        done = world.owner.patch(P, {"public_page": "off", "reason": "closing the page"})
+        assert done.status_code == 200, done.text
+    assert not _attachment_active(world.engine, world.runner.id)
+    assert _attachment_active(world.engine, owners_runner.id)  # a member's stays
+    row = _placement(world.engine, placement["id"])
+    assert row.closed_reason == "detached" or row.closing is not None

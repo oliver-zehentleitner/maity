@@ -22,6 +22,7 @@ from sqlalchemy import Connection, insert, select, update
 from starlette.concurrency import run_in_threadpool
 
 from maity_hub import (
+    agent_owners,
     allowed_projects,
     availability,
     clock,
@@ -33,6 +34,7 @@ from maity_hub import (
     ktw_skill,
     longpoll,
     namespace,
+    outsiders,
     wakeups,
 )
 from maity_hub import placements as pl
@@ -51,7 +53,9 @@ from maity_hub.runners import (
     listening_key,
     load_runner,
     open_requests,
+    repository_for,
 )
+from maity_hub.scopes import OUTSIDE
 from maity_hub.views import event_views
 
 router = APIRouter()
@@ -257,12 +261,15 @@ def _settle_requests(conn: Connection, runner_id: str, capabilities: Capabilitie
 def _projects(conn: Connection, runner_id: str) -> list[dict[str, Any]]:
     """The projects a runner reads: attached, or with an active placement of it (§15.8)."""
     ids = pl.reading_projects(conn, runner_id)
+    owner_id = conn.execute(select(t.runner.c.owner_id).where(t.runner.c.id == runner_id)).scalar()
     rows = conn.execute(
         namespace.join_owner(
             select(
+                t.project.c.id,
                 t.project.c.slug,
                 t.project.c.name,
                 t.project.c.repository_url,
+                t.project.c.repository_public,
                 namespace.owner_handle().label("handle"),
             )
         )
@@ -274,7 +281,8 @@ def _projects(conn: Connection, runner_id: str) -> list[dict[str, Any]]:
             "slug": r.slug,
             "full_name": f"{r.handle}/{r.slug}",
             "name": r.name,
-            "repository": r.repository_url,
+            # Withheld from an outsider's runner while not found public (§15.8, ruling Q1).
+            "repository": repository_for(conn, r, owner_id),
         }
         for r in rows
     ]
@@ -790,6 +798,23 @@ def _join_fields(conn: Connection, placement: Any) -> tuple[dict[str, Any], str]
         member = conn.execute(
             select(t.membership).where(t.membership.c.id == placement.membership_id)
         ).one()
+        if member.trust == OUTSIDE and not agent_owners.owner_is_member(
+            conn, placement.project_id, placement.created_by
+        ):
+            # An outsider's agent placed by its owner, no member (§3.1, "An outsider's agent on
+            # their own runner"; ruling Q5): the owner may still add an instance as their join
+            # would.
+            project = conn.execute(
+                select(t.project).where(t.project.c.id == placement.project_id)
+            ).one()
+            stored = SimpleNamespace(
+                project_id=placement.project_id,
+                created_by=placement.created_by,
+                agent_id=member.agent_id,
+                role=member.role,
+            )
+            if outsiders.still_holds(conn, stored, project, member) is not None:
+                raise _pickup_refused("creator_lacks_authority")
         replaces = None
         if placement.rejoin and placement.credential_id is not None:
             old = conn.execute(

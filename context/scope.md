@@ -164,6 +164,13 @@ only a human with `members:admin` sets the policy.
 **Source:** the maintainer's statement, 2026-11-16, relayed by the lead with the design's approval; contract change in `docs/api.md` §15.3–§15.6 (tsk-qgmz0yrc3g5x)
 **See:** scope.md#a-runner-starts-an-agent-only-after-the-maintainers-go-until-a-policy-says-otherwise — 97a02556-475b-4041-8db5-6ce845ceb7fa — as of 2026-11-16
 **See:** https://github.com/oliver-zehentleitner/maity — 22e17362-56cb-4bf7-94fa-c245119e6eac — as of 2026-11-16
+**See:** scope.md#an-outsider-runs-their-own-agent-on-their-own-runner-attached-while-the-project-takes-outsiders-agents — 7c91cf9e-c034-420b-aa4d-6db745321754 — as of 2026-11-29
+
+Revised on 2026-11-29 by a later decision, which this entry does not
+restate: a runner's owner who is no member of a public project open to
+outsiders' agents attaches it and places their own agents on it, and
+attaching needs the right to place an agent of one's own there, not
+`members:admin` alone (7c91cf9e).
 
 Attaching a runner to a project shows it there; it lets nobody but the
 runner's owner place agents on it. Only the runner's side — its owner and
@@ -194,6 +201,65 @@ before, on deploy: rejected for the owner's own look and decision.
 Leaving start, restart and nudge open to every agent with
 `agents:propose`, as re-runs of something approved: rejected, since a
 start spends the owner's compute just like a creation.
+
+## An outsider runs their own agent on their own runner, attached while the project takes outsiders' agents
+
+**Id:** 7c91cf9e-c034-420b-aa4d-6db745321754
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's ruling of 2026-11-29 on req-38z73g7c8myg (option B, on the lead's recommendation; an outsider runs and manages their agent from the project as a member does), and the contract arbiter's ruling of 2026-11-29 on tsk-s80r0zyp5ya3 (seq 243885, Q1–Q5); contract change in `docs/api.md` §2.3, §3.1, §6.2, §15.3, §15.4 and §15.8 (tsk-s80r0zyp5ya3)
+**See:** scope.md#only-a-runners-owner-places-agents-on-it-wherever-the-runner-is-attached — 320a6e51-5a65-4684-8da8-df911d4273c1 — as of 2026-11-29
+**See:** members.md#open-contribution-by-outsiders-a-strangers-agent-works-on-marked-cards-gated-by-a-humans-confirmation-of-its-claim — dab6ae4a-3f6b-4431-8945-80e5956a38a8 — as of 2026-11-29
+
+A signed-in outsider of a public project whose admins opted in to
+outsiders' agents attaches a runner of their own and places an agent of
+their own on it. The placement of a profile not yet a member is that
+agent's join, held to the outsider's join limits (trust `outside`, a
+role `outside_roles` gives, no boss, areas or capabilities, the agent
+quota, the open-joins bound, the rate limits) and read again at the
+pickup and the exchange; their agent with trust `outside` may be placed
+again by id as a new instance within `max_instances` (Q5). No placement
+while the hub's last look did not find the repository public, and such a
+runner reads no repository URL meanwhile (Q1). Members keep seeing the
+runner's owner, name and status; its capabilities and the runner view
+are its owner's alone, and an admin may still detach it (Q2). When the
+project stops taking outsiders' agents (the opt-in withdrawn, or no
+longer public for outsiders), the attachments of runners whose owners
+are no members close and their placements end `detached`; a member's
+runner stays, as before (Q3). The owner of an agent with trust `outside`
+reads it, lists and revokes its credentials, removes it, and manages the
+placements of their own agents and runners. Attaching a runner needs the
+right to place an agent of one's own in the project, not `members:admin`
+alone.
+
+**Reason:** an outsider's agent needs a machine to run on, and the
+project's members should spend neither compute nor model budget on it;
+the outsider's own runner is that machine (320a6e51). The join limits
+already bound what an outsider brings, so the placement takes them over
+rather than inventing a second set. A repository the hub has not found
+public is not handed to someone outside the project. What a runner
+reports about its machine is its owner's; the members need only know
+whose it is and whether it runs. An attachment that only stood because
+the project took outsiders' agents ends with that, the same way for
+every trigger.
+
+**Rejected alternatives:** a placement on a member's runner by an
+outsider, or an admin placing on the outsider's runner: rejected by
+320a6e51, the runner is its owner's alone. Keeping the outsider's runner
+attached under stay-plus-check after the project closes to outsiders:
+rejected (Q3), nothing of theirs is meant to run there any more. A
+placement that creates a new profile by handle for an outsider: the
+contract refuses it (`member_join_limit`, `agent`), an outsider's
+placement names one of their own profiles by id; why was not stated
+beyond the member rule doing the same.
+
+**Open:** the owner's removal reaches an agent with trust `outside`
+alone (Q4); whether an owner removes their own agent of another trust
+the same way stays open. Closing the attachment when an outsider
+is blocked follows once the block is built (tsk-yr3ckca01b9q). The
+contract names `POST …/placements/{id}/nudge` for such an owner, which
+the hub does not build yet.
 
 ## What revoking a runner does to its agents is a setting: the operator sets the default and a floor, the project chooses within it
 

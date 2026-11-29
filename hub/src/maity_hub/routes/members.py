@@ -220,7 +220,11 @@ def load_member(conn: Connection, membership_id: str) -> dict[str, Any]:
     return member_view(conn, row, briefing=True)
 
 
-def member_as_read(conn: Connection, mine: Membership, row: Any) -> dict[str, Any]:
+def member_as_read(
+    conn: Connection,
+    mine: Membership | access.OutsideOwner | access.OutsideReader,
+    row: Any,
+) -> dict[str, Any]:
     """The member view `GET …/members/{id}` gives `mine` (§6.2): the briefing to the member
     itself and to `members:admin`; `owner`, `credentials`, `shared_environment` and
     `owner_preferences` to `members:admin` and to the agent's owner; a human's links where
@@ -644,9 +648,18 @@ def list_briefings(slug: str, member_id: str, request: Request, caller: AnyCalle
 @access.outside_read
 def get_member(slug: str, member_id: str, request: Request, caller: AnyCaller) -> JSONResponse:
     with engine_of(request).begin() as conn:
-        mine = access.reader(conn, caller, slug)
+        try:
+            mine = access.reader(conn, caller, slug)
+        except ApiError as missing:
+            # The owner of an agent with trust `outside` reads it as a member reads an agent
+            # of their own, also where the project is not public (§2.3, "What an outsider
+            # reads"; tsk-s80r0zyp5ya3).
+            owned = _outside_agent_of(conn, caller, slug, member_id, missing)
+            return JSONResponse(member_as_read(conn, owned[0], owned[1]))
         mine.require("project:read")
         row = member_row(conn, mine.project.id, member_id)
+        if isinstance(mine, access.OutsideReader) and _owns_outside(conn, caller, row):
+            return JSONResponse(member_as_read(conn, mine, row))
         # Its own row an agent with trust `outside` reads as a member does (§2.3 "Outside").
         if isinstance(mine, access.OutsideReader) or (
             access.reads_from_outside(mine) and row.id != mine.id
@@ -661,6 +674,40 @@ def get_member(slug: str, member_id: str, request: Request, caller: AnyCaller) -
             picture = outside_pictures(conn, {row.id: people[row.id]})[row.id]
             return JSONResponse(outside_member_view(view, row, named, picture=picture))
         return JSONResponse(member_as_read(conn, mine, row))
+
+
+def _owns_outside(conn: Connection, caller: Caller, row: Any) -> bool:
+    """The caller is the human who owns the agent member `row`, whose trust is `outside`."""
+    return bool(row.trust == OUTSIDE and instances.owns_agent(conn, caller, row))
+
+
+def _outside_agent_of(
+    conn: Connection,
+    caller: Caller,
+    slug: str,
+    member_id: str,
+    missing: ApiError,
+    *,
+    removed: bool = False,
+) -> tuple[access.OutsideOwner, Any]:
+    """Once the caller's membership was not found (`missing`): the caller as an
+    `access.OutsideOwner` and the agent member `member_id` names, when it has trust `outside`
+    and the caller owns it (§2.3, "What an outsider reads": the calls such an owner keeps,
+    tsk-s80r0zyp5ya3); `removed` reads a removed membership too, for a repeated `DELETE`.
+    Otherwise `missing` again, as before."""
+    if missing.code != "not_found" or caller.kind != "human" or caller.bridge is not None:
+        raise missing
+    project = namespace.resolve(conn, slug)
+    if project is None or caller.human_id is None:
+        raise missing
+    try:
+        row = (member_row_or_removed if removed else member_row)(conn, project.id, member_id)
+    except ApiError:
+        raise missing from None
+    if not _owns_outside(conn, caller, row):
+        raise missing
+    human = str(caller.human_id)
+    return access.OutsideOwner(project, human, access.OutsideRow(human)), row
 
 
 # The keys of a member view an outsider reads (§2.3), an allow-list as the project's
@@ -1739,12 +1786,27 @@ def _leaving(mine: Membership, target: Any) -> bool:
 @router.delete("/projects/{owner}/{slug}/members/{member_id}")
 def remove_member(slug: str, member_id: str, request: Request, caller: AnyCaller) -> JSONResponse:
     def action(conn: Connection) -> idempotency.Outcome:
-        mine = membership(conn, caller, slug)
+        try:
+            mine = membership(conn, caller, slug)
+        except ApiError as missing:
+            # The owner of an agent with trust `outside`, no member, removes it (§6.2, "An
+            # outsider removes their own agent").
+            owner, target = _outside_agent_of(conn, caller, slug, member_id, missing, removed=True)
+            return _owner_removes(conn, caller, owner.project, target, None)
         agent_admin = mine.kind == "agent" and in_admin_team(mine.trust, mine.role)
         target = member_row_or_removed(conn, mine.project.id, member_id)
         leaving = _leaving(mine, target)
         if mine.kind == "agent" and target.agent_id is None:  # whatever the agent's role
             raise humans_only("an agent never removes a human's membership")
+        if (
+            not leaving
+            and not agent_admin
+            and not mine.may("members:admin")
+            and mine.kind == "human"
+            and _owns_outside(conn, caller, target)
+        ):
+            # A member who owns an agent with trust `outside` removes it too (§6.2).
+            return _owner_removes(conn, caller, mine.project, target, mine.id)
         # Leaving needs no `members:admin` and is not `owner_only` (that is removing
         # another owner). The last owner and the namespace owner still cannot.
         if not leaving and not agent_admin:
@@ -1770,6 +1832,26 @@ def remove_member(slug: str, member_id: str, request: Request, caller: AnyCaller
         return idempotency.Outcome(200, "member", str(target.id), load_member(conn, str(target.id)))
 
     return idempotency.run(engine_of(request), request, caller, action)
+
+
+def _owner_removes(
+    conn: Connection, caller: Caller, project: Any, target: Any, membership_id: int | None
+) -> idempotency.Outcome:
+    """The human who owns an agent with trust `outside` removes it from the project, member or
+    not, without `members:admin` and without consent (§6.2, "An outsider removes their own
+    agent"; the maintainer's ruling of 2026-11-29, tsk-s80r0zyp5ya3): the removal's cascade
+    unchanged, the owner the `actor`, a repeat answered `200` as it is."""
+    if target.active is not None:
+        change = Change(
+            project,
+            line.owner_actor(caller, membership_id),
+            caller.principal_id,
+            caller.principal_id,
+            caller.credential_id,
+            caller.via,
+        )
+        apply_remove(conn, change, target)
+    return idempotency.Outcome(200, "member", str(target.id), load_member(conn, str(target.id)))
 
 
 class IsolateIn(Strict):
@@ -1859,8 +1941,14 @@ def list_credentials(
     slug: str, member_id: str, request: Request, caller: AnyCaller
 ) -> JSONResponse:
     with engine_of(request).begin() as conn:
-        mine = membership(conn, caller, slug)
-        if access.reads_from_outside(mine):
+        try:
+            mine: Any = membership(conn, caller, slug)
+        except ApiError as missing:
+            # The owner of an agent with trust `outside` lists its credentials (§2.3, §10).
+            mine, target = _outside_agent_of(conn, caller, slug, member_id, missing, removed=True)
+        if isinstance(mine, access.OutsideOwner):
+            pass  # `target` is its own agent, read above
+        elif access.reads_from_outside(mine):
             if mine.bridged or member_id != mine.principal_id:
                 raise not_found()
             target = mine.row
@@ -1892,7 +1980,10 @@ def revoke_credential(
     slug: str, credential_id: str, body: RevokeIn, request: Request, caller: AnyCaller
 ) -> JSONResponse:
     def action(conn: Connection) -> idempotency.Outcome:
-        mine = membership(conn, caller, slug)
+        try:
+            mine: Any = membership(conn, caller, slug)
+        except ApiError as missing:
+            mine = _credential_owner_outside(conn, caller, slug, credential_id, missing)
         row = conn.execute(
             instances.credential_rows()
             .add_columns(t.membership.c.project_id)
@@ -1923,10 +2014,35 @@ def revoke_credential(
                 "credential_revoked",
                 [f"member:{row.agent_id}", "trust:owner"],
                 {"credential_id": credential_id, "reason": reason},
-                actor=caller.actor(mine.id),
+                actor=line.owner_actor(caller, None if mine.id == -1 else mine.id),
                 subject=("credential", credential_id),
             )
         key = credential_key(credential_id, row.membership_id)
         return idempotency.Outcome(200, "credential", key, load_credential(conn, key))
 
     return idempotency.run(engine_of(request), request, caller, action)
+
+
+def _credential_owner_outside(
+    conn: Connection, caller: Caller, slug: str, credential_id: str, missing: ApiError
+) -> access.OutsideOwner:
+    """Once the caller's membership was not found: the caller as an `access.OutsideOwner`
+    when the credential is attached in the project to an agent with trust `outside` they own
+    (§2.3, §10; tsk-s80r0zyp5ya3); otherwise `missing` again, as before."""
+    if missing.code != "not_found":
+        raise missing
+    project = namespace.resolve(conn, slug)
+    if project is None:
+        raise missing
+    member_id = conn.execute(
+        select(t.membership.c.agent_id)
+        .join(t.instance_attachment, t.instance_attachment.c.membership_id == t.membership.c.id)
+        .where(
+            t.instance_attachment.c.credential_id == credential_id,
+            t.membership.c.project_id == project.id,
+        )
+    ).scalar()
+    if member_id is None:
+        raise missing
+    owner, _ = _outside_agent_of(conn, caller, slug, str(member_id), missing, removed=True)
+    return owner

@@ -950,6 +950,11 @@ def admission_holds(conn: Connection, row: Any) -> bool:
     ).scalar()
     if owner is None or owner != row.created_by:
         return False
+    if row.trust == OUTSIDE:
+        # An outsider's placement is their agent's join (§3.1, "An outsider's agent on their
+        # own runner"): checked again as the outsider's join is at its exchange.
+        project = conn.execute(select(t.project).where(t.project.c.id == row.project_id)).one()
+        return outsiders.still_holds(conn, row, project, _active_member(conn, row)) is None
     creator = conn.execute(
         select(t.membership.c.trust, t.membership.c.role_base).where(
             t.membership.c.project_id == row.project_id,

@@ -16,8 +16,11 @@ one predicate the read paths ask, and its calls to the project are `OUTSIDE_AGEN
 `OUTSIDE_AGENT_WRITES`, refused `not_found` otherwise where its call's membership is resolved
 (`refuse_outside_call`, from `deps`). A human who
 owns an agent or a runner in the project passes the gate on `OWNER_CALLS` alone (§1.3), and
-reads not-done `security` cards no more than any outsider does (`public_cards.shown`). The
-joins routes for an outsider's own agent (`OUTSIDE_JOINS`, §3.1) pass the gate only while
+reads not-done `security` cards no more than any outsider does (`public_cards.shown`); on
+the placement, credential and removal routes such an owner of an agent with trust `outside`
+or of a runner attached there is an `OutsideOwner`, scoped to their own agents and runners
+(`outside_owner`). The joins routes for an outsider's own agent, attaching a runner of their
+own and placing an agent on it (`OUTSIDE_JOINS`, §3.1, §15.4) pass the gate only while
 `outsiders.joins_open` holds for the project.
 """
 
@@ -350,6 +353,20 @@ OWNER_CALLS = frozenset(
         # The placements on its runner (§15.3, §15.6).
         ("PATCH", f"{API_PROJECT}/placements/{{placement_id}}"),
         ("DELETE", f"{API_PROJECT}/placements/{{placement_id}}"),
+        # The owner of an agent with trust `outside` manages it from outside (§2.3, the
+        # maintainer's ruling of 2026-11-29, tsk-s80r0zyp5ya3): its credentials (§10), its
+        # removal (§6.2, "An outsider removes their own agent"), and the placements of its
+        # own profiles and runners, which each route scopes to them (`routes/placements`).
+        ("GET", f"{API_PROJECT}/members/{{member_id}}/credentials"),
+        ("POST", f"{API_PROJECT}/credentials/{{credential_id}}/revoke"),
+        ("DELETE", f"{API_PROJECT}/members/{{member_id}}"),
+        ("GET", f"{API_PROJECT}/placements"),
+        ("GET", f"{API_PROJECT}/placements/{{placement_id}}"),
+        ("GET", f"{API_PROJECT}/placements/{{placement_id}}/reports"),
+        ("POST", f"{API_PROJECT}/placements/{{placement_id}}/restart"),
+        ("POST", f"{API_PROJECT}/placements/{{placement_id}}/workspace/remove"),
+        # A runner's owner detaches their runner whatever the opt-in says (§15.4).
+        ("DELETE", f"{API_PROJECT}/runners/{{runner_id}}"),
     }
 )
 
@@ -363,6 +380,13 @@ OUTSIDE_JOINS = frozenset(
         ("POST", f"{API_PROJECT}/joins"),
         ("GET", f"{API_PROJECT}/joins"),
         ("DELETE", f"{API_PROJECT}/joins/{{join_id}}"),
+        # Under the same condition, an outsider's own runner and the placement that is their
+        # agent's join (§2.3, §3.1 "An outsider's agent on their own runner", §15.4): the
+        # routes read the caller as an `outsiders.Outsider` (`routes/runners`,
+        # `routes/placements`).
+        ("POST", f"{API_PROJECT}/runners"),
+        ("GET", f"{API_PROJECT}/runners"),
+        ("POST", f"{API_PROJECT}/placements"),
     }
 )
 
@@ -414,6 +438,65 @@ class OutsideReader:
     def require(self, scope: str) -> None:
         if not self.may(scope):
             raise not_found()
+
+
+@dataclass(frozen=True)
+class OutsideOwner:
+    """A human, no member of the project, who owns an agent with trust `outside` in it or a
+    runner attached to it, on the placement routes `OWNER_CALLS` opens to such an owner (§2.3,
+    "What an outsider reads"; §15.6). No `Membership`: it holds no scope (`may` answers no to
+    all), and each route shows and lets it act on the placements of its own agent profiles
+    and of its own runners alone (`routes/placements`)."""
+
+    project: Any
+    principal_id: str
+    row: OutsideRow = field(repr=False)
+    kind: str = "human"
+    id: int = -1
+    trust: None = None
+    role: None = None
+    role_base: None = None
+    instance: None = None
+    bridged: bool = False
+    go: None = None
+
+    def may(self, _scope: str) -> bool:
+        return False
+
+    def require(self, _scope: str) -> None:
+        raise not_found()
+
+
+def outside_owner(conn: Connection, caller: Caller, slug: str) -> OutsideOwner:
+    """The caller as an `OutsideOwner` of the project `slug` names, once `membership` found
+    no membership: a human (never an agent, bridge or runner) with no active membership there
+    who owns an agent with trust `outside` in it (`owns_outside_agent`), or a runner attached to
+    it (`attaches_a_runner`) while the project takes outsiders' agents (`outsiders.joins_open`).
+    Otherwise `not_found`, as for any non-member."""
+    if caller.kind != "human" or caller.human_id is None or caller.bridge is not None:
+        raise not_found()
+    project = namespace.resolve(conn, slug)
+    if project is None:
+        raise not_found()
+    human_id = str(caller.human_id)
+    member = conn.execute(
+        select(t.membership.c.id).where(
+            t.membership.c.project_id == project.id,
+            t.membership.c.human_id == human_id,
+            t.membership.c.active.is_(True),
+        )
+    ).first()
+    if member is not None:
+        raise not_found()
+    if owns_outside_agent(conn, project.id, human_id):
+        return OutsideOwner(project, human_id, OutsideRow(human_id))
+    from maity_hub import outsiders  # it reads the public pages' modules at call time
+
+    # A runner of their own reads as an outsider's only while their joins are open: a former
+    # member whose runner stays attached keeps the stop and the removal alone (§15.6).
+    if not (attaches_a_runner(conn, project.id, human_id) and outsiders.joins_open(conn, project)):
+        raise not_found()
+    return OutsideOwner(project, human_id, OutsideRow(human_id))
 
 
 def reader(conn: Connection, caller: Caller, slug: str) -> Membership | OutsideReader:
@@ -671,7 +754,39 @@ def _owns_a_part(conn: Connection, project_id: str, human_id: str) -> bool:
         .where(t.placement.c.project_id == project_id, t.runner.c.owner_id == human_id)
         .limit(1)
     ).first()
-    return runner is not None
+    return runner is not None or attaches_a_runner(conn, project_id, human_id)
+
+
+def attaches_a_runner(conn: Connection, project_id: str, human_id: str) -> bool:
+    """Whether the human owns a runner attached to the project now (§15.4)."""
+    found = conn.execute(
+        select(t.runner_attachment.c.id)
+        .join(t.runner, t.runner.c.id == t.runner_attachment.c.runner_id)
+        .where(
+            t.runner_attachment.c.project_id == project_id,
+            t.runner_attachment.c.active.is_(True),
+            t.runner.c.owner_id == human_id,
+        )
+        .limit(1)
+    ).first()
+    return found is not None
+
+
+def owns_outside_agent(conn: Connection, project_id: str, human_id: str) -> bool:
+    """Whether the human owns an agent with an active membership of trust `outside` in the
+    project (§2.3, "What an outsider reads": the calls its owner keeps)."""
+    found = conn.execute(
+        select(t.membership.c.id)
+        .join(t.agent_profile, t.agent_profile.c.id == t.membership.c.agent_id)
+        .where(
+            t.membership.c.project_id == project_id,
+            t.membership.c.active.is_(True),
+            t.membership.c.trust == OUTSIDE,
+            t.agent_profile.c.owner_id == human_id,
+        )
+        .limit(1)
+    ).first()
+    return found is not None
 
 
 async def gate(
