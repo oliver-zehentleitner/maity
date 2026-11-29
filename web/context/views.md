@@ -1867,9 +1867,9 @@ human adds members. The one chosen (`?project=`, as Members' Invite user
 links it) shows the invitation form and its list. The other projects
 show their lists without a form. Members has two blue buttons at the top,
 Invite user and Join agent; its own invitation form is gone (since 2026-11-12 in the Team page's
-shared head, Join as the Join an agent menu: 79438329). The project
-view `runners` keeps its route and its Settings tab mark, but has no tab:
-the project's Settings links it (since 2026-11-20 a tab of Settings, and the route is gone: 1245c407). `/invite` reads the projects one after
+shared head, Join as the Join an agent button: 79438329, 6a3baa58). The project's
+runners have no project tab: since 2026-11-20 they are a tab of Settings and the old
+`runners` route is gone (1245c407). `/invite` reads the projects one after
 the other and draws again when another project is chosen. A counter
 drops an older pass still reading, as `renderSeq` does in the router;
 without it, two passes append their lists twice.
