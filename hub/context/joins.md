@@ -79,6 +79,24 @@ or factored out, and every later route added to the main app would have to
 be kept off the join host deliberately; with the rewrite, nothing but the
 two token paths can be reached there by construction.
 
+## On the join host, HEAD of a non-token path answers as GET does
+
+**Id:** 84c651b6-afb0-41e2-a852-adbd38386bd9
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-gj1prw0sptwf (a13 production smoke), 2026-11-29
+**See:** joins.md#the-join-host-is-a-path-rewrite-in-the-middleware-not-a-second-app — 605569db-5baa-4fdf-ae94-d730590a354a — as of 2026-11-29
+**Revisit when:** the join host answers HEAD on a token path or an invitation path, or the redirect rules of §1.1 change
+
+`join_host.route` treated only `GET` as a redirect to the public host. `HEAD` on `/` and the other non-token paths fell through to `not_found`, while `GET` on the same paths answered `302` with `Location`. After the a13 production smoke, `HEAD` on those paths answers as `GET` does: the same status and `Location`, and no body. The crawler files stay `404` for both methods. A join token path still answers only `GET` and `POST`; an invitation path still answers only `GET`. Those shapes are refused for any other method before the shared `GET`/`HEAD` redirect, so a `HEAD /{token}` cannot fall through and look like an ordinary other path.
+
+**Reason:** `HEAD` is the method probes and some clients use to check a URL without reading a body. A `404` on a path that `GET` redirects makes the join host look broken to those checks, and the HTTP rule is that `HEAD` carries the same status and headers as `GET`. The join and the invitation stay method-narrow so a `HEAD` cannot be mistaken for the page or the exchange, and so the CLI and curl recipe are unchanged.
+
+**Rejected alternatives:**
+- Registering the redirects as Starlette or FastAPI `GET` routes so the framework would add `HEAD` itself: the join host is not a second app, it is a method check in the middleware rewrite (`605569db`). Adding routes would undo that.
+- Answering `HEAD` like `GET` on a token path (`/{token}`) or on `/i/{token}`: the card was the non-token redirects, and a token path is the join (or the invitation), which §1.1 names as `GET`/`POST` and `GET` only.
+
 ## An invitation's link on the join host is answered by the join router with no lookup; its host is stored on the invitation
 
 **Id:** 63ff4653-7a66-4c81-a178-1d5f8ce6bda0
