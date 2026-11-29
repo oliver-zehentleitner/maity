@@ -8082,6 +8082,20 @@ def registration_admin_step(run: Run, page: Page) -> None:
     no_problems(run, "registration admin")
 
 
+def header_links_whole(page: Page, where) -> None:
+    """On a phone, upright or on its side (≤ 960 px): the tabs a line of their own first, the links and
+    the state under them, every link whole inside the window, none scrolled or cut (tsk-v1hb8543hxa1)."""
+    seen = page.evaluate("""() => { const r = (e) => e.getBoundingClientRect();
+      const t = r(document.querySelector('header nav.views'));
+      const parts = Array.from(document.querySelectorAll('header .project-state a.header-link, header .project-state > .state')).map(r);
+      return { tabs: [t.top, t.bottom], parts: parts.map((p) => [p.top, p.left, p.right]), width: document.documentElement.clientWidth,
+        clipped: Array.from(document.querySelectorAll('header .project-state a.header-link')).filter((a) => a.scrollWidth > a.clientWidth + 1).length }; }""")
+    assert seen["parts"], f"no links or state at {where}: {seen}"
+    assert all(top >= seen["tabs"][1] - 1 for top, _, _ in seen["parts"]), f"a link or the state is not under the tabs at {where}: {seen}"
+    assert all(left >= 0 and right <= seen["width"] + 1 for _, left, right in seen["parts"]), f"a link or the state is cut off at {where}: {seen}"
+    assert not seen["clipped"], f"a link's text is cut at {where}: {seen}"
+
+
 def project_links_step(run: Run, page: Page) -> None:
     """The project's own links (docs/api.md §6.11): set in Project settings against the real
     hub, shown beside the state in the header, refused at the field where the hub refuses them."""
@@ -8105,14 +8119,15 @@ def project_links_step(run: Run, page: Page) -> None:
     docs = page.locator("header .project-state a.header-link", has_text="Docs")
     expect(docs).to_have_attribute("href", "https://docs.example.org/e2e")
     expect(docs).to_have_attribute("aria-label", "Docs (opens in a new tab)")
-    # On a phone the links are one row that scrolls sideways; the state stays in sight beside it,
-    # scrolled to either end (the maintainer, tsk-m9ew7v609fq0).
-    page.set_viewport_size({"width": 360, "height": 780})
-    tops = page.evaluate("Array.from(document.querySelectorAll('header .project-links > a')).map((a) => Math.round(a.getBoundingClientRect().top))")
-    assert len(set(tops)) == 1, f"the project's links wrap at 360 px: {tops}"
+    # On a phone, upright or on its side, the links and the state wrap as one list under the tabs,
+    # every link inside the window, none cut off (tsk-v1hb8543hxa1).
+    for width in (360, 390, 412, 890):
+        page.set_viewport_size({"width": width, "height": 780})
+        header_links_whole(page, width)
     # With a GitHub repository the row holds Repository, Actions and Pull Requests before the own
     # links (tsk-kdkdy864q11r). The e2e project has none, so the project's read is answered with
-    # one for this check alone; still one row at 390 and 360 px, light and dark.
+    # one for this check alone; at 412, 390 and 360 px and on a phone's side (890 px), light and
+    # dark, the links wrap whole under the tabs (tsk-v1hb8543hxa1).
     project_read = re.compile(r"/api/v1/projects/owner/e2e-alpha$")
 
     def repo_on(body) -> None:
@@ -8197,8 +8212,8 @@ def project_links_step(run: Run, page: Page) -> None:
         expect(page).to_have_url(re.compile(re.escape(target["href"]) + r"$"))
         for scheme in ("light", "dark"):
             page.emulate_media(color_scheme=scheme)
-            for width in (390, 360):
-                page.set_viewport_size({"width": width, "height": 780})
+            for width in (412, 390, 360, 890):
+                page.set_viewport_size({"width": width, "height": 780 if width < 600 else 412})
                 page.reload()
                 actions = page.locator("header .project-links a.header-link", has_text="Actions")
                 expect(actions).to_have_attribute("href", "https://github.com/owner/e2e-alpha/actions")
@@ -8207,12 +8222,8 @@ def project_links_step(run: Run, page: Page) -> None:
                   .map((a) => [a.textContent.trim(), Math.round(a.getBoundingClientRect().top)])""")
                 # Docs after the issues link, before Chat and Why (tsk-qeftb8bg0yt6), on the row at phone width.
                 assert [t for t, _ in row][:5] == ["Repository", "Actions", "Pull Requests", "Issues", "Docs"], f"the links' order at {width} px {scheme}: {row}"
-                assert len({top for _, top in row}) == 1, f"the project's links wrap at {width} px {scheme}: {row}"
-                # Two lines on a phone, the tabs first and the block under them, as Tab reaches them
-                # (no flex order, tsk-dradpje67ak1).
-                lines = page.evaluate("""() => { const t = document.querySelector('header nav.views').getBoundingClientRect();
-                  const b = document.querySelector('header .project-state').getBoundingClientRect(); return [t.top, t.bottom, b.top]; }""")
-                assert lines[2] >= lines[1] - 1, f"the links and state are not under the tabs at {width} px {scheme}: {lines}"
+                # The tabs first, the block under them, its links wrapping whole (tsk-v1hb8543hxa1).
+                header_links_whole(page, f"{width} px {scheme}")
                 width_now = page.evaluate("[document.documentElement.scrollWidth, window.innerWidth]")
                 assert width_now[0] <= width_now[1], f"the page scrolls sideways at {width} px {scheme}: {width_now}"
         run.shot(page, "project-links-actions-phone")
@@ -8236,14 +8247,11 @@ def project_links_step(run: Run, page: Page) -> None:
     page.get_by_role("button", name="Set absence", exact=True).click()
     expect(page.locator("header .project-state > .state.away")).to_have_count(1)
     page.set_viewport_size({"width": 360, "height": 780})
-    row = page.locator("header .project-links").bounding_box()
-    assert row and row["width"] >= 140, f"the link row is squeezed to {row} at 360 px"
     width = page.evaluate("[document.documentElement.scrollWidth, window.innerWidth]")
     assert width[0] <= width[1], f"the page is {width[0]} px wide at {width[1]} px with an absence"
-    for end in (0, 9999):
-        page.locator("header .project-links").evaluate("(e, x) => { e.scrollLeft = x; }", end)
-        parts = page.evaluate("Array.from(document.querySelectorAll('header .project-state > :not(.project-links)')).map((e) => { const r = e.getBoundingClientRect(); return [e.className, r.left, r.right]; })")
-        assert parts and all(left >= 0 and right <= 361 for _, left, right in parts), f"the state leaves the screen at scroll {end}: {parts}"
+    header_links_whole(page, "360 px with an absence")
+    parts = page.evaluate("Array.from(document.querySelectorAll('header .project-state > :not(.project-links)')).map((e) => { const r = e.getBoundingClientRect(); return [e.className, r.left, r.right]; })")
+    assert parts and all(left >= 0 and right <= 361 for _, left, right in parts), f"the state leaves the screen: {parts}"
     run.shot(page, "project-links-phone")
     page.set_viewport_size({"width": 1280, "height": 900})
     page.get_by_role("button", name="I am back", exact=True).click()

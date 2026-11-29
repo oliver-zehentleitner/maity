@@ -92,15 +92,16 @@ fade marks the side with more; the current tab and one reached with the
 keyboard are brought into sight). Where that would leave the tabs less
 than about two tabs' width (12rem), the block gives way instead: its
 links scroll in a row of their own and the state goes under them, still
-beside the tabs; on a phone the block is a line under the tabs. To their left, where the project has them,
+beside the tabs; on a phone, upright or on its side (up to 960 px), the
+tabs keep a line of their own and the block is the line under them. To their left, where the project has them,
 links in tabs of their own: its repository, with the forge's name and
 mark (GitHub and GitLab their own; Gitea and any other a branch mark),
 **Actions** on GitHub and Gitea, **Pull Requests** on GitHub, GitLab, Gitea and Bitbucket, the project's own
 links, and **Why**, the
 Keep the Why dashboard of the family's root (`keep_the_why_export`'s
 member at `path: ""`); each only when its address is plain `https`. On a
-phone the links are one row that scrolls sideways, the state and the
-absence beside it; what does not fit beside the row wraps under it. At the top right, in this order, are the
+phone the links, the state and the absence wrap as one list, each whole,
+none scrolled out of sight. At the top right, in this order, are the
 **Lead** button where there is a lead to reach, **Chat**, **"+"**, the gear, the
 bell (notifications) and the profile. **"+"** (humans only) is a menu
 with, in this order, **Agent** (the agents page, `/agents`), **User** (the
