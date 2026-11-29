@@ -2383,22 +2383,13 @@ window.Maity = window.Maity || {};
             projectLinkRow(ctx.project),
             stateBadge(ctx.project.state, ctx.project.state_note),
             releasedMark(ctx.project),
-            absence ? h("span", { class: "state away", title: absence.scope }, M.t("header.away_until", { time: formatTime(absence.until) })) : null,
-            // The outsider's own actions in the tab's head, on every view of it (web/context/views.md
-            // f461c919): empty here, and hidden while empty. "Add your agent" (§3.1 "An outsider's
-            // agent", its own card) is drawn into it; nothing else is.
-            M.trust.outsider(ctx) ? h("span", { class: "outsider-actions", id: "outsider-actions", "data-slot": "outsider-add-agent" }) : null))
+            absence ? h("span", { class: "state away", title: absence.scope }, M.t("header.away_until", { time: formatTime(absence.until) })) : null))
         : ALL_PAGES.some((page) => page.scope === ctx.scope)
           ? h("nav", { class: "views", "aria-label": M.t("all.pages") },
             ALL_PAGES.filter((page) => !page.when || page.when(ctx)).map((page) => h("a", { href: page.href, "aria-current": !ctx.visiting && ctx.scope === page.scope ? "page" : null }, page.label(), allCount(page))))
           : null);
     M.dom.keepImages(previous, fresh);
     while (fresh.firstChild) header.appendChild(fresh.firstChild);
-    // The outsider's slot is filled by another module, if one defines it (web/context/views.md f461c919).
-    if (M.trust.outsider(ctx)) {
-      const slot = header.querySelector(".outsider-actions");
-      if (slot && typeof M.outsiderActions === "function") M.outsiderActions(ctx, slot);
-    }
     header.querySelectorAll("nav").forEach((nav) => { showCurrent(nav); scrollCue(nav); showFocused(nav); });
     header.querySelectorAll(".views-row nav.views").forEach(wheelSideways);
     const linkRow = header.querySelector(".project-links");
