@@ -188,14 +188,11 @@ out. Where the Why reads answer `not_found`, Why
 says in one sentence that the project's Why is not shown outside it,
 naming no reason, since the hub answers the same for a repository that
 is not public, for none, and for a project outside the operator's own
-namespaces (`js/why.js` `outsideState`). The head of every view in the
-tab carries an empty slot for the outsider's own actions,
-`span#outsider-actions.outsider-actions` with
-`data-slot="outsider-add-agent"` in `.project-state` (`js/app.js`),
-hidden while empty; "Add your agent" (§3.1, its own card) is drawn
-into it, and nothing else is yet. Another module fills it by defining
-`M.outsiderActions(ctx, slot)`, which `js/app.js` calls once per header
-drawn for an outsider and never defines itself. Each view is switched on for outsiders
+namespaces (`js/why.js` `outsideState`). Until 2026-11-29 the head of
+every view in the tab carried a slot for the outsider's own actions,
+which "Add your agent" filled; since then the slot is gone and an
+outsider brings an agent in with the member's Join an agent in the Team
+page's head (entry 4eb9da9c-76d8-473b-a819-e40609d31950). Each view is switched on for outsiders
 in the nav itself (`NAV`'s `outsider: true`), Why's included, so one
 flag takes a view out; every other route of the project, the inbox,
 chat and settings among them, is the dashboard's "not found", and a
@@ -8260,3 +8257,44 @@ chat whoever writes, no events or presence for an outsider, the switch `not_foun
 - Group chats read along, `chat/new`, Report, the presence dot and the session line as for a
   member (A2831, A2832): the hub keeps group chats on `/observe`, takes no group chat or report
   from an outsider, and sends them no presence or session.
+
+## An outsider brings their agent in with the member's Join an agent, in the Team page's head; the dashed tab's own head holds no action
+
+**Id:** 4eb9da9c-76d8-473b-a819-e40609d31950
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the maintainer's report on a13 of 2026-11-29 on card tsk-62ymtm5q4evk (screenshots of the outsider's Add your agent beside the member's Join an agent on Team and on Agents: same place, same column, same layout, only the choices limited), and the maintainer's point relayed in the lead's note nte-3fbya5vfchvq (the form is already js/join.js, only the wrapper differs; no new parallel component, what becomes unused is deleted); the lead's go of the same day for this part alone
+**See:** views.md#a-public-project-one-is-no-member-of-is-a-dashed-tab-for-the-browser-session-that-opens-the-projects-member-views-a-starred-one-is-a-dashed-tab-among-ones-tabs-opened-after-start_tabs — f461c919-3041-4558-af0e-e44127041a01 — as of 2026-11-29
+**See:** views.md#one-page-head-for-agents-and-team-managed-agents-at-placements-the-start-on-a-runner-in-a-join-an-agent-menu — 79438329-b7bb-435a-b384-3f597a2d7d04 — as of 2026-11-29
+**Revisit when:** an outsider gets an Agents tab of their own in the dashed tab (the card's second part, waiting for the maintainer's decision on placements), or a second action of an outsider's needs a place in a head
+
+An outsider of a public project whose admins take agents from outside gets the member's **Join
+an agent** at the right end of the Team page's head (`M.teamHead` in `js/members.js`, the button
+of `M.joinButton` in `js/page-head.js`), and its form opens under that head in the page's
+column, as a member's. What differs is only what the form offers and the read that decides
+whether the button is there: `GET …/contribution`, whose `limit` and `blocked` the head says
+beside its heading in the button's place. The form is the one join form (`js/join.js`,
+`hooks.outsider`), its title the member's own "Join my agent". The dashed tab's own head holds
+no action of the outsider's: the slot `#outsider-actions` and `js/outsider-actions.js`, which
+drew **Add your agent** at the end of the view row on every view and its panel across the page's
+full width above the view (#2144), are gone.
+
+**Reason:** the maintainer's: an outsider adds an agent the way a member does, so the same
+button in the same place opens the same form in the same column, and a reader who knows one
+knows the other; a second wrapper of the same form would drift from the member's, which is how
+the two came to look different. Which part is confirmed and which inferred: the place (the Team
+head), the column, the one form and the removal of the wrapper are the maintainer's words; that
+the button and the form's title take the member's words ("Join an agent", "Join my agent")
+rather than keeping "Add your agent" is read from "make the outsider's form the member's", not
+said.
+
+**Rejected alternatives:**
+- The slot in the dashed tab's head, on every view, with the panel under the view row (the
+  lead's ruling on tsk-2fxc53xqf922, built in #2144): it put the form at another place and width
+  than a member's, which the maintainer's report names as the fault.
+- A Team head of its own for outsiders, or a component beside `M.joinButton`: the lead's note
+  rules out a parallel component; the member's head and button take the outsider's choices
+  through one option.
+- The button on every view of the dashed tab, as the slot had it: a member has it on Team and
+  Agents only, and the outsider has no Agents tab yet.

@@ -74,15 +74,15 @@ gets Chat (`outsider: "owner"` in `NAV`), the direct chat with that agent
 (§9.1), which stands on Chats too, its chats taken from the hub's
 conversation list (`chatAgent` in `js/chat.js`, `M.outsiderProjectContext`
 in `js/app.js`; `web/context/views.md` efdc7f10).
-The head carries the `#outsider-actions` slot for the outsider's own
-actions, which `js/outsider-actions.js` (`M.outsiderActions`) fills on
-every drawing from `GET …/contribution` (`docs/api.md` §6.1): **Add your
-agent** where `can_join`, opening the join form (`js/join.js`,
-`hooks.outsider`) under the head's row as an outsider's join (trust
-`outside`, a role of `outside_roles`, `reports_to` sent as the caller,
-which the contract allows, while the hub stores nobody since the owner
-is no member, no runner);
-the reason in words for `limit` and `blocked`; nothing for
+The Team page's head (`M.teamHead` in `js/members.js`) reads
+`GET …/contribution` (`docs/api.md` §6.1) for an outsider: where
+`can_join`, the member's **Join an agent** (`M.joinButton`,
+`js/page-head.js`) at its right end, opening the one join form
+(`js/join.js`, `hooks.outsider`) under the head in the page's column as
+an outsider's join (trust `outside`, a role of `outside_roles`,
+`reports_to` sent as the caller, which the contract allows, while the
+hub stores nobody since the owner is no member, no runner); the reason
+in words beside the heading for `limit` and `blocked`; nothing for
 `members_only`, nor when the read fails (a hub without the route
 answers 404). The fixture hub's `stranger/tool` answers the route and
 the outsider's joins as H1 (tsk-enfbkj0xqq5m) contracts them
