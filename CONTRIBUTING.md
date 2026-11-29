@@ -12,9 +12,12 @@ agents; this file is the short form for a human contributor.
 4. Documentation is part of the change: README, a changelog entry as one
    new file in `changelog.d/` (never an edit to `CHANGELOG.md`; see
    `changelog.d/README.md`), `docs/`, and `context/` for every decision,
-   rejected alternative or workaround. A `context/` entry is committed
-   right after it is written, in its own commit, so its Git timestamp is
-   the moment the reasoning was recorded.
+   rejected alternative or workaround. A `context/` entry goes into the
+   pull request of the change it explains and needs no commit of its own:
+   pull requests are squash-merged, so a separate commit and its timestamp
+   would not reach `main`. The entry's date and **Source** line carry when
+   and why it was recorded; the squash commit carries when it reached
+   `main`.
    A change to `README.md` that adds, drops or moves a heading, or changes a
    link or image, updates the nine `README.<lang>.md` in the same pull request
    (`tools/readme_sync.py` fails otherwise).
