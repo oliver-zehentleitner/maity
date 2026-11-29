@@ -1467,7 +1467,9 @@ html.chat-full .chat-pane.chat-full-pane .compose > textarea { flex: 0 1 auto; m
 .menu-button .icon .icon-fill { fill: currentColor; }
 .menu-button .icon .icon-hole { fill: var(--surface); }
 .me-name { font-size: 0.88rem; }
+/* --menu-shift keeps a list inside the screen, set when it opens (js/menu.js keepOnScreen). */
 .menu { position: absolute; inset-inline-end: 0; top: calc(100% + 4px); z-index: 2; min-width: 12rem; max-width: calc(100vw - 32px);
+  --menu-shift: 0px; translate: var(--menu-shift) 0;
   margin: 0; padding: 4px; list-style: none; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
   box-shadow: 0 6px 18px rgb(0 0 0 / 0.15); }
 .menu[hidden] { display: none; }

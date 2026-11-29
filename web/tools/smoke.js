@@ -685,6 +685,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       delete tmList.getBoundingClientRect;
       expect(!tmList.hidden && tmTop === "137px", "tabs: an opened header menu tells the stylesheet where it starts, so a long list scrolls inside it " + JSON.stringify(tmTop));
     }
+    // A list that would leave the screen is moved back inside the 16 px gutter when it opens; one that
+    // fits is not moved (tsk-v8yw7zdynvsf: the tabs menu after a lone All projects tab ran off the left edge).
+    {
+      const tmList = header.querySelector(".tabs-menu-box").querySelector("ul");
+      const shiftAt = async (left, right) => {
+        tmList.getBoundingClientRect = () => ({ top: 90, bottom: 320, left, right });
+        if (!tmList.hidden) { tabsButton().click(); await tick(); }
+        tabsButton().click(); await tick();
+        return tmList.style["--menu-shift"];
+      };
+      document.documentElement.clientWidth = 1280;
+      const shifts = [await shiftAt(-30, 162), await shiftAt(100, 292), await shiftAt(1200, 1392), await shiftAt(16, 208)];
+      delete document.documentElement.clientWidth;
+      delete tmList.getBoundingClientRect;
+      expect(JSON.stringify(shifts) === JSON.stringify(["46px", undefined, "-128px", undefined]),
+        "tabs: a menu that would leave the screen is moved inside its gutter when it opens, one that fits stays " + JSON.stringify(shifts));
+    }
     // The inbox filter to open tabs, kept per viewer.
     const pfTabs = byId("inbox-project");
     pfTabs.value = "open-tabs"; pfTabs.dispatch("change"); await tick();

@@ -8260,3 +8260,41 @@ chat whoever writes, no events or presence for an outsider, the switch `not_foun
 - Group chats read along, `chat/new`, Report, the presence dot and the session line as for a
   member (A2831, A2832): the hub keeps group chats on `/observe`, takes no group chat or report
   from an outsider, and sends them no presence or session.
+
+## A menu that would leave the screen is moved back inside it by the shared menu code, measured when it opens
+
+**Id:** 4e2bedf6-81b4-4d1f-8731-87a82025e478
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the lead's card tsk-v8yw7zdynvsf on the maintainer's report of 2026-11-29 (the tabs menu cut off at the left edge); the e2e step `tabs_menu_edge_layout`, which fails on the code before
+**Revisit when:** the dashboard can rely on CSS anchor positioning with position fallbacks in every browser it supports, or a menu has to open somewhere other than below its button
+**See:** views.md#the-project-tabs-are-the-browsers-own-moved-by-dragging-by-altshiftarrow-or-from-the-tabs-menu — cd4fe2ba-aaa7-47fd-aa04-43e97207d5d6 — as of 2026-11-29
+
+Every menu behind a button (`M.menuButton`) still opens below it, flush with the button's end
+edge. When it opens, `js/menu.js` measures the list; one that would come closer than 16 px to
+either screen edge (the gutter `.menu`'s `max-width: calc(100vw - 32px)` already leaves) is
+moved sideways by `--menu-shift` until it keeps it. A menu that fits does not move.
+
+**Reason:** the end-edge alignment only kept the header's menus on screen because they stand at
+its right. The tabs menu's button follows the last tab, so where it stands depends on how many
+tabs are open, their names, the language and the screen: on a desktop with only All projects
+and nothing waiting it stands about 160 px from the left, and a 12rem list aligned to its end
+began 30 px off screen. On a phone, and on a desktop with many tabs, the same button stands at
+the right, where the end alignment is right. No fixed alignment holds for both, so the
+position is decided when the list opens, as `--menu-top` already is, and in the shared code, so
+every menu keeps inside the screen instead of the tabs menu getting a second positioning of its
+own (the card asked for no parallel code).
+
+**Rejected alternatives:**
+- Opening the tabs menu from the button's start edge by CSS, as the card actions' and the Chats
+  lead's menus do: right for a short row, but the phone's button and a long row's stand at the
+  right, and the list would then leave the screen there.
+- Positioning code of the tabs menu's own (`tabsMenu` in `js/app.js`): a second way to place a
+  menu beside the shared one, which the card ruled out.
+- Flipping to the start edge before clamping: with per-place CSS that already starts some menus
+  at the start edge, "the other edge" differs by place; a clamp to the gutter is one rule for
+  every menu and every reading direction, and for the tabs menu it lands on the tab row's own
+  start (the header's 16 px padding).
+- CSS anchor positioning with `position-try` fallbacks: no script, but not available in every
+  browser the dashboard is opened in (inferred; not measured for this change).

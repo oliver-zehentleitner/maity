@@ -991,6 +991,7 @@ def main() -> int:
                     paths_views(run, browser)
                     notification_sessions_layout(run, browser)
                     account_tabs_layout(run, browser)
+                    tabs_menu_edge_layout(run, browser)
                     jour_fixe_settings_layout(run, browser)
                     form_column_layout(run, browser)
                     switch_busy_layout(run, browser)
@@ -9386,6 +9387,77 @@ def tabs_menu_scroll_step(run: Run, page: Page) -> None:
         if size:
             page.set_viewport_size(size)
     no_problems(run, "tabs menu scroll")
+
+
+# A menu's box and its button's, rounded to the pixel, for tabs_menu_edge_layout.
+MENU_BOXES = """(box) => { const at = (el) => { const r = el.getBoundingClientRect();
+  return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
+  return { menu: at(box.querySelector('ul.menu')), button: at(box.querySelector('.menu-button')),
+           width: document.documentElement.clientWidth }; }"""
+
+
+def tabs_menu_edge_layout(run: Run, browser) -> None:
+    """The tabs menu after a single tab (tsk-v8yw7zdynvsf), in fixture mode at 375 x 667 and 1280 x
+    800: every project tab closed, so only All projects is left and the menu's button stands right
+    after it. The menu opens below its button and keeps the 16 px gutter to both screen edges, with
+    the tab's count and without it (an account with nothing waiting, the maintainer's report: the
+    shorter tab put the list past the left edge, "New project" and "Explore" cut off). The header's
+    own menus at the right (+, settings, profile) keep the gutter too, and at 1280 px stay flush
+    with their button's end edge: only a list that would leave the screen is moved."""
+    run.step("fixtures: the tabs menu after a single tab stays inside the screen at 375 and 1280 px")
+    index = (WEB / "index.html").as_uri()
+    gutter = 16
+    for width, height in ((375, 667), (1280, 800)):
+        context = browser.new_context(viewport={"width": width, "height": height})
+        page = context.new_page()
+        errors: list[str] = []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        try:
+            page.goto(f"{index}?lang=en#/all")
+            box = page.locator(".switcher-row .tabs-menu-box")
+            button = box.get_by_role("button", name="Project tabs", exact=True)
+            menu = box.locator("ul.menu")
+            # Close every project tab from the menu (a switch keeps it open; it is opened anew each
+            # time, as the row is drawn again behind it).
+            for _ in range(40):
+                button.click()
+                expect(menu).to_be_visible()
+                on = menu.locator("[role=menuitemcheckbox][aria-checked=true]")
+                if not on.count():
+                    break
+                on.first.click()
+                page.keyboard.press("Escape")
+            page.keyboard.press("Escape")
+            expect(menu).to_be_hidden()
+            expect(page.locator(".switcher-row nav.switcher a")).to_have_count(1)
+            for waiting in (True, False):
+                if not waiting:
+                    page.add_style_tag(content=".switcher-row nav.switcher .count { display: none !important; }")
+                where = f"{width}x{height}, " + ("with the tab's count" if waiting else "nothing waiting")
+                button.click()
+                expect(menu).to_be_visible()
+                expect(menu.get_by_role("menuitem", name="New project", exact=True)).to_be_visible()
+                m = box.evaluate(MENU_BOXES)
+                assert m["menu"]["left"] >= gutter - 0.5 and m["menu"]["right"] <= m["width"] - gutter + 0.5, \
+                    f"{where}: the tabs menu leaves the screen's gutter: {m}"
+                assert m["menu"]["top"] >= m["button"]["bottom"], f"{where}: the tabs menu is not below its button: {m}"
+                run.shot(page, f"fixtures-tabs-menu-single-tab-{width}" + ("" if waiting else "-nothing-waiting"))
+                page.keyboard.press("Escape")
+                expect(menu).to_be_hidden()
+            for name in ("add-menu", "settings-menu", "profile-menu"):
+                header = page.locator(f"#header .menu-box:has(> .menu-button.{name})")
+                if not header.count() or not header.first.is_visible():
+                    continue
+                header.first.locator(".menu-button").click()
+                m = header.first.evaluate(MENU_BOXES)
+                assert m["menu"]["left"] >= gutter - 0.5 and m["menu"]["right"] <= m["width"] - gutter + 0.5, \
+                    f"{name} at {width}: the menu leaves the screen's gutter: {m}"
+                if width >= 1280:
+                    assert abs(m["menu"]["right"] - m["button"]["right"]) <= 0.5, f"{name} at {width}: moved though it fits: {m}"
+                page.keyboard.press("Escape")
+            assert not errors, f"{width}x{height}: {errors}"
+        finally:
+            context.close()
 
 
 # Every section heading of each tab (tsk-chtvqs62cd10), as the e2e fixture's owner sees them: a
