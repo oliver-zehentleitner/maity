@@ -662,6 +662,16 @@ window.Maity = window.Maity || {};
   // The least history worth stopping at the window edge for: below it the
   // input in view shows no message, so the page scrolls instead (tsk-df4tcq83pnf6).
   const HISTORY_MIN = 24;
+  // What is seen, in the layout viewport's coordinates: the visual viewport's band, which a phone's
+  // keyboard shortens and the browser moves down to bring the focused field into view; without a
+  // visual viewport, the window. The one measure both the chat in the page (fitToScreen) and the full
+  // screen (fullScreen) fit to (tsk-zgs8yzjervkr): the page's fit read the band's height but not its
+  // top, so a band moved down by d left d px of blank page below the product line.
+  function seen() {
+    const vv = window.visualViewport;
+    if (!vv) return { top: 0, height: window.innerHeight };
+    return { top: Math.max(0, vv.offsetTop || 0), height: vv.height };
+  }
   // Full screen (the owner's request, tsk-fnch2yxp2kk1): the open chat covers the window, the
   // page around it hidden, to read on a phone. A button in the chat's heading row, as the list's
   // actions (#1483): an icon, named by its label and tooltip, pressed while full. It ends with the
@@ -698,8 +708,9 @@ window.Maity = window.Maity || {};
     let vv = null; // the visual viewport watched while full
     const fitFull = () => {
       if (!vv || !pane.style || !pane.style.setProperty) return;
-      pane.style.setProperty("--chat-full-h", Math.round(vv.height) + "px");
-      pane.style.setProperty("--chat-full-top", Math.round(vv.offsetTop) + "px");
+      const view = seen();
+      pane.style.setProperty("--chat-full-h", Math.round(view.height) + "px");
+      pane.style.setProperty("--chat-full-top", Math.round(view.top) + "px");
     };
     const unfitFull = () => {
       if (!vv) return;
@@ -773,7 +784,7 @@ window.Maity = window.Maity || {};
     let seen = false, tries = 0;
     const stop = () => {
       window.removeEventListener("resize", fit);
-      if (window.visualViewport) window.visualViewport.removeEventListener("resize", fit);
+      if (window.visualViewport) { window.visualViewport.removeEventListener("resize", fit); window.visualViewport.removeEventListener("scroll", fit); }
       if (watcher) watcher.disconnect();
       if (swaps) swaps.disconnect();
       watched = [];
@@ -790,7 +801,10 @@ window.Maity = window.Maity || {};
       if (layout.isConnected !== false) seen = true;
       if (layout.isConnected === false) { stop(); return; }
       if (!layout.getBoundingClientRect || !layout.style.setProperty) return;
-      const height = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+      // The page ends where what is seen ends: the band's top plus its height (seen above), not
+      // its height alone, or a keyboard's band moved down leaves blank page under the product line.
+      const view = seen();
+      const height = view.top + view.height;
       const scrolled = window.scrollY || 0;
       const box = layout.getBoundingClientRect();
       // What stands below the layout down to the end of the page: the body's
@@ -852,7 +866,8 @@ window.Maity = window.Maity || {};
       layout.style.setProperty("--chat-h", value);
     };
     window.addEventListener("resize", fit);
-    if (window.visualViewport) window.visualViewport.addEventListener("resize", fit);
+    // Its scroll too: the band moved down to the focused field moves the page's end (tsk-zgs8yzjervkr).
+    if (window.visualViewport) { window.visualViewport.addEventListener("resize", fit); window.visualViewport.addEventListener("scroll", fit); }
     // A banner above or the product line below that comes or goes moves the
     // layout without a resize; a fit that changes nothing stops the round.
     if (window.ResizeObserver && document.body) {

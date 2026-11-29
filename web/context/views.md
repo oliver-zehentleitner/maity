@@ -4758,19 +4758,24 @@ for it per browser, and a reader would set it again in every chat. A
 field that grows with its text by itself: it moves the history while one
 types and still does not give a phone its screen.
 
-## A chat fills the window from where it starts, less what stands below it; "Sending…" stands in the composer's row
+## A chat fills what is seen from where it starts, less what stands below it; "Sending…" stands in the composer's row
 
 **Id:** 21fd7884-0462-49dc-8e47-da59f57ef557
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-j10w2hsm1h90 (the owner, 2026-11-03: the chat no longer ended at the window's bottom edge after the product line of #1290; the Chats list column too; "Sending…" to move beside the meat-proxy switch); card tsk-df4tcq83pnf6 (the maintainer, 2026-11-02: the chat input ran past the bottom of the screen and the page had to be scrolled; wanted the input inside the viewport on desktop and phone, light and dark); browser measurements at 1280 × 800, 390 × 844 and 375 × 667 in the PR
-**Revisit when:** the chat stops sizing itself with `--chat-h`, or the product line moves out of the page's flow
+**Source:** card tsk-j10w2hsm1h90 (the owner, 2026-11-03: the chat no longer ended at the window's bottom edge after the product line of #1290; the Chats list column too; "Sending…" to move beside the meat-proxy switch); card tsk-df4tcq83pnf6 (the maintainer, 2026-11-02: the chat input ran past the bottom of the screen and the page had to be scrolled; wanted the input inside the viewport on desktop and phone, light and dark); browser measurements at 1280 × 800, 390 × 844 and 375 × 667 in the PR; card tsk-zgs8yzjervkr (the maintainer on release a13, 2026-11-29, Android Firefox, two screenshots: with the keyboard open a blank band below the composer in full screen and below the product line in the page, about a third of what was seen); the band's top read from the code, not measured on a phone
+**Revisit when:** the chat stops sizing itself with `--chat-h`, the product line moves out of the page's flow, or the viewport meta takes `interactive-widget` (then the layout viewport, not the visual one, is what a keyboard shrinks)
 **See:** views.md#a-chats-composer-hides-for-reading-on-a-phone-and-grows-on-a-wide-screen-both-are-the-browsers-choice — 5af3970c-0f6a-42e7-a211-13ba27fbae5d — as of 2026-11-05
 
-The open chat's height (`--chat-h`, `fitToScreen` in `js/chat.js`) is the window's height less where
-the chat layout starts on the page and less what stands below it down to the end of the page
-(main's padding, the product line of §16.13). Where that leaves room for the pane's fixed chrome
+The open chat's height (`--chat-h`, `fitToScreen` in `js/chat.js`) is what is seen less where the
+chat layout starts on the page and less what stands below it down to the end of the page (main's
+padding, the product line of §16.13). What is seen is one measure, `seen()` in `js/chat.js`, shared
+with the full screen (the entry below): the visual viewport's band, its top (`offsetTop`) plus its
+height, or the window without a visual viewport. The page's end is put at the band's bottom, not at
+its height: a phone's keyboard shortens the band and the browser moves it down to bring the focused
+field into view, and a fit to the height alone ended the page that far above the band's bottom
+(tsk-zgs8yzjervkr). Where that leaves room for the pane's fixed chrome
 (heading, composer, and the like) plus about 60 px of history, the page ends at the window's bottom
 edge, the product line under the composer is in sight, and only the history and the chat list scroll.
 When the fixed chrome fits in the window but that comfortable height would run past the bottom edge
@@ -4780,8 +4785,8 @@ for at least about 24 px of history next to the fixed chrome; only when the fixe
 24 px is taller than the window below the layout (a tall sign-in banner on a short phone) does the
 page scroll, and then the product line stays below the composer, never over it. It is
 measured again on a resize and whenever the page around it changes size (a `ResizeObserver` on the
-body: a banner above, the product line below), and on the visual viewport so a phone's on-screen
-keyboard is followed. The observer measures in the next frame, not in its own round, where a new
+body: a banner above, the product line below), and on the visual viewport's resize and scroll so a
+phone's on-screen keyboard and the band's move are followed. The observer measures in the next frame, not in its own round, where a new
 height would resize the body again and the browser would report a ResizeObserver loop. Besides the
 body it watches the pane's fixed parts and the panes the layout holds: folding the composer or making
 it taller, and on Chats a group chat taking a direct chat's place, change the floor without resizing
@@ -4797,8 +4802,24 @@ window's edge. On Chats the first measure came before the layout was in the page
 good, leaving the CSS fallback `calc(100dvh - 140px)`. A later floor of fixed chrome plus 60 px of
 history kept the product line under the composer on a short phone, but forced `--chat-h` taller than
 the window, so the input sat past the bottom edge and the page had to be scrolled to reach it.
+With the keyboard open (a13, Android Firefox) the fit read the visual viewport's height but not its
+top. The band was moved down, so the page ended above it and a blank band showed between the product
+line and the keyboard. Measuring the band once, for the page and the full screen alike, keeps the two
+from disagreeing about what is seen. The screenshots show the band in the page; why the full screen
+showed one as well, with its pane already at the band's top and height since #2239, is not proven
+without a phone. The e2e step (`page_over_keyboard`, `full_over_keyboard`) moves a stand-in for the
+visual viewport in a desktop browser.
 
 **Rejected alternatives:**
+- A blank band filled by a bottom padding or a spacer the size of the keyboard: the band is the
+  page ending too early, not room the keyboard needs, and a padding would count the keyboard a
+  second time where the browser already shrinks the band.
+- The band's bottom in the document's coordinates (`scrollY` + `offsetTop` + height): a page that
+  scrolls by design (a tall banner on a short phone) would grow with every scroll. The fit is made
+  for the page at rest, so only the band's offset inside the layout viewport counts.
+- `interactive-widget=resizes-content` in the viewport meta, so the keyboard shrinks the layout
+  viewport itself: it changes how every page meets the keyboard and was left out on the lead's ruling
+  in #2239; still a possible follow-up if a phone shows the band in full screen after this.
 - No product line on chat views: §16.13 puts it at the end of every page the dashboard draws.
 - The product line inside the history's scroll area: it would only show at the end of the history
   and would scroll with the messages.
@@ -4831,7 +4852,7 @@ the window, so the input sat past the bottom edge and the page had to be scrolle
 **Evidence:** confirmed
 **Source:** card tsk-fnch2yxp2kk1 (the owner, 2026-11-08, from a phone screenshot: the product line over three rows, the "In it:" line and the composer's hint taking the room, the chat hard to read); the lead's go on the plan (nte-ekw1cx4xkxvb), with the §16.13 sentence in the same change; card tsk-2a56j80p3p9h (the owner, 2026-11-09, from a phone screenshot: the full-screen button at the top right, under the top bar's last entry, in a direct and a group chat; no agent session line on a phone)
 **Revisit when:** the phone breakpoint (600 px) changes, the router stops drawing the view again on back, or the product line's parts change
-**See:** views.md#a-chat-fills-the-window-from-where-it-starts-less-what-stands-below-it-sending-stands-in-the-composers-row — 21fd7884-0462-49dc-8e47-da59f57ef557 — as of 2026-11-08
+**See:** views.md#a-chat-fills-what-is-seen-from-where-it-starts-less-what-stands-below-it-sending-stands-in-the-composers-row — 21fd7884-0462-49dc-8e47-da59f57ef557 — as of 2026-11-29
 
 At phone width (`max-width: 600px`, the dashboard's one phone breakpoint):
 - The product line is only its first part, the Maity icon, `Maity` and the year (§16.13). The other four parts and the separators are not shown (re-checked 2026-11-15, when "Chat with us on Discord" became the fifth part, tsk-01tt7j11yx3w: the rule hides every part after the first, so this holds).
