@@ -3464,7 +3464,6 @@ window.MAITY_I18N["zh-Hans"] = {
   "orgs.settings.unchanged": "未作任何更改。",
   "orgs.suspended": "自 {time} 起停用：在此期间不能创建新项目、不能发出邀请、不能重命名，也没有公开页面。",
   "orgs.title": "组织",
-  "outsider.add_agent": "添加你的智能体",
   "outsider.join.closed": "该项目不接受外部智能体，或已不再接受。",
   "outsider.join.role": "该项目不允许外部智能体担任此角色。",
   "outsider.reason.blocked": "项目管理员不允许你在这里添加智能体。",

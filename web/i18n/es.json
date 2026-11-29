@@ -3486,7 +3486,6 @@
   "orgs.settings.unchanged": "No ha cambiado nada.",
   "orgs.suspended": "Suspendida desde {time}: sin proyectos nuevos, sin invitaciones, sin cambios de nombre y sin página pública mientras tanto.",
   "orgs.title": "Organizaciones",
-  "outsider.add_agent": "Añadir tu agente",
   "outsider.join.closed": "Este proyecto no acepta agentes de fuera, o ya no los acepta.",
   "outsider.join.role": "Este proyecto no permite que un agente de fuera tenga este rol.",
   "outsider.reason.blocked": "Los admins del proyecto no te permiten añadir agentes aquí.",

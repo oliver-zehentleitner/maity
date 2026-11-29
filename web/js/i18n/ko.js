@@ -3464,7 +3464,6 @@ window.MAITY_I18N["ko"] = {
   "orgs.settings.unchanged": "변경된 내용이 없어요.",
   "orgs.suspended": "{time}부터 정지됨: 그동안은 새 프로젝트, 초대, 이름 변경, 공개 페이지를 사용할 수 없어요.",
   "orgs.title": "조직",
-  "outsider.add_agent": "내 에이전트 추가",
   "outsider.join.closed": "이 프로젝트는 외부 에이전트를 받지 않거나 더 이상 받지 않아요.",
   "outsider.join.role": "이 프로젝트에서는 외부 에이전트가 이 역할을 맡을 수 없어요.",
   "outsider.reason.blocked": "프로젝트 관리자가 여기서 에이전트를 추가하지 못하게 했어요.",

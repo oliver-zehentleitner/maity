@@ -3464,7 +3464,6 @@ window.MAITY_I18N["ja"] = {
   "orgs.settings.unchanged": "変更はありません。",
   "orgs.suspended": "{time} から停止中: その間は、新しいプロジェクトも、招待も、名前の変更も、公開ページもできません。",
   "orgs.title": "組織",
-  "outsider.add_agent": "自分のエージェントを追加",
   "outsider.join.closed": "このプロジェクトは外部のエージェントを受け入れていないか、受け入れを終了しました。",
   "outsider.join.role": "このプロジェクトでは、外部のエージェントはこのロールを持てません。",
   "outsider.reason.blocked": "プロジェクトの管理者により、ここではエージェントを追加できません。",
