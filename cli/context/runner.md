@@ -2902,6 +2902,52 @@ files and credentials; separating them needs one user per agent (ssh
 - `mv -T` or other GNU-only guards against a directory at the path: the
   same portability problem as `install -D`.
 
+## The agents' side lists a tree with POSIX `find` alone, capped as the runner's own walk
+
+**Id:** ea729cc9-b134-41e0-945f-f16e51ed13de
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-1xv8fjfzbh93 (the clean-up audit's finding 21: the remote listing used GNU's `find -printf`, and walked a `.git` whole before clonecheck counted it); tests with a `find` that refuses GNU's options and with busybox's `find` and `printf`, 2026-11-29; not run on a BSD or macOS host
+**See:** runner.md — 3edc329a-6a10-427d-a0a3-733127f14b20 — as of 2026-11-29
+**Revisit when:** clonecheck decides on an exact file size from the listing, a target host's `find` lacks `-exec … {} +` or `-size Nc`, or the agents' side gets a listing op of the host's own `maity`
+
+`AsUser.tree` and `AsUser.entries` on the agents' side (through sudo, or on
+an ssh host) run one `find` with no `-printf`. Each entry is printed by
+printf(1) through `-exec … {} +` as kind, size and path, NUL-ended, in
+branches joined by `-o` without parentheses. A file's size is only known as
+empty or not (`-size 0c`), so the listing gives 0 or 1. `tree` takes no
+`-mindepth` and drops the start itself; `entries` keeps `-mindepth` and
+`-maxdepth`, which GNU, BSD, macOS and busybox all have. The direct side is
+clonecheck's `bounded_tree`, one walker for both. On the agents' side the
+runner reads the output as it comes and ends the command once one entry
+more than the cap (clonecheck's `TREE_MAX`) has come.
+
+**Reason:** `-printf` is GNU's own: BSD's, macOS's and busybox's `find`
+refuse it, so every start on such a host was refused as no plain clone.
+POSIX `find` prints no size, and clonecheck needs only whether a
+placeholder file is empty: it reads `.git/config` again with its own bound
+and the same refusal wording. Busybox's `find` runs the last batch of an
+`-exec … +` only for one outside parentheses, so a version with
+parentheses printed nothing but the last branch there (seen in the test).
+A cap read on the runner's side is what a remote `find` can give: POSIX has
+no `-quit`.
+
+**Rejected alternatives:**
+- One `find` per entry type (`-type d`, `-type f`, `-type l`), the audit's
+  proposal: three or four walks, and still no way to tell an empty file.
+- `-exec … \;` per entry, or `stat` for the size: a process per entry,
+  and `stat`'s format options differ between GNU and BSD.
+- A listing op of the host's own `maity`, as the limit file has: an ssh
+  host's older `maity` would lack it, and the gain is the exact size,
+  which nothing decides on.
+- clonecheck's `LOCAL` made the runner's `AsUser`, the audit's other
+  proposal: clonecheck runs in every `maity` command, on Windows too, and
+  would import the runner's modules for it; `Local.read` and `AsUser.read`
+  already share limitread, so only the walk was duplicated, and that is
+  one function now.
+
 ## On the ssh backend each host is a target that runs its own `maity`
 
 **Id:** 256e800f-3ddc-482e-b4ac-e6b09d69fe72
