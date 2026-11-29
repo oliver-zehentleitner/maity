@@ -290,8 +290,13 @@ def _instances(
     return {
         (found.id, found.membership_id): found.instance
         for found in conn.execute(
-            select(t.agent_session.c.id, t.credential.c.membership_id, t.credential.c.instance)
-            .join(t.credential, t.agent_session.c.credential_id == t.credential.c.id)
+            select(
+                t.agent_session.c.id,
+                t.instance_attachment.c.membership_id,
+                t.credential.c.instance,
+            )
+            .select_from(instances.credential_join())
+            .join(t.agent_session, t.agent_session.c.credential_id == t.credential.c.id)
             .where(t.agent_session.c.id.in_(wanted))
         ).all()
     }
@@ -665,8 +670,12 @@ def _needs_in_session(
         )
     ).one()
     person = _person(_known(conn, [], [member.id]), member.id, None)
-    sessions = select(t.agent_session.c.id, t.agent_session.c.harness).where(
-        t.agent_session.c.membership_id == member.id
+    # The member's sessions: those with a row in its project (`agent_session_project`).
+    p = t.agent_session_project
+    sessions = (
+        select(t.agent_session.c.id, t.agent_session.c.harness)
+        .join(p, p.c.session_id == t.agent_session.c.id)
+        .where(p.c.membership_id == member.id)
     )
     if needs.session_id is not None:
         session = conn.execute(sessions.where(t.agent_session.c.id == needs.session_id)).first()
@@ -1049,7 +1058,8 @@ def relayed(rows: Sequence[Any], mine: Membership) -> list[Any]:
 
 def listed_to_all(conn: Connection, mine: Membership, rows: list[Any]) -> list[Any]:
     """`to=all` (§7): a holder of `requests:answer` sees every request but one from an
-    owner's round it may not read; anyone else what it asked and what is addressed to it.
+    owner's round it may not read and one held for it (§9.6: no scope opens that); anyone
+    else what it asked and what is addressed to it.
 
     `request_sql.listed_to_all` restates this in SQL for the requests without `held`,
     `cover`, `jour_fixe` (and, for a proxy, `proposal`: `request_sql.plain`); the overview's
@@ -1057,7 +1067,12 @@ def listed_to_all(conn: Connection, mine: Membership, rows: list[Any]) -> list[A
     change there."""
     if mine.may("requests:answer"):
         alone = inbox.owners_alone(conn, rows)
-        return [r for r in rows if r.id not in alone or inbox.may_read(conn, r, mine)]
+        return [
+            r
+            for r in rows
+            if (r.id not in alone and not inbox.held_back(r, mine.principal_id))
+            or inbox.may_read(conn, r, mine)
+        ]
     return [r for r in rows if inbox.is_asker(r, mine) or inbox.addressed_to(conn, r, mine)]
 
 
