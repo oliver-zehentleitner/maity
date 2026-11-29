@@ -1498,14 +1498,16 @@ a.button { display: inline-block; padding: 6px 14px; border-radius: var(--radius
 
 /* ---- phone width ---------------------------------------------------- */
 
-/* A phone upright or on its side (to 960 px; 932 px is a wide phone's landscape): the tabs a line of
-   their own, the block the line under them, as Tab reaches it (tsk-dradpje67ak1). Its links and state
-   wrap as one list, nothing cut off (tsk-v1hb8543hxa1). */
+/* A phone upright or on its side (to 960 px): the tabs a line of their own, the block under them, as
+   Tab reaches it; its links and state wrap as one list, nothing cut off (tsk-v1hb8543hxa1). */
 @media (max-width: 960px) {
   .views-row { flex-wrap: wrap; }
   .views-row nav.views { flex-basis: 100%; }
-  .project-state { border-inline-start: none; padding-inline-start: 0; flex-wrap: wrap; row-gap: 6px; flex-basis: 100%; min-width: 0; margin-bottom: 8px; }
+  .project-state { border-inline-start: none; padding-inline-start: 0; flex-wrap: wrap; gap: 4px; flex-basis: 100%; min-width: 0; margin: 6px 0; }
   .project-links { display: contents; }
+  /* Compact: two rows at 360 px, not three. */
+  .project-state .header-link { min-height: 24px; padding: 0 6px; gap: 3px; font-size: 0.8rem; }
+  .project-state .header-link-mark { width: 14px; height: 14px; }
 }
 
 @media (max-width: 600px) {

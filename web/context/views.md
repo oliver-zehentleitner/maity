@@ -3006,23 +3006,29 @@ Up to 960 CSS px wide (a phone upright, or on its side: the widest common one is
 project's tabs are a line of their own, first, and scroll there; the block of links, state,
 released mark and absence is the line under them. In it the links' row draws no box of its own
 (`display: contents`), so the links and the state parts wrap as one list, each whole; nothing
-scrolls sideways in it and nothing is cut off. Wider, the one-line layout of 7c3e9a41 stands
-unchanged.
+scrolls sideways in it and nothing is cut off. The pills are smaller there (24 px high, 0.8rem,
+4 px apart), so a project with a GitHub repository and its own links takes two rows at 360 px
+rather than three. Wider, the one-line layout of 7c3e9a41 stands unchanged.
 
 **Reason:** the owner read both a12 phone layouts as wrong: upright, the scrolling row cut a link
 in half where it ended; on its side (about 890 CSS px, above the old 600 px phone width), the
 desktop rule let the block take the row and leave the tabs about two tabs' width. The tabs are
 what a reader moves between, so they keep a full line; the links are many and short, so wrapping
-them costs a line and hides nothing.
+them costs a line and hides nothing. The header is sticky, so every row it grows is taken from the
+page below it: at full size the links took three rows on a 375 × 667 phone, and a group chat's
+composer ended 45 px below the window (web-e2e `chat_height_views`, first run of PR #2271). The
+compact pills keep that to two rows.
 
 **Rejected alternatives:** the links as one row that scrolls (df210b31): it hid links behind the
 fade and cut one in half. Sharing the line on a phone's side when the block fits and moving it
 whole to the next line only when it does not: CSS cannot tell a wrapped block from one beside the
 tabs, so its separator would stand beside nothing, and the owner asked for the tabs' own row.
 Scoping by a landscape or coarse-pointer media query instead of a width: a desktop window of that
-width has the same lack of room. A breakpoint over 960 px: the owner wants the desktop untouched. The tabs first, their own line,
-the links wrapping and the desktop unchanged are the owner's; the 960 px width, `display: contents`
-and the width query over a landscape one are the author's.
+width has the same lack of room. A breakpoint over 960 px: the owner wants the desktop untouched. Links as marks alone on a phone
+(one row, the name only for a screen reader and on hover): it would keep the header's old height,
+but the owner asked for the links to wrap, which reads as their names shown. The tabs first, their own line,
+the links wrapping and the desktop unchanged are the owner's; the 960 px width (confirmed by the lead), `display: contents`, the compact pills and
+the width query over a landscape one are the author's.
 
 ## A project's tabs share one line with its links and state, and scroll there with a fade, no arrow buttons
 
