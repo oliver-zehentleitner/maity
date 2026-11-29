@@ -6116,6 +6116,35 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(byId("chat-text").getAttribute("rows") === "6" && !cpForm().classList.contains("compose-hidden"), "composer: a browser that keeps nothing still sizes the field");
     win.localStorage = cpLs;
   }
+  // The chat in the page ends where what is seen ends, the visual viewport's top plus its height
+  // (tsk-zgs8yzjervkr): drawn with a visual viewport, the fit follows its resize and its scroll. The
+  // page's El has no box, so the fit stops before it measures unless the layout and the body get one.
+  {
+    const vvOn = {};
+    win.visualViewport = { height: 844, offsetTop: 0,
+      addEventListener(t, f) { vvOn[t] = f; }, removeEventListener(t, f) { if (vvOn[t] === f) delete vvOn[t]; } };
+    let fitError = null;
+    try {
+      await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/chat/agt-d"); for (let k = 0; k < 4; k++) await tick();
+      const vvLayout = main.querySelector(".chat-layout");
+      vvLayout.getBoundingClientRect = () => ({ top: 150, bottom: 700 });
+      body.getBoundingClientRect = () => ({ top: 0, bottom: 760 });
+      const heights = [];
+      try {
+        win.visualViewport.height = 600; vvOn.resize();
+        heights.push(vvLayout.style["--chat-h"]);
+        win.visualViewport.offsetTop = 100; vvOn.scroll();
+        heights.push(vvLayout.style["--chat-h"]);
+      } catch (e) { fitError = String(e); }
+      // 600 - 150 - 60 below; then the band moved 100 down ends the page 100 further.
+      expect(!fitError && Object.keys(vvOn).sort().join() === "resize,scroll" && JSON.stringify(heights) === JSON.stringify(["390px", "490px"]),
+        "chat in the page: the fit takes the visual viewport's height and top, and follows its resize and its scroll " + JSON.stringify([fitError, Object.keys(vvOn), heights]));
+      delete vvLayout.getBoundingClientRect;
+    } finally {
+      delete body.getBoundingClientRect;
+      delete win.visualViewport;
+    }
+  }
   // From a chat: an @name there tells nobody; the hint offers a project message with it.
   await go("#/maintainer/maity/chat/agt-d");
   {
