@@ -226,7 +226,7 @@ def _ensure_dir(path: Path) -> None:
 
     A directory the user named (`MAITY_STATE_DIR`) is theirs: it is checked, never chmodded.
     """
-    if path.is_dir():
+    if path.is_symlink() or path.is_dir():  # a link, even a dangling one, is refused there
         check_private(path)
         return
     path.mkdir(mode=0o700, parents=True)
@@ -289,17 +289,50 @@ def check_private(path: Path, revoke: str = REVOKE_SESSION) -> None:
                 f"if it is yours, or {revoke}"
             )
         return
-    st = path.stat()
+    st = os.lstat(path)  # never through a link (tsk-ax5wn8f3mjfs)
+    if stat.S_ISLNK(st.st_mode):
+        raise StateError(_link(path, revoke))
     mode = stat.S_IMODE(st.st_mode)
     loose = st.st_mode & (stat.S_IRWXG | stat.S_IRWXO)
     if st.st_uid != os.getuid():
         others = (f"group or others (mode {mode:04o})",) if loose else ()
         raise StateError(_foreign(path, f"uid {st.st_uid}", others, foreign))
     if loose:
-        fix = "700" if path.is_dir() else "600"
+        fix = "700" if stat.S_ISDIR(st.st_mode) else "600"
         raise StateError(
             f"{path} is accessible by group or others (mode {mode:04o}); "
             f"run `chmod {fix} {path}` if it is yours, or {revoke}"
+        )
+    _check_parent(path, foreign)
+
+
+def _link(path: Path, revoke: str) -> str:
+    return f"{path} is a symbolic link; refusing to follow it; {revoke}"
+
+
+def _check_parent(path: Path, foreign: str) -> None:
+    """The directory `path` is in, as it is after any link above it is resolved, by the rule
+    of tsk-ax5wn8f3mjfs: refused when anyone can write it and it has no sticky bit (with one,
+    as the system's temp directory has, only an entry's owner can rename or remove it), and
+    when its group can write it and another user owns it. A group-writable parent of this
+    user's own (a clone under umask 002) is accepted, and so is any sticky one: the sticky bit
+    keeps group members out as it keeps others out (`/tmp` is root's, mode 1777). POSIX only:
+    on Windows `winacl` reads the access list of the path itself."""
+    if sys.platform == "win32":
+        return
+    parent = os.path.realpath(path.parent)
+    st = os.stat(parent)
+    if st.st_mode & stat.S_ISVTX:
+        return
+    if st.st_mode & stat.S_IWOTH:
+        raise StateError(
+            f"{parent}, the directory {path.name} is in, can be written by anyone and has no "
+            f"sticky bit (mode {stat.S_IMODE(st.st_mode):04o}); refusing to use {path}; {foreign}"
+        )
+    if st.st_mode & stat.S_IWGRP and st.st_uid != os.getuid():
+        raise StateError(
+            f"{parent}, the directory {path.name} is in, belongs to another user "
+            f"(uid {st.st_uid}) and its group can write it; refusing to use {path}; {foreign}"
         )
 
 
@@ -316,6 +349,8 @@ def prepare_for_join(path: Path) -> str | None:
     empty one of this user's that is open to others is set to 0700 (`tighten_for_join`),
     it is private and ours (`check_private`), and writable. Returns what was tightened, as
     words, or None."""
+    if path.is_symlink():  # never followed (tsk-ax5wn8f3mjfs), dangling or not
+        raise StateError(_link(path, "give this agent a directory of its own"))
     if not path.exists():
         path.mkdir(mode=0o700, parents=True)
         make_private(path)
@@ -344,8 +379,8 @@ def tighten_for_join(path: Path) -> str | None:
     others is made private, as it would have been created. Returns what was done, as words,
     or None when nothing changed. A directory with anything in it (a credential, or a home
     someone named by mistake), or another user's, is left to `check_private` and its
-    refusal."""
-    if not path.is_dir() or next(path.iterdir(), None) is not None:
+    refusal, and so is a link: nothing is changed through one."""
+    if path.is_symlink() or not path.is_dir() or next(path.iterdir(), None) is not None:
         return None
     if sys.platform == "win32":
         reach = winacl.reach(path)

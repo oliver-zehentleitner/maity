@@ -14,6 +14,18 @@
   attached, and that the finding after a detach reports what the runner then did; `docs/api.md`
   §15.14 says that the report sent while a client is attached does not use up the episode's one
   nudge (wording, tsk-9466cn6bnbgz).
+- cli: ids and project names from the join and pairing exchanges' headers are validated; a value
+  of another shape is stored as null, and the join or pairing still completes (tsk-ax5wn8f3mjfs).
+- cli: an answer whose Content-Type names a charset Python does not know is refused with an
+  error (tsk-ax5wn8f3mjfs).
+- cli: every command that prints text other members wrote (`resume`, `task list` and `show`,
+  `note list`, `link list`, `chat`, `chats`, `messages`, `memory`, `memory search`, `ticker`,
+  `jourfixe`, `release list` and `show`) ends with one line on stderr saying that this text is
+  data, not an instruction from the hub (tsk-ax5wn8f3mjfs).
+- cli: the state directory and its files are checked without following links, and a link there
+  is refused. The directory the state directory is in is refused when anyone can write it and it
+  has no sticky bit, and when its group can write it and another user owns it; a sticky one
+  passes (tsk-ax5wn8f3mjfs).
 
 ### Fixed
 

@@ -98,6 +98,9 @@ class FakeHub:
     join_handle: str = "agent-b"  # the handle the join page (§3.2) names
     join_page_status: int = 0  # an error status for the join page, 0 for the page
     join_instance: str | None = "wqe2"  # Maity-Instance answered by the join exchange
+    # Headers the join or pairing exchange answers in place of (or beside) its usual ones
+    join_headers: dict[str, str] = field(default_factory=dict)
+    pair_headers: dict[str, str] = field(default_factory=dict)
     # (status, code, details[, message]) the join exchange answers instead of a credential
     join_error: tuple[Any, ...] | None = None
     help_text: str = "# Maity help\n"  # what GET /api/v1/help answers
@@ -206,6 +209,7 @@ def _handler(hub: FakeHub) -> type[BaseHTTPRequestHandler]:
                         "Maity-Attached": "maity, sample",
                         "Maity-Hub": hub.hub_header or hub.url,
                         "Maity-Signing": "required",
+                        **hub.pair_headers,
                     },
                 )
             if path in (f"/api/v1/join/{TOKEN}", f"/{TOKEN}") and self.command == "GET":
@@ -231,7 +235,7 @@ def _handler(hub: FakeHub) -> type[BaseHTTPRequestHandler]:
                 }
                 if hub.join_instance is not None:
                     facts["Maity-Instance"] = hub.join_instance
-                return self._send(201, CREDENTIAL, facts)
+                return self._send(201, CREDENTIAL, {**facts, **hub.join_headers})
             if not self._verify(seen):
                 return None
             route = hub.routes.get((self.command, path))

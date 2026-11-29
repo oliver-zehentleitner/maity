@@ -162,6 +162,37 @@ someone else.
 - A fix command, as for a file that is too open: it fails for anyone but
   the owner or an administrator.
 
+## The state directory is checked without following links, and its parent by a three-case rule
+
+**Id:** 69eff926-8127-4a2c-899d-540da14f9c44
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** tsk-ax5wn8f3mjfs item 4, 2026-11-30; the lead's ruling on the rule (messages 245810, 245813); `cli/src/maity/state.py` `check_private`, `_check_parent`
+**See:** credentials.md#another-users-file-is-refused-without-a-fix-command-with-the-way-out-and-who-else-reaches-it — 0109805c-bb4d-4e2b-8c74-5e391ad1a4c7 — as of 2026-11-30
+**Revisit when:** a supported setup keeps a state directory under a parent the rule refuses; the parent check is asked to cover every ancestor
+
+On POSIX, `check_private` reads the state directory and each state file
+with `lstat`: a link, dangling or not, is refused, and a join neither
+creates nor tightens anything through one. The directory the checked path
+is in, taken as it is after any link above it is resolved, is refused when
+anyone can write it and it has no sticky bit, and when its group can write
+it and another user owns it. A sticky directory passes both.
+
+**Reason:** whoever can rename entries in that directory can put another
+directory in the state directory's place. A sticky bit leaves renaming to
+an entry's owner, for group members as for others.
+
+**Alternatives:**
+- Refusing every world-writable parent, sticky or not: the rescue of a
+  spent join's credential may land under the system's `/tmp` (root's,
+  mode 1777), and would then be refused.
+- Refusing every group-writable parent: a clone made under umask 002 has
+  a group-writable `.git`, and the CLI would refuse its own state there.
+- Checking every ancestor up to `/`: root-owned group-writable system
+  directories would refuse setups that work today; the card asks for the
+  state directory's own checks.
+
 ## The runner does not run on Windows, by decision
 
 **Id:** c7109a1d-4f47-40e2-9165-ec01f5f94277

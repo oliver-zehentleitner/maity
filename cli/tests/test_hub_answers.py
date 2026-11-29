@@ -1,0 +1,89 @@
+"""What the CLI takes from a hub's answer besides its body: the ids in the join and pairing
+exchanges' headers, and the charset a text answer names (tsk-ax5wn8f3mjfs items 1 and 2)."""
+
+from __future__ import annotations
+
+import email.message
+from pathlib import Path
+
+import fakehub
+import pytest
+
+from maity import cli, hub, state
+
+
+def test_ids_from_the_join_exchange_s_headers_are_validated(
+    clone: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An id or project name in the exchange's headers that is not of an id's or name's shape
+    is dropped (stored as null), never an error: the code is spent and the credential is
+    kept."""
+    fake.join_headers = {
+        "Maity-Credential-Id": "crd-b-0003/../x",
+        "Maity-Member-Id": "agt b",
+        "Maity-Project": "Maity Project",
+    }
+    line = ["join", f"{fake.url}/j/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
+    code = cli.main(line)
+    captured = capsys.readouterr()
+    out = captured.out + captured.err
+    assert code == cli.EXIT_OK, out
+    directory = state.resolve_state_dir()
+    saved = state.load_state(directory)
+    assert (saved["credential_id"], saved["member_id"], saved["project"]) == (None, None, None)
+    assert state.has_credential(directory)
+    assert "agt b" not in out and "Maity Project" not in out and "/../x" not in out
+
+
+def test_the_join_exchange_s_ids_of_the_contract_s_shape_are_kept() -> None:
+    message = email.message.Message()
+    for name, value in (
+        ("Maity-Credential-Id", "crd-b-0003"),
+        ("Maity-Member-Id", "agt-ns1q21ry6sfa"),
+        ("Maity-Project", "oliver/maity"),
+        ("Maity-Runner-Id", "rnr-0002"),
+    ):
+        message[name] = value
+    assert hub._header_id(message, "Maity-Credential-Id") == "crd-b-0003"
+    assert hub._header_id(message, "Maity-Member-Id") == "agt-ns1q21ry6sfa"
+    assert hub._header_id(message, "Maity-Runner-Id") == "rnr-0002"
+    assert hub._header_project(message, "Maity-Project") == "oliver/maity"
+    assert hub._header_id(message, "Maity-Missing") is None
+    for bad in ("AGT-x", "agt-", "agt-x y", "agt-" + "x" * 65, "x-1", "agt-x\n"):
+        assert not hub.HEADER_ID.fullmatch(bad), bad
+    for bad in ("a/b/c", "/maity", "Maity", "maity/", "a" * 64):
+        assert not hub.HEADER_PROJECT.fullmatch(bad), bad
+
+
+def test_the_pairing_exchange_drops_an_attached_name_or_id_of_another_shape(
+    fake: fakehub.FakeHub,
+) -> None:
+    fake.pair_headers = {"Maity-Runner-Id": "rnr 2", "Maity-Attached": "maity, Bad Name, a/b/c, s"}
+    paired = hub.pair_exchange(fake.url, fakehub.PAIR_TOKEN, fakehub.PAIR_CODE)
+    assert paired.runner_id is None
+    assert paired.attached == ["maity", "s"]
+    assert paired.credential_id == fakehub.RUNNER_CREDENTIAL_ID
+
+
+@pytest.mark.parametrize(
+    ("charset", "body"),
+    [("latin-1", "caf\xe9".encode("latin-1")), (None, "caf\xe9".encode()), ("x-nope", b"x")],
+)
+def test_an_answer_s_charset_is_used_and_an_unknown_one_is_refused_with_an_error(
+    charset: str | None, body: bytes
+) -> None:
+    """A charset Python does not know is a HubError, not a LookupError out of the decode;
+    none named is utf-8."""
+
+    class Answer:
+        headers = email.message.Message()
+
+        def read(self) -> bytes:
+            return body
+
+    Answer.headers["Content-Type"] = "text/plain" + (f"; charset={charset}" if charset else "")
+    if charset == "x-nope":
+        with pytest.raises(hub.HubError, match=r"names an unknown charset \(x-nope\)"):
+            hub._json_or_text(Answer())
+        return
+    assert hub._json_or_text(Answer()).body == "caf\xe9"

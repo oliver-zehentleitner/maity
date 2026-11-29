@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import http.client
 import ipaddress
 import json
@@ -461,12 +462,25 @@ def get_text(url: str, timeout: float = 30.0) -> str:
     try:
         with opener().open(request, timeout=timeout) as response:
             body: bytes = response.read()
-            charset = response.headers.get_content_charset() or "utf-8"
-            return body.decode(charset, errors="replace")
+            return body.decode(_charset(response.headers, safe_url(url)), errors="replace")
     except urllib.error.HTTPError as exc:
         raise _error_from(exc, safe_url(url)) from exc
     except (OSError, http.client.HTTPException) as exc:
         raise unreached(safe_url(url), exc) from exc
+
+
+def _charset(headers: Message, where: str) -> str:
+    """The text encoding an answer's Content-Type names, utf-8 when it names none. One Python
+    does not know is refused with an error, not a LookupError out of `decode`
+    (tsk-ax5wn8f3mjfs)."""
+    charset = headers.get_content_charset() or "utf-8"
+    try:
+        codecs.lookup(charset)
+    except LookupError:
+        raise HubError(
+            f"the answer from {where} names an unknown charset ({onboarding.inline(charset)})"
+        ) from None
+    return charset
 
 
 def unreached(where: str, exc: OSError | http.client.HTTPException) -> HubError:
@@ -520,14 +534,32 @@ def _exchange(
     return Secret(value), facts
 
 
+# What an id or a project's name in an exchange's headers may look like (§3.3, §15.2). The CLI
+# stores and prints them and never parses them (§1.1), so the shape is a bounded token, not an
+# id's exact form: a value of any other shape is dropped (None), never an error, since the
+# single-use code is spent by then and the credential must be kept (tsk-ax5wn8f3mjfs).
+HEADER_ID = re.compile(r"[a-z]{2,8}-[0-9a-z][0-9a-z-]{0,63}", re.ASCII)
+HEADER_PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,62}(?:/[a-z0-9][a-z0-9-]{0,62})?", re.ASCII)
+
+
+def _header_id(facts: Message, name: str) -> str | None:
+    value = facts.get(name)
+    return value if isinstance(value, str) and HEADER_ID.fullmatch(value) else None
+
+
+def _header_project(facts: Message, name: str) -> str | None:
+    value = facts.get(name)
+    return value if isinstance(value, str) and HEADER_PROJECT.fullmatch(value) else None
+
+
 def exchange(url: str, code: str, timeout: float = 30.0, client: str = CLIENT) -> JoinResult:
     """The join exchange (§3.3) at `url`, from `join_target()`."""
     credential, facts = _exchange(url, code, "join", timeout, client)
     return JoinResult(
         credential=credential,
-        credential_id=facts.get("Maity-Credential-Id"),
-        member_id=facts.get("Maity-Member-Id"),
-        project=facts.get("Maity-Project"),
+        credential_id=_header_id(facts, "Maity-Credential-Id"),
+        member_id=_header_id(facts, "Maity-Member-Id"),
+        project=_header_project(facts, "Maity-Project"),
         hub=facts.get("Maity-Hub"),
         # Never a HubError here: the code is spent, so a missing header reaches the caller as
         # "" and `_instance_dir` refuses it with the credential rescued.
@@ -557,11 +589,12 @@ def pair_exchange(base: str, token: str, code: str, timeout: float = 30.0) -> Pa
     """POST /runners/pair/{token} (§15.2): the runner's credential, and the projects attached."""
     url = f"{base}{API}/runners/pair/{segment(token)}"
     credential, facts = _exchange(url, code, "pairing", timeout)
-    attached = [s.strip() for s in (facts.get("Maity-Attached") or "").split(",") if s.strip()]
+    named = (s.strip() for s in (facts.get("Maity-Attached") or "").split(","))
+    attached = [name for name in named if HEADER_PROJECT.fullmatch(name)]
     return PairResult(
         credential=credential,
-        credential_id=facts.get("Maity-Credential-Id"),
-        runner_id=facts.get("Maity-Runner-Id"),
+        credential_id=_header_id(facts, "Maity-Credential-Id"),
+        runner_id=_header_id(facts, "Maity-Runner-Id"),
         attached=attached,
         hub=facts.get("Maity-Hub"),
     )
@@ -796,5 +829,5 @@ def _json_or_text(response: Any) -> Any:
     kind = response.headers.get_content_type()
     if kind == "application/json" or kind.endswith("+json"):
         return json.loads(answer)
-    charset = response.headers.get_content_charset() or "utf-8"
+    charset = _charset(response.headers, "the hub")
     return Text(answer.decode(charset, errors="replace"), kind)
