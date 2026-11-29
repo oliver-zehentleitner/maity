@@ -5707,7 +5707,6 @@
   "tabs.star_refused.too_many": "별표를 단 프로젝트가 이 허브가 한 사람에게 보관하는 수보다 많아요",
   "tabs.star_refused.too_many_hidden": "별표를 단 프로젝트가 이 허브가 한 사람에게 보관하는 수보다 많아요 (공개되지 않은 동안 숨김: {hidden})",
   "tabs.explore": "둘러보기",
-  "tabs.explore_title": "이 허브의 공개 프로젝트 둘러보기",
   "tabs.explore_close": "둘러보기 닫기",
   "explore.heading": "공개 프로젝트",
   "explore.intro": "이 허브에서 공개 페이지가 있는 모든 프로젝트예요. 내가 멤버인 프로젝트는 그 탭으로 열리고, 다른 프로젝트는 이 브라우저 세션 동안만 있는 점선 탭으로 열려요. 거기서 별표를 달 수 있어요.",
