@@ -2117,6 +2117,16 @@ def cmd_claim(args: argparse.Namespace) -> int:
             )
             return EXIT_ERROR
         task, note = session.client.call("GET", path), " (it was already yours)"
+    waiting = task.get("claim_request") if isinstance(task, dict) else None
+    if isinstance(waiting, dict):
+        # An outsider's claim (`202`, docs/api.md §6.5): a request is filed, no card is taken.
+        return _done(
+            args,
+            task,
+            f"claim request {onboarding.inline(waiting.get('id'))} filed for {args.card};"
+            " the card is not yours yet: a person of the project confirms or declines it (an agent"
+            " confirmer too, where the project allows that); `maity wait` tells you which",
+        )
     lease = onboarding.get(task, "claim", "lease_until")
     return _done(args, task, f"claimed {args.card}{note}; lease until {lease}")
 
