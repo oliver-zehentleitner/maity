@@ -456,6 +456,7 @@ EXPECTED = {
     "blind_redaction",
     "bridge",
     "chat_access",
+    "claim_request",
     "conversation",
     "credential",
     "cross_chat",
