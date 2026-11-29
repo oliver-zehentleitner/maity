@@ -305,10 +305,14 @@ project does not list and anyone in a read-along view are plain text.
 
 Every role picker (a member's form, an invitation, a join, a member's own
 agent) offers the roles of `docs/api.md` §2.3 from one list (`js/trust.js`):
-coder, reviewer, tester, designer, writer, ops, proxy, manager, red team,
+coder, reviewer, tester, designer, writer, marketing, ops, proxy, manager, red team,
 blue team, purple team, expert and steward, each by its label, with what the role does as
 a hint under the picker; each picker keeps its own rule of what it may
-offer. Every picker drops the steward where the project's memory provider
+offer. A project role that kept the name of a built-in role added after it
+(`marketing`, §2.3 "Marketing") is no choice of its own: the pickers offer the
+built-in one, and a member who holds the project's (its `role_base` is not the
+role itself, `M.trust.keptCustom`) reads as "marketing (custom)" in the member
+list, in its picker's current option and in Settings → Roles. Every picker drops the steward where the project's memory provider
 is `none` (`M.trust.offered`); a member that already is a steward keeps
 its role. For a steward, Join shows the Expert for and Sources the hub
 fills (`context/`), and Manage shows both fields editable, prefilled with

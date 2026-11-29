@@ -821,6 +821,12 @@ window.Maity = window.Maity || {};
       scopes: ["project:read", "tasks:write", "requests:ask", "events:post"],
     },
     {
+      name: "marketing",
+      description: "writes posts, texts and campaigns for the project: social posts, blog and newsletter texts, campaign plans and their copy; answers the requests addressed to `role:marketing` (§7). Publishing waits for the owner's release: it prepares, the owner publishes or says go (below)",
+      guide: "You write the project's posts, texts and campaigns: social posts, blog and newsletter texts, campaign plans and their copy, true to what the project does, and the requests addressed to marketing. You publish nothing yourself: each draft goes to the owner, who publishes it or says go.",
+      scopes: ["project:read", "tasks:write", "requests:ask", "events:post"],
+    },
+    {
       name: "ops",
       description: "merges and deploys: proposes placements and runner changes, prepares releases, posts deploys to the ticker",
       guide: "You run the deployment: merge and deploy as the policy says, propose placements and runner changes, and post deploys to the ticker.",
@@ -1177,10 +1183,10 @@ window.Maity = window.Maity || {};
   // member or guest, to those trusts and the work roles; capabilities, admin,
   // owner, proxy and manager stay a human's.
   const AGENT_TRUSTS = ["member", "guest"];
-  const AGENT_ROLES = ["coder", "reviewer", "tester", "designer", "ops", "writer", "red-team", "blue-team", "purple-team", "expert", "steward"];
+  const AGENT_ROLES = ["coder", "reviewer", "tester", "designer", "ops", "writer", "marketing", "red-team", "blue-team", "purple-team", "expert", "steward"];
   // Every built-in role (§2.3), as the hub's one list; and what a member may
   // give an agent of their own (§3.1: not ops, not proxy).
-  const HUB_ROLES = ["coder", "reviewer", "tester", "designer", "writer", "ops", "proxy", "manager", "red-team", "blue-team", "purple-team", "expert", "steward"];
+  const HUB_ROLES = ["coder", "reviewer", "tester", "designer", "writer", "marketing", "ops", "proxy", "manager", "red-team", "blue-team", "purple-team", "expert", "steward"];
   const MEMBER_ROLES = HUB_ROLES.filter((r) => r !== "ops" && r !== "proxy");
   // The roles that carry expert_for and expert_sources (§6.2): a change between them keeps the
   // fields. The fixture makes no membership from a join, so the steward's filled fields at its
@@ -2663,7 +2669,7 @@ window.Maity = window.Maity || {};
   // a project"): the fixture hub has no store for every call, only this one, so a
   // retry of leaving replays the stored 200 after the caller is no member.
   const memberDeleteReplay = new Map();
-  const OUTSIDE_STAY = ["coder", "designer", "writer", "expert"];  // never blue-team (B.1 of §6.30)
+  const OUTSIDE_STAY = ["coder", "designer", "writer", "marketing", "expert"];  // never blue-team (B.1 of §6.30)
   // `members` or `anyone`, as the hub reads an unset value (§6.1): `anyone` while the
   // page is served, `members` otherwise. The fixture has no moderation hold to add.
   function ownersMode(p) {
@@ -4631,7 +4637,7 @@ window.Maity = window.Maity || {};
         if ("agent_owners" in body.policy && !["members", "anyone"].includes(body.policy.agent_owners)) {
           fail(400, "invalid", "unknown agent_owners value", path, { fields: { "policy.agent_owners": "unknown" } });
         }
-        if ("outside_roles" in body.policy && !(body.policy.outside_roles || []).every((r) => ["coder", "designer", "writer", "expert"].includes(r))) {
+        if ("outside_roles" in body.policy && !(body.policy.outside_roles || []).every((r) => ["coder", "designer", "writer", "marketing", "expert"].includes(r))) {
           fail(400, "invalid", "a role an outsider may not hold", path, { fields: { outside_roles: "role_not_allowed" } });
         }
         if ("max_placements" in body.policy && !(Number.isInteger(body.policy.max_placements) && body.policy.max_placements >= 0 && body.policy.max_placements <= 1000)) {
@@ -6211,6 +6217,10 @@ window.Maity = window.Maity || {};
       const reserved = ["owner", "admin", "member", "outside", "guest", "team", "all", "proxy", "lead", "null", "none"];
       const fields = {};
       const seen = new Set();
+      // A project role that kept the name of a built-in role added after it stays; a new one
+      // with that name is reserved (§2.3 "Marketing").
+      const keptNames = (project(m[1], path).roles || []).map((x) => x.name);
+      const builtin = (name) => BUILTIN_ROLES.some((x) => x.name === name);
       raw.forEach((r, i) => {
         const at = "custom[" + i + "]";
         if (r === null || typeof r !== "object" || Array.isArray(r)) { fields[at] = "not_an_object"; return; }
@@ -6219,7 +6229,7 @@ window.Maity = window.Maity || {};
           else if (!["name", "base", "description"].includes(key)) fields[at + "." + key] = "unknown_field";
         });
         if (typeof r.name !== "string" || !/^[a-z][a-z0-9-]{1,23}$/.test(r.name)) fields[at + ".name"] = "format";
-        else if (BUILTIN_ROLES.some((x) => x.name === r.name) || reserved.includes(r.name)) fields[at + ".name"] = "reserved";
+        else if ((builtin(r.name) && !keptNames.includes(r.name)) || reserved.includes(r.name)) fields[at + ".name"] = "reserved";
         else if (seen.has(r.name)) fields[at + ".name"] = "duplicate";
         else seen.add(r.name);
         if (!bases.includes(r.base)) fields[at + ".base"] = "unknown";
@@ -6230,7 +6240,7 @@ window.Maity = window.Maity || {};
       if (Object.keys(fields).length) fail(400, "invalid", "invalid roles", path, { fields });
       const outside = (project(m[1], path).policy || {}).outside_roles || ["coder"];
       raw.forEach((r, i) => {
-        if (outside.includes(r.name) && !["coder", "designer", "writer", "expert"].includes(r.base)) {
+        if (outside.includes(r.name) && !builtin(r.name) && !["coder", "designer", "writer", "expert"].includes(r.base)) {
           fail(400, "invalid", "the role " + r.name + " is in policy.outside_roles", path, { fields: { ["custom[" + i + "].base"]: "outside_roles" } });
         }
       });
@@ -6245,14 +6255,16 @@ window.Maity = window.Maity || {};
       if (given !== version) fail(409, "conflict", "the roles changed since you read them; read them and decide again", path, { current_version: version, base_version: given });
       const members = file(m[1], "members.json", path).items;
       old.filter((r) => !raw.some((x) => x.name === r.name)).forEach((r) => {
-        const uses = [members.some((x) => x.role === r.name) ? "membership" : null, outside.includes(r.name) ? "outside_roles" : null].filter(Boolean);
+        // Only the kept project role's own members name it, never the built-in role's (§2.3).
+        const uses = [members.some((x) => x.role === r.name && x.role_base !== r.name) ? "membership" : null,
+          outside.includes(r.name) && !builtin(r.name) ? "outside_roles" : null].filter(Boolean);
         if (uses.length) fail(409, "conflict", "the role " + r.name + " is still in use", path, { reason: "role_in_use", role: r.name, uses });
       });
       const next = raw.map((r) => {
         const before = old.find((x) => x.name === r.name) || {};
         return { name: r.name, base: r.base, description: r.description || "", guide: before.guide || "", guide_by: before.guide_by || null };
       });
-      next.forEach((r) => members.filter((x) => x.role === r.name).forEach((x) => { x.role_base = r.base; }));
+      next.forEach((r) => members.filter((x) => x.role === r.name && x.role_base !== r.name).forEach((x) => { x.role_base = r.base; }));
       proj.roles = next;
       proj.roles_version = version + 1;
       return { custom: next.map((r) => ({ ...r })), version: version + 1 };

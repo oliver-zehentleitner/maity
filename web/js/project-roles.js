@@ -115,8 +115,11 @@ window.Maity = window.Maity || {};
         description.addEventListener("input", () => { r.description = description.value; });
         const remove = h("button", { type: "button", class: "project-roles-remove", "aria-label": M.t("roles.remove_named", { name: r.name || "" }),
           onclick: () => { rows.splice(i, 1); drawRows(); add.disabled = rows.length >= LIMIT; } }, M.t("roles.remove"));
+        // A role this project kept under the name of a built-in role added after it (§2.3
+        // "Marketing"): it stays, marked beside the built-in one.
+        const kept = r.kept && M.trust.ROLES.includes(r.name) ? h("span", { class: "muted project-role-custom" }, " " + M.t("role.custom.mark")) : null;
         append(table, h("tr", { "data-role": r.name || "" },
-          h("td", null, name), h("td", null, base), h("td", null, description), h("td", null, remove)));
+          h("td", null, name, kept), h("td", null, base), h("td", null, description), h("td", null, remove)));
       });
       if (!rows.length) append(table, h("tr", null, h("td", { colspan: 4, class: "muted" }, M.t("roles.none"))));
     }
@@ -140,7 +143,8 @@ window.Maity = window.Maity || {};
     const movedBy = (next) => next.map((r) => {
       const before = stored.find((s) => s.name === r.name);
       if (!before || before.base === r.base) return null;
-      const count = (ctx.members || []).filter((m) => m.role === r.name).length;
+      // Not the built-in role's members where a kept project role shares its name (§2.3).
+      const count = (ctx.members || []).filter((m) => m.role === r.name && m.role_base !== r.name).length;
       return count ? { name: r.name, from: before.base, to: r.base, count } : null;
     }).filter(Boolean);
 

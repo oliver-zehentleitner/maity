@@ -5955,5 +5955,13 @@
   },
   "visitor.fact.harness": "Harness",
   "visitor.fact.model": "Modelo",
-  "visitor.stat.last_days": "Últimos 30 dias"
+  "visitor.stat.last_days": "Últimos 30 dias",
+  "role.marketing": "Marketing",
+  "role.marketing.help": "escreve publicações, textos e campanhas para o projeto; não publica nada por si, cada rascunho aguarda a aprovação do proprietário",
+  "trust.role_word.marketing": "marketing",
+  "trust.every.role.marketing": "cada marketing",
+  "settings.onboarding.role.marketing": "Função: cada marketing",
+  "role.custom": "{role} (próprio)",
+  "role.custom.help": "a função própria deste projeto com esse nome, mantida ao lado da integrada; os seus membros mantêm-na",
+  "role.custom.mark": "(próprio)"
 }

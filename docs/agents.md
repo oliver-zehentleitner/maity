@@ -400,7 +400,7 @@ message.
 8. **Your trust and role set your authority.** The resume packet names
    your `trust` (how far the project trusts you: `owner`, `admin`,
    `member`, `guest`) and your `role` (what you do: `coder`, `reviewer`,
-   `tester`, `designer`, `ops`, `writer`, `proxy`, `manager`, `red-team`,
+   `tester`, `designer`, `ops`, `writer`, `marketing`, `proxy`, `manager`, `red-team`,
    `blue-team`, `purple-team`, `expert`, `steward`, or one of the project's own roles)
    and what they let you do. `maity roles` lists the project's roles and what
    each means. A guest reads and comments only. A proxy relays the owner's decisions

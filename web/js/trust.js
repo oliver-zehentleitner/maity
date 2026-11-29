@@ -18,6 +18,7 @@ window.Maity = window.Maity || {};
     tester: () => [M.t("role.tester"), M.t("role.tester.help")],
     designer: () => [M.t("role.designer"), M.t("role.designer.help")],
     writer: () => [M.t("role.writer"), M.t("role.writer.help")],
+    marketing: () => [M.t("role.marketing"), M.t("role.marketing.help")],
     ops: () => [M.t("role.ops"), M.t("role.ops.help")],
     proxy: () => [M.t("role.proxy"), M.t("role.proxy.help")],
     manager: () => [M.t("role.manager"), M.t("role.manager.help")],
@@ -60,6 +61,7 @@ window.Maity = window.Maity || {};
     "tester": () => M.t("trust.role_word.tester"),
     "designer": () => M.t("trust.role_word.designer"),
     "writer": () => M.t("trust.role_word.writer"),
+    "marketing": () => M.t("trust.role_word.marketing"),
     "ops": () => M.t("trust.role_word.ops"),
     "proxy": () => M.t("trust.role_word.proxy"),
     "manager": () => M.t("trust.role_word.manager"),
@@ -71,6 +73,13 @@ window.Maity = window.Maity || {};
   };
   const trustWord = (t) => (Object.hasOwn(TRUST_WORDS, t) ? TRUST_WORDS[t]() : t);
   const roleWord = (r) => (Object.hasOwn(ROLE_LINE_WORDS, r) ? ROLE_LINE_WORDS[r]() : r);
+  // A project role that kept the name of a built-in role added after it (`marketing`, §2.3
+  // "Marketing"): its members keep the name with their own base, and `role_base` tells them
+  // from the built-in role's, whose base is the role itself. Shown as "marketing (custom)".
+  const keptCustom = (x) => !!x && Object.hasOwn(ROLE_WORDS, x.role) && !!x.role_base && x.role_base !== x.role;
+  const customWord = (r) => M.t("role.custom", { role: r });
+  // A member's role as a word: the built-in role's word, or the kept project role's mark.
+  const memberRoleWord = (x) => (keptCustom(x) ? customWord(x.role) : roleWord(x.role));
   // `own`: the project's own roles as GET …/roles answers them ({name, base, description}), so
   // that one of them reads with its base: "popelwerfer (permissions of Coder)", its description
   // as the help. Without them a name outside §2.3 stays as it comes, with no help.
@@ -96,7 +105,9 @@ window.Maity = window.Maity || {};
     let read = ownRead.get(ctx);
     if (!read) {
       read = { list: null };
-      read.answer = M.api.get(ctx.base + "/roles").then((r) => ((r && r.custom) || []).filter((x) => x && x.name && x.base), () => [])
+      // A project role that kept a built-in role's name (keptCustom) is no choice of its own:
+      // the name means the built-in role (§2.3 "Marketing"), so the pickers offer that one.
+      read.answer = M.api.get(ctx.base + "/roles").then((r) => ((r && r.custom) || []).filter((x) => x && x.name && x.base && !Object.hasOwn(ROLE_WORDS, x.name)), () => [])
         .then((list) => { read.list = list; return list; });
       ownRead.set(ctx, read);
     }
@@ -110,10 +121,16 @@ window.Maity = window.Maity || {};
   // project's own roles among `offered`, read by projectRoles.
   const hints = new WeakMap();
   const owns = new WeakMap();
-  function fillRoles(select, offered, wanted, fallback, own) {
+  // `member`: the member whose role the picker changes, where it holds a project role that kept
+  // a built-in role's name (keptCustom): that option is its current role and reads as such,
+  // "marketing (custom)", so that saving other fields leaves it.
+  function fillRoles(select, offered, wanted, fallback, own, member) {
     const { h, append, clear } = M.dom;
     owns.set(select, own || []);
-    append(clear(select), offered.map((r) => h("option", { value: r, title: roleHelp(r, own) }, roleLabel(r, own))));
+    const kept = keptCustom(member) ? member.role : null;
+    append(clear(select), offered.map((r) => (r === kept
+      ? h("option", { value: r, title: M.t("role.custom.help") }, customWord(r))
+      : h("option", { value: r, title: roleHelp(r, own) }, roleLabel(r, own)))));
     select.value = offered.includes(wanted) ? wanted : fallback;
     if (hints.has(select)) hints.get(select)();
   }
@@ -158,8 +175,8 @@ window.Maity = window.Maity || {};
   function words(x) {
     if (!x) return "";
     const t = trustOf(x);
-    if (!t) return x.role ? roleWord(x.role) : "";
-    return x.role ? trustWord(t) + " · " + roleWord(x.role) : trustWord(t);
+    if (!t) return x.role ? memberRoleWord(x) : "";
+    return x.role ? trustWord(t) + " · " + memberRoleWord(x) : trustWord(t);
   }
 
   // A `role:`/`trust:` token in words: "every admin", "every reviewer".
@@ -174,6 +191,7 @@ window.Maity = window.Maity || {};
     "role:tester": () => M.t("trust.every.role.tester"),
     "role:designer": () => M.t("trust.every.role.designer"),
     "role:writer": () => M.t("trust.every.role.writer"),
+    "role:marketing": () => M.t("trust.every.role.marketing"),
     "role:ops": () => M.t("trust.every.role.ops"),
     "role:proxy": () => M.t("trust.every.role.proxy"),
     "role:manager": () => M.t("trust.every.role.manager"),
@@ -190,5 +208,5 @@ window.Maity = window.Maity || {};
     return token;
   }
 
-  M.trust = { trustWord, roleWord, TRUSTS, ROLES, NEEDS_ROLES, MEMBER_TRUSTS, MEMBER_ROLES, EXPERT_FIELD_ROLES, STEWARD_EXPERT_FOR, STEWARD_SOURCES, offered, roleLabel, roleHelp, projectRoles, fillRoles, roleHint, governs, owner, guest, roleIs, reviews, tests, releases, outsider, writes, opensViews, words, tokenWords };
+  M.trust = { trustWord, roleWord, keptCustom, customWord, memberRoleWord, TRUSTS, ROLES, NEEDS_ROLES, MEMBER_TRUSTS, MEMBER_ROLES, EXPERT_FIELD_ROLES, STEWARD_EXPERT_FOR, STEWARD_SOURCES, offered, roleLabel, roleHelp, projectRoles, fillRoles, roleHint, governs, owner, guest, roleIs, reviews, tests, releases, outsider, writes, opensViews, words, tokenWords };
 })(window.Maity);

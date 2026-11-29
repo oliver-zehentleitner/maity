@@ -610,7 +610,7 @@ window.Maity = window.Maity || {};
         ? M.t("members.owner_role.areas", { areas: M.fmt.list(m.areas) }) : M.t("members.owner_role.no_areas"));
       if (!may) {
         return h("div", { class: "owner-role" },
-          h("p", { class: "muted owner-role-fixed" }, M.t("members.owner_role.fixed", { role: M.trust.roleLabel(m.role) })), areas);
+          h("p", { class: "muted owner-role-fixed" }, M.t("members.owner_role.fixed", { role: M.trust.keptCustom(m) ? M.trust.customWord(m.role) : M.trust.roleLabel(m.role) })), areas);
       }
       const pick = keyed("owner-role:" + m.id, h("select", { id }));
       // The project's own roles on a base a member join may give (§2.3), read once per view.
@@ -619,7 +619,7 @@ window.Maity = window.Maity || {};
       const fill = () => {
         const offered = M.trust.offered(ctx, M.trust.MEMBER_ROLES).concat(own.map((x) => x.name));
         if (!offered.includes(m.role)) offered.push(m.role);
-        M.trust.fillRoles(pick, offered, pick.value || m.role, m.role, own);
+        M.trust.fillRoles(pick, offered, pick.value || m.role, m.role, own, m);
       };
       const help = M.trust.roleHint(pick);
       fill();
@@ -862,7 +862,7 @@ window.Maity = window.Maity || {};
         const proxyOk = trust.value === "admin" && (ctx.isOwner || m.role === "proxy");
         const offered = M.trust.offered(ctx, M.trust.ROLES.filter((r) => r !== "proxy" || proxyOk)).concat(own.map((x) => x.name));
         if (m.role && m.role !== "proxy" && !offered.includes(m.role)) offered.push(m.role);
-        M.trust.fillRoles(role, offered, wanted, offered.includes(m.role) ? m.role : "coder", own);
+        M.trust.fillRoles(role, offered, wanted, offered.includes(m.role) ? m.role : "coder", own, m);
       };
       const roleHelp = M.trust.roleHint(role);
       fillRoles();

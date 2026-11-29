@@ -155,6 +155,45 @@ project at hand; the base on the row lets each of them stay a one-line read.
 - Keeping the coder fallback in `_granted` for names it does not know: it is what made a missing base
   invisible.
 
+## A project role that kept a built-in role's name is told apart by `role_base`, read wherever the hub looks a role up
+
+**Id:** 5073f174-d0b2-451e-8ae9-1aaea027e296
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** `docs/api.md` §2.3 "Marketing"; the maintainer's answer to req-bjhdq9dncfjs, 2026-11-29 (o1); card tsk-9here23dvmbf
+**Revisit when:** another built-in role is added whose name a project role may already hold, or a proposal is bound to what its role resolved to when it was filed
+**See:** trust.md#a-membership-keeps-its-roles-base-and-an-unknown-role-has-no-scopes — 25a99503-c0df-436b-a0b2-7b1d0b1a966f — as of 2026-11-29
+
+The built-in role `marketing` came after projects could name a role of their own `marketing`, and the
+maintainer chose to keep such a role with no migration. A name in any input (a join, an invitation, a
+`PATCH`, `needs`, `outside_roles`, a `role:` token) means the built-in role: `project_roles.base_of`
+answers the built-in role first, as it always did. What tells a kept project role's member from a built-in
+one's is the membership's `role_base`: the built-in role's is the role itself, the project role's is its
+base. So every place that looks a member's role up in `project.roles` takes the row's `role_base` too:
+`project_roles.custom_of(project, role, base)` answers the project role only where the base is not the
+built-in role, and `rules.generate`, `rules.rule_role`/`reviews`, `guide.of` and `guide.role_guide` take
+`base` from the three callers that hold the membership (the resume, the briefing view and the rules
+route). `GET …/roles` asks `role_guide` with the built-in role as its own base, so a kept project role's
+guide never stands in a built-in role's row. `project_roles.parse` takes the names the project already has
+(`kept`), so a `PUT` keeps the stored entry and refuses a new one as `reserved`. `uses` counts only the
+memberships whose `role_base` is not the name, and for a name that is a built-in role it stops there: every
+other use of the name (joins, invitations, `needs`, requests, placements, `check_in_with`, `substitutes`,
+role memory, `outside_roles`) is the built-in role's. `rebase` moves only memberships whose `role_base` is
+not the role itself, so a base change of the kept project role leaves the built-in role's members. The PUT's
+`outside_roles` base check skips a listed name that is a built-in role.
+
+**Reason:** the stored name alone cannot tell the two apart, and `role_base` is already on every row
+(entry 25a99503); passing it from the three callers is smaller than a second column or a rename.
+
+**Rejected alternatives:**
+- A migration renaming the project role (the steward's way, 20261125120000): the maintainer kept the
+  project's role as it is.
+- Looking the project role up by name alone, as before: a built-in member in such a project would read the
+  project role's rules and guide, and a base change of the project role would move the built-in members.
+- Rewriting stored joins, invitations or open proposals that name `marketing`: no migration, as decided;
+  the contract says they give the built-in role when used.
+
 ## The owner's go opens a scope per call, and the proxy's listed scopes stay without it
 
 **Id:** 0f3b8a52-6c1e-4d7a-9b24-7e1c5d90a3f6

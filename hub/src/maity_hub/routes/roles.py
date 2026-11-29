@@ -16,6 +16,7 @@ from maity_hub.deps import AnyCaller, HumanCaller, engine_of
 from maity_hub.errors import ApiError, invalid
 from maity_hub.models import Strict
 from maity_hub.namespace import ProjectRoute
+from maity_hub.scopes import ROLES
 
 router = APIRouter(route_class=ProjectRoute)
 
@@ -71,15 +72,21 @@ def put_roles(slug: str, body: RolesIn, request: Request, caller: HumanCaller) -
         mine = membership(conn, caller, slug)
         mine.require("project:admin")
         project = events.lock_project(conn, mine.project.id)
-        parsed = project_roles.parse(body.custom)
+        old = {r["name"]: r for r in project_roles.of(project)}
+        parsed = project_roles.parse(body.custom, kept=old)
         if body.base_version is None:
             raise invalid({"base_version": "required"}, "name the roles' version you read")
-        old = {r["name"]: r for r in project_roles.of(project)}
         listed = policy.outside_roles(project)
         for index, role in enumerate(parsed):
-            if role["name"] in listed and role["base"] not in policy.OUTSIDE_BASES:
+            if (
+                role["name"] in listed
+                and role["name"] not in ROLES
+                and role["base"] not in policy.OUTSIDE_BASES
+            ):
                 # An outsider's agent may hold it (`outside_roles`, §6.1): never one that
-                # reviews, tests or manages, and the base is what grants those.
+                # reviews, tests or manages, and the base is what grants those. A listed name
+                # that is a built-in role means the built-in one (§2.3 "Marketing"), not a
+                # project role that kept the name.
                 raise invalid(
                     {f"custom[{index}].base": "outside_roles"},
                     f"the role {role['name']} is in policy.outside_roles",

@@ -102,6 +102,7 @@ WORDS: dict[str, Any] = {
     "role.manager": "Manager",
     "role.designer": "Designer",
     "role.writer": "Writer",
+    "role.marketing": "Marketing",
     "role.ops": "Ops",
     "role.proxy": "Proxy",
     "role.expert": "Expert",

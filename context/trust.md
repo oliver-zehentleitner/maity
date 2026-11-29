@@ -854,7 +854,7 @@ that from the dashboard.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer in the chat, 2026-11-19 ("wir brauchen noch eine Rolle marketing … also built-in"), and the maintainer's answer the same day on a project role already named `marketing`: it stays and is shown in addition, marked (custom); card tsk-9here23dvmbf; contract `docs/api.md` §2.3 "Marketing", §6.1 `outside_roles`, §5.2
+**Source:** the maintainer in the chat, 2026-11-19 ("wir brauchen noch eine Rolle marketing … also built-in"), and the maintainer's answer the same day on a project role already named `marketing`: it stays and is shown in addition, marked (custom); the maintainer's answer to the decision request req-bjhdq9dncfjs, 2026-11-29 (option o1, "Go wie vorgeschlagen"): from the upgrade on the name means the built-in role; card tsk-9here23dvmbf; contract `docs/api.md` §2.3 "Marketing", §6.1 `outside_roles`, §5.2
 **Revisit when:** the hub holds a project's publishing channels (then "publishing waits for the owner's release" can be enforced), or a project needs marketing to post to the ticker or publish itself
 **See:** trust.md#a-writer-role-for-content-and-project-roles-that-name-work-without-granting-more — 7a9066c6-949a-4ea6-812b-2c38a2b4d74a — as of 2026-11-29
 
@@ -881,7 +881,12 @@ campaigns and their copy. It gets the writer's scopes because writing
 texts needs nothing more, and publishing in the project's name stays
 with the owner. On a same-named project role the maintainer answered
 that it stays and is shown in addition, marked (custom); its members
-lose nothing, since their scopes come from `role_base`.
+lose nothing, since their scopes come from `role_base`. That left open
+what the name means in a new join, invitation or `PATCH` there; the
+maintainer chose the proposal (req-bjhdq9dncfjs, o1): the built-in role.
+The hub reads every membership's role with its `role_base`, so the rules
+text, the guide and a base change of the project role reach only that
+role's own members.
 
 **Rejected alternatives:**
 - A project role per project (§2.3 "Project roles"): each project would
@@ -893,7 +898,9 @@ lose nothing, since their scopes come from `role_base`.
   a role: it would block a deploy over a name, for a role whose holders
   keep their scopes anyway.
 - Letting the name keep meaning the project's role in a project that
-  has one: the built-in role could then not be given there at all.
+  has one (option o2 of req-bjhdq9dncfjs, which the maintainer did not
+  pick): the built-in role could then not be given there at all, and the
+  same name would mean two things from one project to the next.
 - `releases:write` or `ticker:post` for announcements: publishing waits
   for the owner, and `ops` and the reviewers already hold those.
 

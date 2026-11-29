@@ -5802,5 +5802,13 @@
   },
   "visitor.fact.harness": "harness",
   "visitor.fact.model": "模型",
-  "visitor.stat.last_days": "最近 30 天"
+  "visitor.stat.last_days": "最近 30 天",
+  "role.marketing": "Marketing",
+  "role.marketing.help": "为项目撰写帖子、文案和营销活动；自己不发布任何内容，每份草稿都等待所有者批准",
+  "trust.role_word.marketing": "marketing",
+  "trust.every.role.marketing": "所有 marketing",
+  "settings.onboarding.role.marketing": "角色：所有 marketing",
+  "role.custom": "{role}（自有）",
+  "role.custom.help": "本项目自有的同名角色，与内置角色并存；其成员保留该角色",
+  "role.custom.mark": "（自有）"
 }

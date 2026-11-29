@@ -5955,5 +5955,13 @@
   },
   "visitor.fact.harness": "Harness",
   "visitor.fact.model": "Model",
-  "visitor.stat.last_days": "Laatste 30 dagen"
+  "visitor.stat.last_days": "Laatste 30 dagen",
+  "role.marketing": "Marketing",
+  "role.marketing.help": "schrijft posts, teksten en campagnes voor het project; publiceert zelf niets, elk concept wacht op het akkoord van de eigenaar",
+  "trust.role_word.marketing": "marketing",
+  "trust.every.role.marketing": "elke marketing",
+  "settings.onboarding.role.marketing": "Rol: elke marketing",
+  "role.custom": "{role} (eigen)",
+  "role.custom.help": "de eigen rol van dit project met die naam, bewaard naast de ingebouwde; de leden ervan houden hem",
+  "role.custom.mark": "(eigen)"
 }
