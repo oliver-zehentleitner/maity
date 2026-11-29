@@ -233,6 +233,8 @@ window.Maity = window.Maity || {};
     // predate what the caller just changed) runs once more after it.
     let reading = null;
     let again = null;
+    // Whether a read of the list has answered yet, so that an empty list is the hub's and not the start.
+    let listRead = false;
     // observed=true: the group chats read along as an agent's owner too (§9.3).
     // An owner outside the project reads no member list (§9.2: not_found).
     const read = (withMembers) => Promise.all([
@@ -243,6 +245,7 @@ window.Maity = window.Maity || {};
       groups = [];
       list.items.forEach((c, i) => { c.rank = i; if (c.kind === "direct") byAgent[c.agent_id || c.id] = c; else groups.push(c); });
       if (members) mine = ownChatAgents(ctx, members.items);
+      listRead = true;
       draw();
       status.done();
     }).catch((err) => status.fail(M.t("chat.read_failed.list"), err));
@@ -275,7 +278,8 @@ window.Maity = window.Maity || {};
         ctx.me.kind === "human" ? pinColumn.toggle(ctx, () => draw()) : null),
       none, ul, status.el);
     none.hidden = mine.length > 0;
-    return { el, refresh, groups: () => (ctx.outsideViews ? [] : groups), conversations: () => Object.values(byAgent).concat(groups) };
+    return { el, refresh, groups: () => (ctx.outsideViews ? [] : groups), conversations: () => Object.values(byAgent).concat(groups),
+      read: () => listRead };
   }
 
   // A message: its body as Markdown (js/markdown.js, text nodes only), and
@@ -1128,7 +1132,8 @@ window.Maity = window.Maity || {};
 
     const mentions = (e) => isChat(e) && e.payload.conversation_id === agent.id && !shown.has(e.seq);
     // What came after the newest message drawn, read on an event or on the round below.
-    async function readNew() {
+    // onRound: the dashed tab's own round below, whose list the view's round reads already (no second read).
+    async function readNew(onRound) {
       try {
         const fresh = await M.api.get(path + "?after=" + encodeURIComponent(cursor));
         // Someone else's message never pulls a reader who scrolled up down.
@@ -1136,7 +1141,7 @@ window.Maity = window.Maity || {};
         if (fresh.cursor && fresh.cursor > cursor) cursor = fresh.cursor;
         pollStatus.done();
         // The list read on the same event may predate this read.
-        list.refresh(false);
+        if (!onRound) list.refresh(false);
       } catch (err) {
         // The chat is no longer one of the reader's (the agent gone, its trust or owner changed): it is
         // closed, its composer taken away, rather than offered on with an old timeline (review A2831).
@@ -1155,7 +1160,14 @@ window.Maity = window.Maity || {};
     }
     // An owner outside the project reads no events feed there (§2.3): in its dashed tab the chat reads
     // what came after on the list's round, and on Chats the notifications stream says so (js/chats.js).
-    if (outsideOwner && !given) ctx.every(LIST_MS, () => (document.visibilityState === "hidden" || goneSaid ? null : readNew().then(() => (goneSaid ? null : checkDelivery()))));
+    // A successful list read that no longer holds this chat closes it too, as on Chats (js/chats.js), not only
+    // a not_found of its messages (review A2833); the list is the one the view's own round reads.
+    const stillListed = () => list.conversations().some((c) => c.kind === "direct" && (c.agent_id || c.id) === agent.id);
+    if (outsideOwner && !given) ctx.every(LIST_MS, () => (document.visibilityState === "hidden" || goneSaid ? null : readNew(true).then(() => {
+      if (goneSaid) return null;
+      if (list.read && list.read() && !stillListed()) { closeGone(); return null; }
+      return checkDelivery();
+    })));
     ctx.onEvents(async (events) => {
       // The global chat has no feed to say what changed in what is shown: it
       // asks for the newest page again (before=, which marks nothing read)

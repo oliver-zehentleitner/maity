@@ -18627,9 +18627,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const ocList = () => Promise.resolve({ items: ocListed ? [ocConv, ocGroup] : [ocGroup], next_cursor: null });
       // ocIsolated: the outsider's member list leaves the agent out (isolated, §2.3), while the hub still lists its chat (§9.1).
       let ocIsolated = false;
+      // ocMsgsGone: the chat's messages answer not_found (the chat is gone), apart from whether the list still holds it.
+      let ocMsgsGone = false;
       M_.api.get = (p, o) => (p === "/projects/stranger/tool/members" ? ocGet(p, o).then(ocOutside)
         : ocConvs.test(p) ? ocList()
-        : ocMsgPath.test(p) ? (ocListed ? Promise.resolve({ items: ocMsgs.slice(), cursor: 900, earlier: null }) : Promise.reject(new M_.api.ApiError("Not found", 404, p, "not_found")))
+        : ocMsgPath.test(p) ? (!ocMsgsGone ? Promise.resolve({ items: ocMsgs.slice(), cursor: 900, earlier: null }) : Promise.reject(new M_.api.ApiError("Not found", 404, p, "not_found")))
         : ocGet(p, o));
       M_.api.getAll = (p, f) => (p === "/projects/stranger/tool/members" ? ocAll(p, f).then(ocOutside)
         : ocConvs.test(p) ? ocList() : ocAll(p, f));
@@ -18676,17 +18678,30 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         expect(pcCount && text(pcCount) === "2",
           "outside chat: the dashed tab's Chat pill shows the chat's unread from the hub's by_project entry " + JSON.stringify(pcChat && text(pcChat)));
       }
-      // The hub no longer lists the chat (its agent gone): on the next round the open chat is closed, its composer
-      // taken away, and the list holds no row for it, though the member list read once still names the agent (A2831).
+      // The hub no longer lists the chat (its agent gone): the open chat is closed, its composer taken away, and the
+      // list holds no row for it, though the member list read once still names the agent (A2831). Two ways: a successful
+      // list without it while its messages still answer (A2833), and its messages answering not_found.
+      const ocStale = () => {
+        const pane = main.querySelector("section.chat-pane");
+        const row = main.querySelectorAll("a.conv").find((a) => (a.getAttribute("href") || "").endsWith("/chat/agt-tool-mine"));
+        return [!!pane && pane.querySelector("form.compose").hidden, !!pane && !!pane.querySelector(".chat-gone")
+          && text(pane.querySelector(".chat-gone")) === "No conversation of yours with the id agt-tool-mine.", !row];
+      };
       ocListed = false;
       await fireIntervals(); for (let k = 0; k < 6; k++) await tick();
-      const ocStalePane = main.querySelector("section.chat-pane");
-      const ocStaleRow = main.querySelectorAll("a.conv").find((a) => (a.getAttribute("href") || "").endsWith("/chat/agt-tool-mine"));
-      expect(ocStalePane && ocStalePane.querySelector("form.compose").hidden && ocStalePane.querySelector(".chat-gone")
-        && text(ocStalePane.querySelector(".chat-gone")) === "No conversation of yours with the id agt-tool-mine." && !ocStaleRow,
-        "outside chat: a chat the hub no longer lists is closed, its composer gone, and leaves the list " + JSON.stringify([!!ocStalePane, !!ocStaleRow,
-          ocStalePane && ocStalePane.querySelector("form.compose").hidden, ocStalePane && text(ocStalePane).slice(-160)]));
+      await fireIntervals(); for (let k = 0; k < 6; k++) await tick();
+      const ocStaleList = ocStale();
       ocListed = true;
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/stranger/tool/chat/agt-tool-mine"); for (let k = 0; k < 8; k++) await tick();
+      const ocStaleBefore = ocStale();
+      ocMsgsGone = true;
+      await fireIntervals(); for (let k = 0; k < 6; k++) await tick();
+      const ocStale404 = ocStale();
+      ocMsgsGone = false;
+      expect(ocStaleList.every(Boolean) && !ocStaleBefore[0] && !ocStaleBefore[1] && ocStale404[0] && ocStale404[1],
+        "outside chat: a chat the hub no longer lists, or whose messages are not_found, is closed, its composer gone, and leaves the list "
+        + JSON.stringify([ocStaleList, ocStaleBefore, ocStale404]));
       // The agent isolated: the member list leaves it out, the hub still lists its chat (§9.1). The chat's address still
       // opens, from the hub's list, though the Chat tab, offered by the member list, is not shown (A2832).
       ocIsolated = true;
