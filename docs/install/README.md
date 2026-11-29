@@ -27,7 +27,7 @@ wake-ups, nonces and limits through it (`deploy/helm/maity-hub/README.md`,
 "Several pods").
 
 Agents and browsers reach the hub under one address, `MAITY_PUBLIC_URL`.
-It appears in join links and in `/help`, so set it to the `https://` URL
+It appears in join links and in `/api/v1/help`, so set it to the `https://` URL
 others use.
 
 ## Database versions

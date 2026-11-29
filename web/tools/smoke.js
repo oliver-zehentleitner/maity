@@ -146,7 +146,11 @@ const document = {
   head,
   body,
   documentElement: new El("html"),
-  getElementById: (id) => ({ header, main, "product-line": productLine })[id],
+  getElementById: (id) => {
+    const known = { header, main, "product-line": productLine }[id];
+    if (known) return known;
+    return body.all().find((e) => e.id === id) || null;
+  },
   querySelector: (s) => header.querySelector(s) || main.querySelector(s),
   addEventListener: (t, f) => { docListeners[t] = f; },
   removeEventListener: (t, f) => { if (docListeners[t] === f) delete docListeners[t]; },
@@ -3244,8 +3248,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(main.querySelector(".error") && !text(main).includes("cannot allow runners"), "project runners: a 404 is an error, not a missing feature");
   win.Maity.api.getAll = (p) => (p === "/projects/maintainer/maity/runners" || p === "/runners" ? Promise.resolve({ items: [], next_cursor: null }) : prAll(p));
   await go("#/maintainer/maity/inbox"); await go(PR); await tick();
-  expect(text(main).includes("No runner is allowed in this project yet.") && text(main).includes("You have no runner yet. Pair one on the Runners page."),
-    "project runners: the empty state points to pairing");
+  expect(text(main).includes("No runner is allowed in this project yet.") && text(main).includes("You have no runner yet. Pair one on the Runners page.")
+    && main.querySelectorAll("a").some((a) => text(a) === "Pair one on the Runners page" && a.getAttribute("href") === "#/runners/pair"),
+    "project runners: the empty state points to pairing, the Runners page with its form open");
   win.Maity.api.getAll = prAll;
   const prGet = win.Maity.api.get;
   win.Maity.api.get = (p) => (p === "/me" ? prGet(p).then((m) => { m.projects.find((x) => x.slug === "maity").trust = "member"; return m; }) : prGet(p));
@@ -3371,6 +3376,77 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(olLines.length === 3 && olLines[0].startsWith("agent-b#wqe2 in maintainer/maity") && olLines[1].startsWith("agent-b#k7mq in maintainer/maity")
       && olLines[2].startsWith("agent-b in maintainer/maity · no instance yet"),
       "runners: the owner's list names each instance as handle#id, two of one agent apart, none yet before the first pickup " + JSON.stringify(olLines));
+  }
+  // Pair a runner is one button at the head, like Join an agent (tsk-raghxwjf3e0e): with runners
+  // listed the form is closed; the button says so and opens it, the focus in its name field;
+  // Cancel and a second press close it, the focus back on the button.
+  {
+    const prProto = Object.getPrototypeOf(main);
+    const prFocus = prProto.focus;
+    prProto.focus = function () { document.activeElement = this; };
+    const prOpen = () => main.querySelector(".page-head-actions button.pair-open");
+    const prSlot = () => byId("pair-form-slot");
+    expect(prOpen() && text(prOpen()) === "Pair a runner" && prOpen().getAttribute("aria-expanded") === "false"
+      && prOpen().getAttribute("aria-controls") === "pair-form-slot" && main.querySelector(".page-head h2") && text(main.querySelector(".page-head h2")) === "Runners"
+      && prSlot() && prSlot().hidden && prSlot().querySelector("form.pair-form"),
+      "runners: Pair a runner is one button at the head, the form closed by default with runners listed");
+    // Null-safe, so that without the button each check fails on its own instead of stopping the run.
+    const prPress = async () => { if (prOpen()) prOpen().click(); await tick(); };
+    const prExpanded = () => (prOpen() ? prOpen().getAttribute("aria-expanded") : null);
+    const prShown = () => !!prSlot() && !prSlot().hidden;
+    await prPress();
+    expect(prShown() && prExpanded() === "true" && document.activeElement === byId("pair-name"),
+      "runners: the button opens the pairing form, says expanded, the focus in the name field");
+    // The address follows the form (review of #2263): /runners/pair open, /runners closed, the
+    // entry changed in place and nothing drawn again, so what is typed stays.
+    expect(win.location.hash === "#/runners/pair", "runners: opened by the button, the address is /runners/pair " + JSON.stringify(win.location.hash));
+    byId("pair-name").value = "draft-name";
+    const prCancel = prSlot() ? btn(prSlot(), "Cancel") : null;
+    if (prCancel) prCancel.click();
+    await tick();
+    expect(prCancel && !prShown() && prExpanded() === "false" && document.activeElement === prOpen(),
+      "runners: Cancel closes the form, says collapsed, the focus back on the button");
+    expect(win.location.hash === "#/runners", "runners: closed by Cancel, the address is /runners again " + JSON.stringify(win.location.hash));
+    await prPress();
+    expect(prShown() && byId("pair-name").value === "draft-name" && win.location.hash === "#/runners/pair",
+      "runners: opened again, what was typed is still there, the address /runners/pair " + JSON.stringify(win.location.hash));
+    await prPress();
+    expect(prOpen() && !prShown() && prExpanded() === "false" && win.location.hash === "#/runners",
+      "runners: a second press closes the form, the address /runners " + JSON.stringify(win.location.hash));
+    // Opened directly from the "+" menu's Runner (and the project's Pair one link): /runners/pair.
+    document.activeElement = undefined;
+    await go("#/all"); await tick();
+    const prAdd = header.querySelector(".add-menu");
+    prAdd.click(); await tick();
+    const prItem = header.querySelectorAll(".menu-box").find((b) => b.querySelector(".add-menu")).querySelectorAll("a").find((a) => text(a) === "Runner");
+    const prHref = prItem ? prItem.getAttribute("href") : null;
+    prAdd.click(); await tick();
+    await go(prHref || "#/runners"); for (let k = 0; k < 4; k++) await tick();
+    await new Promise((r) => setTimeout(r, 5));
+    expect(prHref === "#/runners/pair" && prShown() && prExpanded() === "true" && document.activeElement === byId("pair-name")
+      && main.querySelectorAll("article.runner").length === 3 && plainTitle() === "Runners · Maity",
+      "runners: the \"+\" menu's Runner opens the page with the form open, the focus in the name field, the runners listed " + JSON.stringify(prHref));
+    // Cancel there, then the "+" menu's Runner again (review of #2263): the form opens again,
+    // the focus in its name field. A link to the address one is at changes nothing, in a
+    // browser as in the router (js/route.js go), so the menu's link is followed as a browser
+    // follows it: only to another address.
+    const prFollow = async (to) => { if (to && to !== win.location.hash) await go(to); for (let k = 0; k < 4; k++) await tick(); await new Promise((r) => setTimeout(r, 5)); };
+    const prCancel2 = prSlot() ? btn(prSlot(), "Cancel") : null;
+    if (prCancel2) prCancel2.click();
+    await tick();
+    expect(prCancel2 && !prShown() && prExpanded() === "false" && document.activeElement === prOpen() && win.location.hash === "#/runners",
+      "runners: Cancel at /runners/pair closes the form, the focus on the button, the address /runners " + JSON.stringify(win.location.hash));
+    document.activeElement = undefined;
+    header.querySelector(".add-menu").click(); await tick();
+    const prMenu = header.querySelectorAll(".menu-box").find((b) => b.querySelector(".add-menu"));
+    const prItem2 = prMenu ? prMenu.querySelectorAll("a").find((a) => text(a) === "Runner") : null;
+    const prHref2 = prItem2 ? prItem2.getAttribute("href") : null;
+    if (header.querySelector(".add-menu").getAttribute("aria-expanded") === "true") header.querySelector(".add-menu").click();
+    await tick();
+    await prFollow(prHref2);
+    expect(prHref2 === "#/runners/pair" && prShown() && prExpanded() === "true" && document.activeElement === byId("pair-name"),
+      "runners: after Cancel the \"+\" menu's Runner opens the form again, says expanded, the focus in the name field " + JSON.stringify([prHref2, win.location.hash]));
+    prProto.focus = prFocus; document.activeElement = undefined;
   }
   // Pair: the name is checked first; the line is shown once, with the starter configuration.
   byId("pair-name").value = "New Laptop";
@@ -3547,10 +3623,39 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && JSON.stringify(rAgain.on_runner_revoke) === JSON.stringify(rApplied),
     "runners: a second DELETE answers again what the removal applied (§15.3)");
   const realAll2 = win.Maity.api.getAll;
+  const emptyProto = Object.getPrototypeOf(main);
+  const emptyFocus = emptyProto.focus;
+  let emptyFocused = [];
+  emptyProto.focus = function () { emptyFocused.push(this.id || this.tagName); document.activeElement = this; };
+  const emptySlot = () => byId("pair-form-slot");
+  const emptyOpen = () => main.querySelector("button.pair-open");
+  const emptyShown = () => !!emptySlot() && !emptySlot().hidden && !!emptyOpen() && emptyOpen().getAttribute("aria-expanded") === "true";
+  // The last runner gone while the page is open (review of #2263): the next read draws the empty
+  // state and opens the form, as a page drawn with none does, the focus left where it was.
+  if (emptyOpen() && emptyOpen().getAttribute("aria-expanded") === "true") { emptyOpen().click(); await tick(); }
+  document.activeElement = undefined; emptyFocused = [];
+  const emptyClosedBefore = !!emptySlot() && emptySlot().hidden;
   win.Maity.api.getAll = (p) => (p === "/runners" || p === "/runners/enrollments" ? Promise.resolve({ items: [], next_cursor: null }) : realAll2(p));
+  await fireIntervals(); await tick(); await tick();
+  await new Promise((r) => setTimeout(r, 5));
+  expect(emptyClosedBefore && text(main).includes("No runner yet.") && emptyShown() && !emptyFocused.includes("pair-name") && document.activeElement === undefined,
+    "runners: the last runner gone, the empty state opens the pairing form, no focus move " + JSON.stringify(emptyFocused));
+  // Closed there, it stays closed through the next periodic reads: only the change opens it.
+  const emptyCancel = emptySlot() ? btn(emptySlot(), "Cancel") : null;
+  if (emptyCancel) emptyCancel.click();
+  await tick();
+  await fireIntervals(); await tick(); await tick();
+  expect(emptyCancel && emptySlot().hidden && emptyOpen().getAttribute("aria-expanded") === "false",
+    "runners: Cancel on the empty page, the next periodic read leaves the form closed");
+  document.activeElement = undefined; emptyFocused = [];
   await go("#/all"); await go("#/runners"); await tick();
-  expect(text(main).includes("No runner yet. A runner is a small service on your machine that starts agents for you.") && byId("pair-name"),
-    "runners: the empty state, with the pairing form");
+  await new Promise((r) => setTimeout(r, 5));
+  expect(text(main).includes("No runner yet. A runner is a small service on your machine that starts agents for you.") && byId("pair-name")
+    && emptyShown(),
+    "runners: the empty state, with the pairing form open at once (tsk-raghxwjf3e0e)");
+  expect(!emptyFocused.includes("pair-name") && document.activeElement !== byId("pair-name"),
+    "runners: the empty state's open form takes no focus, nothing was pressed " + JSON.stringify(emptyFocused));
+  emptyProto.focus = emptyFocus; document.activeElement = undefined;
   win.Maity.api.getAll = realAll2;
   // Leaving a view: until the next one is drawn, the old one stays on screen but takes no
   // click (inert), so an action there cannot be answered into a view that is gone.
@@ -12311,6 +12416,97 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && lpLegal && lpLegal.querySelectorAll("a").map((a) => a.getAttribute("href") + "=" + text(a)).join() === "/impressum=Imprint",
     "frame: a failed read draws the login without it, the app's bar shown, the legal pages linked under the form, the product line at the end");
   win.Maity.api.get = frGet;
+  // A served frame (the hub put it in the first HTML) stays when the chrome read fails: a move
+  // to another public page rewrites only Sign in and the language links, from that route's own
+  // query; an operator CTA is left pointing at the project it was set to; a later successful
+  // read takes it over; leave() removes it (A2820).
+  const frServed = (path, query) => {
+    ["site-header", "site-footer"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el && el.getAttribute("data-served-frame") != null) el.remove();
+    });
+    const mk = (tag, id, cls) => {
+      const el = document.createElement(tag);
+      el.setAttribute("id", id);
+      el.setAttribute("data-served-frame", "");
+      el.setAttribute("data-served-path", path);
+      el.className = cls;
+      return el;
+    };
+    const sh = mk("header", "site-header", "site-header dz");
+    const sign = document.createElement("a");
+    sign.className = "signin";
+    sign.setAttribute("href", "/login?lang=en&next=" + encodeURIComponent(path));
+    sign.textContent = "Sign in";
+    sh.appendChild(sign);
+    // An operator-configured header CTA to project A: retargeting must not rewrite it to B.
+    const cta = document.createElement("a");
+    cta.className = "btn btn-primary";
+    cta.setAttribute("href", "/stranger/tool");
+    cta.textContent = "Try it";
+    sh.appendChild(cta);
+    const sf = mk("footer", "site-footer", "site-footer");
+    const langs = document.createElement("p");
+    langs.className = "langs";
+    const de = document.createElement("a");
+    de.setAttribute("lang", "de");
+    de.setAttribute("href", path + (query ? "?" + query + "&" : "?") + "lang=de");
+    de.textContent = "Deutsch";
+    langs.appendChild(de);
+    sf.appendChild(langs);
+    body.insertBefore(sh, main);
+    body.insertBefore(sf, main.nextSibling);
+    header.hidden = true;
+    return { sh, sf, cta };
+  };
+  const frIsServed = (el) => !!(el && el.getAttribute("data-served-frame") != null);
+  const frSign = () => document.getElementById("site-header").querySelector("a.signin");
+  const frLang = () => document.getElementById("site-footer").querySelector("p.langs a");
+  const frCta = () => document.getElementById("site-header").querySelector("a.btn.btn-primary");
+  win.Maity.api.get = (p) => (p.startsWith("/site/chrome") ? Promise.reject(Object.assign(new Error("down"), { status: 503 })) : frGet(p));
+  win.location.hash = "#/stranger/tool?report=1";
+  const frKept = frServed("/stranger/tool", "report=1");
+  const frFirstFail = await win.Maity.siteChrome.enter("/stranger/tool", undefined, { next: "/stranger/tool" });
+  expect(!frFirstFail && frIsServed(document.getElementById("site-header")) && frIsServed(document.getElementById("site-footer"))
+    && document.getElementById("site-header") === frKept.sh
+    && frSign().getAttribute("href") === "/login?lang=en&next=" + encodeURIComponent("/stranger/tool")
+    && frLang().getAttribute("href") === "/stranger/tool?report=1&lang=de"
+    && frCta().getAttribute("href") === "/stranger/tool"
+    && document.getElementById("site-header").getAttribute("data-served-path") === "/stranger/tool"
+    && header.hidden === true,
+    "frame: a failed first read keeps the served frame of this route, Sign in and the languages on it, the app's bar hidden");
+  win.location.hash = "#/alice/maity?flag=1";
+  const frMovedFail = await win.Maity.siteChrome.enter("/alice/maity", undefined, { next: "/alice/maity" });
+  expect(!frMovedFail && frIsServed(document.getElementById("site-header")) && document.getElementById("site-header") === frKept.sh
+    && frSign().getAttribute("href") === "/login?lang=en&next=" + encodeURIComponent("/alice/maity")
+    && frLang().getAttribute("href") === "/alice/maity?flag=1&lang=de"
+    && frCta().getAttribute("href") === "/stranger/tool"
+    && document.getElementById("site-header").getAttribute("data-served-path") === "/alice/maity"
+    && document.getElementById("site-footer").getAttribute("data-served-path") === "/alice/maity"
+    && header.hidden === true,
+    "frame: a failed read after a move to another public page keeps the served frame, rewrites Sign in and the languages from the new route's query, and leaves an operator CTA to project A");
+  win.location.hash = "#/alice/maity?tag=a&tag=b";
+  const frQueryOnly = await win.Maity.siteChrome.enter("/alice/maity", undefined, { next: "/alice/maity" });
+  expect(!frQueryOnly && frIsServed(document.getElementById("site-header")) && document.getElementById("site-header") === frKept.sh
+    && frSign().getAttribute("href") === "/login?lang=en&next=" + encodeURIComponent("/alice/maity")
+    && frLang().getAttribute("href") === "/alice/maity?tag=a&tag=b&lang=de"
+    && frCta().getAttribute("href") === "/stranger/tool"
+    && header.hidden === true,
+    "frame: a failed read after a query-only change on the same path rewrites the languages from the new query, including a repeated key, and leaves the operator CTA");
+  win.Maity.api.get = (p) => (p.startsWith("/site/chrome") ? Promise.resolve(frModel({})) : frGet(p));
+  const frTook = await win.Maity.siteChrome.enter("/alice/maity", undefined, { next: "/alice/maity" });
+  const frTookHead = frHead(), frTookFoot = frFoot();
+  expect(frTook && frTookHead && frTookFoot && !frIsServed(frTookHead) && !frIsServed(frTookFoot)
+    && body.childNodes.filter((x) => x.tagName === "HEADER" && x.className === "site-header dz").length === 1
+    && body.childNodes.filter((x) => x.tagName === "FOOTER" && x.className === "site-footer").length === 1
+    && (frTookHead.querySelector("a.signin").getAttribute("href") || "").includes("next=" + encodeURIComponent("/alice/maity"))
+    && header.hidden === true,
+    "frame: a successful later read takes the served frame over with one of its own");
+  win.Maity.siteChrome.leave();
+  expect(!frHead() && !frFoot() && !document.getElementById("site-header") && !document.getElementById("site-footer")
+    && header.hidden === false && productLine.querySelectorAll("a").length === 5,
+    "frame: leaving after a served frame removes it and brings the app's bar and the product line back");
+  win.Maity.api.get = frGet;
   // Another view leaves it: stylesheets off, the class gone, the frame's elements gone.
   await go("#/invite/open-xxxxxxxxxxxxxxxx1"); for (let k = 0; k < 4; k++) await tick();
   expect(!frHead() && !frFoot() && !frOn() && frSheets().length === 3 && frSheets().every((l) => l.disabled === true) && header.hidden === false
@@ -15783,8 +15979,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   addBtn.click(); await tick();
   const addItems = header.querySelectorAll(".menu-box").find((b) => b.querySelector(".add-menu")).querySelectorAll("a").map((a) => text(a) + "=" + a.getAttribute("href"));
   expect(addBtn.getAttribute("aria-label") === "Add an agent, a person, a runner or a project"
-    && JSON.stringify(addItems) === JSON.stringify(["Agent=#/agents", "User=#/invite", "Runner=#/runners", "Project=#/new"]),
-    "header: the + menu leads to the agents page, the invitations page, the runners page and the create form " + JSON.stringify(addItems));
+    && JSON.stringify(addItems) === JSON.stringify(["Agent=#/agents", "User=#/invite", "Runner=#/runners/pair", "Project=#/new"]),
+    "header: the + menu leads to the agents page, the invitations page, the runners page with its pairing form open and the create form " + JSON.stringify(addItems));
   // The + is drawn, not a text glyph: a glyph followed the font's metrics and sat off-centre in Edge (tsk-m9ew7v609fq0).
   expect(addBtn.querySelector("svg") && text(addBtn).trim() === "",
     "header: the + is an icon, no text glyph " + JSON.stringify(text(addBtn)));
@@ -18485,7 +18681,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const ojDraw = async () => { await go("#/stranger/tool/board"); await go("#/stranger/tool/overview"); for (let k = 0; k < 8; k++) await tick(); };
       const ojSaid = () => text(ojBox().querySelector("form.join-form .send-status"));
       const ojAsked = viAll.length;
-      // No opt-in (`agent_owners` unset, the hub's default while JOINS_ON is off): `members_only`, nothing shown.
+      // No opt-in (`agent_owners` unset, which opens no join whatever the hub's JOINS_ON): `members_only`, nothing shown.
       await ojDraw();
       const answer = await M_.api.get("/projects/stranger/tool/contribution");
       expect(ojSlot() && !ojSlot().childNodes.length && !ojBox() && viAll.slice(ojAsked).includes("/projects/stranger/tool/contribution")
@@ -19134,7 +19330,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       viPages["/public/pages/stranger/tool"] = plain;
       await go("#/stranger/tool/team"); for (let k = 0; k < 4; k++) await tick();
       const h3 = viView().querySelector("section.phero");
-      expect(viView().getAttribute("data-kind") === "team" && h3 && text(h3.querySelector("h1")) === "tool" && text(h3.querySelector("p.crumb a")) === "tool"
+      const crumbAs = h3 && h3.querySelector("p.crumb") ? h3.querySelector("p.crumb").querySelectorAll("a") : [];
+      const crumbHref = (a) => (a.getAttribute("href") || "").replace(/^#/, "");
+      expect(viView().getAttribute("data-kind") === "team" && h3 && text(h3.querySelector("h1")) === "tool"
+        && crumbAs.length === 2 && text(crumbAs[0]) === "stranger" && crumbHref(crumbAs[0]) === "/stranger"
+        && text(crumbAs[1]) === "tool" && crumbHref(crumbAs[1]) === "/stranger/tool"
         && text(h3.querySelector("span.pmark")) === "T" && !viView().querySelector("section.band") && !h3.querySelector("span.chip")
         && viView().querySelector("nav.ptabs").querySelectorAll("a.view-tab").filter((a) => a.getAttribute("aria-current") === "page").length === 1
         && h3.querySelector("div.cta a.btn.btn-primary") && text(h3.querySelector("div.cta a.btn.btn-primary")) === "Try it — create your account"
@@ -19679,6 +19879,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && !silenceDom.isSilentAgent({ kind: "agent" }), "silence: humans, online and unknown presence are not inferred silent");
   const noCall = silenceDom.silentSince({ kind: "agent", presence: "away" }, true);
   expect(text(noCall).includes("last call unknown") && noCall.className.includes("flag-inline"), "silence: no timestamp stays unknown");
+  // Today says the time alone; three days ago says the date too (tsk-5t6heqsahmfv).
+  const silentNow = new Date(Date.now()), silentOld = new Date(Date.now() - 3 * 86400000);
+  const silentToday = text(silenceDom.silentSince({ kind: "agent", presence: "offline", last_seen_at: silentNow.toISOString() }, false));
+  expect(silentToday === "silent since " + win.Maity.fmt.time(silentNow), "silence: today names the time alone " + silentToday);
+  const silentDays = text(silenceDom.silentSince({ kind: "agent", presence: "offline", last_seen_at: silentOld.toISOString() }, false));
+  expect(silentDays === "silent since " + win.Maity.fmt.dateTime(silentOld) && silentDays !== "silent since " + win.Maity.fmt.time(silentOld),
+    "silence: three days ago names the date and the time " + silentDays);
   const silentGet = win.Maity.api.get, silentAll = win.Maity.api.getAll;
   let silentOnline = false, silentAdmin = true;
   const silenceMembers = (value) => ({ ...value, items: value.items.map((m) => m.kind === "agent"
