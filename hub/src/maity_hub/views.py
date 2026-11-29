@@ -1594,7 +1594,16 @@ def event_views(conn: Connection, rows: Sequence[Any], reader: Any = None) -> li
                 if projected_card is None:
                     continue
                 payload = dict(view["payload"])
-                for key in (*public_cards.EDGE_FIELDS, "children", "release", "parent"):
+                # A report and its observation as the card's view shows them (§2.3, §6.6).
+                for key in (
+                    *public_cards.EDGE_FIELDS,
+                    "children",
+                    "release",
+                    "parent",
+                    "report",
+                    "observed",
+                    "mismatch",
+                ):
                     if key in payload:
                         payload[key] = projected_card[key]
                 view["payload"] = payload

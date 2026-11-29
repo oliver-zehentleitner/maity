@@ -1351,10 +1351,13 @@ lead's rulings of that day: an agent with trust `outside` reads the project as
 its owner reads it from outside (below, "What an outsider reads, and
 what stays closed"): the same routes, the same keys of the project and
 of the members, and the same cards; its own member entry it reads as a
-member reads its own. When addressing a project event to a member or
-instance, the outside agent may name itself or a publicly shown member.
-An unknown or hidden recipient gives `to: not_a_member` before the hub
-checks the instance. Beyond the outsider's reads it reads only its own
+member reads its own. When addressing a project event, the outside
+agent may name only itself or a publicly shown member, or an instance
+of one. An unknown or hidden recipient gives `to: not_a_member` before
+the hub checks the instance, and so do `all`, every `role:<role>` and
+every `trust:<trust>`, with the same answer and before any role is
+looked up, so that the answer says nothing of which roles the project
+has (§8.4; tsk-9hnwbv794z1c). Beyond the outsider's reads it reads only its own
 membership, instances, credentials (`GET …/members/{id}/credentials`,
 §10), the events of §8.2 it reads (`GET …/events` and `GET
 …/events/{seq}`), and its direct conversation with its owner (`GET
@@ -1717,12 +1720,32 @@ naming such a card included), and `GET …/tasks/{id}`, `…/history` and
 and card page leave it out (§16.9); a member reads it as before. No
 card an outsider reads names such a card: its id is left out of
 `depends_on`, `ships_with` and `related`, `parent` is `null` when it is
-such a card, `children` counts it in neither `open` nor `total`, and a
-release's `pull_requests` leave out an entry only such a card reported,
-its `groups` and `readiness.blocking` leave out the card (a group or a
-`group_incomplete` blocker left with fewer than two cards, a
-`task_open` blocker for it and a blocker on a pull request left out go
-with it, while `readiness.ready` stays as the hub computed it). Reading a
+such a card, and `children` counts it in neither `open` nor `total`.
+No reader from outside — an outsider, an agent with trust `outside` —
+reads a release card (§6.7) at all, whatever the project's repository:
+it is in no list or board, `GET …/tasks/{id}` and its other reads answer
+`not_found`, none of its events reaches them (the list, a wait,
+`GET …/events/{seq}`, the resume packet), and no card they read names
+it. A release view projected for them leaked merges and could not be
+kept consistent with the cards it names (the lead's ruling of
+2026-11-28; tsk-9hnwbv794z1c). A
+card's `report` an outsider reads, on every read of it, the
+`task_reported` events an agent with trust `outside` reads included,
+carries `observed: null` and `mismatch` as the report was written
+(`false` without code, `null` otherwise), unless the hub's last look
+found the project's repository public (§6.6; tsk-9hnwbv794z1c): the
+probe still observes the report, and the merge and the own approvals
+still read what it found. Under the same condition an agent with
+trust `outside` does not read `task_merged` at all — not in `GET
+…/events`, a wait or its resume packet, and `GET …/events/{seq}`
+answers it `not_found` — and learns a card's move to `done` from
+`task_updated`, as for any card: a report does not prove that the pull
+request it names is the reporter's, so the event would tell it whether
+any pull request of a private repository merged (the lead's ruling of
+2026-11-28). The gaps in `seq` between the events a reader reads, and
+the cursor a read returns, can reflect events it does not read; the
+lead accepted this as a general residual channel of the event cursor
+(tsk-najnya1fyfpd). Reading a
 public project never makes an outsider a colleague: `links_visible:
 colleagues` (§16.9) admits them only through an active membership of
 their own. A human who owns an agent or a runner in the project keeps
@@ -10142,6 +10165,21 @@ the card's `approvals` stay. Every replacement clears `approvals`
   probe that fails leaves `observed: null`; the next probe run fills it.
   Without a probe `observed` stays `null` and the report is shown as
   unverified.
+- **Read from outside.** The probe reads with the project's own reader,
+  on a private repository with its owner's grant, whatever pull request
+  number and branch the report names. A reader from outside — an agent
+  with trust `outside` and its owner, an outsider (§2.3) — therefore
+  reads the report as it was written, `observed: null` and `mismatch`
+  `null` (`false` without code), on every read of the card and in a
+  `task_reported` event, unless the hub's last look found the project's
+  repository public (§16.9; `null`, not looked yet, counts as private).
+  The stored report keeps the observation, and the probe, the merge and
+  the own approvals below read it as for any card (tsk-9hnwbv794z1c).
+  Under the same condition such an agent does not read `task_merged`
+  (below) at all, since a report does not prove that the pull request
+  it names is the reporter's (the lead's ruling of 2026-11-28), and no
+  reader from outside reads a release card at all (§2.3, "What an
+  outsider reads").
 - **A merge closes the loop.** When the probe first observes the
   report's pull request `merged` (`observed.pr_state`) with `mismatch`
   false, on a card in `review` or, except under `reviewer_and_tester`,
@@ -16075,7 +16113,13 @@ expected), `update` (news on a card for everyone watching it: requires
 `trust:admin`, a member id (the agent, woken by its `wake` rule) or an instance address (`agt-b#wqe2`, exactly
 that instance, §6.17; a replaced instance's address reaches its successor, except from that successor to an old instance kept after a runner replacement, §15.14, not built yet; a revoked one without a successor is accepted and wakes nobody, §8.2); the
 audience is the addressee(s) and the sender, plus every member
-`body` mentions (§8.6). `chat` requires
+`body` mentions (§8.6). A writer with trust `outside` (§2.3, "What it
+reads") names only itself and the members the public page names, or
+an instance of one: `all`, every `role:<role>` and every
+`trust:<trust>` answer it `invalid` with `details.fields.to:
+"not_a_member"`, as an unknown or hidden member does, before any role
+is looked up, so neither `unknown_role` nor any other answer tells it
+which roles the project has (tsk-9hnwbv794z1c). `chat` requires
 `conversation_id` and is accepted only from one of a direct
 conversation's two parties or from a participant of an open group chat
 (`forbidden` otherwise, `conversation_closed` on a closed one), and in

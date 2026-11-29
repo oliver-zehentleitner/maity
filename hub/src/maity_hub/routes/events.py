@@ -738,6 +738,12 @@ def post_message(
             # An update reaches the card's watchers, which `emit` adds (§6.4); a review result
             # its author and both leads, added below (§8.4).
             target = f"member:{me}"
+        elif reads_from_outside(mine) and (to == "all" or to.startswith(("role:", "trust:"))):
+            # A writer with trust `outside` names only itself and the members it reads (§2.3,
+            # "What it reads"; §8.4): `all`, a role and a trust are refused as a hidden member
+            # is, before any role is looked up, so the answer says nothing of the project's
+            # roles (hub/context/trust.md).
+            raise invalid({"to": "not_a_member"})
         elif to == "all":
             target = "all"
         elif to.startswith(("role:", "trust:")):
