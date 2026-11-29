@@ -69,6 +69,11 @@ fixture hub's `stranger/tool` answers them as it does), no bootstrap
 parts, no event feed, and every write control left out through
 `M.trust.outsider` and `M.trust.writes` (`web/context/views.md`
 f461c919). Why's `not_found` there is one sentence (`M.why.outsideState`).
+The one exception: the owner of an agent with trust `outside` there also
+gets Chat (`outsider: "owner"` in `NAV`), the direct chat with that agent
+(§9.1), which stands on Chats too, its chats taken from the hub's
+conversation list (`chatAgent` in `js/chat.js`, `M.outsiderProjectContext`
+in `js/app.js`; `web/context/views.md` efdc7f10).
 The head carries the `#outsider-actions` slot for the outsider's own
 actions, which `js/outsider-actions.js` (`M.outsiderActions`) fills on
 every drawing from `GET …/contribution` (`docs/api.md` §6.1): **Add your
