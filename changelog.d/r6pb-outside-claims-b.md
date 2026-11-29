@@ -13,3 +13,4 @@
 
 - hub: the human who owns an outsider's agent places it on no card: their `assign`, claim with `holder`, or `PATCH …/tasks/{id}`, `POST …/tasks` or `POST …/tasks/import` naming it in `assigned_to` is `forbidden` with `not_a_confirmer`, whether or not a request waits, and nothing of the call takes effect (§6.5).
 - hub: upgrade note: the migration `20261126180000_claim_notice` adds two nullable request columns, `claim_request_id` and `claim_notice`; every request view carries both, `claim_request_id` set on the lapse's decision and `claim_notice` on the owner's notice, `null` otherwise. A downgrade drops them.
+- hub: upgrade note: `outsiders` is a reserved route word (`GET …/outsiders`): a hub with a project slug `outsiders` renames it before this release.
