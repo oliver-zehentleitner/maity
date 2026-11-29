@@ -230,15 +230,31 @@ OUTSIDE_READS = frozenset(
 )
 
 # The project routes an agent with trust `outside` reads (§2.3 "Outside"), as (method, path
-# template): an outsider's reads, and beyond them only its own credentials and the events it
-# reads (§8.2, `events.readable_by`). A list, closed by construction as `OUTSIDE_READS` is: a
+# template): an outsider's reads, and beyond them only its own credentials, the events it
+# reads (§8.2, `events.readable_by`) and its direct conversation with its owner
+# (`OUTSIDE_AGENT_CHAT`). A list, closed by construction as `OUTSIDE_READS` is: a
 # read of the project not named here, a route added later included, answers such an agent
 # `not_found` (`refuse_outside_call`).
+# The conversations routes of an agent with trust `outside`: its direct conversation with its own
+# owner, and nothing else (§9.1, "An outsider's agent and its owner"). Named in its reads and
+# writes below, and scoped where they are refused (`refuse_outside_call`): a `conversation_id`
+# but its own member id, a group chat's included, and every call through a bridge answer
+# `not_found` before the body or query is read. The list itself holds its one direct item.
+OUTSIDE_AGENT_CHAT = frozenset(
+    {
+        ("GET", f"{API_PROJECT}/conversations"),
+        ("GET", f"{API_PROJECT}/conversations/{{conversation_id}}"),
+        ("GET", f"{API_PROJECT}/conversations/{{conversation_id}}/messages"),
+        ("POST", f"{API_PROJECT}/conversations/{{conversation_id}}/messages"),
+    }
+)
+
 OUTSIDE_AGENT_READS = OUTSIDE_READS | frozenset(
     {
         ("GET", f"{API_PROJECT}/events"),
         ("GET", f"{API_PROJECT}/events/{{seq}}"),
         ("GET", f"{API_PROJECT}/members/{{member_id}}/credentials"),
+        *((m, p) for m, p in OUTSIDE_AGENT_CHAT if m == "GET"),
     }
 )
 
@@ -278,6 +294,7 @@ OUTSIDE_AGENT_WRITES = frozenset(
         ("POST", f"{API_PROJECT}/credentials/{{credential_id}}/revoke"),
         ("POST", f"{API_PROJECT}/memory"),
         ("DELETE", f"{API_PROJECT}/memory/{{entry_id}}"),
+        *((m, p) for m, p in OUTSIDE_AGENT_CHAT if m != "GET"),
     }
 )
 
@@ -450,22 +467,41 @@ def outside_agent_may_call(method: str, route: str) -> bool:
     return (method, route) in OUTSIDE_AGENT_WRITES
 
 
-def refuse_outside_call(conn: Connection, method: str, route: str, membership_ids: Any) -> None:
+def refuse_outside_call(
+    conn: Connection,
+    method: str,
+    route: str,
+    membership_ids: Any,
+    conversation_id: str | None = None,
+) -> None:
     """`not_found` for a call to the project an agent with trust `outside` may not make
     (`outside_agent_may_call`), as an outsider is answered (§2.3): decided where the call's
     membership is resolved, before any route runs and before its body or query is read.
     `membership_ids` are the call's own membership and, for a bridge's call, the bridge's:
-    either with trust `outside` closes the call. One read, only for a call not on the lists."""
-    if outside_agent_may_call(method, route):
+    either with trust `outside` closes the call. One read, only for a call not on the lists
+    and for one of `OUTSIDE_AGENT_CHAT`, which such an agent makes for its own direct
+    conversation alone (`conversation_id`, the route's, must be its own member id) and never
+    through a bridge (§9.1)."""
+    chat = ("GET" if method == "HEAD" else method, route) in OUTSIDE_AGENT_CHAT
+    if not chat and outside_agent_may_call(method, route):
         return
-    ids = [i for i in membership_ids if i is not None]
+    own, bridge = (list(membership_ids) + [None, None])[:2]
+    ids = [i for i in (own, bridge) if i is not None]
     if not ids:
         return
     outside = conn.execute(
-        select(t.membership.c.id).where(t.membership.c.id.in_(ids), t.membership.c.trust == OUTSIDE)
-    ).first()
-    if outside is not None:
+        select(t.membership.c.id, t.membership.c.agent_id).where(
+            t.membership.c.id.in_(ids), t.membership.c.trust == OUTSIDE
+        )
+    ).all()
+    if not outside:
+        return
+    if not chat:
         raise not_found()
+    if bridge is not None:
+        raise not_found()  # no bridge reads or writes the outsider's chat (§9.1)
+    if conversation_id is not None and conversation_id != outside[0].agent_id:
+        raise not_found()  # another conversation, a group chat's included (§2.3)
 
 
 def _session_human(conn: Connection, cookie: str) -> str | None:

@@ -13,7 +13,7 @@ from typing import Any
 from sqlalchemy import Connection, and_, func, insert, or_, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 
-from maity_hub import clock, conversation_list, events, namespace, wakeups
+from maity_hub import clock, conversation_list, events, namespace, outside_chat, wakeups
 from maity_hub import tables as t
 from maity_hub.auth import sessions
 from maity_hub.inbox import open_requests
@@ -40,6 +40,11 @@ def counts(conn: Connection, where: Scope, found: list[Item]) -> dict[str, Any]:
         entry["inbox"] = open_requests(conn, mine.id)
         entry["chat"] = chats[mine.project.id]
         by_project[mine.project.id] = {"member": True, **entry}
+    # The direct chat of an agent of theirs with trust `outside` in a project they are no
+    # member of (§9.1, §18.2): the number `GET /me/conversations` adds to its totals too.
+    for project_id, unread in outside_chat.unread_by_project(conn, where.human_id).items():
+        entry = by_project.setdefault(project_id, {"member": False, **dict.fromkeys(COUNTED, 0)})
+        entry["chat"] += unread
     loose = 0
     for project_id, open_count in _open_personal(conn, where.human_id):
         if project_id is None:  # an organisation's invitation: no project's count
@@ -60,7 +65,12 @@ def counts(conn: Connection, where: Scope, found: list[Item]) -> dict[str, Any]:
             total[kind] += entry[kind]
         entry["total"] = entry["inbox"] + entry["chat"] + entry["mention"]
         if not entry["member"]:
-            entry = {"member": False, "inbox": entry["inbox"], "total": entry["inbox"]}
+            entry = {
+                "member": False,
+                "inbox": entry["inbox"],
+                "chat": entry["chat"],
+                "total": entry["inbox"] + entry["chat"],
+            }
         if any(entry.get(kind) for kind in COUNTED):
             shown[slugs[project_id]] = entry
     for item in found:
@@ -150,13 +160,17 @@ def stamp(conn: Connection, human_id: str) -> tuple[Any, ...]:
             t.notification_read.c.human_id == human_id
         )
     ).one()
+    # The chat marks: the human's own, and their mark of each chat with an agent of theirs with
+    # trust `outside`, held on the agent's membership, member or not (§9.1).
+    r = t.conversation_read.c
+    readers: list[Any] = [r.reader.in_([member_id for member_id, _ in members])] if members else []
+    readers += [
+        and_(r.reader == agent.id, r.conversation_id == agent.agent_id)
+        for agent in outside_chat.owned(conn, human_id)
+    ]
     chats = (
-        conn.execute(
-            select(func.count(), func.sum(t.conversation_read.c.last_seq)).where(
-                t.conversation_read.c.reader.in_([member_id for member_id, _ in members])
-            )
-        ).one()
-        if members
+        conn.execute(select(func.count(), func.sum(r.last_seq)).where(or_(*readers))).one()
+        if readers
         else (0, None)
     )
     return (
@@ -389,6 +403,8 @@ def mark(
                 .where(t.account_record.c.n == item.record, t.account_record.c.read_at.is_(None))
                 .values(read_at=now, read_by=session.public_id)
             )
+            if item.record_type == records.OUTSIDE_CHAT:
+                _move_outside_mark(conn, where, item.record)
         elif item.target and item.target["type"] == "conversation":
             _move_chat_mark(conn, where, item)
         elif item.seq is not None:
@@ -434,4 +450,23 @@ def _move_chat_mark(conn: Connection, where: Scope, item: Item) -> None:
     mine = where.membership(item.project_id or "")
     if mine is None or item.seq is None or item.target is None:
         return
-    conversation_list.move_read_mark(conn, mine.id, item.target["id"], item.seq)
+    conversation_id = item.target["id"]
+    # The chat of an agent of theirs with trust `outside`: the mark on its membership (§9.1).
+    reader = outside_chat.reader(conn, mine.project.id, where.human_id, conversation_id, mine.id)
+    conversation_list.move_read_mark(conn, reader, conversation_id, item.seq)
+
+
+def _move_outside_mark(conn: Connection, where: Scope, record: int) -> None:
+    """An `outside_chat` item shares its conversation's read mark (§9.1, §18.3): marked read,
+    it moves the owner's mark up to the message's `seq`, never back, so the chat's unread and
+    the counts drop with it and an older item of the chat reads as read too."""
+    data = conn.execute(
+        select(t.account_record.c.data).where(
+            t.account_record.c.n == record, t.account_record.c.human_id == where.human_id
+        )
+    ).scalar()
+    seq = (data or {}).get("seq")
+    agent = outside_chat.record_live(conn, where.human_id, data or {})
+    if agent is None or not isinstance(seq, int) or isinstance(seq, bool):
+        return
+    conversation_list.move_read_mark(conn, agent.id, agent.agent_id, seq)

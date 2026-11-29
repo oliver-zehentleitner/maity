@@ -120,7 +120,11 @@ async def _resolve(
             # before the body is read; through a bridge, either side's trust.
             bridge = caller.bridge.membership_id if caller.bridge is not None else None
             access.refuse_outside_call(
-                conn, request.method, facts.route, (caller.membership_id, bridge)
+                conn,
+                request.method,
+                facts.route,
+                (caller.membership_id, bridge),
+                request.path_params.get("conversation_id"),
             )
         if caller.kind == "human":
             _confine_pending(conn, caller, request.method, path)
