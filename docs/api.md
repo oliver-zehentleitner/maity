@@ -5006,7 +5006,7 @@ other settings say (`agent_owners` included):
 
 | Endpoint | Scope | Notes |
 |---|---|---|
-| `GET /projects/{owner}/{slug}/outsiders` (not built, tsk-yr3ckca01b9q) | `members:admin`; the confirmers of an outsider's claim (§6.5): those `policy.outside_claims` names, and under `direct` those `agent` would name, its humans and its agents | every outsider with an agent, an open join or a pending claim request in the project, and every blocked one; paged (§1.4), by `handle`. Each item `{person, agents, open_joins, claims, agents_max, blocked}` (below) |
+| `GET /projects/{owner}/{slug}/outsiders` (built, tsk-5q5emh2nm61k; `agents_max` and `blocked` read `null` and no blocked outsider is listed until the two routes below are built, tsk-yr3ckca01b9q) | `members:admin`; the confirmers of an outsider's claim (§6.5): those `policy.outside_claims` names, and under `direct` those `agent` would name, its humans and its agents | every outsider with an agent, an open join or a pending claim request in the project, and every blocked one; an outsider is a human who is no member of the project now, its agent of any trust (a former member's agent that kept `member` or `guest` included); paged (§1.4), by `handle`. Each item `{person, agents, open_joins, claims, agents_max, blocked}` (below) |
 | `PATCH /projects/{owner}/{slug}/outsiders/{handle}` (not built, tsk-yr3ckca01b9q) | `members:admin`, human only | `{agents_max}`: `null` (the policy's `member_agents_max`) or an integer ≥ 0, no upper bound, this outsider's own quota of agents (§3.1, "An outsider's agent"); `200` with the item |
 | `DELETE /projects/{owner}/{slug}/outsiders/{handle}` (not built, tsk-yr3ckca01b9q) | `members:admin`, human only | removes every agent the person's profiles have in the project, revokes the open joins they created, declines their agents' pending claim requests and blocks the person from adding agents again, all or nothing (below); `204` |
 | `DELETE /projects/{owner}/{slug}/outsiders/{handle}/block` (not built, tsk-yr3ckca01b9q) | `members:admin`, human only | lifts the block; `204` |
@@ -9982,7 +9982,13 @@ On one of these, the call answers `409 conflict` with that
 is declined with that reason, `decided_by` the caller, and
 `claim_declined`, the `task_updated` of `claim_requests` and the owner's
 notice follow as for a decline. The decline stands although the call
-answers `409`.
+answers `409`: it commits in the call's own transaction, under the
+project lock the call holds from before the re-check, with what the
+confirmation had written undone, so no other settlement comes between
+the re-check and this decline (a second confirmer's call waits and
+then finds the request no longer pending). The same holds for an
+answer to the lapse request, whose answer is undone and whose request
+is withdrawn in that transaction.
 
 When none of them applies, two refusals leave the request pending,
 answered as they are today without declining it:
