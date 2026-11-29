@@ -670,9 +670,21 @@ def _outside_cards(conn: Connection, rows: Sequence[Any], membership: Any) -> se
     return {f"{OUTSIDE_CARD}{card_id}" for card_id in read}
 
 
-def _outside_reads(row: Any, principal: str, hidden: frozenset[str]) -> bool:
+# What an agent with trust `outside` reads of its direct conversation with its owner (§9.1): its
+# chat messages and their redactions and verdicts, of that conversation alone.
+OUTSIDE_CHAT_KINDS = frozenset({"message", "event_redacted", "chat_verdict"})
+
+
+def _outside_reads(row: Any, principal: str, hidden: frozenset[str], carried: bool) -> bool:
     """Whether a reader with trust `outside` reads `row` (§2.3 "Outside", §8.2): an event of a
-    card it reads now (`_outside_cards`), or a change of its own membership or credentials."""
+    card it reads now (`_outside_cards`), a change of its own membership or credentials, or an
+    event of its direct conversation with its owner (`OUTSIDE_CHAT_KINDS`, §9.1), whose id is
+    its own member id, but never through a bridge (`carried`); the rules after this one still
+    decide by the audience."""
+    if row.kind in OUTSIDE_CHAT_KINDS and row.conversation_id is not None:
+        # No bridge reads or wakes on the outsider's chat (§9.1), as no bridge calls its routes
+        # (`access.refuse_outside_call`): its events read through `for` or `Maity-For` neither.
+        return not carried and bool(row.conversation_id == principal)
     if row.kind in OUTSIDE_CARD_KINDS:
         card_id = event_card(row)
         return card_id is not None and f"{OUTSIDE_CARD}{card_id}" in hidden
@@ -980,7 +992,7 @@ def readable_by(
         return False  # an isolated agent is left out of every audience (§6.2)
     if in_window(row, membership):
         return False  # as if it had never been a member then, whatever its trust (§8.2)
-    if membership.trust == OUTSIDE and not _outside_reads(row, principal, hidden):
+    if membership.trust == OUTSIDE and not _outside_reads(row, principal, hidden, carried):
         # An agent with trust `outside` reads, of what the rules below give it, only the
         # events of a card it reads now and of its own membership (§2.3 "Outside"), its own
         # events included: what it wrote on a card hides with the card.
