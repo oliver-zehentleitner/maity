@@ -5127,11 +5127,6 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
-        "--batch",
-        action="store_true",
-        help="the default now: every pending event as one JSON array (kept for scripts)",
-    )
-    p.add_argument(
         "--one",
         action="store_true",
         help="print only the first pending event, as a JSON object, and acknowledge only it "

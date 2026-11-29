@@ -16,3 +16,10 @@
 - cli: `maity --help` names every place the state can be, not only `<git common dir>/maity/`:
   the runner's clone's `.git/maity` under a placement, the identity directory a join outside a
   clone makes, and the `rescued-*` directory of a credential its directory refused.
+
+### Removed
+
+- cli: `maity wait --batch`. The flag did nothing since every pending event became the default
+  output, one JSON array (`--one` still gives the first event alone); `docs/api.md` §13 no
+  longer names it. Upgrade note: a script, skill or briefing that still passes `--batch` now
+  fails with a usage error (exit 2); drop the flag, the output is the same.

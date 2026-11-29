@@ -3900,8 +3900,8 @@ def test_a_stop_during_the_idle_end_is_a_stop(world: Any) -> None:
 def test_ps_lines_find_a_wait_below_the_pane_only() -> None:
     listing = (
         "  100     1 /usr/bin/claude --settings x\n"
-        "  200   100 /bin/bash -c maity wait --batch --timeout 540\n"
-        "  300   200 /home/a/.venv/bin/python /home/a/.venv/bin/maity wait --batch\n"
+        "  200   100 /bin/bash -c maity wait --timeout 540\n"
+        "  300   200 /home/a/.venv/bin/python /home/a/.venv/bin/maity wait --one\n"
         "  400     1 /usr/bin/python -m maity wait\n"  # another session's
         "  500   100 /usr/bin/grep maity-wait\n"
     )
@@ -3946,7 +3946,7 @@ def test_ps_lines_find_a_wait_below_the_pane_only() -> None:
     assert tmux.is_wait("/usr/bin/python3 -m maity wait")
     assert not tmux.is_wait("maity waiting") and not tmux.is_wait("notmaity wait")
     assert not tmux.is_wait("vim maity.wait") and not tmux.is_wait("maity resume")
-    assert tmux.is_wait("maity --for agent-b wait --batch")
+    assert tmux.is_wait("maity --for agent-b wait --one")
     assert tmux.is_wait("/v/bin/maity --for=agent-b wait")
     assert not tmux.is_wait("maity --for wait") and not tmux.is_wait("maity --for agent-b say")
 
@@ -4002,7 +4002,7 @@ def test_real_tmux_idle_reads(tmp_path: Path) -> None:
         assert backend.attached(SESSION) is False
         assert backend.activity(session) == tmux.IDLE  # a shell at its prompt
         before = backend.pane_digest(SESSION)
-        backend.type_line(SESSION, f"{fake} wait --batch")
+        backend.type_line(SESSION, f"{fake} wait --one")
         seen = settle_on(lambda: backend.activity(session), tmux.WAITING)
         assert seen == tmux.WAITING
         assert backend.pane_digest(SESSION) != before
