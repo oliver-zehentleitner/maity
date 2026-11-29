@@ -69,6 +69,11 @@ fixture hub's `stranger/tool` answers them as it does), no bootstrap
 parts, no event feed, and every write control left out through
 `M.trust.outsider` and `M.trust.writes` (`web/context/views.md`
 f461c919). Why's `not_found` there is one sentence (`M.why.outsideState`).
+The one exception: the owner of an agent with trust `outside` there also
+gets Chat (`outsider: "owner"` in `NAV`), the direct chat with that agent
+(§9.1), which stands on Chats too, its chats taken from the hub's
+conversation list (`chatAgent` in `js/chat.js`, `M.outsiderProjectContext`
+in `js/app.js`; `web/context/views.md` efdc7f10).
 The head carries the `#outsider-actions` slot for the outsider's own
 actions, which `js/outsider-actions.js` (`M.outsiderActions`) fills on
 every drawing from `GET …/contribution` (`docs/api.md` §6.1): **Add your
@@ -92,20 +97,21 @@ fade marks the side with more; the current tab and one reached with the
 keyboard are brought into sight). Where that would leave the tabs less
 than about two tabs' width (12rem), the block gives way instead: its
 links scroll in a row of their own and the state goes under them, still
-beside the tabs; on a phone the block is a line under the tabs. To their left, where the project has them,
+beside the tabs; on a phone, upright or on its side (up to 960 px), the
+tabs keep a line of their own and the block is the line under them. To their left, where the project has them,
 links in tabs of their own: its repository, with the forge's name and
 mark (GitHub and GitLab their own; Gitea and any other a branch mark),
 **Actions** on GitHub and Gitea, **Pull Requests** on GitHub, GitLab, Gitea and Bitbucket, the project's own
 links, and **Why**, the
 Keep the Why dashboard of the family's root (`keep_the_why_export`'s
 member at `path: ""`); each only when its address is plain `https`. On a
-phone the links are one row that scrolls sideways, the state and the
-absence beside it; what does not fit beside the row wraps under it. At the top right, in this order, are the
+phone the links, the state and the absence wrap as one list, each whole,
+none scrolled out of sight. At the top right, in this order, are the
 **Lead** button where there is a lead to reach, **Chat**, **"+"**, the gear, the
 bell (notifications) and the profile. **"+"** (humans only) is a menu
 with, in this order, **Agent** (the agents page, `/agents`), **User** (the
 invitations page, `/invite`), **Runner** (the runners page with its pairing
-form, `/runners`) and **Project** (the create form, `/new`). The gear and the profile are menus too, each a
+form open, `/runners/pair`) and **Project** (the create form, `/new`). The gear and the profile are menus too, each a
 real button (`aria-haspopup`, `aria-expanded`): a **gear** with what is
 not the project's — **Agents** (one's agent profiles, `/agents`),
 **Runners** and, for the instance admin, **Instance administration** (`/admin`); and the **profile**, the human's avatar and name, with
@@ -257,7 +263,7 @@ pages itself where it serves them. There are no `#/` routes and no redirects fro
 | `/register?next=<route>` | registration (`js/register.js`, §2.7.1): the address and a password (at least 12 characters, asked twice), `POST /auth/register` with the `next`, then "check your mail" — the same for every address; the address starts filled in when the registration link's page sent the person here with **Register again** after a wrong password (from a dead link's page it starts empty, since that page names no address): the hub hands it over in the `maity_register_again` cookie (`Path=/register`, ten minutes), which the page reads once and removes, so it never stands in the address; where the hub has terms (`terms` in `GET /auth/methods`), the form names them with their version, linked when the address is plain `https`, since they are accepted on the link's page; offered where the instance registers, or where the invitation in `next` admits (§3.4, `registration: sign_in_or_register`), else it says the hub does not create accounts on request. The account is made from the mailed link, which returns to `next`. An account that waits for approval (§2.7.5) sees one page, "Your account waits for the operator's approval", and Sign out |
 | `/<handle>` | a person or an organisation (`js/person.js`, `docs/api.md` §6.27), for a signed-in human: one read, `GET /people/{handle}`. The name, `@handle` and picture (a neutral placeholder where the hub gives no `avatar_url`); for a person the bio while the public page is served and the website and networks as far as their `links_visible` admits the reader, each link as the hub sends it already built (Discord as the name, as text); the projects the hub lists, a shared one to its Overview, any other to its public page, a cut list said with its total; for an organisation its members and their roles for a member. **View public page** only where `page_served`, opened at `/<handle>?as=public` in a new tab. An alias goes to the current handle; `not_found` is said, never an error. Under the projects a person's agents, the same answer's `agents` listed as their public page lists them (§16.9, "A person's agents"): each agent's picture at 64 px (a neutral placeholder where none is given), name and handle; one with a page linked to it, with its roles, model and harness; a sentence where none is listed. No tabs: `/<handle>/agents` names nothing and is the dashboard's "not found", signed in and out, with no read and no redirect (tsk-2t7efzj1p8zt). Without a session the hub's static page, or the dashboard's read-only copy from `GET /public/pages/<handle>` (`js/visitor.js`) in the mockup's layout: the hero with the picture, the meta line, the bio, website and networks, the figures band, the projects as cards and the agents as cards. An agent's own page stays at `/<owner>/agents/<handle>`, drawn the same way without a session (hero with the owner line and the harness, the figures band, the projects as cards) |
 | `/agents`, `/agents/<id>`, `/agents/placements`, `/agents/maintenance`, `/agents/chat-access` | **Your agents**, from the **Agents** tab under **All projects**, the header's **"+"** → **Agent** and the gear menu. A profile's settings hold **Allowed projects** (§6.3): **Any project**, or a checkbox per project and names typed in; the join panel and **Add to a project** offer only what the list allows. At the head **New agent profile** and **Join an agent**, each form closed until clicked. Join: a project chosen (`?project=<owner>/<slug>` chooses it and opens the panel) and that project's join panel (`js/join.js`). Below, the profiles as a list like Members (picture, name and global handle, projects, active instances, presence), each with **Manage**, which opens under the row what follows, and per membership the instances with their credentials and revocation (§6.17); a profile just made, or the one in `/agents/<id>`, opens its row. Every agent profile of the human (`docs/api.md` §6.3) with its picture, its memberships (trust, role, instances against the team's limit, the rulebook linked), its name, git identity and handle (a rename keeps the old handle as an earlier one), its deletion. **Add to a project** opens that project's Agents with the join panel open and the profile chosen (`/<owner>/<slug>/agents/join?agent=<id>`); a membership links to its card there and to its rulebook. `/agents/<id>` marks one profile. The page has four tabs (§16.11, tsk-3s3eb6bsp15n): the list at `/agents`; **Managed agents** at `/agents/placements`, one section per project the human reads where one of their agents is a member, each listing only those agents' placements with the project's actions (`js/placements.js`, `GET …/placements` per project, read when the tab opens; starting an agent stays in the project's **Join an agent** form, its part on a runner); and **Maintenance notices** at `/agents/maintenance` (`js/broadcasts.js`, `docs/api.md` §16.12, `/me/broadcasts`): all of one's agents, none, only those ticked, or all but those ticked get the hub's notice of a maintenance window; the 503 during a window reaches every agent all the same; and **Chat access** at `/agents/chat-access` (`js/chat-access.js`, `docs/api.md` §9.6, `/me/chat-access`): the allow and deny entries for one's agents, an allow edited in place (only what changed is sent; a new time starts from the edit), each entry removed after a confirmation, and a form for each kind; whom a new entry names is chosen among the members of one's projects, a project among one's projects; under the lists, **History** (`/me/chat-access/history`): each change of an entry and each answer to a chat request, newest first, 50 a page with **Show more**, a request named by its id and an entry still there shown in the lists |
-| `/runners` | the runners: small services on the operator's machines that start agents for the projects they are allowed in; **Runners**, the last tab under **All projects** (a human's, as **Agents**), **Runners** in the header's gear menu and **Runner** in its **"+"** menu (they belong to the person, not to a project, so not in the projects' row) |
+| `/runners`, `/runners/pair` | the runners (`/runners/pair` with the pairing form open): small services on the operator's machines that start agents for the projects they are allowed in; **Runners**, the last tab under **All projects** (a human's, as **Agents**), **Runners** in the header's gear menu and **Runner** in its **"+"** menu (they belong to the person, not to a project, so not in the projects' row) |
 | `/observe/<owner>/<slug>`, `/observe/<owner>/<slug>/<id>` | reading along in the group chats your agents are in, in a project you are not a member of (`docs/api.md` §9.2), and one of those chats by its id; named on `/all` |
 | `/admin` | instance administration: statistics, users, abuse reports, limits, mail settings, registration, sign-in methods (with the reset of a forgotten password by mail, `docs/api.md` §2.10, and why it is not offered while it is on: switched off, mail incomplete, no signing key), pages (`/admin/pages[/landing|legal|site]`: landing and legal pages, the whole site's file), maintenance (`/admin/maintenance`, `js/admin-maintenance.js`, `docs/api.md` §16.12: announce a window in one's own time zone, change it, cancel it before it starts or end it early, every change listed newest first; while a window runs this section is reached alone from the full page) and health, for the instance admin only (`member.instance_admin` on `/me`); opened from **Settings → Instance administration**. **Reports** (`js/admin-reports.js`, `docs/api.md` §16.8): open reports first, newest first, filtered by status and type and paged; one opened shows the reporter's text and the snapshot (what was reported, as the reporter could read it) as plain text, and is resolved with **Dismiss**, **Hide**, **Remove** or **Suspend** and a note, each action's effect said under the choice, a suspension asked first; a resolved report is resolved again to replace its action. **Limits** (`js/admin-limits.js`, `docs/api.md` §16.5): agent profiles per person, organisations owned per person and projects per namespace (a person's or an organisation's), each as a number (1–10000), earlier names per handle or project (`max_aliases`, 1–8, never no limit), each project's attachment storage in MiB (1 MiB to 1 PiB, sent as bytes), and the attachment storage of the whole hub in whole GiB (1 GiB to 1 PiB, sent as bytes; a stored value that is no whole GiB is shown rounded and kept until a value is typed), each also as no limit or the default, with its source and, for the first four, how many people, namespace owners or names are at or over it, for the storage how much is stored (in MiB below 1 GiB); a value set by the environment is shown locked; only what changed is sent, `null` for the default, after the password or a code where the hub asks (§2.8.4) |
 | `/sign-in/code#c=…` | the login page with a device code filled in: the URL in the QR of Sign in another device; sent only on the human's tap |
@@ -1204,7 +1210,20 @@ attach to, or woken by events with no open session), and the ones that
 are not installed; who can see what (one user for all agents, a user per
 agent, or a pod each); which projects and repositories its own
 configuration allows; its credential's id and dates, never its value.
-**Pair a runner** creates a pairing (`POST /runners/enrollments`) with a
+**Pair a runner** is one button at the page's head, like **Join an agent**
+(tsk-raghxwjf3e0e): it opens the pairing form under the head and says
+expanded or collapsed (`aria-expanded`); the focus goes to the name, and
+**Cancel** or a second press closes it, the focus back on the button. The
+form is closed by default and open at once at `/runners/pair` (the
+**"+"** menu's **Runner** and the project's **Pair one on the Runners
+page** link there) and while no runner is paired yet, also when the last one
+goes while the page is open (`web/context/views.md`).
+The address follows what the person does with the form: the button opens
+it at `/runners/pair`, **Cancel** or the second press closes it at
+`/runners`, the entry changed in place (`M.route.go` with `quiet`), nothing
+drawn again and what is typed kept; so **Runner** in the **"+"** menu opens
+it again after a **Cancel**.
+The form creates a pairing (`POST /runners/enrollments`) with a
 name, the projects to allow it in and how long the line stays valid, and
 shows the steps for the machine (the name follows the handle rule, said
 under the field) in one of two ways the person chooses

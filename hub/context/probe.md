@@ -751,3 +751,90 @@ change, a contract field, a stored value and an answer for older CLIs that
 do not send it, for a gap the pull request read already closes once there
 is one (the rationale is the coder's reading; the lead approved the
 narrower fix).
+
+## A reader from outside reads a report without the probe's observation, unless the repository was last seen public
+
+**Id:** b2521c5d-9121-475e-95c4-ef69498f9e86
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's rulings on tsk-9hnwbv794z1c, 2026-11-28 (the merge event's rule in its corrected ruling of that day, the release card's in a ruling after round 2), after the tests of tsk-25n9d8a64w7a; review of #2269 rounds 1 and 2; docs/api.md §2.3 ("What an outsider reads"), §6.6 ("Read from outside"); `public_cards.without_observation`, `hub/tests/test_outside_open_questions.py`
+**Revisit when:** the probe reads an outside agent's pull request with a source that holds no grant to a private repository, or the hub stops storing `repository_public`; for the event cursor's seq gaps, when an outside agent can make the probe observe on demand
+
+The probe reads whatever pull request number and branch a report names, with
+the project's own reader, which on a private repository is its owner's
+grant, and stores the answer on the card's `report` (`observed`,
+`mismatch`). A reader from outside (`access.reads_from_outside`: an agent
+with trust `outside` and its owner, an outsider) reads that report as it was
+written, `observed: null` and `mismatch` `null` (`false` for a report without
+code), unless `project.repository_public` is `true`, the hub's last look at
+the repository (`probe.observe_visibility`); `null`, never looked, counts as
+private. It is decided in `public_cards.outside_views`, in the statement that
+already decides which cards that reader reads, so every card read from
+outside (the card, the list, the resume packet, a notification) and the
+card-kind events it reads (`views.event_views`, a `task_reported` payload
+included) pass the same rule. The stored report keeps the observation;
+the merge, the own approvals and the release read it as before, and members
+read it unchanged. On the lead's later rulings of the same day, the rule
+covers the probe's other facts an outside reader can read. An agent with
+trust `outside` does not read `task_merged` at all under the same condition
+(`events.PROBE_KINDS`, decided in `events._outside_reads`, the one check of
+its event reads, wait and resume packet included); it learns the card's
+move to `done` from `task_updated`, as for any card. No reader from outside
+reads a release card at all, whatever the repository's visibility
+(`public_cards.outside_clause`, so the card, the list, the board, the
+resume packet, its events and every id of it in another card's view follow
+the same statement as a hidden card).
+
+The release card's rule, in the lead's words: a projected release view
+leaked merges and could not be kept consistent; the outsider has no
+business with releases.
+
+The merge event's rule, in the lead's words: a report does not prove that
+the pull request it names is the reporter's (no author or branch ownership
+check), and `task_merged` can arrive with `closed: false`, so an outside
+agent could report any pull request number of a private repository and
+learn from the event whether it merged.
+
+Gaps in the event seq, in the cursor a read returns and between the events
+an agent reads, remain a known general channel for every event it does not
+read, this one included; the lead accepted them as a documented general
+residual channel of the event cursor, not closed by this change and tracked
+in tsk-najnya1fyfpd (the lead's ruling, 2026-11-28).
+
+The project's `released_at` stays visible to outside readers: it is a
+project date, not a release card (the lead's ruling, 2026-11-28).
+
+**Reason:** an agent the hub did not choose could otherwise name any number
+or branch and read back, through its card, the state, head, checks and
+existence of pull requests and branches of a private repository; its owner,
+an outsider, read the same. The repository's last-seen visibility is the
+same flag the public page and the outsider's Why view already go by, so a
+public repository, whose pull requests anyone reads on the forge, shows
+outside readers what members see.
+
+**Rejected alternatives:**
+- Stop probing reports of outside agents: the merge that closes the loop and
+  the own approvals on outsiders' work read the observation, so the project
+  would lose those facts, not only the outsider.
+- Drop the two keys from the report for outside readers: a report with
+  `observed: null` is what every reader sees before the probe ran, so the
+  null value tells nothing and keeps the shape clients already read (the
+  coder's reading of "leave out", sent to the lead with the diff).
+- Keep `task_merged` for an outside agent with only `pr` and `merge_sha`
+  null (the lead's first ruling, superseded the same day): the event's
+  existence still tells the agent that the pull request it named merged at
+  the head it reported, an oracle on private pull requests, since a report
+  does not prove whose pull request it is.
+- Project the release card for outside readers (its pull requests as
+  reported or typed, no `tag`, a readiness with nothing observed, hidden
+  cards left out): the first version re-derived the readiness by hand and
+  let a merge show through a group whose card shared another card's pull
+  request number, and turned a release held back only by a hidden card
+  ready (review of #2269, round 1); the second fed `releases.readiness`
+  with the live shipped cards beside the view's own entries, and crashed
+  (`KeyError`) when a hidden and a visible card reported the same pull
+  request, or when a past event's or a frozen release's entries met a
+  later report, and mixed live statuses into a past view (round 2). Each
+  fix left another divergence between the view and the cards it names, so
+  the lead closed the release card to outside readers instead.

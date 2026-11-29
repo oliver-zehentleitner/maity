@@ -1498,6 +1498,18 @@ a.button { display: inline-block; padding: 6px 14px; border-radius: var(--radius
 
 /* ---- phone width ---------------------------------------------------- */
 
+/* A phone upright or on its side (to 960 px): the tabs a line of their own, the block under them, as
+   Tab reaches it; its links and state wrap as one list, nothing cut off (tsk-v1hb8543hxa1). */
+@media (max-width: 960px) {
+  .views-row { flex-wrap: wrap; }
+  .views-row nav.views { flex-basis: 100%; }
+  .project-state { border-inline-start: none; padding-inline-start: 0; flex-wrap: wrap; gap: 4px; flex-basis: 100%; min-width: 0; margin: 6px 0; }
+  .project-links { display: contents; }
+  /* Compact: two rows at 360 px, not three. */
+  .project-state .header-link { min-height: 24px; padding: 0 6px; gap: 3px; font-size: 0.8rem; }
+  .project-state .header-link-mark { width: 14px; height: 14px; }
+}
+
 @media (max-width: 600px) {
   main { --main-pad: 12px; }
   /* The row wraps by the tabs' full width, so the tabs menu fell to a line of its own. Here the tabs
@@ -1507,14 +1519,6 @@ a.button { display: inline-block; padding: 6px 14px; border-radius: var(--radius
   /* Explore's link keeps its compass and its name for a screen reader, so the tabs keep their room. */
   .switcher-row .explore-link { position: relative; min-width: 24px; min-height: 24px; padding: 3px 6px; }
   .switcher-row .explore-link .explore-link-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  /* Two lines (tsk-dradpje67ak1): the tabs scroll in theirs, and the block is a line of its own under them,
-     where the keyboard reaches it after them (no flex order: what is seen and Tab's order stay one). */
-  .views-row { flex-wrap: wrap; }
-  .views-row nav.views { flex-basis: 100%; }
-  .project-state { border-inline-start: none; padding-inline-start: 0; flex-wrap: wrap; row-gap: 6px; flex-basis: 100%; min-width: 0; margin-bottom: 8px; }
-  /* One row of links that scrolls, never narrower than about one link; the state, the released
-     mark and the absence stand beside it and wrap under it where they need more room. */
-  .project-links { flex: 1 1 0; }
   /* No room for the Lead beside the logo: it stands on the Chats page, where Chat leads. */
   .me > .lead-button, .me > .lead-button-box { display: none; }
   .chats-lead { display: inline-flex; }
@@ -1763,7 +1767,8 @@ a.bell:hover, .menu-button.bell:hover { border-color: var(--accent); }
    panel is read, New agent profile while its form is open. As specific as that rule and after it:
    :is() counts its most specific argument (a.button), so a bare [hidden] loses (#1919 web-e2e). */
 .page-head-actions :is(button, a.button)[hidden] { display: none; }
-.page-head-actions button.join-open { padding: 6px 14px; border-radius: var(--radius); }
+/* Pair a runner at the head of /runners is drawn as Join an agent (tsk-raghxwjf3e0e). */
+.page-head-actions :is(button.join-open, button.pair-open) { padding: 6px 14px; border-radius: var(--radius); }
 .page-head .view-tabs { width: 100%; margin-top: 0; }
 .join-slot > .send-status:empty { min-height: 0; margin: 0; }
 /* The project's name in the hint may be one long word (63 characters): it wraps rather than widening

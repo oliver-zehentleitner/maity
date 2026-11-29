@@ -665,16 +665,45 @@ def _outside_cards(conn: Connection, rows: Sequence[Any], membership: Any) -> se
     from maity_hub import public_cards  # the public pages' modules read events
 
     read = conn.execute(
-        select(t.card.c.id).where(t.card.c.id.in_(named), public_cards.outside_clause())
-    ).scalars()
-    return {f"{OUTSIDE_CARD}{card_id}" for card_id in read}
+        select(t.card.c.id, t.project.c.repository_public)
+        .select_from(t.card.join(t.project, t.project.c.id == t.card.c.project_id))
+        .where(t.card.c.id.in_(named), public_cards.outside_clause())
+    ).all()
+    return {f"{OUTSIDE_CARD}{row.id}" for row in read} | {
+        f"{OUTSIDE_OBSERVABLE}{row.id}" for row in read if row.repository_public is True
+    }
 
 
-def _outside_reads(row: Any, principal: str, hidden: frozenset[str]) -> bool:
+# A card whose project's repository the hub last found public (`_outside_cards`): only there
+# does a reader with trust `outside` read the probe's own events about it (`PROBE_KINDS`).
+OUTSIDE_OBSERVABLE = "outside_observable:"
+# The card events that exist only because the probe observed the forge (§6.6): a merge the
+# probe saw. A report does not prove that the pull request it names is the reporter's, so on
+# a repository not last seen public the event's existence would tell an outside reader
+# whether any pull request it names merged (hub/context/probe.md).
+PROBE_KINDS = frozenset({"task_merged"})
+
+
+# What an agent with trust `outside` reads of its direct conversation with its owner (§9.1): its
+# chat messages and their redactions and verdicts, of that conversation alone.
+OUTSIDE_CHAT_KINDS = frozenset({"message", "event_redacted", "chat_verdict"})
+
+
+def _outside_reads(row: Any, principal: str, hidden: frozenset[str], carried: bool) -> bool:
     """Whether a reader with trust `outside` reads `row` (§2.3 "Outside", §8.2): an event of a
-    card it reads now (`_outside_cards`), or a change of its own membership or credentials."""
+    card it reads now (`_outside_cards`), but of `PROBE_KINDS` only while the hub last found the
+    project's repository public, a change of its own membership or credentials, or an event of
+    its direct conversation with its owner (`OUTSIDE_CHAT_KINDS`, §9.1), whose id is its own
+    member id, but never through a bridge (`carried`); the rules after this one still decide by
+    the audience."""
+    if row.kind in OUTSIDE_CHAT_KINDS and row.conversation_id is not None:
+        # No bridge reads or wakes on the outsider's chat (§9.1), as no bridge calls its routes
+        # (`access.refuse_outside_call`): its events read through `for` or `Maity-For` neither.
+        return not carried and bool(row.conversation_id == principal)
     if row.kind in OUTSIDE_CARD_KINDS:
         card_id = event_card(row)
+        if row.kind in PROBE_KINDS and f"{OUTSIDE_OBSERVABLE}{card_id}" not in hidden:
+            return False
         return card_id is not None and f"{OUTSIDE_CARD}{card_id}" in hidden
     if row.kind in OUTSIDE_OWN_KINDS:
         if row.subject_type == "member":
@@ -980,7 +1009,7 @@ def readable_by(
         return False  # an isolated agent is left out of every audience (§6.2)
     if in_window(row, membership):
         return False  # as if it had never been a member then, whatever its trust (§8.2)
-    if membership.trust == OUTSIDE and not _outside_reads(row, principal, hidden):
+    if membership.trust == OUTSIDE and not _outside_reads(row, principal, hidden, carried):
         # An agent with trust `outside` reads, of what the rules below give it, only the
         # events of a card it reads now and of its own membership (§2.3 "Outside"), its own
         # events included: what it wrote on a card hides with the card.

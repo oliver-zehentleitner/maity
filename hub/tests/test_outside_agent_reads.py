@@ -192,7 +192,6 @@ def test_the_agent_reads_its_own_row_in_full_and_every_other_as_from_outside(tea
         "/swarm",
         "/contract",
         "/ticker",
-        "/conversations",
         "/attachments",
     ],
 )
@@ -241,7 +240,7 @@ def test_a_group_chat_it_was_added_to_is_closed_to_it_for_reads_and_writes(team:
         f"{P}/events",
         {"kind": "message", "type": "chat", "conversation_id": room, "body": "hello"},
     )
-    assert via_events.status_code == 400, via_events.text  # as for a chat it is not in
+    _gone(via_events)  # no conversation but its own direct one (§9.1)
     said = team.member.post(f"{P}/conversations/{room}/messages", {"body": "hello"})
     assert said.status_code == 201, said.text
     assert "hello" not in _event_text(team.agent.get(f"{P}/events", params={"after": 0}))
@@ -334,7 +333,8 @@ def test_the_resume_packet_is_read_as_from_outside(team: Team) -> None:
     for store in ("team", "role", "community"):
         assert packet["memory"][store]["items"] == [], store
     assert packet["requests"]["to_answer"] == [] and packet["ticker"]["items"] == []
-    assert packet["conversations"] == []
+    # Its direct conversation with its owner alone (§9.1), no group chat.
+    assert [c["id"] for c in packet["conversations"]] == [team.agent.id]
     for peer in packet["peers"]:
         assert "presence" not in peer
     member = team.member.resume().json()
@@ -638,8 +638,8 @@ def test_private_avatar_requires_an_ordinary_shared_membership(team: Team) -> No
 
 def test_outside_policy_closes_request_writes() -> None:
     for path in ("requests", "requests/{request_id}/answer", "requests/{request_id}/claim"):
-        assert not access.outside_agent_may_read("POST", f"{access.API_PROJECT}/{path}")
-    assert access.outside_agent_may_read("POST", f"{access.API_PROJECT}/tasks")
+        assert not access.outside_agent_may_call("POST", f"{access.API_PROJECT}/{path}")
+    assert access.outside_agent_may_call("POST", f"{access.API_PROJECT}/tasks")
 
 
 def test_hour_and_day_quotas_use_exact_windows() -> None:

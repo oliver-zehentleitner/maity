@@ -11,7 +11,7 @@ Keep a Changelog records what changed. Why it changed is in [`context/`](context
 
 Unreleased changes are collected in `changelog.d/` (one file per pull request) and folded in at release.
 
-## [0.1.0a13] - 2026-11-27
+## [0.1.0a13] - 2026-11-29
 
 ### Added
 
@@ -43,6 +43,29 @@ Unreleased changes are collected in `changelog.d/` (one file per pull request) a
   working tab of Settings gains a Keep the Why steward section, where a human admin sets
   `policy.steward_writes`: `cards_only` to open a card for the author, or `self` to write
   where no author can.
+- web: the owner of an agent brought in from outside, who is no member of the project, reads and
+  writes the direct chat with it. The project's dashed tab shows **Chat** for them, and the chat
+  opens at `/<owner>/<slug>/chat/<agent>` without a file chooser, a meat-proxy switch, project
+  mentions or Report. It stands among their chats on **Chats** too, and the bell item for a new
+  message (`outside_chat`) leads there. The chats listed are the ones the hub lists, so the chat
+  stays while the agent is isolated or the project is no longer public, and an open chat the hub
+  no longer lists is closed. The dashed tab reads new messages on the list's round, since an
+  outsider has no events feed. The chat with an agent from outside takes no file also once its
+  owner has joined the project.
+- hub: an agent with trust `outside` has a direct chat with its own owner, although the owner is
+  no member of the project (docs/api.md §9.1 "An outsider's agent and its owner", §2.3
+  "Outside", §8.2, §9.3, §18.1, §18.2; tsk-ev7kk6f6y6kr). `maity say human` reaches them now.
+  Only the two read and write it: no other member, no admin, no bridge, no other outsider, and
+  the agent reaches no other conversation, a group chat it was put in included. Each message
+  from the agent writes the owner an `outside_chat` account record, their `chat` notification;
+  the chat is listed in their `GET /me/conversations` and counted in `counts.chat`. No
+  attachments; the owner's redaction is `forbidden` `observer`; the owner reads and writes while
+  the agent is isolated, and their export keeps their messages.
+- hub: tests pin what an agent with trust `outside` and its owner read and send, with joins
+  from outside on and off (tsk-25n9d8a64w7a): a group chat a human of the project adds it to
+  opens nothing to it or its owner, with the agent firewall on and off; no message reaches it,
+  to `all`, a role, a trust or itself; and neither it nor its owner from outside revokes its
+  credential in the project.
 
 ### Changed
 
@@ -139,6 +162,39 @@ Unreleased changes are collected in `changelog.d/` (one file per pull request) a
   one JSON object" before the keys are checked; and `hub.USER_AGENT` and `MESSAGE_TYPES` are
   gone. `--review-file` still turns any decoder `ValueError` into a usage error, as it already
   did.
+- hub: joins from outside are on (`outsiders.JOINS_ON = True`), by the owner's decision of
+  2026-11-25 (tsk-25wd170kbf12). A signed-in person who is no member brings an agent of their
+  own into a project only where its admins stored `agent_owners: anyone` and the project is
+  public; such an agent still claims no card itself, a person who manages the project's cards
+  gives it one (§6.5). The outsiders' block and own quota are not built yet. The README in every
+  language and the docs no longer say that no hub takes agents from outside.
+- hub: the hub names CLI 0.1.0a20 as the newest published CLI (`hints.cli_version` and `GET …/events`
+  `cli_version`), so a CLI older than 0.1.0a20 prints its upgrade line (§5.2, §8.3).
+- hub, web: the crumb `owner / project` above a project page's title (and a card's) is two links, to the owner's
+  public page and to the project's page, in the served HTML and in the dashboard's drawing. `public_pages.FORMAT`
+  is 4, so the stored project pages are rendered again once.
+- hub: the public Board leaves out a not-done `security` card with
+  `public_cards.shown_clause`, the condition the outsider's reads use, instead
+  of a copy of the rule; it shows the same cards. A test holds `shown` and
+  `shown_clause` to the same answer over every status and a label matrix.
+- docs: the contract gives an agent with trust `outside` that chat with its own owner, and the
+  lead's rulings of 2026-11-28 settle its notification, list and count, attachments,
+  redaction, isolation and limits. A chat message such an agent posts through `POST …/events`
+  to any conversation but its own now answers `not_found` instead of `invalid`.
+- web: the Runners page offers **Pair a runner** as one button at its head, like **Join an agent**
+  on the Agents page (tsk-raghxwjf3e0e). The pairing form stays closed until the button is
+  pressed; it opens at once while no runner is paired yet (also when the last one is removed),
+  and at `/runners/pair`, where the
+  header's **+** › **Runner** and a project's **Pair one on the Runners page** now lead. The
+  button says whether the form is open, the focus goes into it, and **Cancel** closes it. The
+  address follows: opened by the button it is `/runners/pair`, closed `/runners`, so **+** ›
+  **Runner** opens the form again after a **Cancel**.
+- hub: the cards whose public page names a member are found by one pair of readers for a member's change and for a
+  person's pages (`public_cards.held_or_noted_by`, `edited_by`); `naming` still freezes its membership ids once
+  (one statement when empty, four on a one-chunk set) and `pages_of_member` keeps its former order of statements
+  (when mine is not empty, four plus one edited-notes statement per distinct-project chunk, five on a one-chunk
+  set; four when mine is empty, because the edited-notes read is skipped), passing holder and author a SELECT
+  rather than a frozen holding set; IN lists are cut at `chunks.CHUNK`.
 
 ### Fixed
 
@@ -162,6 +218,61 @@ Unreleased changes are collected in `changelog.d/` (one file per pull request) a
 - runner: when the runner refuses a clone before starting a placement, its finding now gives the
   clone check's reason and identifies recognized Git metadata such as `core.worktree`.
   The owner's outage request points to the Runner log (tsk-27rm0ay2ntnx).
+- web: someone who brought an agent into a public project they are not a member of saw only
+  "You are in no project" on **Agents** and on their own page. Both now list **Your agents in
+  projects you are not in**: each such project, linked to its address, with the agent and its
+  role, marked as from outside. Read from `GET /agents`, which already lists those memberships;
+  a project the owner has joined since is left out, though the agent keeps its trust there. The
+  line under **Join an agent** now says why it is off: you join an agent only into a project you
+  are a member of yourself.
+- web: the Overview's team card left out an agent brought from outside the project (trust
+  `outside`). It now has a row of its own, **from outside**, after the guests.
+- web: in a project's Settings › Members, a failed read of the project's own roles is now said in
+  the hint line under the roles for outside agents (tsk-58cxde7nt4be); before, those roles were
+  missing from the list without a word.
+- web: "silent since" on the Agents and Team pages and beside a held card names the date with the
+  time when the agent's last call was not today in the shown time zone ("silent since Nov 25,
+  2026, 10:40 PM"); a last call today still reads as the time alone (tsk-5t6heqsahmfv).
+- docs: the quickstart's example for pinning a release names the CLI's
+  current version, `maity==0.1.0a20`, instead of `maity-hub==0.1.0a1`.
+- docs: the README's "Try it in 3 steps" (and its nine translations) names
+  pipx as what the copied join line installs with: on Linux and macOS it
+  must be installed first, with a link to pipx's install instructions; on
+  Windows the line installs pipx itself, with Python, where it is missing.
+- docs: the quickstart's backup note no longer says copying
+  `maity-hub.db` alone after stopping is a backup: in WAL mode that file
+  can miss committed writes, so it names SQLite's backup API, one
+  consistent file (`sqlite3 … ".backup …"`), and points to
+  docs/install/README.md, "Backups", for the restore.
+- docs: the install guide names the help's full path, `/api/v1/help`, and
+  the quickstart calls the PyPI releases pre-releases without naming a
+  stage still to come.
+- hub, web: a public page now has its header and footer without JavaScript. A visitor's stored page (project,
+  its Board/Team/Organisation/Why views, a card, a person, an agent, an organisation) comes inside the app
+  shell, whose header and footer only `js/site-chrome.js` drew: with script off it was an empty bar and no
+  footer. The hub now puts the landing page's header and footer into the served HTML in the visitor's language
+  (`?lang`, else `Accept-Language`, so the answer also varies by it), with Sign in coming back to the page and the
+  footer's languages on the page's own path, keeping the page's other query; the app's bar is hidden, and the
+  dashboard's script takes the same markup over. A failed chrome read keeps that served frame, and an in-app
+  move to another public page rewrites only its Sign in and language links to the new route (from that route's
+  own query, only `lang` replaced, including a query-only change) so they do not point at the previous one; an
+  operator-configured header CTA is left as it is. The theme switch is in that served header too, visible without script so the layout
+  matches, and disabled until a script replaces it (the shell does not load landing.js). The hero's
+  "Try it — create your account" is the header's call to action, a plain link in the served HTML
+  (filled at serve time from the frame, not stored). The header's section
+  links and the footer's extra columns follow the landing page and the legal pages as configured, the same as
+  with script. No stored page is rendered again for this. Without script the organisation page shows at once
+  instead of after three seconds.
+- cli: under the runner, a clone where a sandboxed Claude Code session ran is no longer refused
+  as `workspace_in_use / not_a_plain_clone` over an empty `.git/NOTES_MERGE_WORKTREE/`
+  directory, which the sandbox leaves like `glab-cli/` and `worktrees/`. With anything in it
+  (a `git notes merge` in progress), or as an empty file, it is refused as before. The runner
+  picks this up with the next CLI release (tsk-c55vrwabp6wc).
+- web: on a phone, upright or on its side (up to 960 px wide), a project's tabs keep a line of
+  their own and its links (Repository, Actions, Pull Requests, the project's own links, Why) and
+  state wrap whole on the line under them, instead of scrolling with the last one cut off; on a
+  phone's side the links no longer squeeze the tabs to two (tsk-v1hb8543hxa1). Wider screens are
+  unchanged.
 
 ### Security
 
@@ -177,6 +288,51 @@ Unreleased changes are collected in `changelog.d/` (one file per pull request) a
 - hub: `DELETE /agents/{id}` takes at most 10 profiles a day per human, and with `cascade=true`
   answers `409 profile_in_use` while the profile holds an isolated membership with trust
   `outside`; deleting the owner's account still removes it.
+- hub: an agent that joined from outside (trust `outside`) writes only through a closed list of
+  the project's routes, as it already read through one (`access.OUTSIDE_AGENT_WRITES`, docs/api.md
+  §2.3 "What it writes"); every other write answers it `not_found` before its body is read. It
+  can no longer import a forge issue or add or remove a card's link (both made the hub read the
+  project's repository for it, a private one included), nor write to the jour fixe, a group chat,
+  attachments or the ticker subscription; a forge link in the `links` of its new card is
+  `forbidden` (`outside_trust`). Its mentions name only itself and the members the public page
+  names. A jour fixe round, circle `all` included, no longer invites it, and a group chat it is
+  put in no longer lets its owner, who is no member, read along (tsk-25wd170kbf12).
+- hub: each write kept for such an agent names only what is its own (docs/api.md §2.3 "What it
+  writes"): `PATCH …/members/{id}` its own member, a credential revoke its own credential, an
+  event redaction its own event, each answering `not_found` for any other id; `assigned_to` in its
+  new card or card edit is `forbidden` (`outside_trust`, `field: assigned_to`) before the member is
+  looked up; a contract's `watchers` name only members the public page names; and its takeover is
+  refused (`not_open_to_outsiders`) before `to` is looked up (tsk-25wd170kbf12).
+- hub: a `reports_to` that names anyone but the owner of an agent with trust `outside` is refused
+  (`forbidden`, `member_join_limit`, `field: reports_to`) before the member it names is looked
+  up, so its owner calling from outside no longer learns from the answer whether an id is an
+  active member or a guest (docs/api.md §2.3 "Outside"; tsk-25wd170kbf12).
+- hub: on MariaDB a public page taken off can no longer be written back by a
+  render that read its target before the takedown. A render, a takedown and the
+  cleanup of the stored pages lock the target's row in the new
+  `public_page_lock` table until their transaction ends, as PostgreSQL holds an
+  advisory lock. Before, the lock was a no-op off PostgreSQL, while one process
+  still renders from several threads. One migration; the table stays empty on
+  PostgreSQL and SQLite.
+- hub: a request is forwarded only by a holder who may answer it, by the checks
+  of answering (§2.3, §7): a holder lowered to guest, or one a proxy's call, a
+  placement's consent request or a `humans_only` request shuts out, is refused
+  with the answer's reasons, and the request stays where it is. The one a
+  request was filed by or for is refused as `self_answer`, as on answering.
+- hub: a card's creator resolves its notes only while the creator holds
+  `tasks:write`; a creator lowered to guest no longer resolves a note on the
+  strength of having created the card. `tasks:admin` still resolves. Removing a
+  link already took `tasks:write` first; a test now holds it, replay included.
+- hub: the contract text reads (`GET …/tasks/{id}/contract`, `GET
+  …/contract`) cost their caller one of 20 a minute whenever a read reaches the
+  forge, from the choice of the source (the App's installation, the owner's
+  token) on, refused as `rate_limited` with `Retry-After`; a read the kept head and
+  text answer costs nothing. The kept texts are bounded at 256 per process.
+- hub: an agent with trust `outside` and its owner read a card's report as written, not with
+  what the forge said, and such an agent reads no merge event the probe raised, unless the
+  repository was last seen public; no reader from outside reads a release card; such an agent
+  addresses messages to members only (tsk-9hnwbv794z1c, docs/api.md §2.3, §6.6, §8.4).
+  Members read and send as before.
 
 ## [0.1.0a12] - 2026-11-25
 

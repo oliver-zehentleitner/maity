@@ -22,10 +22,11 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, func, select
+from sqlalchemy import Connection, func, or_, select
 
 from maity_hub import bounded, clock
 from maity_hub import tables as t
+from maity_hub.scopes import OUTSIDE
 
 CACHE_SECONDS = 3600  # the window part, per project (§6.22)
 MAX_DAYS = 90  # every page is cut from this one window
@@ -143,6 +144,14 @@ def _whole(conn: Connection, project_id: str, since: datetime, found: Window) ->
         .order_by(t.event.c.seq.desc())
         .limit(1)
     ).scalar()
+    # The chat of an agent with trust `outside` and its owner is in no statistic of the project
+    # (§6.22, §9.1): its conversation id is that agent's member id. Read as of now and failing
+    # closed, any membership of the project with that trust, active or not.
+    outsiders = select(t.membership.c.agent_id).where(
+        t.membership.c.project_id == project_id,
+        t.membership.c.trust == OUTSIDE,
+        t.membership.c.agent_id.is_not(None),
+    )
     # `type` is in the JSON payload: read here, as `_reviews` does, not in SQL.
     for at, payload in conn.execute(
         select(t.event.c.at, t.event.c.payload)
@@ -151,6 +160,7 @@ def _whole(conn: Connection, project_id: str, since: datetime, found: Window) ->
             t.event.c.kind == "message",
             t.event.c.seq > (before or 0),
             t.event.c.at >= since,
+            or_(t.event.c.conversation_id.is_(None), t.event.c.conversation_id.not_in(outsiders)),
         )
         .execution_options(yield_per=500)
     ):
