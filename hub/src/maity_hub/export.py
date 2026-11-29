@@ -27,6 +27,7 @@ from maity_hub import (
     avatars,
     chat_access,
     chat_access_history,
+    claim_requests,
     clock,
     contacts,
     cross_chats,
@@ -171,6 +172,11 @@ class _Titles:
         if row is not None:
             if row.personal and row.to_human == self.human_id:
                 readable = True  # `GET /requests/{id}` (§7)
+                if row.claim_notice is not None:
+                    # A claim request's notice reads as its view does, on the read rights
+                    # now (§6.5, "The outside owner's notice").
+                    shown = claim_requests.shown_notice(self.conn, row)
+                    return {"id": request_id, "title": shown["title"]}
             else:
                 mine = self.readers.get(row.project_id)
                 readable = mine is not None and inbox.may_read(self.conn, row, mine)

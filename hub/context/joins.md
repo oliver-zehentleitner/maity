@@ -732,10 +732,16 @@ the request was filed.
   that is still waiting on a hidden card, and the lapse files no decision and no `expired`
   notice for one. A later confirm or decline naming the request finds it no longer pending.
 - The owner's notice is projected for its recipient at every read, by one helper
-  (`shown_notice`), in the request's view (read, list, close), in its snapshot and in the inbox
-  and bell item. A recipient who reads the card sees it; for one who does not, the title is
-  generic, `task_id` and `task` are null and `decided_by` too, while the stored request keeps
-  its card link for the hub's own record.
+  (`shown_notice`), in the request's view (read, list, close), in its snapshot, in the inbox
+  and bell item and in the recipient's data export (`GET /me/export`, `answers_given`). A
+  recipient who reads the card sees it; for one who does not, the title is generic, `task_id`
+  and `task` are null and `decided_by` too, while the stored request keeps its card link for
+  the hub's own record.
+- The stored notice's title is the generic lead alone; the card's title is composed in at each
+  read. Rejected: storing the composed title and relying on every reader of the row to project
+  it; one reader that does not would show the title of a card renamed and hidden in one write.
+  With nothing hidden on the row, a reader that forgets the projection shows the lead and no
+  more.
 - `claim_requested` and `claim_declined` are read by an outside agent as a card's events are,
   for a card it reads now and within their audience (`OUTSIDE_CLAIM_KINDS`), so the requester
   learns its outcome on a visible card and nothing of a hidden one, whatever the address names.

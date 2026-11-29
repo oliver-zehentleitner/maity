@@ -722,20 +722,21 @@ def shown_notice(conn: Connection, request: Any) -> dict[str, Any]:
 
 def notice(conn: Connection, project: Any, req: Any, reason: str, decided_by: int | None) -> None:
     """The outside owner's notice (§6.5): a personal `info` request to the agent's owner,
-    `claim_notice: {claim_request_id, reason, decided_by}`, no free text. The card's title
-    and the card stand on it for its own audit; what its recipient reads of them is decided
-    at every read (`shown_notice`)."""
+    `claim_notice: {claim_request_id, reason, decided_by}`, no free text. The stored title is
+    the generic lead alone: the card's title is composed at every read for a recipient who
+    reads the card (`shown_notice`), so no reader of the stored row (the data export, a
+    future projection) can show a card title its recipient does not read. The card's link
+    stays on it for the hub's own record."""
     from maity_hub.routes.requests import file_hub_notice
 
     member = _member(conn, req.member_id)
-    title_row = conn.execute(select(t.card.c.title).where(t.card.c.id == req.task_id)).scalar()
     handle = _handle_of(conn, decided_by) if decided_by is not None else None
     file_hub_notice(
         conn,
         project.id,
         member.id,
         member.agent_id,
-        f"{_lead(reason)}: {title_row}",
+        _lead(reason),
         None,
         task_id=req.task_id,
         claim_notice={"claim_request_id": req.id, "reason": reason, "decided_by": handle},

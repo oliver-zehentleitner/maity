@@ -709,3 +709,66 @@ def test_an_owner_now_a_member_reads_everything_and_removed_reads_the_outsider_v
         conn.execute(update(t.membership).where(t.membership.c.id == joined).values(active=None))
     outside_view = _notice_read(outsider, notice.id)
     assert (outside_view["task_id"], outside_view["title"]) == (None, "Claim request declined")
+
+
+# --- A2801, A2802: the data export reads the notice as its view does -------------------------
+
+
+def _exported_notice(outsider: flow.Human, notice_id: str) -> dict[str, Any]:
+    from maity_hub.routes import me
+
+    me.EXPORTS.reset()  # several exports in one test; the limit has its own test
+    got = outsider.get("/me/export")
+    assert got.status_code == 200, got.text
+    [answer] = [a for a in got.json()["answers_given"] if a["id"] == notice_id]
+    found: dict[str, Any] = answer["request"]
+    return found
+
+
+def _seen(outsider: flow.Human, notice_id: str) -> None:
+    closed = outsider.post(f"/requests/{notice_id}/answer", {"reply_id": "seen"})
+    assert closed.status_code == 200, closed.text
+
+
+def test_the_export_shows_a_readable_notice_with_the_current_title(
+    agent: flow.Agent, owner: flow.Human, outsider: flow.Human, migrated: Engine
+) -> None:
+    """The positive control: a notice on a card the recipient reads is exported with the
+    card's current title, as its view shows it."""
+    card = _card(owner, "Export name")
+    notice = _declined_notice(agent, owner, migrated, card)
+    _seen(outsider, notice.id)
+    _renamed(owner, card, "Export renamed")
+    exported = _exported_notice(outsider, notice.id)
+    assert exported == {"id": notice.id, "title": "Claim request declined: Export renamed"}
+
+
+def test_the_export_shows_no_title_of_a_card_hidden_after_the_notice(
+    agent: flow.Agent, owner: flow.Human, outsider: flow.Human, migrated: Engine
+) -> None:
+    card = _card(owner, "Was public")
+    notice = _declined_notice(agent, owner, migrated, card)
+    _seen(outsider, notice.id)
+    assert "Was public" in _exported_notice(outsider, notice.id)["title"]
+    _label(migrated, card, "security")
+    exported = _exported_notice(outsider, notice.id)
+    assert exported == {"id": notice.id, "title": "Claim request declined"}
+
+
+def test_a_rename_and_hide_in_one_patch_stores_and_exports_no_hidden_title(
+    agent: flow.Agent, owner: flow.Human, outsider: flow.Human, migrated: Engine
+) -> None:
+    """A `PATCH` that renames and hides the card in one write settles the waiting request:
+    the notice it files stores the generic lead alone, and neither its view nor the export
+    shows the new title, which the outsider never read."""
+    card = _card(owner, "Ordinary work")
+    _requested(agent, card)
+    hid = owner.patch(f"{TASKS}/{card}", {"label": "security", "title": "Secret vuln"})
+    assert hid.status_code == 200, hid.text
+    [notice] = _notices(migrated)
+    assert notice.claim_notice["reason"] == "not_open_to_outsiders"
+    assert notice.title == "Claim request declined"
+    assert "Secret vuln" not in _notice_read(outsider, notice.id)["title"]
+    _seen(outsider, notice.id)
+    exported = _exported_notice(outsider, notice.id)
+    assert exported == {"id": notice.id, "title": "Claim request declined"}

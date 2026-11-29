@@ -312,7 +312,8 @@ def test_a_decline_keeps_the_card_open_and_tells_the_instance_and_the_owner(
     assert updated.payload["fields"] == ["claim_requests"]
     [notice] = _notices(migrated)
     assert notice.to_human == outsider.id
-    assert notice.title == "Claim request declined: Hub work"
+    # The stored row holds the generic lead only; the card's title is composed at each read.
+    assert notice.title == "Claim request declined"
     assert notice.claim_notice == {
         "claim_request_id": request["id"],
         "reason": "not_a_fit",
@@ -526,7 +527,7 @@ def test_the_lapse_files_one_decision_and_its_answer_confirms(
     )
     [expired] = _notices(migrated)
     assert expired.claim_notice["reason"] == "expired"
-    assert expired.title == "Claim request waiting for the project's admins: Hub work"
+    assert expired.title == "Claim request waiting for the project's admins"
     shown = owner.get(f"{P}/requests/{decision.id}").json()
     assert shown["claim_request_id"] == request["id"]
     assert [r["id"] for r in shown["replies"]] == ["confirm", "decline"]

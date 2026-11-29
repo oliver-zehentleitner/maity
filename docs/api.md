@@ -10110,7 +10110,11 @@ owner (the lead's ruling of 2026-11-25, Q12: structured, no free text):
 - What the recipient reads of the notice is decided at every read, on
   its read rights now, not at filing (the lead's ruling of 2026-11-26):
   the request's read and list, the answer that closes it, its snapshot
-  of the card, and the inbox and bell item (§18.1). While the recipient
+  of the card, the inbox and bell item (§18.1) and the recipient's data
+  export (§2.9, `answers_given`). The hub stores the generic title alone
+  and composes the card's title into it at each of these reads, so no
+  read of the stored notice can show a card title its recipient does
+  not read. While the recipient
   is a member of the project, it reads the notice as above, the title
   with the card's current title. Otherwise
   it reads the card only while the project is public for outsiders and
