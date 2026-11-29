@@ -17,7 +17,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from conftest import git
+from conftest import git, posix
 
 from maity import clonecheck
 from maity.runner import commands, scratchop, worktree
@@ -128,7 +128,11 @@ def test_prune_orphans_touches_nothing_outside_claude_worktrees(clone: Path) -> 
     assert victim.is_dir()
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root removes below any mode")
+@posix
+# Evaluated at import, which Windows collection does too: no geteuid there.
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0, reason="root removes below any mode"
+)
 @pytest.mark.parametrize("mode", [0o555, 0o500, 0o000], ids=["0555", "0500", "0000"])
 def test_prune_orphans_clears_a_leftover_holding_a_read_only_cache(placed: Path, mode: int) -> None:
     """tsk-9352edeh9r09: a build tool leaves read-only directories (Go's module cache is 0555),
@@ -155,7 +159,6 @@ def test_prune_orphans_clears_a_leftover_holding_a_read_only_cache(placed: Path,
     assert clonecheck.not_inspectable(placed) is None
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root removes below any mode")
 def test_prune_orphans_goes_on_past_a_leftover_it_cannot_remove(
     clone: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
