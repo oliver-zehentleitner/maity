@@ -133,8 +133,10 @@ window.Maity = window.Maity || {};
       const byAgent = {};
       const groups = [];
       items.forEach((c) => { if (c.kind === "direct") byAgent[c.agent_id || c.id] = c; else groups.push(c); });
-      // Outside a project, only one's agents that are there from outside have a chat with one (§9.1).
-      const mine = pctx.members.filter((m) => m.kind === "agent" && m.owner_id === pctx.me.id && (!pctx.outsider || m.trust === "outside"));
+      // Outside a project, the direct chats the hub lists and only those (§9.1): no row is made up from the
+      // member list, read once, leaving an isolated agent out, or not readable once the project is no longer
+      // public; the agent is named as the member list does where it can (P.chatAgent; reviews A2831, A2832).
+      const mine = pctx.outsider ? P.outsideChats(pctx, byAgent) : pctx.members.filter((m) => m.kind === "agent" && m.owner_id === pctx.me.id);
       read[slug] = { chats: P.chatsOf(pctx, mine, byAgent, groups), groups, items };
     }
     // One read across projects (docs/api.md §9.3, GET /me/conversations).
@@ -154,7 +156,7 @@ window.Maity = window.Maity || {};
       // /observe, as before.
       const fresh = Object.keys(bySlug).filter((slug) => slug && !pctxs[slug] && !ctx.projects.some((p) => p.full_name === slug)
         && bySlug[slug].some((c) => c.kind === "direct"));
-      await Promise.all(fresh.map((slug) => M.outsiderProjectContext(ctx, slug, chatLink)
+      await Promise.all(fresh.map((slug) => M.outsiderProjectContext(ctx, slug, chatLink, bySlug[slug].find((c) => c.kind === "direct"))
         .then((x) => { pctxs[slug] = x; }, () => null)));
       Object.keys(pctxs).forEach((slug) => take(slug, (bySlug[slug] || []).filter((c) => !pctxs[slug].outsider || c.kind === "direct")));
       clear(failed);
@@ -252,6 +254,9 @@ window.Maity = window.Maity || {};
         await Promise.all(pane.ctx.listeners.map((fn) => Promise.resolve(fn(changed)).catch(() => null)));
       }
       await list.refresh();
+      // The open chat of a project one is no member of left the hub's list (the agent gone, its trust or
+      // owner changed): the page is drawn anew, which says so, rather than keeping its pane (review A2831).
+      if (!disposed && open && open.slug && pctxs[open.slug] && pctxs[open.slug].outsider && !list.knows(open)) ctx.refresh();
     }
     function run(withMembers) {
       if (disposed) return null;

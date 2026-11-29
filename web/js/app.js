@@ -2666,16 +2666,31 @@ window.Maity = window.Maity || {};
   // The same for a public project the reader is no member of, where an agent of theirs is (trust
   // `outside`): the outsider's reads of the dashed tab (outsiderContext), for the direct chat with that
   // agent on Chats (§9.1, "An outsider's agent and its owner"; tsk-0mm651tfss4a).
-  M.outsiderProjectContext = async (ctx, slug, chatLink) => {
+  // `conv`: the chat's item of GET /me/conversations. The owner reads the chat's own routes whether or not
+  // the project is still public (§9.1), the project and its members only while it is: where those reads
+  // fail, the context is made from that item alone (its project, the agent among its participants), so
+  // the chat stays readable and writable (review A2831).
+  M.outsiderProjectContext = async (ctx, slug, chatLink, conv) => {
     const pctx = Object.assign({}, ctx, {
       slug, trust: null, role: null, canAdmin: false, isOwner: false, outsider: true, outsideViews: true,
       base: "/projects/" + M.api.projectPath(slug), listeners: [],
     });
     pctx.onEvents = (fn) => { pctx.listeners.push(fn); };
     pctx.link = (view, ...rest) => (view === "chat" ? chatLink(slug, rest[0]) : projectLink(slug, view, ...rest));
-    const [project, members] = await Promise.all([M.api.get(pctx.base), M.api.getAll(pctx.base + "/members")]);
-    pctx.project = project;
-    return withMembers(pctx, members.items);
+    try {
+      const [project, members] = await Promise.all([M.api.get(pctx.base), M.api.getAll(pctx.base + "/members")]);
+      pctx.project = project;
+      return withMembers(pctx, members.items);
+    } catch (err) {
+      if (!conv || !conv.project) throw err;
+      pctx.project = Object.assign({ state: null }, conv.project, { full_name: slug });
+      const agentId = conv.agent_id || conv.id;
+      const fromItem = (conv.participants || []).filter((p) => p && p.member_id).map((p) => (p.member_id === agentId
+        ? { id: p.member_id, kind: "agent", handle: p.handle, display_name: p.display_name || p.handle || p.member_id, owner_id: ctx.me.id, trust: "outside" }
+        : { id: p.member_id, kind: p.kind || "human", handle: p.handle, display_name: p.display_name || p.handle || p.member_id }));
+      if (!fromItem.some((m) => m.id === agentId)) fromItem.push({ id: agentId, kind: "agent", display_name: conv.title || agentId, owner_id: ctx.me.id, trust: "outside" });
+      return withMembers(pctx, fromItem);
+    }
   };
 
   // Timers belong to one render; the next render stops them.
@@ -3348,7 +3363,11 @@ window.Maity = window.Maity || {};
     countsRead.then((err) => { if (!err && seq === renderSeq) renderCounts(ctx); });
     const empty = where.scope === "all" && !ctx.projects.length;
     const known = ["all", "all-jour-fixe", "all-why", "new", "explore", "account", "orgs", "agents", "runners", "instance-admin", "observe", "notifications", "chats", "person"].includes(where.scope)
-      || (item && own(M.views, item.view || item.route) && offered(ctx, item));
+      || (item && own(M.views, item.view || item.route) && (offered(ctx, item)
+        // One chat's own address opens for an outsider in the dashed tab, whose tab is offered only while the
+        // member list names their agent from outside: an isolated one it leaves out, and the chat view then
+        // finds the chat in the hub's list or says there is none (§9.1; review A2832).
+        || (item.route === "chat" && M.trust.outsider(ctx) && ctx.outsideViews === true && !!(where.args && where.args[0]))));
     let viewName = "unknown";
     if (["all", "all-jour-fixe", "all-why", "new", "explore", "account", "orgs", "agents", "runners", "instance-admin", "observe", "notifications", "chats", "person", "invitations"].includes(where.scope)) viewName = where.scope;
     // `section`: a view whose tab stands for another (`current`) keeps its own name here.

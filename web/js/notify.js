@@ -92,8 +92,9 @@ window.Maity = window.Maity || {};
     const full = item.project && item.project.full_name;
     const t = item.target || {};
     // The direct chat of an outsider's agent with its owner, who is no member (§9.1, the account
-    // record `outside_chat`): the chat at the project's address, which opens for its owner there.
-    if (full && item.project.member === false && t.type === "conversation") return "/" + M.api.projectPath(full) + "/chat/" + encodeURIComponent(t.id);
+    // record `outside_chat`): on Chats, which opens it whether or not the project is still public
+    // (js/chats.js), unlike the project's dashed tab, which needs a public project (review A2831).
+    if (full && item.project.member === false && t.type === "conversation") return "/chats/" + M.api.projectPath(full) + "/" + encodeURIComponent(t.id);
     if (!full || item.project.member === false) return "/all";
     const base = "/" + M.api.projectPath(full) + "/";
     if (t.type === "conversation") return base + "chat/" + encodeURIComponent(t.id);
