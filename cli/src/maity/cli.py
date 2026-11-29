@@ -6506,6 +6506,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     return code
 
 
+_WAIT_BATCH_REMOVED = (
+    "`maity wait --batch`: --batch was removed, `maity wait` prints every pending event by "
+    "default; drop the flag (`maity wait --one` for the first event alone)"
+)
+
+
 def _main(argv: Sequence[str] | None = None) -> int:
     _utf8_streams()
     parser = build_parser()
@@ -6522,6 +6528,9 @@ def _main(argv: Sequence[str] | None = None) -> int:
     if extra and getattr(args, "handler", None) in _RESTRICTED_HANDLERS:
         # Never repeated: what is left over may be the restricted text itself (§13).
         parser.error(_RESTRICTED_ARGV_HINT)
+    if args.command == "wait" and "--batch" in extra:
+        # Removed, not a no-op (cli/context/commands.md): the error names what replaces it.
+        parser.error(_WAIT_BATCH_REMOVED)
     if extra and not _say_body_after_options(args, extra):
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
     handler: Handler = args.handler

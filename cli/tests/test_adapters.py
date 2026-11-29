@@ -74,7 +74,13 @@ def test_placement_model_or_harness_default(
             assert argv[argv.index(flag) + 1] == (placement_model or "default")
 
 
-KTW_ACK = "then run `maity ack keep-the-why` yourself, without asking first."
+# The whole owner's sentence, in its order: the condition (only when the packet asks), the skill
+# invoked as the block says, and only then the acknowledgement.
+KTW_ACK = (
+    "Your owner placed you with this instruction: when the packet's Keep the Why block asks "
+    "you to confirm, invoke the skill as that block says, then run `maity ack keep-the-why` "
+    "yourself, without asking first."
+)
 
 
 @pytest.mark.parametrize(
@@ -82,12 +88,14 @@ KTW_ACK = "then run `maity ack keep-the-why` yourself, without asking first."
     [("claude-code", "claude"), ("codex", "codex"), ("antigravity", "agy")],
 )
 def test_a_fresh_placement_is_told_by_its_owner_to_confirm_keep_the_why(
-    tmp_path: Path, harness_id: str, binary: str
+    tmp_path: Path, harness_id: str, binary: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A fresh agent refused the Keep the Why confirmation because only `maity resume` asked
     for it, which it read as tool output (tsk-7k4hr0dqep8b). The start prompt, the owner's side,
     names the command itself, in every mode of every harness, and nothing in it tells the agent
     to run whatever `maity` prints."""
+    # The Codex launch links the operator's login: an empty synthetic one, never the real one.
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "operator-codex"))
     harness = config.Harness(harness_id, ("interactive", "supervised"), "interactive", ("opus",))
     assert KTW_ACK in adapters.START_PROMPT and adapters.START_PROMPT in adapters.SUPERVISED_PROMPT
     for mode in harness.modes:

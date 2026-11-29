@@ -840,14 +840,30 @@ def test_report_no_code_reads_and_sends_no_git_facts(
     assert "(no code)" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["wait", "--batch"],
+        ["wait", "--timeout", "5", "--batch"],
+        ["wait", "--one", "--batch"],
+        ["wait", "--batch", "--timeout", "5"],
+    ],
+)
 def test_wait_batch_is_a_usage_error(
-    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str], argv: list[str]
 ) -> None:
-    """The no-op flag is gone: the batch is the default, a script that passes it fails."""
+    """The no-op flag is gone: the batch is the default, a script that passes it fails, before
+    any event is read, and the error says what to run instead."""
+    fake.events += [{"seq": 11, "kind": "task_claimed"}]
     with pytest.raises(SystemExit) as exc:
-        cli.main(["wait", "--timeout", "5", "--batch"])
+        cli.main(argv)
     assert exc.value.code == cli.EXIT_USAGE
-    assert "--batch" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert err.rstrip().endswith(
+        "error: `maity wait --batch`: --batch was removed, `maity wait` prints every pending "
+        "event by default; drop the flag (`maity wait --one` for the first event alone)"
+    ), err
+    assert "unrecognized arguments" not in err
     assert not [r for r in fake.signed() if r.path.endswith("/events")]
 
 

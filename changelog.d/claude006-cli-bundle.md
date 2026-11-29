@@ -22,4 +22,5 @@
 - cli: `maity wait --batch`. The flag did nothing since every pending event became the default
   output, one JSON array (`--one` still gives the first event alone); `docs/api.md` §13 no
   longer names it. Upgrade note: a script, skill or briefing that still passes `--batch` now
-  fails with a usage error (exit 2); drop the flag, the output is the same.
+  fails with a usage error (exit 2) before it reads any event, and the error says to drop the
+  flag (`maity wait --one` for the first event alone); the output without it is the same.
