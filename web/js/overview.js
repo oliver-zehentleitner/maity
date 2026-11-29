@@ -187,8 +187,9 @@ window.Maity = window.Maity || {};
         facts,
         h("a", { href: ctx.link("team"), "data-key": "members" }, M.t("overview.team.all"))),
       list.length
-        // By trust (§2.3); each chip names its role on hover.
-        ? h("div", { class: "overview-roles" }, M.trust.TRUSTS.filter((t) => list.some((m) => m.trust === t)).map((t) =>
+        // By trust (§2.3); each chip names its role on hover. An outsider's agent (trust `outside`) has
+        // a row of its own after the guests, marked as from outside (tsk-qjszqrnqxssd).
+        ? h("div", { class: "overview-roles" }, M.trust.TRUSTS.concat(["outside"]).filter((t) => list.some((m) => m.trust === t)).map((t) =>
           h("div", { class: "overview-role" }, h("span", { class: "overview-role-name muted" }, M.trust.trustWord(t)),
             h("div", { class: "overview-chips" }, list.filter((m) => m.trust === t).map((m) => M.dom.memberChip(ctx, m))))))
         : h("p", { class: "muted" }, M.t("overview.team.none")));

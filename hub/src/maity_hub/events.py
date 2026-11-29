@@ -684,10 +684,22 @@ OUTSIDE_OBSERVABLE = "outside_observable:"
 PROBE_KINDS = frozenset({"task_merged"})
 
 
-def _outside_reads(row: Any, principal: str, hidden: frozenset[str]) -> bool:
+# What an agent with trust `outside` reads of its direct conversation with its owner (§9.1): its
+# chat messages and their redactions and verdicts, of that conversation alone.
+OUTSIDE_CHAT_KINDS = frozenset({"message", "event_redacted", "chat_verdict"})
+
+
+def _outside_reads(row: Any, principal: str, hidden: frozenset[str], carried: bool) -> bool:
     """Whether a reader with trust `outside` reads `row` (§2.3 "Outside", §8.2): an event of a
     card it reads now (`_outside_cards`), but of `PROBE_KINDS` only while the hub last found the
-    project's repository public, or a change of its own membership or credentials."""
+    project's repository public, a change of its own membership or credentials, or an event of
+    its direct conversation with its owner (`OUTSIDE_CHAT_KINDS`, §9.1), whose id is its own
+    member id, but never through a bridge (`carried`); the rules after this one still decide by
+    the audience."""
+    if row.kind in OUTSIDE_CHAT_KINDS and row.conversation_id is not None:
+        # No bridge reads or wakes on the outsider's chat (§9.1), as no bridge calls its routes
+        # (`access.refuse_outside_call`): its events read through `for` or `Maity-For` neither.
+        return not carried and bool(row.conversation_id == principal)
     if row.kind in OUTSIDE_CARD_KINDS:
         card_id = event_card(row)
         if row.kind in PROBE_KINDS and f"{OUTSIDE_OBSERVABLE}{card_id}" not in hidden:
@@ -997,7 +1009,7 @@ def readable_by(
         return False  # an isolated agent is left out of every audience (§6.2)
     if in_window(row, membership):
         return False  # as if it had never been a member then, whatever its trust (§8.2)
-    if membership.trust == OUTSIDE and not _outside_reads(row, principal, hidden):
+    if membership.trust == OUTSIDE and not _outside_reads(row, principal, hidden, carried):
         # An agent with trust `outside` reads, of what the rules below give it, only the
         # events of a card it reads now and of its own membership (§2.3 "Outside"), its own
         # events included: what it wrote on a card hides with the card.
