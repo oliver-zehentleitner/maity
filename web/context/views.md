@@ -180,7 +180,11 @@ in text stay unlinked for both, since an id can lead into a view closed
 to them (`js/ids.js`). A person who owns an agent or a runner in
 the project is a plain outsider here: the owner calls §2.3 keeps for
 them stay with the CLI and the API, and the tab offers none of them,
-not even for that agent. Where the Why reads answer `not_found`, Why
+not even for that agent. Since 2026-11-29 (the lead's card
+tsk-0mm651tfss4a, §9.1 of PR #2268) one exception: the owner of an agent
+with trust `outside` chats with it in the tab and on Chats (entry
+efdc7f10-6e22-4c6f-8dd0-b7233c86f473); every other owner call stays
+out. Where the Why reads answer `not_found`, Why
 says in one sentence that the project's Why is not shown outside it,
 naming no reason, since the hub answers the same for a repository that
 is not public, for none, and for a project outside the operator's own
@@ -2971,7 +2975,8 @@ first.
 
 **Id:** df210b31-e55a-47c9-93da-2d139e9ded89
 **Type:** decision
-**Status:** active
+**Status:** superseded
+**Superseded by:** 6db07445-b0db-4473-8e24-fc6bb3506ee6
 **Evidence:** inferred
 **Source:** the maintainer's card tsk-m9ew7v609fq0, 2026-11-03 (on a phone the project's links wrapped into two rows; one row that scrolls sideways, the state always in sight); review on #1271 (with Review, Released and an absence the first version squeezed the row to 0 px and scrolled the page sideways)
 **Revisit when:** a project gets so many state parts that they leave no usable row beside them on a phone, or the header gives the links a row of their own
@@ -2991,15 +2996,53 @@ the page sideways once an absence stood beside the state.
 card asked to end. The state parts never wrapping: with an absence they need more than a phone's
 width.
 
+## On a phone, upright or on its side, the tabs keep their line and the links wrap whole under them
+
+**Id:** 6db07445-b0db-4473-8e24-fc6bb3506ee6
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the owner's card tsk-v1hb8543hxa1, 2026-11-29, with his rulings relayed by the lead the same day: two phone screenshots of release a12 (upright at 1080 device px, Pull Requests cut off in the scrolling row; on its side at 2340 device px, the block squeezing the tabs to two and its own Build onto a second line); the tabs come first and have priority on width, the links go to a row of their own under them and wrap there, nothing cut off; the desktop layout stays as it is
+**Revisit when:** a phone wider than 960 CSS px on its side becomes common, or the header gives the links another place on a phone
+**See:** views.md#a-projects-tabs-share-one-line-with-its-links-and-state-and-scroll-there-with-a-fade-no-arrow-buttons — 7c3e9a41-2b6d-4f08-9e5a-d1f4b2c87a30 — as of 2026-11-29
+
+Up to 960 CSS px wide (a phone upright, or on its side: the widest common one is 932 px) the
+project's tabs are a line of their own, first, and scroll there; the block of links, state,
+released mark and absence is the line under them. In it the links' row draws no box of its own
+(`display: contents`), so the links and the state parts wrap as one list, each whole; nothing
+scrolls sideways in it and nothing is cut off. The pills are smaller there (24 px high, 0.8rem,
+4 px apart), so a project with a GitHub repository and its own links takes two rows at 360 px
+rather than three. Wider, the one-line layout of 7c3e9a41 stands unchanged.
+
+**Reason:** the owner read both a12 phone layouts as wrong: upright, the scrolling row cut a link
+in half where it ended; on its side (about 890 CSS px, above the old 600 px phone width), the
+desktop rule let the block take the row and leave the tabs about two tabs' width. The tabs are
+what a reader moves between, so they keep a full line; the links are many and short, so wrapping
+them costs a line and hides nothing. The header is sticky, so every row it grows is taken from the
+page below it: at full size the links took three rows on a 375 × 667 phone, and a group chat's
+composer ended 45 px below the window (web-e2e `chat_height_views`, first run of PR #2271). The
+compact pills keep that to two rows.
+
+**Rejected alternatives:** the links as one row that scrolls (df210b31): it hid links behind the
+fade and cut one in half. Sharing the line on a phone's side when the block fits and moving it
+whole to the next line only when it does not: CSS cannot tell a wrapped block from one beside the
+tabs, so its separator would stand beside nothing, and the owner asked for the tabs' own row.
+Scoping by a landscape or coarse-pointer media query instead of a width: a desktop window of that
+width has the same lack of room. A breakpoint over 960 px: the owner wants the desktop untouched. Links as marks alone on a phone
+(one row, the name only for a screen reader and on hover): it would keep the header's old height,
+but the owner asked for the links to wrap, which reads as their names shown. The tabs first, their own line,
+the links wrapping and the desktop unchanged are the owner's; the 960 px width (confirmed by the lead), `display: contents`, the compact pills and
+the width query over a landscape one are the author's.
+
 ## A project's tabs share one line with its links and state, and scroll there with a fade, no arrow buttons
 
 **Id:** 7c3e9a41-2b6d-4f08-9e5a-d1f4b2c87a30
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the maintainer's request in a direct chat, 2026-11-22 (screenshot at about 1590 px: the tabs and the links on two lines), the proposal agreed the same day; card tsk-dradpje67ak1
+**Source:** the maintainer's request in a direct chat, 2026-11-22 (screenshot at about 1590 px: the tabs and the links on two lines), the proposal agreed the same day; card tsk-dradpje67ak1; the phone width raised to 960 px by the owner's card tsk-v1hb8543hxa1, 2026-11-29
 **Revisit when:** the header gets another part in the tabs' line, a project gets so many links that they leave no room for the tabs on a desktop, the tab rows get arrow buttons after all, or the maintainer wants the block above the tabs on a phone
-**See:** views.md#on-a-phone-the-projects-links-are-one-row-that-scrolls-the-state-stands-beside-it — df210b31-e55a-47c9-93da-2d139e9ded89 — as of 2026-11-22
+**See:** views.md#on-a-phone-upright-or-on-its-side-the-tabs-keep-their-line-and-the-links-wrap-whole-under-them — 6db07445-b0db-4473-8e24-fc6bb3506ee6 — as of 2026-11-29
 
 The project's block of links, state, released mark and absence (`.project-state`) no longer stands
 at the right of the project switcher; it stands at the right of the project's tabs, behind its
@@ -3019,12 +3062,13 @@ put the click on another tab or none. The scroll, the fade and the wheel are mea
 row's start, so a right-to-left row is served too. On a desktop the row does not wrap: the tabs
 keep about two tabs' width (12rem), and where the block's full width would leave less, the block
 gives way, its links scrolling in their own row and the state going under them, still beside the
-tabs; the tabs stay at the header's bottom edge. At phone width (≤ 600 px) the row has two lines:
-the tabs scrolling in theirs, and the block a line of its own under them.
+tabs; the tabs stay at the header's bottom edge. On a phone, upright or on its side (≤ 960 px,
+600 px until tsk-v1hb8543hxa1), the row has two lines: the tabs scrolling in theirs, and the block
+a line of its own under them, its links wrapping (6db07445).
 
 **Reason:** the tabs and the links took two lines of the header on a desktop where one is enough
-once the tabs may scroll. The block moves whole, so the state stays beside the links (see the
-entry above) and the phone keeps its two lines. On a phone the block stands under the tabs, not
+once the tabs may scroll. The block moves whole, so the state stays beside the links and the
+phone keeps its two lines. On a phone the block stands under the tabs, not
 above them where the links and the state stood before, because that is their order in the page and
 so the order Tab reaches them: a flex `order` put the block above while the keyboard went to the
 tabs first (WCAG 2.4.3, review of PR #2115). One line, the scroll, the fade without arrows and the
@@ -8111,3 +8155,108 @@ for nothing more.
   off the screen.
 - A finding on the Runners view's line too: that answer carries `state` only, and adding the
   finding there is a hub change the card leaves out.
+
+## Pair a runner is one button at the Runners page's head, its form open at once without a runner or at /runners/pair
+
+**Id:** a7a3cb2a-317f-4939-b18b-8a74dd87856e
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's card tsk-raghxwjf3e0e, 2026-11-28 (the panel works like Join an agent: one button at the head, the panel hidden until pressed; every way it opens today stays; the empty state left to the implementation to decide and say in the pull request); the dashboard's implementation, 2026-11-28; the review of pull request #2263, 2026-11-28 (the menu's Runner did nothing after a Cancel; keep the address consistent or reopen the form)
+**See:** views.md#join-an-agent-is-one-form-the-agents-profile-first-a-start-on-a-runner-its-last-part — 6a3baa58-467c-4e73-855b-9e8447854738 — as of 2026-11-28
+**Revisit when:** the Runners page gets tabs or a second form at its head, the empty state gets its own words about pairing, or the project's Agents page stops opening its join panel without an agent of one's own
+
+On `/runners`, **Pair a runner** is a button at the page head (`M.pageHead`, as on the Agents
+and Team pages). It is a disclosure for the pairing form under the head: `aria-expanded`,
+`aria-controls`, the focus in the name field when pressed, **Cancel** or a second press closes it
+and gives the focus back to the button. The form is the one shown before, and what is typed stays
+across a close. It is closed by default and open at once in two cases: at `/runners/pair`, where
+the header's **"+"** › **Runner** and a project's **Pair one on the Runners page** now lead (the
+name focused, since the person asked for the form), and when no runner is paired yet (no focus
+move, since nothing was pressed) — on the first drawing, and again when a later read finds the
+last runner gone; only on that change, so a Cancel on the empty page holds through the periodic
+reads.
+
+The address follows what the person does with the form: the button opens it at `/runners/pair`,
+**Cancel** or the second press closes it at `/runners`. The entry is changed in place
+(`M.route.go` with `quiet`): nothing is drawn again, what is typed stays, and Back leaves the page
+as it would have before. The form opened at once on an empty page leaves the address as it is.
+
+**Reason for the address:** the router skips a link to the address one is at (`js/route.js` go,
+as a browser does with the same fragment). With the address left at `/runners/pair` after a
+Cancel, **"+"** › **Runner** led nowhere and the form stayed closed (review of #2263). With the
+address following the form, a link to `/runners/pair` is a real change whenever the form is closed
+by the person.
+
+**Reason:** the maintainer asked for the Join an agent behaviour. The empty state, "No runner
+yet. A runner is a small service on your machine that starts agents for you.", says what a runner
+is but not how to get one, and on an empty page the only thing to do is to pair. The project's
+Agents page opens its join panel at once without an agent of one's own; the Runners page does
+the same, so the two pages behave alike. The "+" menu's Runner, and the project's link to
+pairing, used to land on a form that was always open; with the form closed by default, a plain
+`/runners` link would have needed a second click, so they lead to an address that opens it.
+
+**Rejected alternatives:**
+- The form closed on an empty page as well, with only the button: the empty state does not point
+  to the button, so a first-time visitor reads a definition and has to find the way to pair
+  themselves.
+- A new sentence in the empty state pointing to the button: new text in ten catalogs for what
+  opening the form says without words, and still one click more.
+- A query (`/runners?pair`) instead of a path: the dashboard's other "open this form" addresses
+  are paths (`/<owner>/<slug>/agents/join`), and the hub already serves the shell under
+  `/runners/…`.
+- The address left at `/runners/pair` after a Cancel, and the form reopened when the menu's
+  Runner is chosen at that address: it needs a same-address exception in the router or a click
+  hook on one menu item, and the address would still claim an open form that is closed.
+- A new history entry for each open and close (`pushState`): Back would draw the view again and
+  lose what is typed, and opening a form is no stop a person expects Back to step through.
+
+## The owner of an agent from outside chats with it in the dashed tab and on Chats, its chats taken from the hub's list
+
+**Id:** efdc7f10-6e22-4c6f-8dd0-b7233c86f473
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's card tsk-0mm651tfss4a (2026-11-28: the owner's bell item links to the chat, `/{owner}/{slug}/chat/{agent}` loads for an owner who is no member, the chat is in their chat list and badge, members and admins see nothing of it; no files, no meat-proxy switch); docs/api.md §9.1 "An outsider's agent and its owner" as PR #2268 contracts it (the owner calls the chat's four routes "whether or not the project is still public"; the chat stays while the agent is isolated; files refused as `outside_chat`); the reviews of PR #2270: A2831 (codex), A2832 (Google), A2833 (Grok); the tester's end-to-end run on a local hub (the Chat tab's count)
+**See:** views.md#a-public-project-one-is-no-member-of-is-a-dashed-tab-for-the-browser-session-that-opens-the-projects-member-views-a-starred-one-is-a-dashed-tab-among-ones-tabs-opened-after-start_tabs — f461c919-3041-4558-af0e-e44127041a01 — as of 2026-11-29
+**Revisit when:** the hub sends an outsider events, presence or a session for their agent; it lists such a chat without the conversation item's `project` or `participants`; or the contract opens another owner call to the dashed tab
+
+The one exception to the dashed tab's "plain outsider" (f461c919): a human who owns an agent
+with trust `outside` in the project chats with it there. The tab offers **Chat** while the
+member list names such an agent of theirs (`NAV`'s `outsider: "owner"`, `M.ownsOutsideAgent`),
+and a chat's own address opens for an outsider even when the tab is not offered, since an
+isolated agent is left out of the member list. The same chat stands on **Chats**, and the
+bell item (`outside_chat`) leads there (`/chats/<owner>/<slug>/<agent>`). For an outsider the
+direct chats listed are those the hub's conversation list holds, and only those: the agent is
+named as the member list names it where it can, else from the chat item's participants
+(`chatAgent`, `outsideChats` in `js/chat.js`); on Chats the project's context is the dashed
+tab's reads, or, where those fail (the project no longer public), made from the chat item
+(`M.outsiderProjectContext`). A chat the hub stops listing, or whose messages answer
+`not_found`, is closed in place, its composer taken away. The dashed tab reads new messages on
+the list's round, since an outsider has no events feed; Chats has the notifications stream.
+The chat with an agent from outside takes no file and has no meat-proxy switch for whoever
+owns it, a member who has joined since included. An outsider gets no group chat in the tab
+(they stay on `/observe`), no `chat/new`, no Report, and no presence dot or session line,
+which the hub does not send them. The project's Chat tab counts the chat's unread from the
+hub's `by_project` entry with `member: false` (`M.notify.projectCount`).
+
+**Reason:** the lead's card makes the chat the owner's to read and write from the web, and
+§9.1 keeps it theirs while the agent is isolated and after the project's page is off, whereas
+the project and member reads an outsider gets need a public project and leave an isolated
+agent out. So what decides whether the chat exists is the hub's own list, and the bell leads
+where that holds in every case. The rest follows what the hub answers: files refused for this
+chat whoever writes, no events or presence for an outsider, the switch `not_found`.
+
+**Rejected alternatives** (each the first version of #2270, changed in its reviews):
+- The owner's chats drawn from the member list (A2831, A2832): read once, so stale after a
+  removal or a change of trust; it leaves an isolated agent out; it cannot be read once the
+  project is no longer public.
+- The bell leading to the project's dashed tab (A2831): the tab needs the public project's
+  reads, so the link breaks when the project's page is turned off.
+- No files and no switch only while the owner is no member (A2831, A2832): an owner who joins
+  keeps the same chat with an agent still from outside, and the hub refuses its files.
+- Closing an open chat only on a `not_found` of its messages (A2833): Chats closed it when the
+  list dropped it too, and the dashed tab should do the same.
+- Group chats read along, `chat/new`, Report, the presence dot and the session line as for a
+  member (A2831, A2832): the hub keeps group chats on `/observe`, takes no group chat or report
+  from an outsider, and sends them no presence or session.

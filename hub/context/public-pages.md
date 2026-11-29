@@ -750,8 +750,10 @@ for the outsider by closing every list instead of filtering it (tsk-kqn8zhptf06k
   notes; a member reads it as before. A card under a moderation hold likewise (`unheld_clause`, the
   `moderation.hold` the Board and the card page read), and no hidden card's id is in another card's view
   (`public_cards.outside_views`, called once by `views.task_views` for an `OutsideReader`: `depends_on`,
-  `ships_with`, `related`, `parent`, the `children` counts and a release's pull requests, groups and blockers,
-  with one statement for a page; the lead's rulings 6 and 7, 2026-11-19). A known residual, not cleaned (§2.3 as
+  `ships_with`, `related`, `parent` and the `children` counts, with one statement for a page; the lead's rulings
+  6 and 7, 2026-11-19). A release card is read by no reader from outside at all since the lead's ruling of
+  2026-11-28 (`outside_clause`; hub/context/probe.md, b2521c5d-9121-475e-95c4-ef69498f9e86), so a release's pull
+  requests, groups and blockers are no longer shaped for them. A known residual, not cleaned (§2.3 as
   adopted in req-mfnmm9m8fgsd): an older entry of a visible card's history can still name a hidden card's id in a
   past `depends_on`, `related` or `parent` change, and a body or a note can name its id as text.
 - The rule is decided on the rows a read returns, in the statement that reads them, never only in a statement
@@ -1152,6 +1154,102 @@ events on it because a member's name stands on the card pages they hold, which i
   until the run, which §16.9 does not allow for a removal.
 - Narrowing by the `changed` fields of the event: 721bcdfa rejected an allowlist of shown fields, and the cost
   is in the number of pages, not in which field changed.
+
+## The cards that name a member are found by one pair of readers, each caller keeping its own selection
+
+**Id:** 955cf355-ba91-43a9-85a5-3b4363056049
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-qq4y8kw23jrz, point 10 of the clean-up audit of rendering and stored public pages (tsk-hgnbapyw7hnh, read at 80647565) and the lead's go for a local implementation of 2026-11-27; review A2805 of 2026-11-28 (statement counts when mine is not empty, and when the editor's project mapping is read); `public_cards.naming`, `public_projects.pages_of_member`
+**See:** public-pages.md#a-member-change-takes-off-and-renders-only-the-card-pages-that-name-that-member — fe966f9c-3557-4473-a0d6-14aa4d714a43 — as of 2026-11-27
+**Revisit when:** a card page names a member in a further way (an assignee, a reviewer), or a membership's project is made to agree with its card's project by a constraint
+
+`public_cards.naming` (the card pages to take off and render for one member's change) and
+`public_projects.pages_of_member` (the same for a person) each had their own queries for the cards whose page names
+a membership: as claim holder, as the author of a note, or as the latest editor of a note. They now share two
+readers in `public_cards`: `held_or_noted_by` and `edited_by`. The two callers do not share one membership-id
+strategy: `naming` still freezes its membership ids once, and `pages_of_member` still freezes mine for the editor
+while holder and author re-read memberships. That is not the same as when the editor's project mapping is read,
+which is described with `pages_of_member` below.
+
+`naming` reads the principal's memberships in the one project, active or not, and returns if that set is empty.
+The same ids then go to the holder, the authors and the latest editors of that project's cards. A frozen
+collection is cut at `chunks.CHUNK`. On a one-chunk set this is one statement when empty (the membership read)
+and four when not (ids, holder, authors, edited notes).
+
+`pages_of_member` keeps the former order of statements: the public projects first, then mine (the person's and
+their agents' active memberships in a project with a page), then the editors of cards in those projects, then
+holder and author. The membership selection for the editor is still frozen at mine, as it already was. The
+project mapping that filters the edit scan is not read at the same moment as before: the former editor SQL
+re-read `project_id` for those frozen membership ids during the edit scan. The new code reads `id` and
+`project_id` together in the mine statement and uses those stored project ids, even on a one-chunk set. Neither
+the former subquery nor the new mine read re-checks active, owner or project visibility at that point. A normal
+membership removal keeps the row and its `project_id` (it only clears `active`), and no supported project move
+or hard deletion was found, so the lists agree on unchanged data; this is a documentation distinction, not a
+change of which pages are selected. Holder and author take a SELECT of the person's active memberships (any
+project) as a subquery, re-evaluated in each of those two statements as the former joins were, for cards of a
+project with a page. There is no frozen holding set and no extra statement to load one. When mine is not empty
+the statement count is four plus one edited-notes statement per distinct-project chunk: five on a one-chunk set
+(projects, mine, one edited-notes read, holder, authors), and nine when ten distinct projects are cut at
+`CHUNK=2`. When mine is empty the edited-notes read is skipped, so the path is four statements; the former
+query always ran that read and was five.
+
+`edited_by` matches the editor in Python from one read of the edited notes for a given card filter; a further
+membership chunk does not scan the notes again, a further project chunk (the card filter) does.
+
+When an IN list is split into more than one chunk, each chunk is a new statement and, under PostgreSQL READ
+COMMITTED, a new snapshot, where the former query used one statement and one snapshot for the whole list.
+For `naming` that is a further holder statement and a further author statement per extra membership chunk
+(the edited notes stay one read). For `pages_of_member` that is a further edited-notes statement per extra
+project-id chunk (holder and author stay one statement each, with no bound list). No membership read happens
+between those chunks: `naming`'s ids are already frozen, and `pages_of_member`'s editor project ids already
+come from the mine rows. A concurrent change of a card or a note between those chunks can make a later chunk
+see a different world than an earlier one. The default `chunks.CHUNK` is 500, so this window only opens when a principal has hundreds of memberships
+in one project (`naming`) or a person is in hundreds of public projects (the editor's project list). It is
+accepted because an uncut IN list hits the engine's limit on bound parameters, and a window of the same class
+already stood between the successive statements of both former callers (holder then author; mine then edited
+notes then holder then author). A test holds the ordered statement kinds and the counts with a lowered CHUNK,
+and the bound-parameter cap on a fresh SQLite connection.
+
+The result is the same list as before on an unchanged data set, in the same order (naming sorted, the person's
+pages the projects first and the cards by id); the pages that need a render, the order and the public routes are
+unchanged. The existing removal query-count gates are unchanged.
+
+**Reason:** the two copies of the queries and of the JSON scan could drift: a removal of a member's pages depends on
+`naming` finding every card that names them, and a person's pages on `pages_of_member`, so a rule changed in one
+place would leave a name on a public page or render pages for nothing, and nothing would fail. The editor stays a
+Python match of one read of the edited notes, since the JSON comparison is not portable in SQL across the engines
+and a read per membership or per chunk of membership ids would scan every edited note again. `naming` still
+freezes its ids once, as it already did, so a concurrent removal cannot make its later statements see a different
+set than the first read. `pages_of_member` still freezes the editor's membership selection at mine, as it already
+did, and still lets holder and author re-read memberships, as its former joins did. The editor's project ids now
+come from that same mine read, rather than from a second lookup of `project_id` for the frozen ids during the
+edit scan, which is the distinction above. The IN lists are cut at `chunks.CHUNK` so a person with many agent
+memberships does not pass the engine's limit on bound parameters (`mine` was such a list, and `naming`'s frozen
+ids can be, once former rows of the same principal are counted). A first cut on this card froze a holding set for `pages_of_member` as well and described that as
+what both callers already did; that was inaccurate for this caller, whose former holder and author joins
+re-read memberships in each statement, and it added a sixth statement and moved those two snapshot boundaries.
+The hybrid form restores that caller's former order, and the one-chunk cost when mine is not empty (five
+statements). A test holds these statement counts, the ordered kinds, and the former lists.
+
+**Rejected alternatives:**
+- One list of membership ids for both callers, as the audit proposed first: the person's queries do not select the
+  same way for holder or author as for editor (a membership of theirs in a project without a page still names a
+  card of a project with one, the editor only counts in a project with a page and for that project's cards), and the
+  card's project is not implied by a membership id, since the tables do not tie a holder, an author or an editor to
+  the card's project. With the data the hub writes the two selections agree; a test holds the shared form to the
+  former queries on a world where they differ, so that unifying them is a decision of its own.
+- Passing the memberships as a subquery in both callers, including `naming`: it moved `naming`'s snapshot
+  (each statement would re-read memberships) and raised the empty path from one statement to three. A
+  concurrent removal could then make `naming` disagree with its former result.
+- Freezing a holding set for `pages_of_member` as well (the first cut after the subquery form): it moved the
+  holder and author snapshot boundaries (those statements no longer re-evaluated memberships as the former
+  joins did) and raised the one-chunk non-empty path from five statements to six.
+- Comparing the editor in SQL with the engine's JSON operators: the three engines differ, and the page's own rule
+  (`render_card`) reads the JSON in Python.
+- Folding the cards each caller already hands to `_dependents` into the same change: the card is only the shared
+  collection; which pages a change touches, snapshot batching and Explore stay as they are.
 
 ## A person can keep their online status off the public pages; their projects' pages then neither name nor count them
 
@@ -1681,3 +1779,201 @@ be cached publicly and stays a plain public read; what differs per reader is alr
 - The project's id in the public list, so a star needs no further read: the public list carries what the pages
   show, and one read per new star is cheap; the lead ruled the ids out.
 - The dashboard reading `/explore`'s HTML for its list: it would tie the app to the page's markup.
+
+## The Board's columns read `shown_clause`; `shown` and `shown_clause` are twins a test holds together
+
+**Id:** 6f980a4a-0765-447a-8e8f-9fc911126903
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-mtyyaqj39c22 (point 12 of its remainder: the rule of which cards are public spelled in several places); the lead's go of 2026-11-27 for the smallest part of it, with snapshot batching kept out; `public_cards.shown`, `shown_clause`, `public_project_views.board_rows`, `tests/test_public_board_rule.py`
+**See:** public-pages.md#who-a-public-page-names-lives-in-one-module-team-is-the-shown-members-of-that-read — cc4685d4-6489-4858-bd5e-cb0f490e853f — as of 2026-11-27
+**Revisit when:** the `security` rule gains a condition, a label can be written with blanks or outside ASCII, or the snapshot's card reads are batched into one query
+
+`board_rows` leaves the not-done `security` cards out of a column with `public_cards.shown_clause`, the
+condition the outsider's reads use (`outside_clause`), instead of spelling the rule once more inline; the
+holds, the 30-day window of the closed columns, the order (newest first, the id on a tie) and the column
+limit are unchanged, and the Board shows the same cards. `shown` (a row already read: the card's page, the
+snapshot's ticker) and `shown_clause` (a query) stay two functions, documented as twins:
+`tests/test_public_board_rule.py` holds them to the same answer over every status × a label matrix (none,
+empty, `security` in several cases, look-alikes), checks that the clause is never NULL, and holds the Board
+to the answer of its former inline rule and of the rule spelled out in Python, under holds, the cutoff and
+limits of 200, 5 and 1, on whichever engine the suite runs on.
+
+**Reason:** the clause's docstring already said the Board used it while the Board carried a copy; a change
+of the rule in one place would have left the Board, the outsider's reads or a card's page disagreeing, and
+nothing would have failed. One clause for every query, and a test across the two spellings, make such a
+drift a failing test.
+
+**Rejected alternatives:**
+- One function for both, a Python check on SQL rows only: the Board and the outsider's lists must decide in
+  the statement that reads the rows (their limit counts only shown cards, and READ COMMITTED gives each
+  statement its own moment), so the SQL form cannot go.
+- Batching the snapshot's per-card reads in the same change: it touches a separate current-title read, missing
+  ids, empty merge lists, project bounds and READ COMMITTED (an id set read first proves nothing about rows
+  read later), and needs a plan of its own; the lead kept it out of this slice.
+
+## The per-target lock of the public pages is a row of `public_page_lock` on MariaDB
+
+**Id:** 90640108-771e-4647-adf0-cd298e31a963
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-pwqhg0d0tznn (from the security team's third round: a page taken off must not be written back from an older read, on every database); the lead's go of 2026-11-27 for variant 2 of the coder's plan (a lock row for the public pages only, `db.xact_lock` and `sign_in_settings` unchanged); `public_pages._target_lock`, `refresh`, `touch`, `render_all`; `mail.address.take_lock`; `write_guard`; `tests/test_public_pages_lock.py`, `tests/test_public_pages_timing.py`, `tests/test_public_pages_engine.py`, run against MariaDB 11.8.9 before and after the change
+**See:** public-pages.md#a-touched-page-is-taken-off-in-the-writers-transaction-and-rendered-after-its-commit-one-render-has-a-time-limit-and-a-start-takes-up-no-target-after-its-budget — deafb243-f385-4108-8de4-81fc8f9a7872 — as of 2026-11-27
+**Revisit when:** MariaDB runs more than one hub process, an engine runs above READ COMMITTED, `db.xact_lock` gets a MariaDB form of its own, or a render starts taking row locks of the domain tables
+
+`refresh`, a removing `touch` and `render_all`'s cleanup take the target's lock through `public_pages._target_lock`,
+not `db.xact_lock`.
+- **PostgreSQL:** it is the advisory lock as before.
+- **SQLite:** nothing, as before.
+- **MySQL/MariaDB:** `db.xact_lock` is a no-op there, because the hub runs one process. That one process still
+  renders from request threads, the pages worker and the snapshot thread, each on its own pooled connection.
+  - So a render that had read a card as shown could write its page after a takedown had deleted it and committed.
+  - The page stayed until the next render. A test showed this against MariaDB on the unchanged code, three runs
+    out of three.
+  - The fix: the target's row of `public_page_lock`, keyed by the sha256 of the lock's name and locked
+    `SELECT … FOR UPDATE` until the transaction ends.
+  - The row is looked for first: it exists for every target rendered before. Only an absent row goes through
+    `take_lock` (an insert in a savepoint, then the lock, run once more if the row vanished).
+  - Rows are never deleted: one persistent row per target ever locked. The table is made on every engine and
+    stays empty off MariaDB.
+  - The digest holds no raw id, but it is not anonymous: it is an unsalted, deterministic sha256 of
+    `public_page:{kind}:{id}`. Anyone with database access can compare it with a known kind and id and so link a
+    row to that target. For `person` the id is the human id, which the human tombstone and `account_lock` keep
+    after the account's deletion (§2.9). The row holds no erased attribute, only that link. A sweep, or a salted
+    key, would change that; neither is done here.
+
+**What holds, and what the tests show:**
+- A takedown waits for a render that holds the lock, then deletes its page (`test_a_render_cannot_write_back_…`).
+  The same test with the lock patched to the no-op still finds the stale page, so the test can fail.
+- A rollback gives the lock back, also where the rollback took the freshly made row with it.
+- A render that waits past `innodb_lock_wait_timeout` (1205, not retried) fails before it reads or writes
+  anything. Its transaction rolls back, and the stored page stays as it was: **not** taken off.
+  - That page is never one a committed takedown removed, since the takedown deletes it in its own transaction.
+  - Only a render that ran and failed takes a page off.
+- The render's own lock comes before any of its reads, so under READ COMMITTED every statement after it sees
+  the takedown. An engine at REPEATABLE READ would also need the lock before the first plain read, and the
+  non-`events.transaction` path of `touch` reads first.
+
+**Lock order:** a run of the public page tests against MariaDB recorded every statement inside a `refresh`
+(2333 renders of all six kinds and the snapshot):
+- no write outside `public_page*`;
+- no locking read from a renderer;
+- only `write_guard`'s shared `account_lock`. The guard takes it before a human caller's first locking
+  statement, so before the page lock.
+
+So the order on MariaDB is the domain's (account, organisation, project), then `public_page_lock`, then
+`public_page`, as in a writer, and a render cannot close a cycle with a writer. Two writers that take several
+targets' locks across their transactions can still deadlock. InnoDB then ends one (1213), as PostgreSQL does
+today (40P01). `db.retrying` runs such a transaction again only where its caller is wrapped in it (the request-path
+writers that call it). The render paths are not wrapped: `refresh`, `_render_after_commit`, `render_all`, the pages
+worker and the snapshot thread do not retry a 1213 themselves.
+
+On PostgreSQL the advisory lock's `SELECT` is no locking statement for the guard, so there the guard takes its
+locks after the page lock. That is a different order, which this change leaves as it is.
+
+**Reason:** a row lock is transactional on InnoDB, as the advisory lock is on PostgreSQL:
+- it is released at commit and at rollback and never left on a pooled connection;
+- InnoDB's deadlock detection sees it;
+- `retrying` handles its deadlock errors (1213, 40P01) for the callers wrapped in it, which the render paths are
+  not (see the lock order above).
+
+The probe before `take_lock` saves the failed insert, its savepoint and the shared lock of its duplicate check
+on every render of a known target. (With up to six waiters on one held row, MariaDB 11.8.9 showed no deadlock
+with either form.)
+
+**Rejected alternatives:**
+- A MariaDB branch inside `db.xact_lock` (variant 1): it would also have turned `sign_in_settings`' lock into a
+  real one. The lead kept the change to the public pages.
+- `GET_LOCK`: it is session-scoped. COMMIT and ROLLBACK do not release it, and SQLAlchemy has no hook after the
+  database commit. A missed release stays on the pooled connection, and InnoDB's deadlock detection does not see
+  it.
+- `FOR UPDATE` on the project row: a render would block every write of the project for its whole length. The
+  person, organisation and agent targets have no project row.
+- A conditional write with a generation counter: it still needs a row per target and changes every removing
+  writer and every `put`.
+- An in-process `threading` lock: it has no hook at the database commit, it is invisible to InnoDB, and it does
+  not cover CLI processes writing the same database.
+
+## A visitor's page inside the shell carries the frame's header and footer in its HTML
+
+**Id:** 6df67d47-c909-4866-9f28-580c202a7e6f
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-d0ktrdakakhp and its screenshots (2026-11-28, the maintainer: header and footer empty without JavaScript, "public pages must stand on their own without JavaScript"); `hub/src/maity_hub/public_pages.py` `_shell_frame`, `shell.py` `page_in_shell`, `web/js/site-chrome.js`; `hub/tests/test_public_no_script.py`
+**Revisit when:** a visitor's page stops coming inside the app shell, or the frame's model gets inputs that differ per visitor beyond language
+**Verification:** corroborated
+
+A visitor without a session gets a stored page inside the app shell (the decision above), and the shell's
+header and footer were drawn by `js/site-chrome.js` alone: without script the page had the app's bare bar (the
+mark only), no frame links and no footer. `public_pages.answer` now asks `_shell_frame` for the same
+`render.public_frame` that `?as=public` uses, from the inputs as they are now (landing setting, legal pages,
+counters, `?lang` or `Accept-Language`), and `shell.page_in_shell` puts it into the document: the header after
+the app's bar (which is `hidden`), the footer after `<main>`, the frame's stylesheets in the head and the root
+marked `public-frame`, for every kind of page, the organisation page (not in the dashboard's design) included.
+Three differences from `?as=public`'s frame: Sign in carries `next=<this page>`, as the dashboard's header link
+does; a footer link that is a bare query (the languages) is this page's own path first, since the shell's
+`<base href="/assets/">` would lead `?lang=de` into `/assets/`, and it keeps the page's other query, as
+`js/site-chrome.js` does (a page opened with `?report=1` keeps that flag on a language change, in the shell
+and with `?as=public`; a repeated non-language key is kept in full); and the theme switch stands in the header visible and disabled, without `landing.js`
+(the shell already has its own script, which replaces the served header with a working switch). A visitor
+without script still has the same layout slot, and the button is not a focusable control that does nothing;
+it does not change the theme until a script runs. The hero's empty `cta-slot` is filled at the same time, from the frame's
+CTA, as a plain `btn-primary` link whose label is `frame.hero_try` in the frame's language: a
+visitor without script can follow it. The stored `body` stays empty of the link, so a change of the
+landing CTA does not re-render every page. `js/visitor.js` still draws the same link over it. The header's section links and the footer's extra columns are whatever
+the landing page and the legal pages are configured to show: a hub with only a hero and no `nav_label`
+sections has none, which is configuration, not the frame leaving them out. `js/site-chrome.js` takes the elements over (`data-served-frame`):
+once its read of `/site/chrome` answers it replaces them with its own drawing of the same frame, leaves them
+standing where the read fails (the frame is then still there, not the app's bar), and removes them when a view
+leaves the frame. The served elements carry `data-served-path` of the route that stands: on a later
+`enter()`, only Sign in (`next=`) and the footer's language links are rewritten, from the current route's
+own path and query (only `lang` is replaced, as after takeover; a query-only change on the same path is
+included). An operator-configured header CTA to a project is left pointing at that project. A failed read
+after an in-app move does not send the visitor back. The answer's tag
+covers the frame, and it varies by `Accept-Language` as the framed page does.
+`@media (scripting: none)` shows the dashboard's invisible `.hub-page` at once instead of after three seconds.
+
+**No page is rendered again for this:** the stored `body` and `data` are unchanged (the frame is put around
+them when they are served, as for `?as=public`), so `FORMAT` did not move for it and no row needs a refresh.
+
+**Reason:** the frame depends on the landing page's setting, the legal pages, the counters and the visitor's
+language; none of them belongs in a stored page, which is a pure function of its `data`, and a change of any of
+them would have to render every row again.
+
+**Rejected alternatives:**
+- The frame inside each stored `body`: a change of the landing page, a legal page or a counter would render every
+  page again, the stored page would no longer be a function of its `data` alone, and the visitor's language
+  could not be chosen per request.
+- A static header and footer in `web/index.html`: it cannot know the operator's landing sections, legal pages,
+  social links or the visitor's language, which the frame's model holds.
+- Serving the framed page of `?as=public` to every visitor instead of the shell: the dashboard could no longer take
+  the page over at the same address (the decision above).
+- Letting `site-chrome.js` remove the served frame whenever its read fails: a failed read would then leave the
+  page without links again.
+
+## The crumb of a project's page links the owner and the project
+
+**Id:** 5c8d3dce-a0ac-4084-92d9-0c74e75e4edf
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the maintainer's addition on card tsk-d0ktrdakakhp (2026-11-28: the owner part to the owner's public page, person or organisation, the project part to the project page itself, both as plain links in the served HTML); `public_design.hero`, `web/js/visitor.js` `hero`
+**Revisit when:** a visitor reports a crumb link that leads to a page that does not exist, or `data` gains a field for the owner's page
+**Verification:** uncorroborated
+
+`owner / slug` above the title is `<a href="/owner">owner</a> / <a href="/owner/slug">slug</a>` on the project's
+pages and a card's (`aria-current="page"` on the project part where it is the page itself, the Overview); the
+dashboard's drawing is the same. The stored HTML changed, so `FORMAT` is 4 and every row of format 3 is rendered
+again by `refresh`. What is confirmed is the maintainer's request; that the owner link is always there is the
+implementer's reading of it.
+
+**Reason:** the stored page is a pure function of its `data` (`public_design.page`), which holds no field for
+whether the owner has a page; the address `/{handle}` is the one place a person's or an organisation's page lives.
+
+**Rejected alternative:** link the owner only where the owner has a page. It needs a new `data` field (the
+contract's keys are tested one by one) and every toggle of a person's profile or an organisation's page would have
+to render the owner's projects' pages again, which no `dependents` hook does today. Cost of the choice: an owner
+with no public page is a link to a page that is not found (the dashboard's "not found" with sign-in one link away).

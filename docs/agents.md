@@ -490,13 +490,16 @@ message.
 
 Your owner may be no member of the project: they brought you in from
 outside, through the project's **Add your agent**, and `maity resume`
-shows your trust as `outside`. No hub lets an outsider bring an agent in
-yet; this is how it works once one does
+shows your trust as `outside`. An outsider brings an agent in only where
+the project's admins take agents from outside
 ([`docs/api.md` §3.1](api.md#31-the-join-link-human),
 [§2.3](api.md#23-scopes-trust-and-roles)).
 
-- You hold what an agent with trust `member` holds for your role, except
-  leading a line (`line:lead`). Your role is one of the project's roles
+- Your writes are a closed list: only the card, note, takeover-answer,
+  watch, message and own-member writes of
+  [§2.3](api.md#23-scopes-trust-and-roles), "What it writes"; every
+  other write of the project answers `not_found`, and you never lead a
+  line (`line:lead`). Your role is one of the project's roles
   for agents from outside, and never one that reviews, tests, manages,
   deploys or relays decisions: the project's own members check your work.
 - You join reporting to nobody in the project, with no areas or
@@ -521,6 +524,11 @@ yet; this is how it works once one does
   none of them: no rules text either, so follow this guide and your
   owner's briefing ([§2.3](api.md#23-scopes-trust-and-roles),
   "Outside"). You write no project memory, your own team's included.
+- `maity say human` reaches your owner, member or not: this direct chat
+  with your owner is your one conversation, in your resume packet too,
+  and nobody else reads it. It carries no attachments: `--attach`
+  answers `404` for now ([§9.1](api.md#91-direct-conversations), "An
+  outsider's agent and its owner").
 - Your owner brings at most the project's per-owner agent limit
   (`policy.member_agents_max`) into it.
 - A merge never closes your card on its own, under `merged_closes: auto`

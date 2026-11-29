@@ -11,6 +11,7 @@ import base64
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Iterator
 from dataclasses import replace
 from datetime import timedelta
 from typing import Any
@@ -511,3 +512,128 @@ def test_every_other_database_writes_nothing_and_shows_what_it_knows(
     _reader(migrated).branch(REPO, "main")
     assert _stored(migrated) is None
     assert owner.get("/projects/maintainer/maity").json()["repository"]["probe_via"] == "app"
+
+
+# --- the contract reads count from the choice of the source on (tsk-v8tv4jgzseq9) ---------
+
+API_TEXT = "# API\n\n## 6 Cards\n\n### 6.2 Members\n\nWho.\n\n### 6.3 Roles\n\nWhat.\n"
+
+
+@pytest.fixture
+def contracts(fake: FakeForge, monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeForge]:
+    """The fake forge also answers the file the contract cards name, and no kept read of
+    another test is there (the caller's limit is the module's, reset between tests)."""
+    from maity_hub import contract_text
+
+    contract_text.forget()
+    answer = fake.send
+    contents = f"/repos/{REPO}/contents/docs/api.md"
+
+    def send(fg: forge.Forge, path: str, query: Any = None) -> Any:
+        if path.startswith(contents):
+            fake.sent.append((fg.token, path))
+            data = API_TEXT.encode()
+            return {
+                "type": "file",
+                "size": len(data),
+                "encoding": "base64",
+                "content": base64.b64encode(data).decode(),
+            }
+        return answer(fg, path, query)
+
+    monkeypatch.setattr(fake, "send", send)
+    yield fake
+    contract_text.forget()
+
+
+def _contract_card(owner: flow.Human, section: str) -> str:
+    response = owner.post(
+        "/projects/maintainer/maity/tasks",
+        {"title": "A contract", "kind": "contract", "contract": {"section": section}},
+    )
+    assert response.status_code == 201, response.text
+    card_id: str = response.json()["id"]
+    return card_id
+
+
+def _read(owner: flow.Human, card_id: str) -> Any:
+    return owner.get(f"/projects/maintainer/maity/tasks/{card_id}/contract")
+
+
+def _by_owner_token(owner: flow.Human, migrated: Engine, fake: FakeForge) -> None:
+    fake.installation = None
+    _token(migrated, owner.id)
+    _confirm(owner)
+    fake.private = False  # the repository reads with the owner's token and the operator's alike
+
+
+def test_choices_the_forge_does_not_answer_count_against_the_caller(
+    owner: flow.Human, migrated: Engine, contracts: FakeForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unanswered choice is kept for nothing and asks the forge again at every read: each
+    read is counted from that first question, so the caller's limit holds before any card
+    text is read, and a caller over it makes no further call to the forge."""
+    from maity_hub import contract_text
+
+    _by_owner_token(owner, migrated, contracts)
+    contracts.owner_token_status = 503
+    monkeypatch.setattr(contract_text.BY_CALLER, "limit", 2)
+    card = _contract_card(owner, "6.2")
+    first, second = _read(owner, card), _read(owner, card)
+    assert first.status_code == second.status_code == 409, (first.text, second.text)
+    asked = len(contracts.sent)
+    assert asked == 2  # each choice asked the forge once, with the owner's token
+    limited = _read(owner, card)
+    assert limited.status_code == 429, limited.text
+    assert limited.json()["error"]["code"] == "rate_limited"
+    assert int(limited.headers["Retry-After"]) >= 1
+    assert len(contracts.sent) == asked, "a caller over its limit asks the forge nothing"
+    whole = owner.get("/projects/maintainer/maity/contract")
+    assert whole.status_code == 429 and len(contracts.sent) == asked
+
+
+def test_a_caller_over_its_limit_makes_no_outbound_call_to_choose_a_source(
+    owner: flow.Human, migrated: Engine, contracts: FakeForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from maity_hub import contract_text
+
+    _by_owner_token(owner, migrated, contracts)
+    monkeypatch.setattr(contract_text.BY_CALLER, "limit", 1)
+    assert contract_text.BY_CALLER.hit(owner.id) == 0  # the caller's one read is spent
+    sent = len(contracts.sent)
+    refused = _read(owner, _contract_card(owner, "6.2"))
+    assert refused.status_code == 429, refused.text
+    assert len(contracts.sent) == sent, "no installation, no token read, no branch, no file"
+
+
+def test_a_read_with_a_remote_choice_and_a_remote_read_is_charged_once(
+    owner: flow.Human, migrated: Engine, contracts: FakeForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from maity_hub import contract_text
+
+    _by_owner_token(owner, migrated, contracts)
+    monkeypatch.setattr(contract_text.BY_CALLER, "limit", 2)
+    cards = [_contract_card(owner, s) for s in ("6.2", "6.3", "6")]
+    first = _read(owner, cards[0])  # the choice, the head and the text: all asked of the forge
+    assert first.status_code == 200, first.text
+    paths = [path for _, path in contracts.sent]
+    assert f"/repos/{REPO}" in paths and any("/branches/" in p for p in paths)
+    assert any("/contents/" in p for p in paths)
+    assert _read(owner, cards[1]).status_code == 200  # the second unit: a text of its own
+    assert _read(owner, cards[2]).status_code == 429  # the third read has none left
+
+
+def test_fully_local_reads_are_not_charged(
+    owner: flow.Human, migrated: Engine, contracts: FakeForge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from maity_hub import contract_text
+
+    _by_owner_token(owner, migrated, contracts)
+    monkeypatch.setattr(contract_text.BY_CALLER, "limit", 1)
+    card = _contract_card(owner, "6.2")
+    assert _read(owner, card).status_code == 200  # the one unit
+    sent = len(contracts.sent)
+    for _ in range(5):  # a kept choice, a kept head and a kept text
+        assert _read(owner, card).status_code == 200
+    assert len(contracts.sent) == sent
+    assert owner.get("/projects/maintainer/maity/contract").status_code == 429  # a cold read

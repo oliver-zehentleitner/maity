@@ -46,7 +46,9 @@ window.Maity = window.Maity || {};
     // run" until tsk-vkyp71qp95n9): the Agents page's second tab, so no tab of its own in this
     // row; its list reads itself again on a placement event (js/placements.js).
     { route: "placements", view: "projectPlacements", get label() { return M.t("placements.title"); }, tab: false, current: "agents" },
-    { route: "chat", get label() { return M.t("nav.chat"); } },
+    // An outsider who owns an agent here (trust `outside`) chats with it directly (§9.1, "An outsider's
+    // agent and its owner", tsk-0mm651tfss4a): the tab is theirs too, for that chat alone.
+    { route: "chat", get label() { return M.t("nav.chat"); }, outsider: "owner" },
     // The hub's listing (§8.8), new messages from the feed, in place (js/messages.js).
     { route: "messages", get label() { return M.t("nav.messages"); } },
     // The change feed (js/ticker.js); new items from the feed, in place.
@@ -70,7 +72,12 @@ window.Maity = window.Maity || {};
     // one's own at settings/mine for every human member.
     { route: "settings", get label() { return M.t("nav.settings"); }, when: (ctx) => ctx.canAdmin || ctx.me.kind === "human" },
   ];
-  const offered = (ctx, item) => (!M.trust.outsider(ctx) || item.outsider === true) && (!item.admin || ctx.canAdmin) && (!item.when || item.when(ctx));
+  // `outsider: "owner"`: offered to an outsider only while one of their own agents is a member here with
+  // trust `outside`, whose direct chat with them is theirs to read and write (§9.1).
+  const ownsOutsideAgent = (ctx) => (ctx.members || []).some((m) => m.kind === "agent" && m.owner_id === ctx.me.id && m.trust === "outside");
+  M.ownsOutsideAgent = ownsOutsideAgent;
+  const offered = (ctx, item) => (!M.trust.outsider(ctx) || item.outsider === true || (item.outsider === "owner" && ownsOutsideAgent(ctx)))
+    && (!item.admin || ctx.canAdmin) && (!item.when || item.when(ctx));
 
   // docs/api.md §6.1; moving to launch is the owner's go.
   const STATES = ["plan", "build", "review", "launch", "archived"];
@@ -168,7 +175,8 @@ window.Maity = window.Maity || {};
     // /settings/forge: the account's Forge access (§11.4, §16.11), where the hub's setup redirect lands.
     if (parts[0] === "settings" && parts[1] === "forge" && !parts[2]) return { scope: "account", args: ["forge"] };
     if (parts[0] === "account") return { scope: "account", args: parts.slice(1) };
-    if (parts[0] === "runners") return { scope: "runners" };
+    // /runners[/pair]: one's runners; /pair opens the pairing form at once (js/runners.js).
+    if (parts[0] === "runners") return { scope: "runners", args: parts.slice(1) };
     // /agents[/<id>]: one's agent profiles across projects (js/agents-page.js).
     if (parts[0] === "agents") return { scope: "agents", args: parts.slice(1) };
     if (parts[0] === "observe" && parts[2]) return { scope: "observe", slug: parts[1] + "/" + parts[2], args: parts.slice(3) };
@@ -330,13 +338,15 @@ window.Maity = window.Maity || {};
   // Where a forge lists its pull requests. No hub field: the repository's own URL and forge
   // say it, and a forge not in this table gets no button.
   const PULL_PATHS = { github: "/pulls", gitea: "/pulls", gitlab: "/-/merge_requests", bitbucket: "/pull-requests" };
+  // A forge page under the repository: its URL without a trailing slash or `.git`, then the page's path.
+  const forgePage = (repo, forge, paths) => (repo && Object.hasOwn(paths, forge) ? repo.replace(/\/+$/, "").replace(/\.git$/, "") + paths[forge] : null);
   const PULLS_MARK = "M1.5 3.25a2.25 2.25 0 1 1 3 2.122v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.25 2.25 0 0 1 1.5 3.25Zm5.677-.177L9.573.677A.25.25 0 0 1 10 .854V2.5h1A2.5 2.5 0 0 1 13.5 5v5.628a2.251 2.251 0 1 1-1.5 0V5a1 1 0 0 0-1-1h-1v1.646a.25.25 0 0 1-.427.177L7.177 3.427a.25.25 0 0 1 0-.354ZM3.75 2.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm0 9.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm8.25.75a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Z";
-  const pullsUrl = (repo, forge) => (repo && Object.hasOwn(PULL_PATHS, forge) ? repo.replace(/\/+$/, "").replace(/\.git$/, "") + PULL_PATHS[forge] : null);
+  const pullsUrl = (repo, forge) => forgePage(repo, forge, PULL_PATHS);
   // Where a forge runs its workflows, derived the same way (tsk-kdkdy864q11r). Only the forges that
   // call them Actions: GitLab and Bitbucket call theirs Pipelines, a word of its own.
   const ACTIONS_PATHS = { github: "/actions", gitea: "/actions" };
   const ACTIONS_MARK = "M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Zm4.879-2.773 4.264 2.559a.25.25 0 0 1 0 .428l-4.264 2.559A.25.25 0 0 1 6 10.559V5.442a.25.25 0 0 1 .379-.215Z";
-  const actionsUrl = (repo, forge) => (repo && Object.hasOwn(ACTIONS_PATHS, forge) ? repo.replace(/\/+$/, "").replace(/\.git$/, "") + ACTIONS_PATHS[forge] : null);
+  const actionsUrl = (repo, forge) => forgePage(repo, forge, ACTIONS_PATHS);
   function mark(d) {
     const svg = document.createElementNS(SVG, "svg");
     [["viewBox", "0 0 16 16"], ["width", "16"], ["height", "16"], ["aria-hidden", "true"], ["focusable", "false"], ["class", "header-link-mark"]]
@@ -403,8 +413,6 @@ window.Maity = window.Maity || {};
   // The sign-in calls of js/device-sign-in.js send it too.
   M.signInNext = routeNext;
   M.safeNext = safeNext;
-  // A page's link to sign in or register and come back to it.
-  M.withNext = (route, back) => route + "?next=" + encodeURIComponent(back);
 
   // The session ended while the page was signed in (a 401 on a call that
   // needs it, js/api.js): everything in the background stops, and the
@@ -1225,7 +1233,8 @@ window.Maity = window.Maity || {};
     const roleRows = offered.map(roleRow);
     const rolesHint = h("p", { class: "hint" }, M.t("settings.outside_roles.hint"));
     // The project's own roles on a base that works may be offered too (§2.3, §6.1); without them the built-in ones stay.
-    // Added beside the others, so that what was ticked or typed meanwhile stays.
+    // Added beside the others, so that what was ticked or typed meanwhile stays. A failed read
+    // is said in the hint line: else a custom role missing from the list looks like none offered.
     M.api.get(ctx.base + "/roles").then((r) => {
       ((r && r.custom) || []).filter((x) => OUTSIDE_BASES.includes(x.base)).map((x) => x.name)
         .filter((name) => !offered.includes(name)).forEach((name) => {
@@ -1233,7 +1242,7 @@ window.Maity = window.Maity || {};
           boxes.push(h("input", { type: "checkbox", id: "outside-role-" + name, value: name }));
           rolesHint.parentNode.insertBefore(roleRow(name, offered.length - 1), rolesHint);
         });
-    }).catch(() => {});
+    }).catch((err) => append(rolesHint, " ", h("span", { class: "send-status failed" }, M.t("roles.load_failed", { reason: err.message || String(err) }))));
     const reason = h("input", { id: "agent-owners-reason", required: true, placeholder: M.t("settings.agent_owners.reason_hint") });
     const error = h("p", { class: "field-error", id: "agent-owners-error", role: "alert" });
     return h("form", {
@@ -2307,7 +2316,8 @@ window.Maity = window.Maity || {};
     });
     // "+": bring someone in, an agent or a person, pair a runner, or a new project (the maintainer,
     // 2026-10-31; the order and the runner, tsk-45fhe2yrwzb7): the agents page with its join, the
-    // invitations page, the runners page with its pairing form, the create form. Humans only.
+    // invitations page, the runners page with its pairing form open (/runners/pair, tsk-raghxwjf3e0e),
+    // the create form. Humans only.
     const add = ctx.me.kind === "human" ? M.menuButton({
       label: M.t("menu.add.label"),
       class: "add-menu",
@@ -2315,7 +2325,7 @@ window.Maity = window.Maity || {};
       items: () => [
         { label: M.t("menu.add.agent"), href: "/agents", current: ctx.scope === "agents" },
         { label: M.t("menu.add.user"), href: "/invite", current: ctx.scope === "invitations" },
-        { label: M.t("menu.add.runner"), href: "/runners", current: ctx.scope === "runners" },
+        { label: M.t("menu.add.runner"), href: "/runners/pair", current: ctx.scope === "runners" },
         // A new project too, since the row of tabs no longer has its own (tsk-hp9gq9rmrdq2).
         { label: M.t("menu.add.project"), href: "/new", current: ctx.scope === "new" },
       ],
@@ -2369,8 +2379,7 @@ window.Maity = window.Maity || {};
               "aria-current": item.route === current ? "page" : null,
             }, item.label, tabCount(ctx, item.route)))),
           h("div", { class: "project-state", role: "group", "aria-label": M.t("header.state_group") },
-            // On a phone the links are one row that scrolls; the state beside it stays in sight
-            // (the maintainer, tsk-m9ew7v609fq0).
+            // On a phone the links and the state wrap as one list under the tabs (tsk-v1hb8543hxa1).
             projectLinkRow(ctx.project),
             stateBadge(ctx.project.state, ctx.project.state_note),
             releasedMark(ctx.project),
@@ -2395,6 +2404,8 @@ window.Maity = window.Maity || {};
     const linkRow = header.querySelector(".project-links");
     if (linkRow) scrollCue(linkRow);
     // Whom the Lead button reaches: known at once in a project, read for every project outside one.
+    // A failed lookup draws no button, as where it reaches no one: found() already takes a project
+    // it cannot read as one without leads, so only a fault of its own is let go here.
     header.chatCtx = ctx;
     if (M.leadChat) {
       M.leadChat.found(ctx).then((f) => {
@@ -2624,11 +2635,6 @@ window.Maity = window.Maity || {};
     return withMembers(ctx, members.items);
   }
 
-  // One project's context inside a view that is not the project's (the
-  // global chat, js/chats.js): its project, members and role, its own
-  // listeners and no events feed of its own. chatLink builds the links of
-  // its chats, so that they stay in that view.
-  M.withMembers = (ctx, members) => withMembers(ctx, members);
   // A project's member list read once per page drawn (per ctx) for the views outside a project
   // that need several projects' members: on All projects the Lead button (js/lead-chat.js) reads
   // every project's members and the inbox (js/inbox.js) those of the projects its requests come
@@ -2641,6 +2647,10 @@ window.Maity = window.Maity || {};
     if (!bySlug.has(slug)) bySlug.set(slug, M.api.getAll("/projects/" + M.api.projectPath(slug) + "/members"));
     return bySlug.get(slug);
   };
+  // One project's context inside a view that is not the project's (the
+  // global chat, js/chats.js): its project, members and role, its own
+  // listeners and no events feed of its own. chatLink builds the links of
+  // its chats, so that they stay in that view.
   M.projectContext = async (ctx, slug, chatLink) => {
     const mine = ctx.projects.find((p) => p.full_name === slug);
     if (!mine) throw new M.api.ApiError(M.t("error.not_member", { slug }), 404, "/me", "not_found");
@@ -2653,6 +2663,35 @@ window.Maity = window.Maity || {};
     const [project, members] = await Promise.all([M.api.get(pctx.base), M.api.getAll(pctx.base + "/members")]);
     pctx.project = project;
     return withMembers(pctx, members.items);
+  };
+  // The same for a public project the reader is no member of, where an agent of theirs is (trust
+  // `outside`): the outsider's reads of the dashed tab (outsiderContext), for the direct chat with that
+  // agent on Chats (§9.1, "An outsider's agent and its owner"; tsk-0mm651tfss4a).
+  // `conv`: the chat's item of GET /me/conversations. The owner reads the chat's own routes whether or not
+  // the project is still public (§9.1), the project and its members only while it is: where those reads
+  // fail, the context is made from that item alone (its project, the agent among its participants), so
+  // the chat stays readable and writable (review A2831).
+  M.outsiderProjectContext = async (ctx, slug, chatLink, conv) => {
+    const pctx = Object.assign({}, ctx, {
+      slug, trust: null, role: null, canAdmin: false, isOwner: false, outsider: true, outsideViews: true,
+      base: "/projects/" + M.api.projectPath(slug), listeners: [],
+    });
+    pctx.onEvents = (fn) => { pctx.listeners.push(fn); };
+    pctx.link = (view, ...rest) => (view === "chat" ? chatLink(slug, rest[0]) : projectLink(slug, view, ...rest));
+    try {
+      const [project, members] = await Promise.all([M.api.get(pctx.base), M.api.getAll(pctx.base + "/members")]);
+      pctx.project = project;
+      return withMembers(pctx, members.items);
+    } catch (err) {
+      if (!conv || !conv.project) throw err;
+      pctx.project = Object.assign({ state: null }, conv.project, { full_name: slug });
+      const agentId = conv.agent_id || conv.id;
+      const fromItem = (conv.participants || []).filter((p) => p && p.member_id).map((p) => (p.member_id === agentId
+        ? { id: p.member_id, kind: "agent", handle: p.handle, display_name: p.display_name || p.handle || p.member_id, owner_id: ctx.me.id, trust: "outside" }
+        : { id: p.member_id, kind: p.kind || "human", handle: p.handle, display_name: p.display_name || p.handle || p.member_id }));
+      if (!fromItem.some((m) => m.id === agentId)) fromItem.push({ id: agentId, kind: "agent", display_name: conv.title || agentId, owner_id: ctx.me.id, trust: "outside" });
+      return withMembers(pctx, fromItem);
+    }
   };
 
   // Timers belong to one render; the next render stops them.
@@ -3325,7 +3364,11 @@ window.Maity = window.Maity || {};
     countsRead.then((err) => { if (!err && seq === renderSeq) renderCounts(ctx); });
     const empty = where.scope === "all" && !ctx.projects.length;
     const known = ["all", "all-jour-fixe", "all-why", "new", "explore", "account", "orgs", "agents", "runners", "instance-admin", "observe", "notifications", "chats", "person"].includes(where.scope)
-      || (item && own(M.views, item.view || item.route) && offered(ctx, item));
+      || (item && own(M.views, item.view || item.route) && (offered(ctx, item)
+        // One chat's own address opens for an outsider in the dashed tab, whose tab is offered only while the
+        // member list names their agent from outside: an isolated one it leaves out, and the chat view then
+        // finds the chat in the hub's list or says there is none (§9.1; review A2832).
+        || (item.route === "chat" && M.trust.outsider(ctx) && ctx.outsideViews === true && !!(where.args && where.args[0]))));
     let viewName = "unknown";
     if (["all", "all-jour-fixe", "all-why", "new", "explore", "account", "orgs", "agents", "runners", "instance-admin", "observe", "notifications", "chats", "person", "invitations"].includes(where.scope)) viewName = where.scope;
     // `section`: a view whose tab stands for another (`current`) keeps its own name here.
@@ -3382,7 +3425,7 @@ window.Maity = window.Maity || {};
       } else if (where.scope === "instance-admin") {
         await M.views.instanceAdmin(ctx, root, where);
       } else if (where.scope === "runners") {
-        await M.views.runners(ctx, root);
+        await M.views.runners(ctx, root, where.args);
       } else if (where.scope === "invitations") {
         await M.views.invitations(ctx, root);
       } else if (where.scope === "agents") {

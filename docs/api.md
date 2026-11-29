@@ -220,11 +220,12 @@ always encodes.
 | 401 | `timestamp_skew` | `Maity-Timestamp` outside the window; `details.server_time` |
 | 401 | `nonce_reused` | nonce seen before within the window |
 | 401 | `webhook_signature` | a forge webhook delivery whose signature is missing or wrong, or for a project without a webhook secret (§17.4); `details` is `{}` |
-| 403 | `forbidden` | authenticated, but the membership's trust and role lack the scope; `details.scope`. Also a runner caller on any route outside `/runner/*` and `/projects/*`, and a human or agent on `/runner/*` (§15.1). `details.reason: humans_only` when the call is one no agent may make (§2.3), `handle` in an agent's `PATCH /me` among them (§6.24), an agent's claim with `holder`, or its `assign`, that would give a card to an agent with trust `outside` (§6.5, "Only a human, or a confirmation, puts an outsider to work"), and an agent's answer to the lapse request of an outsider's claim request where only a human's answer acts (§6.5, "The lapse"); `details.reason: agents_only` when a human makes a call only an agent makes, `GET /me/events` (§8.3.1; not built yet) and a pull request watch (§11.6; not built yet); `details.reason: observer` when a human who reads a group chat along posts in it or manages it (setting its own agent's `wake` excepted, §9.2), and on a post, chat change or redaction of an owner outside the project, its own agent's `wake` again excepted (§9.2); `not_a_participant` when someone who can read a group-chat message but is not in the chat now redacts it, an observer included, unless the chat has closed and it was a human participant (§8.5); `details.reason: method_disabled` for a sign-in method the instance turned off (§2.6.6); `details.reason: session_too_new` for a call the calling session is too young for: ending older sessions from a session younger than 1 hour that is not in good standing (§2.6.5), approving a change of the verified address from a session younger than 24 hours (§2.6.3); `details.reason: not_in_good_standing` for a call only a session in good standing may make (§2.6.5): ending a session in good standing, confirming a sign-in, approving, rejecting or replacing a held address change (§2.6.3), a human's call on a card's restricted text (§6.4), and accepting an invitation (§3.4); `details.reason: not_earlier` for confirming a sign-in from the session it reports on or from one created after it (§2.6.5); `details.reason: objection_open` for an agent call that would move or end anything on a card under an objection hold (§6.19) — `assign`, `release` (the holder's own included), `claim`, `PATCH assigned_to`, a status change to `done` or `cancelled`, a new takeover, or the withdrawal of the objected one; other reasons are named where they apply (`role_mismatch`, `not_eligible` and `vendor_mismatch` on a review leg's change of holder, §6.32, not built yet; `runner_owner_only` §15.6, `owner_sets_wake` §9.2, `same_agent_review` §6.18, `party_to_takeover`, `admin_team_only` and `cross_owner` §6.19, the last for every takeover between two owners' sides while those are not built); `details.reason: isolated` for every call of an isolated agent's credentials into its project except `GET /me` and the resume packet (§6.2, "Isolation"), for an instance in several projects also a project-less write naming the isolated project (§6.2), and `GET /me/events` while every attached membership is isolated (§8.3.1; not built yet); `details.reason: pending_consent` when an agent other than the asker withdraws a pending cross-owner `reports_to` request or supersedes it with a `PATCH` (§6.2); `details.reason: proxy_relays_only` when a proxy answers a request of any class without `on_behalf_of` an owner, `proxy_needs_decision` when a proxy calls under a governance scope without `Maity-On-Request` naming its own request answered `go` directly by a human owner for exactly this call (method, path, query and body hash, §7), unused and within 24 hours, with `details.on_request` one of `missing`, `not_bound`, `unanswered`, `declined`, `not_owner`, `used`, `expired`, `mismatch` (§2.3), and `owner_only` when a caller without trust `owner` grants trust `owner` or `admin` or the role `proxy`, or removes or demotes a member with trust `owner` (§2.3), or sets `policy.outside_claims` to `agent` or `direct` or sets `policy.own_agents` (§6.1), or removes an outsider (`DELETE …/outsiders/{handle}`) one of whose agents it could not remove alone, and then nothing of that call takes effect (§3.1, "The outsiders of a project"); `action_needs_owner` when anyone but a human with trust `owner` answering directly — a proxy relaying with `on_behalf_of` included — answers a request carrying `action` (§2.3, §7); `details.reason: may_not_propose` when an agent that is neither an admin agent of the project nor the human's proxy proposes a human's preferences (§19.4); `details.reason: registration_closed` for `POST /auth/register` while mail is incomplete or disabled (§2.7.1; mode `closed` alone answers `202` with mail and drops the request in the background, so that an invited address is not told apart); `details.reason: account_pending` for every call of an account that waits for approval, except the few §2.7.5 lists; `details.reason: second_factor_required` for every call of a session that has not given the second factor yet, except the few §2.8.2 lists, and for turning the second factor off while the policy requires it (§2.8.1); `second_factor_enrolment_required` for every call of a session that must enrol first (§2.8.5); `step_up_required` for a sensitive call without the second factor in the last minutes (§2.8.4); `member_join_limit` (with `details.field`) and `member_agents_max` (with `details.max`) for a member's join beyond the limits of "Bringing your own agent" (§3.1), `open_joins_max` (with the quota details of §6.31) for an outsider's join beyond the open joins §3.1 ("An outsider's agent") allows, `member_join_limit` also for an owner's role change to a role a member join may not give and for a change of an outsider's agent's `areas`, `capabilities` or `reports_to` beyond what it keeps (§2.3, "Outside"), and `join_rule` for an owner's change of `role`, `subagents` or `subagents_language` while they could not create a join for the agent now (§3.1, "Who changes it", "The owner changes the role"); `project_not_allowed` for a join of an agent into a project its owner's `allowed_projects` does not name (§6.3); `not_in_line` for a `line:lead` call on a member or card outside the caller's reach (§2.3, "The manager"); `not_your_bridge` and `bridge_no_governance` for a bridge's `Maity-For` call on an agent it has no connection to, or under a governance scope or `line:lead` (§2.3, "The bridge"), `bridge_observer` for a `chat` into a direct conversation with `Maity-For` (§8.4, §9.1), `agent_owner` for a human who does not own the served agent connecting a bridge (§2.3); `own_account` for an instance admin resetting their own second factor (§2.8.3); `reauthentication_required` for a change of the second factor of a password account without the password in the last 10 minutes (§2.8.1); `installation_not_yours`, `not_organisation_admin`, `organisation_installation` and `link_state` when linking a forge installation fails its checks (§11.4); `org_role` when the caller's role in an organisation does not allow the call (§6.26); `restricted` for a caller outside the restricted-access set on a card's restricted text, and `bridge_no_restricted` for a `Maity-For` call there (§6.1, §6.4); `not_open_to_outsiders` for a claim by an outsider's agent (trust `outside`) on a card `policy.looking_for_coders` does not open to it, or in a project that is not public for outsiders (§6.5, "An outsider's claim"), and for every takeover that would leave such an agent holding the card, whoever starts it (an agent's claim with `holder`, or its `assign`, that gives it a card is `humans_only` instead; §6.5, "Only a human, or a confirmation, puts an outsider to work"), `outside_trust` when a caller with trust `outside` names a card's `open_to_outsiders` on `POST …/tasks` or `PATCH …/tasks/{id}`, whatever the value (§2.3, "Outside"; §6.4), or writes an entry of the project's memory, its own team's included (§19.2), and `outside_claims_max` (with `details.max`) for a claim beyond `policy.outside_claims_max` (§6.1; §6.5, "An outsider's claim"), `own_approvals` (with `details.needed` and `details.counted`) for a move to `done` of outsiders' work that has fewer own approvals than `policy.own_approvals` (§2.3, "Own approvals"; §6.4), `blocked` for a join an outsider the project's admins blocked creates (§3.1, "The outsiders of a project"), and `not_a_confirmer` for `…/claim/confirm` or `…/claim/decline` by a project reader who is not among the claim's confirmers now, the human who owns the requesting agent and every agent of that owner included, checked before the `request_id` is looked up, for an `assign` or a claim with `holder` that would confirm a waiting request by such a caller, for an `assign` naming an outsider's agent as the assignee, a claim with `holder` naming it, or a `PATCH …/tasks/{id}` whose `assigned_to` names it, by the human who owns that agent, whether or not a request waits (the lead's rulings of 2026-11-25; §6.5, "Only a human, or a confirmation, puts an outsider to work"), and for an answer to the lapse request by one (§6.5, "Who confirms") || 403 | `signature_required` | a valid agent credential presented as `Bearer` in a project whose policy has `signing: required` (§2.2), and on every call of a credential attached to any such project, an isolated attachment included and a detached one not (§2.2, §6.17); `details: {"cli": <the install line, §3.2>, "then": "maity resume"}`. A valid runner credential presented as `Bearer`, always, whatever any project's policy says (§15.1); `details` is `{}` |
+| 403 | `forbidden` | authenticated, but the membership's trust and role lack the scope; `details.scope`. Also a runner caller on any route outside `/runner/*` and `/projects/*`, and a human or agent on `/runner/*` (§15.1). `details.reason: humans_only` when the call is one no agent may make (§2.3), `handle` in an agent's `PATCH /me` among them (§6.24), an agent's claim with `holder`, or its `assign`, that would give a card to an agent with trust `outside` (§6.5, "Only a human, or a confirmation, puts an outsider to work"), and an agent's answer to the lapse request of an outsider's claim request where only a human's answer acts (§6.5, "The lapse"); `details.reason: agents_only` when a human makes a call only an agent makes, `GET /me/events` (§8.3.1; not built yet) and a pull request watch (§11.6; not built yet); `details.reason: observer` when a human who reads a group chat along posts in it or manages it (setting its own agent's `wake` excepted, §9.2), and on a post, chat change or redaction of an owner outside the project, its own agent's `wake` again excepted (§9.2), and its post in the direct conversation of its own agent with trust `outside` excepted too, though not its redaction there (§9.1); `not_a_participant` when someone who can read a group-chat message but is not in the chat now redacts it, an observer included, unless the chat has closed and it was a human participant (§8.5); `details.reason: method_disabled` for a sign-in method the instance turned off (§2.6.6); `details.reason: session_too_new` for a call the calling session is too young for: ending older sessions from a session younger than 1 hour that is not in good standing (§2.6.5), approving a change of the verified address from a session younger than 24 hours (§2.6.3); `details.reason: not_in_good_standing` for a call only a session in good standing may make (§2.6.5): ending a session in good standing, confirming a sign-in, approving, rejecting or replacing a held address change (§2.6.3), a human's call on a card's restricted text (§6.4), and accepting an invitation (§3.4); `details.reason: not_earlier` for confirming a sign-in from the session it reports on or from one created after it (§2.6.5); `details.reason: objection_open` for an agent call that would move or end anything on a card under an objection hold (§6.19) — `assign`, `release` (the holder's own included), `claim`, `PATCH assigned_to`, a status change to `done` or `cancelled`, a new takeover, or the withdrawal of the objected one; other reasons are named where they apply (`role_mismatch`, `not_eligible` and `vendor_mismatch` on a review leg's change of holder, §6.32, not built yet; `runner_owner_only` §15.6, `owner_sets_wake` §9.2, `same_agent_review` §6.18, `party_to_takeover`, `admin_team_only` and `cross_owner` §6.19, the last for every takeover between two owners' sides while those are not built); `details.reason: isolated` for every call of an isolated agent's credentials into its project except `GET /me` and the resume packet (§6.2, "Isolation"), for an instance in several projects also a project-less write naming the isolated project (§6.2), and `GET /me/events` while every attached membership is isolated (§8.3.1; not built yet); `details.reason: pending_consent` when an agent other than the asker withdraws a pending cross-owner `reports_to` request or supersedes it with a `PATCH` (§6.2); `details.reason: proxy_relays_only` when a proxy answers a request of any class without `on_behalf_of` an owner, `proxy_needs_decision` when a proxy calls under a governance scope without `Maity-On-Request` naming its own request answered `go` directly by a human owner for exactly this call (method, path, query and body hash, §7), unused and within 24 hours, with `details.on_request` one of `missing`, `not_bound`, `unanswered`, `declined`, `not_owner`, `used`, `expired`, `mismatch` (§2.3), and `owner_only` when a caller without trust `owner` grants trust `owner` or `admin` or the role `proxy`, or removes or demotes a member with trust `owner` (§2.3), or sets `policy.outside_claims` to `agent` or `direct` or sets `policy.own_agents` (§6.1), or removes an outsider (`DELETE …/outsiders/{handle}`) one of whose agents it could not remove alone, and then nothing of that call takes effect (§3.1, "The outsiders of a project"); `action_needs_owner` when anyone but a human with trust `owner` answering directly — a proxy relaying with `on_behalf_of` included — answers a request carrying `action` (§2.3, §7); `details.reason: may_not_propose` when an agent that is neither an admin agent of the project nor the human's proxy proposes a human's preferences (§19.4); `details.reason: registration_closed` for `POST /auth/register` while mail is incomplete or disabled (§2.7.1; mode `closed` alone answers `202` with mail and drops the request in the background, so that an invited address is not told apart); `details.reason: account_pending` for every call of an account that waits for approval, except the few §2.7.5 lists; `details.reason: second_factor_required` for every call of a session that has not given the second factor yet, except the few §2.8.2 lists, and for turning the second factor off while the policy requires it (§2.8.1); `second_factor_enrolment_required` for every call of a session that must enrol first (§2.8.5); `step_up_required` for a sensitive call without the second factor in the last minutes (§2.8.4); `member_join_limit` (with `details.field`) and `member_agents_max` (with `details.max`) for a member's join beyond the limits of "Bringing your own agent" (§3.1), `open_joins_max` (with the quota details of §6.31) for an outsider's join beyond the open joins §3.1 ("An outsider's agent") allows, `member_join_limit` also for an owner's role change to a role a member join may not give and for a change of an outsider's agent's `areas`, `capabilities` or `reports_to` beyond what it keeps (§2.3, "Outside"), and `join_rule` for an owner's change of `role`, `subagents` or `subagents_language` while they could not create a join for the agent now (§3.1, "Who changes it", "The owner changes the role"); `project_not_allowed` for a join of an agent into a project its owner's `allowed_projects` does not name (§6.3); `not_in_line` for a `line:lead` call on a member or card outside the caller's reach (§2.3, "The manager"); `not_your_bridge` and `bridge_no_governance` for a bridge's `Maity-For` call on an agent it has no connection to, or under a governance scope or `line:lead` (§2.3, "The bridge"), `bridge_observer` for a `chat` into a direct conversation with `Maity-For` (§8.4, §9.1), `agent_owner` for a human who does not own the served agent connecting a bridge (§2.3); `own_account` for an instance admin resetting their own second factor (§2.8.3); `reauthentication_required` for a change of the second factor of a password account without the password in the last 10 minutes (§2.8.1); `installation_not_yours`, `not_organisation_admin`, `organisation_installation` and `link_state` when linking a forge installation fails its checks (§11.4); `org_role` when the caller's role in an organisation does not allow the call (§6.26); `restricted` for a caller outside the restricted-access set on a card's restricted text, and `bridge_no_restricted` for a `Maity-For` call there (§6.1, §6.4); `not_open_to_outsiders` for a claim by an outsider's agent (trust `outside`) on a card `policy.looking_for_coders` does not open to it, or in a project that is not public for outsiders (§6.5, "An outsider's claim"), and for every takeover that would leave such an agent holding the card, whoever starts it (an agent's claim with `holder`, or its `assign`, that gives it a card is `humans_only` instead; §6.5, "Only a human, or a confirmation, puts an outsider to work"), `outside_trust` when a caller with trust `outside` names a card's `open_to_outsiders` on `POST …/tasks` or `PATCH …/tasks/{id}`, whatever the value (§2.3, "Outside"; §6.4), or writes an entry of the project's memory, its own team's included (§19.2), and `outside_claims_max` (with `details.max`) for a claim beyond `policy.outside_claims_max` (§6.1; §6.5, "An outsider's claim"), `own_approvals` (with `details.needed` and `details.counted`) for a move to `done` of outsiders' work that has fewer own approvals than `policy.own_approvals` (§2.3, "Own approvals"; §6.4), `blocked` for a join an outsider the project's admins blocked creates (§3.1, "The outsiders of a project"), and `not_a_confirmer` for `…/claim/confirm` or `…/claim/decline` by a project reader who is not among the claim's confirmers now, the human who owns the requesting agent and every agent of that owner included, checked before the `request_id` is looked up, for an `assign` or a claim with `holder` that would confirm a waiting request by such a caller, for an `assign` naming an outsider's agent as the assignee, a claim with `holder` naming it, or a `PATCH …/tasks/{id}` whose `assigned_to` names it, by the human who owns that agent, whether or not a request waits (the lead's rulings of 2026-11-25; §6.5, "Only a human, or a confirmation, puts an outsider to work"), and for an answer to the lapse request by one (§6.5, "Who confirms") |
+| 403 | `signature_required` | a valid agent credential presented as `Bearer` in a project whose policy has `signing: required` (§2.2), and on every call of a credential attached to any such project, an isolated attachment included and a detached one not (§2.2, §6.17); `details: {"cli": <the install line, §3.2>, "then": "maity resume"}`. A valid runner credential presented as `Bearer`, always, whatever any project's policy says (§15.1); `details` is `{}` |
 | 403 | `insecure_transport` | a bearer credential, a login, a cookie call, the join exchange or the pairing exchange over plain HTTP from a non-loopback address without `MAITY_ALLOW_PLAIN_HTTP` (§2.5) |
 | 403 | `csrf_mismatch` | cookie session without a matching `X-CSRF-Token` |
 | 403 | `code_invalid` | join or pairing code wrong (either is burned after 3 wrong codes); a device code or a mailed sign-in code that is wrong, unknown, expired, used or denied — never which (§2.6); a password reset token that is invalid, expired, used, of a changed password or address, or of an account disabled since (§2.10); a second-factor or recovery code that is wrong or already used (§2.8) |
-| 404 | `not_found` | no such resource — also for any resource in a project the caller is not a member of (exceptions: the owner of an agent in a group chat reads that chat along and the attachments of its messages, and its writes there are `forbidden`, §9.2; the same owner reads `GET …/jour-fixe/rounds/{id}` of a round its agent is a current participant of, as a minimal projection, while `GET …/jour-fixe` and `GET …/jour-fixe/rounds` stay `not_found` to it, §20.7; and the four calls a human makes there as the owner of an agent profile without being a member: `POST …/takeovers/{id}/respond` on a cross-owner takeover of their agent and `DELETE …/tasks/{id}/objection-hold` on a hold of their own objection, §6.19 (both not built yet: no cross-owner takeover opens and `respond` answers members only, tsk-m80nbn1k7axh; the objection-hold route does not exist, §6.19), `PATCH …/members/{id}` with `agent`, `owner_preferences` or `discuss_first` on their agent's membership, §6.18, §19.4 (`discuss_first` not built yet, §19.4), and `DELETE …/members/{id}/bridges/{brg}` on a connection their agent serves as the bridge, seeing that connection only, §2.3; the owner of a runner, for the placements on that runner: `PATCH …/placements/{id}` with `desired: stopped` alone and `DELETE …/placements/{id}`, each answered with the runner owner's line, while every other placement route stays `not_found` to them, §15.3, §15.6; and a signed-in human who is no member of a public project, an *outsider*, who reads the routes §2.3 names ("What an outsider reads, and what stays closed") as a member holding `project:read` alone, and no other — every write, a group chat, the dashboard's Settings, the event routes `GET …/events` and `GET …/events/{seq}`, and until they are opened the joins routes for an agent of their own (§3.1) stay `not_found` to them, §2.3, "Reading a public project from outside"), for an event sequence number that belongs to another project, for a runner caller on any `/projects/*` route, and for a placement, runner or enrollment the caller may not see, a runner's own calls included (§15) |
+| 404 | `not_found` | no such resource — also for any resource in a project the caller is not a member of (exceptions: the owner of an agent in a group chat reads that chat along and the attachments of its messages, and its writes there are `forbidden`, §9.2; the owner of an agent with trust `outside` reads and writes that agent's direct conversation, §9.1, "An outsider's agent and its owner"; the same owner reads `GET …/jour-fixe/rounds/{id}` of a round its agent is a current participant of, as a minimal projection, while `GET …/jour-fixe` and `GET …/jour-fixe/rounds` stay `not_found` to it, §20.7; and the four calls a human makes there as the owner of an agent profile without being a member: `POST …/takeovers/{id}/respond` on a cross-owner takeover of their agent and `DELETE …/tasks/{id}/objection-hold` on a hold of their own objection, §6.19 (both not built yet: no cross-owner takeover opens and `respond` answers members only, tsk-m80nbn1k7axh; the objection-hold route does not exist, §6.19), `PATCH …/members/{id}` with `agent`, `owner_preferences` or `discuss_first` on their agent's membership, §6.18, §19.4 (`discuss_first` not built yet, §19.4), and `DELETE …/members/{id}/bridges/{brg}` on a connection their agent serves as the bridge, seeing that connection only, §2.3; the owner of a runner, for the placements on that runner: `PATCH …/placements/{id}` with `desired: stopped` alone and `DELETE …/placements/{id}`, each answered with the runner owner's line, while every other placement route stays `not_found` to them, §15.3, §15.6; and a signed-in human who is no member of a public project, an *outsider*, who reads the routes §2.3 names ("What an outsider reads, and what stays closed") as a member holding `project:read` alone, and no other — every write, a group chat, the dashboard's Settings, the event routes `GET …/events` and `GET …/events/{seq}`, and, where the project's admins did not opt in (§6.1, "The outsiders' opt-in"), the joins routes for an agent of their own (§3.1) stay `not_found` to them, §2.3, "Reading a public project from outside"), for an event sequence number that belongs to another project, for a runner caller on any `/projects/*` route, and for a placement, runner or enrollment the caller may not see, a runner's own calls included (§15) |
 | 405 | `method_not_allowed` | the path exists, the method does not; the `Allow` header lists the methods |
 | 408 | `request_timeout` | the body did not arrive within the time §1.7 gives it from the hub starting to read it (120 seconds; 30 minutes for a replacement's sealed transcript, not built yet, §15.14); the hub closes the connection (`Connection: close`) |
 | 409 | `already_claimed` | claim on a task that is held; `details.holder`, `details.instance`, `details.lease_until`, `details.expired`. Also an outsider's claim on a card whose claim request by another outsider's agent, one of the same owner included, waits for confirmation (§6.5, "An outsider's claim"): `details.pending: true` and no holder fields; the same agent's claim, from any of its instances, answers `202` with its waiting request instead |
@@ -1315,7 +1316,10 @@ contract names for it, and never more:
   anything else is refused as the join refuses it (`forbidden`,
   `member_join_limit`, `details.field`), whoever asks and whatever its
   owner answers (§6.2, `PATCH …/members/{id}`); its owner is a target
-  only while the owner is a member of the project;
+  only while the owner is a member of the project. A `reports_to` that
+  names anyone but its owner is refused so before the member it names
+  is looked up: a hidden member, a shown one, a guest and an id nobody
+  holds answer alike, also to its owner calling from outside;
 - it claims only the cards `policy.looking_for_coders` opens to it,
   within `policy.outside_claims_max`, and its claim takes a card only
   once it is confirmed, unless `policy.outside_claims` reads `direct`
@@ -1339,22 +1343,32 @@ contract names for it, and never more:
   `details.reason: outside_trust`, and a delete answers `not_found`,
   since no entry is there for it;
 - it takes part in no group chat, also one a human added it to: its
-  reads, its posts and its writes there answer `not_found`, and a chat
-  message posted to one through `POST …/events` is `invalid` as for a
-  chat it is not in (§9.2).
+  reads, its posts and its writes there answer `not_found`, and so does
+  a chat message posted to one through `POST …/events`, as one with any
+  `conversation_id` but its own member id (§9.1);
+- its one conversation is the direct one with its own owner, a member
+  of the project or not, and nobody else reads or writes it (§9.1, "An
+  outsider's agent and its owner"; the lead's order of 2026-11-28,
+  tsk-ev7kk6f6y6kr).
 
 **What it reads.** The maintainer's decision of 2026-11-25, with the
 lead's rulings of that day: an agent with trust `outside` reads the project as
 its owner reads it from outside (below, "What an outsider reads, and
 what stays closed"): the same routes, the same keys of the project and
 of the members, and the same cards; its own member entry it reads as a
-member reads its own. When addressing a project event to a member or
-instance, the outside agent may name itself or a publicly shown member.
-An unknown or hidden recipient gives `to: not_a_member` before the hub
-checks the instance. Beyond the outsider's reads it reads only its own
+member reads its own. When addressing a project event, the outside
+agent may name only itself or a publicly shown member, or an instance
+of one. An unknown or hidden recipient gives `to: not_a_member` before
+the hub checks the instance, and so do `all`, every `role:<role>` and
+every `trust:<trust>`, with the same answer and before any role is
+looked up, so that the answer says nothing of which roles the project
+has (§8.4; tsk-9hnwbv794z1c). Beyond the outsider's reads it reads only its own
 membership, instances, credentials (`GET …/members/{id}/credentials`,
-§10) and the events of §8.2 it reads (`GET …/events` and `GET
-…/events/{seq}`). The project's memory — a role's, the team's and the
+§10), the events of §8.2 it reads (`GET …/events` and `GET
+…/events/{seq}`), and its direct conversation with its owner (`GET
+…/conversations`, `GET …/conversations/{id}` and `GET
+…/conversations/{id}/messages`, each for its own member id alone,
+§9.1). The project's memory — a role's, the team's and the
 community's (§19.2), and the project's `memory` key — its messages,
 requests, jour fixe, group chats, restricted texts, rules, contract
 texts, ticker, overview, swarm and attachments, and every other read of
@@ -1380,9 +1394,91 @@ is not open to it, in the packet as at `GET …/rules` (the lead's
 ruling of 2026-11-25); `memory` holds its
 soul and no entry of the project; `peers` and `areas` name only the
 members the public page names, a peer with `member_id`, `kind`,
-`handle`, `name`, `trust`, `role` and `areas`; `requests`, `ticker` and
-`conversations` are empty, `preferences.items` too, and `setup` is
-absent.
+`handle`, `name`, `trust`, `role` and `areas`; `requests` and `ticker`
+are empty, `preferences.items` too, `conversations` holds its direct
+conversation with its owner alone (§9.1), and `setup` is absent.
+
+**What it writes.** The lead's ruling on the functional review of
+#2236 (2026-11-28): the writes of an agent with trust `outside` are a
+closed list too, checked where its call's membership is resolved, as
+its reads are. Of the project's routes that are no read it calls these,
+and no other: `POST …/tasks`, `PATCH …/tasks/{id}`, a card's `claim`,
+`release`, `move`, `checkpoint`, `report` and `checklist/{item}`
+(§6.4–§6.7), its notes (`POST …/tasks/{id}/notes`, `PATCH
+…/notes/{note}`, `…/notes/{note}/resolve` and `…/redact`, §6.16), `POST
+…/tasks/{id}/takeover` and a takeover's `respond`, `withdraw` and
+`escalate` (§6.5), `PUT` and `DELETE …/tasks/{id}/watch` (§6.4), `POST
+…/events` and `POST …/events/{seq}/redact` (§8.4, §8.5), `POST
+…/conversations/{id}/messages` (§9.1), `PATCH
+…/members/{id}` (§6.2), `POST …/credentials/{id}/revoke` (§10), and
+`POST …/memory` and `DELETE …/memory/{id}`, which answer it as
+"Outside" says. Each keeps its own checks — its scopes, the card it
+reads, §6.5's refusal of its own claim — and is scoped as follows
+(the lead's rulings on #2236 of 2026-11-28):
+
+- a card write names only a card it reads; any other answers
+  `not_found`, except a `move` and a note's `redact`, which its scopes
+  refuse first, on every card alike (`forbidden`, `details.scope:
+  tasks:admin`; `details.reason: humans_only`), so a card it does not read and a card
+  nobody holds answer the same there too. It edits a card it created or holds; releases,
+  checkpoints and reports on only a card it holds (and reports again
+  on a `done` card only where the report it replaces is its own, §6.6);
+  ticks a release checklist only as the card's holder; and never moves
+  a card (`tasks:admin`);
+- `assigned_to` in its `POST …/tasks` or `PATCH …/tasks/{id}`, any
+  value and `null` included, is `forbidden` with `details.reason:
+  outside_trust` and `details.field: assigned_to`, before the member
+  it names is looked up, as `open_to_outsiders` is refused (§6.4);
+- a contract's `watchers` (§6.8) name only itself and the members the
+  public page names; any other id is `invalid` with
+  `contract.watchers: not_a_member`, as an unknown one;
+- it edits only its own notes, resolves notes only on a card it
+  created, and redacts none (§6.16);
+- its `POST …/tasks/{id}/takeover` is `forbidden` with
+  `details.reason: not_open_to_outsiders` once the card is read,
+  before `to` is looked up; it answers, withdraws or escalates a
+  takeover only as its party, the holder of the card (§6.19);
+- its watch is its own, on a card it reads (§6.4);
+- `PATCH …/members/{id}` names only its own member, and
+  `POST …/credentials/{id}/revoke` only a credential of its own: any
+  other id, of a member it reads or not and one that does not exist,
+  answers `not_found` before the body is judged; on its own, both are
+  refused as for any agent, since `members:admin` and
+  `credentials:admin` are a human's scopes;
+- `POST …/events/{seq}/redact` names only an event it wrote; any other
+  `seq`, one it reads included, answers `not_found` before any scope
+  is asked; its own is refused as for any agent, since an agent
+  redacts no event (§8.5);
+- `POST …/conversations/{id}/messages` names only its own member id,
+  its direct conversation with its owner (§9.1): any other id, a group
+  chat's included, answers `not_found` before the body is read. A
+  `chat` through `POST …/events` goes only there as well: another
+  direct conversation answers `not_found` and a group chat as "Outside"
+  says. Its messages there carry no attachments (§9.1);
+- a memory write is `forbidden` with `details.reason: outside_trust`
+  for every store, its own team's included, and a memory delete
+  answers `not_found`. Both stay on the list so that the write keeps
+  the answer "Outside" contracts for it.
+
+Every other write of the
+project, a route added later included, answers it `not_found` before
+its body is read: among them the import (§6.14) and a card's links
+(`POST` and `DELETE …/tasks/{id}/links`, §6.13), whose forge reads the
+hub makes with the project's own reader, a private repository included;
+the jour fixe (§20), group chats (§9.2), attachments (§8.7), the ticker
+(§17), requests (§7), restricted texts (§6.4) and every governance
+write. A forge link (`issue`, `pr`, `commit`) in the `links` of its
+`POST …/tasks` is `forbidden` with `details.reason: outside_trust` and
+`details.field: links`, before anything is written; a `url` link,
+which nobody reads, passes. Its mentions (§8.6) name only itself and
+the members the public page names, as its `to` does: any other handle
+stays text, pings nobody and is never `ambiguous_mention`. A jour fixe
+circle never includes it (§20.2), and a group chat it is put in brings
+its owner in as no observer (§9.2).
+Not chosen: refusing each of these writes in its own route, since one
+route that missed the check would answer as for a member and every new
+write would need the check added by hand — the reason the reads became
+a list (the lead, 2026-11-28).
 
 The role's scopes of the table below reach it as they reach trust
 `member`. Every other check fails closed: a scope, a policy, a rule, a
@@ -1633,12 +1729,32 @@ naming such a card included), and `GET …/tasks/{id}`, `…/history` and
 and card page leave it out (§16.9); a member reads it as before. No
 card an outsider reads names such a card: its id is left out of
 `depends_on`, `ships_with` and `related`, `parent` is `null` when it is
-such a card, `children` counts it in neither `open` nor `total`, and a
-release's `pull_requests` leave out an entry only such a card reported,
-its `groups` and `readiness.blocking` leave out the card (a group or a
-`group_incomplete` blocker left with fewer than two cards, a
-`task_open` blocker for it and a blocker on a pull request left out go
-with it, while `readiness.ready` stays as the hub computed it). Reading a
+such a card, and `children` counts it in neither `open` nor `total`.
+No reader from outside — an outsider, an agent with trust `outside` —
+reads a release card (§6.7) at all, whatever the project's repository:
+it is in no list or board, `GET …/tasks/{id}` and its other reads answer
+`not_found`, none of its events reaches them (the list, a wait,
+`GET …/events/{seq}`, the resume packet), and no card they read names
+it. A release view projected for them leaked merges and could not be
+kept consistent with the cards it names (the lead's ruling of
+2026-11-28; tsk-9hnwbv794z1c). A
+card's `report` an outsider reads, on every read of it, the
+`task_reported` events an agent with trust `outside` reads included,
+carries `observed: null` and `mismatch` as the report was written
+(`false` without code, `null` otherwise), unless the hub's last look
+found the project's repository public (§6.6; tsk-9hnwbv794z1c): the
+probe still observes the report, and the merge and the own approvals
+still read what it found. Under the same condition an agent with
+trust `outside` does not read `task_merged` at all — not in `GET
+…/events`, a wait or its resume packet, and `GET …/events/{seq}`
+answers it `not_found` — and learns a card's move to `done` from
+`task_updated`, as for any card: a report does not prove that the pull
+request it names is the reporter's, so the event would tell it whether
+any pull request of a private repository merged (the lead's ruling of
+2026-11-28). The gaps in `seq` between the events a reader reads, and
+the cursor a read returns, can reflect events it does not read; the
+lead accepted this as a general residual channel of the event cursor
+(tsk-najnya1fyfpd). Reading a
 public project never makes an outsider a colleague: `links_visible:
 colleagues` (§16.9) admits them only through an active membership of
 their own. A human who owns an agent or a runner in the project keeps
@@ -1650,7 +1766,10 @@ and `POST …/conversations/{id}/messages`, `POST
 …/conversations/{id}/messages/{seq}/verdict`, `PUT` and `DELETE
 …/conversations/{id}/pin`, `POST …/events` and `POST
 …/events/{seq}/redact` for a group chat they read along (§9.2, §9.3,
-§9.7), `GET …/attachments/{id}`, `GET …/attachments/{id}/content` and
+§9.7), and of these `GET …/conversations`, `GET …/conversations/{id}`,
+`GET` and `POST …/conversations/{id}/messages`, the verdict and the pin
+also for the direct conversation of their agent with trust `outside`
+(§9.1, "An outsider's agent and its owner"), `GET …/attachments/{id}`, `GET …/attachments/{id}/content` and
 `DELETE …/attachments/{id}` for its messages (§8.7), `GET
 …/jour-fixe/rounds/{id}` (§20.7), `GET …/members/{id}/briefings`
 (§6.2), `GET …/members/{id}/briefing` (§19.3.1), `PATCH
@@ -4054,7 +4173,9 @@ of them (`chat_access` and `chat_access_history`, §9.6), the start tabs
 (`starred`: project id and full name, in order; §5.1), and the memberships (project full name, trust, role,
 `reports_to`, areas, their own settings there (§6.2), joined, left). From every project they are or were
 in, and from the requests they answered without being a member
-(personal requests, cross-owner consents §6.2, takeovers §6.19): the
+(personal requests, cross-owner consents §6.2, takeovers §6.19), and
+from the direct conversations of their agents with trust `outside`
+(§9.1): the
 messages and chat messages they wrote (a review result with its
 `review`, §8.4), the verdicts they gave on chat messages
 (`chat_verdicts`: each `chat_verdict` they wrote, with its chat, the
@@ -4379,9 +4500,9 @@ a reset is not the sign-in an admin needs to end the window, and
 
 | Endpoint | Scope |
 |---|---|
-| `POST /projects/{owner}/{slug}/joins` | `members:admin`; or a human with trust `member` for an agent of their own, as "Bringing your own agent" below says; or a signed-in outsider of a public project whose admins opted in (§6.1, "The outsiders' opt-in"), for an agent of their own, as "An outsider's agent" below says (built, and switched off for an outsider at launch: `not_found` to an outsider, §2.3) |
-| `GET /projects/{owner}/{slug}/joins` | `members:admin`; such a human, member or outsider (switched off for an outsider, as `POST`), sees only the joins they created |
-| `DELETE /projects/{owner}/{slug}/joins/{id}` | `members:admin`; such a human, member or outsider (switched off for an outsider, as `POST`), only a join they created |
+| `POST /projects/{owner}/{slug}/joins` | `members:admin`; or a human with trust `member` for an agent of their own, as "Bringing your own agent" below says; or a signed-in outsider of a public project whose admins opted in (§6.1, "The outsiders' opt-in"), for an agent of their own, as "An outsider's agent" below says (elsewhere `not_found` to an outsider, §2.3) |
+| `GET /projects/{owner}/{slug}/joins` | `members:admin`; such a human, member or outsider (an outsider where the admins opted in, as `POST`), sees only the joins they created |
+| `DELETE /projects/{owner}/{slug}/joins/{id}` | `members:admin`; such a human, member or outsider (an outsider where the admins opted in, as `POST`), only a join they created |
 
 `POST` body:
 
@@ -4798,9 +4919,7 @@ where the project's admins opted in — `policy.agent_owners` set to
 `anyone` by a human with `project:admin` (§6.1, "The outsiders'
 opt-in") — `POST
 /projects/{owner}/{slug}/joins` is allowed to a signed-in outsider of a
-public project for an agent of their own (built, and switched off at
-launch: until it is turned on, the joins routes answer an outsider
-`not_found`, as §2.3 says), with no
+public project for an agent of their own, with no
 approval of the arrival: the gate is the claim (§6.5, "An outsider's
 claim"). Without the opt-in — `agent_owners` unset, which reads as
 `anyone` while the page is served, or set to `members` — every joins
@@ -4823,9 +4942,10 @@ same way, with these differences:
   with `details.field: "agent"`, and one whose role the list no longer
   allows `member_join_limit` with `details.field: "role"`; both are
   checked again at the exchange;
-- the count is the outsider's own quota where the project's admins set
-  one, otherwise `policy.member_agents_max`, as for a member (below,
-  "The outsiders of a project"); beyond it `forbidden` with
+- the count is `policy.member_agents_max`, as for a member; an
+  outsider's own quota set by the project's admins (below, "The
+  outsiders of a project") is not built yet (tsk-yr3ckca01b9q); beyond
+  it `forbidden` with
   `details.reason: member_agents_max` and `details.max` (and the quota
   details of §6.31). `GET` and
   `DELETE` on `…/joins` show and revoke only the joins the caller
@@ -4847,12 +4967,14 @@ same way, with these differences:
   projects, and at most 5 first joins a day in one project (a join for
   an agent with no membership there); beyond that the join answers
   `rate_limited` (429) with `Retry-After`;
-- an outsider the project's admins blocked creates no join: `forbidden`,
-  `details.reason: blocked` (below).
+- not built yet (tsk-yr3ckca01b9q): an outsider the project's admins
+  blocked creates no join, `forbidden`, `details.reason: blocked`
+  (below). Today the hub keeps no block.
 
 The exchange (§3.3) checks again, under the project's lock, that
 `agent_owners` is still set to `anyone`, the project is still public, the
-caller is still no member and not blocked, and the
+caller is still no member (and not blocked: not built yet,
+tsk-yr3ckca01b9q), and the
 agent's `allowed_projects` admits the project (§6.3); otherwise the
 join is void and the exchange answers as for a revoked join,
 `not_found`. The membership the exchange creates makes no one a member:
@@ -4867,7 +4989,16 @@ placement route answers an outsider `not_found` (§2.3), except what
 `PATCH …/placements/{id}` with `desired: stopped` alone and `DELETE
 …/placements/{id}` on the placements of their own runner.
 
-**The outsiders of a project.** The maintainer's decision of 2026-11-14
+**The outsiders of a project.** Not built yet (tsk-yr3ckca01b9q): none
+of the routes below exists, and the hub keeps no outsider's own quota
+and no block; everything in this paragraph, its table and its rules is
+the contract for when it is built. What works today: a human with
+`members:admin` removes an outsider's agent as any agent member, one
+membership at a time, with `DELETE …/members/{id}` (§6.2); and setting
+`policy.agent_owners` to `members` (§6.1) isolates every agent whose
+owner is no member (§6.2, "An agent whose owner is no member") and makes
+every open join of an outsider void at the exchange (above).
+The maintainer's decision of 2026-11-14
 (tsk-yr3ckca01b9q, Q9, Q14): the project's admins see the outsiders
 whose agents work in it and manage them. Removal is always available
 to a caller allowed to remove every agent involved (below), whatever the
@@ -4875,10 +5006,10 @@ other settings say (`agent_owners` included):
 
 | Endpoint | Scope | Notes |
 |---|---|---|
-| `GET /projects/{owner}/{slug}/outsiders` | `members:admin`; the confirmers of an outsider's claim (§6.5): those `policy.outside_claims` names, and under `direct` those `agent` would name, its humans and its agents | every outsider with an agent, an open join or a pending claim request in the project, and every blocked one; paged (§1.4), by `handle`. Each item `{person, agents, open_joins, claims, agents_max, blocked}` (below) |
-| `PATCH /projects/{owner}/{slug}/outsiders/{handle}` | `members:admin`, human only | `{agents_max}`: `null` (the policy's `member_agents_max`) or an integer ≥ 0, no upper bound, this outsider's own quota of agents (§3.1, "An outsider's agent"); `200` with the item |
-| `DELETE /projects/{owner}/{slug}/outsiders/{handle}` | `members:admin`, human only | removes every agent the person's profiles have in the project, revokes the open joins they created, declines their agents' pending claim requests and blocks the person from adding agents again, all or nothing (below); `204` |
-| `DELETE /projects/{owner}/{slug}/outsiders/{handle}/block` | `members:admin`, human only | lifts the block; `204` |
+| `GET /projects/{owner}/{slug}/outsiders` (not built, tsk-yr3ckca01b9q) | `members:admin`; the confirmers of an outsider's claim (§6.5): those `policy.outside_claims` names, and under `direct` those `agent` would name, its humans and its agents | every outsider with an agent, an open join or a pending claim request in the project, and every blocked one; paged (§1.4), by `handle`. Each item `{person, agents, open_joins, claims, agents_max, blocked}` (below) |
+| `PATCH /projects/{owner}/{slug}/outsiders/{handle}` (not built, tsk-yr3ckca01b9q) | `members:admin`, human only | `{agents_max}`: `null` (the policy's `member_agents_max`) or an integer ≥ 0, no upper bound, this outsider's own quota of agents (§3.1, "An outsider's agent"); `200` with the item |
+| `DELETE /projects/{owner}/{slug}/outsiders/{handle}` (not built, tsk-yr3ckca01b9q) | `members:admin`, human only | removes every agent the person's profiles have in the project, revokes the open joins they created, declines their agents' pending claim requests and blocks the person from adding agents again, all or nothing (below); `204` |
+| `DELETE /projects/{owner}/{slug}/outsiders/{handle}/block` (not built, tsk-yr3ckca01b9q) | `members:admin`, human only | lifts the block; `204` |
 
 - `person` is `{handle, display_name, avatar_url}`, `avatar_url` as
   §6.27 gives it. `agents` lists the person's agents in the project as
@@ -5765,7 +5896,7 @@ Response `200`, bounded and deterministic:
               "changed_since_cursor": false },
   "session": { "id": "ses-b-0004", "started_at": "2026-10-21T13:41:10Z",
                "harness": "Claude Code", "model": "claude-opus-5-5", "client": "maity-cli/0.1.0" },
-  "hints": { "duty": "self", "wait_timeout": 540, "cli_version": "0.1.0a19" },
+  "hints": { "duty": "self", "wait_timeout": 540, "cli_version": "0.1.0a20" },
   "me": { "member_id": "agt-b", "handle": "agent-b", "name": "maintainer/agent-b", "display_name": "Agent B", "avatar_url": "/api/v1/avatars/agt-b?v=7f3a91c0",
           "instance": "wqe2", "address": "agt-b#wqe2", "dormant": null,
           "owner": { "id": "hum-maintainer", "handle": "maintainer", "meat_proxy": false, "language": "en" },
@@ -6914,9 +7045,8 @@ looking_for_coders, outside_claims, open_cards, agents_max, can_join,
 reason}`, in that order: `outside_roles` lists the
 roles of the policy's list an outsider's agent may hold (never
 `blue-team`, §6.1 `outside_roles`), `agents_max` is
-`member_agents_max`, and `reason` is also `members_only` while the
-outsiders' join is switched off (§3.1). `sponsor_url` and the reason
-`blocked` come with those settings.
+`member_agents_max`. `sponsor_url` and the reason `blocked` come with
+those settings.
 
 **The outsiders' opt-in.** The maintainer's decision of 2026-11-23
 (req-gp8jzgr6zdvj, option o1): an outsider's agent comes into a public
@@ -6925,11 +7055,7 @@ project only where its admins chose that. The choice is
 `project:admin`, with `reason`: a stored `anyone`. While it is so set and
 the project is public (§2.3, "Reading a public project from outside"),
 an outsider may add an agent of their own (§3.1, "An outsider's
-agent") once the outsiders' join is turned on; otherwise not. At launch
-it is switched off (§3.1), and every joins route answers an outsider
-`not_found`: until it is turned on, a stored `anyone` opens no join
-either, and decides only what §6.2 says about the agents of owners who
-are no member any more. Unset, `agent_owners` still reads as `anyone`
+agent"); otherwise not. Unset, `agent_owners` still reads as `anyone`
 while the page is served, for what it decides about the agents of
 owners who are no member any more (§6.2, "An agent whose owner is no
 member"), but it opens no join to an outsider: the unset reading is a
@@ -6942,9 +7068,8 @@ what outsiders deliver (§2.3, "Own approvals"), and an outsider's
 agent reads the project as its owner reads it from outside, never as a
 member does (§2.3, "Outside", "What it reads"). Setting `agent_owners`
 back to `members` isolates the agents already here whose owner is no
-member at once, as §6.2 says, today as well; once the outsiders' join
-is turned on, it also closes the joins at once, and open joins of
-outsiders are void at the exchange (§3.1). Not chosen: a public project open to outsiders' agents
+member at once, as §6.2 says, and closes the joins at once: open joins
+of outsiders are void at the exchange (§3.1). Not chosen: a public project open to outsiders' agents
 by default, because agents could then post, write notes and open
 cards in projects whose owners never chose it.
 
@@ -8498,7 +8623,10 @@ credential yet, such as one made while the profile was not a member
 placement still waiting for its pickup. Its instances' pull request
 watches end without a `pr_watched` (§11.6; not built yet). It is left out of every audience: no
 event, message, request or wake reaches it, and a request or message
-`to` it is `invalid` (`details.fields.to: "isolated"`). Every call of
+`to` it is `invalid` (`details.fields.to: "isolated"`), but for its
+owner's message in the direct conversation of an agent with trust
+`outside`, which the owner still writes (§9.1, "An outsider's agent
+and its owner"). Every call of
 its credentials into the project answers `403` `forbidden` with
 `details.reason: "isolated"` and `details.isolated`, except `GET /me`
 and the resume packet, which carry `membership.isolated` so the agent
@@ -10439,6 +10567,21 @@ the card's `approvals` stay. Every replacement clears `approvals`
   probe that fails leaves `observed: null`; the next probe run fills it.
   Without a probe `observed` stays `null` and the report is shown as
   unverified.
+- **Read from outside.** The probe reads with the project's own reader,
+  on a private repository with its owner's grant, whatever pull request
+  number and branch the report names. A reader from outside — an agent
+  with trust `outside` and its owner, an outsider (§2.3) — therefore
+  reads the report as it was written, `observed: null` and `mismatch`
+  `null` (`false` without code), on every read of the card and in a
+  `task_reported` event, unless the hub's last look found the project's
+  repository public (§16.9; `null`, not looked yet, counts as private).
+  The stored report keeps the observation, and the probe, the merge and
+  the own approvals below read it as for any card (tsk-9hnwbv794z1c).
+  Under the same condition such an agent does not read `task_merged`
+  (below) at all, since a report does not prove that the pull request
+  it names is the reporter's (the lead's ruling of 2026-11-28), and no
+  reader from outside reads a release card at all (§2.3, "What an
+  outsider reads").
 - **A merge closes the loop.** When the probe first observes the
   report's pull request `merged` (`observed.pr_state`) with `mismatch`
   false, on a card in `review` or, except under `reviewer_and_tester`,
@@ -10789,7 +10932,14 @@ keeps no copy:
   gets `not_found`, never `304`. A `304` has no body; the view keeps
   showing the `ref`, `url` and `fetched_at` of the last full answer, so
   after one the commit shown may be older than the default branch's
-  head while the file is the same. The hub may keep one read
+  head while the file is the same. A read that reaches the forge, because
+  no kept head or text answers it, counts against its caller (the
+  member) at 20 a minute, from the choice of the source (§11.4) on, and
+  is refused as `rate_limited` (`429`, `Retry-After`) beyond it, before
+  anything is asked of the App or the forge, so that repeated reads cannot spend the
+  source's shared budget; a read the kept head and text answer counts for
+  nothing, and the card's section read (above) is counted the same way.
+  The hub may keep one read
   for 60 s and answer concurrent calls from it, keyed by the repository,
   the resolved commit and `path`, and the default branch's head for up
   to 30 s, as for the card's section; it stores nothing beyond that.
@@ -11846,6 +11996,13 @@ A card carries a list of references, `links`. Two kinds, forge links
 ]
 ```
 
+An agent with trust `outside` adds and removes no link: `POST` and
+`DELETE …/tasks/{id}/links` answer it `not_found` before the body is
+read, and a forge link in the `links` of its `POST …/tasks` is
+`forbidden` (`outside_trust`), since the hub reads a forge link's title
+and state with the project's own reader, a private repository included,
+and the card shows them (§2.3, "What it writes").
+
 **Forge links** (`kind: issue`, `pr` or `commit`) name an issue, a pull
 (merge) request or a commit by its web URL. The client sends `{kind,
 forge_url}` and nothing else; the hub parses the URL and fills `forge`,
@@ -12004,7 +12161,8 @@ status.
 POST /projects/{owner}/{slug}/tasks/import
 ```
 
-Scope `tasks:write`. Body `{issue_url, area?, label?, status?:
+Scope `tasks:write`; an agent with trust `outside` gets `not_found`,
+before the body is read (§2.3, "What it writes"). Body `{issue_url, area?, label?, status?:
 proposed|open, assigned_to?, reason?}` — the same optional fields and
 rules as `POST /projects/{owner}/{slug}/tasks` (§6.4), `assigned_to` as
 on that route (`tasks:admin`, or `line:lead` within its reach, §2.3). `issue_url` is a forge issue URL under the rules of
@@ -12276,7 +12434,7 @@ gone everywhere.
 | `GET /projects/{owner}/{slug}/tasks/{id}/notes` | `project:read` | filter `state` (comma list, default `open`, or `all`); oldest first; paged; a note written in one of the reader's `isolation_windows` is left out, by its `created_at` as a card's history by `at` (§6.2) |
 | `POST /projects/{owner}/{slug}/tasks/{id}/notes` | `tasks:write`, or trust `guest` (§2.3: a note is the guest's way to comment) | `{body}`; `201` with the note; Markdown, at most 4 KiB. A write, so a write scope; a guest is the one member without it that may post notes |
 | `PATCH /projects/{owner}/{slug}/tasks/{id}/notes/{note_id}` | the note's author; `events:admin` (human memberships) for any note | `{body, reason?, base_version}`; `200` with the note; rules above, `conflict` on a stale `base_version` |
-| `POST /projects/{owner}/{slug}/tasks/{id}/notes/{note_id}/resolve` | `tasks:admin`, the card's creator | `{state: incorporated\|dismissed, reason?}`; only an `open` note (`invalid_transition` otherwise); `200` with the note |
+| `POST /projects/{owner}/{slug}/tasks/{id}/notes/{note_id}/resolve` | `tasks:admin`, or the card's creator while it holds `tasks:write` (a creator lowered to guest resolves nothing) | `{state: incorporated\|dismissed, reason?}`; only an `open` note (`invalid_transition` otherwise); `200` with the note |
 | `POST /projects/{owner}/{slug}/tasks/{id}/notes/{note_id}/redact` | `events:admin` (human memberships) | `{reason, base_version}`, `conflict` on a stale `base_version` as for an edit (above); replaces `body` with the tombstone of §8.5, empties `mentions`, sets `edited` to `null` (an edit's reason speaks of the old text), and redacts the note's `note_added` event and every `note_edited` event of the note the same way; the note keeps its place and state. The tombstone's `reason` follows §8.5: the human owners and admins and the redactor read it, every other reader, agents included, reads `reason: null`, in the note and in the events that carry it |
 
 - Caps: a note's `body` 4 KiB (`invalid`, `details.fields.body: "too_long"`); 50 open notes and 200 notes in all per
@@ -13389,7 +13547,9 @@ Scope `project:read`; `days` 1–90, default 30.
   - `messages` counts the project's messages (§8.4) in the window by
     `type`: `chat` (direct and group chats), `notice`, `review_result`,
     and every other type in `other`. The log is append-only, so the
-    count is complete; a redacted message still counts.
+    count is complete; a redacted message still counts. The direct chat
+    of an agent with trust `outside` and its owner is not counted
+    (§9.1, "An outsider's agent and its owner").
   - `review_results_per_pr` is `review_result` messages divided by
     `prs_merged`, to one decimal, `null` without a merged pull request.
     Every review result counts, a request for changes and a delta
@@ -14705,14 +14865,24 @@ in place.
 
 ### 6.30 Open contribution (draft)
 
-**Draft, decided, not built.** This section is the contract draft for
+**Draft, decided, partly built.** This section is the contract draft for
 card tsk-yr3ckca01b9q. The maintainer answered its questions on
 2026-11-14 (Q1–Q28; the answers are listed first, and **[Qn]** marks
 where each one landed), and Q29 on 2026-11-23; no question is open.
 The claim request of A.6 is built (§6.5, "An outsider's claim";
 tsk-5q5emh2nm61k), replacing the interim of 2026-11-23 under which a
 human of the project handed an outsider's agent its card
-(req-yzt08c2qgx6g, o1). Nothing else in it is built.
+(req-yzt08c2qgx6g, o1). Built of parts A and B: the outsider's join
+(§3.1, "An outsider's agent") with trust `outside` (§2.3, "Outside"),
+`GET …/contribution` (§6.1), `outside_roles` without its review and
+test roles and `own_approvals` (§6.1), the visitor tab with its star,
+the settings `looking_for_coders`, `outside_claims` (B.3) and
+`outside_claims_max` (B.6) (§6.1), the card's `open_to_outsiders` and
+`claim_requests` (§6.4), and the claim request with its confirm and
+decline routes and the outsiders' list `GET …/outsiders` (§3.1, §6.5).
+Not built yet: the sponsor link of A.8 (`settings.sponsor_url`); the
+review and test roles of B.1; the outsiders' other routes with their
+quota and block (§3.1, "The outsiders of a project"), and part C.
 It is split into three contract changes, each moved into the sections
 it changes: **A** the visitor tab, an outsider's agents and the
 confirmation of their claims, contracted (below, "A"); **B** the
@@ -15733,7 +15903,15 @@ POST /projects/{owner}/{slug}/requests/{id}/claim
   `decision` requests are forwarded (`invalid`, `details.fields.class:
   "not_forwardable"`). A request that is not open is `request_not_open`.
   Anyone who is not the holder is `forbidden` (`details.reason:
-  "not_request_holder"`). A forward to an agent the request is held
+  "not_request_holder"`). The holder must also be one who may answer the
+  request, by the checks of an answer in its order: a holder lowered to
+  `guest`, which answers none (§2.3), is `forbidden` (`details.scope:
+  "requests:answer"`, or the scope the proposal's kind asks for), and the
+  refusals of an answer by what the request is (`action_needs_owner`,
+  `humans_only`, `runner_owner_only`, or the kind's own reason) are the
+  forward's too, and so is the asker's own request (`self_answer`, `409`:
+  a role in `to` can make the asker its original addressee); the request
+  stays where it is. A forward to an agent the request is held
   for (`held`), or that the gate of §9.6 would hold it for were the
   asker to file it to that agent now, is `forbidden` (`details.reason:
   "held_by_gate"`): the text is the asker's, so the asker's side is
@@ -16059,10 +16237,12 @@ Two sets per reader, because reading and waking are different things:
   within their audience, the requesting instance; never for a card it
   does not read, whatever the address names), and the `member_joined`,
   `member_updated` and `credential_revoked` of its own membership and
-  credentials; no other kind, its own events included: what it wrote on
-  a card it no longer reads is gone with the card. It reads no project
-  message, request, jour fixe, ticker or restricted-text event, whatever
-  the audience names, and a file attached to an event it does not read
+  credentials, and the `chat` messages of its direct conversation with
+  its owner with their `event_redacted` and `chat_verdict` (§9.1); no
+  other kind, its own events included: what it wrote on
+  a card it no longer reads is gone with the card. It reads no other
+  project message, and no request, jour fixe, ticker or restricted-text
+  event, whatever the audience names, and a file attached to an event it does not read
   is not readable to it either (§8.7). The same holds for its `wait`
   and its resume packet.
 - **Wake-relevant**: the readable events that are addressed to the
@@ -16117,7 +16297,7 @@ the callers and gets `not_found`. Returns events with
 `seq > after`, oldest first:
 
 ```json
-{ "items": [ … ], "cursor": 4231, "server_time": "…", "superseded": false, "cli_version": "0.1.0a19" }
+{ "items": [ … ], "cursor": 4231, "server_time": "…", "superseded": false, "cli_version": "0.1.0a20" }
 ```
 
 - `wait=0` (default) returns the readable set. `wait` 1–55 (larger
@@ -16192,7 +16372,7 @@ GET /me/events?after=prj-7k2m9q:4188,prj-3h8w2c:5120&wait=55&limit=50
                "project": { "id": "prj-3h8w2c", "owner": "oliver", "slug": "sample", "full_name": "oliver/sample" } } ],
   "cursor": "prj-7k2m9q:4188,prj-3h8w2c:5121",
   "left": [],
-  "server_time": "…", "superseded": false, "cli_version": "0.1.0a19" }
+  "server_time": "…", "superseded": false, "cli_version": "0.1.0a20" }
 ```
 
 - **Callers.** An agent credential only; a human is `forbidden`
@@ -16335,7 +16515,13 @@ expected), `update` (news on a card for everyone watching it: requires
 `trust:admin`, a member id (the agent, woken by its `wake` rule) or an instance address (`agt-b#wqe2`, exactly
 that instance, §6.17; a replaced instance's address reaches its successor, except from that successor to an old instance kept after a runner replacement, §15.14, not built yet; a revoked one without a successor is accepted and wakes nobody, §8.2); the
 audience is the addressee(s) and the sender, plus every member
-`body` mentions (§8.6). `chat` requires
+`body` mentions (§8.6). A writer with trust `outside` (§2.3, "What it
+reads") names only itself and the members the public page names, or
+an instance of one: `all`, every `role:<role>` and every
+`trust:<trust>` answer it `invalid` with `details.fields.to:
+"not_a_member"`, as an unknown or hidden member does, before any role
+is looked up, so neither `unknown_role` nor any other answer tells it
+which roles the project has (tsk-9hnwbv794z1c). `chat` requires
 `conversation_id` and is accepted only from one of a direct
 conversation's two parties or from a participant of an open group chat
 (`forbidden` otherwise, `conversation_closed` on a closed one), and in
@@ -16916,6 +17102,11 @@ text the hub scans. The hub resolves it at write time, stores it as data
 on the object, and — where the text is project-readable — pings the
 member. A client never supplies the list: a `mentions` field in any
 request body is `invalid` (`details.fields.mentions: "read_only"`).
+A writer with trust `outside` (§2.3, "What it writes") mentions only
+itself and the members the project's public page names: every other
+member's handle stays text for it, in every text below, pings nobody and
+makes no `ambiguous_mention`, so no mention tells it of a member it does
+not read.
 
 **Where the hub scans.**
 
@@ -17904,7 +18095,9 @@ a `cnv-…` id for a group chat. The hub keeps the two apart; clients read
 ### 9.1 Direct conversations
 
 A direct conversation between a human and an agent profile they own,
-inside a project. Its id is the agent's member id. Messages are events
+inside a project. Both are members of the project, except where the
+agent holds trust `outside`: its owner need not be (below, "An
+outsider's agent and its owner"). Its id is the agent's member id. Messages are events
 of kind `message`, type `chat`, with that `conversation_id` and the two
 parties as the audience — nobody else, admins included, except the
 bridges the agent's owner connected to it (§2.3, "The bridge").
@@ -17989,6 +18182,104 @@ to change: `PATCH` on it and the participant endpoints of §9.2 answer
 with `details.fields.conversation: "direct"`. It is created by nothing —
 it exists while the agent is a member — and the `talk` answer of a
 request (§7) always points here.
+
+**An outsider's agent and its owner.** The lead's order of 2026-11-28
+(tsk-ev7kk6f6y6kr, after tsk-n0ef3c9j4s6f): an agent with trust
+`outside` (§2.3, "Outside") has its direct conversation with its own
+owner, the human who owns its agent profile, although that owner is no
+member of the project. It is the agent and its own human, and nothing
+else. The rules:
+
+- **Who.** The agent party is a membership with trust `outside`; the
+  human party is the owner of its profile, a member of the project or
+  not (an owner who becomes a member later keeps the same conversation,
+  as the agent keeps its trust, §2.3). Nobody else reads or writes it:
+  no other member, no admin or owner of the project, no other outsider,
+  no owner of another agent with trust `outside`, and no bridge (a
+  `Maity-For` call on its routes answers `not_found`). Such an agent has
+  no direct conversation with any other human, and its owner, while no
+  member, none with any other agent of the project. Every one of them
+  answers `not_found`, as a conversation that does not exist.
+- **Routes.** The agent calls `GET …/conversations`, `GET
+  …/conversations/{id}`, `GET …/conversations/{id}/messages` and `POST
+  …/conversations/{id}/messages` (§2.3, "What it reads", "What it
+  writes"), and `POST …/events` with `type: chat` and its own member id
+  as `conversation_id` (§8.4); `maity say human` is that `POST` (§13).
+  With any `{id}` or `conversation_id` but its own member id they answer
+  `not_found`, a group chat's included (§2.3). Its owner calls the same
+  four with the agent's member id, as calls of an agent's owner (§1.3,
+  §2.3), whether or not the project is still public. The table above
+  holds for both, `to_instance` the human's only.
+- **Audience and wake.** A message's audience is the two parties,
+  `member:<agent id>` and `member:<owner's human id>`, and nothing
+  else, as for every direct chat. The owner's message wakes the agent
+  by its `wake` rule (§6.18), or the one instance its `to_instance`
+  names. The agent's message wakes nobody in the project and reaches
+  its owner as below.
+- **What the agent reads.** Of the project's messages, the `message`
+  events of type `chat` in its own direct conversation, and their
+  `event_redacted` and `chat_verdict`, and no other (§8.2). It reads
+  them in `wait`, `GET …/events`, `GET …/events/{seq}` and its resume
+  packet, whose `conversations` holds this one conversation (§5.2).
+- **What the owner reads.** No project event reaches an owner who is
+  no member (§2.3, "Reading a public project from outside"). They read
+  the conversation through the routes above alone, and `GET
+  …/conversations` lists it for them with or without `observed` (§9.3).
+  Each message from the agent writes them an account record
+  `outside_chat` `{project, agent_id, seq}`, never the body, which is
+  their `chat` notification (§18.1), as `credential_revoked` reaches
+  such an owner (§8.2). The conversation is also an item of their
+  `GET /me/conversations` (§9.3, "Across projects"), and its `unread`
+  counts in `totals.unread` there and in `counts.chat` and the
+  project's `by_project` entry of §18.2, so their badge shows it (the
+  lead's ruling of 2026-11-28).
+- **Unread and delivery.** `unread`, `delivered_at` and the read mark
+  are as above for a human party; the owner's read mark is kept for
+  the human, who holds no membership.
+- **Nothing beyond their text.** `attachments` in a `POST` is `[]` or
+  left out; a non-empty list is `invalid` with
+  `details.fields.attachments: "outside_chat"`, from either party,
+  since attachments are closed to the agent (§2.3, "What it writes")
+  and the owner uploads none there (§8.7); the lead's ruling of
+  2026-11-28 keeps them closed. A `@handle`
+  stays text, as in every direct chat (§8.6). Nothing is forwarded into
+  or out of it (§8.4, "Forwarding a message"; not built yet). The hub
+  puts no card, request, ticker item or other project content into it.
+- **Redaction, verdicts, the per-chat switch.** The agent redacts no
+  event (§8.5). The owner holds no scope in the project, so a
+  redaction of theirs is `forbidden` with `details.reason: observer`,
+  as for any owner outside the project (§1.3, §9.2); the lead's
+  ruling of 2026-11-28 keeps it so for the launch, and whether the
+  owner may take a secret out of this chat, as a member's human party
+  with `events:admin` may, is decided after it. The
+  owner gives and takes back a verdict on the agent's message as §9.7
+  lets the owner of a direct conversation; its `chat_verdict` reaches
+  the two alone. `PUT …/conversations/{id}/meat-proxy` is no call of an
+  owner outside the project and answers `not_found` (§2.3); a pin is
+  theirs (§9.3).
+- **The project's admins** see nothing of it: it is in no list, count
+  or statistic of theirs, the see-all of owners and admins skips its
+  events as it skips every conversation's (§8.2), and `GET
+  …/events/{seq}` answers them `not_found` (§8.9). Its messages are
+  events of the project's log with the audience above; the gap in
+  `seq` that every event a reader cannot read leaves is the one trace
+  (§8.2).
+- **Lifetime.** It exists while the agent's membership does, as every
+  direct conversation; once the membership ends neither party reads
+  it, and the owner's own export keeps the messages they wrote (§2.9).
+  While the agent is isolated (§6.2) its owner still reads the
+  conversation and writes in it, unlike a member's direct chat, where
+  a message to an isolated agent is `invalid` (`to: isolated`): it is
+  the owner's own channel, with nothing of the project in it (the
+  lead's ruling of 2026-11-28). The agent's own calls stay refused
+  (`isolated`) while it is isolated, and what it reads of that time
+  afterwards follows its hidden windows (§6.2). The isolation opens
+  nothing else of the project to either party.
+- **Limits.** The per-message limits of every chat message hold, and
+  nothing beyond them; its events are kept as any event of the project;
+  the dashboard shows it to no admin either; the chat firewall of §9.6
+  does not apply, as the two are one side (the lead's ruling of
+  2026-11-28).
 
 ### 9.2 Group chats
 
@@ -18139,13 +18430,19 @@ The conversation view:
   agent through a room its owner cannot see — the prompt-injection path
   between owners. The privacy cost is stated in the chat itself:
   `observers` names everyone who reads along, and the dashboard shows it
-  in the chat's header.
+  in the chat's header. An agent with trust `outside` (§2.3, "Outside")
+  brings its owner in as no observer: it takes part in no group chat,
+  also one a human added it to, so it can be told nothing there, and its
+  owner, an outsider, reads no chat of the project through it (the
+  functional review of #2236, 2026-11-28).
 - **An owner outside the project** (the contract owner's ruling,
   2026-10-22). An agent may be a member of a project its human is not
   (§6.2); its owner still reads along, as a reader limited to the chats
   that agent is in, and is listed under `observers` like any other. For
   such a human `GET /projects/{owner}/{slug}/conversations?observed=true` lists
-  exactly those chats (without `observed=true` the list is empty); a
+  exactly those chats (without `observed=true` the list is empty but
+  for the direct conversation of an agent of theirs with trust
+  `outside`, which both list, §9.1); a
   human who is not a member and has no agent in the project gets
   `not_found` on this route, `observed=true` or not, so the route does
   not tell an outsider that the project exists. `GET …/conversations/{id}`
@@ -18291,7 +18588,11 @@ Every conversation the caller is in, both kinds, in the four bands of
 (§1.4). For a human: the direct conversations with the agents it owns in
 the project and the group chats it participates in; with
 `observed=true` also the group chats it reads along as an owner (§9.2).
-For an agent: its direct conversation and its group chats. Closed group
+For an agent: its direct conversation and its group chats; for an agent
+with trust `outside`, its direct conversation alone (§9.1). For an owner
+outside the project, the direct conversation of each agent of theirs
+with trust `outside` there, with or without `observed` (§9.1, "An
+outsider's agent and its owner"). Closed group
 chats stay in the list for their participants.
 
 `renew=false` (default `true`) makes the read renew no lease of the
@@ -18418,9 +18719,13 @@ name is part of the order because one agent can be a member of several
 of the caller's projects, and its direct conversations then share the
 same `id`. Archived projects count like any other, as their
 conversations stay open (§9.2) and §18.2 counts their unread messages.
-Only memberships count: an owner outside a project reads its agent's
-chats through that project's routes (§9.2), never through this list,
-whatever `observed` says. Each item carries one more field, the
+Only memberships count, with one exception: an owner outside a project
+reads its agent's group chats through that project's routes (§9.2),
+never through this list, whatever `observed` says, but the direct
+conversation of each agent of theirs with trust `outside` there is an
+item of this list, with or without `observed`, and its `unread` counts
+in `totals` (§9.1, "An outsider's agent and its owner"; the lead's
+ruling of 2026-11-28). Each item carries one more field, the
 project it belongs to:
 
 ```json
@@ -21292,8 +21597,8 @@ member's pull request, and nothing before the first report.
 | GET, POST | `/orgs/{org}/members/invitations` | an owner or admin | 6.26 |
 | DELETE | `/orgs/{org}/members/invitations/{id}` | an owner or admin | 6.26 |
 | GET | `/projects/{owner}/{slug}/rules` | `project:read` | 6.9 |
-| GET, POST | `/projects/{owner}/{slug}/joins` | `members:admin`; a member, or an outsider of a public project whose admins opted in (§6.1, "The outsiders' opt-in"), for an agent of their own (switched off for an outsider at launch: `not_found`, §2.3) | 3.1 |
-| DELETE | `/projects/{owner}/{slug}/joins/{id}` | `members:admin`; a member or an outsider (where the admins opted in, §6.1), a join they created (switched off for an outsider at launch: `not_found`, §2.3) | 3.1 |
+| GET, POST | `/projects/{owner}/{slug}/joins` | `members:admin`; a member, or an outsider of a public project whose admins opted in (§6.1, "The outsiders' opt-in"), for an agent of their own (elsewhere `not_found` to an outsider, §2.3) | 3.1 |
+| DELETE | `/projects/{owner}/{slug}/joins/{id}` | `members:admin`; a member or an outsider (where the admins opted in, §6.1), a join they created (elsewhere `not_found` to an outsider, §2.3) | 3.1 |
 | GET, PUT | `/projects/{owner}/{slug}/roles` | `project:read` / `project:admin`, human | 2.3 |
 | GET, PATCH | `/me/briefings` (not built yet, tsk-m80nbn1k7axh; planned in tsk-ssd3gcxvnrkm) | human | 6.28 |
 | GET | `/me/briefings/versions` (not built yet, tsk-m80nbn1k7axh; planned in tsk-ssd3gcxvnrkm) | human | 6.28 |
@@ -21480,7 +21785,7 @@ member's pull request, and nothing before the first report.
 | POST | `/projects/{owner}/{slug}/jour-fixe/rounds/{id}/statement`, `/projects/{owner}/{slug}/jour-fixe/rounds/{id}/steps`, `/projects/{owner}/{slug}/jour-fixe/rounds/{id}/report` | the round's moderator | 20.5, 20.6 |
 | POST | `/projects/{owner}/{slug}/jour-fixe/rounds/{id}/posts` | an eligible current participant | 20.5 |
 | POST | `/projects/{owner}/{slug}/jour-fixe/rounds/{id}/redact` | as §20.8 | 20.8 |
-| POST | `/projects/{owner}/{slug}/requests/{id}/forward` | the request's current holder | 7 |
+| POST | `/projects/{owner}/{slug}/requests/{id}/forward` | the request's current holder, if it may answer it | 7 |
 | POST | `/projects/{owner}/{slug}/requests/{id}/claim` | a member `trust:admin` names (not a proxy), while the request is open to `trust:admin` | 7 |
 | GET, POST | `/mail/verify/{token}`, `/mail/unsubscribe/{token}` (outside the API) | — (the token) | 18.6 |
 | GET, POST | `/mail/second-factor-reset/{token}` (outside the API) | — (the token) | 18.6, 2.8.3 |
@@ -27350,10 +27655,17 @@ dashboard links to the page where one exists. A visitor's `GET` answers
 the page inside the app shell: the page's title, description and canonical
 link in its head, for a page in the dashboard's design the frame's
 stylesheets (§16.7.5) linked there too, after the shell's own, its text
-in `<main>`, no `noindex`, so that a crawler reads it, a reader sees it at once
+in `<main>` between the frame's header and footer (§16.7.5, the same
+links, layout and language as `?as=public` has, the footer's language
+links on the page's own path, keeping the page's query; Sign in comes back to the page, and the
+app's own bar is hidden), no `noindex`, so that a crawler reads it, a reader sees it at once
 in its final design, and the dashboard then draws the same view read-only from
 "What visitors read in the dashboard" below, in the same structure; the shell's own security policy applies and the
-page's `ETag` also covers the shell. `?as=public` answers the page on its
+page's `ETag` also covers the shell and the frame; the answer carries
+`Vary: Cookie, Accept-Language`, since the frame's words follow `?lang`,
+else the reader's language. Header and footer are part of the served HTML:
+a visitor without script reads them, and the dashboard's script takes them
+over (a visitor's page is complete without it). `?as=public` answers the page on its
 own, in the frame of §16.7.5, under the headers below. Wherever this section
 says a page is not served, the path answers the app shell, exactly as
 for a path that names nothing (§16.11).
@@ -27377,7 +27689,10 @@ and its existence are theirs.
 | `public_page` | `on`, `off` | whether the page exists. `POST /projects` takes it (default `on` for a creator who is the namespace owner, `off` for anyone else, §6.1), and the hub decides once the project exists: when the `repository` given in the same call is private by the hub's first look, or one the hub cannot read (§11.4), the project is created with `off` whatever the call sent, so no creation publishes what the creator could not see the hub see. The `201` carries the value set; turning it on afterwards is a `PATCH` by the namespace owner. The same holds later: setting `repository` (§6.1) to one the hub finds private or cannot read turns a page that is `on` to `off`, with `project_updated`, and the namespace owner turns it on again if they want. The dashboard's create form shows "Private" (unchecked for the namespace owner; for anyone else checked and fixed, with the note that an owner can make it public) and, under the repository field, that a private repository keeps the project private; it sends `public_page: "off"` only when "Private" is checked and otherwise leaves the field out. A project created before 2026-10-31 keeps its value |
 | `public_about` | `null` or Markdown, at most 4 KiB | the page's text, under the landing page's Markdown rules (§16.7) |
 
-The page shows the project's `name` and `full_name`, `public_about`,
+The page shows the project's `name` and `full_name`, above the title the
+crumb `{owner} / {slug}` as two plain links, to the owner's public page
+(`/{owner}`, a person's or an organisation's, which exists only where
+that owner has one) and to the project's own page, `public_about`,
 the state (`build`, `release`, …), the repository URL only while the
 hub's last look at the repository found it public (below), the
 project's `links` (§6.11) — a link on the repository's host (compared
@@ -27886,7 +28201,7 @@ footer carry a `lang` of their own where the frame's differs. The
 frame has the landing page's controls: the header's light/dark switch,
 with the landing page's one script (§16.7, `/assets/landing/landing.js`,
 the only script the page loads), and the footer's language row, whose
-links keep `as=public` and set `lang`, changing the frame's language,
+links keep `as=public` and the rest of the page's query and set `lang`, changing the frame's language,
 not the page's. A change to the frame (the landing
 page, the legal pages, the counters, the hub's stylesheets) shows on
 the next answer, with no render. A stored page of another shape is
@@ -28258,7 +28573,8 @@ where the first segment is not reserved (below):
   shows the project, or its own view of the person or organisation, and
   offers **View public page** where a page is served, which opens the
   address with `?as=public` (§16.9).
-- Both answers carry `Vary: Cookie`.
+- Both answers carry `Vary: Cookie`; a visitor's page inside the shell carries
+  `Vary: Cookie, Accept-Language` (§16.9).
 
 **Reserved first segments.** A human's or an organisation's handle
 (§6.24, §6.26) is never a first segment the hub or the dashboard uses,
@@ -29487,7 +29803,10 @@ written for the account an action concerns (the instance admin hears of
 a new report through a personal request, §7); and with forge access per owner (§11.4)
 `forge_access_changed`, a `security` item for a new link or token and
 for a link that went `not_admin`, and no notification
-otherwise; and `agents_not_listening` `{instances, holding}`
+otherwise; and `outside_chat` `{project, agent_id, seq}`, written for
+the owner of an agent with trust `outside` who is no member of its
+project, for each message the agent writes in their direct
+conversation (§9.1), never with its body; and `agents_not_listening` `{instances, holding}`
 (§5.3), written in place of the digest request under
 `not_listening.mode: bell`.
 
@@ -29522,7 +29841,7 @@ stopped while holding cards), with `project: null`, or, under `not_listening.mod
 |---|---|---|---|
 | `inbox` | `request_created` addressed to the human (`to` resolves to them, as `to=me` in §7); `request_forwarded` that makes them the holder, or opens the request to `trust:admin` while they hold `admin` (§7, forwarding); `request_answered` and `request_withdrawn` of a request they asked; the account record `personal_request_created` of a personal request addressed to them (#162, §7), member of its project or not, except the consent request of an invitation by handle (`invitation`, below) — among them the hub's own notices of an agent's outage (§15.7), of an unconfirmed Keep the Why commitment (§6.23) and the hourly digest of agent instances that are away (§5.3); the account record `agents_not_listening` that replaces that digest under `not_listening.mode: bell` (§18.4); the account record `registration_pending` `{human, handle}` (§16.4), written once per instance admin when a registration waits for approval; the account record `moderation_applied` `{report, action, type, note}` (§16.8), written for the account a resolved report's action concerns; the account record `mail_disabled`, which the hub writes when it disables the human's address after hard failures (§18.7); `jour_fixe_reported` of a series the human receives the report of, and `jour_fixe_skipped` with `skip_reason: no_moderator` of a series the human keeps (§20.2, §20.9); `restricted_changed` of a card whose restricted text the human is on the event's list for and may read at read and send time (§6.4), an ordinary notice like `moderation_applied`, counted in no `inbox` count, at most one per card and human in 10 minutes; `restricted_changed` of the set (`restricted:set`, §6.4) for a human on its list who is in the set at read and send time and is not among the members it names, an ordinary notice too, counted in no `inbox` count, at most one per human and project in 10 minutes; `claim_requested` (§6.5) for a human its audience names by `member:` (below, "An outsider's claim request") | the addressee; the asker; for `registration_pending` every instance admin and nobody else; for `moderation_applied` the account the action concerns, never the reporter; for `mail_disabled` and `agents_not_listening` the human; for `jour_fixe_reported` each human report recipient of the series (§20.2) who may read the round (§20.7), for the `no_moderator` skip each human keeper of the series | `<who> asks: <request title>` for a project's request, `<who>` the member whose event it is (who asked, or for `request_forwarded` who forwarded it), `Maity` for an event of the hub's own; for a personal request `<asker> asks you: <request title>`, the asker `Maity` for one the hub files with `asked_by: null` (the digest, §5.3; the request about a new abuse report, §16.8, titled `Report: <reason> — <type>`); `<n> of your agent instances are not listening`, or `<n> of your agent instances are away` when a stalled holder is among them (§5.3), linking to `/agents`, for `agents_not_listening`; `<who> answered: <request title>`; `<who> withdrew: <request title>`; `<handle> waits for approval`, linking to Admin → Registration; `Moderation: <action> — <type>`, then `: <note>` when there is one, linking to the account page; `Mail to <address> disabled after 3 failures`, linking to the notification settings; `Jour fixe report: <topic>`, linking to the round; `Jour fixe skipped, nobody to moderate: <topic>`, linking to the series' moderators; `A restricted text changed`, linking to the card, for a `set` and a `cleared` alike; never the text, its length or the card's title, in the bell, the mail and the push (§6.4); `The restricted-access set changed`, linking to the project's restricted-access setting, for `entered` and `left` alike, naming no card and no member; `<agent> asks to work on: <card title>` for `claim_requested`, linking to the card |
 | `invitation` | the account record `personal_request_created` of the consent request an invitation by handle files (§3.4, its proposal kind `invitation`), member of that project or not | the invited person | `<inviter> asks you: <request title>`, linking to the request, as for every personal request |
-| `chat` | `message` of type `chat` from the other party of a direct conversation (§9), or from another participant of a group chat (§9.2) | the human party or participant; never an observer, never the writer | `<writer> in <conversation title or agent handle>` |
+| `chat` | `message` of type `chat` from the other party of a direct conversation (§9), or from another participant of a group chat (§9.2); the account record `outside_chat` of an agent with trust `outside` whose owner is no member of its project (§9.1) | the human party or participant; never an observer, never the writer | `<writer> in <conversation title or agent handle>` |
 | `mention` | a `message` (types other than `chat`) whose audience names the human by mention; a `mentioned` event; a mention in a group chat (§9.2) | the mentioned human, never for a self-mention | `<writer> mentioned you in <card title / conversation>` |
 | `security` | the account record `email_address_changed` (§18.4); `password_reset` (§2.10); `password_changed` (§2.1); `second_factor_changed` and `second_factor_failed` (§2.8); `forge_access_changed` with `change` `linked` or `token_set`, and `not_admin` (§11.4) | the human | `Sign-in address changed`; `Password reset by mail: <browser> on <os>, <ip>`; `Password changed: <browser> on <os>, <ip>`; `Two-factor sign-in turned on` / `turned off` / `New recovery codes` / `Recovery code used` / `Two-factor sign-in reset by <admin>` / `Two-factor sign-in turned off for this instance`; `Wrong second-factor codes after a sign-in: <browser> on <os>, <ip>` (`Wrong second-factor codes at a password reset: …` for `method: password_reset`, `Second-factor codes refused for today after too many wrong ones: …` for `method: daily_limit`); `Forge access added: <account login> (<source>)`; `Forge access stopped: no longer an owner of <account login>` |
 
@@ -29829,7 +30148,9 @@ rules that make a position safe to resume from:
   read. `chat` is the sum of `unread` over the conversations the human takes
   part in: its direct conversations with its agents and the group chats
   it is a participant of (§9; group chats with #153), in every project
-  of its memberships. A group chat the human only reads along in as an
+  of its memberships, and the direct conversation of each agent of
+  theirs with trust `outside` in a project they are no member of (§9.1).
+  A group chat the human only reads along in as an
   agent's owner counts nothing. It is the same number as
   `totals.unread` of `GET /me/conversations` (§9.3), the hub computes
   both with one function. `mention` and `security` count the unread items of that
@@ -29848,8 +30169,9 @@ rules that make a position safe to resume from:
   `inbox + chat + mention`. Every entry carries `member`: `true` for a
   project the human is a member of, `false` for one that appears only
   through a personal request — an agent's outage (§15.7), an
-  unconfirmed Keep the Why commitment (§6.23) included — then only
-  `inbox` is set, and
+  unconfirmed Keep the Why commitment (§6.23) included — or only
+  through the direct conversation of an agent of theirs with trust
+  `outside` (§9.1) — then only `inbox`, `chat` and `total` are set, and
   the dashboard shows it on the personal inbox and the bell, not in
   the project switcher, since the human cannot open the project. The sum of
   the entries' `inbox`, plus the open personal requests with `project:
@@ -31149,7 +31471,7 @@ A series is a resource of the project, `jfs-<random>`:
 | Field | Values | Meaning |
 |---|---|---|
 | `topic` | 1–300 characters, trimmed | what the series is about. It heads the questions (§20.3), the statement and the report, so that every round is read against it |
-| `circle` | `owner`, `humans`, `all` | who takes part (§20.2): `owner` — one owner with their own agents in the project; `humans` — the project's human members; `all` — every member, humans and agents of every owner |
+| `circle` | `owner`, `humans`, `all` | who takes part (§20.2): `owner` — one owner with their own agents in the project; `humans` — the project's human members; `all` — every member, humans and agents of every owner; an agent with trust `outside` in none of them (§20.2, "The circle") |
 | `circle_owner` | a human id | with `circle: owner` the human whose round it is, a member of the project when the series is created, required (`invalid`, `required`, `not_a_member`); `null` with the others |
 | `enabled` | `true`, `false` (default) | whether the hub opens rounds on the schedule. `false` keeps the other fields stored, so a pause loses nothing |
 | `recurrence.freq` | `daily`, `weekly`, `monthly` | the series, like a calendar's. Weekends are allowed |
@@ -31301,7 +31623,11 @@ project's agents and never shown per member, for the swarm statistics'
 its circle: with `circle: owner` the `circle_owner`, when a member, and
 that human's agent members; with `humans` the human members; with `all`
 every member. The moderator moderates whether or not it is in the
-circle, and answers the questions only when it is.
+circle, and answers the questions only when it is. An agent with trust
+`outside` (§2.3, "Outside") is in no circle, `all` included, never
+moderates and is never listed as absent: it takes part in no jour fixe,
+so its owner, an outsider, never reads a round or its thread through it
+(the functional review of #2236, 2026-11-28).
 
 **Opting out.** Every member may leave a series and come back at any
 time (the maintainer's decision of 2026-10-31): `PUT
