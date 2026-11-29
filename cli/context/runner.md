@@ -790,6 +790,110 @@ writable surface and no write that leaves the scratch.
   cannot be anchored is refused with a reason the operator can act on
   (upgrade the host) instead, so the breakage is named, not hidden.
 
+## A Codex start stops the app-server daemon left in its codex-home
+
+**Id:** a0398852-94d9-4b31-b0d5-d337cbd74498
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-n6sajs3gyh8h (ops, agents03, 2026-11-23); the lead's rulings on the plan: build slice 1, log only on ssh; the review of #2175 (A2463) and the lead's ruling on it: no signal fallback in slice 1, one deadline over the whole stop; ops' measurement on Codex 0.171.0 and 0.172.0 (2026-11-24: `daemon stop` exits 0 in every case; the updater loop outlives it; Codex's record of the loop and its identity) and the lead's go on slice 2 with its rulings (the loop before the daemon; the pid only from Codex's record, checked through a pidfd; TERM only; also at close)
+**See:** runner.md#codexs-codex_home-lives-inside-the-placement-scratch-not-the-runners-state-directory — 9084b0ed-985d-41ea-906d-cd9cc6e18879 — as of 2026-11-23
+**Revisit when:** Codex gives a command or switch that ends the updater loop, or changes its record of the loop (`app-server-daemon/daemon-updater.pid`); or a stop when a placement only stops, or a fallback for a daemon that does not stop, is built; or the follow-up card tsk-p69g2w9ang28, which reads the agents' home again on a reconnect or an account change, lands
+
+At every Codex start, interactive or supervised, first or restart, the
+runner stops the app-server daemon that an earlier start left in the
+placement's `CODEX_HOME` (`codexd.stop_codex_daemon`, called from
+`Supervisor._start`). It does so in the start thread, outside the lock,
+after the skill and before `_context`, which removes the old TMPDIR leaf,
+and before the launch writes the new `config.toml`. The stop is
+`codex app-server daemon stop` with the probed binary, run as the agents'
+user with only `HOME`, `PATH` and that `CODEX_HOME` in its environment, on
+every target. The agents' home for its `HOME` is the one the target found,
+so no account lookup runs at the start. The agents' home is read when the
+target is set up or connects and stays for the life of the runner process;
+a change to the account takes effect at the next runner start. Reading it
+again on a reconnect or an account change is deferred to the follow-up card
+tsk-p69g2w9ang28.
+One deadline of 20 s covers the check and the stop: up to 5 s for one
+`sh` as the agents' user that walks from a root the runner makes and
+checks itself (the workspaces root for a home in the scratch, the agents'
+files without one) down to the home and says by a token whether it is a
+directory, a link (at the root, the home or on the way), something else or
+absent (a missing root included);
+the stop gets what is left, and none runs once the check has used it up.
+The check is a subprocess on every layout, so its wait is bounded; a child
+stuck in an uninterruptible wait on a dead mount can still hold the call
+while it is reaped, so the deadline bounds the wait, not every case. A
+home not there yet has no daemon to stop. A home not below its root, or
+one that is a link, lies behind one or is no directory, is not stopped: a
+stop through a link would reach whatever home the link names rather than
+this placement's. A check that gives no token, a failed sudo or ssh among
+them, is a home that cannot be checked, and is not stopped either. The
+check and the stop are not atomic: the path is named again to an external
+binary. A stop that exits non-zero,
+does not answer, cannot run or is skipped is one log line, and the start
+goes on. Ops checked the command on Codex 0.171.0: it exits 0 in every
+case, and only its JSON status tells them apart, which the runner neither
+reads nor logs.
+
+**The updater loop (slice 2).** `daemon stop` leaves Codex's
+`app-server daemon pid-update-loop` running (ops: alive 120 s after the
+stop on 0.171.0 and 0.172.0, ended by TERM within 2 s). At a package update
+that loop starts a replacement app-server itself, with the environment of
+the start that made it. So between the home check and the daemon stop,
+within the same deadline, the runner ends the loop (`codexd.end_updater`).
+It goes first so it cannot relaunch the daemon in between. The pid comes
+only from Codex's own record in this home, `app-server-daemon/daemon-updater.pid`,
+read with no link below the home. The pid is opened as a pidfd, and the
+process must show this boot's id, the start ticks Codex recorded, the
+agents' user, the loop's argv and this `CODEX_HOME` in its environment.
+Then signal 0 through the pidfd, which shows the checked process is still
+the one opened, then TERM, and then a wait on the pidfd, up to 3 s, until the
+loop has exited: a loop still running at the daemon stop could still start
+the replacement. Never KILL, never a pattern, nothing outside the home; a
+loop that has not exited in time, and anything else, is one log line, and
+the daemon stop goes on. The record is reached from the runner's root one
+directory at a time with no link at any step, and all four of the
+process's uids must be the agents' user's. Off the
+runner's own user it runs as the agents' user (`maity runner codexd`), and
+a host whose `maity` lacks it logs and goes on. On a system without pidfds
+nothing is signalled. When a Codex placement is closed, the same steps
+(loop, then daemon) run for its scratch in either layout, before its TMPDIR
+leaf and the scratch with its `CODEX_HOME` are removed, or both would run on
+without their home. Where the host's layout is unknown, nothing is asked of
+it that pass, the stop included.
+
+A stop that fails, does not answer or is skipped leaves the
+old daemon running, so the new session may still reach it and fail as it
+did before this change; the next start tries again.
+
+**Reason:** Codex 0.171 runs its turns in a managed daemon per `CODEX_HOME` that it
+detaches from the TUI's process group. The runner ends a session with a
+SIGTERM to the pane's process group (`Tmux.terminate`), so that TERM never
+reaches the daemon: it outlives the session, a restart's next TUI talks to
+it, and it still carries the environment of the start that made it. That
+environment's TMPDIR is a leaf the runner removes at every start, so every
+sandboxed command of the restarted session panicked.
+
+**Rejected alternatives:**
+- Only fixing the TMPDIR (keeping the first start's leaf, or one leaf for
+  the placement's life). The old daemon would still run with an older
+  generation's sandbox profile and network domains, which could stay in
+  force after a change that made a new generation.
+- Refusing the placement where the stop fails. The lead prefers an open
+  start over a blocked one, and the next start tries the stop again.
+- Killing every codex process of the agents' user. Other placements share
+  that user, and their daemons are theirs.
+- A signal fallback by CODEX_HOME in the environment or arguments, for the
+  processes of the agents' uid: no proof of ownership against another
+  process of that uid, a stale group snapshot or a reused pid (review of
+  #2175). Slice 2 uses the identity Codex records instead, checked with a
+  pidfd.
+- Ending the loop after the daemon stop: the loop could start a
+  replacement app-server between the two (ops, the lead).
+- Leaving the loop running because it only updates: it relaunches the
+  daemon with a stale environment at every package update (ops).
+
 ## agy's scratch lives under the host's shared temp directory, not beside the clone
 
 **Id:** 8ec06e26-42b6-47b7-9f23-2bad37da3dfa
@@ -971,14 +1075,15 @@ runner's profile, and one reviewer saw that switch the sandbox off.
 **Revisit when:** Codex gains a per-command allowlist the runner can write, or a way for one command to leave its sandbox, so that `maity gh` could run outside it
 
 With its sandbox on, a Codex placement starts on a repository whose
-grant has an `allow` list or `pull_requests`. It does not get those two
-parts (`adapters.codex_left_out`): the `allow` list is not applied, so
+grant has an `allow` list or `pull_requests`. It does not get those
+parts, nor `lead` (`adapters.codex_left_out`): the `allow` list is not applied, so
 every command runs in Codex's sandbox, listed or not, and the runner
 writes no pull-request grant for it (an empty record, no word of `maity
 gh` in its prompt), as without the grant; it does not enforce that a
 Codex agent opens no pull request. With its sandbox off (`require_sandbox` unset, so the start is not
-refused for the sandbox alone), such a grant refuses the start
-(`harness_refused`), as every such grant did before.
+refused for the sandbox alone), a grant with any of `allow`,
+`pull_requests` or `lead` refuses the start (`harness_refused`), as every
+such grant did before.
 `maity runner check` warns about each part for every such repository
 when `[harness.codex]` is configured, and the runner logs them at each
 Codex start. Codex is still advertised with `confinement: "sandbox"`,
@@ -1062,9 +1167,11 @@ An `antigravity` placement runs agy in a folder the runner creates per
 placement, with the clone as `repo` inside it and nothing else. The
 runner refuses to start when the folder holds anything else. Every
 session gets settings the runner writes (`--settings`): the default agent
-mode, commands in the sandbox without asking, the sandbox on, the folder
-trusted, `.git/maity` denied to the file tools, `maity` and the
-repository's grants allowed. agy uses the home of the user the agents run
+mode (`accept-edits` for an interactive start since 7aa15a74), commands in
+the sandbox without asking, the sandbox on, the folder
+trusted, `.git/maity` denied to the file tools, `maity` allowed, with
+`read_url` for the hub, the forge and the grant's `network` hosts; the
+grant's `allow` commands are not given to agy (f8a7b727). agy uses the home of the user the agents run
 as, so that user's own agy settings apply to every agent.
 
 **Reason:** agy loads the start directory's hooks, MCP servers, plugins,
@@ -1270,7 +1377,7 @@ different lines, read as "cannot start".
   this change. The report stays `sandbox_unavailable`, and a code would
   be its own contract card.
 
-## agy's session settings: grants as command rules, the sign-in denied, hosts allowed
+## agy's session settings: no command grants, the sign-in denied, hosts allowed
 
 **Id:** af2e96d9-ddfc-4415-9118-48bce30f8bf8
 **Type:** decision
@@ -1306,7 +1413,7 @@ Details of the settings §15.3 describes, chosen in the code:
   hosts, agy's documented rule for a domain, so git and `maity`'s
   traffic may get out of the sandbox's network block. Not seen in a run.
 - `command(...)` denies only for prefixes (`git -c`, `git --config-env`,
-  `git --exec-path`, `gh`); git is not allowed at all and runs in the
+  `git --exec-path`, `gh`, `maity runner`); git is not allowed at all and runs in the
   sandbox, as §15.3 lists only `maity` and the grant.
 - The delivered Keep the Why skill gets a `read_file` allow and keeps its
   `write_file` deny (2026-11-23). agy's sandbox shows only what a rule
@@ -1356,7 +1463,7 @@ Details of the settings §15.3 describes, chosen in the code:
 **Superseded by:** f8a7b727-8c1f-4df9-98eb-8f9ef8879352
 **Evidence:** inferred
 **Source:** card tsk-k5z0t8gdr835 and the coordinator's go-ahead for the deny design, 2026-11-15; agy's permissions documentation; agy 1.5.9's command matching read from its binary; `agy --settings <file> agents` in a home of its own; review order A582 on #1828 (the line-feed case), with Go's regexp/syntax source; review order A587 on #1828 (the empty argument), with agy's terminal.RequiresExactMatch, its walker, terminal.wordLiteral and extractSimpleCommands.func1 read from the binary
-**See:** runner.md#agys-session-settings-grants-as-command-rules-the-sign-in-denied-hosts-allowed — af2e96d9-ddfc-4415-9118-48bce30f8bf8 — as of 2026-11-15
+**See:** runner.md#agys-session-settings-no-command-grants-the-sign-in-denied-hosts-allowed — af2e96d9-ddfc-4415-9118-48bce30f8bf8 — as of 2026-11-15
 **Revisit when:** a signed-in agy session shows how an environment assignment (`VAR=x cmd`) or a plain redirect (`cmd > f`) on a granted command is matched, or an agy release changes how `command(...)` rules match, keeps an empty word, or adds an exact form
 
 An exact `allow` entry `a b` (no `*`) becomes the allow rule
@@ -1536,6 +1643,103 @@ docs/runners.md, with no example.
   agy (no `hooks` through `--settings`; agy canonicalises command names), and
   the drop needs neither.
 
+## agy runs in both modes: accept-edits interactive, the supervised turn reaped and bounded
+
+**Id:** 7aa15a74-2d23-46a2-b50d-7480fb331107
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Verification:** uncorroborated
+**Source:** the approved plan for both-mode agy (tsk-x5s8p0g93ay0), relayed 2026-11-17, with the maintainer's and lead's go on the decisions; the my22 incident (a supervised `-p` turn that spawned a background `maity wait` and never ended); agy 1.5.10's `--help`, `--mode` and `--settings` checked directly (`--mode` lists `accept-edits`, `auto`, `plan`; `agy --settings <file> agents` accepts `accept-edits` and rejects an unknown `agentMode`); the lead's ruling on pre-review A2498 of #1939, 2026-11-24
+**See:** runner.md#agys-session-settings-no-command-grants-the-sign-in-denied-hosts-allowed — af2e96d9-ddfc-4415-9118-48bce30f8bf8 — as of 2026-11-24
+**See:** runner.md#supervised-agy-ends-each-turns-own-process-group-agy-has-no-setting-to-stop-a-background-task-outliving-a-turn — c69eb132-ec8c-41e2-bab5-f83763d9b307 — as of 2026-11-24
+**Revisit when:** a live probe shows agy's denies on `.git/config`, `.git/hooks` and `.git/maity` hold inside a writable mount (then a clone write allow can be weighed again), agy changes what `agentMode` means, or a turn that ends at its time limit is seen to leave an event no later turn handles
+
+agy offers both modes. An interactive start sets `agentMode: accept-edits`,
+the agy mode that accepts the file tools' edits without a prompt; a supervised
+start keeps the empty default mode, since it runs headless. `auto` is still
+refused: its reviewer model may let a command leave the sandbox (b0646ec1).
+The file contract is the one af2e96d9 records, unchanged by this entry: no
+`write_file` allow, the clone's `.git` as agy's sandbox mounts it, a scratch
+clone for fetch and commit, and the delivered skill read through a `read_file`
+allow.
+
+A supervised turn runs in a process group of its own, which the loop ends
+when the turn ends, and at most for a time limit (`TURN_TIMEOUT`, which the
+spec may lower); c69eb132 records the reap. A turn that hits the limit is
+ended and reaped and not run again: the loop logs that the turn hit its time
+limit, counts no crash, and goes back to waiting for the next event.
+
+**Reason:** `accept-edits` is set only interactively because a person may be
+at the pane, while a supervised run has nobody to answer and needs no
+auto-accept. The time limit exists for a harness that keeps running while it
+reports idle or waits on a background task. A turn that long is past the
+restart policy's `quick_exit`, so if the loop treated the limit like any
+failed run it would back off and run the same turn again with the crash count
+reset each time: the retries would have no cap and the next event would never
+start. Ending the turn and waiting for the next event bounds it.
+
+**Rejected alternatives:**
+- A clone-wide `read_file`/`write_file` allow, with empty placeholders seeded
+  for the `.git` files a plain clone lacks, so the clone and its `.git` would
+  be agy's writable region. Rejected by the lead for main's file contract
+  (af2e96d9) until a live probe shows the denies hold inside a writable
+  mount; deferred as a note on the card.
+- Only rewording the time-limit behaviour in the docs: it would leave the
+  uncapped retry of a turn that hits the limit.
+
+## Supervised agy ends each turn's own process group; agy has no setting to stop a background task outliving a turn
+
+**Id:** c69eb132-ec8c-41e2-bab5-f83763d9b307
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the approved plan for both-mode agy (tsk-x5s8p0g93ay0), relayed 2026-11-17; the my22 incident ("root agent idle; waiting for 1 background task(s)": a supervised `-p` turn spawned a background `maity wait` and never ended); agy 1.5.10's `--settings` keys and `AGY_`/`ANTIGRAVITY_` environment probed directly for a background-disable switch, none found; the Claude Code adapter's `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, which has no agy equivalent
+**Revisit when:** agy gains a setting or environment variable to keep a background task from outliving a turn (then set it instead), or a background task that double-forks past its process group is seen to escape the reap
+
+agy has no `--settings` key and no environment variable to stop a background
+task outliving a turn — every candidate was probed against agy 1.5.10 and
+refused as unknown, and there is no `AGY_*`/`ANTIGRAVITY_*` variable for it —
+unlike Claude Code's `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`. So the
+supervised loop enforces it instead: an agy spec carries `reap_process_group`,
+and for such a spec the loop runs each turn with `start_new_session=True`, so
+the turn's harness process leads a session and process group of its own whose
+id is that process's pid. The loop waits at most a bound (`TURN_TIMEOUT`, which
+the spec may lower) for the harness, then ends the turn either way: when the
+turn ends the loop sends SIGTERM, then after a short grace SIGKILL, to exactly
+that group id, ending any background process the turn left (a stray `maity
+wait`, say). A turn that hits the bound is not run again: the loop waits for
+the next event (7aa15a74).
+
+**Reason:** in my22 a supervised turn spawned a background `maity wait`; the
+turn's process ended but the child kept the turn's group alive, and the run
+sat "idle; waiting for 1 background task(s)" instead of ending, so the agent
+stopped answering. The prompt already tells the agent not to run `maity wait`,
+but the enforcement must not depend on the prompt. Two cases have to be bounded:
+a harness that ends while a background task keeps its group alive, and a harness
+that never ends at all (it keeps running while it reports idle or waits on the
+task), which would otherwise hold the loop forever; the wait bound covers the
+second so a turn always ends. Scoping to a process group the loop creates fresh
+for each run is the hard safety requirement: the group id is that one run's own
+leader pid, so the signal reaches only that run's descendants and never another
+session's or placement's processes; the loop itself runs in the tmux pane's
+separate group and is untouched. `_reap` refuses a group id of 0 or 1, which
+could name a wide group, treats an empty group (ProcessLookupError) as the
+normal case — most turns leave nothing behind — and treats a group left with
+only zombies (already-exited, unreaped processes) as gone, so it does not wait
+out the full grace on an already-dead group (in a PID namespace the leftover's
+reaper can be the loop itself, where a plain "is the group still there" probe
+would call a zombie alive and stall).
+
+**Rejected alternatives:**
+- Relying on the prompt alone: a background task is a correctness-and-cost
+  bug when it holds the turn open; the loop must enforce it, not ask.
+- Killing the loop's own (the tmux pane's) process group minus the loop:
+  it would need to exclude the loop and anything the pane shares, and a
+  slip would kill the pane; a fresh per-run group has no such ambiguity.
+- A global sweep of the agents' user's stray processes: it could kill
+  another placement's work, the one thing that must never happen.
+
 ## Antigravity is re-offered with its residual command(maity) risk accepted
 
 **Id:** 28ac82c8-0921-4ffb-9d3e-9ebb2f10b111
@@ -1625,6 +1829,30 @@ tsk-nynpvag9zvhh gives it an OS sandbox, so its rules would be backed by a
 real boundary. Rejected because the owner chose to accept the residual risk
 and offer the harness now, with the separate-OS-user mitigation, rather than
 block every opencode placement until that work lands.
+
+## OpenCode placements disable automatic snapshots
+
+**Id:** 2c9195fa-ddc0-485e-b083-754bc0db14f0
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Verification:** uncorroborated
+**Source:** card tsk-27rm0ay2ntnx, operator journal diagnosis and the OpenCode 2.3.0 and 2.4.0 snapshot and Git source
+**Revisit when:** OpenCode isolates snapshot initialization from a placement's pinned Git common directory
+
+The runner sets `snapshot: false` for interactive and supervised OpenCode
+placements. Five stopped placements had `core.worktree` in their local
+configuration. OpenCode's snapshot capture initializes a separate Git store
+with the placement's working tree and inherits the runner's pinned
+`GIT_COMMON_DIR`. Git initialization can therefore write the working-tree
+setting into the placement's common configuration. The journal establishes
+the refused key; the writer is inferred from the source.
+
+Disabling automatic snapshot capture gives up OpenCode's snapshot-based
+undo for placement changes. Clearing `core.worktree` automatically would
+edit a clone an agent wrote and hide the evidence when its value points
+somewhere unexpected. Operators can correct the confirmed self-reference
+in a stopped clone. The runner continues to refuse the key.
 
 ## The opencode adapter fails closed on the model
 
@@ -1918,7 +2146,7 @@ project does not need.
 runners per placement: a secret store in the hub, and a second place for
 a key to leak from.
 
-## Model access stays the operator's; a run's usage counts reach the hub
+## Model access stays the operator's; a run's usage counts are to reach the hub (not built yet)
 
 **Id:** 5f6c87ce-132d-4f7e-921d-d74741f369fe
 **Type:** decision
@@ -1930,10 +2158,11 @@ a key to leak from.
 
 How agents pay for their model is still up to the operator, and nothing
 about model **access** reaches the hub: no key, no account, no login
-method. What does reach it now is a supervised run's usage **counts**:
-input, output and prompt-cache tokens, and the cost figure the harness
-computed itself, sent by the runner when a run's work ends and before it
-reports the run's end (a later record is lost). The model name, the
+method. Decided (`docs/api.md` §15.15), not built yet: a supervised
+run's usage **counts** (input, output and prompt-cache tokens, and the
+cost figure the harness computed itself) are to be sent by the runner
+when a run's work ends and before it reports the run's end (a later
+record is lost); nothing about usage reaches the hub yet. The model name, the
 prompts, replies, tool calls and the provider's request ids never leave
 the runner. Interactive placements report nothing for now: the runner
 reads no stream from them, and the harness's session log is a format it
@@ -1969,7 +2198,9 @@ A placement that names no mode gets the harness's advertised
 `default_mode`. In the shipped configuration examples that is
 `interactive` for Claude Code locally and over ssh (a tmux session a
 human can attach to) and `supervised` for Codex (headless runs woken by
-events). The mode can be chosen per start.
+events) where the example names no `modes` (`docs/runners.md`); the lab
+example in `docs/runners-lab.md` lists `interactive` first, so Codex
+defaults to `interactive` there. The mode can be chosen per start.
 
 **Reason:** Claude Code wakes on a background `maity wait`, so an
 attachable session costs nothing while idle and lets a human answer in
@@ -1997,7 +2228,10 @@ asks the hub which placements are active and keeps every clone one of
 them names. git runs in a clone only when `.git` holds nothing but a
 plain clone's top-level entries, each a file or a directory as git
 makes it (so no `commondir`, `config.worktree`, submodules or object
-alternates, nothing in `info/` but `exclude`, and no symlink anywhere,
+alternates, nothing in `info/` but `exclude` and `refs` (an empty
+`config.worktree`, `config.lock` or alternates file, and empty
+`glab-cli`, `modules`, `remotes`, `worktrees` and `NOTES_MERGE_WORKTREE` directories that Claude
+Code's sandbox leaves, pass as placeholders), and no symlink anywhere,
 since git follows them past every check) and `.git/config`, at most
 64 KiB, holds nothing but a plain clone's keys (core basics, origin, branch tracking,
 user name and email). git runs with `GIT_DIR` and `GIT_WORK_TREE` pinned
@@ -3441,11 +3675,11 @@ message says are no boundary.
 **Id:** b4a8030d-3b24-4b76-81cc-a84b0ca84c11
 **Type:** decision
 **Status:** needs-review
-**Evidence:** confirmed
-**Source:** CLI hardening task, the boundary and the clone root chosen by the coordinator, 2026-11-04; a prefixed `maity` call (a command, a variable, `PYTHONPATH`, PATH before it) checked with Claude Code 2.1.318 and git 2.47.3 on the maintainer's laptop, 2026-11-04 (`claude -p` in a temporary clone with the runner's settings, no hub; markers in a `denyWrite` directory): refused by the runner's permission rules, kept in the sandbox with permissions open, and `excludedCommands` matched the plain command only; a placement refused at its next start over `.git/config.worktree`, 2026-11-10, and the lead's choice to accept the sandbox's placeholders while empty, with the runner deleting nothing in the clone, 2026-11-10; Claude Code 2.1.321's sandbox (bubblewrap) leaving them in a scratch clone, 2026-11-10 (`ls -la .git` of a plain clone of the same repository before, of the clone after a session that wrote none of them); the `.git/glab-cli`, `.git/modules` and `.git/worktrees` guards read in the list of protected paths of Claude Code 2.1.321's binary and seen empty after every session start with 2.1.323 on the runner's host (tsk-ydxv7x37fg08, 2026-11-13); card tsk-estwtzbae972 (an empty `.git/config.lock` the sandbox holds to keep `.git/config` unwritable, which refused a placement's own `maity report`/`checkpoint`; the lock's mechanism confirmed by `test_adapters.py` and `test_session_identity.py`, which leave an empty `config.lock`), 2026-11-18; PR #1954 review, 2026-11-18, correcting the reason: git never reads, adopts or commits a pre-existing `config.lock` (it writes `.git/config` through a lock it creates itself with `O_CREAT|O_EXCL` and renames only that one into place), so refusing a non-empty lock is a fail-safe default — accept only the known-inert placeholder shape — not a guard against git applying the lock; card tsk-rasfq0wt751a (security rating S226), 2026-11-20: one helper decides whether a session is placed, an empty or malformed id refused
+**Evidence:** inferred
+**Source:** CLI hardening task, the boundary and the clone root chosen by the coordinator, 2026-11-04; a prefixed `maity` call (a command, a variable, `PYTHONPATH`, PATH before it) checked with Claude Code 2.1.318 and git 2.47.3 on the maintainer's laptop, 2026-11-04 (`claude -p` in a temporary clone with the runner's settings, no hub; markers in a `denyWrite` directory): refused by the runner's permission rules, kept in the sandbox with permissions open, and `excludedCommands` matched the plain command only; a placement refused at its next start over `.git/config.worktree`, 2026-11-10, and the lead's choice to accept the sandbox's placeholders while empty, with the runner deleting nothing in the clone, 2026-11-10; Claude Code 2.1.321's sandbox (bubblewrap) leaving them in a scratch clone, 2026-11-10 (`ls -la .git` of a plain clone of the same repository before, of the clone after a session that wrote none of them); the `.git/glab-cli`, `.git/modules` and `.git/worktrees` guards read in the list of protected paths of Claude Code 2.1.321's binary and seen empty after every session start with 2.1.323 on the runner's host (tsk-ydxv7x37fg08, 2026-11-13); card tsk-estwtzbae972 (an empty `.git/config.lock` the sandbox holds to keep `.git/config` unwritable, which refused a placement's own `maity report`/`checkpoint`; the lock's mechanism confirmed by `test_adapters.py` and `test_session_identity.py`, which leave an empty `config.lock`), 2026-11-18; PR #1954 review, 2026-11-18, correcting the reason: git never reads, adopts or commits a pre-existing `config.lock` (it writes `.git/config` through a lock it creates itself with `O_CREAT|O_EXCL` and renames only that one into place), so refusing a non-empty lock is a fail-safe default — accept only the known-inert placeholder shape — not a guard against git applying the lock; card tsk-rasfq0wt751a (security rating S226), 2026-11-20: one helper decides whether a session is placed, an empty or malformed id refused; card tsk-c55vrwabp6wc and its note, 2026-11-28: two placements on a runner host refused over an empty `.git/NOTES_MERGE_WORKTREE` directory, removed by hand, and seen made again empty (mode 0700, born in the same second as the session's `info/exclude`) by the next session start in one of those clones (`stat` and `ls -la .git` from inside that session); the Claude Code binary was not readable from that session, so its list of protected paths was not checked
 **See:** runner.md#sandboxed-agents-git-redirects-are-pinned-other-clones-and-secrets-unreadable — ea36c196-f8e6-43ae-bc47-49c8d5379a65 — as of 2026-11-04
 **See:** report.md#what-maity-hands-to-git-and-gh-is-checked-first-and-gits-transports-are-fixed — 4f4e8ada-9e3b-47bc-8a9e-d44daf025512 — as of 2026-11-04
-**Revisit when:** agents under the runner need a git configuration key a plain clone has not, the runner starts sessions without `GIT_COMMON_DIR` or `.git/maity`, someone needs submodules, Git LFS, worktrees, sparse checkout, partial clones or other repository format extensions under the runner, a maity command under the runner starts to show what git reads from the clone's objects to someone other than the agent, a sandbox stops denying the agent `.git/maity` or leaves other entries in a clone, or puts anything in the ones it leaves, maity's git under the runner needs to write, a harness's sandbox starts maity outside it when a command line sets variables or a PATH in front of it, or the runner's git moves after a session started
+**Revisit when:** agents under the runner need a git configuration key a plain clone has not, the runner starts sessions without `GIT_COMMON_DIR` or `.git/maity`, someone needs submodules, Git LFS, worktrees, sparse checkout, partial clones or other repository format extensions under the runner, a maity command under the runner starts to show what git reads from the clone's objects to someone other than the agent, a sandbox stops denying the agent `.git/maity` or leaves other entries in a clone, or puts anything in the ones it leaves, Claude Code's list of protected `.git` paths is read in a binary and does or does not name `NOTES_MERGE_WORKTREE` (or names `NOTES_MERGE_PARTIAL` or `NOTES_MERGE_REF`), maity's git under the runner needs to write, a harness's sandbox starts maity outside it when a command line sets variables or a PATH in front of it, or the runner's git moves after a session started
 
 In a session the runner started (`MAITY_PLACEMENT` set), every git
 maity itself starts first checks the clone the same way `gc` does
@@ -3535,7 +3769,20 @@ and the next start (tsk-ydxv7x37fg08). `modules/` is accepted from the
 list without having been seen: it is the same guard, and the check
 should not hang on which of the listed paths one release happens to
 make. With anything in them, `modules/` is refused as submodules and
-`worktrees/` as worktrees, as before. Empty means an empty regular
+`worktrees/` as worktrees, as before. It accepts an empty
+`NOTES_MERGE_WORKTREE/` as well. On 2026-11-28 two Claude Code placements
+on a runner host failed to start (`workspace_in_use / not_a_plain_clone`)
+over an empty `.git/NOTES_MERGE_WORKTREE` directory, mode 0700, next to the
+known placeholders. After it was removed by hand, it came back empty at the
+next session start, in the same second as that start's `info/exclude`
+(tsk-c55vrwabp6wc). It has not been read in a Claude Code binary: the
+binary was out of reach of the session that made the change. That it is
+one more protected path's guard is inferred from its shape and timing.
+Only that observed shape is accepted, an empty directory at that one name.
+An empty file named `NOTES_MERGE_WORKTREE` is refused, and so are
+`NOTES_MERGE_PARTIAL` and `NOTES_MERGE_REF`, which were never seen. With
+anything in it, `NOTES_MERGE_WORKTREE/` is a `git notes merge` in progress
+and is refused as no plain clone's. Empty means an empty regular
 file or directory: a symbolic link, a FIFO, a socket or a device anywhere
 in `.git` is refused, under any name, and so is a directory in `.git` that
 cannot be listed, since unlisted it would look empty. Any of them with
@@ -3553,7 +3800,11 @@ nothing git does: an empty `config.worktree` is not even read without
 an `extensions.worktreeConfig` the configuration check refuses, an
 empty `alternates` names no object store, and an empty `remotes/` names
 no remote, and empty `glab-cli/`, `modules/` and `worktrees/` hold no
-glab configuration, no submodule and no linked worktree. The check also
+glab configuration, no submodule and no linked worktree. An empty
+`NOTES_MERGE_WORKTREE/` holds no note: without `NOTES_MERGE_PARTIAL` and
+`NOTES_MERGE_REF`, which the check refuses, no notes merge is in progress
+(inferred from what a notes merge writes; git's own handling of the empty
+directory was not run). The check also
 accepts, while empty, a `config.lock`: Claude Code's sandbox holds an
 empty, read-only `.git/config.lock` so that `.git/config` stays
 unwritable — it is the lockfile git makes to write `.git/config`, and
@@ -3599,6 +3850,12 @@ every call can run that way.
 - Deleting the sandbox's `config.lock` before a start: as with the other
   placeholders, the runner changes nothing in an agent's clone, and the
   sandbox makes the lock again on the next session.
+- Accepting `NOTES_MERGE_PARTIAL` and `NOTES_MERGE_REF` too, or
+  `NOTES_MERGE_WORKTREE` in either shape, on the guess that the sandbox
+  guards the whole notes-merge state: only the empty
+  `NOTES_MERGE_WORKTREE/` was seen (tsk-c55vrwabp6wc), and the check
+  accepts only shapes the sandbox is known to leave. A name it is later
+  seen to leave is added then, as `NOTES_MERGE_WORKTREE` was.
 - Accepting any `config.lock` content (tolerating a non-empty lock): git
   never reads, adopts or commits a pre-existing `config.lock` (it writes
   `.git/config` through a lock it creates itself with `O_CREAT|O_EXCL`
@@ -3725,15 +3982,17 @@ non-directory in that place, and anything else, is left.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** review of #1663, round 5 (a `.git` exchanged with a decoy under bwrap with the runner's deny list); review of #1683 (a learned private name and a decoy's clean filter under bwrap); reproduction on main 5abda036 for tsk-er1nymh4te1h, 2026-11-12: a decoy `.git` whose `maity/git` named a script made maity run it outside the sandbox (7 calls on `maity checkpoint`'s path); under Claude Code 2.1.322's own sandbox `mv .git` failed with EBUSY, because Claude Code bind-mounts the clone's `.git` itself
+**Source:** review of #1663, round 5 (a `.git` exchanged with a decoy under bwrap with the runner's deny list); review of #1683 (a learned private name and a decoy's clean filter under bwrap); reproduction on main 5abda036 for tsk-er1nymh4te1h, 2026-11-12: a decoy `.git` whose `maity/git` named a script made maity run it outside the sandbox (7 calls on `maity checkpoint`'s path); under Claude Code 2.1.322's own sandbox `mv .git` failed with EBUSY, because Claude Code bind-mounts the clone's `.git` itself; card tsk-er1nymh4te1h, the lead's decision of 2026-11-25 (the device added to the pin, the `.git` entry left writable), after a code reading of main e0ea4cf5 found the pin comparing the inode alone
 **See:** runner.md#under-the-runner-maitys-own-git-runs-only-in-the-runners-clone-and-only-while-it-is-plain — b4a8030d-3b24-4b76-81cc-a84b0ca84c11 — as of 2026-11-12
-**Revisit when:** a harness's sandbox denies renaming the clone's `.git` through a setting the runner sets, the runner starts sessions without setting `MAITY_GIT_INODE` or `MAITY_GIT_PRIVATE`, Codex's maity starts running outside its sandbox, maity's state directory starts reading `.git` through a descriptor, or git can be given a repository by descriptor instead of by path
+**Revisit when:** a harness's sandbox denies renaming the clone's `.git` through a setting the runner sets, the runner starts sessions without setting `MAITY_GIT_DEVICE`, `MAITY_GIT_INODE` or `MAITY_GIT_PRIVATE`, Codex's maity starts running outside its sandbox, maity's state directory starts reading `.git` through a descriptor, or git can be given a repository by descriptor instead of by path
 
-At a session's start the runner records the inode of the clone's `.git`
-(`MAITY_GIT_INODE`, read on the agents' side with `ls -di` where the
-runner cannot read it itself). Before maity starts git there, it opens
-the clone's root, then `.git` from it once, without following a link,
-and refuses a directory with another inode. It copies the refs (and,
+At a session's start the runner records the device and inode of the
+clone's `.git` (`MAITY_GIT_DEVICE`, `MAITY_GIT_INODE`; read on the
+agents' side with `stat`, GNU's `-c` or else BSD's and macOS's `-f`,
+where the runner cannot read them itself). Before maity starts git
+there, it opens the clone's root, then `.git` from it once, without
+following a link, and refuses a directory with another device or
+inode. It copies the refs (and,
 for Codex, reads the recorded git; for the others it is read from the
 runner's directory since 818828af) through that descriptor, so a `.git` renamed after
 the check is not read. git's own repository for the run (its
@@ -3742,10 +4001,13 @@ directory for the agent, which the sandbox hides (`MAITY_GIT_PRIVATE`);
 for Codex, whose maity runs inside its sandbox with the agent's own
 rights, the runner sets the value `clone`, and it stays in `.git/maity`,
 made through the descriptor. A directory inside the clone, a link or a
-relative path is refused. Without the inode or that variable maity runs
-no git: a session started by an older runner needs a restart. On
-Windows (local mode) no directory opens, so the inode is compared by
-name. The check of the clone (`_inspect`) and the objects
+relative path is refused. Without the device, the inode or that
+variable maity runs no git: a session started by an older runner needs
+a restart. A `.git` renamed or replaced is a different case: the pair is
+compared at every call, so maity refuses only as long as it stays so,
+and runs git again without a restart once the original directory is
+back. On Windows (local mode) no directory opens, so device and
+inode are compared by name. The check of the clone (`_inspect`) and the objects
 and index git reads still go through the name `.git`: under an exchange
 the check reads the replacement and passes on only a plain clone's keys,
 none of which starts a program, and objects and the index are data.
@@ -3757,14 +4019,30 @@ writable. A directory of the session's own named `.git` then held a
 rename today with a mount of its own, which the runner neither asks for
 nor checks, so an update of Claude Code could reopen it unnoticed.
 
+The device is compared too since tsk-er1nymh4te1h: an inode number names
+a directory only on its own file system, and the rest of maity already
+compares the pair where it checks that a name still holds the file it
+opened (`inclone`, the scratch operations, the log capture). The child
+card that brought the pin (tsk-g779xysypp4c) had named device and inode;
+the inode alone shipped because `ls -di` prints no device. `stat` prints
+both, at the cost of two spellings (GNU's `-c`, BSD's and macOS's `-f`).
+
 **Rejected alternatives:**
 - Denying writes to `.git`: the whole directory turns read-only, and
   commit, fetch and push write refs, the index, objects and logs there.
+- Denying writes to the `.git` entry itself, in the clone's root
+  (tsk-er1nymh4te1h), so that it cannot be renamed: a recursive deny on
+  `.git` blocks writes to everything under it, which breaks commit and
+  fetch (the alternative above), but a deny of the entry alone was never
+  tried in a real sandbox, so its effect on git is unknown
+  (unverified). Not chosen now for that reason; the pin already keeps
+  maity outside the sandbox off a renamed or replaced `.git`.
 - Making `.git` a mount point in the sandbox settings (a rename then
   fails with EBUSY): the settings cannot ask for it.
-- Recording the device too: `ls -di` prints only the inode on every
-  system, and a decoy cannot come from another file system, since a
-  directory cannot be renamed across one.
+- Recording the inode without the device (as shipped with #1683, until
+  tsk-er1nymh4te1h): `ls -di` prints only the inode on every system, and
+  a directory cannot be renamed across file systems. Given up because
+  the pair is what identifies a directory, and `stat` reads it.
 - Falling back to the name when the variable is missing: the fallback
   would be the hole again, for every session older than the runner.
 - git's own repository under a random name in `.git/maity`: git opens
@@ -4122,6 +4400,15 @@ the hub is unchanged: `clone_failed`, the exit code, no detail.
 - Rejected: logging nothing, as before. `clone_failed` without an exit code
   covers several unrelated causes, so nobody could tell which one it was.
 
+An existing clone refused before start is a different case. Five OpenCode
+placements filed identical owner requests with no finding while each
+service journal identified `core.worktree` (tsk-27rm0ay2ntnx). The runner
+can safely report its own clone-check wording and a fixed list of known
+Git metadata names. Arbitrary keys can contain private subsection names
+and arbitrary entry names may contain private paths, so those are
+represented by placeholders. The owner request directs the reader to
+the access-controlled finding.
+
 ## A refused join says its code, reason and why in the runner's log, in code form only
 
 **Id:** 1b6e0e38-6392-4180-ae47-597064b9023b
@@ -4210,8 +4497,10 @@ pushes the branch to its own name) and `fetch.recurseSubmodules=false`
 (fetch does not read `.gitmodules`, which the sandbox replaces with an
 unreadable placeholder in a repository that has none). They override the
 clone's own values, which in a runner's clone are a plain clone's: the
-clone check refuses a key a plain clone has not. Without a sandbox none of
-this is set and the clone's configuration stands. The start prompt of a
+clone check refuses a key a plain clone has not. Without a sandbox, a
+Claude Code or Codex session does not get those three settings, and the
+clone's configuration stands for them. An antigravity session gets the
+same three settings whether or not its sandbox is on. The start prompt of a
 sandboxed Claude Code or Codex session names what still fails: `push -u`,
 `--set-upstream`, `--track` and `branch -m`. `maity report` reads a
 branch without an upstream as its own branch on the push remote
@@ -4624,7 +4913,8 @@ Rejected as well: `MAITY_*` as a wildcard (the eighth round's first list,
 message 162185; review A1269 and message 162361). The runner, its
 supervisor and the placement set `MAITY_` variables that decide what
 maity trusts: `MAITY_PLACEMENT` switches on the placed session's rules,
-`MAITY_GIT_INODE` names the `.git` maity accepts, `MAITY_GIT_PRIVATE`
+`MAITY_GIT_DEVICE` and `MAITY_GIT_INODE` name the `.git` maity accepts
+(the device since tsk-er1nymh4te1h), `MAITY_GIT_PRIVATE`
 where git's private repository and the runner's records are,
 `MAITY_STATE_DIR` the state directory and with it the credential and the
 identity, `MAITY_SUPERVISOR` the session's mode at the hub,
@@ -4926,8 +5216,9 @@ last name with `O_NOFOLLOW` and `O_NONBLOCK` and reads only a regular file
 with one link. Reason: maity runs outside the sandbox, and any name maity
 looks up twice can point elsewhere the second time. This covers every
 directory and file below the clone's root. `.git` itself is the one
-`clonecheck.opened_git` checked against the inode the runner recorded at
-the start (#1683): the walk compares with that descriptor, and the
+`clonecheck.opened_git` checked against the device and inode the runner
+recorded at the start (#1683 pinned the inode, tsk-er1nymh4te1h added
+the device): the walk compares with that descriptor, and the
 runner's record is read through it, never through the name `.git` again
 (round 5 had exchanged `.git` for a decoy). Round 3 swapped a
 directory between a check and an open by name. Round 4 exchanged a
@@ -4963,8 +5254,10 @@ own `PATH`, where `maity gh` looks it up at each call (the entry
 Closed gap (review of #1663, round 5): under the harness's sandbox, code
 that can write the clone's root could exchange `.git` with a directory
 of its own, and with it the record that names gh. Since #1683
-(tsk-er1nymh4te1h) the runner records `.git`'s inode at launch and maity
-opens `.git` once from the root's descriptor, refusing a different one;
+(tsk-er1nymh4te1h) the runner records `.git`'s inode at launch (and its
+device since a later change on the same card), and maity opens `.git`
+once from the root's descriptor, refusing a directory with another
+device or inode;
 `maity gh` reads the record and compares the walk through that
 descriptor.
 
@@ -5030,7 +5323,7 @@ query (`isMergeQueueEnabled`, `isInMergeQueue`, `headRefOid`; the owner,
 name and number as variables), and refuses unless both queue fields are
 false and the head is the one named, or when it cannot read them.
 GraphQL answers for a queue whatever required it and for every reader. The body filter drops only whole `Co-Authored-By:` and
-"Generated with" or "Generated by [tool](link)" lines (the second the
+"Generated with" or "Generated by \[tool\](link)" lines (the second the
 form the containers append). That is what the project leaves out of squash commits, and
 rewriting text inside a line could change what an author wrote. An edit
 is one REST call through gh, `PATCH repos/<owner>/<name>/pulls/<number>`
@@ -5645,7 +5938,7 @@ in his words are this design's (inferred).
   `hello`, and the CLI ships before such a hub is deployed everywhere;
   a runner that manages nothing has nothing to report, so it stays as
   it was. The lead chose this over waiting for the hub release
-  (confirmed by the lead, seq 139517). Rejected: a retry of `hello` without
+  (confirmed, seq 139517). Rejected: a retry of `hello` without
   `tools` after the refusal, and reading the hub's version first; both
   add a second path to every start for a gap that closes with the next
   hub release.
@@ -5876,9 +6169,9 @@ as the clone's. Walking down from the anchor refuses that swap.
   killed `sudo` leaves them waiting.
 - `dd` with `iflag=nofollow,nonblock`: macOS's `dd` has no `iflag`
   (aa29acab).
-- Comparing `.git`'s inode with the one seen at the listing (as
-  `MAITY_GIT_INODE` does for git's own runs): it covers `.git` alone,
-  not the other directories on the way to a log or the limit file, and
+- Comparing `.git`'s device and inode with those seen at the listing (as
+  `MAITY_GIT_DEVICE` and `MAITY_GIT_INODE` do for git's own runs): it
+  covers `.git` alone, not the other directories on the way to a log or the limit file, and
   leaves a window between the comparison and the open.
 - Walking from `/` without following any link: refuses ordinary
   configured paths that run through a link (`/home` on some systems,
@@ -5945,16 +6238,22 @@ disk to one limit per placement.
 Each placement gets `<workspaces>/<project_id>/.scratch/<placement id>`
 (since tsk-c7zzd440x8pn `<workspaces>/.scratch/<project_id>/<placement id>`,
 under one holder; entry 87396593-13e8-4289-8b95-0f97fdf38e51),
-passed as `MAITY_SCRATCH` with `TMPDIR` inside it, but `TMPDIR` only when
-a Unix socket still fits under it: Claude Code binds its sandbox socket
+passed as `MAITY_SCRATCH` with `TMPDIR` inside the scratch when a Unix
+socket fits under that tmp: Claude Code binds its sandbox socket
 `claude-socks-<16 hex>.sock` (34 bytes) under `TMPDIR`, a socket path holds
 at most 107 bytes on Linux (103 on macOS), and a deep workspaces root made
 it 117 in cli 0.1.0a16,
 so no Claude Code placement's sandbox started. Where `<scratch>/tmp` leaves
-no room the session gets no `TMPDIR` at all (it starts from a clean
+no room, a Claude Code or Codex placement gets a private `TMPDIR` in a
+leaf under the per-user tmp parent, when that leaf can be made, and that
+path is what the session uses (`adapters.session_tmpdir`). A sandboxed
+Claude Code placement that gets no such `TMPDIR` is refused and is not
+started on the shared tmp. A placement that is neither of those two, or
+one of those two where no leaf can be made and the start is not a
+sandboxed Claude Code start, gets no `TMPDIR` (it starts from a clean
 environment, so tools use `/tmp`) and only `MAITY_SCRATCH` names the scratch
-(`adapters.scratch_tmpdir`). Under the default root `~/maity-workspaces` that
-is the usual case: a home longer than `/home/ab` already leaves no room. The runner removes it
+(`adapters.scratch_tmpdir`). Under the default root `~/maity-workspaces` a
+scratch tmp with no room is the usual case: a home longer than `/home/ab` already leaves no room. The runner removes it
 when the placement closes; after a stop it is to go on the clone's clock,
 which is not built yet (tsk-34gb7frfbsk7). Nothing
 in it counts as unsaved work, and only the operator sees its size and
@@ -7546,3 +7845,205 @@ session on it ended.
   a pane's `SHELL` is set from `default-shell` after the `-e` values, so it
   would not win (not checked against a live tmux).
 - Changing the account's shell: see the constraint above.
+
+## A coder's dev venvs are built by the runner, and nothing from the clone runs outside the sandbox while it does
+
+**Id:** 87f5fc87-a51c-48b6-9f60-1d8f6953276a
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-kshmb8vc92rr (placed coders cannot build the venv their project's checks run in; docs/runners-lab.md lists the gap); the lead's go on the plan for a smaller rework of PR 1940 (2026-11-24, with its three design rulings); the pre-review of PR 1940 (its pre-push hook ran the work tree's code outside the sandbox, reproduced); `cli/src/maity/runner/venvs.py`, `supervisor._venvs`, `adapters.claude_settings`
+**Revisit when:** placed sessions reach PyPI themselves, the runner gets a build step that may run a project's own build code in a sandbox, or the agent_user layout or ssh hosts are to get the venvs too
+
+`[backend.local] clone_venvs` names subpackages of the clone (hub, cli). For a Claude Code
+placement where the agents run as the runner's own user on this host, the runner builds a dev
+venv for each at the start, because the session cannot reach PyPI. The runner runs outside the
+sandbox, so the build is held to running nothing the clone holds:
+
+- The lock is `<sub>/requirements/dev.txt` as the placement's branch has it in the project's
+  repository, fetched into a bare repository of the runner's own (`skills._git`: no hooks, no
+  user or system configuration), one per placement so two starts never share a FETCH_HEAD. The
+  runner runs no git in a clone (workspace.py), and the work tree's copy is the agent's to edit.
+- Only `name==version` lines with sha256 hashes pass, extras and markers allowed; an option
+  (any token starting with `-` but a sha256 `--hash`, also after a marker), a URL, a path or an
+  include refuses the lock.
+- pip installs hashed wheels only (`--only-binary=:all:` on its command line and
+  `PIP_ONLY_BINARY=:all:` in its environment, `--no-deps`, no pip configuration read; the
+  environment is no hold against an option on a lock line, for which a pip 24.0 started a source
+  build all the same, so refusing that line in the lock check is the one hold) into a venv the runner's
+  python3 (the first on its PATH, which may be a pyenv or uv one) made just now, so no build
+  script of any package runs.
+- The clone's own package is not built (hatch_build.py and setup.py are clone code): a `.pth`
+  names `<sub>/src`. The hub, run from a checkout, reads `web/` and `docs/join-page.md` from the
+  repository (`config.checkout_web_dir`, `joins.py`), as tools/guards.sh already runs it with
+  `PYTHONPATH=hub/src`.
+- The venv sits in the runner's venvs directory beside its tools and skills, outside the state
+  directory and the scratch: the session reads and runs it and never writes it (a Read allow, an
+  Edit deny and the sandbox's denyWrite, as the delivered skill). The next build goes beside it and
+  replaces it by rename, so the runner never runs a venv's interpreter after a session could
+  reach it. It goes with the placement.
+- `<sub>/.venv` in the clone becomes a link to it only where nothing stands there, below a real
+  directory: a link the agent put on the way is never followed, and a venv of the agent's own
+  stays.
+
+A venv that cannot be had is logged and never fails a start. Elsewhere (the agent_user layout, an
+ssh host) the runner builds none and says so: the agents' user could not read the runner's
+directory, and a build there would need its own path, as the skill has (skills.deliver).
+
+**Not verified:** file-tool writes through the clone's link are not tested here; follow-up: a
+live probe on the pinned Claude Code, recorded here (the details are with the lead).
+
+The same card's other parts: tools/guards.sh takes `hub/.venv/bin/python` when it is there, else
+`python3` as before; the repository's `.gitignore` hides the sandbox's placeholders, which
+guards.sh's clean check would otherwise list, since it reads `.gitignore` files alone.
+
+**Rejected alternatives:**
+- The pre-push hook PR 1940 installed (`core.hooksPath` in `.git/config`): every git outside the
+  sandbox then ran the work tree's `tools/pre_push.py`, which the agent can edit (reproduced in
+  its pre-review). No hook at all: agents run the checks themselves, and CI stays the gate.
+- A hooks path for the session alone (its GIT_CONFIG_COUNT): the harness's own git calls run
+  outside the sandbox and read the session's environment too (adapters.launch), so the hook would
+  still run the work tree's code there.
+- Building the venv in the clone with the clone's own lock and `pip install -e .`: the lock is
+  the agent's to edit, and an editable install runs the package's build script, both outside the
+  sandbox.
+- A directory every placement can write, for shared run slots (PR 1940's
+  `sandbox_writable_dirs`): each placement has its own slots in its scratch since #2032, and a
+  shared writable directory is a channel between placements.
+- Ignoring the placeholders through `.git/info/exclude` alone: guards.sh reads `.gitignore` files
+  only, on purpose, so a personal exclude cannot hide a file a step wrote.
+
+## An agent's clone of the other layout is set aside whole, and the agent joins anew
+
+**Id:** 66b73260-77a7-421a-bba0-ef5b140f161d
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-9f69y1hr1m6z (an agent placed again with antigravity on a clone name a Claude Code placement had used was stuck twice on a runner host, 2026-11-17: `workspace_in_use`/`workspace_unrecorded` until the old clone was moved by hand, then `join_failed`/`credential_missing` until the profile's owner revoked and rejoined); the lead's decision on the card's plan, seq 152381, and on the set-aside clone's removal, seq 152442; the review of PR #1930 (A1056) and the review lead's fix order; the pre-review A2497 and the lead's go on its fixes, seq 212827 (removal by hand, no `gc` promise, the failure and collision rules); docs/api.md §15.5, §15.7, docs/runners.md
+**See:** https://github.com/oliver-zehentleitner/maity — 4edeef48-8684-4495-96dc-6063e25e31c7 — as of 2026-11-17
+**See:** https://github.com/oliver-zehentleitner/maity — 44fe553d-74c0-495d-80c4-e1af00a65f57 — as of 2026-11-24
+**See:** runner.md#local-mode-one-agent-in-the-foreground-no-pairing-also-on-windows — dd77eab8-46a3-45dd-9f08-bde11f926942 — as of 2026-11-17
+**See:** runner.md#a-stopped-agents-clone-stays-for-its-retention-time-then-the-runner-removes-it — 161d5507-5b44-45d6-8bec-cacd58de58a2 — as of 2026-11-17
+**Revisit when:** clone paths stop being shared by the two layouts (tsk-rfa7fwa2sz5g kept them shared: a new placement still continues the membership's held clone), or a harness gets a third layout; or the runner's retention removal and `gc --revoked` learn `.replaced-*` paths (the follow-up of tsk-9f69y1hr1m6z); or the dashboard should reach a set-aside clone (in this contract only the runner's log and `maity runner status` do, lead's decision seq 152442)
+
+Contracted, not built yet. Both layouts use `<workspaces>/<project_id>/<clone>`:
+a plain clone, or for `antigravity` a folder with the clone as `repo`.
+When a start finds there a path the runner recorded for this placement's
+agent in the other layout (a new placement of that agent on this runner
+and clone, or a changed harness), no symbolic link and nothing using it,
+the runner reports `set_aside` first; once the hub took it, it renames the
+path whole to `.replaced-<time>-<clone>` beside it, runs no git and reads
+nothing in it, then makes the new clone under the new epoch and joins (a
+`replaces` join when the hub set `rejoin`, the ordinary one when the
+placement named no credential). When `.replaced-<time>-<clone>` exists,
+`-2`, `-3`, … go after `<time>`; nothing is renamed over a path. A
+refused report or a failed rename moves nothing and fails the start
+(`workspace_in_use`, `workspace_set_aside_failed`); after a failed rename
+the hub's state stays, and the next start reports `set_aside` again at
+the new epoch (revoking nothing more) and retries the rename, also when
+the harness was switched back to the clone's layout, since its
+credential and epoch are spent. The report names `detail:
+workspace_set_aside`, the log the old and the new path, and `maity
+runner status` the set-aside clone with its unsaved count. That count's
+git runs as `gc`'s does (`not_inspectable` first, then `SAFE_GIT` and
+no system or global configuration): no `core.hooksPath`,
+`core.fsmonitor` or `include` from the clone, since a set-aside clone is
+untrusted (lead, seq 212863). A person removes it by hand: the runner's
+retention removal and `gc --revoked` do not take a `.replaced-*` path
+yet (gc goes by a revoked credential, which a set-aside clone may not
+have, and skips every clone of an agent with an active placement), and
+teaching them that is the follow-up card tsk-nnv2dg7j3bd4. Every other path in the other layout stays
+`workspace_in_use`. The rule "no clone moves between the two layouts"
+stands.
+
+**Reason:** the shared path made the old clone and its record block the
+new layout, and the credential, which lives in the clone, was then
+expected at the new layout's place. Renaming moves the whole tree in one
+step without touching its content, so uncommitted files, unpushed
+commits, stashes and agy's entries beside `repo` survive, as in local
+mode's `.replaced-*`. A name with a leading `.` is never a clone token, so
+nothing starts there. Revoking the old credential leaves the copy in the
+set-aside tree dead.
+
+**Rejected alternatives:**
+- Moving the old clone into the new layout (into `repo`, or out of it)
+  and keeping its credential: one layout's clone would carry what the
+  other harness's runs left (agy's entries beside `repo`, a clone an
+  earlier harness configured), and the records keyed on the clone's path
+  (folder trust, the recorded `.git`) would point at a moved tree. The
+  lead chose the set-aside.
+- Reporting the move as `removed`: the clone is still on the disk; the
+  hub has a state of its own for it (`set_aside`, the hub entry).
+- An operator setting that turns it on: the owner made the new placement,
+  so the intent is there; the narrow condition keeps every other
+  `workspace_in_use` refused.
+- A retention of its own for set-aside clones: the lead kept one rule,
+  that of a stopped clone.
+- Promising `gc --revoked` for set-aside clones in this contract: gc
+  skips them today (the `.replaced-*` name is no clone token, the agent
+  has an active placement, a clone without a credential is never
+  revoked), and widening it is removal logic for trees nobody inspected,
+  so it belongs with the runner's code and tests (A2497, lead seq
+  212827).
+- Deleting the old clone, or moving only its credential: deletes unsaved
+  work, or puts the runner's hands on a credential it never holds.
+
+## A repository's own Python tools: the operator's grant names the directories, the runner's hook holds the exact form, and the sandbox stays the boundary
+
+**Id:** 647f183e-5e4c-4348-bf7d-bfbe41a9f90c
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-z84jx2vp9mdd, on the maintainer's decision req-eghnjvn0p5n1 (coders on Claude Code may run the repository's Python tools; until then `python3 tools/*.py` was refused, which blocked PR 1606 and slowed docs work); the plan the lead approved on the card, 2026-11-24, with its rulings: the grant, not the runner's code; no absolute form; refuse when undecided; `cli/src/maity/runner/config.py`, `plaincall.python_tool`, `adapters.python_tools_dirs`
+**See:** runner.md — b2cbf1a7-e25c-4803-8bc4-845c488512fc — as of 2026-11-24
+**Revisit when:** Claude Code matches a `Bash(...)` rule by words rather than as a pattern over the whole line, so a rule alone could hold the form; or the hook on an ssh host is the runner's own code (then ssh hosts can get the rules too); or the clone stops being writable to the session
+
+`[repositories."<repo>"] python_tools` names directories of the clone (`tools`, `web/tools`).
+For each one a sandboxed Claude Code session on the runner's own host gets
+`Bash(python3 <dir>/*.py)` and `Bash(python3 <dir>/*.py *)`, and the runner's PreToolUse hook
+gets the clone, the directories and the paths the session may write besides the clone: its
+scratch and the whole leaf of its own TMPDIR, since Claude Code opens its own `claude-<uid>/`
+beside the leaf's `tmp` to the session's commands. The hook holds every line that could match
+such a rule (a python3 word, by any path or in any case, whose first word after its options
+starts with a tool directory) to one form: `python3 <dir>/<name>.py` and plain or
+single-quoted arguments, on one line, from the clone's root, every part of the script's path a
+real directory or a regular file (lstat, no link), and `python3` on the hook's PATH outside the
+clone and every writable path. That last check takes the program as found, as resolved, and the
+directory it was found in resolved, against each root as given and as resolved, so a `python3`
+link in a writable directory under a linked ancestor (macOS's `/tmp`) counts as the session's.
+When it cannot decide (no absolute working directory, a lookup that fails, no python3, a PATH
+that is unset or holds a relative or empty entry, which counts as a place the session can
+write), it refuses. With `python_tools` set it also refuses every line that holds a character
+`_odd` finds (a control character but a tab or a newline, a non-ASCII space, a format
+character), whatever program the line names: a harness may trim or split at one where the
+shell does not, and the lead chose to close that door rather than mirror any harness's
+normalisation. A plain `maity` call is not held to the tool form; it runs no python3. The
+check is wider than the rules on purpose, so a line with a tool directory right after a python3
+word for another reason (`git grep python3 tools/`) is refused too; `python3 -m pytest
+tools/…` is not, since no `python_tools` rule can match it.
+
+**Not verified:** timing between the hook's check and the run, and the working directory
+after a `cd`, are not tested here; the sandbox stays the boundary (the details are with the
+lead).
+
+**Reason:** Claude Code's `*` matches any text, `..` and a second command included, so a rule
+alone does not limit the script or the line; the hook reads the whole line, as it does for
+`maity`. The directories come from the operator's grant because a repository's commands stay
+the operator's to grant, and the runner names no repository's layout. The rules go only where
+the hook runs with them: with the sandbox on, since only then is there a hook, and on the
+runner's own host, since an ssh host's hook is that host's `maity`, which may not know the
+arguments, and a hook that fails refuses every call. The sandbox stays the boundary (b2cbf1a7):
+the clone is writable, so a session can put any code in a tool directory, as in a Makefile an
+allowed `make` runs. The rule limits the form, not what the code can reach.
+
+**Rejected alternatives:**
+- `python3 tools/*` in the grant's `allow` list: it matches `tools/../../x.py` and chains, and
+  it pins no interpreter.
+- A fixed list of tool directories in the runner's code: it would build one repository's
+  layout into every runner.
+- An absolute form (`python3 /<clone>/tools/x.py`): the session's commands start at the clone's
+  root, so the relative form is enough, and a second form is a second thing to hold (the lead).
+- Letting the hook pass a line it cannot check: an undecided hook that allows is no hold.
+- Normalising odd characters the way a harness might (trimming them, or splitting at them)
+  before the check: it would have to match each harness's reading exactly, and refusing such
+  a line costs a session nothing it needs (the lead).

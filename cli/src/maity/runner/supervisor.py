@@ -33,9 +33,11 @@ from pathlib import Path
 from typing import Any
 
 from .. import __version__, clonecheck, hub, onboarding, state
+from ..stamp import stamp as utc_stamp
 from . import (
     adapters,
     capabilities,
+    codexd,
     config,
     keeper,
     limitread,
@@ -45,6 +47,7 @@ from . import (
     scratchop,
     skills,
     targets,
+    venvs,
     watch,
     workspace,
 )
@@ -292,7 +295,7 @@ def agent_dir_for(as_user: AsUser, agent_files: Path, placement: str) -> Path:
 def stamp(moment: float | None) -> str | None:
     if moment is None:
         return None
-    return datetime.fromtimestamp(moment, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return utc_stamp(moment)
 
 
 @dataclass(frozen=True)
@@ -1259,36 +1262,63 @@ class Supervisor:
                 if target.name not in seen or (target.remote and target.agent_files is None):
                     done = False  # its sessions are unknown: unknown means kept
                     continue
+                paths: list[Path] = []
+                in_tmp = False
+                skip = refused = unknown = False  # this target's scratch stays this pass
+                try:
+                    located = self._scratch_location(p, target)
+                    if located is None:
+                        skip = True  # no /tmp scratch on this target (an ssh host): none to remove
+                    else:
+                        path, in_tmp = located
+                        # Beside the clone, the former per-project scratch goes too, wherever a
+                        # start before the holder made one (tsk-c7zzd440x8pn); the holder's
+                        # project directory stays, even empty (scratchop.remove). The holder's
+                        # path is asked for only where a holder is there and the host's `maity`
+                        # has the holder op: an older one keeps the former layout and cannot read
+                        # that path (A2045). Where the host does not answer (ssh unreachable),
+                        # nothing is asked of it this pass, and the placement stays uncleared to
+                        # be tried again (A2068).
+                        paths = [path]
+                        if not in_tmp:
+                            old = workspace.scratch_of(
+                                target.workspaces, p["project_id"], p["id"], target.host,
+                                former=True,
+                            )  # fmt: skip
+                            if target.name not in layouts:
+                                layouts[target.name] = self._host_layout(target)
+                            layout = layouts[target.name]
+                            if layout == "unknown":
+                                done, skip, unknown, paths = False, True, True, []
+                            else:
+                                paths = [*([path] if layout == "holder" else []), old]
+                except workspace.Refused:
+                    refused = True
+                # A Codex placement's updater loop and app-server daemon live on detached from
+                # its session, in the CODEX_HOME inside a scratch: ended first, in either layout,
+                # before its TMPDIR leaf and the scratch go, as at a start (tsk-n6sajs3gyh8h,
+                # slice 2). Not where the host's layout is unknown: nothing is asked of it then.
+                harness = self.cfg.harnesses.get(p.get("harness") or "")
+                if harness is not None and harness.id == "codex" and not in_tmp:
+                    for room in paths:
+                        try:
+                            self._stop_codex_daemon(p, harness, target, room, None, closing=True)
+                        except Exception as exc:  # noqa: BLE001 - the removal goes on
+                            self.log(f"{p['id']}: the Codex stop at close failed: "
+                                     f"{type(exc).__name__}")  # fmt: skip
+                if unknown:
+                    # Its layout is unknown, so the stop above did not run: nothing of this
+                    # target is touched this pass, its TMPDIR leaf and stale leaves included, or
+                    # a live loop or daemon would lose its TMPDIR. The next pass tries again.
+                    continue
                 if not self._remove_tmpdir(p, target):
                     done = False
                 if target.as_user.here and not self._remove_stale(p, target):
                     done = False  # an earlier leaf still there: tried again next time
-                try:
-                    located = self._scratch_location(p, target)
-                    if located is None:
-                        continue  # no /tmp scratch on this target (an ssh host): none to remove
-                    path, in_tmp = located
-                    # Beside the clone, the former per-project scratch goes too, wherever a start
-                    # before the holder made one (tsk-c7zzd440x8pn); the holder's project
-                    # directory stays, even empty (scratchop.remove). The holder's path is asked
-                    # for only where a holder is there and the host's `maity` has the holder op:
-                    # an older one keeps the former layout and cannot read that path (A2045).
-                    # Where the host does not answer (ssh unreachable), nothing is asked of it
-                    # this pass, and the placement stays uncleared to be tried again (A2068).
-                    paths = [path]
-                    if not in_tmp:
-                        old = workspace.scratch_of(
-                            target.workspaces, p["project_id"], p["id"], target.host, former=True
-                        )
-                        if target.name not in layouts:
-                            layouts[target.name] = self._host_layout(target)
-                        layout = layouts[target.name]
-                        if layout == "unknown":
-                            done = False
-                            continue
-                        paths = [*([path] if layout == "holder" else []), old]
-                except workspace.Refused:
+                if refused:
                     break
+                if skip:
+                    continue
                 for path in paths:
                     try:
                         removed = (
@@ -1310,6 +1340,8 @@ class Supervisor:
                                  "the placement is closed")  # fmt: skip
                 if not self._remove_pg_pass(p, target):
                     done = False
+            # The dev venvs built for its clone (venvs.py), on this machine whatever the target.
+            venvs.remove(self.cfg.venvs_dir, p["id"])
             if done:
                 with self.lock:
                     self.scratch_cleared.add(p["id"])
@@ -2307,11 +2339,19 @@ class Supervisor:
                 # Any value but null names a skill, a malformed one included (skills.named).
                 rec.skill_missing = skill is None and p.get("keep_the_why") is not None
                 rec.skill_key = skill.parent.name if skill is not None else None
+            # Before `_context` removes the old TMPDIR leaf and before the session starts.
+            self._stop_codex_daemon(p, harness, target, scratch, view)
+            built = self._venvs(p, harness, place, target)
+            if not self._wants(p["id"], p["generation"]):  # so may a build of the venvs
+                with self.lock:
+                    rec.enter(self.now(), "stopped", "stopped_by_hub")
+                return
             # A reset (§15.6): the generation's first session is a fresh one, never the last
             # conversation resumed; a later resume in it (after `hung`) continues the new one.
             reset = bool(p.get("fresh_session")) and rec.sessions == 0
             context = self._context(p, harness, place, target, rec.resume and not reset,
-                                    view=view, scratch=scratch, skill=skill)  # fmt: skip
+                                    view=view, scratch=scratch, skill=skill,
+                                    venvs=built)  # fmt: skip
             # A sandboxed Claude Code placement with no TMPDIR of its own fails closed: its
             # commands would share /tmp/claude-<uid> (tsk-k7svzz2p4v7y). No detail: the list of
             # `harness_refused` details is a closed contract list (§15.7); the cause is logged.
@@ -2336,12 +2376,34 @@ class Supervisor:
                 name, place.path, launch.argv, launch.env, p["id"], p["generation"]
             )
         except workspace.Refused as refused:
-            if refused.why:  # the runner's log only; the report keeps the codes
+            if refused.why:  # only the service log gets the full local explanation
                 self.log(f"{p['id']}: {refused.reason}: {refused.why}")
-                self.note(p["id"], f"{_code_or_dash(refused.reason)}: <error>", log=False)
+                safe = (
+                    refused.finding.report_reason()
+                    if isinstance(refused, workspace.CloneRefused)
+                    else "<error>"
+                )
+                self.note(p["id"], f"{_code_or_dash(refused.reason)}: {safe}", log=False)
             finding = None
             if isinstance(refused, HubRefused) and watch.takes_finding(p):
                 finding = self._pickup_finding(p, harness, target, view, refused.detail)
+            elif isinstance(refused, workspace.CloneRefused) and watch.takes_finding(p):
+                signals = watch.signals(
+                    process="gone",
+                    exit_code=None,
+                    below="unknown",
+                    pane_match=[],
+                    login="unknown",
+                    pickup_code=None,
+                )
+                finding = self._finding(
+                    p["id"],
+                    {
+                        "cause": "unknown",
+                        "signals": signals,
+                        "seen_at": self.now() + self.hub_offset,
+                    },
+                )
             with self.lock:
                 rec.enter(self.now(), "failed", refused.reason, detail=refused.detail,
                           exit_code=refused.exit_code)  # fmt: skip
@@ -2502,6 +2564,7 @@ class Supervisor:
         view: GateView | None = None,
         scratch: Path | None = None,
         skill: Path | None = None,
+        venvs: tuple[Path, ...] = (),
     ) -> adapters.Context:
         target = target or self.targets[self._default_target()]
         view = view or GateView.of(target, harness.id)
@@ -2562,6 +2625,7 @@ class Supervisor:
             pg_pass=pg_pass,
             skill=skill,
             skill_source=self._skill_source(p) if skill is not None else None,
+            venvs=venvs,
         )
 
     def _skill_source(self, p: dict[str, Any]) -> Path | None:
@@ -2622,6 +2686,41 @@ class Supervisor:
             self.log(f"{p['id']}: no Keep the Why skill: {onboarding.inline(str(exc))[:200]}")
             return None
 
+    def _venvs(
+        self, p: dict[str, Any], harness: config.Harness, place: workspace.Workspace, target: Target
+    ) -> tuple[Path, ...]:
+        """The dev venvs `[backend.local] clone_venvs` names, built for this clone (venvs.py,
+        cli/context/runner.md): for Claude Code only, and only where the agents run as the
+        runner's own user on this host (the `single` layout), so the venvs sit where the runner
+        builds them. A venv that cannot be had is logged and left out; it never fails a start."""
+        local = self.cfg.local
+        if local is None or not local.clone_venvs or harness.id != "claude-code":
+            return ()
+        if not (target.as_user.direct and target.as_user.here and not target.host):
+            self.log(f"{p['id']}: no dev venvs: the runner builds them only where the agents run "
+                     "as its own user on this host (the single layout)")  # fmt: skip
+            return ()
+        repository = p["workspace"].get("repository") or ""
+        branch = p["workspace"].get("branch")
+        try:
+            git_dir = venvs.fetch(self.cfg.venvs_dir, p["id"], repository, branch)
+        except (venvs.Unavailable, OSError) as exc:
+            self.log(f"{p['id']}: no dev venvs: {onboarding.inline(str(exc))[:200]}")
+            return ()
+        built = []
+        for sub in local.clone_venvs:
+            try:
+                lock = venvs.lock_of(git_dir, sub)
+                venv = venvs.build(self.cfg.venvs_dir, p["id"], sub, lock, place.repo).resolve()
+            except (venvs.Unavailable, OSError, ValueError) as exc:
+                self.log(f"{p['id']}: no dev venv for {sub}: {onboarding.inline(str(exc))[:200]}")
+                continue
+            if not venvs.link(place.repo, sub, venv):
+                self.log(f"{p['id']}: dev venv for {sub} built; {sub}/.venv in the clone is "
+                         "something else and stays as it is")  # fmt: skip
+            built.append(venv)
+        return tuple(built)
+
     def _agents_home(self, target: Target) -> Path:
         """The home of the user the agents run as on `target`: the remote login's, read on
         connecting (its agent_files lie in it), or the agents' user's here."""
@@ -2629,6 +2728,53 @@ class Supervisor:
             assert target.agent_files is not None  # noqa: S101 - connected before a start
             return target.agent_files.parent
         return config.home_of(target.as_user.user) if target.as_user.user else Path.home()
+
+    def _stop_codex_daemon(
+        self,
+        p: dict[str, Any],
+        harness: config.Harness,
+        target: Target,
+        scratch: Path | None,
+        view: GateView | None,
+        closing: bool = False,
+    ) -> None:
+        """A Codex start stops the app-server daemon an earlier start left in the placement's
+        CODEX_HOME (codexd): it is detached from the pane's process group, so a stop's TERM
+        never reached it, and it keeps the first start's TMPDIR, a leaf `_context` is about to
+        remove (tsk-n6sajs3gyh8h). In the start thread, outside the lock: it may take seconds.
+        With the binary the session starts and the home its launch env names. A failed stop is
+        logged and the start goes on. `closing`: the same stop when the placement is closed,
+        before its scratch goes (`_clear_scratch`); its log lines say the close goes on."""
+        if harness.id != "codex":
+            return
+        found = (view or GateView.of(target, harness.id)).found
+        if found is None or not found.path:
+            return  # the gate refuses a Codex start without its binary
+        assert target.agent_files is not None  # noqa: S101 - connected before a launch
+        going = "the close goes on" if closing else "the start goes on"
+
+        def say(line: str) -> None:
+            self.log(f"{p['id']}: {line}")
+
+        # The agents' home as the target found it when it was set up or connected: no account
+        # lookup or remote call outside the stop's deadline.
+        if target.agents_home is None:
+            say(f"the agents' home is not known; no Codex app-server daemon stopped, {going}")
+            return
+        # The path `agent_dir_for` returns, made nothing of: `_context` makes it, and here no
+        # work may run outside the stop's deadline. With a scratch the home ignores it anyway.
+        agent_dir = target.agent_files / "agents" / p["id"]
+        # The root the home is checked from, link by link: a directory the runner makes and
+        # checks itself. For a scratch, the workspaces root every scratch op is anchored at
+        # (scratch._under, three levels up in either layout); without one, the agents' files.
+        root = scratch.parents[2] if scratch is not None else target.agent_files
+        try:
+            codexd.stop_codex_daemon(
+                target.as_user, found.path, adapters.codex_home_of(scratch, agent_dir), root,
+                target.agents_home, target.agent_path, say, going,
+            )  # fmt: skip
+        except Exception as exc:  # noqa: BLE001 - a daemon stop never refuses the start
+            self.log(f"{p['id']}: the Codex app-server daemon stop failed: {type(exc).__name__}")
 
     def _tmpdir(self, p: dict[str, Any], scratch: Path | None, target: Target) -> Path | None:
         """A short TMPDIR of the placement's own where its scratch's `tmp` leaves no room for a

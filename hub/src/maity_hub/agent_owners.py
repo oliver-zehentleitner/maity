@@ -26,8 +26,9 @@ OWNER_LEFT = "The agent's owner is no longer a member of this project."
 HUB = Actor(None)  # the events name no actor: the hub's own change
 OUTSIDE_TRUST = ("member", "guest")
 # The roles an agent with trust `outside` may hold (§6.1 `outside_roles`, B.1 of §6.30): every
-# role but `manager`, `ops`, `proxy` and `blue-team`, and a project role on one of the five
-# work bases.
+# role but `manager`, `ops`, `proxy`, `blue-team` and `steward`, and a project role on one of
+# the five work bases (`coder`, `reviewer`, `tester`, `designer`, `writer`: the bases of
+# `scopes.BASES` in this tuple; the security teams and `expert` are no base).
 OUTSIDE_ROLE_BASES = (
     "coder",
     "reviewer",
@@ -317,6 +318,51 @@ def check_assignment(conn: Connection, project: Any, row: Any, values: dict[str,
             errors["role"] = "outside_owner"
     if errors:
         raise invalid(errors, "an agent of an owner from outside stays within outside_roles")
+
+
+def check_outside_fields(conn: Connection, row: Any, values: dict[str, Any]) -> None:
+    """An agent with trust `outside` keeps no areas or capabilities and reports to its owner
+    or to nobody (§2.3 "Outside"), for as long as it holds the membership: the join's limits
+    (`joins._outside_values`), with its error, `member_join_limit` and `details.field`, for
+    every later change, whoever asks and whoever consents. `values` holds the new columns,
+    `reports_to` as a membership id; its owner is a target only while the owner is a member."""
+    if row.trust != OUTSIDE or row.agent_id is None:
+        return
+    from maity_hub.routes.joins import member_join_limit  # the join's error, one definition
+
+    boss = values.get("reports_to")
+    if boss is not None and boss != _owner_membership(conn, row):
+        raise member_join_limit("reports_to")
+    if values.get("areas"):
+        raise member_join_limit("areas")
+    if values.get("capabilities"):
+        raise member_join_limit("capabilities")
+
+
+def check_outside_boss(conn: Connection, row: Any, principal_id: str) -> None:
+    """A `reports_to` naming anyone but the owner, for an agent with trust `outside`, refused
+    by the principal id alone, before any member is looked up: a hidden member, a shown one, a
+    guest and an id nobody holds answer alike (§2.3 "Outside", "whoever asks"); the owner who
+    calls learns nothing of who is a member. `check_outside_fields` holds the same rule for the
+    membership the lookup finds."""
+    if row.trust != OUTSIDE or row.agent_id is None:
+        return
+    if principal_id != owner_of(conn, row):
+        from maity_hub.routes.joins import member_join_limit  # the join's error, one definition
+
+        raise member_join_limit("reports_to")
+
+
+def _owner_membership(conn: Connection, row: Any) -> int | None:
+    """The active membership of the agent's owner in the agent's project, if any."""
+    found = conn.execute(
+        select(t.membership.c.id).where(
+            t.membership.c.project_id == row.project_id,
+            t.membership.c.human_id == owner_of(conn, row),
+            t.membership.c.active.is_(True),
+        )
+    ).scalar()
+    return None if found is None else int(found)
 
 
 def check_policy(conn: Connection, project: Any, roles: list[str]) -> str | None:

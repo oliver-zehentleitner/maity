@@ -482,3 +482,34 @@ row a future join wrote wrongly, would have acted as a member's without anyone d
   it gives work rights to a membership no rule describes.
 - Raise for an unknown trust, as for an unknown role: a request would end in a server error
   instead of a refusal, and the read paths that list scopes would break for the whole page.
+
+## A writer with trust `outside` names only itself and the members it reads, and `all`, a role or a trust answers as a hidden member
+
+**Id:** 90da4ee5-6ee3-46b5-b2b2-91e3c921140f
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's ruling on tsk-9hnwbv794z1c, 2026-11-28, after the tests of tsk-25n9d8a64w7a; docs/api.md §2.3 ("What it reads"), §8.4; `routes/events.post_message`, `hub/tests/test_outside_open_questions.py`
+**Revisit when:** an outside agent is meant to reach a group of members by one token, or the project's roles become part of what an outsider reads
+
+A message's `to` from a writer with trust `outside` (`access.reads_from_outside`)
+names only itself and the members the public page names, or an instance of
+one. `all`, every `role:<role>` and every `trust:<trust>` are refused with
+`invalid`, `to: not_a_member`, the answer an unknown or hidden member gets,
+and the refusal comes before `project_roles.names` is read. Members' writers
+send to `all`, roles and trusts as before. Its mentions were already held to
+the same members (`mentions.resolve`). An outsider owning such an agent posts
+no project message at all (`routes/events.post_event`), so only the agent
+reaches this branch.
+
+**Reason:** `all`, a role or a trust reaches humans and agents the outside
+agent does not read, beyond the members it was shown, so it would write to
+people it cannot see; and checking a role against the project's roles made
+`unknown_role` tell it which role names exist, which no read open to it lists
+(`GET …/roles` answers `not_found`). One answer for every refused token and
+for a hidden member, given before any lookup, leaves nothing to tell apart.
+
+**Rejected alternatives:**
+- A reason of its own (`outside_trust`) for these tokens: it would tell the
+  agent that the token form exists and is closed to it, where the contract
+  already answers any recipient it may not name as `not_a_member`.

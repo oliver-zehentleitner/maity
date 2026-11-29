@@ -56,15 +56,16 @@ window.Maity = window.Maity || {};
     }
   }
 
-  // The projects the hub lists: one's own (shared) to its overview, any
-  // other to its public page; a cut list said with its total.
+  // The projects the hub lists: one's own (shared) to its overview, any other to its address
+  // (the dashed tab), never `?as=public`, the stored page (tsk-4hh2y1na7mjx). A cut list said
+  // with its total.
   function projectList(p, none) {
     const list = p.projects || [];
     if (!list.length) return h("p", { class: "muted" }, none);
     return [h("ul", { class: "person-projects" }, list.map((x) => h("li", null,
       x.shared
         ? h("a", { href: "/" + M.api.projectPath(x.full_name) + "/overview" }, x.name || x.full_name)
-        : h("a", { href: "/" + M.api.projectPath(x.full_name) + "?as=public", target: "_blank", rel: "noopener" }, x.name || x.full_name),
+        : h("a", { href: "/" + M.api.projectPath(x.full_name) }, x.name || x.full_name),
       h("span", { class: "muted" }, " " + (x.shared ? M.t("person.project.shared", { full_name: x.full_name }) : M.t("person.project.public", { full_name: x.full_name })))))),
     p.projects_total > list.length ? h("p", { class: "muted" }, M.t("person.projects.cut", { shown: list.length, total: p.projects_total })) : null];
   }
@@ -133,6 +134,13 @@ window.Maity = window.Maity || {};
       reporting ? [h("p", { class: "report-row" }, reporting.button), reporting.slot] : null);
     append(root, h("h3", null, own ? M.t("person.projects.yours") : M.t("person.projects")),
       projectList(p, org ? M.t("person.projects.none_org") : own ? M.t("person.projects.none_own") : M.t("person.projects.none")));
+    // On one's own page, where one's agents work from outside (tsk-qjszqrnqxssd): GET /agents is the
+    // owner's read and lists those memberships, which the person's own project list leaves out. A
+    // failed read leaves the section out; /agents says the same and says its own failures.
+    if (own && M.outsideAgents && ctx.me.kind === "human") {
+      const profiles = await M.api.getAll("/agents").then((r) => r.items.filter((a) => a.owner_id === ctx.me.id && !a.deleted_at), () => []);
+      append(root, M.outsideAgents.section(ctx, profiles));
+    }
     // A person's agents, §6.27's `agents`, the list their public page shows (§16.9), so a reader
     // sees here what a visitor sees there. An organisation has none.
     if (!org) append(root, h("h3", null, M.t("visitor.agents")), agentList(p.agents));

@@ -38,6 +38,21 @@ window.Maity = window.Maity || {};
   // of this tab it was typed. The group chats keep theirs here too (M.chatParts.drafts).
   if (M.newVersion) M.newVersion.holds("chat-drafts", () => Array.from(drafts.values()).some((d) => typeof d === "string" && d.trim() !== ""));
 
+  // The agent of a direct chat the hub lists to an owner outside the project (§9.1): as the member list
+  // names it where it does, else from the chat's own item, so the chat stays listed and open while the
+  // member list leaves the agent out (isolated) or cannot be read (the project no longer public). Such an
+  // agent is put into the context's member index, so its name reads there too (reviews A2831, A2832).
+  function chatAgent(ctx, c) {
+    const id = c.agent_id || c.id;
+    const known = (ctx.memberById || {})[id];
+    if (known) return known;
+    const p = (c.participants || []).find((x) => x && x.member_id === id) || {};
+    const made = { id, kind: "agent", handle: p.handle, display_name: p.display_name || c.title || p.handle || id, owner_id: ctx.me.id, trust: "outside" };
+    if (ctx.memberById) ctx.memberById[id] = made;
+    return made;
+  }
+  const outsideChats = (ctx, byAgent) => Object.values(byAgent).map((c) => chatAgent(ctx, c));
+
   // A chat as the list shows it: one per owned agent (§9.1), and the group
   // chats the hub lists (§9.3); a chat's kind comes from the hub, never from
   // the shape of its id.
@@ -111,7 +126,8 @@ window.Maity = window.Maity || {};
     const shown = chat.participants.slice(0, 3);
     return h("span", { class: "avatars", "aria-hidden": "true" },
       shown.map((m) => M.avatar(m, 32)),
-      chat.participants.length === 1 ? h("span", { class: "dot " + chat.participants[0].presence }) : null);
+      // No dot where presence is unknown: an outsider reads none (§2.3; review A2832).
+      chat.participants.length === 1 && chat.participants[0].presence ? h("span", { class: "dot " + chat.participants[0].presence }) : null);
   }
 
   // Under the title: who it is — for a direct chat the agent's handle and
@@ -120,14 +136,18 @@ window.Maity = window.Maity || {};
   // (`last_message`, null in a chat with none yet), else nothing. Presence is the dot
   // (and its words for a screen reader), not a line of its own. The open
   // chat's own draft is in its composer, not repeated here.
+  // A cross-project chat (§9.5, js/chats.js) is a room like a group, with one agent left too.
   function sublines(ctx, chat, current) {
     const one = chat.participants.length === 1 ? chat.participants[0] : null;
+    const room = chat.kind === "group" || chat.kind === "cross";
     const who = chat.kind === "group"
       ? [chat.access === "observer" ? M.t("chat.who.observer") : null, chat.closed ? M.t("chat.who.closed") : null, M.t("chat.who.group", { names: M.fmt.list(chat.participants.map((m) => m.display_name)) })].filter(Boolean).join(" · ")
+      : chat.kind === "cross"
+      ? [chat.closed ? M.t("chat.who.closed") : null, M.fmt.list(chat.participants.map((m) => m.display_name))].filter(Boolean).join(" · ")
       : one
       ? [one.kind === "human" ? M.t("chat.who.human") : M.t("chat.who.agent"), one.handle ? "@" + M.dom.handleOf(ctx, one) : null, one.harness || null].filter(Boolean).join(" · ")
       : M.fmt.list(chat.participants.map((m) => m.display_name));
-    const presence = chat.kind !== "group" && one ? presenceWord(one.presence) || null : null;
+    const presence = !room && one ? presenceWord(one.presence) || null : null;
     const draft = current ? null : drafts.get(ctx.slug + "/" + chat.id);
     const last = chat.last_message;
     let line = null;
@@ -183,10 +203,11 @@ window.Maity = window.Maity || {};
   function conversations(ctx, currentId) {
     const ul = h("ul", { class: "chat-list" });
     const status = M.statusLine();
-    let mine = ctx.members.filter((m) => m.kind === "agent" && m.owner_id === ctx.me.id);
+    let mine = ownChatAgents(ctx, ctx.members);
     let byAgent = {};
     let groups = [];
-    const none = h("p", { class: "muted" }, M.t("chat.none"));
+    // Reading along at /observe/ (outsider): only one's agents' group chats are listed, so "no agents" is never true there.
+    const none = h("p", { class: "muted" }, ctx.outsider ? M.t("chat.none_observe") : M.t("chat.none"));
     const draw = () => {
       // A redraw keeps the keyboard where it was: on the same chat's link.
       const focused = document.activeElement && ul.contains && ul.contains(document.activeElement)
@@ -194,10 +215,15 @@ window.Maity = window.Maity || {};
       const fresh = h("div");
       // A human pins (§9.3): the list is read again for the hub's order.
       const onPin = ctx.me.kind === "human" && pinColumn.isShown() ? (chat) => togglePin(ctx, chat, status, () => refresh(false)) : null;
-      ordered(chatsOf(ctx, mine, byAgent, groups)).forEach((chat) => append(fresh, listItem(ctx, chat, currentId, onPin)));
+      // An owner outside the project, in its dashed tab: the direct chats the hub lists and nothing else, no
+      // row made up from the member list (read once, and leaving an isolated agent out) and no group chat
+      // read along, which stays on /observe (reviews A2831, A2832). /observe itself lists its group chats.
+      const direct = ctx.outsideViews ? outsideChats(ctx, byAgent) : mine;
+      const shownGroups = ctx.outsideViews ? [] : groups;
+      ordered(chatsOf(ctx, direct, byAgent, shownGroups)).forEach((chat) => append(fresh, listItem(ctx, chat, currentId, onPin)));
       M.dom.keepImages(ul, fresh);
       append(clear(ul), Array.from(fresh.childNodes));
-      none.hidden = mine.length > 0 || groups.length > 0;
+      none.hidden = direct.length > 0 || shownGroups.length > 0;
       if (focused) {
         const again = Array.from(ul.querySelectorAll("a.conv")).find((a) => a.getAttribute("href") === focused);
         if (again) again.focus();
@@ -207,6 +233,8 @@ window.Maity = window.Maity || {};
     // predate what the caller just changed) runs once more after it.
     let reading = null;
     let again = null;
+    // Whether a read of the list has answered yet, so that an empty list is the hub's and not the start.
+    let listRead = false;
     // observed=true: the group chats read along as an agent's owner too (§9.3).
     // An owner outside the project reads no member list (§9.2: not_found).
     const read = (withMembers) => Promise.all([
@@ -216,7 +244,8 @@ window.Maity = window.Maity || {};
       byAgent = {};
       groups = [];
       list.items.forEach((c, i) => { c.rank = i; if (c.kind === "direct") byAgent[c.agent_id || c.id] = c; else groups.push(c); });
-      if (members) mine = members.items.filter((m) => m.kind === "agent" && m.owner_id === ctx.me.id);
+      if (members) mine = ownChatAgents(ctx, members.items);
+      listRead = true;
       draw();
       status.done();
     }).catch((err) => status.fail(M.t("chat.read_failed.list"), err));
@@ -238,7 +267,8 @@ window.Maity = window.Maity || {};
     // nor one read along from outside the project.
     const closedProject = ctx.outsider || ctx.project.state === "archived";
     const el = h("nav", { class: "chat-list-pane", "aria-label": M.t("chat.conversations") },
-      h("div", { class: "toolbar chat-actions" }, h("h2", null, ctx.outsider ? M.t("chat.title.group_chats") : M.t("chat.title")),
+      // An owner outside the project with an agent there has its direct chat in the list (§9.1): Chat.
+      h("div", { class: "toolbar chat-actions" }, h("h2", null, ctx.outsider && !ctx.outsideViews ? M.t("chat.title.group_chats") : M.t("chat.title")),
         // A human guest creates no group chat (§2.3, §9.2).
         closedProject || M.trust.guest(ctx) ? null : iconLink("new-group", ctx.link("chat", "new"), M.t("chat.new_group"), M.icons.newGroup),
         // A message to the project is talk too (the maintainer's wish,
@@ -248,7 +278,8 @@ window.Maity = window.Maity || {};
         ctx.me.kind === "human" ? pinColumn.toggle(ctx, () => draw()) : null),
       none, ul, status.el);
     none.hidden = mine.length > 0;
-    return { el, refresh, groups: () => groups };
+    return { el, refresh, groups: () => (ctx.outsideViews ? [] : groups), conversations: () => Object.values(byAgent).concat(groups),
+      read: () => listRead };
   }
 
   // A message: its body as Markdown (js/markdown.js, text nodes only), and
@@ -497,7 +528,8 @@ window.Maity = window.Maity || {};
     const target = o.target && String(msg.seq) === o.target ? " seq-target" : "";
     // Report someone else's message to the instance's admins (§16.8, tsk-7ze5w6ymf7bw): its seq with
     // the project; members only, a message is on no public page.
-    const reporting = M.report && !own && !removed && ctx.slug && ctx.me.kind === "human"
+    // Not for a reader from outside the project, whose report the hub refuses (review A2832).
+    const reporting = M.report && !own && !removed && ctx.slug && ctx.me.kind === "human" && !M.trust.outsider(ctx)
       ? M.report.control({ type: "message", id: String(msg.seq), project: ctx.slug }, "message") : null;
     return h("li", { class: "msg " + (own ? "out" : "in") + (grouped ? " grouped" : "") + target, "data-seq": String(msg.seq) },
       !own && !grouped ? h("span", { class: "msg-avatar" }, M.avatar(sender || { id: msg.from }, 28)) : null,
@@ -593,6 +625,23 @@ window.Maity = window.Maity || {};
     return out.join("\n").replace(/(?<!`)(`+)(?!`)[\s\S]*?[^`]\1(?!`)/g, " ");
   }
 
+  // The short @handles of a text outside code, read as the hub reads them (§8.6, mentions.py):
+  // the whole [a-z0-9-] run, never part of it; a run followed by /name is a global
+  // @owner/agent name and left out; a trailing - is not the handle's; a handle with a
+  // letter, digit or _ right after it is no mention.
+  function shortMentions(value) {
+    const s = withoutCode(value);
+    const found = [];
+    for (const m of s.matchAll(/(^|[^A-Za-z0-9_.@/+-])@([a-z0-9-]+)/g)) {
+      const end = m.index + m[0].length;
+      if (s[end] === "/" && /^[a-z0-9-]*[a-z0-9]/.test(s.slice(end + 1))) continue;
+      const handle = m[2].replace(/-+$/, "");
+      if (!handle || (handle === m[2] && /[A-Za-z0-9_]/.test(s[end] || ""))) continue;
+      found.push(handle);
+    }
+    return found;
+  }
+
   // The quote of a message, as Markdown: each line behind "> ", the sender first.
   const quoteOf = (ctx, msg) => "> " + String(ctx.nameOf(msg.from)).replace(/\s+/g, " ").trim() + ":\n" + String(msg.body || "").split("\n").map((l) => "> " + l).join("\n") + "\n\n";
 
@@ -643,6 +692,22 @@ window.Maity = window.Maity || {};
     let watch = null;
     let uncover = null;
     const isFull = () => held !== null;
+    // The full pane covers what is seen (tsk-ftrkm6wda8yq): the visual viewport, which a phone's
+    // keyboard shrinks while 100dvh does not, so the composer stays above the keyboard. Without a
+    // visualViewport the stylesheet's 100dvh holds; on a desktop both are the window.
+    let vv = null; // the visual viewport watched while full
+    const fitFull = () => {
+      if (!vv || !pane.style || !pane.style.setProperty) return;
+      pane.style.setProperty("--chat-full-h", Math.round(vv.height) + "px");
+      pane.style.setProperty("--chat-full-top", Math.round(vv.offsetTop) + "px");
+    };
+    const unfitFull = () => {
+      if (!vv) return;
+      vv.removeEventListener("resize", fitFull);
+      vv.removeEventListener("scroll", fitFull);
+      vv = null;
+      if (pane.style && pane.style.removeProperty) { pane.style.removeProperty("--chat-full-h"); pane.style.removeProperty("--chat-full-top"); }
+    };
     const label = () => {
       const text = isFull() ? M.t("chat.full.leave") : M.t("chat.full.enter");
       button.setAttribute("aria-label", text);
@@ -666,6 +731,7 @@ window.Maity = window.Maity || {};
       if (fullEnd === end) fullEnd = null;
       root.classList.toggle("chat-full", false);
       pane.classList.toggle("chat-full-pane", false);
+      unfitFull();
       if (uncover) { uncover(); uncover = null; }
       document.removeEventListener("keydown", onKey);
       if (watch) { watch.disconnect(); watch = null; }
@@ -680,6 +746,9 @@ window.Maity = window.Maity || {};
       if (!fullHooked && ctx.onDispose) { fullHooked = true; ctx.onDispose(endFull); }
       root.classList.toggle("chat-full", true);
       pane.classList.toggle("chat-full-pane", true);
+      vv = window.visualViewport || null;
+      if (vv) { vv.addEventListener("resize", fitFull); vv.addEventListener("scroll", fitFull); }
+      fitFull();
       uncover = coverRest(pane);
       document.addEventListener("keydown", onKey);
       // Chats replaces a pane in place: the one that left takes the full screen with it.
@@ -774,6 +843,10 @@ window.Maity = window.Maity || {};
         // the page may scroll.
         px = Math.max(240, floor + HISTORY_LEAST, toFooter);
       }
+      // The pane's floor, its parts but the history (tsk-ftrkm6wda8yq): whatever --chat-h says, the
+      // composer's last row stays in the pane rather than past its end.
+      const least = Math.ceil(Math.max(0, floor)) + "px";
+      if (!layout.style.getPropertyValue || layout.style.getPropertyValue("--chat-min") !== least) layout.style.setProperty("--chat-min", least);
       const value = Math.max(0, px) + "px";
       if (layout.style.getPropertyValue && layout.style.getPropertyValue("--chat-h") === value) return;
       layout.style.setProperty("--chat-h", value);
@@ -862,8 +935,8 @@ window.Maity = window.Maity || {};
 
   // What js/group-chat.js draws with: the same history, Markdown, quotes,
   // drafts, sizing and the same reading of mentions.
-  M.chatParts = { applyVerdict, verdictRedacted, takeVerdicts, actionRow, composeHead, newestPage, PAGE, KEEP, NEAR_TOP, timeline, quoteOf, withoutCode, atBottom, follower, fitToScreen, fullScreen, drafts, isRemoved, askReason, HISTORY_PAGE,
-    chatsOf, ordered, listItem, togglePin, pinColumn, LIST_MS, RESYNC, reveal };
+  M.chatParts = { applyVerdict, verdictRedacted, takeVerdicts, actionRow, composeHead, newestPage, PAGE, KEEP, NEAR_TOP, timeline, quoteOf, withoutCode, shortMentions, atBottom, follower, fitToScreen, fullScreen, drafts, isRemoved, askReason, HISTORY_PAGE,
+    chatsOf, ordered, listItem, togglePin, pinColumn, iconLink, LIST_MS, RESYNC, reveal, chatAgent, outsideChats };
 
   // One focus handler for the page; it serves the chat view on screen.
   let onFocus = null;
@@ -871,9 +944,13 @@ window.Maity = window.Maity || {};
 
   // given.list: a conversation list of the caller's (the global chat's,
   // js/chats.js), which refreshes itself; the project's own otherwise.
+  // One's own agents with a direct chat here: every one for a member, only those from outside (trust
+  // `outside`) for an owner who is no member (§9.1, "An outsider's agent and its owner").
+  const ownChatAgents = (ctx, members) => members.filter((m) => m.kind === "agent" && m.owner_id === ctx.me.id
+    && (!M.trust.outsider(ctx) || m.trust === "outside"));
   M.views.chat = async function (ctx, root, args, given) {
-    const mine = ctx.members.filter((m) => m.kind === "agent" && m.owner_id === ctx.me.id);
-    const agent = args[0] ? mine.find((m) => m.id === args[0]) : null;
+    const mine = ownChatAgents(ctx, ctx.members);
+    let agent = args[0] ? mine.find((m) => m.id === args[0]) : null;
     const list = (given && given.list) || conversations(ctx, args[0] || null);
     // given.holder: where the pane goes, for the caller to put in place when it is ready.
     const holder = given && given.holder;
@@ -885,11 +962,19 @@ window.Maity = window.Maity || {};
       // A hidden tab reads no list; the next round after it is shown does.
       ctx.every(LIST_MS, () => (document.visibilityState === "hidden" ? null : list.refresh(true)));
     }
-    // A new group chat, or a group chat the hub lists (§9.2, js/group-chat.js).
-    if (args[0] === "new") {
+    // A new group chat, or a group chat the hub lists (§9.2, js/group-chat.js). Not for a reader from
+    // outside the project, who creates none: for them `new` is no chat of theirs (review A2831).
+    if (args[0] === "new" && !M.trust.outsider(ctx)) {
       M.groupChat.create(ctx, layout, list);
       await list.refresh(false);
       return;
+    }
+    // An owner outside the project: the chat the hub lists them (§9.1), though the member list may leave
+    // its agent out (isolated) or be made from the chat's item alone (reviews A2831, A2832).
+    if (!agent && args[0] && ctx.outsideViews) {
+      if (!given) await list.refresh(false);
+      const c = list.conversations().find((x) => x.kind === "direct" && (x.agent_id || x.id) === args[0]);
+      if (c) agent = chatAgent(ctx, c);
     }
     if (!agent && args[0]) {
       await list.refresh(false);
@@ -936,7 +1021,13 @@ window.Maity = window.Maity || {};
     // The human party deletes a file of the chat (§8.7), whoever sent it.
     // The human party gives a verdict on the agent's messages (§9.7).
     const verdictDraws = new Map();
-    const drawOpts = { onRedact: ctx.canAdmin ? redactDirect : null, canDeleteFile: () => true, target: M.route.seqTarget(), verdictPath: path, verdictDraws };
+    // An owner outside the project (§9.1, "An outsider's agent and its owner"): no file in this chat,
+    // no removal (`observer`), no meat-proxy switch and no project mention; the rest as any direct chat.
+    const outsideOwner = M.trust.outsider(ctx);
+    // The chat with an agent from outside (trust `outside`) takes no file and has no per-chat switch,
+    // whoever its owner is: one who has become a member since keeps the same chat (§9.1, review A2831).
+    const outsideChat = outsideOwner || agent.trust === "outside";
+    const drawOpts = { onRedact: ctx.canAdmin ? redactDirect : null, canDeleteFile: () => !outsideChat, target: M.route.seqTarget(), verdictPath: path, verdictDraws };
     let draw = timeline(ctx, pending, firstUnread, quote, drawOpts);
     const messages = h("ol", { class: "messages", "aria-live": "polite" });
     // Everything loaded drawn again as one timeline (days, groups): after
@@ -1007,7 +1098,9 @@ window.Maity = window.Maity || {};
         });
         deliveryFrom = page.items.length === 200 && pending.size ? page.items[page.items.length - 1].seq : null;
       } catch (err) {
-        pollStatus.fail(M.t("chat.read_failed.delivery"), err);
+        // The chat closed meanwhile (the hub answers not_found): said once, by closeGone.
+        if (err && err.status === 404 && outsideChat) closeGone();
+        else pollStatus.fail(M.t("chat.read_failed.delivery"), err);
       } finally {
         checking = false;
       }
@@ -1038,6 +1131,43 @@ window.Maity = window.Maity || {};
     }
 
     const mentions = (e) => isChat(e) && e.payload.conversation_id === agent.id && !shown.has(e.seq);
+    // What came after the newest message drawn, read on an event or on the round below.
+    // onRound: the dashed tab's own round below, whose list the view's round reads already (no second read).
+    async function readNew(onRound) {
+      try {
+        const fresh = await M.api.get(path + "?after=" + encodeURIComponent(cursor));
+        // Someone else's message never pulls a reader who scrolled up down.
+        fresh.items.forEach((m) => add(m, m.from === ctx.me.id));
+        if (fresh.cursor && fresh.cursor > cursor) cursor = fresh.cursor;
+        pollStatus.done();
+        // The list read on the same event may predate this read.
+        if (!onRound) list.refresh(false);
+      } catch (err) {
+        // The chat is no longer one of the reader's (the agent gone, its trust or owner changed): it is
+        // closed, its composer taken away, rather than offered on with an old timeline (review A2831).
+        if (err && err.status === 404 && outsideChat) { closeGone(); return; }
+        pollStatus.fail(M.t("chat.read_failed.new"), err);
+      }
+    }
+    let goneSaid = false;
+    function closeGone() {
+      if (goneSaid) return;
+      goneSaid = true;
+      composeForm.hidden = true;
+      pollStatus.el.textContent = M.t("chat.no_such", { id: agent.id });
+      pollStatus.el.className = "send-status failed chat-gone";
+      list.refresh(false);
+    }
+    // An owner outside the project reads no events feed there (§2.3): in its dashed tab the chat reads
+    // what came after on the list's round, and on Chats the notifications stream says so (js/chats.js).
+    // A successful list read that no longer holds this chat closes it too, as on Chats (js/chats.js), not only
+    // a not_found of its messages (review A2833); the list is the one the view's own round reads.
+    const stillListed = () => list.conversations().some((c) => c.kind === "direct" && (c.agent_id || c.id) === agent.id);
+    if (outsideOwner && !given) ctx.every(LIST_MS, () => (document.visibilityState === "hidden" || goneSaid ? null : readNew(true).then(() => {
+      if (goneSaid) return null;
+      if (list.read && list.read() && !stillListed()) { closeGone(); return null; }
+      return checkDelivery();
+    })));
     ctx.onEvents(async (events) => {
       // The global chat has no feed to say what changed in what is shown: it
       // asks for the newest page again (before=, which marks nothing read)
@@ -1052,17 +1182,7 @@ window.Maity = window.Maity || {};
         .forEach((e) => M.attachments.markDeleted(messages, e.payload.attachment_id));
       if (events.some((e) => e.actor && e.actor.member_id === agent.id)) await checkDelivery();
       if (!events.some(mentions)) return;
-      try {
-        const fresh = await M.api.get(path + "?after=" + encodeURIComponent(cursor));
-        // Someone else's message never pulls a reader who scrolled up down.
-        fresh.items.forEach((m) => add(m, m.from === ctx.me.id));
-        if (fresh.cursor && fresh.cursor > cursor) cursor = fresh.cursor;
-        pollStatus.done();
-        // The list read on the same event may predate this read.
-        list.refresh(false);
-      } catch (err) {
-        pollStatus.fail(M.t("chat.read_failed.new"), err);
-      }
+      await readNew();
     });
     // One page per nudge, newest first, walking back over what is shown and
     // starting at the newest again once it reached the oldest.
@@ -1134,7 +1254,8 @@ window.Maity = window.Maity || {};
     // A short handle or owner/handle, either with an instance's #id (§6.17).
     const MENTIONED = /(^|[^A-Za-z0-9_.@/+-])@([a-z0-9-]*[a-z0-9](?:\/[a-z0-9-]*[a-z0-9])?(?:#[2-9a-hjkmnp-z]{4,5})?)(?![A-Za-z0-9_])/;
     function hintMention() {
-      const found = MENTIONED.exec(withoutCode(text.value));
+      // An owner outside the project writes no project message, so the hint has nowhere to lead.
+      const found = outsideOwner ? null : MENTIONED.exec(withoutCode(text.value));
       clear(mentionHint);
       mentionHint.hidden = !found;
       if (!found) return;
@@ -1165,11 +1286,14 @@ window.Maity = window.Maity || {};
     }
 
     // Files go with the message (§8.7): uploaded when chosen or pasted, named when sent.
-    const files0 = M.attachments ? M.attachments.picker(ctx, "chat") : null;
+    // None in the chat with an agent from outside, which takes no file (`outside_chat`), also for an
+    // owner who has become a member: no picker and no paste, so nothing is uploaded only to be refused.
+    const files0 = M.attachments && !outsideChat ? M.attachments.picker(ctx, "chat") : null;
     if (files0) files0.pasteInto(text);
-    // The meat-proxy mode for this chat (§9.3), from one's own entry in the list's participants.
+    // The meat-proxy mode for this chat (§9.3), from one's own entry in the list's participants; not
+    // in the chat with an agent from outside, which has no such switch (not_found).
     const ownEntry = listed && (listed.participants || []).find((p) => p.member_id === ctx.me.id);
-    const meat = M.meatProxy ? M.meatProxy.toggle(ctx, ctx.base + "/conversations/" + encodeURIComponent(agent.id), ownEntry || null) : null;
+    const meat = M.meatProxy && !outsideChat ? M.meatProxy.toggle(ctx, ctx.base + "/conversations/" + encodeURIComponent(agent.id), ownEntry || null) : null;
     async function send(e) {
       e.preventDefault();
       const body = text.value.trim();
@@ -1205,7 +1329,9 @@ window.Maity = window.Maity || {};
       h("div", { class: "toolbar" },
         heading,
         fullScreen(ctx, pane),
-        h("span", { class: "muted chat-session" }, agent.session
+        // An owner outside the project reads no session of the agent (§2.3): no line rather than a false
+        // "no session" (review A2832).
+        outsideOwner ? null : h("span", { class: "muted chat-session" }, agent.session
           ? (agent.session.listening ? M.t("chat.session.listening", { id: agent.session.id }) : M.t("chat.session", { id: agent.session.id }))
           : M.t("chat.session.none")),
         target ? h("span", { class: "chat-instance" }, h("label", { for: "chat-instance" }, M.t("chat.instance.label")), target,
@@ -1216,7 +1342,7 @@ window.Maity = window.Maity || {};
       pollStatus.el,
       append(composeForm,
         composeHead(composeForm, text, h("label", { for: "chat-text" }, M.t("chat.message"), h("span", { class: "visually-hidden" }, " " + M.t("chat.send_keys", { keys: M.dom.SEND_KEYS })))),
-        text, M.projectMentionPicker(ctx, text, { onPick: typedInChat }), mentionHint, files0 ? files0.el : null, actionRow(files0, button, meat, status)));
+        text, outsideOwner ? null : M.projectMentionPicker(ctx, text, { onPick: typedInChat }), mentionHint, files0 ? files0.el : null, actionRow(files0, button, meat, status)));
     // Sizing, scrolling and focus need the view in the page, which the
     // router does once this function has returned.
     window.setTimeout(() => {

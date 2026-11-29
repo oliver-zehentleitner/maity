@@ -10,7 +10,11 @@ names, and only those, as an `OutsideReader`. Closed by construction (hub/contex
 3f9c2d71, "A signed-in outsider reads a public project through a closed list of member
 routes"): a route is open to an outsider only when its endpoint calls `reader` and carries
 `@outside_read`, and `ProjectRoute` answers an outsider's call to any other project route
-`not_found` before its body or query is read (`gate`). A human who
+`not_found` before its body or query is read (`gate`). An agent with trust `outside` reads
+the project as its owner reads it from outside (§2.3 "Outside"): `reads_from_outside` is the
+one predicate the read paths ask, and its calls to the project are `OUTSIDE_AGENT_READS` and
+`OUTSIDE_AGENT_WRITES`, refused `not_found` otherwise where its call's membership is resolved
+(`refuse_outside_call`, from `deps`). A human who
 owns an agent or a runner in the project passes the gate on `OWNER_CALLS` alone (§1.3), and
 reads not-done `security` cards no more than any outsider does (`public_cards.shown`). The
 joins routes for an outsider's own agent (`OUTSIDE_JOINS`, §3.1) pass the gate only while
@@ -37,7 +41,7 @@ from maity_hub.auth.caller import (
     session_id_hash,
 )
 from maity_hub.errors import ApiError, forbidden, not_found
-from maity_hub.scopes import GOVERNANCE, has_scope
+from maity_hub.scopes import GOVERNANCE, OUTSIDE, has_scope
 
 # What a bridge never calls under, for the agent it serves (§2.3, "The bridge").
 BRIDGE_WITHHELD = frozenset({*GOVERNANCE, "line:lead"})
@@ -225,6 +229,75 @@ OUTSIDE_READS = frozenset(
     }
 )
 
+# The project routes an agent with trust `outside` reads (§2.3 "Outside"), as (method, path
+# template): an outsider's reads, and beyond them only its own credentials, the events it
+# reads (§8.2, `events.readable_by`) and its direct conversation with its owner
+# (`OUTSIDE_AGENT_CHAT`). A list, closed by construction as `OUTSIDE_READS` is: a
+# read of the project not named here, a route added later included, answers such an agent
+# `not_found` (`refuse_outside_call`).
+# The conversations routes of an agent with trust `outside`: its direct conversation with its own
+# owner, and nothing else (§9.1, "An outsider's agent and its owner"). Named in its reads and
+# writes below, and scoped where they are refused (`refuse_outside_call`): a `conversation_id`
+# but its own member id, a group chat's included, and every call through a bridge answer
+# `not_found` before the body or query is read. The list itself holds its one direct item.
+OUTSIDE_AGENT_CHAT = frozenset(
+    {
+        ("GET", f"{API_PROJECT}/conversations"),
+        ("GET", f"{API_PROJECT}/conversations/{{conversation_id}}"),
+        ("GET", f"{API_PROJECT}/conversations/{{conversation_id}}/messages"),
+        ("POST", f"{API_PROJECT}/conversations/{{conversation_id}}/messages"),
+    }
+)
+
+OUTSIDE_AGENT_READS = OUTSIDE_READS | frozenset(
+    {
+        ("GET", f"{API_PROJECT}/events"),
+        ("GET", f"{API_PROJECT}/events/{{seq}}"),
+        ("GET", f"{API_PROJECT}/members/{{member_id}}/credentials"),
+        *((m, p) for m, p in OUTSIDE_AGENT_CHAT if m == "GET"),
+    }
+)
+
+# The project routes an agent with trust `outside` writes (§2.3 "Outside", "What it writes"), as
+# (method, path template), closed by construction as its reads are: a write of the project not
+# named here, a route added later included, answers it `not_found` before its body is read
+# (`refuse_outside_call`), and each route named keeps its own checks (its scopes, the card's
+# visibility, `outsiders.refuse_taking`, the memory's `outside_trust`). What it works with: the
+# cards it reads and their notes, its claim's answers to a takeover, its watch, its messages
+# (`POST …/events`, whose recipients and mentions are the members it reads), its own membership
+# and credentials, and the memory routes, which answer it as §2.3 says. Not here, so not found:
+# the import and a card's links (the forge would read what it may not), the jour fixe, group
+# chats, attachments, the ticker, requests, restricted texts and every governance write.
+OUTSIDE_AGENT_WRITES = frozenset(
+    {
+        ("POST", f"{API_PROJECT}/tasks"),
+        ("PATCH", f"{API_PROJECT}/tasks/{{card_id}}"),
+        ("POST", f"{API_PROJECT}/tasks/{{card_id}}/claim"),
+        ("POST", f"{API_PROJECT}/tasks/{{card_id}}/release"),
+        ("POST", f"{API_PROJECT}/tasks/{{card_id}}/move"),
+        ("POST", f"{API_PROJECT}/tasks/{{card_id}}/checkpoint"),
+        ("POST", f"{API_PROJECT}/tasks/{{card_id}}/report"),
+        ("POST", f"{API_PROJECT}/tasks/{{card_id}}/checklist/{{item_id}}"),
+        ("POST", f"{API_PROJECT}/tasks/{{card_id}}/notes"),
+        ("PATCH", f"{API_PROJECT}/tasks/{{card_id}}/notes/{{note_id}}"),
+        ("POST", f"{API_PROJECT}/tasks/{{card_id}}/notes/{{note_id}}/resolve"),
+        ("POST", f"{API_PROJECT}/tasks/{{card_id}}/notes/{{note_id}}/redact"),
+        ("POST", f"{API_PROJECT}/tasks/{{card_id}}/takeover"),
+        ("POST", f"{API_PROJECT}/takeovers/{{takeover_id}}/respond"),
+        ("POST", f"{API_PROJECT}/takeovers/{{takeover_id}}/withdraw"),
+        ("POST", f"{API_PROJECT}/takeovers/{{takeover_id}}/escalate"),
+        ("PUT", f"{API_PROJECT}/tasks/{{task_id}}/watch"),
+        ("DELETE", f"{API_PROJECT}/tasks/{{task_id}}/watch"),
+        ("POST", f"{API_PROJECT}/events"),
+        ("POST", f"{API_PROJECT}/events/{{seq}}/redact"),
+        ("PATCH", f"{API_PROJECT}/members/{{member_id}}"),
+        ("POST", f"{API_PROJECT}/credentials/{{credential_id}}/revoke"),
+        ("POST", f"{API_PROJECT}/memory"),
+        ("DELETE", f"{API_PROJECT}/memory/{{entry_id}}"),
+        *((m, p) for m, p in OUTSIDE_AGENT_CHAT if m != "GET"),
+    }
+)
+
 # The outside reads open to an outsider only while the hub last found the project's repository
 # public, and only in a namespace the instance's token serves (§2.3, §11.4): `ProjectRoute` still
 # passes them through `gate`, which answers an outsider `not_found` before the query is read
@@ -367,6 +440,68 @@ def reader(conn: Connection, caller: Caller, slug: str) -> Membership | OutsideR
         if project.id not in public_projects.public_for_outsiders(conn, [project.id]):
             raise
         return OutsideReader(project, caller.human_id, OutsideRow(caller.human_id))
+
+
+def reads_from_outside(mine: Any) -> bool:
+    """Whether `mine` reads the project as an outsider does (§2.3): an `OutsideReader`, or a
+    membership with trust `outside`, an outsider's own agent ("Outside"), which reads at most
+    what its owner reads from outside. Its row's trust, not `Membership.trust`, and the trust
+    alone: an agent kept at `member` or `guest` whose owner is no member reads as a member.
+    The one predicate every read path asks of its reader for the cards, the project's view,
+    the members and the events."""
+    if isinstance(mine, OutsideReader):
+        return True
+    row = getattr(mine, "row", None)
+    return getattr(row, "trust", None) == OUTSIDE
+
+
+def outside_agent_may_call(method: str, route: str) -> bool:
+    """Whether an agent with trust `outside` may make this call: one outside the project's
+    routes, a read (`GET` or `HEAD`) of `OUTSIDE_AGENT_READS`, or a write of
+    `OUTSIDE_AGENT_WRITES`. `route` is the template of the route that answers
+    (`request_stats.route_of`)."""
+    if route != API_PROJECT and not route.startswith(API_PROJECT + "/"):
+        return True
+    if method in ("GET", "HEAD"):
+        return ("GET", route) in OUTSIDE_AGENT_READS
+    return (method, route) in OUTSIDE_AGENT_WRITES
+
+
+def refuse_outside_call(
+    conn: Connection,
+    method: str,
+    route: str,
+    membership_ids: Any,
+    conversation_id: str | None = None,
+) -> None:
+    """`not_found` for a call to the project an agent with trust `outside` may not make
+    (`outside_agent_may_call`), as an outsider is answered (§2.3): decided where the call's
+    membership is resolved, before any route runs and before its body or query is read.
+    `membership_ids` are the call's own membership and, for a bridge's call, the bridge's:
+    either with trust `outside` closes the call. One read, only for a call not on the lists
+    and for one of `OUTSIDE_AGENT_CHAT`, which such an agent makes for its own direct
+    conversation alone (`conversation_id`, the route's, must be its own member id) and never
+    through a bridge (§9.1)."""
+    chat = ("GET" if method == "HEAD" else method, route) in OUTSIDE_AGENT_CHAT
+    if not chat and outside_agent_may_call(method, route):
+        return
+    own, bridge = (list(membership_ids) + [None, None])[:2]
+    ids = [i for i in (own, bridge) if i is not None]
+    if not ids:
+        return
+    outside = conn.execute(
+        select(t.membership.c.id, t.membership.c.agent_id).where(
+            t.membership.c.id.in_(ids), t.membership.c.trust == OUTSIDE
+        )
+    ).all()
+    if not outside:
+        return
+    if not chat:
+        raise not_found()
+    if bridge is not None:
+        raise not_found()  # no bridge reads or writes the outsider's chat (§9.1)
+    if conversation_id is not None and conversation_id != outside[0].agent_id:
+        raise not_found()  # another conversation, a group chat's included (§2.3)
 
 
 def _session_human(conn: Connection, cookie: str) -> str | None:

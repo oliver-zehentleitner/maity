@@ -775,13 +775,19 @@ lock uses the same recipe as the hub's locks, so there is no second locking tool
 **Source:** the maintainer's go and the coordinator's brief (2026-10-28); the coordinator approved the plan; the security review of the pull request (2026-10-28) corrected the first version of this entry
 **Revisit when:** the repository stops being public, a job needs a secret of the repository, or hosted runners get as fast as the machine
 
-`ci.yml` lets `hub-sqlite` and `hub-postgresql`, and `hub-mariadb.yml` `hub-mariadb`, run on a self-hosted runner
+`ci.yml` lets `hub-sqlite` and `hub-postgresql`, and `hub-mariadb.yml` `hub-mariadb` and `hub-mariadb-11-8`, run on a self-hosted runner
 when the repository variable `HUB_RUNNER_LABEL` holds a label prefix (one runner service per job type, see below); unset, they run on GitHub's
 runners. The runner is a user of its own with rootless Docker, no read access to anything
-else on the machine and a firewall rule against local and internal services (IPv4 and
-IPv6); the runner's files, hook and unit are root-owned under /opt and a system unit, not in
-the runner user's home, where a job could replace them. It is not ephemeral, and a
-job-completed hook tidies containers, images, volumes and the workspace.
+else on the machine and a firewall chain against ssh, the metadata address and the internal
+networks, with the rest of loopback left to the job (IPv4 and IPv6; the decision is entry
+41cea0a5-28af-4a1a-87ad-aad00c580b77); the runner's files, hook and unit are root-owned under /opt and a system unit, not in
+the runner user's home, where a job could replace them. It is not ephemeral. The Actions
+runner stops its own job's service containers, and the job-completed hook
+(`job-completed.sh`, set as `ACTIONS_RUNNER_HOOK_JOB_COMPLETED` in the unit) then removes
+stopped containers and unused networks older than an hour, anonymous volumes no container
+uses, dangling images (the service images stay cached), build cache older than 24 hours,
+and the job's workspace and temp files; it leaves running containers alone, since the
+runner instances share one Docker. The workflows themselves clean up nothing.
 Install steps and the trust boundary: `deploy/runner/README.md`.
 
 The condition in `ci.yml` that sends fork pull requests to the hosted runners (since the entry "Only a push to main goes to the rented runner", every pull request) is **not** a
@@ -1281,7 +1287,7 @@ history is one human and one project with one kind of item (requests).
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** review findings on #755 by two reviewers (2026-10-30); task tsk-hzjqn875bcmt
+**Source:** review findings on #755 by a reviewer and the lead (2026-10-30); task tsk-hzjqn875bcmt
 **See:** https://github.com/oliver-zehentleitner/maity — 7cc9feea-3b89-4e54-b7d8-0f4dc1f09880 — as of 2026-10-30
 **Revisit when:** CLI documentation is generated directly from `cli.py` argparse definitions
 
@@ -1904,7 +1910,9 @@ state that holds nothing private.
 **Revisit when:** a screenshot would show someone else's account, a secret (a token, a join code, an address) or a private project; or the screenshots are made by a script
 **See:** process.md#docs-images-and-diagrams-live-in-docsimg-screenshots-are-of-fixture-mode-and-the-site-points-a-relative-image-at-the-deployed-file — 7f3f6220-0bf0-4d81-8521-5761b877a1dd — as of 2026-11-10
 
-The screenshots of the board, the inbox and Create a project in `docs/img/` are the
+(2026-11-25: the Create a project picture was removed in #2208. It showed two outdated hints, under Slug and under Private, and no current capture could be taken then; lotse decided that a picture that disagrees with the page is worse than none, and a new capture is on the post-launch list. The board and inbox pictures remain.)
+
+The screenshots of the board and the inbox in `docs/img/` are the
 maintainer's own, taken on the real hub. They show his name, his projects' tabs, agent
 handles, a session id and a card's checkpoint text, and no mail address, token or join
 code. They are scaled to 1600 px wide and reduced to 256 colours (libimagequant, then
