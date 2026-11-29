@@ -666,8 +666,9 @@ window.Maity = window.Maity || {};
   // keyboard shortens and the browser moves down to bring the focused field into view; without a
   // visual viewport, the window. The one measure both the chat in the page (fitToScreen) and the full
   // screen (fullScreen) fit to (tsk-zgs8yzjervkr): the page's fit read the band's height but not its
-  // top, so a band moved down by d left d px of blank page below the product line.
-  function seen() {
+  // top, so a band moved down by d left d px of blank page below the product line. Not named `seen`:
+  // fitToScreen keeps a flag of that name, which would shadow it there.
+  function visibleBand() {
     const vv = window.visualViewport;
     if (!vv) return { top: 0, height: window.innerHeight };
     return { top: Math.max(0, vv.offsetTop || 0), height: vv.height };
@@ -708,7 +709,7 @@ window.Maity = window.Maity || {};
     let vv = null; // the visual viewport watched while full
     const fitFull = () => {
       if (!vv || !pane.style || !pane.style.setProperty) return;
-      const view = seen();
+      const view = visibleBand();
       pane.style.setProperty("--chat-full-h", Math.round(view.height) + "px");
       pane.style.setProperty("--chat-full-top", Math.round(view.top) + "px");
     };
@@ -801,9 +802,9 @@ window.Maity = window.Maity || {};
       if (layout.isConnected !== false) seen = true;
       if (layout.isConnected === false) { stop(); return; }
       if (!layout.getBoundingClientRect || !layout.style.setProperty) return;
-      // The page ends where what is seen ends: the band's top plus its height (seen above), not
+      // The page ends where what is seen ends: the band's top plus its height (visibleBand), not
       // its height alone, or a keyboard's band moved down leaves blank page under the product line.
-      const view = seen();
+      const view = visibleBand();
       const height = view.top + view.height;
       const scrolled = window.scrollY || 0;
       const box = layout.getBoundingClientRect();

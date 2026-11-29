@@ -4770,7 +4770,7 @@ types and still does not give a phone its screen.
 
 The open chat's height (`--chat-h`, `fitToScreen` in `js/chat.js`) is what is seen less where the
 chat layout starts on the page and less what stands below it down to the end of the page (main's
-padding, the product line of §16.13). What is seen is one measure, `seen()` in `js/chat.js`, shared
+padding, the product line of §16.13). What is seen is one measure, `visibleBand()` in `js/chat.js`, shared
 with the full screen (the entry below): the visual viewport's band, its top (`offsetTop`) plus its
 height, or the window without a visual viewport. The page's end is put at the band's bottom, not at
 its height: a phone's keyboard shortens the band and the browser moves it down to bring the focused
