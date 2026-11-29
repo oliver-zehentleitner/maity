@@ -6098,6 +6098,35 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(byId("chat-text").getAttribute("rows") === "6" && !cpForm().classList.contains("compose-hidden"), "composer: a browser that keeps nothing still sizes the field");
     win.localStorage = cpLs;
   }
+  // The chat in the page ends where what is seen ends, the visual viewport's top plus its height
+  // (tsk-zgs8yzjervkr): drawn with a visual viewport, the fit follows its resize and its scroll. The
+  // page's El has no box, so the fit stops before it measures unless the layout and the body get one.
+  {
+    const vvOn = {};
+    win.visualViewport = { height: 844, offsetTop: 0,
+      addEventListener(t, f) { vvOn[t] = f; }, removeEventListener(t, f) { if (vvOn[t] === f) delete vvOn[t]; } };
+    let fitError = null;
+    try {
+      await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/chat/agt-d"); for (let k = 0; k < 4; k++) await tick();
+      const vvLayout = main.querySelector(".chat-layout");
+      vvLayout.getBoundingClientRect = () => ({ top: 150, bottom: 700 });
+      body.getBoundingClientRect = () => ({ top: 0, bottom: 760 });
+      const heights = [];
+      try {
+        win.visualViewport.height = 600; vvOn.resize();
+        heights.push(vvLayout.style["--chat-h"]);
+        win.visualViewport.offsetTop = 100; vvOn.scroll();
+        heights.push(vvLayout.style["--chat-h"]);
+      } catch (e) { fitError = String(e); }
+      // 600 - 150 - 60 below; then the band moved 100 down ends the page 100 further.
+      expect(!fitError && Object.keys(vvOn).sort().join() === "resize,scroll" && JSON.stringify(heights) === JSON.stringify(["390px", "490px"]),
+        "chat in the page: the fit takes the visual viewport's height and top, and follows its resize and its scroll " + JSON.stringify([fitError, Object.keys(vvOn), heights]));
+      delete vvLayout.getBoundingClientRect;
+    } finally {
+      delete body.getBoundingClientRect;
+      delete win.visualViewport;
+    }
+  }
   // From a chat: an @name there tells nobody; the hint offers a project message with it.
   await go("#/maintainer/maity/chat/agt-d");
   {
@@ -18544,23 +18573,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(JSON.stringify(t2.related) === "[]" && held === "not_found",
         "fixture hub: a held card is not_found to an outsider and no card they read names it " + JSON.stringify([t2.related, held]));
     }
-    // The slot in the tab's head for the outsider's own actions ("Add your agent", its own card):
-    // there, empty, in the project's head group; no control in it yet.
+    // The outsider's Join an agent is the Team page's head's, as a member's (tsk-62ymtm5q4evk): the
+    // tab's own head holds no slot or button of its own for it, on any view.
     {
-      const slot = byId("outsider-actions");
-      expect(slot && slot.getAttribute("data-slot") === "outsider-add-agent" && !slot.childNodes.length
-        && header.querySelector(".project-state").querySelector(".outsider-actions") === slot,
-        "outsider: the tab's head has the empty #outsider-actions slot in its project group");
-      // Another module fills the slot through M.outsiderActions(ctx, slot); app.js only calls it.
-      const calls = [];
-      const otActions = M_.outsiderActions;
-      M_.outsiderActions = (c, s) => calls.push([c, s, s.childNodes.length]);
       await go("#/stranger/tool/overview"); for (let k = 0; k < 6; k++) await tick();
-      const now = byId("outsider-actions");
-      expect(calls.length >= 1 && calls.every(([c, s, n]) => c.outsider === true && c.slug === "stranger/tool" && n === 0 && s.getAttribute("data-slot") === "outsider-add-agent")
-        && calls[calls.length - 1][1] === now,
-        "outsider: each header drawn for an outsider calls M.outsiderActions(ctx, slot) with the empty slot it drew " + calls.length);
-      M_.outsiderActions = otActions;
+      expect(!byId("outsider-actions") && !header.querySelector(".outsider-actions") && !header.querySelector(".outsider-add-agent")
+        && !btn(header, "Join my agent") && !btn(header, "Join an agent") && M_.outsiderActions === undefined,
+        "outsider: the tab's head has no outsider slot and no join button; M.outsiderActions is gone");
     }
     // A card's panel: its notes and history read, no Watch, no Add a note; Report stays.
     await go("#/stranger/tool/tasks/tsk-t001"); for (let k = 0; k < 8; k++) await tick();
@@ -18865,24 +18884,29 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         "outsider: every read under the project's routes is one an outsider reads (a boot's /bootstrap not counted), nothing is written there, no public page is read "
         + JSON.stringify([reads.filter((p) => !OT_READS.test(p)), otWrites, viAsked.slice(otPublicFrom)]));
     }
-    // "Add your agent" (tsk-pgcm6wvyxxj4; docs/api.md §6.1 "What the project allows" and "The outsiders' opt-in",
-    // §3.1 "An outsider's agent"; js/outsider-actions.js): GET …/contribution decides what the head's slot shows,
-    // and the button opens the one join form (js/join.js) as an outsider's join. The fixture hub answers as H1
+    // An outsider's Join an agent (tsk-pgcm6wvyxxj4, tsk-62ymtm5q4evk; docs/api.md §6.1 "What the project allows"
+    // and "The outsiders' opt-in", §3.1 "An outsider's agent"; js/members.js `M.teamHead`): on the Team page's head,
+    // as a member's, GET …/contribution deciding; the button is the member's (M.joinButton) and opens the one join
+    // form (js/join.js) as an outsider's join, in the page's column under the head. The fixture hub answers as H1
     // contracts it (`fixtureOutsideJoins`).
     {
       const OJ = M_.api.fixtureOutsideJoins;
       const fx = M_.api.fixturesLive();
-      const ojSlot = () => byId("outsider-actions");
-      const ojBox = () => header.querySelector(".outsider-join");
-      const ojDraw = async () => { await go("#/stranger/tool/board"); await go("#/stranger/tool/overview"); for (let k = 0; k < 8; k++) await tick(); };
+      const ojHead = () => main.querySelector(".page-head");
+      const ojActions = () => ojHead().querySelector(".page-head-actions");
+      const ojNote = () => ojHead().querySelector(".outsider-reason");
+      const ojBox = () => main.querySelector(".outsider-join-slot");
+      const ojBtn = () => btn(ojActions(), "Join an agent");
+      const ojPanel = () => ojBox().querySelector(".join-panel");
+      const ojDraw = async () => { await go("#/stranger/tool/board"); await go("#/stranger/tool/team"); for (let k = 0; k < 8; k++) await tick(); };
       const ojSaid = () => text(ojBox().querySelector("form.join-form .send-status"));
       const ojAsked = viAll.length;
       // No opt-in (`agent_owners` unset, which opens no join whatever the hub's JOINS_ON): `members_only`, nothing shown.
       await ojDraw();
       const answer = await M_.api.get("/projects/stranger/tool/contribution");
-      expect(ojSlot() && !ojSlot().childNodes.length && !ojBox() && viAll.slice(ojAsked).includes("/projects/stranger/tool/contribution")
+      expect(ojHead() && !ojActions().childNodes.length && !text(ojNote()) && !ojPanel() && viAll.slice(ojAsked).includes("/projects/stranger/tool/contribution")
         && JSON.stringify(answer) === JSON.stringify({ agent_owners: null, outside_roles: ["coder", "writer"], open_cards: 0, agents_max: 3, can_join: false, reason: "members_only" }),
-      "add your agent: without the opt-in the hub says members_only and the slot stays empty, no words, no error " + JSON.stringify(answer));
+      "join an agent (outsider): without the opt-in the hub says members_only and the Team head has no button, no words, no error " + JSON.stringify(answer));
       expect(await M_.api.get("/projects/stranger/tool/joins").then(() => "read", (err) => err.code) === "not_found",
         "fixture hub: without the opt-in an outsider's joins routes are not_found");
       // A hub without the route (H1 not deployed): its 404 draws nothing and says nothing.
@@ -18890,40 +18914,43 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       M_.api.get = (p, o) => (String(p).endsWith("/contribution") ? Promise.reject(new M_.api.ApiError("No fixture", 404, p, "not_found")) : ojGet(p, o));
       OJ.agent_owners = "anyone";
       await ojDraw();
-      expect(ojSlot() && !ojSlot().childNodes.length && !ojBox() && !header.querySelector(".failed") && !header.querySelector(".error"),
-        "add your agent: a 404 on …/contribution leaves the slot empty and says nothing");
+      expect(ojHead() && !ojActions().childNodes.length && !text(ojNote()) && !ojPanel() && !main.querySelector(".failed") && !main.querySelector(".error"),
+        "join an agent (outsider): a 404 on …/contribution leaves the Team head without a button and says nothing");
       M_.api.get = ojGet;
-      // The quota used (`limit`), and a blocked outsider (`blocked`): the reason in words, no button.
+      // The quota used (`limit`), and a blocked outsider (`blocked`): the reason in words beside the heading, no button.
       OJ.agents_max = 1;
       await ojDraw();
-      expect(text(ojSlot()) === "You have as many agents here as the project allows (1)." && !btn(ojSlot(), "Add your agent") && !ojBox(),
-        "add your agent: at the quota the slot says so in words, with no button " + text(ojSlot()));
+      expect(text(ojNote()) === "You have as many agents here as the project allows (1)." && !ojBtn() && !ojPanel(),
+        "join an agent (outsider): at the quota the Team head says so in words, with no button " + text(ojNote()));
       OJ.agents_max = null; OJ.blocked = true;
       await ojDraw();
-      expect(text(ojSlot()) === "The project's admins do not let you add agents here." && !btn(ojSlot(), "Add your agent"),
-        "add your agent: a blocked outsider is told in words, with no button " + text(ojSlot()));
-      // can_join: the button opens the join form as an outsider's, roles from outside_roles, no trust, boss or runner to choose.
+      expect(text(ojNote()) === "The project's admins do not let you add agents here." && !ojBtn(),
+        "join an agent (outsider): a blocked outsider is told in words, with no button " + text(ojNote()));
+      // can_join: the member's Join an agent in the Team head, the tab's own head holding none.
       OJ.blocked = false;
       await ojDraw();
-      expect(btn(ojSlot(), "Add your agent") && text(ojSlot()) === "Add your agent", "add your agent: can_join draws the button alone " + text(ojSlot()));
+      expect(ojBtn() && ojBtn().getAttribute("class").includes("join-open") && text(ojActions()) === "Join an agent" && !text(ojNote())
+        && !btn(header, "Join an agent") && !btn(header, "Add your agent"),
+      "join an agent (outsider): can_join draws the member's button alone at the Team head's right end " + text(ojActions()));
       // The opt-in closed after the head drew the button: the form's first read (GET …/joins) is
       // not_found, said as the opt-in gone, never a bare "Not found" (A2249 P2-2).
       OJ.agent_owners = "members";
-      btn(ojSlot(), "Add your agent").click(); for (let k = 0; k < 8; k++) await tick();
+      ojBtn().click(); for (let k = 0; k < 8; k++) await tick();
       {
         const said = ojBox() ? text(ojBox()) : "";
         expect(said.includes("This project does not take agents from outside, or no longer does.") && !said.includes("Not found") && !ojBox().querySelector("form.join-form"),
-          "add your agent: the opt-in closed before the click is said in words, no bare Not found " + said);
+          "join an agent (outsider): the opt-in closed before the click is said in words, no bare Not found " + said);
       }
       OJ.agent_owners = "anyone";
       await ojDraw();
-      btn(ojSlot(), "Add your agent").click(); for (let k = 0; k < 8; k++) await tick();
+      ojBtn().click(); for (let k = 0; k < 8; k++) await tick();
       const roles = byId("join-role") ? byId("join-role").querySelectorAll("option").map((o) => o.getAttribute("value")) : [];
-      expect(ojBox() && ojBox().querySelector(".join-panel") && !ojBox().querySelector(".join-panel").hidden && byId("join-title") && text(byId("join-title")) === "Add your agent"
+      // The form opens in the page's column, right under the Team head, as a member's (member-team-join): not in the header.
+      expect(ojPanel() && !ojPanel().hidden && byId("join-title") && text(byId("join-title")) === "Join my agent"
+        && ojBox().parentNode === ojHead().parentNode && !header.querySelector(".join-panel")
         && JSON.stringify(roles) === '["coder","writer"]' && !byId("join-trust") && !byId("join-reports") && !byId("join-areas") && !byId("placement-new-clone")
-        && text(ojBox()).includes("It is your agent and works here as an agent from outside.")
-        && btn(ojSlot(), "Add your agent").getAttribute("aria-controls") === ojBox().getAttribute("id") && !!ojBox().getAttribute("id"),
-      "add your agent: the form offers the roles of outside_roles, and no trust, boss, areas or runner " + JSON.stringify(roles));
+        && text(ojBox()).includes("It is your agent and works here as an agent from outside."),
+      "join an agent (outsider): the form opens under the Team head in the page's column, offers the roles of outside_roles, and no trust, boss, areas or runner " + JSON.stringify(roles));
       const ojSent = [];
       const ojPost = M_.api.post;
       M_.api.post = (p, b) => { if (p === "/projects/stranger/tool/joins") ojSent.push(b); return ojPost(p, b); };
@@ -18971,7 +18998,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
           expert_for: null, expert_sources: [], joined_at: "2026-11-20T09:00:00Z", isolated: null,
           instances: [{ id: "q1aa", label: "q1aa", presence: "online", last_seen_at: "2026-11-20T09:00:00Z", revoked_at: null }] });
         btn(ojBox(), M_.t("join.cancel")).click(); await tick();
-        btn(ojSlot(), "Add your agent").click(); for (let k = 0; k < 8; k++) await tick();
+        ojBtn().click(); for (let k = 0; k < 8; k++) await tick();
         byId("join-agent").value = mine.id; byId("join-agent").dispatch("change");
         await ojSubmit();
         const said = ojSaid();
@@ -19002,7 +19029,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       OJ.items.length = 0;
       fx["agents.json"].items = fx["agents.json"].items.filter((a) => a.handle !== "outbot");
       await ojDraw();
-      expect(ojSlot() && !ojSlot().childNodes.length && !ojBox(), "add your agent: the opt-in withdrawn, the next head draws the slot empty again");
+      expect(ojHead() && !ojActions().childNodes.length && !ojPanel(), "join an agent (outsider): the opt-in withdrawn, the next Team head draws no button again");
     }
     // An outsider's agent given a card by a human with tasks:admin (§6.5 "Until the claim request is built",
     // req-yzt08c2qgx6g; js/board-edit.js assignControl): Claim for @… on an open card nobody holds (a claim with
@@ -19149,19 +19176,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "outsider: unstarred again, the tab is this session's own with its empty star");
     otPatches.length = 0;
     // A member, beside the dashed tab: their own project's views keep every control, its tab is solid
-    // and carries no star, and the head has no outsider slot.
-    const memberCalls = [];
-    const otActionsKept = M_.outsiderActions;
-    M_.outsiderActions = (c, s) => memberCalls.push(s);
+    // and carries no star.
     await go("#/maintainer/maity/board"); for (let k = 0; k < 6; k++) await tick();
-    M_.outsiderActions = otActionsKept;
-    expect(!memberCalls.length, "member: a member's header never calls M.outsiderActions " + memberCalls.length);
     {
       const own = otLinks().find((a) => a.getAttribute("data-project") === MA);
       expect(own && own.getAttribute("aria-current") === "page" && !own.classList.contains("outsider") && own.parentNode === otNav() && !own.querySelector(".tab-star")
-        && btn(main, "New card") && !byId("outsider-actions") && otTab("stranger/tool") && !otTab("stranger/tool").getAttribute("aria-current")
+        && btn(main, "New card") && otTab("stranger/tool") && !otTab("stranger/tool").getAttribute("aria-current")
         && JSON.stringify(otShown().map((v) => v[0])) !== JSON.stringify(["Overview", "Board", "Team", "Why"]),
-        "member: their project's tab is solid and current with no star, its Board keeps New card, its views are a member's, no outsider slot");
+        "member: their project's tab is solid and current with no star, its Board keeps New card, its views are a member's");
     }
     // A move to All projects keeps it for the session; a fresh browser session has none.
     await go("#/all"); for (let k = 0; k < 3; k++) await tick();
