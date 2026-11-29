@@ -500,7 +500,8 @@ def test_a_human_puts_it_in_a_group_chat_which_opens_nothing_to_it_or_its_owner(
     chat routes, the events, its resume packet or a wait, and posts nothing there (`not_found`;
     a chat message through `POST …/events` is `invalid` as for a chat it is not in). Its
     owner, an outsider, reads it along nowhere: not in the chat routes (`not_found`), not in
-    the observed list, not among its conversations or notifications across projects. The
+    the observed list, not among its conversations or notifications across projects; the
+    agent's packet and the observed list hold only its direct chat with its owner. The
     existing tests pin the same from each side
     (`test_outside_agent_reads.test_a_group_chat_it_was_added_to_is_closed_to_it_for_reads_and_
     writes`, `test_outside_agent_writes.test_a_group_chat_it_was_put_in_does_not_open_to_its_
@@ -533,14 +534,17 @@ def test_a_human_puts_it_in_a_group_chat_which_opens_nothing_to_it_or_its_owner(
     assert waited.status_code == 200 and waited.json()["items"] == []
     events = str(_items(team.agent.get(f"{P}/events", params={"after": 0})))
     packet = team.agent.resume().json()
-    assert packet["conversations"] == []
+    # Only its direct chat with its owner, whose id is its own (§9.1, tsk-ev7kk6f6y6kr).
+    assert [(c["id"], c["kind"]) for c in packet["conversations"]] == [(team.agent.id, "direct")]
     observed = team.outsider.get(f"{P}/conversations", params={"observed": "true"})
     across = team.outsider.get("/me/conversations")
     bell = team.outsider.get("/me/notifications")
     for text in (events, str(packet), observed.text, across.text, bell.text):
         for chat in (room, other):
             assert chat not in text and f"secret {chat}" not in text
-    assert observed.status_code == 200 and observed.json()["items"] == []
+    assert observed.status_code == 200, observed.text
+    # Only the agent's direct chat with it, its own channel (§9.1, tsk-ev7kk6f6y6kr).
+    assert [(c["id"], c["kind"]) for c in observed.json()["items"]] == [(team.agent.id, "direct")]
     assert across.status_code == 200 and bell.status_code == 200
     # The counter-check: the member reads the chat it made.
     assert colleague.get(f"{P}/conversations/{room}/messages").status_code == 200
