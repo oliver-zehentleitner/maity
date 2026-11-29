@@ -19,6 +19,7 @@ import threading
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -1831,7 +1832,8 @@ def test_the_session_through_the_checked_git_signs_with_that_credential(
         os.close(top)
     assert session.data["full_name"] == PROJECT
     assert session.dir == tmp_path / "clone" / ".git" / "maity"
-    assert session.client.base.startswith("https://hub.example")
+    base = urlsplit(session.client.base)
+    assert (base.scheme, base.netloc) == ("https", "hub.example")
 
 
 # --- the runner's directory for the agent (ghpr.owned_layout) --------------------------------
