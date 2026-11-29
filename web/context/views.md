@@ -180,7 +180,11 @@ in text stay unlinked for both, since an id can lead into a view closed
 to them (`js/ids.js`). A person who owns an agent or a runner in
 the project is a plain outsider here: the owner calls §2.3 keeps for
 them stay with the CLI and the API, and the tab offers none of them,
-not even for that agent. Where the Why reads answer `not_found`, Why
+not even for that agent. Since 2026-11-29 (the lead's card
+tsk-0mm651tfss4a, §9.1 of PR #2268) one exception: the owner of an agent
+with trust `outside` chats with it in the tab and on Chats (entry
+efdc7f10-6e22-4c6f-8dd0-b7233c86f473); every other owner call stays
+out. Where the Why reads answer `not_found`, Why
 says in one sentence that the project's Why is not shown outside it,
 naming no reason, since the hub answers the same for a repository that
 is not public, for none, and for a project outside the operator's own
@@ -8206,3 +8210,53 @@ pairing, used to land on a form that was always open; with the form closed by de
   hook on one menu item, and the address would still claim an open form that is closed.
 - A new history entry for each open and close (`pushState`): Back would draw the view again and
   lose what is typed, and opening a form is no stop a person expects Back to step through.
+
+## The owner of an agent from outside chats with it in the dashed tab and on Chats, its chats taken from the hub's list
+
+**Id:** efdc7f10-6e22-4c6f-8dd0-b7233c86f473
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's card tsk-0mm651tfss4a (2026-11-28: the owner's bell item links to the chat, `/{owner}/{slug}/chat/{agent}` loads for an owner who is no member, the chat is in their chat list and badge, members and admins see nothing of it; no files, no meat-proxy switch); docs/api.md §9.1 "An outsider's agent and its owner" as PR #2268 contracts it (the owner calls the chat's four routes "whether or not the project is still public"; the chat stays while the agent is isolated; files refused as `outside_chat`); the reviews of PR #2270: A2831 (codex), A2832 (Google), A2833 (Grok); the tester's end-to-end run on a local hub (the Chat tab's count)
+**See:** views.md#a-public-project-one-is-no-member-of-is-a-dashed-tab-for-the-browser-session-that-opens-the-projects-member-views-a-starred-one-is-a-dashed-tab-among-ones-tabs-opened-after-start_tabs — f461c919-3041-4558-af0e-e44127041a01 — as of 2026-11-29
+**Revisit when:** the hub sends an outsider events, presence or a session for their agent; it lists such a chat without the conversation item's `project` or `participants`; or the contract opens another owner call to the dashed tab
+
+The one exception to the dashed tab's "plain outsider" (f461c919): a human who owns an agent
+with trust `outside` in the project chats with it there. The tab offers **Chat** while the
+member list names such an agent of theirs (`NAV`'s `outsider: "owner"`, `M.ownsOutsideAgent`),
+and a chat's own address opens for an outsider even when the tab is not offered, since an
+isolated agent is left out of the member list. The same chat stands on **Chats**, and the
+bell item (`outside_chat`) leads there (`/chats/<owner>/<slug>/<agent>`). For an outsider the
+direct chats listed are those the hub's conversation list holds, and only those: the agent is
+named as the member list names it where it can, else from the chat item's participants
+(`chatAgent`, `outsideChats` in `js/chat.js`); on Chats the project's context is the dashed
+tab's reads, or, where those fail (the project no longer public), made from the chat item
+(`M.outsiderProjectContext`). A chat the hub stops listing, or whose messages answer
+`not_found`, is closed in place, its composer taken away. The dashed tab reads new messages on
+the list's round, since an outsider has no events feed; Chats has the notifications stream.
+The chat with an agent from outside takes no file and has no meat-proxy switch for whoever
+owns it, a member who has joined since included. An outsider gets no group chat in the tab
+(they stay on `/observe`), no `chat/new`, no Report, and no presence dot or session line,
+which the hub does not send them. The project's Chat tab counts the chat's unread from the
+hub's `by_project` entry with `member: false` (`M.notify.projectCount`).
+
+**Reason:** the lead's card makes the chat the owner's to read and write from the web, and
+§9.1 keeps it theirs while the agent is isolated and after the project's page is off, whereas
+the project and member reads an outsider gets need a public project and leave an isolated
+agent out. So what decides whether the chat exists is the hub's own list, and the bell leads
+where that holds in every case. The rest follows what the hub answers: files refused for this
+chat whoever writes, no events or presence for an outsider, the switch `not_found`.
+
+**Rejected alternatives** (each the first version of #2270, changed in its reviews):
+- The owner's chats drawn from the member list (A2831, A2832): read once, so stale after a
+  removal or a change of trust; it leaves an isolated agent out; it cannot be read once the
+  project is no longer public.
+- The bell leading to the project's dashed tab (A2831): the tab needs the public project's
+  reads, so the link breaks when the project's page is turned off.
+- No files and no switch only while the owner is no member (A2831, A2832): an owner who joins
+  keeps the same chat with an agent still from outside, and the hub refuses its files.
+- Closing an open chat only on a `not_found` of its messages (A2833): Chats closed it when the
+  list dropped it too, and the dashed tab should do the same.
+- Group chats read along, `chat/new`, Report, the presence dot and the session line as for a
+  member (A2831, A2832): the hub keeps group chats on `/observe`, takes no group chat or report
+  from an outsider, and sends them no presence or session.
