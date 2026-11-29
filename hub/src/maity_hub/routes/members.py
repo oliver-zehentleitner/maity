@@ -32,6 +32,7 @@ from maity_hub import (
     instances,
     isolation,
     jcs,
+    join_revocation,
     line,
     namespace,
     person_links,
@@ -1708,6 +1709,22 @@ def apply_remove(conn: Connection, change: Change, target: Any) -> None:
         .where(t.join_link.c.reports_to == target.id, t.join_link.c.used_at.is_(None))
         .values(reports_to=None)
     )
+    if removed.agent_id is not None:
+        # Nor does a join still open bring the agent back (§3.3, §6.2): every unused join
+        # naming it is revoked, whatever it adds. A runner's pickups went with their
+        # placements above, as the hub's own revocation (`placements.revoke_unused_joins`).
+        j = t.join_link.c
+        join_revocation.revoke(
+            conn,
+            j.project_id == change.project.id,
+            j.agent_id == removed.agent_id,
+            j.placement_id.is_(None),
+            j.used_at.is_(None),
+            j.burned_at.is_(None),
+            j.expires_at > now,
+            by=None if change.actor == agent_owners.HUB else change.approver,
+            actor_in=lambda _project_id: change.actor,
+        )
     placements.forget_boss(conn, change.project.id, target.id)
     # Out of every group chat too, which may close one (§6.2, §9.2).
     group_chats.membership_removed(conn, target, change.actor, change.by)

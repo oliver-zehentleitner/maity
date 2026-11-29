@@ -1665,6 +1665,15 @@ def _consume(conn: Connection, row: Any, client: str) -> tuple[str, str, str, st
         # admits a profile is its first join and makes the membership; one whose profile
         # became a member meanwhile adds an instance, below.
         raise _gone("its member was removed (rejoin or pickup)", row)
+    if (
+        member is None
+        and row.placement_id is None
+        and (row.new_instance or _removed_since(conn, row))
+    ):
+        # Nor does any other join (§3.3): one made for a member's new instance, or a first
+        # join whose agent became a member another way and was removed while this one was
+        # open. The removal revokes such joins (§6.2); this holds where it did not.
+        raise _gone("its member was removed since the join was made", row)
     waiting_for: int | None = None  # a cross-owner boss: the edge waits for a human (§3.1)
     if member is None:
         boss = _boss_still_here(conn, row.reports_to)
@@ -1838,6 +1847,22 @@ def _active_member(conn: Connection, row: Any) -> Any:
             t.membership.c.active.is_(True),
         )
     ).first()
+
+
+def _removed_since(conn: Connection, row: Any) -> bool:
+    """Whether a membership of the join's agent in its project was removed after the join was
+    made (`removed_at`, §6.2): a human's removal that a join still open must not undo. A
+    removal before the join is no bar: a human made the join after it."""
+    m = t.membership.c
+    found = conn.execute(
+        select(m.id).where(
+            m.project_id == row.project_id,
+            m.agent_id == row.agent_id,
+            m.removed_at.is_not(None),
+            m.removed_at >= row.created_at,
+        )
+    ).first()
+    return found is not None
 
 
 def _require_pickup_holds(conn: Connection, row: Any) -> None:

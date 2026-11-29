@@ -7,7 +7,7 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import Connection, Engine, insert, select
+from sqlalchemy import Connection, Engine, insert, select, update
 
 from maity_hub import clock
 from maity_hub import tables as t
@@ -264,6 +264,41 @@ def test_an_instance_join_is_void_once_an_admin_raised_the_agent(
     extra = friend.post(JOINS, {"agent": {"id": agent_id}, "new_instance": True}).json()
     _raise(owner, friend, agent_id)
     assert flow.exchange(make_client(), extra).status_code == 404
+
+
+@pytest.mark.parametrize("revoked", [True, False], ids=["revoked", "unrevoked-by-hand"])
+def test_a_members_instance_join_never_brings_back_a_removed_agent(
+    friend: flow.Human,
+    make_client: ClientFactory,
+    owner: flow.Human,
+    migrated: Engine,
+    revoked: bool,
+) -> None:
+    """§3.3, §6.2: an admin removes the member's agent while the member's join for a new
+    instance is open. The removal revokes it, and the exchange refuses it also where it was
+    not revoked (put back by hand here); the agent stays removed."""
+    created = _bring(friend).json()
+    agent_id = flow.exchange(make_client(), created).headers["Maity-Member-Id"]
+    _two_instances(friend, agent_id)
+    extra = friend.post(JOINS, {"agent": {"id": agent_id}, "new_instance": True}).json()
+    _remove(owner, agent_id)
+    with migrated.begin() as conn:
+        row = conn.execute(select(t.join_link).where(t.join_link.c.id == extra["id"])).one()
+        assert (row.revoked_at is not None, row.revoked_by) == (True, owner.id)
+        if not revoked:
+            conn.execute(
+                update(t.join_link)
+                .where(t.join_link.c.id == extra["id"])
+                .values(revoked_at=None, revoked_by=None)
+            )
+    assert flow.exchange(make_client(), extra).status_code == 404
+    with migrated.connect() as conn:
+        active = conn.execute(
+            select(t.membership.c.id).where(
+                t.membership.c.agent_id == agent_id, t.membership.c.active.is_(True)
+            )
+        ).first()
+    assert active is None
 
 
 def test_two_exchanges_in_a_row_at_the_limit(

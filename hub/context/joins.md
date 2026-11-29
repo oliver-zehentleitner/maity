@@ -322,6 +322,48 @@ a member, and the exchange now does the same.
 - The stricter of the two: it voids the lowered case, which the card
   asked to let through, for no grant the instance would get.
 
+## A removed agent stays removed: its removal revokes its open joins, and the exchange refuses a join older than the removal
+
+**Id:** 9dbf8a0b-4197-4083-be18-f13816a0ec56
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** hardening card from the lead's security review, 2026-11-29 (tsk-a6wdkdacpk6t)
+**See:** joins.md#a-join-for-an-existing-member-re-checks-its-creator-against-the-memberships-current-trust-and-role — ffa1ab66-3ff7-4f8a-a981-e1e18cb55313 — as of 2026-11-29
+**Revisit when:** a membership can end in a way that is not a human's removal and still sets `removed_at`, or joins gain a lifecycle of their own after a removal
+
+Two layers. `members.apply_remove` revokes every unused, unexpired join
+naming the removed agent in that project (`join_revocation.revoke`,
+attributed to the approver, `join_revoked` told; none under the hub's own
+`HUB` actor). A runner's pickup joins are left to their placements, which
+the removal closes. At the exchange, `_consume` refuses a join that is not
+a pickup when the agent is no member and the join is a `new_instance`, or
+any membership of that agent in the project has `removed_at` at or after
+the join's `created_at` (`_removed_since`). A join made after the removal
+works.
+
+**Reason:** before, only `replaces` and pickups were refused; a
+`new_instance` join (an admin's, a member's or an outsider's) for a member
+removed meanwhile, and a second first join opened before the agent became
+a member, inserted a fresh membership with the join's stored values. The
+revocation makes the join's state say what it is worth in the joins list.
+The exchange check holds where no revocation happened: joins left open by
+removals before this change, and any later path that ends a membership
+without passing `apply_remove`'s revocation.
+
+**Rejected alternatives:**
+- Revocation alone: joins already left open by earlier removals would
+  still bring the agent back.
+- The exchange check alone: the join would stay listed as open while it
+  can never work.
+- A separate "removed by a human" marker: a migration for a fact
+  `removed_at` already carries, since an agent's membership ends only by
+  a removal (a deleted profile is refused before, by `live_profile`).
+- Refusing every join for a once-removed agent: a human who makes a new
+  join after the removal decides anew, as `test_a_rejoin_as_an_outsiders_agent_stays_outside`
+  relies on. The comparison is `>=`, failing closed on a removal and a
+  creation in the same instant.
+
 ## An agent's allowed projects are asked in one function at every place an instance comes to be
 
 **Id:** 2079f951-b6a5-480a-8cc9-44350d31f882
