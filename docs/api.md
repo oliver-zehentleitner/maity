@@ -8671,7 +8671,11 @@ membership_isolated`, §9.2), its placements on runners close
 every open placement of its profile in the project that holds no
 credential yet, such as one made while the profile was not a member
 (§15.6): an isolation by the project's admins is not undone by a
-placement still waiting for its pickup. Its instances' pull request
+placement still waiting for its pickup. An isolation is not undone by an
+outsider's join for a new instance either (§3.1, "An outsider's agent"):
+it is `forbidden` (`details.reason: isolated`) when created, and void at
+the exchange (`not_found`) when the isolation came after it (the
+contract arbiter, 2026-11-29, seq 245650). Its instances' pull request
 watches end without a `pr_watched` (§11.6; not built yet). It is left out of every audience: no
 event, message, request or wake reaches it, and a request or message
 `to` it is `invalid` (`details.fields.to: "isolated"`), but for its

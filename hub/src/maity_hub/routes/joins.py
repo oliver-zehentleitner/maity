@@ -382,6 +382,15 @@ def _outside_values(
     if existing is not None:
         if existing.trust != OUTSIDE:  # a membership an admin or a member's join made
             raise member_join_limit("agent")
+        if existing.isolated_since is not None:
+            # An isolation is not undone by a join for a new instance either (§6.2,
+            # "Isolation"; the contract arbiter, 2026-11-29, seq 245650).
+            raise ApiError(
+                403,
+                "forbidden",
+                "the agent is isolated in this project: a join does not undo that",
+                {"reason": "isolated"},
+            )
         # Within the same limits now (§3.1): a role the admins took off `outside_roles` since
         # the first join gets no new instance, as a first join would get no membership.
         if not agent_owners.outside_role_allowed(project, existing.role, existing.role_base):
