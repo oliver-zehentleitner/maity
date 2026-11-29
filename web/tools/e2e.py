@@ -4130,6 +4130,7 @@ FULL_IN_VV = """() => {
     .map((c) => (c.tagName.toLowerCase() + "." + String(c.className || "").split(" ")[0]) + ":" + Math.round(c.getBoundingClientRect().height));
   return { parts: { pane: tall(pane), compose: tall(send.closest('.compose')) },
            pane: { top: p.top, height: p.height }, send: { top: r.top, bottom: r.bottom, height: r.height },
+           compose: { bottom: send.closest('.compose').getBoundingClientRect().bottom },
            vv: { top: window.visualViewport.offsetTop, height: window.visualViewport.height }, inner: window.innerHeight,
            covered: !(hit && (hit === send || send.contains(hit))),
            sameRow: a ? Math.abs((a.top + a.bottom) / 2 - (r.top + r.bottom) / 2) <= Math.max(a.height, r.height) / 2 : null };
@@ -4167,8 +4168,62 @@ def full_over_keyboard(run: Run, page, route: str) -> None:
         assert m["send"]["height"] >= 44 and m["send"]["top"] >= top - 0.5 and m["send"]["bottom"] <= top + height + 0.5, f"{where}: Send outside what is seen: {m}"
         assert not m["covered"], f"{where}: something covers Send: {m}"
         assert m["sameRow"] is True, f"{where}: Send is not in Attach's row, or no Attach: {m}"
+        # No blank band under the composer (tsk-zgs8yzjervkr): it ends at the strip's bottom, less the pane's padding.
+        gap = top + height - m["compose"]["bottom"]
+        assert -0.5 <= gap <= 16, f"{where}: {gap:.0f} px between the composer and the bottom of what is seen: {m}"
     run.shot(page, f"fixtures-chat-keyboard-vv-{kind_name}")
     page.locator('.chat-layout.open .chat-pane .compose-actions button[type="submit"]').click(trial=True)
+    page_over_keyboard(run, page, route)
+
+
+PAGE_IN_VV = """() => {
+  const box = (sel) => { const el = document.querySelector(sel); if (!el) return null;
+    const b = el.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, height: b.height }; };
+  const body = document.body, end = body.getBoundingClientRect().bottom + (parseFloat(getComputedStyle(body).marginBottom) || 0);
+  return { end, inner: window.innerHeight, vv: { top: window.visualViewport.offsetTop, height: window.visualViewport.height },
+           history: box('.chat-layout.open .chat-pane .messages'), compose: box('.chat-layout.open .chat-pane .compose'),
+           footer: box('#product-line') };
+}"""
+
+
+def page_over_keyboard(run: Run, page, route: str) -> None:
+    """The chat in the page while only the visual viewport changes, as an Android keyboard does
+    (tsk-zgs8yzjervkr: Firefox on Android left a blank band, about a third of what was seen, under the
+    product line). The window stays 390 x 844; the stand-in is 744 high (resize), then moved 100 down
+    (scroll), as the browser does to bring the focused field into view. Shrunk, the composer stays
+    inside the strip and above the product line (whether the history keeps its preferred floor there
+    is chat_height_views' matter). Moved, the strip ends where the window does, so the page must end
+    there too (offsetTop + height), the product line its last line, the history at least its floor.
+    With the page's fit reading the height alone (#2239), the page ended 100 px above the strip's end,
+    the blank band of the report, and this fails. As in full_over_keyboard, the stand-in proves the
+    sizing, not what a phone reports."""
+    index = (WEB / "index.html").as_uri()
+    # The page's fit listens to the visual viewport it finds when the chat is drawn, so the stand-in
+    # comes before the page's scripts; only on loads that ask for it, as the page is used on after this.
+    page.add_init_script(f"if (location.search.includes('vvstand=1')) ({VV_STANDIN})();")
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto("about:blank")
+    page.goto(f"{index}?lang=en&vvstand=1{route}")
+    field = page.locator(".chat-layout.open .chat-pane .compose textarea")
+    field.wait_for()
+    page.evaluate("() => { const b = document.querySelector('main .signin-banner'); if (b) b.remove(); }")
+    assert page.evaluate("() => typeof window.__vvMove === 'function'"), f"{route}: the visual viewport stand-in is not in place"
+    field.click()
+    field.fill("When is the deploy?")
+    for height, top, kind in ((744, 0, "resize"), (744, 100, "scroll")):
+        page.evaluate(f"() => window.__vvMove({height}, {top}, '{kind}')")
+        page.wait_for_timeout(300)
+        m = page.evaluate(PAGE_IN_VV)
+        where = f"{route} in the page, the visual viewport {height} high at {top} ({kind}) in a 844 window"
+        assert m["inner"] == 844, f"{where}: the window changed, the case needs it unchanged: {m}"
+        assert m["compose"] and m["footer"] and m["history"], f"{where}: no composer, history or product line: {m}"
+        assert m["compose"]["bottom"] <= m["footer"]["top"] + 0.5, f"{where}: the composer runs under the product line: {m}"
+        assert m["compose"]["bottom"] <= top + height + 0.5, f"{where}: the composer runs past what is seen: {m}"
+        if top:
+            assert abs(m["end"] - (top + height)) <= 2, f"{where}: the page ends at {m['end']:.0f}, what is seen at {top + height}: {m}"
+            assert m["footer"]["bottom"] <= top + height + 0.5, f"{where}: the product line runs past what is seen: {m}"
+            assert m["history"]["height"] >= 56, f"{where}: the history is {m['history']['height']:.0f} px tall: {m}"
+    run.shot(page, f"fixtures-chat-keyboard-vv-page-{'group' if 'cnv-' in route else 'direct'}")
 
 
 def chat_phone_head(run: Run, browser) -> None:
