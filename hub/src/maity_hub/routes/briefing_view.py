@@ -191,7 +191,7 @@ def _view(
         )
     ).first()
     waiting = setup_cards.waiting(conn, project.id)
-    check_in = onboarding.hint(conn, project, target)
+    check_in = onboarding.hint(conn, project, target, supervised=placed is not None)
     loading = ktw_skill.loading_block(project, settings, credential)
     return {
         **head,

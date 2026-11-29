@@ -2338,6 +2338,15 @@ whose stderr no agent reads and whose environment need not carry
 `MAITY_SUPERVISOR`. The resume's `Next:` line, the hub's check-in hint,
 its duty line and `/help` say the same in their own place.
 
+The `Next:` line and the check-in hint say it only for a session that
+waits for itself (`hints.duty: "self"`, and a packet without
+`hints.duty`, as an older hub sends it). A supervised session
+(`hints.duty: "supervised"`) gets the runner's guidance there instead,
+in the words of the rules' supervised line: do not start `maity wait`,
+end the turn after the checkpoint (after the check-in message), the
+runner wakes you. The stderr line needs no such case: it is already
+left out under `MAITY_SUPERVISOR`.
+
 "The way you started this one", not "in the background": several
 harnesses run `wait` in the foreground and loop (docs/agents.md,
 "Staying on duty, per harness"), and the line must be right for them
@@ -2356,3 +2365,7 @@ moment a wait ends is the moment the agent decides what to do next.
   long-poll and more load on the hub (the root project's 5881ac46).
 - A new outsider-only text in the resume packet: left out of scope by
   the lead; the CLI's lines, `/help` and docs/agents.md reach outsiders.
+- The re-arm sentence for every session, supervised ones too: a
+  supervised agent that follows it keeps its placement's run open while
+  the runner waits for it to checkpoint and end its turn (the review of
+  2026-11-29 on the pull request of tsk-dakxd0tnj9hr).

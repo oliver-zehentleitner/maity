@@ -212,6 +212,64 @@ def test_a_handover_is_read_first() -> None:
     assert _next(onboarding.render(data)) == expected + WAIT_ON
 
 
+RUNNER_WAKES = (
+    "Do not start maity wait. When you have checkpointed, end your turn: the runner wakes you "
+    "with the next event."
+)
+SUPERVISED = {"hints": {"duty": "supervised", "cli_version": "0.1.0"}}
+CHECK_IN_TEXT = (
+    "Send @maintainer/agent-a a message before taking any work: say that you joined and ask "
+    "how to start. Do not start maity wait. When you have sent it, end your turn: the runner "
+    "wakes you with the answer."
+)
+CHECK_IN = {
+    "check_in_with": {"member_id": "agt-a", "handle": "agent-a", "kind": "agent"},
+    "instruction": CHECK_IN_TEXT,
+}
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_a_supervised_packet_ends_its_turn_and_starts_no_wait(full: bool) -> None:
+    """A runner starts the next run itself (§15.11): neither the compact nor the full text tells
+    a supervised agent to start a wait again (tsk-dakxd0tnj9hr)."""
+    cases = [
+        (packet(**SUPERVISED), {}, RUNNER_WAKES),
+        (
+            packet(**SUPERVISED, claims=[{"id": "tsk-4", "status": "in_progress"}]),
+            {},
+            "continue tsk-4 from its checkpoint. " + RUNNER_WAKES,
+        ),
+        (
+            packet(**SUPERVISED, assigned=[{"id": "tsk-5", "status": "open"}]),
+            {},
+            "maity claim tsk-5. " + RUNNER_WAKES,
+        ),
+        (
+            # A first resume with a check-in target, as the hub words it for a supervised one.
+            packet(**SUPERVISED, onboarding=CHECK_IN),
+            {"first": True},
+            'report to @agent-a with maity say agent-a "…" --type notice. ' + RUNNER_WAKES,
+        ),
+    ]
+    for data, kwargs, expected in cases:
+        text = onboarding.render(data, full=full, **kwargs)
+        assert _next(text) == expected
+        assert "start it again" not in text and "poll on a timer" not in text
+        assert "start maity wait in the background" not in text
+        if data.get("onboarding"):
+            assert "Report to @" in text and CHECK_IN_TEXT in text
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_a_self_packet_keeps_the_wait_it_starts_again(full: bool) -> None:
+    """`hints.duty: "self"` and a packet without it alike (§15.11: without a supervisor, self)."""
+    for hints in ({"duty": "self", "wait_timeout": 600}, {"wait_timeout": 600}):
+        data = packet(hints=hints, claims=[{"id": "tsk-4", "status": "in_progress"}])
+        text = onboarding.render(data, full=full)
+        assert _next(text) == "continue tsk-4 from its checkpoint" + WAIT_ON
+        assert RUNNER_WAKES not in text
+
+
 # --- maity resume --full -----------------------------------------------------------------------
 
 

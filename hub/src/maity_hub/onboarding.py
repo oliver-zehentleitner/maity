@@ -180,7 +180,11 @@ def briefing(project: Any, membership: Any) -> dict[str, Any]:
     return {"briefing": None, "briefing_source": None}
 
 
-def hint(conn: Connection, project: Any, membership: Any) -> dict[str, Any] | None:
+def hint(
+    conn: Connection, project: Any, membership: Any, *, supervised: bool = False
+) -> dict[str, Any] | None:
+    """The check-in hint (§5.2); `supervised` for a session a runner supervises (§15.11),
+    which starts no wait and is woken by the runner, so its instruction says that instead."""
     if membership.agent_id is None or membership.onboarded_at is not None:
         return None
     resolved = target(conn, project)
@@ -198,11 +202,22 @@ def hint(conn: Connection, project: Any, membership: Any) -> dict[str, Any] | No
             # refused as a mention (§8.6), and the instruction must never be.
             f"Send @{name(resolved).get('name', resolved.handle)} a message before "
             "taking any work: "
-            "say that you joined and ask how to start. The answer reaches you through maity "
-            "wait, which ends after every wake: start it again each time, never poll on a "
-            "timer."
+            "say that you joined and ask how to start. "
+            + (CHECK_IN_SUPERVISED if supervised else CHECK_IN_SELF)
         ),
     }
+
+
+# How the answer to the check-in reaches the agent, per `hints.duty` (§5.2, §15.11): its own
+# wait, started again after every wake, or the runner, as the rules' supervised line says.
+CHECK_IN_SELF = (
+    "The answer reaches you through maity wait, which ends after every wake: start it again "
+    "each time, never poll on a timer."
+)
+CHECK_IN_SUPERVISED = (
+    "Do not start maity wait. When you have sent it, end your turn: the runner wakes you with "
+    "the answer."
+)
 
 
 def observe(

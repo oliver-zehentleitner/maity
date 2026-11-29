@@ -125,8 +125,11 @@ handover first, or after a join without work report to its lead
 maity wait in the background and keep working from what it returns. It
 ends after every wake: start it again each time, never poll on a timer.
 Do not wait for your human in the terminal.` After a resume without work
-it says only that. Isolated, paused and an admin's empty board keep
-their own lines.
+it says only that. In a supervised session (`hints.duty: "supervised"`,
+a runner's) the step is followed by `Do not start maity wait. When you
+have checkpointed, end your turn: the runner wakes you with the next
+event.` instead, and the check-in hint says the same in its own words.
+Isolated, paused and an admin's empty board keep their own lines.
 
 An instance that replaced another (§6.17) finds what the replaced ones
 left undone in its resume, right before the missed events: "Handed over
