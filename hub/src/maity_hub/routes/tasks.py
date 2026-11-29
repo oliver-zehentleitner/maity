@@ -215,6 +215,24 @@ def load_task(conn: Connection, card_id: str, request: Request) -> dict[str, Any
 idempotency.register("task", load_task, idempotency.in_project(idempotency.column_of(t.card)))
 
 
+def load_claim_request(conn: Connection, request_id: str, request: Request) -> dict[str, Any]:
+    """An outsider's claim that filed a claim request, replayed (§6.5, §1.5): the card as
+    `load_task` gives it (`not_found` for a card the caller no longer reads) and the request
+    as it stands now, the `202`'s two parts."""
+    row = conn.execute(select(t.claim_request).where(t.claim_request.c.id == request_id)).one()
+    return {
+        **load_task(conn, row.task_id, request),
+        "claim_request": claim_requests.view(conn, row),
+    }
+
+
+idempotency.register(
+    "claim_request",
+    load_claim_request,
+    idempotency.in_project(idempotency.column_of(t.claim_request)),
+)
+
+
 def _locked(conn: Connection, mine: Membership) -> Membership:
     """The caller's membership with the project row and its own row as read under the
     project lock. A role change takes the same lock (`members._check_no_cards_for_expert`),
@@ -1232,6 +1250,13 @@ def create_card(
         assigned = _target_id(conn, mine, body.assigned_to, "assigned_to")
         _require_assigner(conn, mine, assigned)
         availability.refuse_coordinator_out(conn, mine, "new assignments")
+        # Its owner assigns an outsider's agent nothing, on a new or an imported card as on
+        # a `PATCH` (§6.5, "Who confirms"); no card is created.
+        claim_requests.refuse_placement(
+            conn,
+            mine,
+            conn.execute(select(t.membership).where(t.membership.c.id == assigned)).one(),
+        )
     else:
         # Findings and hand-outs go to the owner of the narrowest area (§6.2), and while
         # that owner is covered to its substitute (§6.12): the hub's routing, not an
@@ -1995,8 +2020,8 @@ def claim(
             if waiting is not None:
                 return idempotency.Outcome(
                     202,
-                    "task",
-                    card.id,
+                    "claim_request",  # a replay answers both parts (`load_claim_request`)
+                    waiting.id,
                     {
                         **task_view(conn, card, fg, mine),
                         "claim_request": claim_requests.view(conn, waiting),

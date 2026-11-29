@@ -475,6 +475,28 @@ def test_the_owners_patch_naming_its_agent_changes_nothing(
     assert done.status_code == 200, done.text
 
 
+def test_the_owner_creates_no_card_assigned_to_its_agent(
+    agent: flow.Agent, owner: flow.Human, owner_admin: flow.Human, migrated: Engine
+) -> None:
+    """`POST …/tasks` (and the issue import, which creates its card the same way) naming the
+    owner's own outsider's agent in `assigned_to`: refused, and no card is created."""
+    with migrated.connect() as conn:
+        before = len(conn.execute(select(t.card.c.id)).all())
+    refused = owner_admin.post(
+        TASKS, {"title": "Placed", "open_to_outsiders": True, "assigned_to": agent.id}
+    )
+    assert (refused.status_code, _reason(refused)) == (403, "not_a_confirmer")
+    with migrated.connect() as conn:
+        assert len(conn.execute(select(t.card.c.id)).all()) == before
+    # The counter-checks: the owner's card for nobody, and another human admin's for it.
+    assert owner_admin.post(TASKS, {"title": "Unplaced"}).status_code == 201
+    made = owner.post(
+        TASKS, {"title": "Placed", "open_to_outsiders": True, "assigned_to": agent.id}
+    )
+    assert made.status_code == 201, made.text
+    assert made.json()["assigned_to"] == agent.id
+
+
 # --- the hub's declines and the lapse -----------------------------------------------------------
 
 
@@ -689,6 +711,34 @@ def test_an_unknown_reply_on_the_lapse_stays_not_a_reply(
     assert refused.json()["error"]["details"]["fields"] == {"reply_id": "not_a_reply"}
     declined = owner.post(f"{P}/requests/{lapse}/answer", {"reply_id": "decline"})
     assert declined.status_code == 200, declined.text
+
+
+def test_the_lapse_is_forwarded_to_a_confirmer_only(
+    agent: flow.Agent,
+    owner: flow.Human,
+    owner_admin: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+) -> None:
+    """A forward of the lapse decision judges its target as its answer would: the requesting
+    agent's own owner, an admin of the project now, is no confirmer, and the request stays
+    where it is; another human admin takes it and settles it."""
+    card = _card(owner)
+    request = _requested(agent, card)
+    lapse = _lapsed(migrated, request)
+    holder = _human(make_client, migrated, "first-admin", "admin")
+    taken = holder.post(f"{P}/requests/{lapse}/claim", {})  # out of the admins' pool first
+    assert taken.status_code == 200, taken.text
+    path = f"{P}/requests/{lapse}/forward"
+    refused = holder.post(path, {"to": owner_admin.id})
+    assert (refused.status_code, _reason(refused)) == (403, "not_a_confirmer")
+    assert owner.get(f"{P}/requests/{lapse}").json()["holder"] != owner_admin.id
+    other = _human(make_client, migrated, "second-admin", "admin")
+    moved = holder.post(path, {"to": other.id})
+    assert moved.status_code == 200, moved.text
+    answered = other.post(f"{P}/requests/{lapse}/answer", {"reply_id": "decline"})
+    assert answered.status_code == 200, answered.text
+    assert _row(migrated, request["id"]).status == "declined"
 
 
 def test_another_requests_text_answer_keeps_its_forms(

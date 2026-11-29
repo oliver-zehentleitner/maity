@@ -460,6 +460,11 @@ def confirm(
     # Refusals that leave it pending (§6.5): a paused agent or instance, a suspended owner.
     task_routes._refuse_paused(conn, req.member_id, req.instance)
     audience_extra = tokens(conn, confirmers(conn, project, req.owner_id))
+    if not _settle(conn, req, "confirmed", None, by.id):
+        # Settled by another write since it was read (every caller holds the project lock
+        # today, so none can): no card moves, and the request answers as one no longer
+        # pending does (§6.5, step 4).
+        raise not_found()
     now = clock.now()
     lease_until = now + timedelta(seconds=project.lease_seconds)
     won = conn.execute(
@@ -478,8 +483,7 @@ def confirm(
         )
     ).rowcount
     if won != 1:
-        raise Declined(req.id, "taken", by.id, actor, None)
-    _settle(conn, req, "confirmed", None, by.id)
+        raise Declined(req.id, "taken", by.id, actor, None)  # the rollback undoes the settle
     card = task_routes._card(conn, card.id)
     emit(
         conn,
@@ -897,7 +901,10 @@ def _lapse_answerer(conn: Connection, request: Any, mine: Any) -> str | None:
     from maity_hub.access import Membership
 
     if not isinstance(mine, Membership):
-        return None  # a forward's target: the answer asks again
+        # A forward's target, a membership row: judged as its own answer would be, so the
+        # request is not handed to someone who could not settle it (the answer asks again).
+        project = conn.execute(select(t.project).where(t.project.c.id == mine.project_id)).one()
+        mine = Membership(project, mine, "agent" if mine.agent_id is not None else "human")
     req = conn.execute(
         select(t.claim_request).where(
             t.claim_request.c.id == (request.proposal or {}).get("claim_request_id")

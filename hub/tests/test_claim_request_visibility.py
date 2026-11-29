@@ -711,6 +711,42 @@ def test_an_owner_now_a_member_reads_everything_and_removed_reads_the_outsider_v
     assert (outside_view["task_id"], outside_view["title"]) == (None, "Claim request declined")
 
 
+# --- A2802: a replayed claim request answers both parts, and only for a card it reads --------
+
+
+def _claim_with(agent: flow.Agent, card: str, key: str) -> Any:
+    return agent.client.post(
+        f"/api/v1{TASKS}/{card}/claim", json={}, headers=agent.auth | {"Idempotency-Key": key}
+    )
+
+
+def test_a_replayed_claim_request_answers_the_card_and_the_request(
+    agent: flow.Agent, owner: flow.Human, migrated: Engine
+) -> None:
+    card = _card(owner, "Replayed")
+    key = "claim-request-replayed-once"
+    first = _claim_with(agent, card, key)
+    assert first.status_code == 202, first.text
+    again = _claim_with(agent, card, key)
+    assert again.status_code == 202, again.text
+    assert again.headers.get("Idempotent-Replayed") == "true"
+    assert again.json()["claim_request"] == first.json()["claim_request"]
+    assert again.json()["id"] == card
+    assert len(_events(migrated, "claim_requested")) == 1
+
+
+def test_a_replayed_claim_request_on_a_card_now_hidden_is_not_found(
+    agent: flow.Agent, owner: flow.Human, migrated: Engine
+) -> None:
+    card = _card(owner, "Hidden after")
+    key = "claim-request-then-hidden"
+    assert _claim_with(agent, card, key).status_code == 202
+    _label(migrated, card, "security")
+    again = _claim_with(agent, card, key)
+    assert again.status_code == 404, again.text
+    assert "Hidden after" not in again.text
+
+
 # --- A2801, A2802: the data export reads the notice as its view does -------------------------
 
 
