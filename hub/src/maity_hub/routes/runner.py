@@ -818,6 +818,10 @@ def _join_fields(conn: Connection, placement: Any) -> tuple[dict[str, Any], str]
             )
             if outsiders.still_holds(conn, stored, project, member) is not None:
                 raise _pickup_refused("creator_lacks_authority")
+            if member.isolated_since is not None:
+                # An isolation by the admins since the placement: not undone by its pickup
+                # (§6.2, "Isolation"; review A2886 F1).
+                raise _pickup_refused("creator_lacks_authority")
         replaces = None
         if placement.rejoin and placement.credential_id is not None:
             old = conn.execute(

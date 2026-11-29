@@ -5029,7 +5029,12 @@ bound and the rate limits as for a join that adds an instance, no join
 field in the body (`not_with_agent_id`), and checked again at its pickup
 and exchange as above, as the outsider's join it was created as, whatever
 the membership's trust or the outsider's membership are by then: an agent
-with another trust or an outsider who is a member now fails it (the
+with another trust or an outsider who is a member now fails it. An
+isolated agent gets no instance this way: its placement is `forbidden`
+(`details.reason: isolated`), and an isolation after the placement fails
+its pickup (`creator_lacks_authority`) and its exchange (`not_found`), as
+an isolation by the project's admins is not undone by a placement (§6.2,
+"Isolation"; review of 2026-11-29, A2886) (the
 contract arbiter's ruling of 2026-11-29 on
 tsk-s80r0zyp5ya3, seq 243885, Q5). Any other member of the project an
 outsider names by `{"id"}` is `invalid` (`not_yours`), and a member of

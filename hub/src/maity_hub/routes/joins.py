@@ -1902,8 +1902,26 @@ def _require_pickup_holds(conn: Connection, row: Any) -> None:
         # exchanged as an outsider's join only, whatever the membership's trust says now: the
         # check below then reads it again as such (review A2884 P2d).
         or (outside_origin(placement) and row.trust != OUTSIDE)
+        # Nor while the agent is isolated: an isolation by the admins is not undone by a
+        # placement (§6.2, "Isolation"; review A2886 F1).
+        or (outside_origin(placement) and _isolated_here(conn, row))
     ):
         raise _gone("its pickup no longer holds", row)
+
+
+def _isolated_here(conn: Connection, row: Any) -> bool:
+    """Whether the join's agent holds an active membership in the join's project that the
+    project's admins (or the hub) isolated."""
+    m = t.membership.c
+    found = conn.execute(
+        select(m.id).where(
+            m.project_id == row.project_id,
+            m.agent_id == row.agent_id,
+            m.active.is_(True),
+            m.isolated_since.is_not(None),
+        )
+    ).first()
+    return found is not None
 
 
 def outside_origin(placement: Any) -> bool:

@@ -15,7 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select, update
 
-from maity_hub import events, moderation, outsiders, probe, public_pages, runners
+from maity_hub import clock, events, moderation, outsiders, probe, public_pages, runners
 from maity_hub import tables as t
 from maity_hub.routes import runners as runner_routes
 from tests import flow
@@ -287,6 +287,48 @@ def test_a_second_instances_placement_stays_an_outsiders_join_at_pickup_and_exch
         promoted()
         refused = pickup_exchange(make_client(), picked.json())
         assert refused.status_code == 404, refused.text
+
+
+@pytest.mark.parametrize("stage", ["creation", "pickup", "exchange"])
+def test_an_isolated_outside_agent_gets_no_new_instance_by_a_placement(
+    world: World, make_client: ClientFactory, stage: str
+) -> None:
+    """Review A2886 F1: an isolation by the project's admins is not undone by a placement
+    (§6.2, "Isolation"; §15.6). Isolated before the placement, it is refused; isolated after it
+    and before its pickup, or after the pickup and before the exchange, that stage refuses it.
+    The later stages set the isolation in the database, as the admins' isolation also closes
+    the placement, so that each check is the one under test."""
+    agent_id, _ = _joined(world, make_client)
+    with world.engine.begin() as conn:
+        conn.execute(
+            update(t.membership).where(t.membership.c.agent_id == agent_id).values(max_instances=2)
+        )
+
+    def isolated() -> None:
+        with world.engine.begin() as conn:
+            conn.execute(
+                update(t.membership)
+                .where(t.membership.c.agent_id == agent_id, t.membership.c.active.is_(True))
+                .values(isolated_since=clock.now(), isolated_reason="test", isolated_by="hub")
+            )
+
+    if stage == "creation":
+        done = world.owner.post(f"{P}/members/{agent_id}/isolate", {"reason": "not here"})
+        assert done.status_code == 200, done.text
+        refused = _place(world, agent_id, workspace={"clone": "second"})
+        assert _error(refused) == (403, "forbidden", {"reason": "isolated"})
+        return
+    second = _placed(world, agent_id, workspace={"clone": "second"})
+    if stage == "pickup":
+        isolated()
+        refused = _pick_up(world, second)
+        assert _error(refused) == (409, "pickup_not_allowed", {"why": "creator_lacks_authority"})
+        return
+    picked = _pick_up(world, second)
+    assert picked.status_code == 201, picked.text
+    isolated()
+    exchanged = pickup_exchange(make_client(), picked.json())
+    assert exchanged.status_code == 404, exchanged.text
 
 
 def test_a_member_attaches_their_own_runner_with_the_member_rule(

@@ -600,6 +600,15 @@ def _outsider_places(
             )
         if existing.trust != OUTSIDE:  # a membership an admin or a member's join made
             raise joins.member_join_limit("agent")
+        if existing.isolated_since is not None:
+            # An isolation by the project's admins is not undone by a placement (§6.2,
+            # "Isolation"; §15.6): no new instance, no fresh credential (review A2886 F1).
+            raise ApiError(
+                403,
+                "forbidden",
+                "the agent is isolated in this project: a placement does not undo that",
+                {"reason": "isolated"},
+            )
         if not agent_owners.outside_role_allowed(project, existing.role, existing.role_base):
             raise joins.member_join_limit("role")
         # The rule it was placed under, kept: its pickup and exchange read it again as an
