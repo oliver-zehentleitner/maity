@@ -60,7 +60,7 @@ pr=$1
 
 # Origin's owner, name and host (tools/lib/origin.sh says why gh's own choice of repository and
 # host is never taken).
-# shellcheck source=lib/origin.sh
+# shellcheck source=tools/lib/origin.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/origin.sh" || die "cannot read tools/lib/origin.sh"
 origin_read || die "$origin_error"
 repo="repos/$repo_owner/$repo_name"

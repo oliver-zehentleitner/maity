@@ -1,3 +1,9 @@
+### Added
+
+- ci: the changelog job runs the runner image's shellcheck (warnings and errors, version not
+  pinned) on every tracked `*.sh`,
+  and the tools' tests run `bash -n` on each (`tools/test_shell_syntax.py`).
+
 ### Changed
 
 - tools: `pr.sh`, `overlap.sh` and `coverage.sh` read origin's host, owner and repository with

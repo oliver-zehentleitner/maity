@@ -219,7 +219,8 @@ the join smoke and the browser test also on `cli/`, the dashboard on
 `web/`, the CLI on `cli/`, the Helm chart on `deploy/`, the vendored
 Keep the Why views (`web-vendor`) on `web/vendor/` and
 `web/tools/vendor_ktw.py`. The changelog
-check always runs; a change to the workflow runs everything; a push to
+check always runs, and its job also holds the tools' own tests, shellcheck and `bash -n` on every
+tracked `*.sh` (process.md, the entry on shellcheck); a change to the workflow runs everything; a push to
 main runs everything. A new push to a pull request cancels its older run.
 `ci-ok` is the one check to require: green when every suite passed or
 was not needed.
@@ -2844,6 +2845,51 @@ wrong repository's pull requests or runs gives a wrong answer that reads as a ri
 
 **Consequence:** an origin URL with extra path segments, which overlap.sh and coverage.sh accepted
 by reading its last two parts, is refused by them now (exit 2, the reason on stderr).
+
+## Every tracked shell script goes through bash -n and the runner image's shellcheck in the changelog job
+
+**Id:** f44c3248-4b0c-4612-bfb3-769bc3682a2b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-b3se789y683w, from review A1642 of #2037 (two pull request bodies said CI lint covered the shell scripts; it ran neither `bash -n` nor shellcheck); the lead's ruling on the version, 2026-11-29 (pin nothing, fail only when shellcheck is missing); `.github/workflows/ci.yml` (changelog job), `tools/test_shell_syntax.py`
+**Revisit when:** the runner image's ShellCheck version can be checked against a verified source (the image's published notes) or a sha256-verifiable download becomes possible, then a pin can be set; or the first run shows warnings that need a baseline
+**See:** process.md#a-pull-request-runs-only-the-suites-its-changes-can-affect-main-still-runs-everything — 06b11a79-65dc-4364-b6ca-bd36927ae829 — as of 2026-11-29
+
+ci.yml's `changelog` job, which runs on every pull request and every push to main, runs
+shellcheck at `--severity=warning` with `--external-sources` over every tracked `*.sh`, and
+`tools/test_shell_syntax.py`, among the tools' tests in the same job, runs `bash -n` on each. The
+ShellCheck is the one the runner image ships, whatever its version: the version is not pinned,
+the step prints `shellcheck --version` for the log, and it fails only when the image has no
+shellcheck. No finding is baselined: the scripts' authors already wrote for shellcheck (one
+`disable` in the tree), and the shell tools that source `tools/lib/origin.sh` name it with a
+`source=` directive so shellcheck reads the variables it sets.
+
+**Reason:** a script that does not parse, or a quoting or unset-variable mistake shellcheck
+finds, reached main unchecked while texts said CI covered it. The `changelog` job always runs and
+already holds the tools' checks, so the step costs seconds and needs no new job or path filter.
+The version is left unpinned because, when the step was written, there was no verified source
+for the version the image ships (its notes could not be fetched) and no download whose sha256
+could be verified; a pin taken from neither would be a guess. A later image with a newer
+ShellCheck may bring new warnings; the printed version names the cause when it does.
+
+**Rejected alternatives:**
+- Pinning 0.9.0 by asserting the image's version: the number was from memory, not from the
+  image's notes, and a wrong pin would turn every pull request red from the first run.
+- Downloading ShellCheck's release tarball, checked against a pinned sha256 (the entry on pinned
+  downloads): it pins independently of the image, but the checksum could not be taken from a
+  verified download when the step was written, and a step that downloads nothing has nothing to
+  check.
+- An unpinned `apt-get install shellcheck`: a download at every run, with nothing it adds over the
+  image's own copy.
+- shellcheck's default severity (info and style too): its many style notes would need a baseline
+  nobody could review in this change; warnings and errors are what catch broken scripts.
+- A new `shell` job gated on the `*.sh` paths: one more job and filter for a check that takes
+  seconds.
+
+**Known gap:** shellcheck was not run on the scripts when the step was added (the session that
+wrote it had no ShellCheck and could not install one); the first CI run of the pull request is the
+check, and any warning it finds is fixed or baselined in that pull request.
 
 ## The README's translations are held to README.md's headings by a check, and each names the commit it was translated from
 

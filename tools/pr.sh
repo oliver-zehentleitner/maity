@@ -115,7 +115,7 @@ while [ $# -gt 0 ]; do
 done
 
 # --- origin's repository and host ------------------------------------------------------------
-# shellcheck source=lib/origin.sh
+# shellcheck source=tools/lib/origin.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/origin.sh" || die "cannot read tools/lib/origin.sh"
 origin_read || die "$origin_error"
 repo="$repo_owner/$repo_name"

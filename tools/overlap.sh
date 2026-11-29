@@ -122,7 +122,7 @@ fi
 # and host are origin's (tools/lib/origin.sh), given to gh with --hostname, never gh's own choice:
 # another repository's pull requests are other changes or none, and another server's empty list
 # of a repository of the same name would read as "no open pull request" with nothing to compare.
-# shellcheck source=lib/origin.sh
+# shellcheck source=tools/lib/origin.sh
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/origin.sh" || die "cannot read tools/lib/origin.sh"
 origin_read || die "$origin_error"
 # Every page: --paginate follows GitHub's links to the last one, and a page that fails ends gh
