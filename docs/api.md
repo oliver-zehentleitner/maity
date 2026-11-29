@@ -1599,9 +1599,9 @@ the done authority, and signs no half of `approvals` (§6.4), each
 signature it gave before stops counting toward `approvals` once it is
 an outside agent, as a signature does when its signer no longer stands
 (§6.4). The hub resolves it as the done authority through those roles
-nowhere a card moves (§6.4, §6.6). **Not built yet** (tsk-4bfgr4q6zz3x):
-a `task_merged` does not wake it as one; today the role tokens a
-`task_merged` wakes still reach such an agent. Under `done_authority:
+nowhere a card moves (§6.4, §6.6), and a `task_merged` does not wake it
+as one: it may still read the event its role token reaches, but the
+event neither wakes it nor waits for it (§5.3, §8.2). Under `done_authority:
 holder` the done authority is the card's holder, not a role: an outside
 agent that holds a card is its done authority like any holder, for
 `review→in_progress` and for `task_merged`, but each of its moves to
@@ -10189,7 +10189,8 @@ the card's `approvals` stay. Every replacement clears `approvals`
   members who may move the card to `done` (§6.4, `done_authority`): the
   holder under `holder`, `role:reviewer` under `reviewer`,
   `role:tester` under `tester`, both under `reviewer_and_tester`,
-  `trust:admin` under `admin`. The dashboard shows a card in `review`
+  `trust:admin` under `admin`; through a role, never an outside agent
+  (§2.3, "Own approvals"). The dashboard shows a card in `review`
   with "PR merged" and a button to close it; a `blocked` card is closed
   through the API (below). Under the policy `merged_closes:
   auto` (§6.1) the hub also moves the card to `done` itself, but only
