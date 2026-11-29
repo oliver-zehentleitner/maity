@@ -277,7 +277,8 @@ def _project_card(conn: Connection, mine: Membership | access.OutsideReader, car
     if access.reads_from_outside(mine):
         from maity_hub import public_cards  # the public pages' modules, as `access` reads them
 
-        # A not-done `security` card or one under a hold, as on the Board (§2.3), decided in
+        # A not-done `security` card or one under a hold, as on the Board, or a release card
+        # (§2.3), decided in
         # the statement that reads the row (`public_cards.outside_clause`). Also the card a
         # write of an agent with trust `outside` reads first: `not_found` for it as well.
         query = query.where(public_cards.outside_clause())

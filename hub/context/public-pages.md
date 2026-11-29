@@ -750,8 +750,10 @@ for the outsider by closing every list instead of filtering it (tsk-kqn8zhptf06k
   notes; a member reads it as before. A card under a moderation hold likewise (`unheld_clause`, the
   `moderation.hold` the Board and the card page read), and no hidden card's id is in another card's view
   (`public_cards.outside_views`, called once by `views.task_views` for an `OutsideReader`: `depends_on`,
-  `ships_with`, `related`, `parent`, the `children` counts and a release's pull requests, groups and blockers,
-  with one statement for a page; the lead's rulings 6 and 7, 2026-11-19). A known residual, not cleaned (§2.3 as
+  `ships_with`, `related`, `parent` and the `children` counts, with one statement for a page; the lead's rulings
+  6 and 7, 2026-11-19). A release card is read by no reader from outside at all since the lead's ruling of
+  2026-11-28 (`outside_clause`; hub/context/probe.md, b2521c5d-9121-475e-95c4-ef69498f9e86), so a release's pull
+  requests, groups and blockers are no longer shaped for them. A known residual, not cleaned (§2.3 as
   adopted in req-mfnmm9m8fgsd): an older entry of a visible card's history can still name a hidden card's id in a
   past `depends_on`, `related` or `parent` change, and a body or a note can name its id as text.
 - The rule is decided on the rows a read returns, in the statement that reads them, never only in a statement
