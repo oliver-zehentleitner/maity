@@ -3998,8 +3998,9 @@ the same walk that removes a placement's scratch (`scratchop._empty`): the
 owner's access is given back to each directory before it is emptied, so a
 read-only cache a build tool left inside a worktree (Go's module cache is
 0555) does not stop it, and the name is checked against the emptied
-directory before it goes. One that still cannot be removed is left and named
-in the prune's `left`, and the rest is pruned.
+directory before it goes. One that still cannot be removed is left, named in
+the prune's `left` and in the runner's log beside what was removed, and the
+rest is pruned.
 
 When the clone check refuses over a worktree under `.claude/worktrees/`, the
 refusal tells the operator a restart clears it — but only when there is such

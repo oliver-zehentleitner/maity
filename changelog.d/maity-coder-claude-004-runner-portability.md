@@ -12,5 +12,6 @@
   too long for ssh on macOS is named before ssh fails to bind (tsk-yep9ahkfe4j0).
 - cli: the placement-start prune removes a leftover subagent worktree that holds a
   read-only directory (a build tool's cache), instead of skipping the prune and leaving
-  the clone refused; one it still cannot remove is named and the rest go
+  the clone refused; one it still cannot remove is named in the runner's log and the
+  rest go
   (tsk-9352edeh9r09).

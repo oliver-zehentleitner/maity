@@ -339,7 +339,10 @@ class AsUser:
             raise OSError(f"listing {path} on the agents' side did not end in time") from None
         finally:
             if listing.poll() is None:
-                listing.terminate()  # sudo hands it on to find; ssh closes the connection
+                # sudo hands the signal on to find. ssh only closes the connection: without a
+                # pty the remote find gets no signal, only its next printf dies of SIGPIPE, and
+                # find itself runs on to the end of the tree there.
+                listing.terminate()
                 try:
                     listing.wait(5)
                 except subprocess.TimeoutExpired:

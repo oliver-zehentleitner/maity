@@ -2309,6 +2309,11 @@ class Supervisor:
                         self.log(f"{p['id']}: cleared leftover worktree(s): {where}")
                         self.note(p["id"], f"cleared {len(pruned['removed'])} leftover "
                                   "worktree(s): <path>", log=False)  # fmt: skip
+                    if pruned.get("left"):  # one it could not remove, or not its own to remove
+                        where = ", ".join(str(w) for w in pruned["left"])
+                        self.log(f"{p['id']}: left worktree(s) the prune did not remove: {where}")
+                        self.note(p["id"], f"left {len(pruned['left'])} worktree(s) the prune "
+                                  "did not remove: <path>", log=False)  # fmt: skip
             workspace.prepare(
                 self.cfg, place, p["workspace"].get("repository") or "", owner, p["id"],
                 p["workspace"].get("branch"), as_user,
