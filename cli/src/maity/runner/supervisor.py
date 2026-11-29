@@ -479,8 +479,8 @@ class Supervisor:
     advertised_running: int = 0
     advertised_at: float = 0.0
     advertised_counts: dict[str, int] = field(default_factory=dict)
-    # A reconnect bumps `invalidation_gen`; a successful advertise records the generation it sent
-    # for in `advertised_gen`. They differ exactly while a reconnect's resend is still owed, which
+    # A reconnect bumps `invalidation_gen`; a successful live-count advertise records the
+    # generation it sent for in `advertised_gen`. They differ exactly while a reconnect's resend is still owed, which
     # forces `_advertise` to send whatever the count is and gates the commit against a race.
     invalidation_gen: int = 0
     advertised_gen: int = 0

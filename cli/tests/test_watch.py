@@ -298,7 +298,8 @@ def login(harness: str, probe: Probe, binary: str | None = "/bin/tool") -> str:
     ("harness", "probe", "answer"),
     [
         ("claude-code", Probe(0), "ok"),
-        ("claude-code", Probe(1), "unknown"),  # no confirmed marker yet (the lead, 189704)
+        # A logout and an error answer alike (ops' live check, keeper.LOGIN_NEEDED).
+        ("claude-code", Probe(1), "unknown"),
         ("claude-code", Probe(1, out="Not logged in\n"), "unknown"),
         ("claude-code", Probe(2), "unknown"),
         ("claude-code", Probe(127), "unknown"),

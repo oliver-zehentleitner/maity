@@ -1420,7 +1420,7 @@ def test_a_failed_edit_passes_gh_exit_code_through_with_both_streams_cleaned(
     "edited" line, and both of gh's streams go through `_clean`."""
     Path(lead["gh"]).write_text(
         f"#!{sys.executable}\nimport sys\n"
-        "sys.stdout.write('{\"message\": \"Validation Failed\\x1b[2J\"}\\n')\n"
+        'sys.stdout.write(\'{"message": "Validation Failed\\x1b[2J"}\\n\')\n'
         "sys.stderr.write('gh: Validation Failed (HTTP 422)\\x1b]0;x\\x07\\n')\n"
         "sys.exit(1)\n"
     )

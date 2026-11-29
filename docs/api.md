@@ -24608,7 +24608,10 @@ cause.
   placement at the cap (below). It reports the finding instead, once,
   on a `running` report, and diagnoses again at its first pass after
   the last client has left, if the trigger still holds. `not_waiting`
-  types no line then, as the own check does. Attached is what the own
+  types no line then, as the own check does. The report sent while a
+  client is attached does not use up the episode's one nudge (below):
+  when the last client leaves while the same `not_listening_since`
+  holds, that first pass may still nudge. Attached is what the own
   check reads: tmux's `session_attached` count for the session above
   zero; when tmux cannot say, the runner counts the session as
   attached. A supervised run has no pane to attach to, and after

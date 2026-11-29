@@ -2070,6 +2070,12 @@ def test_a_forced_cached_advertise_keeps_the_reconnect_pending(world: Any) -> No
     clock.now += 1  # inside the throttle: only the still-pending invalidation can make this send
     sup.tick()
     assert fake.running == 0, fake.running
+    # The live resend cleared the pending reconnect: the next tick inside the throttle sends
+    # nothing (review A1290 of #1950; mutant: the live send leaving `advertised_gen` as it was).
+    sent = len(fake.patched)
+    clock.now += 1
+    sup.tick()
+    assert len(fake.patched) == sent
 
 
 # --- workspaces: clone, records, no git in an existing clone ---------------------------------

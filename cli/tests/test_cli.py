@@ -1001,6 +1001,26 @@ def test_the_refusal_shows_both_origins_alike(
     assert fake.seen == []  # nothing sent
 
 
+def test_hub_for_takes_the_stored_hub_refuses_a_placement_without_one_else_the_given(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`hub_for`'s three branches, on their own (review A2142 of #2121): a stored hub wins
+    when `--hub` has its origin and refuses another origin; a placement whose state names no
+    hub is refused; otherwise the given URL's base."""
+    stored = "https://hub.example:8443"
+    assert cli.hub_for(stored, "https://hub.example:8443/j/abc") == stored
+    with pytest.raises(cli.LocalRefusal, match="another origin"):
+        cli.hub_for(stored, "https://other.example")
+    monkeypatch.setattr(cli.clonecheck, "placed", lambda: True)
+    with pytest.raises(cli.LocalRefusal) as refused:
+        cli.hub_for(None, "https://hub.example/j/abc")
+    assert str(refused.value) == cli.PLACED_NO_HUB
+    monkeypatch.setattr(cli.clonecheck, "placed", lambda: False)
+    assert cli.hub_for(None, "https://hub.example/j/abc") == hub.hub_base(
+        "https://hub.example/j/abc"
+    )
+
+
 @pytest.mark.parametrize(
     "url", ["https://@hub.example", "https://:@hub.example", "https://@hub.example/j/abc"]
 )
