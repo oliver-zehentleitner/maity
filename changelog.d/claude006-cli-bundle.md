@@ -7,3 +7,6 @@
   instead, and its owner got a missed-deadline request. The runner still never confirms for the
   agent. `docs/agents.md`, `docs/runners.md`, `docs/getting-started.md` and the quickstart say
   it, and give a human who joins an agent by hand the sentence to pass on with the join line.
+- cli: the docs name the read cap of `maity gh --body-file` as it is, 65536 bytes (the forge's
+  limit for a pull request's body), beside the 10 MiB of the other files maity reads for a
+  placed agent (`docs/api.md` §13, `cli/README.md`).

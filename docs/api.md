@@ -21535,7 +21535,9 @@ statement`/`report`/`answer --file`, `profile avatar`, `memory add
 pr create`, `pr edit` and `pr merge --body-file` — must be a regular file inside the runner's
 clone, outside its `.git`, or in the placement's scratch when the runner
 recorded one (§15.5, reached from `/` without a link), with no other
-hard link, of at most 10 MiB (1 MiB for `profile avatar`); every name on
+hard link, of at most 10 MiB (1 MiB for `profile avatar`, 65536 bytes
+for the `--body-file` of `maity gh`, the forge's limit for a pull
+request's body); every name on
 the way is opened through the directory before it without following a
 link. Anything else (a path
 outside both, a symlink, a hard link, a directory or a FIFO) is a

@@ -5518,7 +5518,7 @@ avatar`, `memory add --soul`, `task restricted set --file` and
 `join --join-file`; `maity gh`'s body file already did. It must be a
 regular file in the clone, outside `.git`, reached without a link, whose
 opened inode has exactly one link, of at most 10 MiB (1 MiB for an
-avatar). A refusal is a usage error before any call; the one of
+avatar, 65536 bytes for `maity gh`'s body file, `ghpr.BODY_MAX`). A refusal is a usage error before any call; the one of
 `task restricted set` names no part of the path, as its other refusals
 do not. stdin (`-`) stays where an option takes it. Text is decoded as
 before: UTF-8, newlines as `read_text` gives them, a leading byte order
