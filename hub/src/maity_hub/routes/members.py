@@ -1865,8 +1865,17 @@ def _owner_removes(
     """The human who owns an agent with trust `outside` removes it from the project, member or
     not, without `members:admin` and without consent (§6.2, "An outsider removes their own
     agent"; the maintainer's ruling of 2026-11-29, tsk-s80r0zyp5ya3): the removal's cascade
-    unchanged, the owner the `actor`, a repeat answered `200` as it is."""
+    unchanged, the owner the `actor`, a repeat answered `200` as it is. Not while the agent
+    is isolated: an isolated membership stays and counts until a human with `members:admin`
+    removes it or lifts the isolation (§6.2, "Isolation"; review A2885)."""
     if target.active is not None:
+        if target.isolated_since is not None:
+            raise ApiError(
+                403,
+                "forbidden",
+                "the agent is isolated in this project: only its admins remove it now",
+                {"reason": "isolated"},
+            )
         change = Change(
             project,
             line.owner_actor(caller, membership_id),

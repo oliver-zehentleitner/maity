@@ -254,6 +254,16 @@ def _owns_its_runner(conn: Connection, placement_id: str, caller: Caller) -> boo
     return caller.kind == "human" and runner_owner is not None and runner_owner == caller.human_id
 
 
+def _runner_owner_line(conn: Connection, placement_id: str, caller: Caller) -> bool:
+    """Whether a stop or removal by a human who is no member answers with the runner owner's
+    line (§15.3): they own the placement's runner and the placement is not one they see as
+    its owner from outside (§2.3), who is answered with the placement as its GET shows it
+    (review A2885)."""
+    return _owns_its_runner(conn, placement_id, caller) and not _owner_sees_placement(
+        conn, placement_id, caller
+    )
+
+
 # The runner owner's line (§15.3) of a placement they acted on from outside its project.
 idempotency.register(
     "placement_owner_line",
@@ -993,7 +1003,7 @@ def patch_placement(
         except ApiError as missing:
             if missing.code != "not_found":
                 raise
-            if stop_only and _owns_its_runner(conn, placement_id, caller):
+            if stop_only and _runner_owner_line(conn, placement_id, caller):
                 outside = _outside_owner(conn, caller, slug, placement_id)
                 stopped = _owner_stops(conn, outside, _outside_actor(caller), caller.principal_id)
                 return idempotency.Outcome(
@@ -1206,7 +1216,7 @@ def delete_placement(
         except ApiError as missing:
             if missing.code != "not_found":
                 raise
-            if _owns_its_runner(conn, placement_id, caller):
+            if _runner_owner_line(conn, placement_id, caller):
                 outside = _outside_owner(conn, caller, slug, placement_id)
                 removed = _remove(conn, outside, _outside_actor(caller), caller.principal_id)
                 return idempotency.Outcome(

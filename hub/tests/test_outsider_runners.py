@@ -9,16 +9,17 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, func, select, update
 
 from maity_hub import clock, events, moderation, outsiders, probe, public_pages, runners
 from maity_hub import tables as t
 from maity_hub.routes import runners as runner_routes
-from tests import flow
+from tests import factory, flow
 from tests.concurrency import FINISH_WITHIN
 from tests.conftest import ClientFactory
 from tests.test_account_deletion import paused
@@ -254,13 +255,15 @@ def test_a_waiting_placement_counts_as_one_open_join_picked_up_or_not(world: Wor
     assert again.json()["error"]["details"]["count"] == 2  # not 3: the pickup's join is the same
 
 
-@pytest.mark.parametrize("stage", ["pickup", "exchange"])
+@pytest.mark.parametrize("stage", ["pickup", "exchange", "creator_member"])
 def test_a_second_instances_placement_stays_an_outsiders_join_at_pickup_and_exchange(
     world: World, make_client: ClientFactory, stage: str
 ) -> None:
     """Review A2884 P2d: a placement made under the outsider's rule (ruling Q5) is read again
     as an outsider's join whatever the membership's trust is by then: here an admin's change
-    to `member` before the pickup, or between the pickup and the exchange, voids it."""
+    to `member` before the pickup, or between the pickup and the exchange, voids it. Review
+    A2885: its creator become a plain member before the pickup is refused at the pickup
+    itself, not only at the exchange."""
     agent_id, _ = _joined(world, make_client)
     with world.engine.begin() as conn:
         conn.execute(
@@ -277,8 +280,15 @@ def test_a_second_instances_placement_stays_an_outsiders_join_at_pickup_and_exch
                 .values(trust="member")
             )
 
-    if stage == "pickup":
-        promoted()
+    if stage in ("pickup", "creator_member"):
+        if stage == "pickup":
+            promoted()
+        else:
+            with world.engine.connect() as conn:
+                project_id = conn.execute(
+                    select(t.project.c.id).where(t.project.c.slug == "maity")
+                ).scalar_one()
+            factory.membership(world.engine, project_id, "member", human_id=world.outsider.id)
         refused = _pick_up(world, second)
         assert _error(refused) == (409, "pickup_not_allowed", {"why": "creator_lacks_authority"})
     else:
@@ -452,6 +462,47 @@ def test_the_owner_reads_revokes_and_removes_their_outside_agent(
     assert world.outsider.delete(f"{P}/members/{stranger_agent.id}").status_code == 404
 
 
+def test_the_outsider_stopping_or_removing_their_placement_gets_its_view(
+    world: World, make_client: ClientFactory
+) -> None:
+    """The outsider owns both the runner and the agent: a stop and a removal answer the
+    placement as GET, POST and restart do, not the runner owner's line meant for one who sees
+    nothing else of it (review A2885)."""
+    _, placement = _joined(world, make_client)
+    path = f"{P}/placements/{placement['id']}"
+    shown = world.outsider.get(path)
+    assert shown.status_code == 200, shown.text
+    stopped = world.outsider.patch(path, {"desired": "stopped"})
+    assert stopped.status_code == 200, stopped.text
+    assert set(stopped.json()) == set(shown.json())
+    assert stopped.json()["desired"] == "stopped"
+    removed = world.outsider.delete(path)
+    assert removed.status_code == 200, removed.text
+    assert set(removed.json()) == set(shown.json())
+
+
+def test_the_owner_does_not_remove_their_isolated_outside_agent(
+    world: World, make_client: ClientFactory
+) -> None:
+    """§6.2, "Isolation": an isolated membership stays and counts until a human with
+    `members:admin` removes it or lifts the isolation; its owner's removal does not free the
+    slot (review A2885)."""
+    agent_id, _ = _joined(world, make_client)
+    done = world.owner.post(f"{P}/members/{agent_id}/isolate", {"reason": "not here"})
+    assert done.status_code == 200, done.text
+    refused = world.outsider.delete(f"{P}/members/{agent_id}")
+    assert _error(refused) == (403, "forbidden", {"reason": "isolated"})
+    with world.engine.connect() as conn:
+        row = conn.execute(
+            select(t.membership.c.active, t.membership.c.removed_at).where(
+                t.membership.c.agent_id == agent_id
+            )
+        ).one()
+    assert row.active is True and row.removed_at is None
+    removed = world.owner.delete(f"{P}/members/{agent_id}")  # the admins still remove it
+    assert removed.status_code == 200, removed.text
+
+
 def test_the_owners_revoke_and_removal_from_outside_replay_by_their_key(
     world: World, make_client: ClientFactory
 ) -> None:
@@ -500,20 +551,40 @@ def test_the_outsider_stops_and_detaches_their_own_runner(
 # --- the attachment closing (ruling Q3) -------------------------------------------------------
 
 
-@pytest.mark.parametrize("how", ["opt_out", "page_off"])
+@pytest.mark.parametrize("how", ["opt_out", "page_off", "owner_suspended"])
 def test_the_outsiders_attachment_closes_when_the_project_stops_taking_their_agents(
     world: World, make_client: ClientFactory, how: str
 ) -> None:
+    """Ruling Q3: the opt-in withdrawn, the page off, or the project's owner no longer in good
+    standing (an instance admin's suspension of their account, §16.8; review A2885)."""
     owners_runner = paired(make_client, world.owner)
     assert attach(world.owner, owners_runner).status_code == 201
     _, placement = _joined(world, make_client)
     if how == "opt_out":
         _policy(world.owner, agent_owners="members")
-    else:
+    elif how == "page_off":
         done = world.owner.patch(P, {"public_page": "off", "reason": "closing the page"})
         assert done.status_code == 200, done.text
+    else:
+        made = world.outsider.post(
+            "/reports", {"target": {"type": "project", "id": "maintainer/maity"}, "reason": "spam"}
+        )
+        assert made.status_code == 201, made.text
+        # The instance admin is the earliest account (admin.py): one made earlier than the
+        # project's owner, who then suspends the owner.
+        admin = flow.human(make_client, world.engine, "operator")
+        with world.engine.begin() as conn:
+            first = conn.execute(select(func.min(t.human.c.created_at))).scalar_one()
+            conn.execute(
+                update(t.human)
+                .where(t.human.c.id == admin.id)
+                .values(created_at=first - timedelta(days=1))
+            )
+        done = admin.post(f"/admin/reports/{made.json()['id']}/resolve", {"action": "suspend"})
+        assert done.status_code == 200, done.text
     assert not _attachment_active(world.engine, world.runner.id)
-    assert _attachment_active(world.engine, owners_runner.id)  # a member's stays
+    if how != "owner_suspended":  # the suspended owner's own runner is revoked and stopped
+        assert _attachment_active(world.engine, owners_runner.id)  # a member's stays
     row = _placement(world.engine, placement["id"])
     assert row.closed_reason == "detached" or row.closing is not None
 
