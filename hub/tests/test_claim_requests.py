@@ -627,6 +627,34 @@ def test_the_outsiders_read_lists_holds_and_requests(
     assert stranger.get(f"{P}/outsiders").status_code == 404
 
 
+def test_the_outsiders_read_lists_a_former_member_by_the_agent_it_kept(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    """A former member whose one active agent kept trust `member` (§3.1, under `anyone`) and
+    holds a card is an outsider of the project: listed with that agent and its card, though
+    it has no open join and no waiting request. Once a member again, it is not listed."""
+    project_id = _project_id(migrated)
+    former = factory.human(migrated, "former")
+    kept = factory.agent(migrated, project_id, former, "coder", trust="member")
+    card = _card(owner, "Kept work")
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.card)
+            .where(t.card.c.id == card)
+            .values(claim_holder=kept.membership_id, status="in_progress")
+        )
+    shown = owner.get(f"{P}/outsiders")
+    assert shown.status_code == 200, shown.text
+    [item] = shown.json()["items"]
+    assert item["person"]["handle"] == "former"
+    assert [(a["id"], a["trust"]) for a in item["agents"]] == [(kept.agent_id, "member")]
+    assert item["claims"] == [
+        {"task_id": card, "member_id": kept.agent_id, "pending": False, "request_id": None}
+    ]
+    factory.membership(migrated, project_id, "coder", trust="member", human_id=former)
+    assert owner.get(f"{P}/outsiders").json()["items"] == []
+
+
 def test_contribution_counts_the_open_cards(
     agent: flow.Agent, owner: flow.Human, outsider: flow.Human
 ) -> None:

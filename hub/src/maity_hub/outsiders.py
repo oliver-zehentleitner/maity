@@ -161,8 +161,10 @@ def listing(conn: Connection, project: Any) -> list[dict[str, Any]]:
             )
         ).scalars()
     )
+    # The owner of every active agent, whatever its trust: a former member's agent keeps the
+    # trust it had (`member` or `guest`, §3.1), and its owner is an outsider now all the same.
     people = (
-        {a.owner_id for a in agents if a.trust == OUTSIDE}
+        {a.owner_id for a in agents}
         | {row.created_by for row in joins}
         | {row.owner_id for row in waiting}
     ) - members
