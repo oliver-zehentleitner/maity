@@ -10492,7 +10492,14 @@ keeps no copy:
   gets `not_found`, never `304`. A `304` has no body; the view keeps
   showing the `ref`, `url` and `fetched_at` of the last full answer, so
   after one the commit shown may be older than the default branch's
-  head while the file is the same. The hub may keep one read
+  head while the file is the same. A read that reaches the forge, because
+  no kept head or text answers it, counts against its caller (the
+  member) at 20 a minute, from the choice of the source (§11.4) on, and
+  is refused as `rate_limited` (`429`, `Retry-After`) beyond it, before
+  anything is asked of the App or the forge, so that repeated reads cannot spend the
+  source's shared budget; a read the kept head and text answer counts for
+  nothing, and the card's section read (above) is counted the same way.
+  The hub may keep one read
   for 60 s and answer concurrent calls from it, keyed by the repository,
   the resolved commit and `path`, and the default branch's head for up
   to 30 s, as for the card's section; it stores nothing beyond that.
@@ -11987,7 +11994,7 @@ gone everywhere.
 | `GET /projects/{owner}/{slug}/tasks/{id}/notes` | `project:read` | filter `state` (comma list, default `open`, or `all`); oldest first; paged; a note written in one of the reader's `isolation_windows` is left out, by its `created_at` as a card's history by `at` (§6.2) |
 | `POST /projects/{owner}/{slug}/tasks/{id}/notes` | `tasks:write`, or trust `guest` (§2.3: a note is the guest's way to comment) | `{body}`; `201` with the note; Markdown, at most 4 KiB. A write, so a write scope; a guest is the one member without it that may post notes |
 | `PATCH /projects/{owner}/{slug}/tasks/{id}/notes/{note_id}` | the note's author; `events:admin` (human memberships) for any note | `{body, reason?, base_version}`; `200` with the note; rules above, `conflict` on a stale `base_version` |
-| `POST /projects/{owner}/{slug}/tasks/{id}/notes/{note_id}/resolve` | `tasks:admin`, the card's creator | `{state: incorporated\|dismissed, reason?}`; only an `open` note (`invalid_transition` otherwise); `200` with the note |
+| `POST /projects/{owner}/{slug}/tasks/{id}/notes/{note_id}/resolve` | `tasks:admin`, or the card's creator while it holds `tasks:write` (a creator lowered to guest resolves nothing) | `{state: incorporated\|dismissed, reason?}`; only an `open` note (`invalid_transition` otherwise); `200` with the note |
 | `POST /projects/{owner}/{slug}/tasks/{id}/notes/{note_id}/redact` | `events:admin` (human memberships) | `{reason, base_version}`, `conflict` on a stale `base_version` as for an edit (above); replaces `body` with the tombstone of §8.5, empties `mentions`, sets `edited` to `null` (an edit's reason speaks of the old text), and redacts the note's `note_added` event and every `note_edited` event of the note the same way; the note keeps its place and state. The tombstone's `reason` follows §8.5: the human owners and admins and the redactor read it, every other reader, agents included, reads `reason: null`, in the note and in the events that carry it |
 
 - Caps: a note's `body` 4 KiB (`invalid`, `details.fields.body: "too_long"`); 50 open notes and 200 notes in all per
@@ -15459,7 +15466,15 @@ POST /projects/{owner}/{slug}/requests/{id}/claim
   `decision` requests are forwarded (`invalid`, `details.fields.class:
   "not_forwardable"`). A request that is not open is `request_not_open`.
   Anyone who is not the holder is `forbidden` (`details.reason:
-  "not_request_holder"`). A forward to an agent the request is held
+  "not_request_holder"`). The holder must also be one who may answer the
+  request, by the checks of an answer in its order: a holder lowered to
+  `guest`, which answers none (§2.3), is `forbidden` (`details.scope:
+  "requests:answer"`, or the scope the proposal's kind asks for), and the
+  refusals of an answer by what the request is (`action_needs_owner`,
+  `humans_only`, `runner_owner_only`, or the kind's own reason) are the
+  forward's too, and so is the asker's own request (`self_answer`, `409`:
+  a role in `to` can make the asker its original addressee); the request
+  stays where it is. A forward to an agent the request is held
   for (`held`), or that the gate of §9.6 would hold it for were the
   asker to file it to that agent now, is `forbidden` (`details.reason:
   "held_by_gate"`): the text is the asker's, so the asker's side is
@@ -21324,7 +21339,7 @@ member's pull request, and nothing before the first report.
 | POST | `/projects/{owner}/{slug}/jour-fixe/rounds/{id}/statement`, `/projects/{owner}/{slug}/jour-fixe/rounds/{id}/steps`, `/projects/{owner}/{slug}/jour-fixe/rounds/{id}/report` | the round's moderator | 20.5, 20.6 |
 | POST | `/projects/{owner}/{slug}/jour-fixe/rounds/{id}/posts` | an eligible current participant | 20.5 |
 | POST | `/projects/{owner}/{slug}/jour-fixe/rounds/{id}/redact` | as §20.8 | 20.8 |
-| POST | `/projects/{owner}/{slug}/requests/{id}/forward` | the request's current holder | 7 |
+| POST | `/projects/{owner}/{slug}/requests/{id}/forward` | the request's current holder, if it may answer it | 7 |
 | POST | `/projects/{owner}/{slug}/requests/{id}/claim` | a member `trust:admin` names (not a proxy), while the request is open to `trust:admin` | 7 |
 | GET, POST | `/mail/verify/{token}`, `/mail/unsubscribe/{token}` (outside the API) | — (the token) | 18.6 |
 | GET, POST | `/mail/second-factor-reset/{token}` (outside the API) | — (the token) | 18.6, 2.8.3 |

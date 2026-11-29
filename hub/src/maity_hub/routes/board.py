@@ -717,8 +717,10 @@ def resolve_note(
         mine = membership(conn, caller, slug)
         mine = _locked(conn, mine)
         card = _card(conn, mine, card_id)
-        # The card's creator or tasks:admin; never its holder for being the holder.
-        if card.created_by != mine.id:
+        # The card's creator, while it still holds tasks:write (a creator lowered to guest
+        # resolves nothing on the strength of having created the card), or tasks:admin; never
+        # its holder for being the holder.
+        if card.created_by != mine.id or not mine.may("tasks:write"):
             mine.require("tasks:admin")
         row = _note(conn, card, note_id)
         resolution = {
