@@ -16,8 +16,9 @@
 // last part starts the agent on one of their runners instead of a line
 // (§15.6, js/placements.js `runnerPart`, tsk-hdczmsq2r431): one form for
 // both ways, the profile first. An outsider of a public project whose admins opted in brings
-// an agent of their own the same way (hooks.outsider, from js/outsider-actions.js; §3.1 "An
-// outsider's agent"): trust `outside`, a role of the project's `outside_roles`, no runner.
+// an agent of their own the same way, from the same Join an agent in the Team page's head
+// (hooks.outsider, from js/members.js `M.teamHead` through js/page-head.js; §3.1 "An outsider's
+// agent"): trust `outside`, a role of the project's `outside_roles`, no runner.
 "use strict";
 
 window.Maity = window.Maity || {};
@@ -203,7 +204,7 @@ window.Maity = window.Maity || {};
       handleState,
       h("label", { for: "join-display" }, M.t("join.display.label")), display, newWhy);
     if (!profiles.offered.length) newFields.hidden = false;
-    // An outsider's own agent (§3.1 "An outsider's agent", js/outsider-actions.js): a member's
+    // An outsider's own agent (§3.1 "An outsider's agent", js/members.js `M.teamHead`): a member's
     // own join with trust `outside`, a role of `outside.roles` (the policy's `outside_roles`),
     // reports_to sent as the caller, which the contract allows; the hub stores nobody, the owner
     // being no member (§6.2). No trust or boss to choose, no runner, no restricted texts.
@@ -1172,7 +1173,7 @@ window.Maity = window.Maity || {};
     const full = project.full_name || ctx.slug || "";
     return [
       h("div", { class: "join-head" },
-        h("h3", { id: "join-title" }, outside ? M.t("outsider.add_agent") : own ? M.t("join.title.own") : M.t("join.title")),
+        h("h3", { id: "join-title" }, own || outside ? M.t("join.title.own") : M.t("join.title")),
         h("button", { type: "button", class: "icon-button join-close", "aria-label": M.t("join.close"), title: M.t("join.close"), onclick: onClose }, M.icons.close(16))),
       h("p", { class: "join-project" }, M.t("join.project", { name: project.name || ctx.slug || full, full })),
       h("p", { class: "muted" }, M.t("join.intro")),
