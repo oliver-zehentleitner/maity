@@ -48,7 +48,10 @@ def _card_public(conn: Connection, project_id: str, card_id: Any) -> bool:
     )
 
 
-def _entry(conn: Connection, project: Any, payload: dict[str, Any]) -> bool:
+def shows(conn: Connection, project: Any, payload: dict[str, Any]) -> bool:
+    """Whether the project's page shows this ticker item by its type and facts (§16.9,
+    "Recently"), judged now; the page's window aside. An agent with trust `outside` reads a
+    ticker item by this rule too (§17.5), so it reads at most what its owner reads."""
     kind = payload.get("type")
     if kind == "merge":
         merge = payload.get("merge") or {}
@@ -82,27 +85,28 @@ def ticker(conn: Connection, project: Any) -> list[dict[str, Any]]:
     found: list[dict[str, Any]] = []
     for row in rows:
         payload = row.payload or {}
-        if not _entry(conn, project, payload):
+        if not shows(conn, project, payload):
             continue
-        url = payload.get("url")
-        found.append(
-            {
-                "type": payload["type"],
-                "text": _text(conn, payload),
-                "url": (
-                    url
-                    if payload["type"] == "merge"
-                    and isinstance(url, str)
-                    and url.startswith("https://")
-                    else None
-                ),
-                "at": clock.rfc3339(row.at),
-                "merge": _merge(payload) if payload["type"] == "merge" else None,
-            }
-        )
+        found.append({**entry_of(conn, payload), "at": clock.rfc3339(row.at)})
         if len(found) == TICKER_LIMIT:
             break
     return found
+
+
+def entry_of(conn: Connection, payload: dict[str, Any]) -> dict[str, Any]:
+    """An item as the page shows it (§16.9): `type`, `text`, `url` (a merge's pull request
+    only) and `merge` (a merge's facts, else `None`); never the audience, paths or request.
+    The payload an agent with trust `outside` is served (§17.5)."""
+    url = payload.get("url")
+    kind = payload.get("type")
+    return {
+        "type": kind,
+        "text": _text(conn, payload),
+        "url": (
+            url if kind == "merge" and isinstance(url, str) and url.startswith("https://") else None
+        ),
+        "merge": _merge(payload) if kind == "merge" else None,
+    }
 
 
 def _text(conn: Connection, payload: dict[str, Any]) -> str:

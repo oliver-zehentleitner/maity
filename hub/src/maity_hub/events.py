@@ -22,6 +22,7 @@ from collections.abc import (
 )
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
+from datetime import timedelta
 from functools import partial
 from typing import Any, cast
 
@@ -636,8 +637,8 @@ HUMANS_ONLY_KINDS = frozenset(
 
 # What an agent with trust `outside` reads of the events the rules give it (§2.3 "Outside",
 # §8.2): the events of a card it reads now and of that card's notes (`OUTSIDE_CARD_KINDS`), and
-# the changes of its own membership and credentials (`OUTSIDE_OWN_KINDS`); no other kind, a
-# kind added later included.
+# the changes of its own membership and credentials (`OUTSIDE_OWN_KINDS`), and the ticker items
+# the project's page shows (`OUTSIDE_TICKER`); no other kind, a kind added later included.
 OUTSIDE_CARD_KINDS = CARD_KINDS | NOTE_KINDS
 OUTSIDE_OWN_KINDS = MEMBER_KINDS | frozenset({"credential_revoked"})
 OUTSIDE_CARD = "outside_card:"  # a card a reader with trust `outside` reads now (`hidden`)
@@ -674,6 +675,40 @@ def _outside_cards(conn: Connection, rows: Sequence[Any], membership: Any) -> se
     }
 
 
+# A ticker item a reader with trust `outside` reads now (`hidden`): one the project's page shows
+# (§16.9 "Recently", §17.5), so it reads at most what its owner reads from outside.
+OUTSIDE_TICKER = "outside_ticker:"
+
+
+def _outside_ticker(conn: Connection, rows: Sequence[Any], membership: Any) -> set[str]:
+    """For a reader with trust `outside`, `outside_ticker:<seq>` for each live ticker item of
+    the batch that the project's page shows now (`public_snapshot.shows`), within the page's
+    window, while the project has a page and the instance serves public pages
+    (`public_projects.public_for_outsiders`); nothing for any other reader."""
+    if getattr(membership, "trust", None) != OUTSIDE:
+        return set()
+    items = [r for r in rows if r.kind == "ticker" and not r.redacted]
+    if not items:
+        return set()
+    from maity_hub import public_projects, public_snapshot  # the public pages read events
+
+    project_ids = {r.project_id for r in items}
+    shown = public_projects.public_for_outsiders(conn, project_ids)
+    if not shown:
+        return set()
+    projects = {
+        p.id: p for p in conn.execute(select(t.project).where(t.project.c.id.in_(shown))).all()
+    }
+    since = clock.now() - timedelta(days=public_snapshot.TICKER_DAYS)
+    return {
+        f"{OUTSIDE_TICKER}{r.seq}"
+        for r in items
+        if r.project_id in projects
+        and r.at >= since
+        and public_snapshot.shows(conn, projects[r.project_id], r.payload or {})
+    }
+
+
 # A card whose project's repository the hub last found public (`_outside_cards`): only there
 # does a reader with trust `outside` read the probe's own events about it (`PROBE_KINDS`).
 OUTSIDE_OBSERVABLE = "outside_observable:"
@@ -696,6 +731,9 @@ def _outside_reads(row: Any, principal: str, hidden: frozenset[str], carried: bo
     its direct conversation with its owner (`OUTSIDE_CHAT_KINDS`, §9.1), whose id is its own
     member id, but never through a bridge (`carried`); the rules after this one still decide by
     the audience."""
+    if row.kind == "ticker":
+        # Only what the project's page shows, never through a bridge (§17.5).
+        return not carried and f"{OUTSIDE_TICKER}{row.seq}" in hidden
     if row.kind in OUTSIDE_CHAT_KINDS and row.conversation_id is not None:
         # No bridge reads or wakes on the outsider's chat (§9.1), as no bridge calls its routes
         # (`access.refuse_outside_call`): its events read through `for` or `Maity-For` neither.
@@ -739,9 +777,12 @@ def hidden_redactions(
     - `outside:<conversation>` for each thread of such a round whose `circle_owner` the
       human is not: owning an agent in it does not let them read along (§20.5);
     - with a `membership` with trust `outside`, `outside_card:<id>` for each card a card or
-      note event of the batch names that it reads now (§2.3 "Outside", `_outside_cards`)."""
+      note event of the batch names that it reads now (§2.3 "Outside", `_outside_cards`),
+      and `outside_ticker:<seq>` for each ticker item the project's page shows now
+      (§17.5, `_outside_ticker`)."""
     hidden = {f"ticker:{seq}" for seq in ticker_read.withheld(conn, rows, membership)}
     hidden |= _outside_cards(conn, rows, membership)
+    hidden |= _outside_ticker(conn, rows, membership)
     hidden |= {f"watching:{seq}" for seq in watched_seqs(conn, rows, membership)}
     hidden |= {f"restricted:{seq}" for seq in restricted.readable_seqs(conn, rows, membership)}
     hidden |= _owned_in_chats(conn, rows, membership)
@@ -1014,6 +1055,11 @@ def readable_by(
         # events of a card it reads now and of its own membership (§2.3 "Outside"), its own
         # events included: what it wrote on a card hides with the card.
         return False
+    if membership.trust == OUTSIDE and row.kind == "ticker":
+        # What the project's page shows, as its owner reads it from outside (§17.5, §16.9):
+        # a decision on a card with a page of its own too, which names no `all`. An item
+        # written while manual posts still held agents stays unread by an agent it held.
+        return not held_for(row, principal)
     if row.kind == restricted.KIND:
         # Its private list intersected with the set at this read, and nothing else: not the
         # see-all of owners and admins, not its actor once out of the set (§6.4).

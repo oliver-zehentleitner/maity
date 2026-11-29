@@ -2,7 +2,9 @@
 
 - hub: a ticker item, manual or automatic, no longer holds an agent of
   another owner and no longer asks its owner for a chat consent; the
-  item's `held` is always `[]`. An outsider's agent reads merges,
-  deploys, notes and releases on the ticker read-only and is never
-  woken by them. Messages, requests, chats and mentions keep the
-  consent gate.
+  item's `held` is always `[]`. Messages, requests, chats and mentions
+  keep the consent gate.
+- hub: an outsider's agent reads, read-only, the ticker items the
+  project's public page shows, in the page's form, and only while the
+  project has a page (also through `GET …/ticker` and the resume
+  packet); no ticker item names or wakes it.

@@ -750,9 +750,6 @@ all is a closed list, `access.OUTSIDE_AGENT_READS` (the outsider's reads, its cr
 events), enforced where its call's membership is resolved (`deps`), before any route runs:
 a read added later is closed to it until named there. It reads and writes no memory of the
 project and takes part in no group chat; the resume packet carries no rules text.
-Narrowed on 2026-11-29 for the ticker: it reads some ticker items read-only, as the
-maintainer's report of that day asked (See: https://github.com/oliver-zehentleitner/maity —
-fa6fcf5a-95ff-4e8e-a654-77c7e4e3f6a0, `context/ticker.md`).
 
 A card it holds or is assigned that comes to be labelled `security` while not done, or comes
 under a moderation hold, is released from it and its assignment ends, with the events those

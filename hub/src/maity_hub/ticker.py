@@ -18,9 +18,9 @@ from typing import Any
 
 from sqlalchemy import Connection, insert, select, update
 
-from maity_hub import cards, chat_gate, clock, events
+from maity_hub import cards, clock, events
 from maity_hub import tables as t
-from maity_hub.scopes import tokens_of
+from maity_hub.scopes import OUTSIDE, tokens_of
 from maity_hub.ticker_read import may_read_request, reason_of
 from maity_hub.views import event_views
 
@@ -301,17 +301,24 @@ def write(
     `broadcast` puts `all` in the audience (every type but a decision, §17.12);
     `readers` are further members who may read it without a reason (a decision's
     request readers). Only members with a waking reason get a `member:` token beside
-    `all`; the actor is never woken by its own item. `held` names the agents a manual
-    post's `to` was held for (§9.6, `gate_manual`): `held:<id>` each, which keeps `all`
-    from reaching them and lets their owner read it along. `people` is the project's
+    `all`; the actor is never woken by its own item. `held` stays `[]`: no item holds an
+    agent any more (§17.6); items written while manual posts still held keep their
+    `held:<id>` tokens, which keep `all` from reaching those agents. `people` is the project's
     active members as the caller has just read them; without it they are read here, and only
     when the audience names anyone."""
     events.lock_project(conn, project_id)
     if dedupe_key is not None and existing(conn, project_id, dedupe_key) is not None:
         return None
     # The hub wakes no human (§17.10): for a human the item is "for me", never a wake.
-    if people is None and audience.entries:
+    if people is None and (audience.entries or readers):
         people = members(conn, project_id)
+    # An agent with trust `outside` reads an item only as the project's page shows it, and is
+    # never named or woken by one (§17.5): no reason, no `member:` token, its own card's merge
+    # included.
+    outside = {m.principal for m in people or () if m.trust == OUTSIDE}
+    for principal in outside & set(audience.entries):
+        del audience.entries[principal]
+    readers = [p for p in readers if p not in outside]
     humans = {m.principal for m in people or () if m.kind == "human"}
     for principal, entry in audience.entries.items():
         if principal in humans:
@@ -555,37 +562,6 @@ def manual_audience(
             audience.add(m.principal, "addressed")
     apply_subscriptions(conn, people, audience, kind, False, areas)
     return audience
-
-
-# The reasons a manual post's own `to` gives (§17.6), which reach an agent of another owner
-# only on its owner's yes (§9.6); the computed ones (an area's owner, a release, a deploy to
-# whom it concerns) and a member's own follow stay open.
-GATED_REASONS = frozenset({"addressed", "posted_to_all"})
-
-
-def gate_manual(
-    conn: Connection, mine: Any, people: Sequence[Member], audience: Audience
-) -> list[str]:
-    """The agents a manual post's `to` (a token list or `all`) reaches on another side than
-    its poster without their owner's yes (`chat_gate.gate`), each with the gated reasons taken
-    off its entry, and the entry dropped where no other reason is left; those agents whose
-    entry is dropped are returned, the ones the item is held for. One that a follow of its
-    own keeps listed is not held."""
-    agents = {m.principal for m in people if m.kind == "agent"}
-    reached = [
-        p for p, entry in audience.entries.items() if p in agents and GATED_REASONS & set(entry.why)
-    ]
-    if not reached:
-        return []
-    _, judged = chat_gate.gate(conn, mine.project.id, mine, [], reaches=reached)
-    held = []
-    for principal in judged:
-        entry = audience.entries[principal]
-        entry.why = [why for why in entry.why if why not in GATED_REASONS]
-        if not entry.why:
-            del audience.entries[principal]
-            held.append(principal)
-    return held
 
 
 # --- the listing and the resume packet (§17.9) -----------------------------------------
