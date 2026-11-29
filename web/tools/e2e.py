@@ -9396,14 +9396,32 @@ MENU_BOXES = """(box) => { const at = (el) => { const r = el.getBoundingClientRe
            width: document.documentElement.clientWidth }; }"""
 
 
+def menu_placed(m: dict, gutter: int, where: str) -> str:
+    """Checks a MENU_BOXES measure against the menu's natural place, flush with its button's end
+    edge: a menu that fits there is not moved, one that would leave the screen lands on the gutter.
+    Says which it was."""
+    width = m["menu"]["right"] - m["menu"]["left"]
+    natural_left, natural_right = m["button"]["right"] - width, m["button"]["right"]
+    if natural_left >= -0.5 and natural_right <= m["width"] + 0.5:
+        assert abs(m["menu"]["right"] - natural_right) <= 0.5, f"{where}: moved though it fits at its button: {m}"
+        return "fits"
+    if natural_left < 0:
+        assert abs(m["menu"]["left"] - gutter) <= 0.5, f"{where}: overflowed at the left, not moved onto the gutter: {m}"
+    else:
+        assert abs(m["menu"]["right"] - (m["width"] - gutter)) <= 0.5, \
+            f"{where}: overflowed at the right, not moved onto the gutter: {m}"
+    return "moved"
+
+
 def tabs_menu_edge_layout(run: Run, browser) -> None:
     """The tabs menu after a single tab (tsk-v8yw7zdynvsf), in fixture mode at 375 x 667 and 1280 x
     800: every project tab closed, so only All projects is left and the menu's button stands right
     after it. The menu opens below its button and keeps the 16 px gutter to both screen edges, with
     the tab's count and without it (an account with nothing waiting, the maintainer's report: the
-    shorter tab put the list past the left edge, "New project" and "Explore" cut off). The header's
-    own menus at the right (+, settings, profile) keep the gutter too, and at 1280 px stay flush
-    with their button's end edge: only a list that would leave the screen is moved."""
+    shorter tab put the list past the left edge, "New project" and "Explore" cut off). Every menu is
+    compared with its natural place, flush with its button's end edge: one that fits there stays
+    there, however close to an edge (A2846); only one that would leave the screen is moved, and
+    lands on the gutter. At 1280 px the header's own menus (+, settings, profile) must be there."""
     run.step("fixtures: the tabs menu after a single tab stays inside the screen at 375 and 1280 px")
     index = (WEB / "index.html").as_uri()
     gutter = 16
@@ -9438,22 +9456,31 @@ def tabs_menu_edge_layout(run: Run, browser) -> None:
                 expect(menu).to_be_visible()
                 expect(menu.get_by_role("menuitem", name="New project", exact=True)).to_be_visible()
                 m = box.evaluate(MENU_BOXES)
-                assert m["menu"]["left"] >= gutter - 0.5 and m["menu"]["right"] <= m["width"] - gutter + 0.5, \
-                    f"{where}: the tabs menu leaves the screen's gutter: {m}"
+                assert m["menu"]["left"] >= -0.5 and m["menu"]["right"] <= m["width"] + 0.5, \
+                    f"{where}: the tabs menu leaves the screen: {m}"
+                placed = menu_placed(m, gutter, f"{where}: the tabs menu")
+                if width == 1280 and waiting is False:
+                    # The maintainer's case: the list aligned to the lone tab's button began off screen.
+                    assert placed == "moved", f"{where}: expected the tabs menu to overflow and be moved: {m}"
                 assert m["menu"]["top"] >= m["button"]["bottom"], f"{where}: the tabs menu is not below its button: {m}"
                 run.shot(page, f"fixtures-tabs-menu-single-tab-{width}" + ("" if waiting else "-nothing-waiting"))
                 page.keyboard.press("Escape")
                 expect(menu).to_be_hidden()
             for name in ("add-menu", "settings-menu", "profile-menu"):
                 header = page.locator(f"#header .menu-box:has(> .menu-button.{name})")
-                if not header.count() or not header.first.is_visible():
+                if width >= 1280:
+                    # Required at desktop width: a renamed control fails here instead of skipping the check.
+                    expect(header.first).to_be_visible()
+                elif not header.count() or not header.first.is_visible():
                     continue
                 header.first.locator(".menu-button").click()
+                expect(header.first.locator("ul.menu")).to_be_visible()
                 m = header.first.evaluate(MENU_BOXES)
-                assert m["menu"]["left"] >= gutter - 0.5 and m["menu"]["right"] <= m["width"] - gutter + 0.5, \
-                    f"{name} at {width}: the menu leaves the screen's gutter: {m}"
+                assert m["menu"]["left"] >= -0.5 and m["menu"]["right"] <= m["width"] + 0.5, \
+                    f"{name} at {width}: the menu leaves the screen: {m}"
+                placed = menu_placed(m, gutter, f"{name} at {width}")
                 if width >= 1280:
-                    assert abs(m["menu"]["right"] - m["button"]["right"]) <= 0.5, f"{name} at {width}: moved though it fits: {m}"
+                    assert placed == "fits", f"{name} at {width}: expected to fit at its button: {m}"
                 page.keyboard.press("Escape")
             assert not errors, f"{width}x{height}: {errors}"
         finally:

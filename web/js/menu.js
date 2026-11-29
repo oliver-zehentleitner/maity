@@ -148,16 +148,16 @@ window.Maity = window.Maity || {};
   M.icons = { gear, bell, chat, lead, newGroup, writeProject, plus, close, expand, collapse, lock, star, compass, theme: themeIcon };
 
   // A menu opens below its button, flush with its end edge (css: .menu): right for the header's menus
-  // at the right, not for a button near the other edge (the tabs menu after a short tab row). A list
-  // that would leave the screen is moved sideways (--menu-shift) until it keeps the gutter .menu's
-  // max-width leaves, 16 px a side; measured on every open, as --menu-top is (tsk-v8yw7zdynvsf).
+  // at the right, not for a button near the other edge (the tabs menu after a short tab row). Only a
+  // list that would leave the screen is moved (--menu-shift) onto the 16 px gutter .menu's max-width
+  // leaves; one that fits stays put. Measured on every open, as --menu-top is (tsk-v8yw7zdynvsf).
   const GUTTER = 16;
   function keepOnScreen(list) {
     const width = document.documentElement && document.documentElement.clientWidth;
     if (!list.getBoundingClientRect || !width) return;
     list.style.removeProperty("--menu-shift");
     const r = list.getBoundingClientRect();
-    const shift = r.left < GUTTER ? GUTTER - r.left : r.right > width - GUTTER ? width - GUTTER - r.right : 0;
+    const shift = r.left < 0 ? GUTTER - r.left : r.right > width ? width - GUTTER - r.right : 0;
     if (shift) list.style.setProperty("--menu-shift", Math.round(shift) + "px");
   }
 
