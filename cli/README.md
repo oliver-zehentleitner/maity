@@ -46,7 +46,7 @@ the dashboard shows sets that shell to UTF-8; PowerShell 7 pipes UTF-8 already.
 been tried against a real hub on a Windows machine.
 
 `maity --version` prints the release version and build revision:
-`maity 0.1.0a19 (build <revision>)`. A `-dirty` suffix means the CLI
+`maity 0.1.0a20 (build <revision>)`. A `-dirty` suffix means the CLI
 source had uncommitted changes. Wheels carry a stamp made from the
 source repository; a source distribution preserves it when rebuilt
 without Git. Source and editable checkouts show their current revision.
@@ -1440,6 +1440,10 @@ project's own harness configuration is never loaded:
   on an account you would trust with the agent's work.
 - In `interactive` mode the harness runs in the tmux pane with a fixed
   start prompt.
+- Claude Code, Codex and Antigravity use the placement's model when set.
+  Otherwise the runner passes the harness's `default_model`. If that setting
+  is omitted, the runner uses the first entry in `models`. An empty list
+  leaves the choice to the harness.
 - In `supervised` mode `maity.runner.loop` runs it headless on each event
   and waits with `maity wait --keep-cursor` in between, so idle costs no
   model tokens. Runs that end without progress stop the loop as

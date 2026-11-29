@@ -180,7 +180,11 @@ in text stay unlinked for both, since an id can lead into a view closed
 to them (`js/ids.js`). A person who owns an agent or a runner in
 the project is a plain outsider here: the owner calls §2.3 keeps for
 them stay with the CLI and the API, and the tab offers none of them,
-not even for that agent. Where the Why reads answer `not_found`, Why
+not even for that agent. Since 2026-11-29 (the lead's card
+tsk-0mm651tfss4a, §9.1 of PR #2268) one exception: the owner of an agent
+with trust `outside` chats with it in the tab and on Chats (entry
+efdc7f10-6e22-4c6f-8dd0-b7233c86f473); every other owner call stays
+out. Where the Why reads answer `not_found`, Why
 says in one sentence that the project's Why is not shown outside it,
 naming no reason, since the hub answers the same for a repository that
 is not public, for none, and for a project outside the operator's own
@@ -945,9 +949,9 @@ Since 2026-10-31 (the maintainer's wish, `context/chat.md` entry
 6e357e0c "An inbox answer carries a note with any button", §7) each open
 request has one free-text field **above** its buttons, always writable:
 every reply button sends `{reply_id, text}` when the field has text, and
-**Talk** sends `{talk: true, text}`, **Send** the text alone. "Talk" is
-one word in every language (a language file leaves `inbox.talk` out
-rather than translating it). Talk works only where the asker is an agent
+**Talk** sends `{talk: true, text}`, **Send** the text alone. "Talk" was
+first one word in every language; since the German catalog (#1156) every
+language file translates `inbox.talk` like any other label. Talk works only where the asker is an agent
 the reader owns (§7: accepted only from the human who owns the asking
 agent): inside a project from the member list (`owner_id`), across
 projects and for a personal request from the reader's own profiles
@@ -2971,7 +2975,8 @@ first.
 
 **Id:** df210b31-e55a-47c9-93da-2d139e9ded89
 **Type:** decision
-**Status:** active
+**Status:** superseded
+**Superseded by:** 6db07445-b0db-4473-8e24-fc6bb3506ee6
 **Evidence:** inferred
 **Source:** the maintainer's card tsk-m9ew7v609fq0, 2026-11-03 (on a phone the project's links wrapped into two rows; one row that scrolls sideways, the state always in sight); review on #1271 (with Review, Released and an absence the first version squeezed the row to 0 px and scrolled the page sideways)
 **Revisit when:** a project gets so many state parts that they leave no usable row beside them on a phone, or the header gives the links a row of their own
@@ -2991,15 +2996,53 @@ the page sideways once an absence stood beside the state.
 card asked to end. The state parts never wrapping: with an absence they need more than a phone's
 width.
 
+## On a phone, upright or on its side, the tabs keep their line and the links wrap whole under them
+
+**Id:** 6db07445-b0db-4473-8e24-fc6bb3506ee6
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the owner's card tsk-v1hb8543hxa1, 2026-11-29, with his rulings relayed by the lead the same day: two phone screenshots of release a12 (upright at 1080 device px, Pull Requests cut off in the scrolling row; on its side at 2340 device px, the block squeezing the tabs to two and its own Build onto a second line); the tabs come first and have priority on width, the links go to a row of their own under them and wrap there, nothing cut off; the desktop layout stays as it is
+**Revisit when:** a phone wider than 960 CSS px on its side becomes common, or the header gives the links another place on a phone
+**See:** views.md#a-projects-tabs-share-one-line-with-its-links-and-state-and-scroll-there-with-a-fade-no-arrow-buttons — 7c3e9a41-2b6d-4f08-9e5a-d1f4b2c87a30 — as of 2026-11-29
+
+Up to 960 CSS px wide (a phone upright, or on its side: the widest common one is 932 px) the
+project's tabs are a line of their own, first, and scroll there; the block of links, state,
+released mark and absence is the line under them. In it the links' row draws no box of its own
+(`display: contents`), so the links and the state parts wrap as one list, each whole; nothing
+scrolls sideways in it and nothing is cut off. The pills are smaller there (24 px high, 0.8rem,
+4 px apart), so a project with a GitHub repository and its own links takes two rows at 360 px
+rather than three. Wider, the one-line layout of 7c3e9a41 stands unchanged.
+
+**Reason:** the owner read both a12 phone layouts as wrong: upright, the scrolling row cut a link
+in half where it ended; on its side (about 890 CSS px, above the old 600 px phone width), the
+desktop rule let the block take the row and leave the tabs about two tabs' width. The tabs are
+what a reader moves between, so they keep a full line; the links are many and short, so wrapping
+them costs a line and hides nothing. The header is sticky, so every row it grows is taken from the
+page below it: at full size the links took three rows on a 375 × 667 phone, and a group chat's
+composer ended 45 px below the window (web-e2e `chat_height_views`, first run of PR #2271). The
+compact pills keep that to two rows.
+
+**Rejected alternatives:** the links as one row that scrolls (df210b31): it hid links behind the
+fade and cut one in half. Sharing the line on a phone's side when the block fits and moving it
+whole to the next line only when it does not: CSS cannot tell a wrapped block from one beside the
+tabs, so its separator would stand beside nothing, and the owner asked for the tabs' own row.
+Scoping by a landscape or coarse-pointer media query instead of a width: a desktop window of that
+width has the same lack of room. A breakpoint over 960 px: the owner wants the desktop untouched. Links as marks alone on a phone
+(one row, the name only for a screen reader and on hover): it would keep the header's old height,
+but the owner asked for the links to wrap, which reads as their names shown. The tabs first, their own line,
+the links wrapping and the desktop unchanged are the owner's; the 960 px width (confirmed by the lead), `display: contents`, the compact pills and
+the width query over a landscape one are the author's.
+
 ## A project's tabs share one line with its links and state, and scroll there with a fade, no arrow buttons
 
 **Id:** 7c3e9a41-2b6d-4f08-9e5a-d1f4b2c87a30
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the maintainer's request in a direct chat, 2026-11-22 (screenshot at about 1590 px: the tabs and the links on two lines), the proposal agreed the same day; card tsk-dradpje67ak1
+**Source:** the maintainer's request in a direct chat, 2026-11-22 (screenshot at about 1590 px: the tabs and the links on two lines), the proposal agreed the same day; card tsk-dradpje67ak1; the phone width raised to 960 px by the owner's card tsk-v1hb8543hxa1, 2026-11-29
 **Revisit when:** the header gets another part in the tabs' line, a project gets so many links that they leave no room for the tabs on a desktop, the tab rows get arrow buttons after all, or the maintainer wants the block above the tabs on a phone
-**See:** views.md#on-a-phone-the-projects-links-are-one-row-that-scrolls-the-state-stands-beside-it — df210b31-e55a-47c9-93da-2d139e9ded89 — as of 2026-11-22
+**See:** views.md#on-a-phone-upright-or-on-its-side-the-tabs-keep-their-line-and-the-links-wrap-whole-under-them — 6db07445-b0db-4473-8e24-fc6bb3506ee6 — as of 2026-11-29
 
 The project's block of links, state, released mark and absence (`.project-state`) no longer stands
 at the right of the project switcher; it stands at the right of the project's tabs, behind its
@@ -3019,12 +3062,13 @@ put the click on another tab or none. The scroll, the fade and the wheel are mea
 row's start, so a right-to-left row is served too. On a desktop the row does not wrap: the tabs
 keep about two tabs' width (12rem), and where the block's full width would leave less, the block
 gives way, its links scrolling in their own row and the state going under them, still beside the
-tabs; the tabs stay at the header's bottom edge. At phone width (≤ 600 px) the row has two lines:
-the tabs scrolling in theirs, and the block a line of its own under them.
+tabs; the tabs stay at the header's bottom edge. On a phone, upright or on its side (≤ 960 px,
+600 px until tsk-v1hb8543hxa1), the row has two lines: the tabs scrolling in theirs, and the block
+a line of its own under them, its links wrapping (6db07445).
 
 **Reason:** the tabs and the links took two lines of the header on a desktop where one is enough
-once the tabs may scroll. The block moves whole, so the state stays beside the links (see the
-entry above) and the phone keeps its two lines. On a phone the block stands under the tabs, not
+once the tabs may scroll. The block moves whole, so the state stays beside the links and the
+phone keeps its two lines. On a phone the block stands under the tabs, not
 above them where the links and the state stood before, because that is their order in the page and
 so the order Tab reaches them: a flex `order` put the block above while the keyboard went to the
 tabs first (WCAG 2.4.3, review of PR #2115). One line, the scroll, the fade without arrows and the
@@ -3499,7 +3543,8 @@ organisation its members. **View public
 page** is there only while `page_served`, and opens `/<handle>?as=public`
 in a new tab. A picture the answer gives no address for is a neutral
 placeholder, not §6.10's generated avatar. A shared project leads to its
-Overview, any other to its public page. An alias answers with the
+Overview, any other to its address, where the dashboard draws the dashed
+outsider tab (tsk-4hh2y1na7mjx; 3b0c64fc below). An alias answers with the
 current handle and the address follows it; `not_found` says that there
 is nobody to see, as for an unknown name.
 
@@ -3529,6 +3574,33 @@ tsk-2t7efzj1p8zt), reading the visitors' route signed in as well: §6.27
 names `GET /people` as the dashboard's read of a person, and gives the
 same list there (the hub's `listed_agents` serves both), so a second
 route would add a read without adding anything to see.
+
+## A person's page links a project one does not share to its address, not to its public page
+
+**Id:** 3b0c64fc-efc3-4321-840b-e2f0f5967b62
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-4hh2y1na7mjx (the maintainer saw a project as its stored page while signed in as a non-member, 2026-11-25); PR #2223 and its review; the outsider tab of #1996
+**Revisit when:** the stored page starts handing a signed-in reader over to the dashboard
+
+On a person's or an organisation's page (`js/person.js`), a listed project the reader is no
+member of links to `/<owner>/<slug>` in the same tab. Signed in, the dashboard draws the dashed
+outsider tab there; signed out, the hub serves the stored page at that address as before. The signed-in Explore tab
+(621d3034) now opens the same outsider tab, so project links on person and organisation pages still use this address.
+
+**Reason:** `?as=public` answers the stored page even to a signed-in reader, and every link
+inside it keeps the query, so the old link (`?as=public` in a new tab) never reached the
+dashboard and hid the outsider tab.
+
+**Rejected alternatives:**
+- Keeping `?as=public`: the stored page for a signed-in reader, with no way back into the
+  dashboard.
+- Changing the stored page's cache header `public, max-age=60`: the case reported with the card
+  was no cache (production ran hub a11, without #1996), and the header touches the contract, a
+  middleware allowlist and many tests.
+- Changing the other `?as=public` links (View public page, the public-page setting, the landing
+  editor): they are previews on purpose.
 
 ## The fixture hub serves an organisation's page by its switch; the real hub now serves it from its store
 
@@ -4686,19 +4758,24 @@ for it per browser, and a reader would set it again in every chat. A
 field that grows with its text by itself: it moves the history while one
 types and still does not give a phone its screen.
 
-## A chat fills the window from where it starts, less what stands below it; "Sending…" stands in the composer's row
+## A chat fills what is seen from where it starts, less what stands below it; "Sending…" stands in the composer's row
 
 **Id:** 21fd7884-0462-49dc-8e47-da59f57ef557
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-j10w2hsm1h90 (the owner, 2026-11-03: the chat no longer ended at the window's bottom edge after the product line of #1290; the Chats list column too; "Sending…" to move beside the meat-proxy switch); card tsk-df4tcq83pnf6 (the maintainer, 2026-11-02: the chat input ran past the bottom of the screen and the page had to be scrolled; wanted the input inside the viewport on desktop and phone, light and dark); browser measurements at 1280 × 800, 390 × 844 and 375 × 667 in the PR
-**Revisit when:** the chat stops sizing itself with `--chat-h`, or the product line moves out of the page's flow
+**Source:** card tsk-j10w2hsm1h90 (the owner, 2026-11-03: the chat no longer ended at the window's bottom edge after the product line of #1290; the Chats list column too; "Sending…" to move beside the meat-proxy switch); card tsk-df4tcq83pnf6 (the maintainer, 2026-11-02: the chat input ran past the bottom of the screen and the page had to be scrolled; wanted the input inside the viewport on desktop and phone, light and dark); browser measurements at 1280 × 800, 390 × 844 and 375 × 667 in the PR; card tsk-zgs8yzjervkr (the maintainer on release a13, 2026-11-29, Android Firefox, two screenshots: with the keyboard open a blank band below the composer in full screen and below the product line in the page, about a third of what was seen); the band's top read from the code, not measured on a phone
+**Revisit when:** the chat stops sizing itself with `--chat-h`, the product line moves out of the page's flow, or the viewport meta takes `interactive-widget` (then the layout viewport, not the visual one, is what a keyboard shrinks)
 **See:** views.md#a-chats-composer-hides-for-reading-on-a-phone-and-grows-on-a-wide-screen-both-are-the-browsers-choice — 5af3970c-0f6a-42e7-a211-13ba27fbae5d — as of 2026-11-05
 
-The open chat's height (`--chat-h`, `fitToScreen` in `js/chat.js`) is the window's height less where
-the chat layout starts on the page and less what stands below it down to the end of the page
-(main's padding, the product line of §16.13). Where that leaves room for the pane's fixed chrome
+The open chat's height (`--chat-h`, `fitToScreen` in `js/chat.js`) is what is seen less where the
+chat layout starts on the page and less what stands below it down to the end of the page (main's
+padding, the product line of §16.13). What is seen is one measure, `visibleBand()` in `js/chat.js`, shared
+with the full screen (the entry below): the visual viewport's band, its top (`offsetTop`) plus its
+height, or the window without a visual viewport. The page's end is put at the band's bottom, not at
+its height: a phone's keyboard shortens the band and the browser moves it down to bring the focused
+field into view, and a fit to the height alone ended the page that far above the band's bottom
+(tsk-zgs8yzjervkr). Where that leaves room for the pane's fixed chrome
 (heading, composer, and the like) plus about 60 px of history, the page ends at the window's bottom
 edge, the product line under the composer is in sight, and only the history and the chat list scroll.
 When the fixed chrome fits in the window but that comfortable height would run past the bottom edge
@@ -4708,8 +4785,8 @@ for at least about 24 px of history next to the fixed chrome; only when the fixe
 24 px is taller than the window below the layout (a tall sign-in banner on a short phone) does the
 page scroll, and then the product line stays below the composer, never over it. It is
 measured again on a resize and whenever the page around it changes size (a `ResizeObserver` on the
-body: a banner above, the product line below), and on the visual viewport so a phone's on-screen
-keyboard is followed. The observer measures in the next frame, not in its own round, where a new
+body: a banner above, the product line below), and on the visual viewport's resize and scroll so a
+phone's on-screen keyboard and the band's move are followed. The observer measures in the next frame, not in its own round, where a new
 height would resize the body again and the browser would report a ResizeObserver loop. Besides the
 body it watches the pane's fixed parts and the panes the layout holds: folding the composer or making
 it taller, and on Chats a group chat taking a direct chat's place, change the floor without resizing
@@ -4725,8 +4802,24 @@ window's edge. On Chats the first measure came before the layout was in the page
 good, leaving the CSS fallback `calc(100dvh - 140px)`. A later floor of fixed chrome plus 60 px of
 history kept the product line under the composer on a short phone, but forced `--chat-h` taller than
 the window, so the input sat past the bottom edge and the page had to be scrolled to reach it.
+With the keyboard open (a13, Android Firefox) the fit read the visual viewport's height but not its
+top. The band was moved down, so the page ended above it and a blank band showed between the product
+line and the keyboard. Measuring the band once, for the page and the full screen alike, keeps the two
+from disagreeing about what is seen. The screenshots show the band in the page; why the full screen
+showed one as well, with its pane already at the band's top and height since #2239, is not proven
+without a phone. The e2e step (`page_over_keyboard`, `full_over_keyboard`) moves a stand-in for the
+visual viewport in a desktop browser.
 
 **Rejected alternatives:**
+- A blank band filled by a bottom padding or a spacer the size of the keyboard: the band is the
+  page ending too early, not room the keyboard needs, and a padding would count the keyboard a
+  second time where the browser already shrinks the band.
+- The band's bottom in the document's coordinates (`scrollY` + `offsetTop` + height): a page that
+  scrolls by design (a tall banner on a short phone) would grow with every scroll. The fit is made
+  for the page at rest, so only the band's offset inside the layout viewport counts.
+- `interactive-widget=resizes-content` in the viewport meta, so the keyboard shrinks the layout
+  viewport itself: it changes how every page meets the keyboard and was left out on the lead's ruling
+  in #2239; still a possible follow-up if a phone shows the band in full screen after this.
 - No product line on chat views: §16.13 puts it at the end of every page the dashboard draws.
 - The product line inside the history's scroll area: it would only show at the end of the history
   and would scroll with the messages.
@@ -4759,7 +4852,7 @@ the window, so the input sat past the bottom edge and the page had to be scrolle
 **Evidence:** confirmed
 **Source:** card tsk-fnch2yxp2kk1 (the owner, 2026-11-08, from a phone screenshot: the product line over three rows, the "In it:" line and the composer's hint taking the room, the chat hard to read); the lead's go on the plan (nte-ekw1cx4xkxvb), with the §16.13 sentence in the same change; card tsk-2a56j80p3p9h (the owner, 2026-11-09, from a phone screenshot: the full-screen button at the top right, under the top bar's last entry, in a direct and a group chat; no agent session line on a phone)
 **Revisit when:** the phone breakpoint (600 px) changes, the router stops drawing the view again on back, or the product line's parts change
-**See:** views.md#a-chat-fills-the-window-from-where-it-starts-less-what-stands-below-it-sending-stands-in-the-composers-row — 21fd7884-0462-49dc-8e47-da59f57ef557 — as of 2026-11-08
+**See:** views.md#a-chat-fills-what-is-seen-from-where-it-starts-less-what-stands-below-it-sending-stands-in-the-composers-row — 21fd7884-0462-49dc-8e47-da59f57ef557 — as of 2026-11-29
 
 At phone width (`max-width: 600px`, the dashboard's one phone breakpoint):
 - The product line is only its first part, the Maity icon, `Maity` and the year (§16.13). The other four parts and the separators are not shown (re-checked 2026-11-15, when "Chat with us on Discord" became the fifth part, tsk-01tt7j11yx3w: the rule hides every part after the first, so this holds).
@@ -4768,7 +4861,7 @@ At phone width (`max-width: 600px`, the dashboard's one phone breakpoint):
 
 Wider than that, nothing changes.
 
-Any open chat, direct or group, at any width, has a button in its heading row, an icon as the list's actions are (#1483), named "Read in full screen" and pressed while full. Where the chat list and the chat are one pane (`max-width: 720px`, a phone), it stands at the chat head's top right instead, on the row of the back link (← Conversations), and while full 8 px from the window's top and 12 px from its right; in the document it stays after the heading, so Tab still reaches it there. There a direct chat with an agent also shows no session line (`chat.session`) beside its heading. It sets `chat-full` on `<html>`, and the pane becomes `position: fixed` over the whole window at its height, on the page's ground; the page under it does not scroll.
+Any open chat, direct or group, at any width, has a button in its heading row, an icon as the list's actions are (#1483), named "Read in full screen" and pressed while full. Where the chat list and the chat are one pane (`max-width: 720px`, a phone), it stands at the chat head's top right instead, on the row of the back link (← Conversations), and while full 8 px from the window's top and 12 px from its right; in the document it stays after the heading, so Tab still reaches it there. There a direct chat with an agent also shows no session line (`chat.session`) beside its heading. It sets `chat-full` on `<html>`, and the pane becomes `position: fixed` over what is seen, on the page's ground; the page under it does not scroll. What is seen is the visual viewport, its height and top followed while full (tsk-ftrkm6wda8yq): a phone's on-screen keyboard shrinks it while the window (and `100dvh`) stays, so a pane at the window's height left its composer under the keyboard. Without a visual viewport, the pane is the whole window at its height. Where what is seen is shorter than the heading and the composer (390 × 300), the history gives up its room first and then the field, down to one line; the composer's head and Send's row keep theirs.
 
 The full screen ends:
 - with the button again;
@@ -4816,7 +4909,7 @@ A bubble (`.msg`, web/css/app.css) is `max-width: min(max(36rem, 60%), 60rem, 90
 **Revisit when:** the row of tabs gets groups or pinned tabs, the "+" menu gets more than four items, or a drop learns a right-to-left order
 **See:** views.md#the-project-tabs-are-the-browsers-own-moved-by-dragging-by-altshiftarrow-or-from-the-tabs-menu — cd4fe2ba-aaa7-47fd-aa04-43e97207d5d6 — as of 2026-11-08
 
-The row of project tabs ends with the last tab; the tabs menu ("…") stands right after it. The tabs take their own width (`flex: 0 1 auto`), and a project's state keeps the far end of the row (`margin-inline-start: auto`). On a phone (600 px) the row wraps by the tabs' full width, which put the menu on a line of its own; there the tabs fill the room the menu leaves (`flex: 1 1 0`) and scroll, the menu keeps the row's right end, and the project's state takes the next row. New project is in the header's "+" menu, its last item since 2026-11-09 (Agent, User, Runner, then Project; Runner leads to `/runners` and its pairing form, tsk-45fhe2yrwzb7), which is named "Add an agent, a person, a runner or a project". The empty state's Create a project stays.
+The row of project tabs ends with the last tab; the tabs menu ("…") stands right after it. The tabs take their own width (`flex: 0 1 auto`), and a project's state keeps the far end of the row (`margin-inline-start: auto`). On a phone (600 px) the row wraps by the tabs' full width, which put the menu on a line of its own; there the tabs fill the room the menu leaves (`flex: 1 1 0`) and scroll, the menu follows the scrolling tabs, and the project's state takes the next row. In a row with Explore, its link follows the menu at the right end (dd8eaa01). New project is in the header's "+" menu, its last item since 2026-11-09 (Agent, User, Runner, then Project; Runner leads to `/runners` and its pairing form, tsk-45fhe2yrwzb7), which is named "Add an agent, a person, a runner or a project". The empty state's Create a project stays.
 
 While a tab is dragged, a 3 px upright line in the accent colour stands in the gap beside the tab under the pointer: before it when the pointer is on its first half, after it on its second. The drop puts the tab exactly there; both read the same half (`dragTab.pastMiddle`). Only one tab carries the line at a time, never the dragged tab itself. The line goes on `dragleave`, on the drop and on `dragend`, wherever the drag ends. It is a `::before` or `::after` of the tab, placed absolutely 5 px outside it, so nothing in the row moves; the row keeps 6 px after its last tab, so the line after that tab is not cut off.
 
@@ -4827,42 +4920,68 @@ While a tab is dragged, a 3 px upright line in the accent colour stands in the g
 - The line as an element between two tabs: it would widen the row while dragging and move the tab under the pointer.
 - An inset `box-shadow` on the tab: on the round tab it follows the curve and reads as a second border, not as a place between two tabs.
 
-## The tabs menu offers New project too, beside the projects; the "+" menu keeps its entry
+## The tabs menu offers New project and Explore too, first, then the projects; it shows for every signed-in human; the "+" menu keeps its entry
 
 **Id:** 6fd6bc4c-d67a-41bc-93fd-a37f3f4082ef
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-c4dz5x6rb2h8 (the owner's report in the project chat, 2026-11-10: the "…" menu right of the project tabs lacks the option to create a project)
-**Revisit when:** the tabs menu gets items that are neither about the tabs nor about the projects in them, or the "+" menu loses its New project entry
+**Source:** card tsk-c4dz5x6rb2h8 (the owner's report in the project chat, 2026-11-10: the "…" menu right of the project tabs lacks the option to create a project); card tsk-r6bk2py3ezwg and the lead's decision of 2026-11-25 on the maintainer's design (the menu's order, Explore as a plain action, the menu for every signed-in human)
+**Revisit when:** the tabs menu gets items that are neither about the tabs, the projects in them nor finding a project, or the "+" menu loses its New project entry
 **See:** views.md#the-row-of-tabs-has-no-new-project-tab-the-tabs-menu-follows-the-tabs-a-dragged-tabs-place-is-a-line — 4ff40142-df78-4c11-8f0c-c0024adecd79 — as of 2026-11-10
 
-The tabs menu ("…", `tabsMenu` in `js/app.js`) ends with a separator and **New project** (`view.new_project`), a link to `/new`, the same create form the header's "+" menu opens. Like the "+" menu it is there for humans only. The "+" entry stays; the row of tabs still has no New project tab of its own.
+The tabs menu ("…", `tabsMenu` in `js/app.js`) starts with its actions: **New project** (`view.new_project`), a link to `/new`, the same create form the header's "+" menu opens; **Explore**, a link to `/explore` that opens the Explore tab or goes to it, an action and no switch (the Explore tab: 621d3034-0e4a-4a59-9b84-fd9c62dea509); and **Keep these tabs at start**, which is left out while the human has no project. A separator follows, then each project as a switch, then Move this tab left or right where the current tab can go. Since 2026-11-25 the menu is there for every signed-in human, one without projects too, as both actions are; an agent gets none, as before. The "+" entry stays; the row of tabs still has no New project tab of its own.
 
-**Reason:** a person looks for a new project next to the projects. After the tab went (4ff40142), the action lived only in the header's "+" menu, and the owner did not find it where he looked, in the menu beside the tabs. That outweighs keeping the menu strictly about the tabs.
+**Reason:** a person looks for a new project next to the projects. After the tab went (4ff40142), the action lived only in the header's "+" menu, and the owner did not find it where he looked, in the menu beside the tabs. That outweighs keeping the menu strictly about the tabs. The actions first, and the menu for a human without projects, are the lead's 2026-11-25 ruling: such a human has no tab to manage yet but still looks for a new project and for the public ones.
 
 **Rejected alternatives:**
 - Bringing back the "+ New project" tab: the owner's 2026-11-08 layout keeps the row for projects and the menu right after the last tab (4ff40142).
 - Moving the entry out of the "+" menu: that menu is the header's one place to add something (an agent, a person, a runner, a project), and nothing asked to change it.
+- Explore as a checkbox among the switches, like a project: it opens or goes to a tab, which is an action, not a state to toggle (the lead, 2026-11-25).
 
-## The tabs menu is drawn as the row's last tab, fixed at the end, and stays a menu button
+## The tabs menu is drawn as the row's last tab, fixed after the tabs, and stays a menu button; the Explore link stands apart at the row's end
 
 **Id:** dd8eaa01-7117-4ed2-94de-8eee9ee82e57
 **Type:** decision
 **Status:** active
-**Evidence:** confirmed
-**Source:** card tsk-qa2r972wjsws (the owner in the project chat, 2026-11-10, seq 105570: the "⋯" beside the project tabs should look like a tab; the proposal approved in seq 105578; seq 105588: it cannot be moved, it stays the last tab)
-**Revisit when:** the tabs menu gets a view of its own, or the row of tabs gets groups or pinned tabs
+**Evidence:** inferred
+**Source:** card tsk-qa2r972wjsws (the owner in the project chat, 2026-11-10: the "⋯" beside the project tabs should look like a tab; the proposal approved the same day; it cannot be moved, it stays the last tab); card tsk-r6bk2py3ezwg and the lead's decision of 2026-11-25 on the maintainer's design (a link to Explore at the right end of the project tab row)
+**Revisit when:** the tabs menu gets a view of its own, the row of tabs gets groups or pinned tabs, or something else is to stand in the row beside the tabs menu and the Explore link
 **See:** views.md#the-row-of-tabs-has-no-new-project-tab-the-tabs-menu-follows-the-tabs-a-dragged-tabs-place-is-a-line — 4ff40142-df78-4c11-8f0c-c0024adecd79 — as of 2026-11-11
 
-The tabs menu ("⋯", `tabsMenu` in `js/app.js`) is drawn like a project tab: the same pill, padding, height, font, colours and bottom edge, on the tabs' line, the tabs' gap after the last one (`.tabs-menu-box .menu-button.tabs-menu` in `css/app.css`). Wider than a phone, many tabs scroll before the row wraps (`max-width: calc(100% - 24px - 0.88rem)` on `.switcher` in a row with the menu, the menu's own width at any root font size), so the menu stays on their line; before, tabs enough to fill the line pushed the menu to a line of its own. Open, it takes the current tab's accent edge and raised ground. It stays an `M.menuButton`: `aria-haspopup="menu"`, named "Project tabs", no `role="tab"`, and Enter, ArrowDown and Escape work as before. It stands outside `nav.switcher`, so dragging and Alt+Shift+Arrow move only the project tabs and never past it, and on a phone, where the tabs scroll, it keeps the row's right end.
+The tabs menu ("⋯", `tabsMenu` in `js/app.js`) is drawn like a project tab: the same pill, padding, height, font, colours and bottom edge, on the tabs' line, the tabs' gap after the last one (`.tabs-menu-box .menu-button.tabs-menu` in `css/app.css`). Wider than a phone, many tabs scroll before the row wraps (`max-width: calc(100% - 24px - 0.88rem)` on `.switcher` in a row with the menu, the menu's own width at any root font size), so the menu stays on their line; before, tabs enough to fill the line pushed the menu to a line of its own. Open, it takes the current tab's accent edge and raised ground. It stays an `M.menuButton`: `aria-haspopup="menu"`, named "Project tabs", no `role="tab"`, and Enter, ArrowDown and Escape work as before. It stands outside `nav.switcher`, so dragging and Alt+Shift+Arrow move only the project tabs and never past it, and on a phone it stays beside the scrolling tabs. Where the row includes the Explore link, that link takes the right end after the menu.
 
-**Reason:** the owner wants it to read as part of the row; a lone square button beside the pills looked like it belonged elsewhere. Outside the tabs it is fixed by construction, which is the owner's rule that it never moves.
+Since 2026-11-25 a signed-in human's row also carries the link to Explore (`exploreLink`, `a.explore-link`) after the menu, pushed to the row's right end (`margin-inline-start: auto`): a plain link, no tab and no menu. In a row with it the row does not wrap at all (`flex-wrap: nowrap`, the `max-width` above lifted): the tabs shrink and scroll, the menu stays right after the last tab and the link at the end. On a phone the link shows its compass alone, its name kept for a screen reader. The menu is still the row's last tab: the link is no tab, and the Explore tab, when open, stands inside `nav.switcher` before the menu.
+
+**Reason:** the owner wants it to read as part of the row; a lone square button beside the pills looked like it belonged elsewhere. Outside the tabs it is fixed by construction, which is the owner's rule that it never moves. The Explore link at the row's end is the maintainer's design as the lead ruled it on 2026-11-25; not wrapping in a row with it is the implementing change's own way to keep both rules, the menu after the last tab and the link at the end, and the lead has not confirmed it, so the entry is inferred; the rest stays confirmed.
 
 **Rejected alternatives:**
-- Leaving the many-tab wrap as it was and saying so: the owner's rule is that it stays the last tab (seq 105588), and it would not be exactly when there are the most tabs.
+- Leaving the many-tab wrap as it was and saying so: the owner's rule is that it stays the last tab, and it would not be exactly when there are the most tabs.
+- The Explore link inside `nav.switcher` or before the menu: it would scroll away with the tabs, or the menu would no longer follow the last tab.
 - A real tab (`role="tab"` or a link in `nav.switcher`): a screen reader would announce a view that does not exist, and the drag and keyboard moves would treat it as a project tab.
 - Leaving it as it was, a small button with a gap: it did not read as part of the row.
+
+## Signed in, Explore is a tab of its own in the dashboard for the browser session; the star stays in the dashed tab
+
+**Id:** 621d3034-0e4a-4a59-9b84-fd9c62dea509
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-r6bk2py3ezwg (a signed-in Explore inside the dashboard, on the maintainer's design of 2026-11-25); the lead's decision of 2026-11-25; docs/api.md §16.9 "Explore, signed in", §5.1 "Stars", §2.3; `exploreTab`, `exploreLink`, `exploreView` in web/js/app.js, `exploreOpen` in web/js/tabs.js; the Explore cases in web/tools/smoke.js and `explore_tab_round` in web/tools/e2e.py
+**See:** views.md#a-public-project-one-is-no-member-of-is-a-dashed-tab-for-the-browser-session-that-opens-the-projects-member-views-a-starred-one-is-a-dashed-tab-among-ones-tabs-opened-after-start_tabs — f461c919-3041-4558-af0e-e44127041a01 — as of 2026-11-25
+**See:** views.md#the-tabs-menu-offers-new-project-and-explore-too-first-then-the-projects-it-shows-for-every-signed-in-human-the--menu-keeps-its-entry — 6fd6bc4c-d67a-41bc-93fd-a37f3f4082ef — as of 2026-11-25
+**See:** views.md#the-tabs-menu-is-drawn-as-the-rows-last-tab-fixed-after-the-tabs-and-stays-a-menu-button-the-explore-link-stands-apart-at-the-rows-end — dd8eaa01-7117-4ed2-94de-8eee9ee82e57 — as of 2026-11-25
+**See:** routing.md#explore-and-forslug-are-the-hubs-pages-a-click-on-a-link-to-them-a-page-load-except-bare-explore-signed-in-the-dashboards-explore-tab-both-stay-routes — b8377791-ca86-4ebe-82a3-dbf40b17daa2 — as of 2026-11-25
+**Revisit when:** Explore needs a state of its own that outlives the browser session (a filter, a search, a sort), or the stars move out of the dashed tab
+
+A signed-in human finds Explore inside the dashboard, not in the hub's frame. The link at the right end of the project tab row (dd8eaa01) and the tabs menu's **Explore** (6fd6bc4c) open the Explore tab, or go to it where it is open; so does the address `/explore`, which the hub answers a session with the shell (b8377791), so a reload or a deep link opens it too. The tab stands last in the row, drawn as a tab and never moved; it shows Explore instead of a project, with no project views under it. It lasts for the browser session, as an outsider's unstarred tab does (kept in sessionStorage, never sent), and closes with its own × beside the link; from its own page the × leads to All projects. Its page lists `GET /public/explore`, the same answer for everyone: a member's project opens as its own tab, any other as the outsider's dashed tab, where the star is; a card shows "member" or "starred" from `/me`, nothing else. Signed out, and with `?as=public`, `/explore` is the hub's page as before.
+
+**Reason:** the maintainer's design, as the lead ruled it: a signed-in reader explores without leaving the dashboard, and a project found there opens where every project opens, in the tab row. The star already lives in the dashed tab (f461c919), which reads the project's id; one place to star a project keeps one way to do it, and the public list stays free of per-reader data. That a click on the link is a route change, not a page load, rests on b8377791, whose part on it is inferred.
+
+**Rejected alternatives:**
+- A star on each card: a second place to star with its own state to keep in step, and the public list carries no project id, so each card would need a read of its own (the lead, 2026-11-25).
+- Explore as a checkbox in the tabs menu, like a project's switch: it opens or goes to a tab, an action, not a state (the lead, 2026-11-25).
+- A tab that lasts for good, kept in the browser like the member tabs or on the account like `start_tabs`: Explore is a place one visits, like a project opened from outside, so it goes with the browser session (the lead, 2026-11-25).
 
 ## Forge access is a section of the account, also at /settings/forge; a project's settings say which grant reads its repository
 
@@ -8057,3 +8176,108 @@ for nothing more.
   off the screen.
 - A finding on the Runners view's line too: that answer carries `state` only, and adding the
   finding there is a hub change the card leaves out.
+
+## Pair a runner is one button at the Runners page's head, its form open at once without a runner or at /runners/pair
+
+**Id:** a7a3cb2a-317f-4939-b18b-8a74dd87856e
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's card tsk-raghxwjf3e0e, 2026-11-28 (the panel works like Join an agent: one button at the head, the panel hidden until pressed; every way it opens today stays; the empty state left to the implementation to decide and say in the pull request); the dashboard's implementation, 2026-11-28; the review of pull request #2263, 2026-11-28 (the menu's Runner did nothing after a Cancel; keep the address consistent or reopen the form)
+**See:** views.md#join-an-agent-is-one-form-the-agents-profile-first-a-start-on-a-runner-its-last-part — 6a3baa58-467c-4e73-855b-9e8447854738 — as of 2026-11-28
+**Revisit when:** the Runners page gets tabs or a second form at its head, the empty state gets its own words about pairing, or the project's Agents page stops opening its join panel without an agent of one's own
+
+On `/runners`, **Pair a runner** is a button at the page head (`M.pageHead`, as on the Agents
+and Team pages). It is a disclosure for the pairing form under the head: `aria-expanded`,
+`aria-controls`, the focus in the name field when pressed, **Cancel** or a second press closes it
+and gives the focus back to the button. The form is the one shown before, and what is typed stays
+across a close. It is closed by default and open at once in two cases: at `/runners/pair`, where
+the header's **"+"** › **Runner** and a project's **Pair one on the Runners page** now lead (the
+name focused, since the person asked for the form), and when no runner is paired yet (no focus
+move, since nothing was pressed) — on the first drawing, and again when a later read finds the
+last runner gone; only on that change, so a Cancel on the empty page holds through the periodic
+reads.
+
+The address follows what the person does with the form: the button opens it at `/runners/pair`,
+**Cancel** or the second press closes it at `/runners`. The entry is changed in place
+(`M.route.go` with `quiet`): nothing is drawn again, what is typed stays, and Back leaves the page
+as it would have before. The form opened at once on an empty page leaves the address as it is.
+
+**Reason for the address:** the router skips a link to the address one is at (`js/route.js` go,
+as a browser does with the same fragment). With the address left at `/runners/pair` after a
+Cancel, **"+"** › **Runner** led nowhere and the form stayed closed (review of #2263). With the
+address following the form, a link to `/runners/pair` is a real change whenever the form is closed
+by the person.
+
+**Reason:** the maintainer asked for the Join an agent behaviour. The empty state, "No runner
+yet. A runner is a small service on your machine that starts agents for you.", says what a runner
+is but not how to get one, and on an empty page the only thing to do is to pair. The project's
+Agents page opens its join panel at once without an agent of one's own; the Runners page does
+the same, so the two pages behave alike. The "+" menu's Runner, and the project's link to
+pairing, used to land on a form that was always open; with the form closed by default, a plain
+`/runners` link would have needed a second click, so they lead to an address that opens it.
+
+**Rejected alternatives:**
+- The form closed on an empty page as well, with only the button: the empty state does not point
+  to the button, so a first-time visitor reads a definition and has to find the way to pair
+  themselves.
+- A new sentence in the empty state pointing to the button: new text in ten catalogs for what
+  opening the form says without words, and still one click more.
+- A query (`/runners?pair`) instead of a path: the dashboard's other "open this form" addresses
+  are paths (`/<owner>/<slug>/agents/join`), and the hub already serves the shell under
+  `/runners/…`.
+- The address left at `/runners/pair` after a Cancel, and the form reopened when the menu's
+  Runner is chosen at that address: it needs a same-address exception in the router or a click
+  hook on one menu item, and the address would still claim an open form that is closed.
+- A new history entry for each open and close (`pushState`): Back would draw the view again and
+  lose what is typed, and opening a form is no stop a person expects Back to step through.
+
+## The owner of an agent from outside chats with it in the dashed tab and on Chats, its chats taken from the hub's list
+
+**Id:** efdc7f10-6e22-4c6f-8dd0-b7233c86f473
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's card tsk-0mm651tfss4a (2026-11-28: the owner's bell item links to the chat, `/{owner}/{slug}/chat/{agent}` loads for an owner who is no member, the chat is in their chat list and badge, members and admins see nothing of it; no files, no meat-proxy switch); docs/api.md §9.1 "An outsider's agent and its owner" as PR #2268 contracts it (the owner calls the chat's four routes "whether or not the project is still public"; the chat stays while the agent is isolated; files refused as `outside_chat`); the reviews of PR #2270: A2831 (codex), A2832 (Google), A2833 (Grok); the tester's end-to-end run on a local hub (the Chat tab's count)
+**See:** views.md#a-public-project-one-is-no-member-of-is-a-dashed-tab-for-the-browser-session-that-opens-the-projects-member-views-a-starred-one-is-a-dashed-tab-among-ones-tabs-opened-after-start_tabs — f461c919-3041-4558-af0e-e44127041a01 — as of 2026-11-29
+**Revisit when:** the hub sends an outsider events, presence or a session for their agent; it lists such a chat without the conversation item's `project` or `participants`; or the contract opens another owner call to the dashed tab
+
+The one exception to the dashed tab's "plain outsider" (f461c919): a human who owns an agent
+with trust `outside` in the project chats with it there. The tab offers **Chat** while the
+member list names such an agent of theirs (`NAV`'s `outsider: "owner"`, `M.ownsOutsideAgent`),
+and a chat's own address opens for an outsider even when the tab is not offered, since an
+isolated agent is left out of the member list. The same chat stands on **Chats**, and the
+bell item (`outside_chat`) leads there (`/chats/<owner>/<slug>/<agent>`). For an outsider the
+direct chats listed are those the hub's conversation list holds, and only those: the agent is
+named as the member list names it where it can, else from the chat item's participants
+(`chatAgent`, `outsideChats` in `js/chat.js`); on Chats the project's context is the dashed
+tab's reads, or, where those fail (the project no longer public), made from the chat item
+(`M.outsiderProjectContext`). A chat the hub stops listing, or whose messages answer
+`not_found`, is closed in place, its composer taken away. The dashed tab reads new messages on
+the list's round, since an outsider has no events feed; Chats has the notifications stream.
+The chat with an agent from outside takes no file and has no meat-proxy switch for whoever
+owns it, a member who has joined since included. An outsider gets no group chat in the tab
+(they stay on `/observe`), no `chat/new`, no Report, and no presence dot or session line,
+which the hub does not send them. The project's Chat tab counts the chat's unread from the
+hub's `by_project` entry with `member: false` (`M.notify.projectCount`).
+
+**Reason:** the lead's card makes the chat the owner's to read and write from the web, and
+§9.1 keeps it theirs while the agent is isolated and after the project's page is off, whereas
+the project and member reads an outsider gets need a public project and leave an isolated
+agent out. So what decides whether the chat exists is the hub's own list, and the bell leads
+where that holds in every case. The rest follows what the hub answers: files refused for this
+chat whoever writes, no events or presence for an outsider, the switch `not_found`.
+
+**Rejected alternatives** (each the first version of #2270, changed in its reviews):
+- The owner's chats drawn from the member list (A2831, A2832): read once, so stale after a
+  removal or a change of trust; it leaves an isolated agent out; it cannot be read once the
+  project is no longer public.
+- The bell leading to the project's dashed tab (A2831): the tab needs the public project's
+  reads, so the link breaks when the project's page is turned off.
+- No files and no switch only while the owner is no member (A2831, A2832): an owner who joins
+  keeps the same chat with an agent still from outside, and the hub refuses its files.
+- Closing an open chat only on a `not_found` of its messages (A2833): Chats closed it when the
+  list dropped it too, and the dashed tab should do the same.
+- Group chats read along, `chat/new`, Report, the presence dot and the session line as for a
+  member (A2831, A2832): the hub keeps group chats on `/observe`, takes no group chat or report
+  from an outsider, and sends them no presence or session.

@@ -3,7 +3,7 @@ name: maity
 description: Working as a member of a Maity project - a self-hosted hub where humans and their coding agents share a task board, messages and a decision inbox. Use when the session has joined a Maity project (AGENTS.md has a Maity block, or the clone's Git directory holds maity/) or a human pasted a `maity join` line; covers when to run maity resume, wait, claim, checkpoint, report, ask, say, answer and release, and the rules a member agent follows.
 license: MIT
 metadata:
-  version: "0.1.0a19"
+  version: "0.1.0a20"
   repository: https://github.com/oliver-zehentleitner/maity
 ---
 
@@ -61,7 +61,9 @@ EOF
 `report`, `--last-file` and `--next-file` for `checkpoint`. `maity` warns when
 inline text has a gap where a span was, or an unclosed backtick.
 
-The `maity` command is how you talk to the hub, and it signs every request.
+The `maity` command is how you talk to the hub, and it signs every request it
+makes with your credential; the code exchange and the pages it reads before it
+holds a credential (the join page, the public help) go unsigned.
 It is a standard-library Python package. If `maity --version` fails, install
 it with `pipx install maity`.
 Every command has `--help`.

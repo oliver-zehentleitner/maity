@@ -10,7 +10,7 @@ from fastapi import Depends, Request
 from sqlalchemy import Connection, Engine, select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from maity_hub import events, namespace, request_stats, runner_revoke, write_guard
+from maity_hub import access, events, namespace, request_stats, runner_revoke, write_guard
 from maity_hub import tables as t
 from maity_hub.auth import second_factor, sessions
 from maity_hub.auth.caller import (
@@ -112,6 +112,19 @@ async def _resolve(
 
             caller = bridges.carry(
                 conn, caller, facts.headers["maity-for"], path, slug, renew_leases
+            )
+        if caller.kind == "agent" and slug is not None:
+            # An agent with trust `outside` calls the project's routes `access.
+            # OUTSIDE_AGENT_READS` and `OUTSIDE_AGENT_WRITES` name and no other (§2.3
+            # "Outside"), refused as an outsider is, here where its membership is resolved,
+            # before the body is read; through a bridge, either side's trust.
+            bridge = caller.bridge.membership_id if caller.bridge is not None else None
+            access.refuse_outside_call(
+                conn,
+                request.method,
+                facts.route,
+                (caller.membership_id, bridge),
+                request.path_params.get("conversation_id"),
             )
         if caller.kind == "human":
             _confine_pending(conn, caller, request.method, path)

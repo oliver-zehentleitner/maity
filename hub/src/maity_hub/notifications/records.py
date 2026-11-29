@@ -41,6 +41,9 @@ FORGE_SECURITY = (*FORGE_ADDED, "not_admin")
 INBOX = ("registration_pending", "mail_disabled", "agents_not_listening")
 # Records that are `inbox` items read by a read mark, as any notice (§18.1).
 NOTICES = ("moderation_applied", "restricted_changed")
+# A message of an agent with trust `outside` to its owner who is no member: their `chat` item
+# (§9.1, §18.1), read by its read mark or by the owner's mark in that chat.
+OUTSIDE_CHAT = "outside_chat"
 
 
 def lock_human(conn: Connection, human_id: str) -> None:

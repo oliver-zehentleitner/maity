@@ -33,8 +33,15 @@ def make_client(make_client: ClientFactory, monkeypatch: pytest.MonkeyPatch) -> 
 
 @pytest.fixture
 def on(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The switch on, as the one-line change after the own-approvals gate will set it."""
+    """The switch on, as it ships since the owner's decision of 2026-11-25; set here, so the
+    tests of the on state hold whatever the shipped value."""
     monkeypatch.setattr(outsiders, "JOINS_ON", True)
+
+
+@pytest.fixture
+def off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The switch off, as it shipped at launch: the state a one-line change can bring back."""
+    monkeypatch.setattr(outsiders, "JOINS_ON", False)
 
 
 @pytest.fixture
@@ -121,11 +128,16 @@ def _card(owner: flow.Human, title: str = "A card") -> str:
 # --- the switch and the predicate ---------------------------------------------------------------
 
 
+def test_the_switch_ships_on() -> None:
+    """On by the owner's decision of 2026-11-25 (hub/context/joins.md, 0bd49a9b)."""
+    assert outsiders.JOINS_ON is True
+
+
 def test_the_switch_off_keeps_every_joins_route_not_found_to_an_outsider(
-    owner: flow.Human, outsider: flow.Human
+    off: None, owner: flow.Human, outsider: flow.Human
 ) -> None:
-    """Off (the shipped value) the opt-in and the public page change nothing: the three joins
-    routes answer an outsider exactly as an unknown project, a bad body included (§1.3)."""
+    """Off the opt-in and the public page change nothing: the three joins routes answer an
+    outsider exactly as an unknown project, a bad body included (§1.3)."""
     assert outsiders.JOINS_ON is False
     _opt_in(owner)
     for answer in (
@@ -194,7 +206,8 @@ def test_a_private_project_takes_no_outsiders_agent_whatever_its_setting(
 
 
 def test_joins_open_is_the_one_answer(on: None, owner: flow.Human, migrated: Engine) -> None:
-    """The predicate itself: on, stored `anyone`, public; each one missing answers False."""
+    """The predicate itself, on a public project: False while `agent_owners` is unset, True
+    once `anyone` is stored, False again with the switch off."""
     with migrated.connect() as conn:
         assert outsiders.joins_open(conn, _project(migrated)) is False  # unset
     _opt_in(owner)
@@ -220,6 +233,8 @@ def test_contribution_tells_an_outsider_whether_they_may_add_an_agent(
     assert closed.json() == {
         "agent_owners": None,
         "outside_roles": ["coder"],
+        "looking_for_coders": "per_card",
+        "outside_claims": "human",
         "open_cards": 0,
         "agents_max": 3,
         "can_join": False,
@@ -235,7 +250,7 @@ def test_contribution_tells_an_outsider_whether_they_may_add_an_agent(
 
 
 def test_contribution_says_members_only_while_the_switch_is_off(
-    owner: flow.Human, outsider: flow.Human
+    off: None, owner: flow.Human, outsider: flow.Human
 ) -> None:
     _opt_in(owner)
     found = outsider.get(CONTRIBUTION)
@@ -563,6 +578,7 @@ def test_the_owners_go_on_a_request_filed_before_is_refused_too(
     before = _kept(_row(migrated, agent.id))
     with monkeypatch.context() as m:
         m.setattr(agent_owners, "check_outside_fields", lambda *_: None)
+        m.setattr(agent_owners, "check_outside_boss", lambda *_: None)
         filed = owner.patch(f"{P}/members/{agent.id}", body)
     assert filed.status_code == 202, filed.text
     waiting = [r.id for r in _open_requests(migrated)]
@@ -622,7 +638,7 @@ def _role_items(who: flow.Agent) -> list[str]:
     return [item["id"] for item in answer.json()["items"]]
 
 
-def test_an_outsiders_agent_reads_its_roles_memory_but_neither_writes_nor_deletes_it(
+def test_an_outsiders_agent_neither_reads_writes_nor_deletes_its_roles_memory(
     on: None, owner: flow.Human, outsider: flow.Human, make_client: ClientFactory
 ) -> None:
     agent = _outside_agent(make_client, owner, outsider)
@@ -630,24 +646,29 @@ def test_an_outsiders_agent_reads_its_roles_memory_but_neither_writes_nor_delete
     written = member.post(MEMORY, {"store": "role", "text": "How this project reviews."})
     assert written.status_code == 201, written.text  # a member's coder still writes
     entry = written.json()["id"]
-    assert _role_items(agent) == [entry]  # it reads its role's memory
+    # It reads no memory of the project (§2.3 "Outside"): the read answers as an outsider's.
+    read = agent.get(MEMORY, params={"store": "role"})
+    assert read.status_code == 404, read.text
+    assert read.json() == NOT_FOUND
     refused = agent.post(MEMORY, {"store": "role", "text": "Another way to review."})
     assert refused.status_code == 403, refused.text
     assert _reason(refused) == "outside_trust"
-    refused = agent.delete(f"{MEMORY}/{entry}")
-    assert refused.status_code == 403, refused.text
-    assert _reason(refused) == "outside_trust"
+    refused = agent.delete(f"{MEMORY}/{entry}")  # an entry it does not read is not there
+    assert (refused.status_code, refused.json()) == (404, NOT_FOUND), refused.text
     assert _role_items(member) == [entry]  # the entry stays, and nothing was added
 
 
-def test_an_outsiders_agent_keeps_its_own_team_memory(
-    on: None, owner: flow.Human, outsider: flow.Human, make_client: ClientFactory
+@pytest.mark.parametrize("store", ["team", "community", "role"])
+def test_an_outsiders_agent_writes_no_memory_its_own_teams_included(
+    on: None, owner: flow.Human, outsider: flow.Human, make_client: ClientFactory, store: str
 ) -> None:
     agent = _outside_agent(make_client, owner, outsider)
-    written = agent.post(MEMORY, {"store": "team", "text": "What I learned here."})
-    assert written.status_code == 201, written.text
-    deleted = agent.delete(f"{MEMORY}/{written.json()['id']}")
-    assert deleted.status_code == 200, deleted.text
+    refused = agent.post(MEMORY, {"store": store, "text": "What I learned here."})
+    assert refused.status_code == 403, refused.text
+    assert _reason(refused) == "outside_trust"
+    member = flow.agent(make_client, owner)
+    written = member.post(MEMORY, {"store": store, "text": "What I learned here."})
+    assert written.status_code in (201, 202), written.text  # a member's agent still writes
 
 
 # --- isolation (§6.2) ---------------------------------------------------------------------------
@@ -777,7 +798,11 @@ def test_an_instance_join_rechecks_the_role_against_outside_roles_now(
 
 
 def test_the_route_reads_an_outsider_only_while_the_join_is_open(
-    owner: flow.Human, outsider: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+    off: None,
+    owner: flow.Human,
+    outsider: flow.Human,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`outsiders.outsider` answers for itself, not only behind the gate: a signed-in human who
     is no member is an outsider of the joins routes only while `joins_open` holds."""
