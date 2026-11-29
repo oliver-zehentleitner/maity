@@ -5845,67 +5845,78 @@ CONTRIBUTION = "{base}/api/v1/projects/owner/e2e-alpha/contribution"
 
 
 def outsider_add_agent_case(run: Run, page: Page, answer) -> None:
-    """Add your agent, as this hub has it (docs/api.md §6.1 "What the project allows", §3.1 "An
-    outsider's agent"; tsk-pgcm6wvyxxj4): the hub's outsiders' joins are on
-    (`outsiders.JOINS_ON = True`, the owner's decision of 2026-11-25), and e2e-alpha's admins
-    stored `agent_owners: anyone` (agent_owners_step), so `GET …/contribution` answers REPORTER,
-    who holds no agent there, `200` with `can_join: true, reason: null`, and the head's slot holds
-    the button alone: no reason in words, no join form until it is clicked, no console error
-    (watch_page). The join form itself, the reasons `members_only`, `limit` and `blocked` and
-    Claim for are the smoke test's, against the fixture hub. The head with the button at 1280 and
-    390 px in both schemes; then a reason put in the slot by hand in the button's place, wrapping
-    inside its block at 620, 390 and 1590 px."""
-    run.step("outsider: Add your agent is the head's one action where the admins opted in (can_join)")
+    """An outsider's Join an agent, as this hub has it (docs/api.md §6.1 "What the project
+    allows", §3.1 "An outsider's agent"; tsk-pgcm6wvyxxj4, tsk-62ymtm5q4evk): the hub's outsiders'
+    joins are on (`outsiders.JOINS_ON = True`, the owner's decision of 2026-11-25), and
+    e2e-alpha's admins stored `agent_owners: anyone` (agent_owners_step), so `GET …/contribution`
+    answers REPORTER, who holds no agent there, `200` with `can_join: true, reason: null`, and the
+    Team page's head holds the member's Join an agent alone at its right end: no reason in words,
+    no join form until it is clicked, no console error (watch_page). Clicked, the one join form
+    opens under the head in the page's column, as a member's (the maintainer's screenshots of
+    2026-11-29), and closes again. The form's choices, the reasons `members_only`, `limit` and
+    `blocked` and Claim for are the smoke test's, against the fixture hub. The head, and the form
+    open, at 1280 and 390 px in both schemes; then the longest reason put beside the heading by
+    hand in the button's place, no wider than the window at 620, 390 and 1590 px."""
+    run.step("outsider: Join an agent is the Team head's one action where the admins opted in (can_join)")
     assert answer.status == 200, f"GET …/contribution answered {answer.status}: {answer.text()}"
     body = answer.json()
     assert body.get("can_join") is True and body.get("reason") is None, body
-    slot = page.locator("header .project-state #outsider-actions")
-    button = slot.get_by_role("button", name="Add your agent", exact=True)
+    expect(page.locator("#outsider-actions, header .join-open")).to_have_count(0)
+    actions = page.locator("#main .page-head .page-head-actions")
+    button = actions.get_by_role("button", name="Join an agent", exact=True)
     expect(button).to_be_visible()
-    expect(button).to_have_attribute("aria-expanded", "false")
-    expect(slot).to_have_text("Add your agent")
-    expect(slot.locator("*")).to_have_count(1)
-    expect(page.locator(".outsider-reason, #outsider-join form.join-form")).to_have_count(0)
+    expect(actions).to_have_text("Join an agent")
+    expect(page.locator("#main .page-head .outsider-reason")).to_have_text("")
+    expect(page.locator("#main .join-panel form.join-form")).to_have_count(0)
     for width, height in ((1280, 900), (390, 844)):
         page.set_viewport_size({"width": width, "height": height})
         for scheme in ("light", "dark"):
             page.emulate_media(color_scheme=scheme)
             settle(page, NOT_WIDER, None)
             wide = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
-            assert wide <= 0, f"the outsider's head with Add your agent at {width}x{height} {scheme}: {wide} px wider than the window"
-            run.shot(page, f"outsider-add-agent-on-{width}-{scheme}")
-    # A reason in words wraps inside the block beside the tabs (tsk-dradpje67ak1): the hub sends
-    # none here, so the button is hidden and the slot is given the longest reason the module
-    # draws, and at a narrow desktop width, a phone and the screenshot's width the page is no
-    # wider than the window and the slot stays inside its block. Put back as it was after.
+            assert wide <= 0, f"the outsider's Team head with Join an agent at {width}x{height} {scheme}: {wide} px wider than the window"
+            run.shot(page, f"outsider-join-head-{width}-{scheme}")
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.emulate_media(color_scheme="light")
+    button.click()
+    panel = page.locator("#main .outsider-join-slot .join-panel")
+    expect(panel.locator("form.join-form")).to_be_visible()
+    expect(panel.locator("#join-title")).to_have_text("Join my agent")
+    expect(page.locator("header .join-panel")).to_have_count(0)
+    # In the page's column, as a member's: the panel no wider than the Team head above it.
+    fits = page.evaluate("""() => {
+      const head = document.querySelector("#main .page-head").getBoundingClientRect();
+      const box = document.querySelector("#main .outsider-join-slot .join-panel").getBoundingClientRect();
+      return box.left >= head.left - 1 && box.right <= head.right + 1 && box.top >= head.bottom - 1;
+    }""")
+    assert fits, "the outsider's join form is not in the page's column under the Team head"
+    for width, height in ((1280, 900), (390, 844)):
+        page.set_viewport_size({"width": width, "height": height})
+        for scheme in ("light", "dark"):
+            page.emulate_media(color_scheme=scheme)
+            settle(page, NOT_WIDER, None)
+            wide = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+            assert wide <= 0, f"the outsider's join form at {width}x{height} {scheme}: {wide} px wider than the window"
+            run.shot(page, f"outsider-join-form-{width}-{scheme}")
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.emulate_media(color_scheme="light")
+    panel.locator("button.join-close").first.click()
+    expect(panel).to_be_hidden()
+    # The longest reason the head draws, beside the heading in the button's place: no wider than
+    # the window. Put back as it was after.
     page.evaluate("""() => {
-      const slot = document.getElementById("outsider-actions");
-      slot.querySelector(".outsider-add-agent").style.display = "none";
-      const note = document.createElement("span");
-      note.className = "outsider-reason";
-      note.setAttribute("role", "note");
-      note.textContent = window.Maity.t("outsider.reason.limit", { max: 3 });
-      slot.appendChild(note);
+      document.querySelector("#main .page-head .join-open").style.display = "none";
+      document.querySelector("#main .page-head .outsider-reason").textContent = window.Maity.t("outsider.reason.limit", { max: 3 });
     }""")
     for width, height in ((620, 900), (390, 844), (1590, 900)):
         page.set_viewport_size({"width": width, "height": height})
         settle(page, NOT_WIDER, None)
-        where = f"a reason in the outsider's slot at {width}x{height}"
-        expect(page.locator("header .project-state #outsider-actions .outsider-reason")).to_be_visible()
         wide = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
-        assert wide <= 0, f"{where}: {wide} px wider than the window"
-        inside = page.evaluate("""() => {
-          const block = document.querySelector("header .project-state").getBoundingClientRect();
-          const slot = document.getElementById("outsider-actions").getBoundingClientRect();
-          return slot.left >= block.left - 1 && slot.right <= block.right + 1;
-        }""")
-        assert inside, f"{where}: the slot reaches out of its block"
-        tabs = page.locator("header .views-row nav.views").bounding_box()
-        assert tabs and tabs["width"] >= 150, f"{where}: the tabs are left {tabs}"
+        assert wide <= 0, f"a reason beside the outsider's Team heading at {width}x{height}: {wide} px wider than the window"
         run.shot(page, f"outsider-reason-{width}")
     page.evaluate("""() => {
-      document.querySelector("#outsider-actions .outsider-reason")?.remove();
-      document.querySelector("#outsider-actions .outsider-add-agent").style.display = "";
+      document.querySelector("#main .page-head .outsider-reason").textContent = "";
+      document.querySelector("#main .page-head .join-open").style.display = "";
     }""")
     expect(button).to_be_visible()
     page.set_viewport_size({"width": 1280, "height": 900})
@@ -5924,8 +5935,8 @@ def outsider_tab_round(run: Run, browser) -> None:
     The hub reads a public project to an outsider (#2001, #2078): a signed-in non-member at the
     project's address is taken to its Overview, drawn with the dashed tab current, and never gets
     the public page (no `section.view-visitor`, no `GET /public/pages/…`); the Board has no New
-    card, the head's `#outsider-actions` slot is there and holds Add your agent alone on the
-    hub's `200 can_join` (outsider_add_agent_case), and Why draws either the
+    card, the tab's head holds no action of the outsider's, the Team page's head holds Join an
+    agent alone on the hub's `200 can_join` (outsider_add_agent_case), and Why draws either the
     project's Why or the outsider's one sentence, whichever the hub's answer is. Every control
     the views leave out is the smoke test's, against the fixture hub.
     Starred through `PATCH /me`, the project is a dashed tab with a filled star linking to its
@@ -5941,9 +5952,7 @@ def outsider_tab_round(run: Run, browser) -> None:
     fill_sign_in(page, address, password)
     expect(page.locator("header .me")).to_contain_text(name)
     tab = page.locator(OUTSIDER_TAB)
-    # The head's slot asks the hub what the project allows an outsider (§6.1; tsk-pgcm6wvyxxj4).
-    with page.expect_response(lambda r: r.url == CONTRIBUTION.format(base=run.base)) as contribution:
-        page.goto(run.base + "/owner/e2e-alpha")
+    page.goto(run.base + "/owner/e2e-alpha")
     expect(page).to_have_url(re.compile(re.escape(run.base) + r"/owner/e2e-alpha/overview$"))
     expect(page.locator("#main section.view-overview")).to_have_count(1)
     expect(page.locator("section.view-visitor")).to_have_count(0)
@@ -5959,13 +5968,17 @@ def outsider_tab_round(run: Run, browser) -> None:
     expect(dot).to_be_visible()
     assert tab.evaluate("e => { const d = e.querySelector('span.dot'); const t = Array.from(e.childNodes).findIndex((n) => n.nodeType === 3);"
                         " return t >= 0 && Array.from(e.childNodes).indexOf(d) > t; }"), "the state dot does not follow the name"
-    # The slot for the outsider's own actions, in the head; what it holds is the case's.
-    slot = page.locator("header .project-state #outsider-actions")
-    expect(slot).to_have_count(1)
-    expect(slot).to_have_attribute("data-slot", "outsider-add-agent")
-    outsider_add_agent_case(run, page, contribution.value)
+    # The tab's head holds no action of the outsider's (tsk-62ymtm5q4evk): Join an agent is the
+    # Team page's, as a member's.
+    expect(page.locator("header #outsider-actions")).to_have_count(0)
     run.shot(page, "outsider-tab-overview")
     run.a11y(page, "an outsider's Overview in the dashed tab")
+    # The Team head asks the hub what the project allows an outsider (§6.1; tsk-pgcm6wvyxxj4).
+    with page.expect_response(lambda r: r.url == CONTRIBUTION.format(base=run.base)) as contribution:
+        page.goto(run.base + "/owner/e2e-alpha/team")
+    expect(page.locator("#main .page-head")).to_have_count(1)
+    outsider_add_agent_case(run, page, contribution.value)
+    run.a11y(page, "an outsider's Team in the dashed tab, with Join an agent")
     # This session's unstarred tab at phone width: no wider than the window (its hidden words
     # positioned inside the tab, which is not draggable).
     page.set_viewport_size({"width": 390, "height": 844})
