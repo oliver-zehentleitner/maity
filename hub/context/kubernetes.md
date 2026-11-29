@@ -296,7 +296,7 @@ that of the mail settings and cannot be repaired by setting the variable again.
 **Id:** 6ee41376-fc55-4bfc-b3a3-e6bf4b9fca53
 **Type:** constraint
 **Status:** superseded
-**Superseded by:** de1172f1-2737-467d-a313-b7149af33879 (serving.md, card tsk-ss7h63d902dh: set and empty now serves the API alone)
+**Superseded by:** de1172f1-2737-467d-a313-b7149af33879
 **Evidence:** confirmed
 **Source:** review A2634 at main 8293f48f (deploy/helm/maity-hub/README.md, `config.dashboard`); the leads kept the chart as it is for launch
 **See:** packaging.md#the-wheel-carries-the-dashboard — df58484e-1f02-4949-bd3c-3d32456fb57a — as of 2026-11-05
