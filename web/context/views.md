@@ -153,7 +153,7 @@ to open them from.
 **Status:** active
 **Evidence:** confirmed
 **Source:** the owner's spec on card tsk-kqn8zhptf06k (the dashed outsider tab, the star that anchors it, member views limited to the outsider's rights); the owner's correction of 2026-11-19 (no separate view for outsiders: the dashed tab renders the normal member views with the controls the outsider has no right to hidden, fed by the member routes #2001 opens, and no public-page fallback inside the tab, not even as an interim) and their scope change the same day (seq 169849: outsiders see Why too); docs/api.md §2.3, §5.1 "Stars" and §6.30 Q2, as #2001 and #2078 built them (hub access.py `OUTSIDE_READS`, `PUBLIC_REPOSITORY_READS`; routes/keep_the_why.py); the lead's answers to the web plan's questions Q2–Q8, 2026-11-19, and their rulings on card tsk-2fxc53xqf922 (seq 201203: an owner of an agent or runner in the project is a plain outsider in the tab; one Why sentence for every reason the hub closes it; a slot for "Add your agent"); the card's note nte-n3vef4qz1838
-**Revisit when:** the hub opens another member route to an outsider, or closes one; the Why reads answer an outsider with a reason the dashboard could say; "Add your agent" or another outsider action lands in the slot; or the contract lets an unstarred tab outlive its browser session
+**Revisit when:** the hub opens another member route to an outsider, or closes one; the Why reads answer an outsider with a reason the dashboard could say; an outsider action needs a place in the dashed tab's own head again (the slot was removed on 2026-11-29, entry 4eb9da9c-76d8-473b-a819-e40609d31950); or the contract lets an unstarred tab outlive its browser session
 **See:** views.md#the-project-tabs-are-the-browsers-own-moved-by-dragging-by-altshiftarrow-or-from-the-tabs-menu — cd4fe2ba-aaa7-47fd-aa04-43e97207d5d6 — as of 2026-11-19
 
 A signed-in human who opens a public project they are no member of gets
@@ -188,14 +188,11 @@ out. Where the Why reads answer `not_found`, Why
 says in one sentence that the project's Why is not shown outside it,
 naming no reason, since the hub answers the same for a repository that
 is not public, for none, and for a project outside the operator's own
-namespaces (`js/why.js` `outsideState`). The head of every view in the
-tab carries an empty slot for the outsider's own actions,
-`span#outsider-actions.outsider-actions` with
-`data-slot="outsider-add-agent"` in `.project-state` (`js/app.js`),
-hidden while empty; "Add your agent" (§3.1, its own card) is drawn
-into it, and nothing else is yet. Another module fills it by defining
-`M.outsiderActions(ctx, slot)`, which `js/app.js` calls once per header
-drawn for an outsider and never defines itself. Each view is switched on for outsiders
+namespaces (`js/why.js` `outsideState`). Until 2026-11-29 the head of
+every view in the tab carried a slot for the outsider's own actions,
+which "Add your agent" filled; since then the slot is gone and an
+outsider brings an agent in with the member's Join an agent in the Team
+page's head (entry 4eb9da9c-76d8-473b-a819-e40609d31950). Each view is switched on for outsiders
 in the nav itself (`NAV`'s `outsider: true`), Why's included, so one
 flag takes a view out; every other route of the project, the inbox,
 chat and settings among them, is the dashboard's "not found", and a
@@ -4758,19 +4755,24 @@ for it per browser, and a reader would set it again in every chat. A
 field that grows with its text by itself: it moves the history while one
 types and still does not give a phone its screen.
 
-## A chat fills the window from where it starts, less what stands below it; "Sending…" stands in the composer's row
+## A chat fills what is seen from where it starts, less what stands below it; "Sending…" stands in the composer's row
 
 **Id:** 21fd7884-0462-49dc-8e47-da59f57ef557
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-j10w2hsm1h90 (the owner, 2026-11-03: the chat no longer ended at the window's bottom edge after the product line of #1290; the Chats list column too; "Sending…" to move beside the meat-proxy switch); card tsk-df4tcq83pnf6 (the maintainer, 2026-11-02: the chat input ran past the bottom of the screen and the page had to be scrolled; wanted the input inside the viewport on desktop and phone, light and dark); browser measurements at 1280 × 800, 390 × 844 and 375 × 667 in the PR
-**Revisit when:** the chat stops sizing itself with `--chat-h`, or the product line moves out of the page's flow
+**Source:** card tsk-j10w2hsm1h90 (the owner, 2026-11-03: the chat no longer ended at the window's bottom edge after the product line of #1290; the Chats list column too; "Sending…" to move beside the meat-proxy switch); card tsk-df4tcq83pnf6 (the maintainer, 2026-11-02: the chat input ran past the bottom of the screen and the page had to be scrolled; wanted the input inside the viewport on desktop and phone, light and dark); browser measurements at 1280 × 800, 390 × 844 and 375 × 667 in the PR; card tsk-zgs8yzjervkr (the maintainer on release a13, 2026-11-29, Android Firefox, two screenshots: with the keyboard open a blank band below the composer in full screen and below the product line in the page, about a third of what was seen); the band's top read from the code, not measured on a phone
+**Revisit when:** the chat stops sizing itself with `--chat-h`, the product line moves out of the page's flow, or the viewport meta takes `interactive-widget` (then the layout viewport, not the visual one, is what a keyboard shrinks)
 **See:** views.md#a-chats-composer-hides-for-reading-on-a-phone-and-grows-on-a-wide-screen-both-are-the-browsers-choice — 5af3970c-0f6a-42e7-a211-13ba27fbae5d — as of 2026-11-05
 
-The open chat's height (`--chat-h`, `fitToScreen` in `js/chat.js`) is the window's height less where
-the chat layout starts on the page and less what stands below it down to the end of the page
-(main's padding, the product line of §16.13). Where that leaves room for the pane's fixed chrome
+The open chat's height (`--chat-h`, `fitToScreen` in `js/chat.js`) is what is seen less where the
+chat layout starts on the page and less what stands below it down to the end of the page (main's
+padding, the product line of §16.13). What is seen is one measure, `visibleBand()` in `js/chat.js`, shared
+with the full screen (the entry below): the visual viewport's band, its top (`offsetTop`) plus its
+height, or the window without a visual viewport. The page's end is put at the band's bottom, not at
+its height: a phone's keyboard shortens the band and the browser moves it down to bring the focused
+field into view, and a fit to the height alone ended the page that far above the band's bottom
+(tsk-zgs8yzjervkr). Where that leaves room for the pane's fixed chrome
 (heading, composer, and the like) plus about 60 px of history, the page ends at the window's bottom
 edge, the product line under the composer is in sight, and only the history and the chat list scroll.
 When the fixed chrome fits in the window but that comfortable height would run past the bottom edge
@@ -4780,8 +4782,8 @@ for at least about 24 px of history next to the fixed chrome; only when the fixe
 24 px is taller than the window below the layout (a tall sign-in banner on a short phone) does the
 page scroll, and then the product line stays below the composer, never over it. It is
 measured again on a resize and whenever the page around it changes size (a `ResizeObserver` on the
-body: a banner above, the product line below), and on the visual viewport so a phone's on-screen
-keyboard is followed. The observer measures in the next frame, not in its own round, where a new
+body: a banner above, the product line below), and on the visual viewport's resize and scroll so a
+phone's on-screen keyboard and the band's move are followed. The observer measures in the next frame, not in its own round, where a new
 height would resize the body again and the browser would report a ResizeObserver loop. Besides the
 body it watches the pane's fixed parts and the panes the layout holds: folding the composer or making
 it taller, and on Chats a group chat taking a direct chat's place, change the floor without resizing
@@ -4797,8 +4799,24 @@ window's edge. On Chats the first measure came before the layout was in the page
 good, leaving the CSS fallback `calc(100dvh - 140px)`. A later floor of fixed chrome plus 60 px of
 history kept the product line under the composer on a short phone, but forced `--chat-h` taller than
 the window, so the input sat past the bottom edge and the page had to be scrolled to reach it.
+With the keyboard open (a13, Android Firefox) the fit read the visual viewport's height but not its
+top. The band was moved down, so the page ended above it and a blank band showed between the product
+line and the keyboard. Measuring the band once, for the page and the full screen alike, keeps the two
+from disagreeing about what is seen. The screenshots show the band in the page; why the full screen
+showed one as well, with its pane already at the band's top and height since #2239, is not proven
+without a phone. The e2e step (`page_over_keyboard`, `full_over_keyboard`) moves a stand-in for the
+visual viewport in a desktop browser.
 
 **Rejected alternatives:**
+- A blank band filled by a bottom padding or a spacer the size of the keyboard: the band is the
+  page ending too early, not room the keyboard needs, and a padding would count the keyboard a
+  second time where the browser already shrinks the band.
+- The band's bottom in the document's coordinates (`scrollY` + `offsetTop` + height): a page that
+  scrolls by design (a tall banner on a short phone) would grow with every scroll. The fit is made
+  for the page at rest, so only the band's offset inside the layout viewport counts.
+- `interactive-widget=resizes-content` in the viewport meta, so the keyboard shrinks the layout
+  viewport itself: it changes how every page meets the keyboard and was left out on the lead's ruling
+  in #2239; still a possible follow-up if a phone shows the band in full screen after this.
 - No product line on chat views: §16.13 puts it at the end of every page the dashboard draws.
 - The product line inside the history's scroll area: it would only show at the end of the history
   and would scroll with the messages.
@@ -4831,7 +4849,7 @@ the window, so the input sat past the bottom edge and the page had to be scrolle
 **Evidence:** confirmed
 **Source:** card tsk-fnch2yxp2kk1 (the owner, 2026-11-08, from a phone screenshot: the product line over three rows, the "In it:" line and the composer's hint taking the room, the chat hard to read); the lead's go on the plan (nte-ekw1cx4xkxvb), with the §16.13 sentence in the same change; card tsk-2a56j80p3p9h (the owner, 2026-11-09, from a phone screenshot: the full-screen button at the top right, under the top bar's last entry, in a direct and a group chat; no agent session line on a phone)
 **Revisit when:** the phone breakpoint (600 px) changes, the router stops drawing the view again on back, or the product line's parts change
-**See:** views.md#a-chat-fills-the-window-from-where-it-starts-less-what-stands-below-it-sending-stands-in-the-composers-row — 21fd7884-0462-49dc-8e47-da59f57ef557 — as of 2026-11-08
+**See:** views.md#a-chat-fills-what-is-seen-from-where-it-starts-less-what-stands-below-it-sending-stands-in-the-composers-row — 21fd7884-0462-49dc-8e47-da59f57ef557 — as of 2026-11-29
 
 At phone width (`max-width: 600px`, the dashboard's one phone breakpoint):
 - The product line is only its first part, the Maity icon, `Maity` and the year (§16.13). The other four parts and the separators are not shown (re-checked 2026-11-15, when "Chat with us on Discord" became the fifth part, tsk-01tt7j11yx3w: the rule hides every part after the first, so this holds).
@@ -8307,3 +8325,44 @@ gutter is the natural landing.
   its button (a button ending at 1272 px of 1280 had its list moved 8 px to the left) and the
   tabs menu after a lone tab with its count (4 px from the left, fitting) was moved 12 px for
   nothing; review A2846 asked to correct only actual overflow.
+
+## An outsider brings their agent in with the member's Join an agent, in the Team page's head; the dashed tab's own head holds no action
+
+**Id:** 4eb9da9c-76d8-473b-a819-e40609d31950
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the maintainer's report on a13 of 2026-11-29 on card tsk-62ymtm5q4evk (screenshots of the outsider's Add your agent beside the member's Join an agent on Team and on Agents: same place, same column, same layout, only the choices limited), and the maintainer's point relayed in the lead's note nte-3fbya5vfchvq (the form is already js/join.js, only the wrapper differs; no new parallel component, what becomes unused is deleted); the lead's go of the same day for this part alone
+**See:** views.md#a-public-project-one-is-no-member-of-is-a-dashed-tab-for-the-browser-session-that-opens-the-projects-member-views-a-starred-one-is-a-dashed-tab-among-ones-tabs-opened-after-start_tabs — f461c919-3041-4558-af0e-e44127041a01 — as of 2026-11-29
+**See:** views.md#one-page-head-for-agents-and-team-managed-agents-at-placements-the-start-on-a-runner-in-a-join-an-agent-menu — 79438329-b7bb-435a-b384-3f597a2d7d04 — as of 2026-11-29
+**Revisit when:** an outsider gets an Agents tab of their own in the dashed tab (the card's second part, waiting for the maintainer's decision on placements), or a second action of an outsider's needs a place in a head
+
+An outsider of a public project whose admins take agents from outside gets the member's **Join
+an agent** at the right end of the Team page's head (`M.teamHead` in `js/members.js`, the button
+of `M.joinButton` in `js/page-head.js`), and its form opens under that head in the page's
+column, as a member's. What differs is only what the form offers and the read that decides
+whether the button is there: `GET …/contribution`, whose `limit` and `blocked` the head says
+in the button's place at its right end. The form is the one join form (`js/join.js`,
+`hooks.outsider`), its title the member's own "Join my agent". The dashed tab's own head holds
+no action of the outsider's: the slot `#outsider-actions` and `js/outsider-actions.js`, which
+drew **Add your agent** at the end of the view row on every view and its panel across the page's
+full width above the view (#2144), are gone.
+
+**Reason:** the maintainer's: an outsider adds an agent the way a member does, so the same
+button in the same place opens the same form in the same column, and a reader who knows one
+knows the other; a second wrapper of the same form would drift from the member's, which is how
+the two came to look different. Which part is confirmed and which inferred: the place (the Team
+head), the column, the one form and the removal of the wrapper are the maintainer's words; that
+the button and the form's title take the member's words ("Join an agent", "Join my agent")
+rather than keeping "Add your agent" is read from "make the outsider's form the member's", not
+said.
+
+**Rejected alternatives:**
+- The slot in the dashed tab's head, on every view, with the panel under the view row (the
+  lead's ruling on tsk-2fxc53xqf922, built in #2144): it put the form at another place and width
+  than a member's, which the maintainer's report names as the fault.
+- A Team head of its own for outsiders, or a component beside `M.joinButton`: the lead's note
+  rules out a parallel component; the member's head and button take the outsider's choices
+  through one option.
+- The button on every view of the dashed tab, as the slot had it: a member has it on Team and
+  Agents only, and the outsider has no Agents tab yet.
