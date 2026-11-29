@@ -937,11 +937,12 @@ current verdict on the message spares a client from replaying it.
 
 Until now no group word was a mention (f0420440), and reaching everyone
 worked only with `to: all` on a work message. In a group chat, `@all`
-now mentions every current participant other than the writer, each
-once, humans and agents alike: each agent is woken as by a mention of
-it, each human gets one `mention` notification, and the dashboard shows
-it highlighted. It is not held to the ten members a text may name, so it
-reaches a chat of any size the chat allows. An agent waiting under the
+(not built yet) mentions every current participant other than the
+writer, each once, humans and agents alike: each agent is woken as
+by a mention of it, each human gets one `mention` notification, and
+the dashboard shows it highlighted. It is not held to the ten
+members a text may name, so it reaches a chat of any size the chat
+allows. An agent waiting under the
 agent firewall (§9.6), an observer and someone added later are not
 reached, nor is an agent with trust `outside`, also one a human added
 (the lead's ruling, 2026-11-29): it is not woken, not pinged and not

@@ -29,7 +29,7 @@ or answer it only links, without a ping. In a private chat it is not
 resolved at all. Group words (`@all`, `@owner`, `@role:…`) are not
 mentions; addressing a group is the message's `to`. The one exception
 is `@all` in a group chat, which mentions every participant
-(8c539d95); in every other text, a direct chat and a cross-project
+(8c539d95, not built yet); in every other text, a direct chat and a cross-project
 group chat included, it stays plain text. Per field at most
 ten members and fifty occurrences (`too_many_mentions`), and at most
 thirty pings per member in ten minutes.
