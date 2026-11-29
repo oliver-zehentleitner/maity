@@ -18761,9 +18761,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       await go("#/chats/stranger/tool/agt-tool-mine"); for (let k = 0; k < 8; k++) await tick();
       const ocPrivRow = main.querySelectorAll("a.conv").find((a) => (a.getAttribute("href") || "").endsWith("/chats/stranger/tool/agt-tool-mine"));
       const ocPrivPane = main.querySelector("section.chat-pane");
-      M_.api.get = ocPrivGet; M_.api.getAll = ocPrivAll;
       expect(ocPrivRow && ocPrivPane && text(ocPrivPane).includes("Hello from Helper") && byId("chat-text") && !ocPrivPane.querySelector(".meat-chat"),
         "outside chat: with the project no longer public, Chats still lists and opens the chat from its item " + JSON.stringify([!!ocPrivRow, ocPrivPane && text(ocPrivPane).slice(0, 80)]));
+      // The dashed tab's own chat page opens it the same way, its Chat tab offered; the project's other views stay not
+      // found, nothing of the chat's item kept for them (tsk-ckz2acstt3gz).
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/stranger/tool/chat/agt-tool-mine"); for (let k = 0; k < 8; k++) await tick();
+      const ocPrivTab = main.querySelector("section.chat-pane");
+      const ocPrivTabs = otShown().map((x) => x[0]);
+      const ocPrivTabOk = !!ocPrivTab && text(ocPrivTab).includes("Hello from Helper") && !!byId("chat-text") && ocPrivTabs.includes("Chat") && !main.querySelector(".page-failed");
+      await go("#/stranger/tool/overview"); for (let k = 0; k < 8; k++) await tick();
+      const ocPrivOverview = !!main.querySelector(".page-failed");
+      M_.api.get = ocPrivGet; M_.api.getAll = ocPrivAll;
+      expect(ocPrivTabOk && ocPrivOverview,
+        "outside chat: with the project no longer public, the dashed tab's chat page still opens the chat from its item, the Overview is not found "
+        + JSON.stringify([ocPrivTabs, ocPrivTab && text(ocPrivTab).slice(0, 80), ocPrivOverview]));
       M_.api.getAll = ocMeAll;
       // Their agent there as a member (not from outside): the hub lists them no such chat, so no Chat tab and no chat.
       ocTrust = "member"; ocListed = false;

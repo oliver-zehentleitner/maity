@@ -73,7 +73,10 @@ The one exception: the owner of an agent with trust `outside` there also
 gets Chat (`outsider: "owner"` in `NAV`), the direct chat with that agent
 (§9.1), which stands on Chats too, its chats taken from the hub's
 conversation list (`chatAgent` in `js/chat.js`, `M.outsiderProjectContext`
-in `js/app.js`; `web/context/views.md` efdc7f10).
+in `js/app.js`; `web/context/views.md` efdc7f10). Once the project is no
+longer public, both make the chat's context from its item of
+`GET /me/conversations` (`fromConversation` in `js/app.js`): the tab's
+Chat still opens, its other views are not found.
 The head carries the `#outsider-actions` slot for the outsider's own
 actions, which `js/outsider-actions.js` (`M.outsiderActions`) fills on
 every drawing from `GET …/contribution` (`docs/api.md` §6.1): **Add your

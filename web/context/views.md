@@ -8231,7 +8231,8 @@ direct chats listed are those the hub's conversation list holds, and only those:
 named as the member list names it where it can, else from the chat item's participants
 (`chatAgent`, `outsideChats` in `js/chat.js`); on Chats the project's context is the dashed
 tab's reads, or, where those fail (the project no longer public), made from the chat item
-(`M.outsiderProjectContext`). A chat the hub stops listing, or whose messages answer
+(`M.outsiderProjectContext`), and the dashed tab's own Chat does the same (`fromConversation`,
+tsk-ckz2acstt3gz), keeping nothing of it for the tab's other views, which stay not found. A chat the hub stops listing, or whose messages answer
 `not_found`, is closed in place, its composer taken away. The dashed tab reads new messages on
 the list's round, since an outsider has no events feed; Chats has the notifications stream.
 The chat with an agent from outside takes no file and has no meat-proxy switch for whoever
