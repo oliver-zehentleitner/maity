@@ -284,7 +284,7 @@ status, so a failed run stays a failure.
 
 Imperative, plain English, one concern per commit:
 `hub: claim tasks with a lease`. A handful of meaningful commits per
-feature; `context/` entries are the exception and get one each.
+feature; a `context/` entry needs no commit of its own (see "A change").
 
 ## During a review and in a stack
 

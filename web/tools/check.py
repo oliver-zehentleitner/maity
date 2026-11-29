@@ -277,7 +277,7 @@ def check_layout(scripts):
     path = os.path.join(ROOT, "README.md")
     text = read(path)
     at = text.find("\n## Layout\n")
-    line = text.count("\n", 0, at) + 2
+    line = text.count("\n", 0, at) + 2 if at >= 0 else 1
     tree = text[at:].split("```text\n", 1)[-1].split("```", 1)[0] if at >= 0 else ""
     listed = re.findall(r"── (js/\S+\.js) ", tree)
     for src in scripts:
