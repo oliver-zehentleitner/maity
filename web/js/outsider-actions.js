@@ -33,6 +33,9 @@ window.Maity = window.Maity || {};
       if (Object.hasOwn(REASONS, answer.reason || "")) append(slot, h("span", { class: "outsider-reason", role: "note" }, REASONS[answer.reason](answer)));
       return;
     }
+    // The form's last part then starts the agent on a runner of their own (js/placements.js
+    // `startOffered`; §3.1 "An outsider's agent on their own runner", tsk-s80r0zyp5ya3).
+    ctx.outsiderJoins = true;
     // The join panel under the head's row, so it stays in view on every tab of the project; a
     // drawing of the head (another view) replaces it, as leaving the Agents view does a member's.
     const box = h("div", { class: "outsider-join", id: "outsider-join" });

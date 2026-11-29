@@ -642,13 +642,20 @@ window.Maity = window.Maity || {};
     // The rows whose card is open; the one asked for (agents/<id>, its rulebook) opens.
     const cardsOpen = new Set(wanted ? [wanted] : []);
     let items = ctx.members, profiles = [], views = {}, words = null, unread = null;
+    // An outsider who owns an agent here (trust `outside`): the member list gives them its
+    // outsider's keys alone, so each of their own is read by id, as a member reads an agent of
+    // their own, its instances and session included (§2.3, "What an outsider reads";
+    // tsk-s80r0zyp5ya3). A failed read keeps the list's row.
+    const outside = M.trust.outsider(ctx);
+    const ownRead = (list) => (outside ? Promise.all(list.map((m) => (m.kind === "agent" && m.owner_id === ctx.me.id && !m.removed_at
+      ? M.api.get(ctx.base + "/members/" + encodeURIComponent(m.id)).catch(() => m) : m))) : Promise.resolve(list));
     async function readProfiles() {
       profiles = (await M.api.getAll("/agents")).items.filter((a) => a.owner_id === ctx.me.id && !a.deleted_at);
       views = await memberViews(profiles);
       unread = null;
     }
     async function reload() {
-      items = (await M.api.getAll(ctx.base + "/members")).items;
+      items = await ownRead((await M.api.getAll(ctx.base + "/members")).items);
       // The join panel offers instances from ctx.members: a save shows there too.
       M.withMembers(ctx, items);
       await readProfiles();
@@ -687,8 +694,10 @@ window.Maity = window.Maity || {};
         P.dormantPart(m, memberPath),
         // Its bridges (§2.3): connected here by its owner.
         P.bridgesPart(m, memberPath),
-        // The pause and the removal need members:admin (§6.2).
-        ctx.canAdmin ? [P.pausePart(m, memberPath), P.removePart(m, memberPath, false, null)] : null);
+        // The pause and the removal need members:admin (§6.2); the owner from outside removes
+        // their agent with trust `outside` (§6.2, "An outsider removes their own agent").
+        ctx.canAdmin ? [P.pausePart(m, memberPath), P.removePart(m, memberPath, false, null)]
+          : outside && m.trust === "outside" ? P.removePart(m, memberPath, false, null) : null);
     }
 
     function draw() {
@@ -810,6 +819,7 @@ window.Maity = window.Maity || {};
       })()),
       countLine, status.el, addProfile.slot, joining ? joining.slot : null, panelSlot, note, cards, seatsBox, earlierBox);
     try {
+      items = await ownRead(items);
       await readProfiles();
     } catch (err) {
       unread = err;

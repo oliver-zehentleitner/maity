@@ -16,7 +16,8 @@
 // (§15.6, js/placements.js `runnerPart`, tsk-hdczmsq2r431): one form for
 // both ways, the profile first. An outsider of a public project whose admins opted in brings
 // an agent of their own the same way (hooks.outsider, from js/outsider-actions.js; §3.1 "An
-// outsider's agent"): trust `outside`, a role of the project's `outside_roles`, no runner.
+// outsider's agent"): trust `outside`, a role of the project's `outside_roles`, and the runner
+// part on a runner of their own (§3.1 "An outsider's agent on their own runner").
 "use strict";
 
 window.Maity = window.Maity || {};
@@ -154,11 +155,14 @@ window.Maity = window.Maity || {};
     let admitting = false;
     const agentWhy = h("p", { class: "hint join-agent-runner", id: "join-agent-runner" }, M.t("join.runner.own_agents"));
     agentWhy.hidden = true;
-    const runnerTakes = (id) => !!id && !memberOf(id);
+    // An outsider's agent already here is placed again by its id, as a new instance (§15.6, the
+    // ruling of 2026-11-29 Q5; tsk-s80r0zyp5ya3): every profile of theirs is offered.
+    const runnerTakes = (id) => !!id && (!memberOf(id) || !!hooks.outsider);
     const markAdmitting = () => {
+      const limited = admitting && !hooks.outsider;
       Array.from(agentSelect.querySelectorAll("option")).forEach((o) => { o.disabled = admitting && !runnerTakes(o.getAttribute("value")); });
-      agentWhy.hidden = !admitting;
-      describe(agentSelect, [admitting ? agentWhy.id : null]);
+      agentWhy.hidden = !limited;
+      describe(agentSelect, [limited ? agentWhy.id : null]);
     };
     const profileOptions = () => {
       append(clear(agentSelect),
@@ -205,13 +209,16 @@ window.Maity = window.Maity || {};
     // An outsider's own agent (§3.1 "An outsider's agent", js/outsider-actions.js): a member's
     // own join with trust `outside`, a role of `outside.roles` (the policy's `outside_roles`),
     // reports_to sent as the caller, which the contract allows; the hub stores nobody, the owner
-    // being no member (§6.2). No trust or boss to choose, no runner, no restricted texts.
+    // being no member (§6.2). No trust or boss to choose, no restricted texts; a runner of
+    // their own only (the runner part below).
     const outside = hooks.outsider || null;
     const own = !!hooks.member || !!outside;
     // Or on a runner instead of a join line (§15.6, js/placements.js `runnerPart`,
     // tsk-hdczmsq2r431): the part at the form's end, for a human with members:admin, and for a
-    // member bringing their own agent one of theirs not in the project yet (tsk-at3gnzqd8svy).
-    const viaRunner = M.placements && !outside ? M.placements.runnerPart(ctx, { changed: () => showAgent(), member: own }) : null;
+    // member bringing their own agent one of theirs not in the project yet (tsk-at3gnzqd8svy),
+    // and so for an outsider on a runner of their own (§3.1 "An outsider's agent on their own
+    // runner", tsk-s80r0zyp5ya3; offered while their joins are open, `startOffered`).
+    const viaRunner = M.placements ? M.placements.runnerPart(ctx, { changed: () => showAgent(), member: own }) : null;
     // The handle a start's clone defaults to: the chosen profile's, or the new one's typed.
     const followRunner = () => {
       if (!viaRunner) return;
@@ -913,7 +920,7 @@ window.Maity = window.Maity || {};
           sayBoss();
           // The limit is the agent owner's rulebook, on its card on Agents (§6.18).
           if (takeover || d.field === "takes_over") (takeover === "handover" ? handover : takesOver).focus();
-          // An outsider has no Agents view: no link that would be not found.
+          // An outsider sets no rulebook in the project's views (js/members.js `ownAgent`): no link.
           if (err.code === "instance_quota" && agent.id && !outside) {
             append(status.el, " ", h("a", { class: "join-quota-link", href: ctx.link("agents", agent.id, "rulebook") },
               M.t("join.quota.raise")));

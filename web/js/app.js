@@ -41,11 +41,13 @@ window.Maity = window.Maity || {};
     { route: "organisation", get label() { return M.t("nav.organisation"); }, tab: false, current: "team" },
     // One's own agents in the project (js/agents-page.js), the component of
     // /agents; right after Members (the maintainer, 2026-10-31; before Why since 2026-10-29).
-    { route: "agents", view: "projectAgents", get label() { return M.t("nav.agents"); }, when: (ctx) => ctx.me.kind === "human", watch: /^(member_|credential_)/, get changed() { return M.t("nav.agents.changed"); } },
+    // An outsider who owns an agent here (trust `outside`) manages it from this tab too (§2.3,
+    // "What an outsider reads"; tsk-s80r0zyp5ya3): its credentials, its removal, its placements.
+    { route: "agents", view: "projectAgents", get label() { return M.t("nav.agents"); }, when: (ctx) => ctx.me.kind === "human", outsider: "owner", watch: /^(member_|credential_)/, get changed() { return M.t("nav.agents.changed"); } },
     // Managed agents (js/agents-page.js, §16.11's `placements`, tsk-3s3eb6bsp15n; "Where they
     // run" until tsk-vkyp71qp95n9): the Agents page's second tab, so no tab of its own in this
     // row; its list reads itself again on a placement event (js/placements.js).
-    { route: "placements", view: "projectPlacements", get label() { return M.t("placements.title"); }, tab: false, current: "agents" },
+    { route: "placements", view: "projectPlacements", get label() { return M.t("placements.title"); }, tab: false, current: "agents", outsider: "owner" },
     // An outsider who owns an agent here (trust `outside`) chats with it directly (§9.1, "An outsider's
     // agent and its owner", tsk-0mm651tfss4a): the tab is theirs too, for that chat alone.
     { route: "chat", get label() { return M.t("nav.chat"); }, outsider: "owner" },
@@ -2601,7 +2603,8 @@ window.Maity = window.Maity || {};
   // is a member's), so no head is read and the views offer no reload on events. No trust, no
   // role: every control keyed on a right is left out, and the views leave out what a membership
   // gives at any trust (js/trust.js `outsider`, `writes`). An owner of an agent or a runner in the
-  // project is such a reader too: their owner calls (§2.3) stay with the CLI, none is offered here.
+  // project is such a reader too: the owner of an agent with trust `outside` has its Chat and its
+  // Agents tab (`outsider: "owner"`; §2.3, tsk-s80r0zyp5ya3), other owner calls stay with the CLI.
   // `outsideViews`: the project's views open for them, so a member's name links to its page
   // (`opensViews`), unlike a group chat read along (js/observe.js). The project is a dashed tab of
   // this browser session, or its starred tab, and the current one (js/tabs.js visit).
