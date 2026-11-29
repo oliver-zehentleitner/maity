@@ -454,6 +454,42 @@ def test_a_carried_upload_through_a_live_connection_is_written(
     assert answer.status_code == 201, answer.text
 
 
+def test_one_key_and_body_for_two_served_agents_runs_both(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§1.5: the key is the bridge's credential's, kept apart per served member (S189)."""
+    project = _project(migrated)
+    first = factory.agent(migrated, project, owner.id, "coder")
+    second = factory.agent(migrated, project, owner.id, "coder")
+    bridge = factory.agent(migrated, project, owner.id, "coder", instance="brg1")
+    for served in (first, second):
+        made = owner.post(
+            f"{PROJECT}/members/{served.agent_id}/bridges",
+            {"bridge": bridge.agent_id, "purpose": "git for the designers"},
+        )
+        assert made.status_code == 201, made.text
+    client = make_client()
+    body = {"kind": "message", "type": "notice", "to": "all", "body": "the same words"}
+
+    def say(served: factory.Agent) -> Any:
+        headers = {
+            "Authorization": f"Bearer {bridge.value}",
+            "Idempotency-Key": "one-key-for-both-served",
+            "Maity-For": served.agent_id,
+        }
+        return client.post(f"{API}{PROJECT}/events", json=body, headers=headers)
+
+    for_first, for_second = say(first), say(second)
+    assert for_first.status_code == for_second.status_code == 201, for_second.text
+    assert "Idempotent-Replayed" not in for_second.headers
+    assert for_first.json() != for_second.json()
+    senders = [m["from"] for m in owner.get(f"{PROJECT}/messages").json()["items"]]
+    assert sorted(senders) == sorted([first.agent_id, second.agent_id])
+    again = say(first)  # a retry for the same served agent still replays its own call
+    assert again.headers["Idempotent-Replayed"] == "true"
+    assert again.json() == for_first.json()
+
+
 def test_a_bridge_calls_under_no_governance_scope(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:

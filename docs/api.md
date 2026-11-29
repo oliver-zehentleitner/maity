@@ -348,7 +348,10 @@ a stored outcome would replay a join code) and `POST
 /runner/placements/{id}/usage` (the record's `run`, issued by the hub, is its key, §15.15) and `POST
 /runner/placements/{id}/workspace` (a report states the clone as it is; a repeat states it again, §15.5). `PATCH /runner` carries a key. The key is unique per credential — a new
 session of the same credential replays the same key — and kept for
-24 hours:
+24 hours. Under the credential, a bridge's call with `Maity-For` and a call with
+`Maity-On-Request` (§2.3) keep their keys apart per served member and per request: the
+same key and body for another served member, or on another go, is a call of its own and
+runs, while a repeat for the same member on the same go replays:
 
 - Only a successful first call (2xx) is stored; a call that ended in an
   error changed nothing and may simply be repeated. A repeat with the same

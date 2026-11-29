@@ -150,8 +150,18 @@ class Caller:
 
     @property
     def idempotency_caller(self) -> str:
-        """Idempotency keys are unique per credential, or per human for cookies."""
-        return self.credential_id or self.principal_id
+        """Idempotency keys are unique per credential, or per human for cookies (§1.5). A call
+        for a served member (`Maity-For`) or on a proxy's go (`Maity-On-Request`) keeps its keys
+        apart under the credential, one scope per served membership and request, so that the
+        same key and body for another member or another go runs instead of replaying the first
+        (hub/context/idempotency.md). The scope is hashed into the stored caller's length."""
+        own = self.credential_id or self.principal_id
+        served = self.membership_id if self.bridge is not None else None
+        go = self.on_request.request_id if self.on_request is not None else None
+        if served is None and go is None:
+            return own
+        scope = hashlib.sha256(f"for:{served}\non:{go}".encode()).hexdigest()
+        return f"{own}~{scope}"[: t.ID]
 
     def runner_actor(self) -> Actor:
         """A runner as the actor of an event: no membership (§15.10)."""
