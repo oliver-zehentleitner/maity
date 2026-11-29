@@ -195,6 +195,15 @@ consent path answers it. `PUT …/roles` refuses a base change of the kept proje
 `policy.OUTSIDE_BASES` does not hold while a member held to `outside_roles` holds it
 (`project_roles.held_outside`), since the list's check above no longer reads that name.
 
+The public pages (§16.9) carry `role_custom`, a boolean, on the members they name: the Team tab's `shown`
+and the project page's `people` and `agents` (the review A2872, codex-009 finding 3). It is the one fact
+that tells the two roles of the same name apart for a reader, so the page and the dashboard label the kept
+one "marketing (custom)". The base is never carried: a boolean says only that the role is the project's
+own, which the Settings → Roles list of a member already says; a base would tell a stranger the member's
+rights. The counted members (`others`) stay a role name and a number, the two roles together, so a hidden
+member's role reveals nothing new. The organisation tree and a person's projects list keep the name alone;
+widening them is a later card if anyone asks.
+
 **Reason:** the stored name alone cannot tell the two apart, and `role_base` is already on every row
 (entry 25a99503); passing it from the three callers is smaller than a second column or a rename.
 

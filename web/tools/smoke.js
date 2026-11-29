@@ -15334,6 +15334,55 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && exAgRole.id === "agt-d" && exAgRole.role === "expert",
     "mock as an admin agent: a member or guest expert's fields apply; an admin expert's and its own are forbidden, a human's is a human's; it may give the role expert "
     + JSON.stringify([exAgAdmin.details, exAgSelf.details, exAgHuman.details, exAgRole.role || exAgRole.details]));
+  // The mock as the hub answers a project role that kept the name marketing (§2.3 "Marketing"), on its own
+  // routes, not a mocked patch: the name in a PATCH means the built-in role, a move of a member on reviewer
+  // waits for the owner's go, and a base no outsider may hold is refused while an outsider holds the kept role.
+  {
+    const mkFixtures = win.MAITY_FIXTURES, mkSearch = win.location.search;
+    const mkFixture = (base, outsider) => {
+      const f = JSON.parse(JSON.stringify(mkFixtures));
+      f["maity/project.json"].roles = [{ name: "marketing", base, description: "", guide: "", guide_by: null }];
+      f["maity/project.json"].roles_version = 1;
+      f["maity/members.json"].items.forEach((x) => {
+        if (x.id === "agt-r") Object.assign(x, { role: "marketing", role_base: base });
+        if (outsider && x.id === "agt-b") Object.assign(x, { trust: "outside", role: "marketing", role_base: base });
+      });
+      win.MAITY_FIXTURES = f;
+      vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+    };
+    const mkRow = async (id) => (await win.Maity.api.getAll("/projects/maintainer/maity/members")).items.find((x) => x.id === id);
+    // As the admin agent: the kept member on reviewer moved to the built-in marketing waits for the owner.
+    win.location.search = "?as=agt-a";
+    mkFixture("reviewer", false);
+    const mkAgent = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity/members/agt-r", { role: "marketing" }));
+    const mkWaiting = await mkRow("agt-r");
+    expect(mkAgent && mkAgent.class === "consent" && mkAgent.to === "owner" && mkWaiting.role_base === "reviewer",
+      "mock: an admin agent's move of a kept marketing member on reviewer to the built-in role waits for the owner's consent, nothing changed "
+      + JSON.stringify([mkAgent && (mkAgent.class || mkAgent.code), mkWaiting && mkWaiting.role_base]));
+    // As the owner: a PATCH of the name gives the built-in role.
+    win.location.search = "";
+    mkFixture("reviewer", false);
+    const mkOwner = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity/members/agt-r", { role: "marketing" }));
+    expect(mkOwner && mkOwner.id === "agt-r" && mkOwner.role === "marketing" && mkOwner.role_base === "marketing",
+      "mock: a PATCH of the name marketing on a kept member gives the built-in role (role_base marketing) "
+      + JSON.stringify(mkOwner && [mkOwner.role, mkOwner.role_base, mkOwner.code]));
+    // As the owner: with an outsider on the kept role a base no outsider may hold is refused, and nothing moves;
+    // without one it is taken.
+    mkFixture("coder", true);
+    const mkRefused = await asAgent(() => win.Maity.api.put("/projects/maintainer/maity/roles", { custom: [{ name: "marketing", base: "ops", description: "" }], base_version: 1 }));
+    const mkAfter = await win.Maity.api.get("/projects/maintainer/maity/roles");
+    const mkOutsider = await mkRow("agt-b");
+    expect(mkRefused && mkRefused.status === 400 && JSON.stringify(mkRefused.details.fields) === JSON.stringify({ "custom[0].base": "outside_roles" })
+      && mkAfter.custom[0].base === "coder" && mkAfter.version === 1 && mkOutsider.role_base === "coder",
+      "mock: a base change of the kept marketing to ops is refused while an outsider holds it, nothing written "
+      + JSON.stringify([mkRefused && (mkRefused.details || mkRefused.version), mkAfter.custom, mkAfter.version]));
+    mkFixture("coder", false);
+    const mkFree = await asAgent(() => win.Maity.api.put("/projects/maintainer/maity/roles", { custom: [{ name: "marketing", base: "ops", description: "" }], base_version: 1 }));
+    expect(mkFree && mkFree.version === 2 && mkFree.custom[0].base === "ops",
+      "mock: without an outsider on it the kept marketing moves to ops " + JSON.stringify(mkFree && (mkFree.details || mkFree.custom)));
+    win.MAITY_FIXTURES = mkFixtures; win.location.search = mkSearch;
+    vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+  }
   // The mock as the hub answers an owner with trust member who changes their agent's role (§3.1 "The owner changes the role"):
   // a project role counts by its base, stored with it; ops and a project role on ops are beyond the limits.
   const owFixtures = win.MAITY_FIXTURES, owSearch = win.location.search;
@@ -19617,6 +19666,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(text(tabSec("team").querySelector(".sec-h p")) === "1 person and 1 agent" && !tabSec("team").querySelector("ul.role-counts") && !tabSec("team").querySelector("b b")
         && JSON.stringify(t4Cards) === JSON.stringify([["Sam", "av hu av-44 ini", "S"], ["Bot <b>one</b>", "av ag av-44", "/api/v1/avatars/public/abc00000000000000000000000000000?s=128"]]),
       "visitor: without a session, the Team tab's cards carry the picture from its data, the people first, an agent square " + JSON.stringify(t4Cards));
+      // A named member of a project's own role that kept the name marketing carries role_custom (§2.3
+      // "Marketing", §16.9): its chip reads "marketing (custom)"; a member of the built-in role, "Marketing".
+      {
+        const mkTeam = viPages["/public/pages/stranger/tool/team"];
+        viPages["/public/pages/stranger/tool/team"] = { path: "/stranger/tool/team", kind: "team", data: { shown: [
+          { name: "Bot", handle: "bot", page: "/stranger/agents/bot", picture: null, trust: "member", role: "marketing", role_custom: true },
+          { name: "Sam", handle: "sam", page: "/sam", picture: null, trust: "owner", role: "marketing", role_custom: false }], others: [{ role: "marketing", count: 1 }] } };
+        await go("#/stranger/tool/organisation"); for (let k = 0; k < 4; k++) await tick();
+        await go("#/stranger/tool/team"); for (let k = 0; k < 4; k++) await tick();
+        const mkChips = tabSec("team") ? tabSec("team").querySelectorAll("div.mgrid a.mcard").map((c) => [text(c.querySelector(".mc-t b")), text(c.querySelector(".chip.role"))]) : [];
+        const mkOthers = tabSec("team") ? tabSec("team").querySelectorAll("ul.role-counts li").map((li) => text(li.querySelector(".chip.role"))) : [];
+        expect(JSON.stringify(mkChips) === JSON.stringify([["Sam", "Marketing"], ["Bot", "marketing (custom)"]]) && JSON.stringify(mkOthers) === JSON.stringify(["Marketing"]),
+          "visitor: a named kept marketing member's chip reads marketing (custom), the built-in Marketing; the counted ones by name " + JSON.stringify([mkChips, mkOthers]));
+        viPages["/public/pages/stranger/tool/team"] = mkTeam;
+      }
       await go("#/stranger/tool/organisation"); for (let k = 0; k < 4; k++) await tick();
       const o3 = tabSec("organisation");
       const o3Nodes = o3 ? o3.querySelectorAll(".otree li").map((li) => { const n = li.firstChild;

@@ -21,4 +21,6 @@
 - web: every role picker offers marketing after writer, Settings offers it for outside
   agents, and a member who holds a project's own role named marketing reads as
   "marketing (custom)", in all ten languages; Manage keeps that role by a choice of its own
-  and offers the built-in marketing beside it.
+  and offers the built-in marketing beside it. The public project page and its Team tab carry
+  `role_custom` for a named member of that role and label it "marketing (custom)"; the fixture
+  hub resolves the name, the consent and the outsider-base refusal as the hub does.

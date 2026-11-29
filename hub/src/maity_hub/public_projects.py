@@ -233,24 +233,31 @@ def member_pictures(
 
 def team_details(
     conn: Connection, project_id: str, agents: list[Any]
-) -> tuple[dict[str, str], dict[str, str | None]]:
+) -> tuple[dict[str, str], dict[str, str | None], set[str]]:
     """What the page's data adds to each one it names besides the picture (§16.9, `project`):
-    the role of the membership in this project, as the Team tab shows it, and an agent's
-    harness, as its own page shows it. The picture follows the member's own page
-    (`member_pictures`, read once by `render_project`)."""
+    the role of the membership in this project, as the Team tab shows it, an agent's
+    harness, as its own page shows it, and who holds a project's own role that kept the name of
+    a built-in role (§2.3 "Marketing"), whose role reads "marketing (custom)". The picture follows
+    the member's own page (`member_pictures`, read once by `render_project`)."""
     from maity_hub import public_agents
+    from maity_hub.scopes import ROLES
 
     m = t.membership.c
     roles: dict[str, str] = {}
-    for human_id, agent_id, role in conn.execute(
-        select(m.human_id, m.agent_id, m.role).where(m.project_id == project_id, m.active.is_(True))
+    custom: set[str] = set()
+    for human_id, agent_id, role, base in conn.execute(
+        select(m.human_id, m.agent_id, m.role, m.role_base).where(
+            m.project_id == project_id, m.active.is_(True)
+        )
     ).all():
         roles[human_id or agent_id] = role
+        if role in ROLES and base != role:
+            custom.add(human_id or agent_id)
     harnesses: dict[str, str | None] = {}
     for a in agents:
         found = public_agents.memberships(conn, a.principal)
         harnesses[a.principal] = public_agents.latest_session(conn, found)[1] if found else None
-    return roles, harnesses
+    return roles, harnesses, custom
 
 
 STAT_DAYS = 30
@@ -387,7 +394,7 @@ def render_project(conn: Connection, hub: Settings, project_id: str) -> list[pub
     statistics = agent_statistics(conn, project.id, agents)
     entries = public_snapshot.ticker(conn, project)
     up = public_snapshot.online(conn, who, pictures)
-    roles, harnesses = team_details(conn, project.id, agents)
+    roles, harnesses, custom = team_details(conn, project.id, agents)
     data = {
         "name": project.name,
         "full_name": full,
@@ -402,6 +409,7 @@ def render_project(conn: Connection, hub: Settings, project_id: str) -> list[pub
                 "page": h.address,
                 "picture": pictures.get(h.principal),
                 "role": roles.get(h.principal),
+                "role_custom": h.principal in custom,
             }
             for h in humans
         ],
@@ -412,6 +420,7 @@ def render_project(conn: Connection, hub: Settings, project_id: str) -> list[pub
                 "page": a.address,
                 "picture": pictures.get(a.principal),
                 "role": roles.get(a.principal),
+                "role_custom": a.principal in custom,
                 "harness": harnesses.get(a.principal),
             }
             for a in agents
