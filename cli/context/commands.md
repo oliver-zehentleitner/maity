@@ -2344,7 +2344,9 @@ waits for itself (`hints.duty: "self"`, and a packet without
 (`hints.duty: "supervised"`) gets the runner's guidance there instead,
 in the words of the rules' supervised line: do not start `maity wait`,
 end the turn after the checkpoint (after the check-in message), the
-runner wakes you. The stderr line needs no such case: it is already
+runner wakes you. The paused `Next:` line follows the same rule: it
+parks, then ends with that guidance instead of naming `maity wait`
+(the lead's go of 2026-11-29). The stderr line needs no such case: it is already
 left out under `MAITY_SUPERVISOR`.
 
 "The way you started this one", not "in the background": several

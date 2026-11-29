@@ -261,6 +261,23 @@ def test_a_supervised_packet_ends_its_turn_and_starts_no_wait(full: bool) -> Non
 
 
 @pytest.mark.parametrize("full", [False, True])
+def test_a_paused_supervised_packet_parks_and_ends_its_turn(full: bool) -> None:
+    """Paused under a runner: park, then end the turn; no `maity wait` (tsk-dakxd0tnj9hr).
+    Self keeps its line."""
+    paused = {"paused": {"reason": "hold on", "since": "T1", "by": "hum-1"}}
+    park = "You are paused: park what you hold (checkpoint or report)"
+    data = packet(**SUPERVISED, claims=[{"id": "tsk-4", "status": "in_progress"}])
+    data["membership"] = data["membership"] | paused
+    text = onboarding.render(data, full=full)
+    assert _next(text) == f"{park}. {RUNNER_WAKES}"
+    assert "`maity wait`" not in text.rsplit("\n\nNext: ", 1)[1]
+    for hints in ({"duty": "self", "wait_timeout": 600}, {"wait_timeout": 600}):
+        own = packet(hints=hints)
+        own["membership"] = own["membership"] | paused
+        assert _next(onboarding.render(own, full=full)) == f"{park}, then `maity wait`."
+
+
+@pytest.mark.parametrize("full", [False, True])
 def test_a_self_packet_keeps_the_wait_it_starts_again(full: bool) -> None:
     """`hints.duty: "self"` and a packet without it alike (§15.11: without a supervisor, self)."""
     for hints in ({"duty": "self", "wait_timeout": 600}, {"wait_timeout": 600}):

@@ -832,7 +832,10 @@ def _next_step(
     handover = _items(get(packet, "handover", "items"))
     read_first = "read what was handed over to you above, then " if handover else ""
     if paused:
-        return "You are paused: park what you hold (checkpoint or report), then `maity wait`."
+        park = "You are paused: park what you hold (checkpoint or report)"
+        if get(packet, "hints", "duty") == "supervised":
+            return f"{park}. {RUNNER_WAKES}"
+        return f"{park}, then `maity wait`."
     if claims:
         card = inline(claims[0].get("id"))
         return _then_wait(packet, f"{read_first}continue {card} from its checkpoint")

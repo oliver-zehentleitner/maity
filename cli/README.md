@@ -128,8 +128,10 @@ Do not wait for your human in the terminal.` After a resume without work
 it says only that. In a supervised session (`hints.duty: "supervised"`,
 a runner's) the step is followed by `Do not start maity wait. When you
 have checkpointed, end your turn: the runner wakes you with the next
-event.` instead, and the check-in hint says the same in its own words.
-Isolated, paused and an admin's empty board keep their own lines.
+event.` instead, and the check-in hint says the same in its own words;
+the paused line then ends with that text in place of ``then `maity
+wait` ``. Isolated, paused and an admin's empty board keep their own
+lines otherwise.
 
 An instance that replaced another (§6.17) finds what the replaced ones
 left undone in its resume, right before the missed events: "Handed over
