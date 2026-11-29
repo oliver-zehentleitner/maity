@@ -11457,9 +11457,13 @@ Once an outage has lasted `grace_minutes` — never for a limit whose
   Which substitute may take an item:
 
   - Cover never transfers a scope, a human's least of all: a substitute
-    acts on a handed-over item with its own trust and role. A request it could not
-    answer as the addressee — a `consent` request without
-    `requests:answer` — goes to the next entry.
+    acts on a handed-over item with its own trust and role. A request
+    moves to an entry only if that entry could answer it once handed
+    over, by every check of the answer itself (§7): the scope, `humans_only`,
+    a proposal kind's own rule on who answers (a transfer's receiver, say),
+    a placement's runner owner, `held`. A request it could not answer —
+    a `consent` request without `requests:answer`, among others — goes
+    to the next entry.
   - Never its own question: a request the entry asked, or that was filed
     on its behalf, is never handed to it (its answer would be
     `self_answer`, §7); it goes to the next entry in the cover order.
@@ -11505,8 +11509,18 @@ answered it. Everything else returns to the member, with `cover`
 cleared: a held card goes back to the member as holder, `claim.since`
 the return and the lease restarted, an assignment back to `assigned_to` = the member, an open
 request simply loses `cover`. `cover_ended` lists the first as `kept`
-and the rest as `returned`. While a cover runs, area routing sends a new
-card for the member to its substitute, with `cover` set; area routing is
+and the rest as `returned`. A card goes back only to a member that
+still takes cards when the cover ends: one that has become an expert
+or a guest, or is isolated, gets none back, and the card stays with the
+substitute, listed as `kept` with `cover` cleared — never unassigned, so
+work in progress is not dropped (§2.3). While a cover runs, area routing sends a new
+card for the member to its substitute, with `cover` set, while the
+substitute is still a valid target by the rules the cover started with,
+checked again at each card: still in the cover order as it stands now
+(named by the policy, and not a guest, a proxy, an expert, a steward,
+an outsider's agent or isolated since) and allowed to take that card.
+Its availability is not asked again. A substitute that is no longer a
+valid target gets no such card: it goes to the member, as without cover. Area routing is
 the hub's own rule, not an agent's assignment, and the coordinator gate
 below does not apply to it. A substitute whose membership has ended
 (removed or left, §6.2) gets no such card: each new card of the covered
