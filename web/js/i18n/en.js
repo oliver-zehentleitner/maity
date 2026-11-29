@@ -5392,7 +5392,6 @@ window.MAITY_I18N["en"] = {
   "tabs.closed": "{name} is no longer a tab",
   "tabs.explore": "Explore",
   "tabs.explore_close": "Close Explore",
-  "tabs.explore_title": "Explore the public projects on this hub",
   "tabs.keep_at_start": "Keep these tabs at start",
   "tabs.keep_failed": "Not saved: {reason}",
   "tabs.kept": "Saved: a browser with no tabs of its own yet opens these.",
