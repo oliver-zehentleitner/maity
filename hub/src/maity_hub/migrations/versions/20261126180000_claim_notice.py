@@ -2,8 +2,8 @@
 "The outside owner's notice"; §7 `claim_request_id`, `claim_notice`).
 
 - `request.claim_request_id`: the `clr-` id on the `decision` request a waiting claim
-  request files to `trust:admin` when it lapses, and on the owner's notice. No foreign key,
-  as for `claim_request.lapse_request_id`.
+  request files to `trust:admin` when it lapses. No foreign key, as for
+  `claim_request.lapse_request_id`.
 - `request.claim_notice`: `{claim_request_id, reason, decided_by}` on the owner's notice of
   a decline or a lapse; null on every other request.
 
@@ -11,7 +11,7 @@ Both nullable, no backfill: no request filed before carries either. The downgrad
 both, and with them what they say on the requests filed since.
 
 Revision ID: 20261126180000_claim_notice
-Revises: 20261125120000_steward_role
+Revises: 20261127204153_public_page_lock
 Create Date: 2026-11-26
 """
 
@@ -22,7 +22,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "20261126180000_claim_notice"
-down_revision: str | None = "20261125120000_steward_role"
+down_revision: str | None = "20261127204153_public_page_lock"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
