@@ -153,7 +153,7 @@ to open them from.
 **Status:** active
 **Evidence:** confirmed
 **Source:** the owner's spec on card tsk-kqn8zhptf06k (the dashed outsider tab, the star that anchors it, member views limited to the outsider's rights); the owner's correction of 2026-11-19 (no separate view for outsiders: the dashed tab renders the normal member views with the controls the outsider has no right to hidden, fed by the member routes #2001 opens, and no public-page fallback inside the tab, not even as an interim) and their scope change the same day (seq 169849: outsiders see Why too); docs/api.md §2.3, §5.1 "Stars" and §6.30 Q2, as #2001 and #2078 built them (hub access.py `OUTSIDE_READS`, `PUBLIC_REPOSITORY_READS`; routes/keep_the_why.py); the lead's answers to the web plan's questions Q2–Q8, 2026-11-19, and their rulings on card tsk-2fxc53xqf922 (seq 201203: an owner of an agent or runner in the project is a plain outsider in the tab; one Why sentence for every reason the hub closes it; a slot for "Add your agent"); the card's note nte-n3vef4qz1838
-**Revisit when:** the hub opens another member route to an outsider, or closes one; the Why reads answer an outsider with a reason the dashboard could say; "Add your agent" or another outsider action lands in the slot; or the contract lets an unstarred tab outlive its browser session
+**Revisit when:** the hub opens another member route to an outsider, or closes one; the Why reads answer an outsider with a reason the dashboard could say; an outsider action needs a place in the dashed tab's own head again (the slot was removed on 2026-11-29, entry 4eb9da9c-76d8-473b-a819-e40609d31950); or the contract lets an unstarred tab outlive its browser session
 **See:** views.md#the-project-tabs-are-the-browsers-own-moved-by-dragging-by-altshiftarrow-or-from-the-tabs-menu — cd4fe2ba-aaa7-47fd-aa04-43e97207d5d6 — as of 2026-11-19
 
 A signed-in human who opens a public project they are no member of gets
@@ -188,14 +188,11 @@ out. Where the Why reads answer `not_found`, Why
 says in one sentence that the project's Why is not shown outside it,
 naming no reason, since the hub answers the same for a repository that
 is not public, for none, and for a project outside the operator's own
-namespaces (`js/why.js` `outsideState`). The head of every view in the
-tab carries an empty slot for the outsider's own actions,
-`span#outsider-actions.outsider-actions` with
-`data-slot="outsider-add-agent"` in `.project-state` (`js/app.js`),
-hidden while empty; "Add your agent" (§3.1, its own card) is drawn
-into it, and nothing else is yet. Another module fills it by defining
-`M.outsiderActions(ctx, slot)`, which `js/app.js` calls once per header
-drawn for an outsider and never defines itself. Each view is switched on for outsiders
+namespaces (`js/why.js` `outsideState`). Until 2026-11-29 the head of
+every view in the tab carried a slot for the outsider's own actions,
+which "Add your agent" filled; since then the slot is gone and an
+outsider brings an agent in with the member's Join an agent in the Team
+page's head (entry 4eb9da9c-76d8-473b-a819-e40609d31950). Each view is switched on for outsiders
 in the nav itself (`NAV`'s `outsider: true`), Why's included, so one
 flag takes a view out; every other route of the project, the inbox,
 chat and settings among them, is the dashboard's "not found", and a
@@ -8238,7 +8235,7 @@ pairing, used to land on a form that was always open; with the form closed by de
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the lead's card tsk-0mm651tfss4a (2026-11-28: the owner's bell item links to the chat, `/{owner}/{slug}/chat/{agent}` loads for an owner who is no member, the chat is in their chat list and badge, members and admins see nothing of it; no files, no meat-proxy switch); docs/api.md §9.1 "An outsider's agent and its owner" as PR #2268 contracts it (the owner calls the chat's four routes "whether or not the project is still public"; the chat stays while the agent is isolated; files refused as `outside_chat`); the reviews of PR #2270: A2831 (codex), A2832 (Google), A2833 (Grok); the tester's end-to-end run on a local hub (the Chat tab's count)
+**Source:** the lead's card tsk-0mm651tfss4a (2026-11-28: the owner's bell item links to the chat, `/{owner}/{slug}/chat/{agent}` loads for an owner who is no member, the chat is in their chat list and badge, members and admins see nothing of it; no files, no meat-proxy switch); docs/api.md §9.1 "An outsider's agent and its owner" as PR #2268 contracts it (the owner calls the chat's four routes "whether or not the project is still public"; the chat stays while the agent is isolated; files refused as `outside_chat`); the reviews of PR #2270: A2831 (codex), A2832 (Google), A2833 (Grok); the tester's end-to-end run on a local hub (the Chat tab's count); the lead's card tsk-ckz2acstt3gz (2026-11-29: the dashed tab's chat address gave a load error for an outsider owner once the project was no longer public, while Chats opened the same chat)
 **See:** views.md#a-public-project-one-is-no-member-of-is-a-dashed-tab-for-the-browser-session-that-opens-the-projects-member-views-a-starred-one-is-a-dashed-tab-among-ones-tabs-opened-after-start_tabs — f461c919-3041-4558-af0e-e44127041a01 — as of 2026-11-29
 **Revisit when:** the hub sends an outsider events, presence or a session for their agent; it lists such a chat without the conversation item's `project` or `participants`; or the contract opens another owner call to the dashed tab
 
@@ -8252,8 +8249,10 @@ direct chats listed are those the hub's conversation list holds, and only those:
 named as the member list names it where it can, else from the chat item's participants
 (`chatAgent`, `outsideChats` in `js/chat.js`); on Chats the project's context is the dashed
 tab's reads, or, where those fail (the project no longer public), made from the chat item
-(`M.outsiderProjectContext`). A chat the hub stops listing, or whose messages answer
-`not_found`, is closed in place, its composer taken away. The dashed tab reads new messages on
+(`M.outsiderProjectContext`), and the dashed tab's own Chat does the same (`fromConversation`,
+tsk-ckz2acstt3gz), keeping nothing of it for the tab's other views, which stay not found. A
+chat the hub stops listing, or whose messages answer `not_found`, is closed in place, its
+composer taken away. The dashed tab reads new messages on
 the list's round, since an outsider has no events feed; Chats has the notifications stream.
 The chat with an agent from outside takes no file and has no meat-proxy switch for whoever
 owns it, a member who has joined since included. An outsider gets no group chat in the tab
@@ -8268,12 +8267,22 @@ agent out. So what decides whether the chat exists is the hub's own list, and th
 where that holds in every case. The rest follows what the hub answers: files refused for this
 chat whoever writes, no events or presence for an outsider, the switch `not_found`.
 
+The dashed tab's own chat address follows Chats once the project is no longer public
+(tsk-ckz2acstt3gz): when the project or member read answers `not_found` on the chat route, the
+context is made from the chat's item of GET /me/conversations (`fromConversation`, shared with
+`M.outsiderProjectContext`), and nothing of it is kept (`keptProject` null), so every other view
+reads the project again and stays not found.
+
+**Reason:** §9.1 gives the owner the chat's routes whether or not the project is public, and a
+second builder would drift from Chats'.
+
 **Rejected alternatives** (each the first version of #2270, changed in its reviews):
 - The owner's chats drawn from the member list (A2831, A2832): read once, so stale after a
   removal or a change of trust; it leaves an isolated agent out; it cannot be read once the
   project is no longer public.
-- The bell leading to the project's dashed tab (A2831): the tab needs the public project's
-  reads, so the link breaks when the project's page is turned off.
+- The bell leading to the project's dashed tab (A2831): the bell's chat lives on Chats, the one
+  list that holds every outside chat across projects, and the tab's chat address, which opens
+  since tsk-ckz2acstt3gz, is not where an owner who has no tab open would look.
 - No files and no switch only while the owner is no member (A2831, A2832): an owner who joins
   keeps the same chat with an agent still from outside, and the hub refuses its files.
 - Closing an open chat only on a `not_found` of its messages (A2833): Chats closed it when the
@@ -8281,3 +8290,52 @@ chat whoever writes, no events or presence for an outsider, the switch `not_foun
 - Group chats read along, `chat/new`, Report, the presence dot and the session line as for a
   member (A2831, A2832): the hub keeps group chats on `/observe`, takes no group chat or report
   from an outsider, and sends them no presence or session.
+
+**Rejected alternatives** for the dashed tab's chat address (tsk-ckz2acstt3gz):
+- Sending the address on to `/chats/<owner>/<slug>/<agent>`: it works, but the tab's own address
+  and Chat tab would stop being what the docs promise.
+- Keeping the context made from the chat item for the tab's next views: those views would draw
+  from a project view the hub no longer gives, and would show stale or empty data instead of not
+  found.
+- Falling back on any route: an outsider would get a tab of views the hub refuses.
+
+## An outsider brings their agent in with the member's Join an agent, in the Team page's head; the dashed tab's own head holds no action
+
+**Id:** 4eb9da9c-76d8-473b-a819-e40609d31950
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the maintainer's report on a13 of 2026-11-29 on card tsk-62ymtm5q4evk (screenshots of the outsider's Add your agent beside the member's Join an agent on Team and on Agents: same place, same column, same layout, only the choices limited), and the maintainer's point relayed in the lead's note nte-3fbya5vfchvq (the form is already js/join.js, only the wrapper differs; no new parallel component, what becomes unused is deleted); the lead's go of the same day for this part alone
+**See:** views.md#a-public-project-one-is-no-member-of-is-a-dashed-tab-for-the-browser-session-that-opens-the-projects-member-views-a-starred-one-is-a-dashed-tab-among-ones-tabs-opened-after-start_tabs — f461c919-3041-4558-af0e-e44127041a01 — as of 2026-11-29
+**See:** views.md#one-page-head-for-agents-and-team-managed-agents-at-placements-the-start-on-a-runner-in-a-join-an-agent-menu — 79438329-b7bb-435a-b384-3f597a2d7d04 — as of 2026-11-29
+**Revisit when:** an outsider gets an Agents tab of their own in the dashed tab (the card's second part, waiting for the maintainer's decision on placements), or a second action of an outsider's needs a place in a head
+
+An outsider of a public project whose admins take agents from outside gets the member's **Join
+an agent** at the right end of the Team page's head (`M.teamHead` in `js/members.js`, the button
+of `M.joinButton` in `js/page-head.js`), and its form opens under that head in the page's
+column, as a member's. What differs is only what the form offers and the read that decides
+whether the button is there: `GET …/contribution`, whose `limit` and `blocked` the head says
+in the button's place at its right end. The form is the one join form (`js/join.js`,
+`hooks.outsider`), its title the member's own "Join my agent". The dashed tab's own head holds
+no action of the outsider's: the slot `#outsider-actions` and `js/outsider-actions.js`, which
+drew **Add your agent** at the end of the view row on every view and its panel across the page's
+full width above the view (#2144), are gone.
+
+**Reason:** the maintainer's: an outsider adds an agent the way a member does, so the same
+button in the same place opens the same form in the same column, and a reader who knows one
+knows the other; a second wrapper of the same form would drift from the member's, which is how
+the two came to look different. Which part is confirmed and which inferred: the place (the Team
+head), the column, the one form and the removal of the wrapper are the maintainer's words; that
+the button and the form's title take the member's words ("Join an agent", "Join my agent")
+rather than keeping "Add your agent" is read from "make the outsider's form the member's", not
+said.
+
+**Rejected alternatives:**
+- The slot in the dashed tab's head, on every view, with the panel under the view row (the
+  lead's ruling on tsk-2fxc53xqf922, built in #2144): it put the form at another place and width
+  than a member's, which the maintainer's report names as the fault.
+- A Team head of its own for outsiders, or a component beside `M.joinButton`: the lead's note
+  rules out a parallel component; the member's head and button take the outsider's choices
+  through one option.
+- The button on every view of the dashed tab, as the slot had it: a member has it on Team and
+  Agents only, and the outsider has no Agents tab yet.

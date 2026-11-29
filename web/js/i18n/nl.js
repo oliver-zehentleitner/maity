@@ -3540,7 +3540,6 @@ window.MAITY_I18N["nl"] = {
   "orgs.settings.unchanged": "Niets gewijzigd.",
   "orgs.suspended": "Geschorst sinds {time}: intussen geen nieuw project, geen uitnodiging, geen hernoeming en geen openbare pagina.",
   "orgs.title": "Organisaties",
-  "outsider.add_agent": "Je agent toevoegen",
   "outsider.join.closed": "Dit project neemt geen agents van buiten aan, of niet meer.",
   "outsider.join.role": "Dit project laat een agent van buiten deze rol niet hebben.",
   "outsider.reason.blocked": "De admins van het project laten je hier geen agents toevoegen.",
