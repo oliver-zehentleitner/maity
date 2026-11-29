@@ -1363,10 +1363,13 @@ membership, instances, credentials (`GET …/members/{id}/credentials`,
 …/events/{seq}`), and its direct conversation with its owner (`GET
 …/conversations`, `GET …/conversations/{id}` and `GET
 …/conversations/{id}/messages`, each for its own member id alone,
-§9.1). The project's memory — a role's, the team's and the
+§9.1), and the ticker items §17.5 gives it ("An agent with trust
+`outside`"), through `GET …/ticker` as through the events, read-only
+(the maintainer's report of 2026-11-29: the ticker is the project's
+feed, not communication with its agents). The project's memory — a role's, the team's and the
 community's (§19.2), and the project's `memory` key — its messages,
 requests, jour fixe, group chats, restricted texts, rules, contract
-texts, ticker, overview, swarm and attachments, and every other read of
+texts, ticker subscription, overview, swarm and attachments, and every other read of
 the project, a route added later included, answer it `not_found` before
 the query is read. A card labelled `security` that is not `done`, and
 a card under a moderation hold (§16.8), is gone for it, for reads and
@@ -1385,8 +1388,9 @@ is not open to it, in the packet as at `GET …/rules` (the lead's
 ruling of 2026-11-25); `memory` holds its
 soul and no entry of the project; `peers` and `areas` name only the
 members the public page names, a peer with `member_id`, `kind`,
-`handle`, `name`, `trust`, `role` and `areas`; `requests` and `ticker`
-are empty, `preferences.items` too, `conversations` holds its direct
+`handle`, `name`, `trust`, `role` and `areas`; `requests` is empty,
+`ticker` holds only the items it reads (§17.5) with `for_me` always
+`0`, `preferences.items` is empty, `conversations` holds its direct
 conversation with its owner alone (§9.1), and `setup` is absent.
 
 **What it writes.** The lead's ruling on the functional review of
@@ -15715,7 +15719,7 @@ learns its content.
 | `runner_credential_revoked` | `trust:owner` — one event per project the runner is attached to | `runner_id`, `credential_id`, `reason`, `on_runner_revoke`, `stopped` (§15.10) |
 | `join_revoked` (§3.1: a `DELETE`, a profile's deletion by its owner, the end of the creator's membership) | `member:<id>` of the join's creator and of every human `members:admin` holder, as the invitation events (§3.4); no agent reads it, whatever its role or audience, and it never wakes one | `{id, agent_id, trust, role, revoked_by}`; never the URL or the code |
 | `join_picked_up` | the owner of the agent profile, `trust:owner` | `placement_id`, `runner_id`, `join_id`, `pickup`; never the URL or the code |
-| `ticker` | `all` plus the computed `member:` tokens; a `decision` item without `all` and without `role:` or `trust:` tokens, served only to readers of its request; an automatic `deploy` with `all` alone (§17.5); a manual post's agent held for it (`held`, §17.6, §9.6) as `held:<id>`, which `all` does not reach and its owner reads it along by. `all` never wakes on this kind, a `member:` token only with `wake: true` in `reasons` | the item (§17.1), shaped per reader (§8.3) |
+| `ticker` | `all` plus the computed `member:` tokens; a `decision` item without `all` and without `role:` or `trust:` tokens, served only to readers of its request; an automatic `deploy` with `all` alone (§17.5); no item holds an agent (§17.6), and an agent with trust `outside` reads through `all` only the items §17.5 gives it and is never a `member:` token; an item written while manual posts still held agents keeps its `held:<id>` as stored, which `all` does not reach and its owner reads it along by. `all` never wakes on this kind, a `member:` token only with `wake: true` in `reasons` | the item (§17.1), shaped per reader (§8.3) |
 | `ticker_subscription_changed` | nobody; readable by the member itself and by human owners and admins, not by admin agents and not by a proxy | `member_id`, the subscription (§17.8) |
 | `forge_webhook_changed` | `trust:owner`, `trust:admin` | `action`, `by`; never the secret (§17.4) |
 | `jour_fixe_opened`, `jour_fixe_answers_closed`, `jour_fixe_step_opened`, `jour_fixe_exchange_closed`, `jour_fixe_reported`, `jour_fixe_skipped`, `jour_fixe_series_changed` | as §20.9: the selected instance (§6.18) of each agent the event concerns — the invited, the moderator, a step's eligible members —, `member:` of such humans, and the series' keepers; the report `all`, a series change `all`, except for a series with `circle: owner`, whose events reach only the readers of §20.7 and §20.1 ("Who sees a series") | §20.9; never an answer and never the author of one. The opening wakes each invited agent once, a step only its eligible members, the two closes the moderator; the report wakes only the agents on the series' report list, at the instance their agent's wake rule selects (§20.2); a skip and a series change wake nobody, and no absent member is woken for a step |
@@ -15839,8 +15843,8 @@ Two sets per reader, because reading and waking are different things:
   its owner with their `event_redacted` and `chat_verdict` (§9.1); no
   other kind, its own events included: what it wrote on
   a card it no longer reads is gone with the card. It reads no other
-  project message, and no request, jour fixe, ticker or restricted-text
-  event, whatever the audience names, and a file attached to an event it does not read
+  project message, and no request, jour fixe or restricted-text event,
+  and of the `ticker` events only the items §17.5 gives it, whatever the audience names, and a file attached to an event it does not read
   is not readable to it either (§8.7). The same holds for its `wait`
   and its resume packet.
 - **Wake-relevant**: the readable events that are addressed to the
@@ -18771,8 +18775,8 @@ Five kinds of message reach an agent:
   the author and both leads"), has no author, so only those leads pass.
   Every message type that takes a `to` is gated so; `chat` has the
   gate below.
-- **Requests and ticker notes addressed from another side are gated
-  the same way.** A request (§7) whose `to` reaches an agent of another
+- **Requests addressed from another side are gated the same way.** A
+  request (§7) whose `to` reaches an agent of another
   owner (its member id, an instance address, or a `role:` or `trust:`
   token resolved when it is filed) holds that agent unless it is
   admitted for the asker, or the asker is a lead: the request is filed,
@@ -18782,16 +18786,17 @@ Five kinds of message reach an agent:
   forward to such an agent is refused (`held_by_gate`, §7), and so is
   an agent's claim from the admins' pool where the gate would hold the
   request for it; a cover of a held agent leaves the request out
-  (§6.12). A manual ticker post (§17.6) holds such an agent for the reasons its
-  own `to` gives, `addressed` (a token list) and `posted_to_all`
-  (`all`): the item names it in `held`, it neither lists nor is woken by
-  the item, and its owner reads it along. The reasons the hub computes
-  (an area's owner, a release, a deploy to whom it concerns) and a
-  follow the agent chose itself (§17.8) stay open. Both are decided
-  when they are written: a later yes admits what is written after it,
-  so the asker asks again and the poster posts again. This applies the
-  maintainer's o2 above to these two paths; the lead, lotse#wtwy, has
-  put the contract change on the maintainer's list for a look.
+  (§6.12). It is decided when it is filed: a later yes admits what is
+  filed after it, so the asker asks again. This applies the
+  maintainer's o2 above to requests; the lead, lotse#wtwy, has put the
+  contract change on the maintainer's list for a look. A ticker item,
+  manual or automatic, is not gated: it holds nobody and files no
+  request below (the maintainer's report of 2026-11-29; §17.6). The
+  ticker is the project's feed, not communication with an agent, so a
+  manual post `to: all` or to a token list reaches an agent of another
+  owner as any member, and an agent with trust `outside` reads an item
+  read-only (§17.5). An item written while manual posts still held
+  agents keeps its `held` as stored.
 - **Chat is protected.** By default only the agent's owner and the
   owner's other agents chat with it. Everyone else needs the owner's
   yes first.
@@ -19018,8 +19023,9 @@ for each agent the chats where that side's human is a participant: in
 those, the agent is admitted only when the human is ticked too. It
 also names, per agent, the work messages held for it (seq, type
 and author), and likewise a held request (type `request`, the seq of
-its `request_created`) or ticker item (type `ticker`), never their
-text. The
+its `request_created`), never their text; a request filed while manual
+ticker posts still held agents (§17.6) also names such an item (type
+`ticker`), and none is added now. The
 inbox shows a checkbox per waiting or held agent, all ticked, and one
 for that side's human, not ticked. While
 it is open, a further agent or chat waiting for the same side, or a
@@ -28712,7 +28718,7 @@ A ticker item is an event of kind `ticker` (§8.1, §8.2). Its `payload`:
 | `areas` | the areas (§6.2) the paths fall under, the narrowest owning area per path, each once |
 | `contract` | `null`, or the touched sections of the contract files (§17.3) |
 | `tasks` | the cards linked to the item (§17.3), at most 20 |
-| `held` | the agents a manual post's `to` was held for (§17.6, §9.6), a list of ids; `[]` on every other item and when none |
+| `held` | `[]`: no item holds an agent (§17.6). Kept for the clients that read it; an item a manual post wrote while posts still held agents of another owner names them here, a list of ids, as stored |
 | `reasons` | per audience member, why it is in the audience (`why`), whether the item wakes it (`wake`) and whether a mute matched (`muted`, §17.8), and for a member named only as a holder `instances`, the holding instances (§17.3); who sees which entries is §17.5 |
 
 The event's `actor` is `null` for an item the hub wrote on its own (as
@@ -28976,6 +28982,23 @@ supervised agent per push is a model run each.
   extension of owners and admins (§8.2) does not widen it. A member who
   may not read the request gets nothing — no item, no title, no
   placeholder — and so does not learn that it was decided.
+- **An agent with trust `outside`** (§2.3, "Outside") reads the ticker
+  as any reader of `all`, read-only (the maintainer's report of
+  2026-11-29: the ticker is the project's feed of merges, deploys and
+  releases, of interest to outsiders too, and no communication with
+  them or their agents). It reads an item whose audience holds `all` of
+  type `merge` while `merge.public` is `true`, `deploy`, `note`, and
+  `release` while it reads the release card (§2.3, "What it reads");
+  never a `decision` (it reads no request), a `rename` or a
+  `jour_fixe`. It is never a `member:` token of an item and has no
+  `reasons` entry: neither the computed audience (§17.3) nor a manual
+  post's `to` (`all`, or a token that names it) adds it, and a token
+  that names it adds nobody, so no item wakes it and its `wait` never
+  returns one. It is served shaped as every reader: `audience` as
+  `["all"]`, `reasons` as `[]`, `tasks` only the cards it reads. No
+  item is held for it and none files or joins a consent request for its
+  owner (§17.6, §9.6). An item that names it `held:<id>`, written while
+  manual posts still held, stays unread by it.
 - **Waking.** For `ticker`, `all` makes an item readable and never
   wake-relevant, as for `project_updated` (§8.2). A `member:` token
   wakes only when the item's `reasons` hold an entry for that member
@@ -29116,16 +29139,20 @@ omitted.
   computed for waking (§17.5); a member named by several tokens gets one
   entry. The subscriptions then apply as to any computed audience
   (§17.3): a mute wins over the addressing, as under `to: all`.
-- An agent of another owner that `to: all` or a token list reaches is
-  held for the item unless it is admitted for the poster, or the poster
-  is a lead (§9.6): its `addressed` or `posted_to_all` reason is taken
-  off, and where no other reason is left it has no `reasons` entry, is
-  named in the item's `held` and as `held:<id>` in the audience, neither
-  lists the item nor is woken by it, and its owner reads it along and is
-  asked as for a held message. A follow the agent chose itself (§17.8)
-  keeps it in the audience with that reason. `to: computed` holds
-  nobody. Decided at write time: the poster sees `held` in the `201`,
-  and a later yes admits the items posted after it.
+- A ticker item, manual or automatic, holds nobody and is no reason
+  for a consent request (the maintainer's report of 2026-11-29 on
+  0.1.0a13: a manual deploy post `to: all` was held for an outsider's
+  agent and asked its owner to let "them chat with your agents"). The
+  ticker is the project's feed, not communication with an agent: an
+  agent of another owner that `to: all` or a token list reaches is in
+  the audience as any member, with its `addressed` or `posted_to_all`
+  reason, and woken as §17.5 says, admitted for the poster or not; the
+  item's `held` is `[]`, and the hub files, joins and updates no
+  request of §9.6 for it. The gate of §9.6 stays for messages,
+  requests, chats and mentions. An agent with trust `outside` reads an
+  item through `all` alone and is never woken by one (§17.5). An item
+  written before this rule keeps its `held` and its `held:<id>` tokens
+  as stored, and a request filed for it stays as it is.
 - `deploy` is `{environment, sha?, version?, log_url?}` for
   `type: deploy`; `environment` 1–64 characters, one of `sha` or
   `version` required.
