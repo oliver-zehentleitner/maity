@@ -2347,7 +2347,12 @@ end the turn after the checkpoint (after the check-in message), the
 runner wakes you. The paused `Next:` line follows the same rule: it
 parks, then ends with that guidance instead of naming `maity wait`
 (the lead's go of 2026-11-29). The stderr line needs no such case: it is already
-left out under `MAITY_SUPERVISOR`.
+left out under `MAITY_SUPERVISOR`. The hub's briefing preview for a human
+(docs/api.md §19.3.1) picks the duty as the runner does: supervised only
+for the viewed instance's active placement that is not `interactive`,
+since the runner sets `MAITY_SUPERVISOR` for no interactive placement;
+a sibling's placement, or a view without `?instance=`, leaves it at
+"self" (the review of f39a8e30, 2026-11-29).
 
 "The way you started this one", not "in the background": several
 harnesses run `wait` in the foreground and loop (docs/agents.md,

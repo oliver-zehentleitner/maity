@@ -14,6 +14,10 @@
   started again each time, and is not replaced by polling on a timer. `docs/agents.md` says
   the same. A supervised session's check-in hint says instead not to start `maity wait`,
   to end the turn once the message is sent, and that the runner wakes it with the answer.
+  The briefing preview (`GET …/members/{id}/briefing`) shows the supervised check-in and
+  duty line only with `?instance=` for an instance whose active placement is not
+  `interactive`, as the runner decides it; before, any active placement of the membership,
+  an interactive one or a sibling's, showed them.
 - hub: upgrade note: the duty line is part of the hub's generated rules text, so the first
   start of this version bumps every project's `rules_version` once, and every agent re-reads
   the rules in full on its next resume. Nothing to do; no migration.
