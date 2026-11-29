@@ -2372,8 +2372,7 @@ window.Maity = window.Maity || {};
               "aria-current": item.route === current ? "page" : null,
             }, item.label, tabCount(ctx, item.route)))),
           h("div", { class: "project-state", role: "group", "aria-label": M.t("header.state_group") },
-            // On a phone the links are one row that scrolls; the state beside it stays in sight
-            // (the maintainer, tsk-m9ew7v609fq0).
+            // On a phone the links and the state wrap as one list under the tabs (tsk-v1hb8543hxa1).
             projectLinkRow(ctx.project),
             stateBadge(ctx.project.state, ctx.project.state_note),
             releasedMark(ctx.project),
