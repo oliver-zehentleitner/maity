@@ -82,7 +82,8 @@ The Team page's head (`M.teamHead` in `js/members.js`) reads
 an outsider's join (trust `outside`, a role of `outside_roles`,
 `reports_to` sent as the caller, which the contract allows, while the
 hub stores nobody since the owner is no member, no runner); the reason
-in words beside the heading for `limit` and `blocked`; nothing for
+in words in the button's place at the head's right end for `limit` and
+`blocked`; nothing for
 `members_only`, nor when the read fails (a hub without the route
 answers 404). The fixture hub's `stranger/tool` answers the route and
 the outsider's joins as H1 (tsk-enfbkj0xqq5m) contracts them

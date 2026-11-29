@@ -153,7 +153,7 @@ to open them from.
 **Status:** active
 **Evidence:** confirmed
 **Source:** the owner's spec on card tsk-kqn8zhptf06k (the dashed outsider tab, the star that anchors it, member views limited to the outsider's rights); the owner's correction of 2026-11-19 (no separate view for outsiders: the dashed tab renders the normal member views with the controls the outsider has no right to hidden, fed by the member routes #2001 opens, and no public-page fallback inside the tab, not even as an interim) and their scope change the same day (seq 169849: outsiders see Why too); docs/api.md §2.3, §5.1 "Stars" and §6.30 Q2, as #2001 and #2078 built them (hub access.py `OUTSIDE_READS`, `PUBLIC_REPOSITORY_READS`; routes/keep_the_why.py); the lead's answers to the web plan's questions Q2–Q8, 2026-11-19, and their rulings on card tsk-2fxc53xqf922 (seq 201203: an owner of an agent or runner in the project is a plain outsider in the tab; one Why sentence for every reason the hub closes it; a slot for "Add your agent"); the card's note nte-n3vef4qz1838
-**Revisit when:** the hub opens another member route to an outsider, or closes one; the Why reads answer an outsider with a reason the dashboard could say; "Add your agent" or another outsider action lands in the slot; or the contract lets an unstarred tab outlive its browser session
+**Revisit when:** the hub opens another member route to an outsider, or closes one; the Why reads answer an outsider with a reason the dashboard could say; an outsider action needs a place in the dashed tab's own head again (the slot was removed on 2026-11-29, entry 4eb9da9c-76d8-473b-a819-e40609d31950); or the contract lets an unstarred tab outlive its browser session
 **See:** views.md#the-project-tabs-are-the-browsers-own-moved-by-dragging-by-altshiftarrow-or-from-the-tabs-menu — cd4fe2ba-aaa7-47fd-aa04-43e97207d5d6 — as of 2026-11-19
 
 A signed-in human who opens a public project they are no member of gets
@@ -8274,7 +8274,7 @@ an agent** at the right end of the Team page's head (`M.teamHead` in `js/members
 of `M.joinButton` in `js/page-head.js`), and its form opens under that head in the page's
 column, as a member's. What differs is only what the form offers and the read that decides
 whether the button is there: `GET …/contribution`, whose `limit` and `blocked` the head says
-beside its heading in the button's place. The form is the one join form (`js/join.js`,
+in the button's place at its right end. The form is the one join form (`js/join.js`,
 `hooks.outsider`), its title the member's own "Join my agent". The dashed tab's own head holds
 no action of the outsider's: the slot `#outsider-actions` and `js/outsider-actions.js`, which
 drew **Add your agent** at the end of the view row on every view and its panel across the page's
