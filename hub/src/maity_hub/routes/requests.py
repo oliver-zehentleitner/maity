@@ -48,7 +48,7 @@ from maity_hub.auth.caller import Caller
 from maity_hub.cards import CLOSED
 from maity_hub.db import read_transaction
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of, settings_of
-from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
+from maity_hub.errors import ApiError, envelope, forbidden, humans_only, invalid, not_found
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.ids import new_id
 from maity_hub.jourfixe import triage as jour_fixe_triage
@@ -1803,6 +1803,52 @@ def _step_up_for_a_transfer(
         second_factor.require_step_up(conn, settings_of(request), caller)
 
 
+def _answer_writes(
+    conn: Connection,
+    request: Request,
+    caller: Caller,
+    mine: Membership,
+    row: Any,
+    body: AnswerIn,
+    stored: dict[str, Any],
+    now: Any,
+) -> Any:
+    """An answer's writes: the request answered, what it unblocks, and the settlement of its
+    placement, its proposal kind and its jour fixe proposal. Returns what `_unblock` moved."""
+    done = conn.execute(
+        update(t.request)
+        .where(t.request.c.id == row.id, t.request.c.status == "open")
+        .values(
+            status="answered",
+            answer=stored,
+            answered_by=mine.id,
+            answered_at=now,
+            changed_by_credential=caller.credential_id,
+            changed_via=caller.via,
+        )
+    ).rowcount
+    if done != 1:
+        _refuse_unless_open(_row(conn, row.id))
+    moved = _unblock(conn, row)
+    # A consent for a placement: `go` approves, any other answer refuses (§15.6).
+    outcome = "go" if body.reply_id == "go" else "no"
+    placements.settle(conn, row, outcome, caller.actor(mine.id), mine.principal_id)
+    proposals.settle(
+        conn,
+        row,
+        outcome,
+        mine.principal_id,
+        caller.actor(mine.id),
+        reply_id=body.reply_id,
+        hub=settings_of(request),
+    )
+    # An `adopt` of a jour fixe proposal opens its card (§20.6).
+    jour_fixe_triage.settle(
+        conn, row, body.reply_id, mine, caller.actor(mine.id), reader_of(request)
+    )
+    return moved
+
+
 @router.post("/projects/{owner}/{slug}/requests/{request_id}/answer")
 def answer(
     slug: str, request_id: str, body: AnswerIn, request: Request, caller: AnyCaller
@@ -1884,37 +1930,22 @@ def answer(
             # Given by a bridge for the answering agent (§2.3): only then.
             **({"via": caller.bridge.view()} if caller.bridge else {}),
         }
-        done = conn.execute(
-            update(t.request)
-            .where(t.request.c.id == row.id, t.request.c.status == "open")
-            .values(
-                status="answered",
-                answer=stored,
-                answered_by=mine.id,
-                answered_at=now,
-                changed_by_credential=caller.credential_id,
-                changed_via=caller.via,
+        try:
+            # A savepoint under the project lock `_locked` took: a kind's settlement that no
+            # longer applies and carries what stands after it (`Stale.then`: an outsider's
+            # claim request a failed re-check declines, §6.5 "The lapse") rolls back the
+            # answer alone and settles that in this transaction, before the lock is let go.
+            with conn.begin_nested():
+                moved = _answer_writes(conn, request, caller, mine, row, body, stored, now)
+        except proposals.Stale as stale:
+            if stale.then is None:
+                raise  # the kind withdraws its request in a transaction of its own (below)
+            stale.then(conn)
+            close_request(conn, stale.request_id, "withdrawn", None, reason=stale.reason)
+            error = stale.error
+            return idempotency.Outcome(
+                error.status, None, None, envelope(error.code, error.message, error.details)
             )
-        ).rowcount
-        if done != 1:
-            _refuse_unless_open(_row(conn, row.id))
-        moved = _unblock(conn, row)
-        # A consent for a placement: `go` approves, any other answer refuses (§15.6).
-        outcome = "go" if body.reply_id == "go" else "no"
-        placements.settle(conn, row, outcome, caller.actor(mine.id), mine.principal_id)
-        proposals.settle(
-            conn,
-            row,
-            outcome,
-            mine.principal_id,
-            caller.actor(mine.id),
-            reply_id=body.reply_id,
-            hub=settings_of(request),
-        )
-        # An `adopt` of a jour fixe proposal opens its card (§20.6).
-        jour_fixe_triage.settle(
-            conn, row, body.reply_id, mine, caller.actor(mine.id), reader_of(request)
-        )
         view = request_view(conn, _row(conn, row.id))
         emit(
             conn,

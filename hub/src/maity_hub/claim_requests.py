@@ -9,8 +9,9 @@ decides about a request lives here, so that every path asks the same rules:
 - `refuse_own_claim`: the two checks of the outsider's own claim and the card's pending
   request, in their order; `file` files the request (`claim_requested`);
 - `confirm`: the re-check, then the card for the request's instance (`task_claimed` with
-  `confirmed_by`); a failed re-check declines the request in a transaction that commits
-  although the call answers `409` (`Declined`, `run`);
+  `confirmed_by`); a failed re-check raises `Declined`, which the caller catches outside the
+  savepoint it ran `confirm` in and settles in its own transaction, still under the project
+  lock, which commits although the call answers `409` (`Declined.answer`);
 - `decline`: one settlement for every decline, a confirmer's, another call's and the hub's
   (`claim_declined`, the settling `task_updated`, the owner's notice, the lapse request
   withdrawn);
@@ -21,9 +22,9 @@ decides about a request lives here, so that every path asks the same rules:
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from datetime import timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Connection, Engine, func, insert, select, update
 
@@ -33,6 +34,9 @@ from maity_hub.errors import ApiError, not_found
 from maity_hub.events import Actor, emit, lock_project, transaction
 from maity_hub.ids import new_id
 from maity_hub.scopes import OUTSIDE, has_scope
+
+if TYPE_CHECKING:
+    from maity_hub.idempotency import Outcome
 
 log = logging.getLogger(__name__)
 
@@ -344,8 +348,11 @@ def file(conn: Connection, mine: Any, card: Any, actor: Actor) -> Any:
 
 
 class Declined(Exception):
-    """A confirmation whose re-check failed: the request is declined with `reason` in a
-    transaction of its own (`run`), and the call answers `409 conflict`."""
+    """A confirmation whose re-check failed: raised out of the savepoint the caller ran
+    `confirm` in, so what the confirmation wrote rolls back while the caller's transaction
+    keeps the project lock; the request is then declined with `reason` in that transaction
+    (`answer`, or `settle` where the caller answers itself), and the call answers
+    `409 conflict`."""
 
     def __init__(
         self, request_id: str, reason: str, decided_by: int | None, actor: Actor | None, cap: Any
@@ -363,29 +370,32 @@ class Declined(Exception):
             details["max"] = self.cap
         return ApiError(409, "conflict", "the claim no longer holds; it is declined", details)
 
+    def answer(self, conn: Connection) -> Outcome:
+        """The decline settled in the caller's own transaction, under the project lock it has
+        held since before the failed confirmation (whose writes a savepoint rolled back), and
+        the `409` to answer once that transaction commits: no other settlement can come
+        between the re-check and the decline it names."""
+        from maity_hub import idempotency
+        from maity_hub.errors import envelope
+
+        self.settle(conn)
+        error = self.error()
+        return idempotency.Outcome(
+            error.status, None, None, envelope(error.code, error.message, error.details)
+        )
+
     def settle(self, conn: Connection) -> None:
         project_id = conn.scalar(
             select(t.claim_request.c.project_id).where(t.claim_request.c.id == self.request_id)
         )
         if project_id is None:
             return
-        lock_project(conn, project_id)
-        # Read again under the lock: a lapse committed in between is the row's now.
+        lock_project(conn, project_id)  # held by the caller already: a no-op then
+        # Read again under the lock: what the savepoint rolled back is gone from the row.
         row = conn.execute(
             select(t.claim_request).where(t.claim_request.c.id == self.request_id)
         ).one()
         decline(conn, row, self.reason, self.decided_by, self.actor)
-
-
-def run[Answer](engine: Engine, step: Callable[[], Answer]) -> Answer:
-    """`step` (an `idempotency.run`), with a `Declined` from it settled afterwards in its own
-    transaction: the decline stands although the call answers `409`."""
-    try:
-        return step()
-    except Declined as declined:
-        with transaction(engine) as conn:
-            declined.settle(conn)
-        raise declined.error() from None
 
 
 def recheck(conn: Connection, project: Any, card: Any, req: Any) -> str | None:
@@ -920,8 +930,9 @@ def _lapse_answerer(conn: Connection, request: Any, mine: Any) -> str | None:
 def _settle_lapse(conn: Connection, settled: Any) -> None:
     """An answer to the lapse request runs `…/claim/confirm` or `…/claim/decline` (with
     `reason: declined`) as the answering member, the re-check included. A failed re-check
-    raises `proposals.Stale` carrying the decline, which the answer route settles after the
-    rollback, so the claim request is declined and the decision withdrawn."""
+    raises `proposals.Stale` carrying the decline; the answer route rolls back its savepoint
+    and settles it in the same transaction, under the project lock, so the claim request is
+    declined and the decision withdrawn with no other settlement in between."""
     from maity_hub import proposals
     from maity_hub.routes import tasks as task_routes
 

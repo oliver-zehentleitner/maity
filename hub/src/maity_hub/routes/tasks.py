@@ -1985,15 +1985,19 @@ def claim(
                     raise claim_requests.not_a_confirmer()
                 if named is not None and named != waiting.instance:
                     raise invalid({"holder": "not_the_requester"})
-                card = claim_requests.confirm(
-                    conn,
-                    mine.project,
-                    card,
-                    waiting,
-                    mine.row,
-                    mine.instance,
-                    caller.actor(mine.id),
-                )
+                try:
+                    with conn.begin_nested():  # a failed re-check: declined under this lock
+                        card = claim_requests.confirm(
+                            conn,
+                            mine.project,
+                            card,
+                            waiting,
+                            mine.row,
+                            mine.instance,
+                            caller.actor(mine.id),
+                        )
+                except claim_requests.Declined as declined:
+                    return declined.answer(conn)
                 return idempotency.Outcome(200, "task", card.id, task_view(conn, card, fg, mine))
             # An address names the instance; a member id must come down to one (§6.5).
             instance = instances.resolve(conn, holder_row, named, "holder")
@@ -2073,9 +2077,7 @@ def claim(
         status_moved(conn, card, mine.project.state, caller.actor(mine.id), settled=settled)
         return idempotency.Outcome(200, "task", card.id, task_view(conn, card, fg, mine))
 
-    return claim_requests.run(
-        engine_of(request), lambda: idempotency.run(engine_of(request), request, caller, action)
-    )
+    return idempotency.run(engine_of(request), request, caller, action)
 
 
 class ConfirmIn(Strict):
@@ -2101,12 +2103,14 @@ def _claim_request_call(
         mine = _locked(conn, mine)
         card = _project_card(conn, mine, card_id)
         claim_requests.refuse_confirmer(conn, mine, card)
-        card = decide(conn, mine, card)
+        try:
+            with conn.begin_nested():  # a failed re-check: declined under this lock
+                card = decide(conn, mine, card)
+        except claim_requests.Declined as declined:
+            return declined.answer(conn)
         return idempotency.Outcome(200, "task", card.id, task_view(conn, card, fg, mine))
 
-    return claim_requests.run(
-        engine_of(request), lambda: idempotency.run(engine_of(request), request, caller, action)
-    )
+    return idempotency.run(engine_of(request), request, caller, action)
 
 
 @router.post("/projects/{owner}/{slug}/tasks/{card_id}/claim/confirm")
@@ -2435,9 +2439,19 @@ def assign(
                 raise claim_requests.not_a_confirmer()
             if body.instance is not None and body.instance != waiting.instance:
                 raise invalid({"instance": "not_the_requester"})
-            card = claim_requests.confirm(
-                conn, mine.project, card, waiting, mine.row, mine.instance, caller.actor(mine.id)
-            )
+            try:
+                with conn.begin_nested():  # a failed re-check: declined under this lock
+                    card = claim_requests.confirm(
+                        conn,
+                        mine.project,
+                        card,
+                        waiting,
+                        mine.row,
+                        mine.instance,
+                        caller.actor(mine.id),
+                    )
+            except claim_requests.Declined as declined:
+                return declined.answer(conn)
             chosen = waiting.instance
         elif body.instance is None and card.assigned_to == assignee:
             # The same team again: its instance stays; a new turn only for a new team.
@@ -2539,9 +2553,7 @@ def assign(
         _after_move(conn, mine, caller, before, takes, (assignee, card.claim_instance))
         return idempotency.Outcome(200, "task", card.id, task_view(conn, card, fg, mine))
 
-    return claim_requests.run(
-        engine_of(request), lambda: idempotency.run(engine_of(request), request, caller, action)
-    )
+    return idempotency.run(engine_of(request), request, caller, action)
 
 
 # --- checkpoint and report (§6.4, §6.6) -------------------------------------------------

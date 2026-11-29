@@ -26,6 +26,7 @@ from tests.test_claim_requests import (
     P,
     _card,
     _events,
+    _human,
     _notices,
     _policy,
     _project_id,
@@ -294,6 +295,66 @@ def test_a_confirmation_and_a_label_at_once_settle_the_request_once(
         assert _events(migrated, "claim_declined") == []
         assert owner.get(f"{TASKS}/{card}").json()["claim"] is None
     assert len(_notices(migrated)) == (1 if row.status == "declined" else 0)
+
+
+def test_a_failed_confirmation_declines_under_its_lock_before_another_settlement(
+    agent: flow.Agent,
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A confirmation whose re-check fails declines the request with its reason and its
+    caller before it lets the project lock go (§6.5, "The confirmation and the decline"). A
+    second confirmer's decline, started while the first call holds the lock, comes after it
+    and finds nothing pending: the stored decline, the owner's notice and the `409` agree.
+
+    The rival starts inside the failed re-check; the decline then waits up to 2 s for the
+    rival to finish, which it can only do if the lock was let go in between (on a server
+    database, where the rival waits for the row lock, a decline in a later transaction lost
+    to it every time)."""
+    card = _card(owner, "Contested")
+    request = _requested(agent, card)
+    other = _human(make_client, migrated, "second-admin", "admin")
+    started, finished = threading.Event(), threading.Event()
+    answers: dict[str, Any] = {}
+
+    def rival_declines() -> None:
+        started.set()
+        answers["rival"] = other.post(
+            f"{TASKS}/{card}/claim/decline", {"request_id": request["id"], "reason": "not_a_fit"}
+        )
+        finished.set()
+
+    rival = threading.Thread(target=rival_declines)
+
+    def failing(conn: Any, project: Any, card_row: Any, req: Any) -> str:
+        if not started.is_set():
+            rival.start()
+            started.wait(5)
+        return "taken"
+
+    settle = claim_requests.Declined.settle
+
+    def settle_late(self: Any, conn: Any) -> None:
+        finished.wait(2)  # set only if the rival got through before this decline
+        settle(self, conn)
+
+    monkeypatch.setattr(claim_requests, "recheck", failing)
+    monkeypatch.setattr(claim_requests.Declined, "settle", settle_late)
+    refused = _confirm(owner, card, request)
+    rival.join(30)
+    assert (refused.status_code, _reason(refused)) == (409, "taken"), refused.text
+    assert refused.headers.get("Maity-Error") == "conflict"
+    row = _row(migrated, request["id"])
+    assert (row.status, row.reason) == ("declined", "taken")
+    assert answers["rival"].status_code == 404, answers["rival"].text
+    assert len(_events(migrated, "claim_declined")) == 1
+    [notice] = _notices(migrated)
+    assert (notice.claim_notice["reason"], notice.claim_notice["decided_by"]) == (
+        "taken",
+        "maintainer",
+    )
 
 
 def test_a_replayed_decline_settles_once(
