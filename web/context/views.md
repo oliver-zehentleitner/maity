@@ -2971,7 +2971,8 @@ first.
 
 **Id:** df210b31-e55a-47c9-93da-2d139e9ded89
 **Type:** decision
-**Status:** active
+**Status:** superseded
+**Superseded by:** 6db07445-b0db-4473-8e24-fc6bb3506ee6
 **Evidence:** inferred
 **Source:** the maintainer's card tsk-m9ew7v609fq0, 2026-11-03 (on a phone the project's links wrapped into two rows; one row that scrolls sideways, the state always in sight); review on #1271 (with Review, Released and an absence the first version squeezed the row to 0 px and scrolled the page sideways)
 **Revisit when:** a project gets so many state parts that they leave no usable row beside them on a phone, or the header gives the links a row of their own
@@ -2991,15 +2992,53 @@ the page sideways once an absence stood beside the state.
 card asked to end. The state parts never wrapping: with an absence they need more than a phone's
 width.
 
+## On a phone, upright or on its side, the tabs keep their line and the links wrap whole under them
+
+**Id:** 6db07445-b0db-4473-8e24-fc6bb3506ee6
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the owner's card tsk-v1hb8543hxa1, 2026-11-29, with his rulings relayed by the lead the same day: two phone screenshots of release a12 (upright at 1080 device px, Pull Requests cut off in the scrolling row; on its side at 2340 device px, the block squeezing the tabs to two and its own Build onto a second line); the tabs come first and have priority on width, the links go to a row of their own under them and wrap there, nothing cut off; the desktop layout stays as it is
+**Revisit when:** a phone wider than 960 CSS px on its side becomes common, or the header gives the links another place on a phone
+**See:** views.md#a-projects-tabs-share-one-line-with-its-links-and-state-and-scroll-there-with-a-fade-no-arrow-buttons — 7c3e9a41-2b6d-4f08-9e5a-d1f4b2c87a30 — as of 2026-11-29
+
+Up to 960 CSS px wide (a phone upright, or on its side: the widest common one is 932 px) the
+project's tabs are a line of their own, first, and scroll there; the block of links, state,
+released mark and absence is the line under them. In it the links' row draws no box of its own
+(`display: contents`), so the links and the state parts wrap as one list, each whole; nothing
+scrolls sideways in it and nothing is cut off. The pills are smaller there (24 px high, 0.8rem,
+4 px apart), so a project with a GitHub repository and its own links takes two rows at 360 px
+rather than three. Wider, the one-line layout of 7c3e9a41 stands unchanged.
+
+**Reason:** the owner read both a12 phone layouts as wrong: upright, the scrolling row cut a link
+in half where it ended; on its side (about 890 CSS px, above the old 600 px phone width), the
+desktop rule let the block take the row and leave the tabs about two tabs' width. The tabs are
+what a reader moves between, so they keep a full line; the links are many and short, so wrapping
+them costs a line and hides nothing. The header is sticky, so every row it grows is taken from the
+page below it: at full size the links took three rows on a 375 × 667 phone, and a group chat's
+composer ended 45 px below the window (web-e2e `chat_height_views`, first run of PR #2271). The
+compact pills keep that to two rows.
+
+**Rejected alternatives:** the links as one row that scrolls (df210b31): it hid links behind the
+fade and cut one in half. Sharing the line on a phone's side when the block fits and moving it
+whole to the next line only when it does not: CSS cannot tell a wrapped block from one beside the
+tabs, so its separator would stand beside nothing, and the owner asked for the tabs' own row.
+Scoping by a landscape or coarse-pointer media query instead of a width: a desktop window of that
+width has the same lack of room. A breakpoint over 960 px: the owner wants the desktop untouched. Links as marks alone on a phone
+(one row, the name only for a screen reader and on hover): it would keep the header's old height,
+but the owner asked for the links to wrap, which reads as their names shown. The tabs first, their own line,
+the links wrapping and the desktop unchanged are the owner's; the 960 px width (confirmed by the lead), `display: contents`, the compact pills and
+the width query over a landscape one are the author's.
+
 ## A project's tabs share one line with its links and state, and scroll there with a fade, no arrow buttons
 
 **Id:** 7c3e9a41-2b6d-4f08-9e5a-d1f4b2c87a30
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the maintainer's request in a direct chat, 2026-11-22 (screenshot at about 1590 px: the tabs and the links on two lines), the proposal agreed the same day; card tsk-dradpje67ak1
+**Source:** the maintainer's request in a direct chat, 2026-11-22 (screenshot at about 1590 px: the tabs and the links on two lines), the proposal agreed the same day; card tsk-dradpje67ak1; the phone width raised to 960 px by the owner's card tsk-v1hb8543hxa1, 2026-11-29
 **Revisit when:** the header gets another part in the tabs' line, a project gets so many links that they leave no room for the tabs on a desktop, the tab rows get arrow buttons after all, or the maintainer wants the block above the tabs on a phone
-**See:** views.md#on-a-phone-the-projects-links-are-one-row-that-scrolls-the-state-stands-beside-it — df210b31-e55a-47c9-93da-2d139e9ded89 — as of 2026-11-22
+**See:** views.md#on-a-phone-upright-or-on-its-side-the-tabs-keep-their-line-and-the-links-wrap-whole-under-them — 6db07445-b0db-4473-8e24-fc6bb3506ee6 — as of 2026-11-29
 
 The project's block of links, state, released mark and absence (`.project-state`) no longer stands
 at the right of the project switcher; it stands at the right of the project's tabs, behind its
@@ -3019,12 +3058,13 @@ put the click on another tab or none. The scroll, the fade and the wheel are mea
 row's start, so a right-to-left row is served too. On a desktop the row does not wrap: the tabs
 keep about two tabs' width (12rem), and where the block's full width would leave less, the block
 gives way, its links scrolling in their own row and the state going under them, still beside the
-tabs; the tabs stay at the header's bottom edge. At phone width (≤ 600 px) the row has two lines:
-the tabs scrolling in theirs, and the block a line of its own under them.
+tabs; the tabs stay at the header's bottom edge. On a phone, upright or on its side (≤ 960 px,
+600 px until tsk-v1hb8543hxa1), the row has two lines: the tabs scrolling in theirs, and the block
+a line of its own under them, its links wrapping (6db07445).
 
 **Reason:** the tabs and the links took two lines of the header on a desktop where one is enough
-once the tabs may scroll. The block moves whole, so the state stays beside the links (see the
-entry above) and the phone keeps its two lines. On a phone the block stands under the tabs, not
+once the tabs may scroll. The block moves whole, so the state stays beside the links and the
+phone keeps its two lines. On a phone the block stands under the tabs, not
 above them where the links and the state stood before, because that is their order in the page and
 so the order Tab reaches them: a flex `order` put the block above while the keyboard went to the
 tabs first (WCAG 2.4.3, review of PR #2115). One line, the scroll, the fade without arrows and the
