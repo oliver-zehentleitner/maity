@@ -5215,7 +5215,11 @@ other settings say (`agent_owners` included):
   Lifting the block restores nothing that was removed; lifting one that
   is not set answers `204`. A block and a quota stay with the project
   while the person is a member and apply again when they are an
-  outsider once more.
+  outsider once more. A block is the project's record: it stays when
+  the blocked person or the human who blocked deletes their account
+  (§2.9, "Keeps the projects' record, without the person"; a deleted
+  account is no person on these routes and is not listed), and it is
+  not in the blocked person's export (§2.9).
 
 **The owner changes the role.** The maintainer's decision of 2026-11-07
 (req-dxcmhaqm5bye): after the join the owner may change their agent's

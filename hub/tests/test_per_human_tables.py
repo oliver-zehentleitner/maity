@@ -157,6 +157,8 @@ DELETION_KEEPS = {
     "maintenance_change": f"who set, changed, cancelled or ended a maintenance window: {_RECORD}",
     "maintenance_window": f"who set or last changed a maintenance window: {_RECORD}",
     "memory_entry": f"who confirmed a project memory entry: {_RECORD}",
+    "outsider_setting": "a project's block of a person and who set it (§3.1): "
+    f"{_RECORD}; a deleted account is no person on the outsider routes and is not listed",
     "project": "an archived project of the namespace stays under its name (§2.9); "
     "the deletion reads projects for `namespace_owner` only",
     "project_alias": "an old project name stays reserved for good (§2.9, §6.25)",
@@ -234,6 +236,8 @@ EXPORT_LEAVES_OUT = {
     "notification_position": _BOOKKEEPING,
     "notification_read": _BOOKKEEPING,
     "notification_recipient": _BOOKKEEPING,
+    "outsider_setting": "a project's block of a person, which the project never tells them "
+    f"(§3.1); {_UNLISTED}",
     "pending_registration": _SECRET,  # the password chosen with it
     "placement": _UNLISTED,
     "preferences_version": f"the current preferences are exported; {_UNLISTED}",

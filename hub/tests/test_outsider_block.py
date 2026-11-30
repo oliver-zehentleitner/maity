@@ -493,6 +493,38 @@ def test_a_running_placement_on_their_runner_ends_detached(
     assert (row.active, row.closed_reason) == (None, "detached")
 
 
+def test_a_starting_placement_not_admitted_yet_ends_detached(world: World) -> None:
+    """Review N1: a placement that made no membership yet and that its runner reported
+    starting closes `detached` with its runner, not `withdrawn` as its creator's leaving."""
+    _attached(world)
+    placement = _placed(world, _own_profile(world.outsider))
+    picked = _pick_up(world, placement)
+    assert picked.status_code == 201, picked.text
+    starting = _report(world, placement["id"], "starting", 1)
+    assert starting.status_code in (200, 204), starting.text
+    _blocked(world)
+    row = _placement(world.engine, placement["id"])
+    assert (row.closing, row.closed_reason) == ("detached", None)
+    stopped = _report(world, placement["id"], "stopped", 2)
+    assert stopped.status_code in (200, 204), stopped.text
+    row = _placement(world.engine, placement["id"])
+    assert (row.active, row.closed_reason) == (None, "detached")
+
+
+def test_a_deleted_account_keeps_its_block_row_and_is_no_longer_listed(world: World) -> None:
+    """F7: a project's block is the project's record (§2.9 keeps it without the person): the
+    row stays with the account row, and a deleted account is neither listed nor named."""
+    _blocked(world)
+    with world.engine.begin() as conn:
+        conn.execute(
+            update(t.human).where(t.human.c.id == world.outsider.id).values(deleted_at=clock.now())
+        )
+    assert _item(world.owner) is None
+    assert world.owner.delete(f"{BLOCK}/block").status_code == 404
+    with world.engine.connect() as conn:
+        assert len(conn.execute(select(t.outsider_setting)).all()) == 1
+
+
 def test_the_events_never_reach_an_agent_of_the_blocked_person(
     world: World, make_client: ClientFactory
 ) -> None:

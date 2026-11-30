@@ -1161,7 +1161,16 @@ closes the attachments of their runners made while they were no member
 and sets the block, all in one transaction under the project's lock, every check made first.
 The runners are detached before the agents are removed, and a placement the detach left
 closing `detached` is not closed again as `membership_removed` by the removal, so it ends
-the uniform way (review A2949, F4). Only an active account is a person here, a suspended one
+the uniform way (review A2949, F4); nor closed again as `withdrawn` when it made no membership
+yet (N1). The block row is the project's record and stays when the blocked person or the
+admin who blocked deletes their account (§2.9, "keeps the projects' record, without the
+person"), as a claim request's owner or a runner attachment's author does: the account row
+stays, so `blocked_by` still resolves (as `Deleted account`), and a deleted account is no
+person on the outsider routes and is not listed, so the kept row acts on nobody. Deleting
+the rows instead was the other choice: it would erase which admin blocked whom from the
+project's record for no gain, since a deleted handle never comes back to an account. The
+export leaves the row out: a project tells nobody that they are blocked (§3.1) (F7).
+Only an active account is a person here, a suspended one
 included; one waiting for approval answers as no human and is not listed (F3).
 The block is a row of `outsider_setting`, keyed by (project, human), with `blocked_at` and
 `blocked_by`. A lift clears those two and keeps the row. The row has an `agents_max` column,

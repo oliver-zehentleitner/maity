@@ -1279,6 +1279,10 @@ def creator_left(
         t.placement.c.created_by == human_id,
         t.placement.c.membership_id.is_(None),
     ):
+        if placement.closing == "detached":
+            # Already ending the uniform way after its runner's detach in the same call (an
+            # outsider's block, §3.1, §15.4), as `membership_removed` keeps it (review N1).
+            continue
         withdraw_open_request(conn, placement, "the proposer left the project", actor)
         close_now(conn, placement, "withdrawn", actor, by)
 
