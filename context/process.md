@@ -2199,6 +2199,7 @@ every line that was missed.
 **Evidence:** inferred
 **Source:** card tsk-3t1tvkd5ktxs (plan approved by the team lead, the reasons below are the author's); `.github/workflows/ci.yml` (`web-e2e`, `join-smoke`), `web/requirements/e2e.in`, `web/Makefile`
 **Revisit when:** the CLI gets a hashed dev lock of its own (then that environment can serve), the hub's runtime lock stops constraining Playwright's dependencies (the e2e lock would then need its own environment), or pip installs from a standard lock (`pylock.toml`) without uv
+**See:** https://github.com/oliver-zehentleitner/maity — afbc9bc4-712e-4d6e-bf22-1a97ddb98c97 — as of 2026-11-30
 
 `web-e2e` installs the hub from `hub/requirements/runtime.txt` and `build.txt` and Playwright from
 `web/requirements/e2e.txt`, all with hashes, then the hub editable without build isolation.
@@ -2211,8 +2212,11 @@ and `join-smoke` ran `pip install -e cli`.
 
 **Reason:**
 - The hub's and the CLI's editable installs each need their build backend. With build isolation pip
-  fetches it for every run without a hash (hatchling with only a lower bound); without it, it comes
-  from a hashed lock.
+  fetches it for every run without a hash; without it, it comes from a hashed lock. (Revised
+  2026-11-30: this said "hatchling with only a lower bound". Since then the hub's `[build-system]`
+  pins hatchling exactly, as the CLI's pins setuptools, the hub context's entry
+  afbc9bc4-712e-4d6e-bf22-1a97ddb98c97; an isolated build still fetches it without a hash, so the
+  reason stands.)
 - The CLI's build backend is setuptools, pinned in `cli/requirements/release.txt`, which a lock-check
   holds equal to the CLI's `[build-system]`. That lock is compiled without the hub's pins, so it gets
   an environment of its own rather than meeting the hub's locks in one.
