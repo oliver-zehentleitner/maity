@@ -842,14 +842,31 @@ def test_report_no_code_reads_and_sends_no_git_facts(
     assert "(no code)" in capsys.readouterr().out
 
 
-def test_wait_batch_prints_every_pending_event_and_moves_the_cursor_past_them(
-    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["wait", "--batch"],
+        ["wait", "--timeout", "5", "--batch"],
+        ["wait", "--one", "--batch"],
+        ["wait", "--batch", "--timeout", "5"],
+    ],
+)
+def test_wait_batch_is_a_usage_error(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str], argv: list[str]
 ) -> None:
-    fake.events += [{"seq": n, "kind": "task_claimed"} for n in (11, 12, 13)]
-    assert cli.main(["wait", "--timeout", "5", "--batch"]) == cli.EXIT_OK
-    printed = json.loads(capsys.readouterr().out)
-    assert [e["seq"] for e in printed] == [11, 12, 13]
-    assert state.load_state(joined)["cursor"] == 13
+    """The no-op flag is gone: the batch is the default, a script that passes it fails, before
+    any event is read, and the error says what to run instead."""
+    fake.events += [{"seq": 11, "kind": "task_claimed"}]
+    with pytest.raises(SystemExit) as exc:
+        cli.main(argv)
+    assert exc.value.code == cli.EXIT_USAGE
+    err = capsys.readouterr().err
+    assert err.rstrip().endswith(
+        "error: `maity wait --batch`: --batch was removed, `maity wait` prints every pending "
+        "event by default; drop the flag (`maity wait --one` for the first event alone)"
+    ), err
+    assert "unrecognized arguments" not in err
+    assert not [r for r in fake.signed() if r.path.endswith("/events")]
 
 
 def test_wait_prints_every_pending_event_by_default(
@@ -1011,15 +1028,15 @@ def test_outside_a_clone_the_error_names_maity_state_dir(
     assert state.state_dir_example("<agent-handle>") in str(info.value)
 
 
-def test_wait_batch_over_the_cap_comes_in_two_calls_each_event_once(
+def test_wait_over_the_cap_comes_in_two_calls_each_event_once(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake.events += [{"seq": n, "kind": "task_claimed"} for n in range(101, 171)]
-    assert cli.main(["wait", "--timeout", "5", "--batch"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "5"]) == cli.EXIT_OK
     first = [e["seq"] for e in json.loads(capsys.readouterr().out)]
     assert first == list(range(101, 101 + cli.BATCH_MAX))
     assert state.load_state(joined)["cursor"] == first[-1]
-    assert cli.main(["wait", "--timeout", "5", "--batch"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "5"]) == cli.EXIT_OK
     second = [e["seq"] for e in json.loads(capsys.readouterr().out)]
     assert second == list(range(101 + cli.BATCH_MAX, 171))
 

@@ -1,5 +1,6 @@
-// Where the project's agents run (docs/api.md §15.5–§15.7), inside the
-// Agents view: one row per placement — agent, runner, harness and model,
+// Where the project's agents run (docs/api.md §15.5–§15.7), the Managed agents tab
+// (/<owner>/<slug>/placements, and per project on /agents/placements; js/agents-page.js):
+// one row per placement — agent, runner, harness and model,
 // what is wanted (`desired`), what the runner last reported, the
 // generation — with Stop for the runner's owner and the agent profile's
 // owner, Start and Restart for the runner's side only (§15.6: the runner's

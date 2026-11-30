@@ -2902,6 +2902,66 @@ files and credentials; separating them needs one user per agent (ssh
 - `mv -T` or other GNU-only guards against a directory at the path: the
   same portability problem as `install -D`.
 
+## The agents' side lists with POSIX `find` alone, capped as the runner's own walk, and calls `realpath` with no option
+
+**Id:** ea729cc9-b134-41e0-945f-f16e51ed13de
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-1xv8fjfzbh93 (the clean-up audit's finding 21: the remote listing used GNU's `find -printf`, and walked a `.git` whole before clonecheck counted it); card tsk-3kzcxy6j37xw (found while checking a review on #1933: busybox's `realpath` refuses `--`, so a start that needs agy's or Codex's sandbox failed on such a host); tests with a `find` and a `realpath` that refuse GNU's options and with busybox's `find`, `printf` and `realpath`, 2026-11-29; not run on a BSD or macOS host
+**See:** runner.md — 3edc329a-6a10-427d-a0a3-733127f14b20 — as of 2026-11-29
+**Revisit when:** clonecheck decides on an exact file size from the listing, a target host's `find` lacks `-exec … {} +` or `-size Nc`, the agents' side gets a listing op of the host's own `maity`, or a host's `realpath` resolves a path whose result then does not exist
+
+Where the agents run as another user or on an ssh host, the runner uses
+only what GNU's, BSD's, macOS's and busybox's userlands share.
+`AsUser.tree` and `AsUser.entries` there run one `find` with no `-printf`. Each entry is printed by
+printf(1) through `-exec … {} +` as kind, size and path, NUL-ended, in
+branches joined by `-o` without parentheses. A file's size is only known as
+empty or not (`-size 0c`), so the listing gives 0 or 1. `tree` takes no
+`-mindepth` and drops the start itself; `entries` keeps `-mindepth` and
+`-maxdepth`, which GNU, BSD, macOS and busybox all have. The direct side is
+clonecheck's `bounded_tree`, one walker for both. On the agents' side the
+runner reads the output as it comes and ends the command once one entry
+more than the cap (clonecheck's `TREE_MAX`) has come. A path is resolved
+there by one script in two forms: `realpath` with no option, a name that
+starts with `-` given as `./-…`. `REALPATHS` takes what the host's `realpath`
+takes (the workspaces root and a clone that may not be there yet, as the
+direct side resolves the clone without `strict`); `REALPATHS_STRICT`, for
+agy's binary, also refuses a result that does not exist (`[ -e ]`).
+
+**Reason:** `-printf` is GNU's own: BSD's, macOS's and busybox's `find`
+refuse it, so every start on such a host was refused as no plain clone.
+Busybox's `realpath` reads `--` as a path and has no `-e`; BSD's and macOS's
+take `--` but no `-e`. A resolved path that exists has every part existing,
+so `[ -e ]` asks what `realpath -e` and `os.path.realpath(strict=True)` ask.
+The strict form is not used for the credential listing: GNU's `realpath --`
+took a clone not yet made, and a strict check refused such a start
+(seen in a test of the agents' deny lists).
+POSIX `find` prints no size, and clonecheck needs only whether a
+placeholder file is empty: it reads `.git/config` again with its own bound
+and the same refusal wording. Busybox's `find` runs the last batch of an
+`-exec … +` only for one outside parentheses, so a version with
+parentheses printed nothing but the last branch there (seen in the test).
+A cap read on the runner's side is what a remote `find` can give: POSIX has
+no `-quit`.
+
+**Rejected alternatives:**
+- One `find` per entry type (`-type d`, `-type f`, `-type l`), the audit's
+  proposal: three or four walks, and still no way to tell an empty file.
+- `-exec … \;` per entry, or `stat` for the size: a process per entry,
+  and `stat`'s format options differ between GNU and BSD.
+- A listing op of the host's own `maity`, as the limit file has: an ssh
+  host's older `maity` would lack it, and the gain is the exact size,
+  which nothing decides on.
+- `realpath -m`, or `readlink -f` for the resolution: not every userland
+  has `-m`, and `readlink -f` answers for a missing last part as well.
+- clonecheck's `LOCAL` made the runner's `AsUser`, the audit's other
+  proposal: clonecheck runs in every `maity` command, on Windows too, and
+  would import the runner's modules for it; `Local.read` and `AsUser.read`
+  already share limitread, so only the walk was duplicated, and that is
+  one function now.
+
 ## On the ssh backend each host is a target that runs its own `maity`
 
 **Id:** 256e800f-3ddc-482e-b4ac-e6b09d69fe72
@@ -3899,14 +3959,47 @@ every call can run that way.
 - A copy of the check in the CLI beside the runner's: two lists of
   allowed keys drift apart.
 
+## A `REBASE_HEAD` a finished rebase left is a plain clone's entry
+
+**Id:** 0c10f470-b17b-4afa-89c2-69236e28eed9
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-mqetv83r9y9c (a placement on 2026-11-19 whose finished rebase left `.git/REBASE_HEAD`, refused as not plain, `report` and `checkpoint` blocked, the file not removable from the sandbox; its options a to c); `cli/src/maity/clonecheck.py` (`GIT_FILES`)
+**See:** runner.md#under-the-runner-maitys-own-git-runs-only-in-the-runners-clone-and-only-while-it-is-plain — b4a8030d-3b24-4b76-81cc-a84b0ca84c11 — as of 2026-11-29
+**Revisit when:** git starts reading anything but a commit from `REBASE_HEAD`, or maity's own git starts copying pseudo-refs from the clone
+
+`REBASE_HEAD` is in the list of top-level files a plain clone's `.git`
+may hold, beside `ORIG_HEAD` and `CHERRY_PICK_HEAD`, as a regular file
+only: a directory or a link in its place is refused as before. It is
+taken whether or not a rebase directory exists, since `rebase-merge/` and
+`rebase-apply/` were already a plain clone's entries.
+
+**Reason:** it is a pseudo-ref, a commit id git reads for `git show
+REBASE_HEAD` and the like, never configuration, a path or a program, and
+maity's own git copies only HEAD and the refs, so it does not read it at
+all. Refusing it blocked reporting over a file the agent could not remove.
+
+**Rejected alternatives:**
+- Taking it only while no `rebase-merge/` or `rebase-apply/` exists (the
+  card's option a): those directories are already taken, so the condition
+  would refuse the same harmless file only mid-rebase, with no gain.
+- The runner removing it at the placement's start (option b): a session
+  stays blocked until its next start, and the runner would delete one
+  more thing in the clone, where it removes only leftover worktrees today.
+- Allowing `git update-ref -d REBASE_HEAD` in the session's grant
+  (option c): a new git write for every placement, to clear a file that
+  is harmless where it is.
+
 ## A placement's leftover subagent worktree is removed, not tolerated, and only when it is the clone's own
 
 **Id:** a01035af-a4c1-4ab7-83a7-91670439fa50
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-gqk2gdxb4g73, 2026-11-19 (a Claude Code subagent's worktree-isolation leaves a git worktree at `.claude/worktrees/agent-<id>` inside the placement's clone, which registers its admin data so the clone reads as unsupported — "Worktrees are" — and refuses `maity report` and the next start before git runs; inside the harness sandbox the agent can remove neither the worktree nor `.claude/worktrees/*`, a protected path, so without help a session is stuck until a person cleans the host; a current Claude Code empties the worktree registration at session start, but a worktree a subagent makes mid-session lasts that session); the dispatcher's decision to remove rather than tolerate (option (a) over (b)), 2026-11-19
+**Source:** card tsk-gqk2gdxb4g73, 2026-11-19 (a Claude Code subagent's worktree-isolation leaves a git worktree at `.claude/worktrees/agent-<id>` inside the placement's clone, which registers its admin data so the clone reads as unsupported — "Worktrees are" — and refuses `maity report` and the next start before git runs; inside the harness sandbox the agent can remove neither the worktree nor `.claude/worktrees/*`, a protected path, so without help a session is stuck until a person cleans the host; a current Claude Code empties the worktree registration at session start, but a worktree a subagent makes mid-session lasts that session); the dispatcher's decision to remove rather than tolerate (option (a) over (b)), 2026-11-19; card tsk-9352edeh9r09 (audit round 3: the prune's own walk raised on a read-only directory a build tool leaves, so the supervisor logged "worktree prune skipped" and the clone stayed refused), reproduced in `tests/test_worktree.py` with 0555, 0500 and 0000 directories, 2026-11-29
 **See:** runner.md#under-the-runner-maitys-own-git-runs-only-in-the-runners-clone-and-only-while-it-is-plain — b4a8030d-3b24-4b76-81cc-a84b0ca84c11 — as of 2026-11-19
+**See:** runner.md#a-placements-scratch-lives-beside-its-clone-one-per-placement-and-is-never-kept — 03fee927-492a-4983-a4cc-738d192e26f0 — as of 2026-11-29
 **Verification:** corroborated
 **Revisit when:** the clone check starts tolerating a present worktree, a harness places a subagent's worktree somewhere other than the clone's own `.claude/worktrees/`, in-session self-service clearing of a leftover worktree is required, or the runner starts running git in an existing clone for anything
 
@@ -3932,7 +4025,14 @@ refusing the start. Having no git it cannot read whether a leftover holds
 uncommitted changes, so a restart's prune discards whatever is in the
 leftover worktree, including work a
 subagent did not merge; there is no in-session save, and a leftover found at
-a start is a past session's, with nobody to ask.
+a start is a past session's, with nobody to ask. A directory is removed by
+the same walk that removes a placement's scratch (`scratchop._empty`): the
+owner's access is given back to each directory before it is emptied, so a
+read-only cache a build tool left inside a worktree (Go's module cache is
+0555) does not stop it, and the name is checked against the emptied
+directory before it goes. One that still cannot be removed is left, named in
+the prune's `left` and in the runner's log beside what was removed, and the
+rest is pruned.
 
 When the clone check refuses over a worktree under `.claude/worktrees/`, the
 refusal tells the operator a restart clears it — but only when there is such
@@ -3975,6 +4075,10 @@ non-directory in that place, and anything else, is left.
 - The supervisor running git to clear the worktree: that is git in an
   existing clone, which runs the agent's code as the runner — the invariant
   the whole clone check rests on.
+- A walk of the prune's own (`os.fwalk` and `unlink`, as it had first): it
+  did not widen a read-only directory and raised out of the prune, the
+  stuck clone the prune exists to clear; two tree removals behaved
+  differently where one was already proven on the scratch.
 
 ## maity takes the clone's `.git` only as the directory the runner recorded
 
@@ -5518,7 +5622,7 @@ avatar`, `memory add --soul`, `task restricted set --file` and
 `join --join-file`; `maity gh`'s body file already did. It must be a
 regular file in the clone, outside `.git`, reached without a link, whose
 opened inode has exactly one link, of at most 10 MiB (1 MiB for an
-avatar). A refusal is a usage error before any call; the one of
+avatar, 65536 bytes for `maity gh`'s body file, `ghpr.BODY_MAX`). A refusal is a usage error before any call; the one of
 `task restricted set` names no part of the path, as its other refusals
 do not. stdin (`-`) stays where an option takes it. Text is decoded as
 before: UTF-8, newlines as `read_text` gives them, a leading byte order
@@ -6842,6 +6946,46 @@ backend.
 **Not built yet:** hiding a hand-installed `~/.claude/skills/keep-the-why`
 from placed sessions; `maity runner check` only warns about one, and ops
 removes them on the runner hosts.
+
+## The start prompt names the Keep the Why confirmation; the runner never confirms for the agent
+
+**Id:** f96ecd42-6c71-49b3-a133-9f7ec46d6dc9
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-7k4hr0dqep8b (the owner's report of 2026-11-19 and its three options) and its design note of 2026-11-29; `docs/api.md` §6.23 (what a confirmation means); `cli/src/maity/runner/adapters.py` (`START_PROMPT`)
+**Revisit when:** the hub carries a fixed owner instruction for Keep the Why with the join, as it does for subagents (then the start prompt's sentence may repeat it, or go); or §6.23 lets someone other than the instance confirm
+**See:** https://github.com/oliver-zehentleitner/maity — 918db873-56e9-4764-a547-e8d444dc50fd — as of 2026-11-29
+
+A fresh agent did not confirm Keep the Why before its deadline: the
+request reached it only in `maity resume`'s output, which it rightly read
+as tool output, so it asked its owner, and the owner got a missed-deadline
+request. The runner's start prompt, which a harness takes as its user's
+first message, now names the step: when the packet's Keep the Why block
+asks for the confirmation, invoke the skill as the block says, then run
+`maity ack keep-the-why` without asking first. The sentence names that one
+command literally; it does not tell the agent to do what `maity` prints.
+The prompt after a restart for silence does not repeat it.
+
+**Reason:** the instruction has to come from the side the agent trusts as
+its owner's, the same finding that put the subagent instruction into the
+join line (`context/trust.md`, 918db873). For a placement, that side is
+the start prompt; it is in the CLI alone and needs no contract change.
+
+**Rejected alternatives:**
+- The runner runs `maity ack keep-the-why` before the session starts: §6.23
+  makes the confirmation mean that the agent has loaded the skill, which
+  the runner's delivery does not show. It would also need §6.23 to let
+  another caller confirm.
+- A hub text in the packet saying "do what this block says": it stays
+  tool output, the very channel the agent was right not to obey, and it
+  would teach agents to follow `maity`'s output.
+- A fixed owner instruction stored with the join and printed as the
+  owner's words, as for subagents: it also reaches agents joined by hand,
+  but needs the contract (§3.1, §3.2, §5.2, §6.23), the hub's words and
+  the dashboard's copy; left to a card of its own. Until then
+  `docs/getting-started.md` gives the human the sentence to say with the
+  join line.
 
 ## A placement without room under its scratch gets a short TMPDIR of its own in `/tmp`
 

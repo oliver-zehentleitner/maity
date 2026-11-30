@@ -13,7 +13,7 @@ from __future__ import annotations
 import fnmatch
 from typing import Any
 
-from sqlalchemy import Connection, func, insert, select, update
+from sqlalchemy import Connection, func, insert, or_, select, update
 
 from maity_hub import clock, events, listening, namespace
 from maity_hub import tables as t
@@ -93,6 +93,101 @@ def administers(conn: Connection, project_id: str, human_id: str) -> bool:
         )
     ).first()
     return row is not None and has_scope(row.trust, row.role_base, "human", "members:admin")
+
+
+def owner_is_member(conn: Connection, project_id: str, owner_id: str | None) -> bool:
+    """Whether the runner's owner holds an active membership in the project."""
+    return owner_id is not None and _membership_id(conn, project_id, owner_id) is not None
+
+
+def repository_for(conn: Connection, project: Any, owner_id: str | None) -> str | None:
+    """The project's repository URL as a runner owned by `owner_id` reads it (§15.8): `null`
+    to a runner whose owner is no member of the project while the hub's last look did not find
+    the repository public, since an outsider never reads that URL (§2.3; the contract
+    arbiter's ruling of 2026-11-29 on tsk-s80r0zyp5ya3, Q1). `project` carries `id`,
+    `repository_url` and `repository_public`."""
+    url: str | None = project.repository_url
+    if project.repository_public is True or owner_is_member(conn, project.id, owner_id):
+        return url
+    return None
+
+
+def may_attach(conn: Connection, project: Any, human_id: str) -> bool:
+    """Whether the human may attach a runner of their own to the project now (§15.4, "The
+    runner's owner chooses its projects"): the right to place an agent of their own there —
+    `members:admin`, or trust `member` while `policy.member_agents` is `on`, or, for a human
+    who is no member, the project taking outsiders' agents (`outsiders.joins_open`)."""
+    from maity_hub import outsiders  # it reads the public pages' modules at call time
+
+    row = conn.execute(
+        select(t.membership.c.trust, t.membership.c.role_base).where(
+            t.membership.c.project_id == project.id,
+            t.membership.c.human_id == human_id,
+            t.membership.c.active.is_(True),
+        )
+    ).first()
+    if row is None:
+        return outsiders.joins_open(conn, project)
+    if has_scope(row.trust, row.role_base, "human", "members:admin"):
+        return True
+    return bool(row.trust == "member" and project.member_agents == "on")
+
+
+def close_outsiders(conn: Connection, project_id: str, actor: Actor | None) -> None:
+    """When the project no longer takes outsiders' agents (`outsiders.joins_open`: the opt-in
+    withdrawn, or no longer public for outsiders), every active attachment of a runner whose
+    owner is no member closes, as a detach by the hub, and its placements end the uniform way
+    (`detached`): the contract arbiter's ruling of 2026-11-29 on tsk-s80r0zyp5ya3, Q3 (§15.4,
+    "A runner whose owner is no member"). A member's attachment stays (stay-plus-check)."""
+    from maity_hub import outsiders, placements
+
+    project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
+    if outsiders.joins_open(conn, project):
+        return
+    rows = conn.execute(
+        select(
+            t.runner_attachment.c.runner_id,
+            t.runner_attachment.c.attached_at,
+            t.runner.c.owner_id,
+        )
+        .join(t.runner, t.runner.c.id == t.runner_attachment.c.runner_id)
+        .where(
+            t.runner_attachment.c.project_id == project_id,
+            t.runner_attachment.c.active.is_(True),
+        )
+        .order_by(t.runner_attachment.c.runner_id)
+    ).all()
+    for found in rows:
+        if owner_is_member(conn, project_id, found.owner_id):
+            continue
+        # A member's attachment stays when its owner leaves (§15.4), also past a later policy
+        # write that runs this sweep (review A2884 P2b): only an attachment its owner made as
+        # an outsider closes.
+        if _attached_as_member(conn, project_id, found.owner_id, found.attached_at):
+            continue
+        if detach(conn, project_id, found.runner_id, None) is not None:
+            placements.detached(conn, project_id, found.runner_id, actor, None)
+
+
+def _attached_as_member(
+    conn: Connection, project_id: str, owner_id: str | None, attached_at: Any
+) -> bool:
+    """Whether the runner's owner held a membership of the project when the attachment was
+    made: one joined by then and not removed before it."""
+    if owner_id is None:
+        return False
+    m = t.membership.c
+    found = conn.execute(
+        select(m.id)
+        .where(
+            m.project_id == project_id,
+            m.human_id == owner_id,
+            m.joined_at <= attached_at,
+            or_(m.removed_at.is_(None), m.removed_at >= attached_at),
+        )
+        .limit(1)
+    ).first()
+    return found is not None
 
 
 def presence(row: Any, is_listening: bool) -> str:
@@ -285,11 +380,14 @@ def load_runner(conn: Connection, runner_id: str, viewer_id: str | None) -> dict
 
 
 def visible_to(conn: Connection, runner: Any, human_id: str) -> bool:
-    """The owner, or `members:admin` in a project the runner is attached to (§15.3)."""
+    """The owner, or `members:admin` in a project the runner is attached to where its owner
+    is a member: a runner whose owner is no member is shown to its owner alone (§15.3, §15.4
+    "A runner whose owner is no member"; ruling Q2)."""
     if runner.owner_id == human_id:
         return True
     return any(
         administers(conn, project_id, human_id)
+        and owner_is_member(conn, project_id, runner.owner_id)
         for project_id in attached_project_ids(conn, runner.id)
     )
 
@@ -318,6 +416,8 @@ def attachment_view(
 ) -> dict[str, Any]:
     runner = conn.execute(select(t.runner).where(t.runner.c.id == row.runner_id)).one()
     slug = namespace.name_of(conn, row.project_id)
+    if viewer_id != runner.owner_id and not owner_is_member(conn, row.project_id, runner.owner_id):
+        capabilities = False  # its owner's alone (§15.4, "A runner whose owner is no member")
     return {
         "id": row.id,
         "runner": runner_view(conn, runner, viewer_id, capabilities=capabilities),
@@ -345,9 +445,15 @@ def active_attachment(conn: Connection, project_id: str, runner_id: str) -> Any:
     ).first()
 
 
-def attach(conn: Connection, project_id: str, runner_id: str, by: str) -> tuple[Any, bool]:
-    """Attach under the project lock: (the active attachment, whether it is new)."""
-    events.lock_project(conn, project_id)
+def attach(conn: Connection, project_id: str, runner_id: str, by: str) -> tuple[Any | None, bool]:
+    """Attach under the project lock: (the active attachment, whether it is new), or
+    (None, False) when `by` may not attach a runner of their own there now (`may_attach`),
+    decided from the project row read under that same lock. So an attach and the sweep that
+    closes outsiders' attachments (`close_outsiders`, under the lock too) never pass each other:
+    either the attach sees the project closed, or the sweep sees the new attachment (§15.4)."""
+    project = events.lock_project(conn, project_id)
+    if not may_attach(conn, project, by):
+        return None, False
     existing = active_attachment(conn, project_id, runner_id)
     if existing is not None:
         return existing, False
@@ -369,9 +475,9 @@ def attach(conn: Connection, project_id: str, runner_id: str, by: str) -> tuple[
     return row, True
 
 
-def detach(conn: Connection, project_id: str, runner_id: str, by: str) -> Any:
+def detach(conn: Connection, project_id: str, runner_id: str, by: str | None) -> Any:
     """Detach under the project lock; returns the closed attachment, or None if there
-    was no active one."""
+    was no active one. `by` None: the hub's own detach (§15.4), naming no actor."""
     events.lock_project(conn, project_id)
     existing = active_attachment(conn, project_id, runner_id)
     if existing is None:
@@ -388,7 +494,12 @@ def detach(conn: Connection, project_id: str, runner_id: str, by: str) -> Any:
 
 
 def _announce(
-    conn: Connection, project_id: str, runner_id: str, attachment_id: str, kind: str, by: str
+    conn: Connection,
+    project_id: str,
+    runner_id: str,
+    attachment_id: str,
+    kind: str,
+    by: str | None,
 ) -> None:
     slug = namespace.name_of(conn, project_id)
     events.emit(

@@ -1179,7 +1179,10 @@ pull_requests = true
 ```
 
 The agents then run `maity gh pr create --title <title> --body-file <file>`
-(or `--body <text>`, with `--base`, `--head`, `--draft`) and
+(or `--body <text>`, with `--base`, `--head`, `--draft`; the body at
+most 65536 bytes, the forge's limit; the other files maity reads for a
+placed agent may have 10 MiB, except the image of `maity profile avatar`,
+1 MiB) and
 `maity gh pr view [<number> | <branch>] [--json <fields>] [--comments]`.
 Without `--json`, `pr view` prints the number, title, state, branches,
 author, link and description as text (and the comments with

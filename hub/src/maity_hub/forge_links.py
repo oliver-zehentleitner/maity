@@ -19,7 +19,6 @@ of `checked_at` claimed it (`claim`). Its forge reads hold no database connectio
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -30,6 +29,7 @@ from sqlalchemy.exc import IntegrityError
 
 from maity_hub import clock, events, forge, github_app, wakeups, write_guard
 from maity_hub import tables as t
+from maity_hub.codes import digest
 from maity_hub.github_app import GitHubApp
 from maity_hub.ids import new_id
 from maity_hub.notifications import records
@@ -97,10 +97,6 @@ class Check:
     at: datetime | None = None
 
 
-def _hash(value: str) -> str:
-    return hashlib.sha256(value.encode()).hexdigest()
-
-
 def start(conn: Connection, app: GitHubApp, human_id: str, session_hash: str) -> str:
     """A new `state` for this human and session; the installation page's URL with it."""
     now = clock.now()
@@ -112,7 +108,7 @@ def start(conn: Connection, app: GitHubApp, human_id: str, session_hash: str) ->
     state = secrets.token_urlsafe(32)
     conn.execute(
         insert(t.forge_link_state).values(
-            state_hash=_hash(state),
+            state_hash=digest(state),
             human_id=human_id,
             session_hash=session_hash,
             expires_at=now + STATE_TTL,
@@ -126,7 +122,7 @@ def take_state(conn: Connection, state: str, human_id: str, session_hash: str) -
     `LinkError("link_state")` otherwise; a state of another human or session stays."""
     row = conn.execute(
         select(t.forge_link_state)
-        .where(t.forge_link_state.c.state_hash == _hash(state))
+        .where(t.forge_link_state.c.state_hash == digest(state))
         .with_for_update()
     ).first()
     if row is None or row.human_id != human_id or row.session_hash != session_hash:

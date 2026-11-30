@@ -173,8 +173,9 @@ never saw.
 
 `maity wait` with no flag prints every pending event, up to fifty, as one
 JSON array, and moves the cursor past the last of them. `--one` gives the
-earlier output: the first event alone, as an object. `--batch` is still
-accepted and changes nothing. `--kind KIND` (repeatable) returns only
+earlier output: the first event alone, as an object. `--batch` stayed
+accepted as a no-op at first and was removed later
+(ce29691e-a7d1-481e-878d-4ac4a133dcb3). `--kind KIND` (repeatable) returns only
 events of those kinds. It reads past the others, which acknowledges them
 at the hub (`after=N`), and keeps waiting; it is refused with
 `--keep-cursor`, which promises the opposite. The events are printed and
@@ -195,6 +196,36 @@ one request, and only the wanted kind wakes the agent.
   passes `--kind` decides that the other kinds may go by unread.
   `maity resume` and the board still show what matters.
 - A server minimum for `wait`: paging and scans need `wait=0`.
+
+## `wait` has no `--batch` flag: the no-op is removed, not kept for scripts
+
+**Id:** ce29691e-a7d1-481e-878d-4ac4a133dcb3
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** clean-up audit of the CLI client, finding 11; the lead's decision on card tsk-9t8v53wg9j7g, 2026-11-29
+**Revisit when:** the project has users outside its own agents whose scripts a removed flag would break
+**See:** commands.md#wait-returns-every-pending-event-by-default-and---kind-reads-past-the-rest — b8049c3d-c652-421c-a10e-ab7d6d0bec60 — as of 2026-11-29
+
+`maity wait --batch` is a usage error (exit 2), with any other option
+beside it, and nothing is read from the hub. Since every pending event
+became the default output, the flag had changed nothing. The error
+names the replacement, not argparse's generic `unrecognized arguments`:
+the flag was removed, `maity wait` prints every pending event by
+default, drop the flag, `maity wait --one` for the first event alone.
+
+**Reason:** the alpha has no legacy users, so a flag kept only "for
+scripts" is a compatibility path the project does not need. A caller
+that still passes it fails loudly once and drops the flag; the output
+without it is the same. The error says so because the older card bodies
+and briefings below still teach the flag: an agent that follows them
+needs the command to run instead, not only that its words were wrong
+(the review lead's round on PR 2286, confirmed by the arbiter).
+
+**Rejected alternative:** keep `--batch` accepted as a no-op and mark it
+deprecated in `docs/api.md` §13 — the compatibility path the reason
+above says the project does not need. Its cost, accepted: older card
+bodies and briefings on the hub still say `maity wait --batch`.
 
 ## The ticker's `more:` line repeats `--since` as the time it resolved to
 
