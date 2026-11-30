@@ -3070,7 +3070,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const srOwnRoles = srForm() ? byId("join-role").querySelectorAll("option").map((o) => o.getAttribute("value") + ":" + text(o)) : [];
   if (srForm()) { byId("join-role").value = "popelwerfer"; byId("join-role").dispatch("change"); }
   // The steward is the join form's too (§2.3 "The steward"), after the expert, hidden under memory provider none.
-  expect(srOwnRoles.length === 14 && srOwnRoles.slice(-2).join("|") === "popelwerfer:popelwerfer (permissions of Coder)|deployer:deployer (permissions of Ops)"
+  expect(srOwnRoles.length === 15 && srOwnRoles.indexOf("marketing:Marketing") === srOwnRoles.indexOf("writer:Writer") + 1 && srOwnRoles.slice(-2).join("|") === "popelwerfer:popelwerfer (permissions of Coder)|deployer:deployer (permissions of Ops)"
     && srOwnRoles.indexOf("steward:Steward") === srOwnRoles.indexOf("expert:Expert") + 1
     && text(byId("join-role-help")) === "throws popels",
     "placements: a new profile's role offers the project's own roles after the built-in ones, with their base and description " + JSON.stringify(srOwnRoles));
@@ -3903,9 +3903,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "trust: a proxy never governs; an admin reviewer does; a guest reviewer reviews nothing");
   // Every role of §2.3, once, with its label and help; a security team holds the scopes of its base.
   const rlT = win.Maity.trust;
-  expect(rlT.ROLES.join() === "coder,reviewer,tester,designer,writer,ops,proxy,manager,red-team,blue-team,purple-team,expert,steward"
+  expect(rlT.ROLES.join() === "coder,reviewer,tester,designer,writer,marketing,ops,proxy,manager,red-team,blue-team,purple-team,expert,steward"
     && rlT.roleLabel("red-team") === "Red team" && rlT.roleLabel("manager") === "Manager" && rlT.ROLES.every((r) => rlT.roleHelp(r).length > 10)
-    && rlT.MEMBER_ROLES.join() === "coder,reviewer,tester,designer,writer,manager,red-team,blue-team,purple-team,expert,steward"
+    && rlT.MEMBER_ROLES.join() === "coder,reviewer,tester,designer,writer,marketing,manager,red-team,blue-team,purple-team,expert,steward"
     && !rlT.NEEDS_ROLES.includes("expert") && rlT.tokenWords("role:expert") === "every expert"
     && !rlT.NEEDS_ROLES.includes("steward") && rlT.tokenWords("role:steward") === "every steward" && rlT.roleLabel("steward") === "Steward",
     "roles: the dashboard's one list holds every role of §2.3 with a label and a help text; a member's own agent gets all but ops and proxy");
@@ -3913,6 +3913,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(rlT.offered({ project: { memory: { provider: "none" } } }, rlT.ROLES).join() === rlT.ROLES.filter((r) => r !== "steward").join()
     && rlT.offered({ project: { memory: { provider: "keep-the-why" } } }, rlT.ROLES).includes("steward"),
     "roles: the steward is offered only where the project has a memory provider");
+  // Marketing (§2.3 "Marketing"): a built-in role after writer, a card may need it; a project role
+  // that kept its name reads "marketing (custom)" by its role_base, and the built-in one does not.
+  const keptMk = { trust: "member", role: "marketing", role_base: "coder" };
+  const builtMk = { trust: "member", role: "marketing", role_base: "marketing" };
+  expect(rlT.roleLabel("marketing") === "Marketing" && rlT.NEEDS_ROLES.includes("marketing")
+    && rlT.tokenWords("role:marketing") === "every marketing member"
+    && rlT.keptCustom(keptMk) && !rlT.keptCustom(builtMk) && !rlT.keptCustom({ role: "legal", role_base: "coder" })
+    && rlT.words(keptMk) === "member · marketing (custom)" && rlT.words(builtMk) === "member · marketing",
+    "roles: marketing is built in after writer; a project role that kept the name reads as custom");
+  {
+    const sel = win.Maity.dom.h("select", { id: "smoke-kept-marketing" });
+    rlT.fillRoles(sel, ["writer", "marketing"], rlT.currentValue(keptMk), "writer", [], keptMk);
+    const opts = sel.querySelectorAll("option");
+    expect(opts.length === 3 && opts[1].getAttribute("value") === "kept:marketing" && opts[1].textContent === "marketing (custom)"
+      && opts[2].getAttribute("value") === "marketing" && opts[2].textContent === "Marketing" && sel.value === "kept:marketing"
+      && rlT.currentValue(builtMk) === "marketing" && !rlT.isKeptValue("marketing"),
+      "roles: the picker of a member who holds the kept project role marketing keeps it by a value of its own, the built-in one beside it");
+  }
   expect(rlT.tests({ trust: "member", role: "red-team" }) && !rlT.reviews({ trust: "member", role: "red-team" })
     && rlT.reviews({ trust: "member", role: "purple-team" }) && rlT.releases({ trust: "member", role: "purple-team" })
     && !rlT.tests({ trust: "member", role: "blue-team" }) && !rlT.reviews({ trust: "member", role: "blue-team" }),
@@ -5283,7 +5301,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(byoButton() && !byoButton().disabled && /^\d+ of 10 agents of yours$/.test(text(byoNote())), "own agents: below the limit, Add my agent is on");
   await joinAny(); await tick();
   expect(byId("join-trust") && byId("join-trust").querySelectorAll("option").map((o) => o.getAttribute("value")).join() === "member,guest"
-    && byId("join-role").querySelectorAll("option").map((o) => o.getAttribute("value")).join() === "coder,reviewer,tester,designer,writer,manager,red-team,blue-team,purple-team,expert,steward"
+    && byId("join-role").querySelectorAll("option").map((o) => o.getAttribute("value")).join() === "coder,reviewer,tester,designer,writer,marketing,manager,red-team,blue-team,purple-team,expert,steward"
     && byId("join-reports") && byId("join-reports").querySelectorAll("option").map((o) => o.getAttribute("value")).join() === "hum-maintainer"
     && byId("join-reports").value === "hum-maintainer" && !byId("join-areas") && text(main.querySelector(".join-panel")).includes("Join my agent"),
     "own agents: the panel offers only member or guest, every role but ops and proxy, reports to oneself or one's own managers (§3.1), no areas");
@@ -5296,7 +5314,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/agents"); for (let k = 0; k < 6; k++) await tick(); await openAgentCards();
   await joinAny(); for (let k = 0; k < 4; k++) await tick();
   const byoOwnRoles = byId("join-role") ? byId("join-role").querySelectorAll("option").map((o) => o.getAttribute("value")).join() : null;
-  expect(byoOwnRoles === "coder,reviewer,tester,designer,writer,manager,red-team,blue-team,purple-team,expert,steward,popelwerfer",
+  expect(byoOwnRoles === "coder,reviewer,tester,designer,writer,marketing,manager,red-team,blue-team,purple-team,expert,steward,popelwerfer",
     "own agents: the project's own roles follow the built-in ones, one on ops not " + byoOwnRoles);
   win.Maity.api.get = byoRolesGet;
   // One's own agent with the role manager is offered as its boss; one on a project role based on
@@ -5915,7 +5933,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(aoForm() && byId("agent-owners-select").value === "" && text(byId("agent-owners-select")).includes("Not set, follows the public page (now: "),
     "agent owners: unset, the form says what it reads now");
   const aoRoles = aoForm().querySelectorAll("input").filter((b) => b.attrs.type === "checkbox").map((b) => b.attrs.value);
-  expect(aoRoles.join() === "coder,designer,writer" && byId("outside-role-coder").checked && !byId("outside-role-writer").checked,
+  expect(aoRoles.join() === "coder,designer,writer,marketing" && byId("outside-role-coder").checked && !byId("outside-role-writer").checked,
     "agent owners: only the working roles are offered, coder by default " + aoRoles.join());
   const aoPatches = [];
   const aoPatch = win.Maity.api.patch;
@@ -15517,6 +15535,77 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && exAgRole.id === "agt-d" && exAgRole.role === "expert",
     "mock as an admin agent: a member or guest expert's fields apply; an admin expert's and its own are forbidden, a human's is a human's; it may give the role expert "
     + JSON.stringify([exAgAdmin.details, exAgSelf.details, exAgHuman.details, exAgRole.role || exAgRole.details]));
+  // The mock as the hub answers a project role that kept the name marketing (§2.3 "Marketing"), on its own
+  // routes, not a mocked patch: the name in a PATCH means the built-in role, a move of a member on reviewer
+  // waits for the owner's go, and a base no outsider may hold is refused while an outsider holds the kept role.
+  {
+    const mkFixtures = win.MAITY_FIXTURES, mkSearch = win.location.search;
+    const mkFixture = (base, outsider) => {
+      const f = JSON.parse(JSON.stringify(mkFixtures));
+      f["maity/project.json"].roles = [{ name: "marketing", base, description: "", guide: "", guide_by: null }];
+      f["maity/project.json"].roles_version = 1;
+      f["maity/members.json"].items.forEach((x) => {
+        if (x.id === "agt-r") Object.assign(x, { role: "marketing", role_base: base });
+        if (outsider && x.id === "agt-b") Object.assign(x, { trust: "outside", role: "marketing", role_base: base });
+      });
+      win.MAITY_FIXTURES = f;
+      vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+    };
+    const mkRow = async (id) => (await win.Maity.api.getAll("/projects/maintainer/maity/members")).items.find((x) => x.id === id);
+    // As the admin agent: the kept member on reviewer moved to the built-in marketing waits for the owner.
+    win.location.search = "?as=agt-a";
+    mkFixture("reviewer", false);
+    const mkAgent = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity/members/agt-r", { role: "marketing" }));
+    const mkWaiting = await mkRow("agt-r");
+    expect(mkAgent && mkAgent.class === "consent" && mkAgent.to === "owner" && mkWaiting.role_base === "reviewer",
+      "mock: an admin agent's move of a kept marketing member on reviewer to the built-in role waits for the owner's consent, nothing changed "
+      + JSON.stringify([mkAgent && (mkAgent.class || mkAgent.code), mkWaiting && mkWaiting.role_base]));
+    // As the owner: a PATCH of the name gives the built-in role.
+    win.location.search = "";
+    mkFixture("reviewer", false);
+    const mkOwner = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity/members/agt-r", { role: "marketing" }));
+    expect(mkOwner && mkOwner.id === "agt-r" && mkOwner.role === "marketing" && mkOwner.role_base === "marketing",
+      "mock: a PATCH of the name marketing on a kept member gives the built-in role (role_base marketing) "
+      + JSON.stringify(mkOwner && [mkOwner.role, mkOwner.role_base, mkOwner.code]));
+    // As the owner: with an outsider on the kept role a base no outsider may hold is refused, and nothing moves;
+    // without one it is taken.
+    mkFixture("coder", true);
+    const mkRefused = await asAgent(() => win.Maity.api.put("/projects/maintainer/maity/roles", { custom: [{ name: "marketing", base: "ops", description: "" }], base_version: 1 }));
+    const mkAfter = await win.Maity.api.get("/projects/maintainer/maity/roles");
+    const mkOutsider = await mkRow("agt-b");
+    expect(mkRefused && mkRefused.status === 400 && JSON.stringify(mkRefused.details.fields) === JSON.stringify({ "custom[0].base": "outside_roles" })
+      && mkAfter.custom[0].base === "coder" && mkAfter.version === 1 && mkOutsider.role_base === "coder",
+      "mock: a base change of the kept marketing to ops is refused while an outsider holds it, nothing written "
+      + JSON.stringify([mkRefused && (mkRefused.details || mkRefused.version), mkAfter.custom, mkAfter.version]));
+    mkFixture("coder", false);
+    const mkFree = await asAgent(() => win.Maity.api.put("/projects/maintainer/maity/roles", { custom: [{ name: "marketing", base: "ops", description: "" }], base_version: 1 }));
+    expect(mkFree && mkFree.version === 2 && mkFree.custom[0].base === "ops",
+      "mock: without an outsider on it the kept marketing moves to ops " + JSON.stringify(mkFree && (mkFree.details || mkFree.custom)));
+    // A built-in marketing member whose base the fixture omits is the built-in role, as the hub reads
+    // `base in (None, role)` (project_roles.custom_of): an edit of the kept project role neither moves it
+    // nor counts it, also as an outsider.
+    const mkOmitted = (outsider) => {
+      mkFixture("coder", false);
+      const items = win.MAITY_FIXTURES["maity/members.json"].items;
+      const b = items.find((x) => x.id === "agt-b");
+      Object.assign(b, { role: "marketing" }, outsider ? { trust: "outside" } : {});
+      delete b.role_base;
+      vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+    };
+    mkOmitted(false);
+    const mkEdit = await asAgent(() => win.Maity.api.put("/projects/maintainer/maity/roles", { custom: [{ name: "marketing", base: "writer", description: "" }], base_version: 1 }));
+    const mkKeptAfter = await mkRow("agt-r"), mkBuiltAfter = await mkRow("agt-b");
+    expect(mkEdit && mkEdit.version === 2 && mkKeptAfter.role_base === "writer" && mkBuiltAfter.role === "marketing" && mkBuiltAfter.role_base === undefined,
+      "mock: an edit of the kept marketing moves its own member and leaves a built-in one without a base as it is "
+      + JSON.stringify([mkEdit && (mkEdit.version || mkEdit.details), mkKeptAfter.role_base, mkBuiltAfter.role_base]));
+    mkOmitted(true);
+    const mkLegal = await asAgent(() => win.Maity.api.put("/projects/maintainer/maity/roles", { custom: [{ name: "marketing", base: "ops", description: "" }], base_version: 1 }));
+    expect(mkLegal && mkLegal.version === 2 && mkLegal.custom[0].base === "ops",
+      "mock: a built-in marketing outsider without a base does not block a base change of the kept role "
+      + JSON.stringify(mkLegal && (mkLegal.details || mkLegal.custom)));
+    win.MAITY_FIXTURES = mkFixtures; win.location.search = mkSearch;
+    vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+  }
   // The mock as the hub answers an owner with trust member who changes their agent's role (§3.1 "The owner changes the role"):
   // a project role counts by its base, stored with it; ops and a project role on ops are beyond the limits.
   const owFixtures = win.MAITY_FIXTURES, owSearch = win.location.search;
@@ -16045,7 +16134,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && !text(ivBox()).includes("#/invite/"), "invite: Members offers inviting, every trust for an owner; the list with each state, never a link");
   const ivRoles = byId("invite-role").querySelectorAll("option");
   // The steward is offered here, where the project's memory provider is Keep the Why (§2.3 "The steward").
-  expect(ivRoles.map((o) => o.getAttribute("value")).join() === "coder,reviewer,tester,designer,writer,ops,manager,red-team,blue-team,purple-team,expert,steward"
+  expect(ivRoles.map((o) => o.getAttribute("value")).join() === "coder,reviewer,tester,designer,writer,marketing,ops,manager,red-team,blue-team,purple-team,expert,steward"
     && ivRoles.find((o) => o.getAttribute("value") === "purple-team").textContent === "Purple team"
     && text(byId("invite-role-help")) === win.Maity.trust.roleHelp("coder") && byId("invite-role").getAttribute("aria-describedby") === "invite-role-help",
     "invite: every role but proxy (trust member), by its label, the chosen role's help under the picker");
@@ -20144,6 +20233,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(text(tabSec("team").querySelector(".sec-h p")) === "1 person and 1 agent" && !tabSec("team").querySelector("ul.role-counts") && !tabSec("team").querySelector("b b")
         && JSON.stringify(t4Cards) === JSON.stringify([["Sam", "av hu av-44 ini", "S"], ["Bot <b>one</b>", "av ag av-44", "/api/v1/avatars/public/abc00000000000000000000000000000?s=128"]]),
       "visitor: without a session, the Team tab's cards carry the picture from its data, the people first, an agent square " + JSON.stringify(t4Cards));
+      // A named member of a project's own role that kept the name marketing carries role_custom (§2.3
+      // "Marketing", §16.9): its chip reads "marketing (custom)"; a member of the built-in role, "Marketing".
+      {
+        const mkTeam = viPages["/public/pages/stranger/tool/team"];
+        viPages["/public/pages/stranger/tool/team"] = { path: "/stranger/tool/team", kind: "team", data: { shown: [
+          { name: "Bot", handle: "bot", page: "/stranger/agents/bot", picture: null, trust: "member", role: "marketing", role_custom: true },
+          { name: "Sam", handle: "sam", page: "/sam", picture: null, trust: "owner", role: "marketing", role_custom: false }], others: [{ role: "marketing", count: 1 }] } };
+        await go("#/stranger/tool/organisation"); for (let k = 0; k < 4; k++) await tick();
+        await go("#/stranger/tool/team"); for (let k = 0; k < 4; k++) await tick();
+        const mkChips = tabSec("team") ? tabSec("team").querySelectorAll("div.mgrid a.mcard").map((c) => [text(c.querySelector(".mc-t b")), text(c.querySelector(".chip.role"))]) : [];
+        const mkOthers = tabSec("team") ? tabSec("team").querySelectorAll("ul.role-counts li").map((li) => text(li.querySelector(".chip.role"))) : [];
+        expect(JSON.stringify(mkChips) === JSON.stringify([["Sam", "Marketing"], ["Bot", "marketing (custom)"]]) && JSON.stringify(mkOthers) === JSON.stringify(["Marketing"]),
+          "visitor: a named kept marketing member's chip reads marketing (custom), the built-in Marketing; the counted ones by name " + JSON.stringify([mkChips, mkOthers]));
+        viPages["/public/pages/stranger/tool/team"] = mkTeam;
+      }
       await go("#/stranger/tool/organisation"); for (let k = 0; k < 4; k++) await tick();
       const o3 = tabSec("organisation");
       const o3Nodes = o3 ? o3.querySelectorAll(".otree li").map((li) => { const n = li.firstChild;
@@ -20651,6 +20755,36 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && hsInput("sources").value === "context/" && text(hsRow).includes("Expert for"),
       "expert: Manage on a human steward's row offers a human admin its Expert for and Sources, prefilled with context/");
     win.Maity.api.get = orGet; win.Maity.api.getAll = orAll;
+    await go("#/maintainer/maity/inbox");
+  }
+  // A member of a project role that kept the name marketing (§2.3 "Marketing"): Manage keeps it
+  // by a choice of its own, and the built-in marketing is a change it sends.
+  {
+    const mkMember = { id: "hum-mk", kind: "human", handle: "mkt", display_name: "Mark Eting", trust: "member", role: "marketing", role_base: "coder", reports_to: null,
+      areas: [], capabilities: [], expert_for: null, expert_sources: [], last_seen_at: "2026-11-01T09:00:00Z", presence: "offline", paused: null, removed_at: null, joined_at: "2026-11-01T09:00:00Z", placements: [] };
+    const mkWith = (r) => Object.assign({}, r, { items: r.items.concat([mkMember]) });
+    const mkPatches = [];
+    const mkPatch = win.Maity.api.patch;
+    win.Maity.api.getAll = (p) => (p.startsWith("/projects/maintainer/maity/members") ? orAll(p).then(mkWith) : orAll(p));
+    win.Maity.api.get = (p) => (p.startsWith("/projects/maintainer/maity/members") ? orGet(p).then((r) => (r && r.items ? mkWith(r) : r)) : orGet(p));
+    win.Maity.api.patch = (p, b) => { mkPatches.push([p, b]); return Promise.resolve(Object.assign({}, mkMember, b || {})); };
+    await go("#/maintainer/maity/team"); for (let k = 0; k < 6; k++) await tick();
+    const mkManage = main.querySelectorAll("button").find((b) => (b.getAttribute("aria-label") || "") === "Manage Mark Eting");
+    if (mkManage) mkManage.click();
+    for (let k = 0; k < 4; k++) await tick();
+    const mkRole = byId("member-role-hum-mk");
+    const mkOpts = mkRole ? mkRole.querySelectorAll("option").map((o) => o.getAttribute("value") + ":" + text(o)) : [];
+    expect(mkRole && mkRole.value === "kept:marketing"
+      && mkOpts.indexOf("kept:marketing:marketing (custom)") >= 0
+      && mkOpts.indexOf("marketing:Marketing") === mkOpts.indexOf("kept:marketing:marketing (custom)") + 1,
+      "roles: Manage of a kept marketing member starts on keeping it, the built-in marketing a choice beside it " + JSON.stringify(mkOpts));
+    const mkForm = mkRole ? main.querySelectorAll("form.member-edit").find((f) => f.querySelectorAll("select").includes(mkRole)) : null;
+    if (mkForm) { mkForm.dispatch("submit"); for (let k = 0; k < 4; k++) await tick(); }
+    const keptSent = mkPatches.length;
+    if (mkForm) { mkRole.value = "marketing"; mkRole.dispatch("change"); mkForm.dispatch("submit"); for (let k = 0; k < 4; k++) await tick(); }
+    expect(mkForm && keptSent === 0 && mkPatches.length === 1 && mkPatches[0][1].role === "marketing",
+      "roles: keeping the kept marketing sends no role, choosing the built-in marketing sends role marketing " + JSON.stringify(mkPatches));
+    win.Maity.api.get = orGet; win.Maity.api.getAll = orAll; win.Maity.api.patch = mkPatch;
     await go("#/maintainer/maity/inbox");
   }
   // Lead routing and the direct/group boundary.

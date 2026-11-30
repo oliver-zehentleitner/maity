@@ -474,7 +474,7 @@ def test_an_edge_patch_that_changes_nothing_says_nothing(
 
 def test_needs_offers_the_roles_of_the_contract() -> None:
     assert set(cards.NEEDS) == {
-        "coder", "reviewer", "tester", "designer", "ops", "writer",
+        "coder", "reviewer", "tester", "designer", "ops", "writer", "marketing",
         "red-team", "blue-team", "purple-team",
     }  # fmt: skip
 
