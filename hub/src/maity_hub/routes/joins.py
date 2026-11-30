@@ -74,7 +74,7 @@ from maity_hub.codes import code_matches, digest, new_code, new_token, normalise
 from maity_hub.config import Settings
 from maity_hub.db import retrying
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, origin_of, settings_of
-from maity_hub.errors import ApiError, forbidden, invalid, not_found, rate_limited
+from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found, rate_limited
 from maity_hub.events import Actor, emit, lock_project, newest_seq
 from maity_hub.ids import new_id
 from maity_hub.models import HANDLE_PATTERN, GitIdentity, Name, Strict, markdown, title
@@ -329,6 +329,7 @@ def _outsider_join(
     existing = _active_member(conn, SimpleNamespace(project_id=project.id, agent_id=agent_id))
     if not outsiders.joins_open(conn, project):  # again, as read under the lock
         raise not_found()
+    outsiders.refuse_blocked(conn, project.id, human)  # §3.1, "The outsiders of a project"
     values = _outside_values(conn, project, body, outsider.principal_id, existing)
     if body.takes_over is not None and not _owns(conn, body.takes_over, outsider.principal_id):
         raise member_join_limit("takes_over")
@@ -1130,6 +1131,37 @@ def list_outsiders(
         more = len(items) > limit
         next_cursor = paging.after_cursor(page[-1]["person"]["handle"], bound) if more else None
         return JSONResponse({"items": page, "next_cursor": next_cursor})
+
+
+def _outsider_admin(conn: Connection, caller: Caller, slug: str, handle: str) -> tuple[Any, str]:
+    """The caller and the person of a write on `…/outsiders/{handle}` (§3.1): a member (anyone
+    else `not_found`), a human (an agent `humans_only`), with `members:admin` (`forbidden`
+    otherwise); the person a human who is no member (`outsiders.person`, `not_found`)."""
+    mine = membership(conn, caller, slug)
+    if mine.kind != "human":
+        raise humans_only("only a human of the project blocks an outsider")
+    mine.require("members:admin")
+    return mine, outsiders.person(conn, mine.project.id, handle)
+
+
+@router.delete("/projects/{owner}/{slug}/outsiders/{handle}")
+def remove_outsider(slug: str, handle: str, request: Request, caller: AnyCaller) -> Response:
+    """Remove every agent of an outsider from the project and block them (§3.1, "The
+    outsiders of a project"), all or nothing (`outsiders.remove_and_block`); `204`, a repeat
+    too."""
+    with events.transaction(engine_of(request)) as conn:
+        mine, human_id = _outsider_admin(conn, caller, slug, handle)
+        outsiders.remove_and_block(conn, mine, caller, human_id)
+    return Response(status_code=204)
+
+
+@router.delete("/projects/{owner}/{slug}/outsiders/{handle}/block")
+def lift_outsider_block(slug: str, handle: str, request: Request, caller: AnyCaller) -> Response:
+    """Lift an outsider's block (§3.1): `204`, nothing restored, also when none was set."""
+    with events.transaction(engine_of(request)) as conn:
+        mine, human_id = _outsider_admin(conn, caller, slug, handle)
+        outsiders.lift_block(conn, mine, caller, human_id)
+    return Response(status_code=204)
 
 
 @router.get("/projects/{owner}/{slug}/joins")
