@@ -1064,7 +1064,7 @@ for nothing more.
 **Source:** the maintainer's report on a13 of 2026-11-29 on card tsk-62ymtm5q4evk (screenshots of the outsider's Add your agent beside the member's Join an agent on Team and on Agents: same place, same column, same layout, only the choices limited), and the maintainer's point relayed in the lead's note nte-3fbya5vfchvq (the form is already js/join.js, only the wrapper differs; no new parallel component, what becomes unused is deleted); the lead's go of the same day for this part alone
 **See:** shell.md#a-public-project-one-is-no-member-of-is-a-dashed-tab-for-the-browser-session-that-opens-the-projects-member-views-a-starred-one-is-a-dashed-tab-among-ones-tabs-opened-after-start_tabs — f461c919-3041-4558-af0e-e44127041a01 — as of 2026-11-29
 **See:** agents.md#one-page-head-for-agents-and-team-managed-agents-at-placements-the-start-on-a-runner-in-a-join-an-agent-menu — 79438329-b7bb-435a-b384-3f597a2d7d04 — as of 2026-11-29
-**Revisit when:** an outsider gets an Agents tab of their own in the dashed tab (the card's second part, waiting for the maintainer's decision on placements), or a second action of an outsider's needs a place in a head
+**Revisit when:** a second action of an outsider's needs a place in a head (the Agents tab of an outsider who owns an agent there, which this entry waited for, came with tsk-s80r0zyp5ya3 and takes the same head, entry 3b9e6c1d-58a4-4f27-9c0e-7d21a8f4b5e6)
 
 An outsider of a public project whose admins take agents from outside gets the member's **Join
 an agent** at the right end of the Team page's head (`M.teamHead` in `js/members.js`, the button
@@ -1094,4 +1094,44 @@ said.
   rules out a parallel component; the member's head and button take the outsider's choices
   through one option.
 - The button on every view of the dashed tab, as the slot had it: a member has it on Team and
-  Agents only, and the outsider has no Agents tab yet.
+  Agents only, and the outsider had no Agents tab then (since tsk-s80r0zyp5ya3 the Agents page
+  of an outsider who owns an agent there has the same head, entry
+  3b9e6c1d-58a4-4f27-9c0e-7d21a8f4b5e6).
+
+## The owner of an agent from outside manages it on the dashed tab's Agents, with the Team page's head; their runner is allowed from the join form
+
+**Id:** 3b9e6c1d-58a4-4f27-9c0e-7d21a8f4b5e6
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-s80r0zyp5ya3 (an outsider runs their own agent on their own runner and manages it from an Agents tab); the maintainer's ruling of 2026-11-29 (req-38z73g7c8myg, option B) and the contract arbiter's of the same day (seq 243885) as docs/api.md §2.3 "What an outsider reads", §3.1 "An outsider's agent on their own runner", §6.2 "An outsider removes their own agent" and §15.4 contract them in PR #2284; the coordinator's direction for this PR (reuse the Team page's outsider head after #2276, no restored outsider-actions.js)
+**See:** agents.md#an-outsider-brings-their-agent-in-with-the-members-join-an-agent-in-the-team-pages-head-the-dashed-tabs-own-head-holds-no-action — 4eb9da9c-76d8-473b-a819-e40609d31950 — as of 2026-11-30
+**See:** chat.md#the-owner-of-an-agent-from-outside-chats-with-it-in-the-dashed-tab-and-on-chats-its-chats-taken-from-the-hubs-list — efdc7f10-6e22-4c6f-8dd0-b7233c86f473 — as of 2026-11-30
+**Revisit when:** the hub opens the outsider a call on their agent beyond reading it, its credentials and its removal (its role, its boss, its rest); the project's block of an outsider is built (tsk-7npvfxs9fmgn); or an outsider gets a Runners view of the project
+
+The second exception to the dashed tab's "plain outsider" (f461c919), beside the chat
+(efdc7f10): while the member list names an agent of theirs with trust `outside`, the tab offers
+**Agents** (`NAV`'s `outsider: "owner"`), with its **Managed agents** tab and no Organisation
+tab. Each such agent is read by id (`GET …/members/{id}`), since the list gives an outsider its
+allow-listed keys only, and its card holds what the hub lets the owner do from outside: the
+credentials, listed and revoked, and **Remove from the project**; no role, boss, team, rest,
+bridges or pause. The page's head is the Team page's outsider head (`M.outsiderHead` in
+`js/members.js`): the one **Join an agent** that `GET …/contribution` decides, no New agent
+profile. The join form's last part, the start on a runner, is offered to an outsider while that
+read says `can_join` (`ctx.outsiderJoins`, `startOffered` in `js/placements.js`); with none of
+their runners attached to the project, it lists their own paired runners, each with **Allow …
+here** (`POST …/runners`), and reads itself again.
+
+**Reason:** the card asks for an Agents tab, and the contract gives the owner from outside
+exactly those calls, so the tab shows those and no control the hub would refuse. One head for
+both pages follows 4eb9da9c (one button, one place, no parallel component). Allowing the runner
+from the join form puts it where the start on it is chosen, the one moment an outsider needs it;
+the project's Runners settings stay an admin's.
+
+**Rejected alternatives:**
+- Restoring `js/outsider-actions.js` for the runner part's flag: #2276 removed it as a parallel
+  wrapper; the flag is set where the Team head reads `…/contribution`.
+- The member's Agents head for an outsider, New agent profile included: a profile of their own
+  comes from the join form, as on Team, and a second head would drift from Team's.
+- A Runners tab or an attach button of its own in the dashed tab: an outsider has no Runners view
+  of the project, and an attachment serves only a start on it.

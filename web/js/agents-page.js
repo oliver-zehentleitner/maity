@@ -568,7 +568,7 @@ window.Maity = window.Maity || {};
   const bringing = (ctx) => M.bringing(ctx);
 
   // An outsider's head on this page (tsk-s80r0zyp5ya3): the Team page's own (js/members.js
-  // `M.outsiderHead`; web/context/views.md 4eb9da9c: one button, one place). No New agent
+  // `M.outsiderHead`; web/context/agents.md 4eb9da9c: one button, one place). No New agent
   // profile: the profile comes from the join form, as on Team. Returns the nodes.
   const outsiderHead = (ctx, chosen, title, titleId, started) =>
     M.outsiderHead(ctx, { title, titleId, tabs: agentsTabs(ctx, chosen), started });

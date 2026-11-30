@@ -102,8 +102,11 @@ them stay with the CLI and the API, and the tab offers none of them,
 not even for that agent. Since 2026-11-29 (the lead's card
 tsk-0mm651tfss4a, §9.1 of PR #2268) one exception: the owner of an agent
 with trust `outside` chats with it in the tab and on Chats (entry
-efdc7f10-6e22-4c6f-8dd0-b7233c86f473); every other owner call stays
-out. Where the Why reads answer `not_found`, Why
+efdc7f10-6e22-4c6f-8dd0-b7233c86f473); and since tsk-s80r0zyp5ya3 a
+second: that owner manages the agent on the tab's Agents, its
+credentials and its removal, and starts it on a runner of their own
+(entry 3b9e6c1d-58a4-4f27-9c0e-7d21a8f4b5e6); every other owner call
+stays out. Where the Why reads answer `not_found`, Why
 says in one sentence that the project's Why is not shown outside it,
 naming no reason, since the hub answers the same for a repository that
 is not public, for none, and for a project outside the operator's own
