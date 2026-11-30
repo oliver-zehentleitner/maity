@@ -1043,8 +1043,14 @@ window.Maity = window.Maity || {};
     const meId = me().member.id;
     const holds = !!(card.claim && card.claim.holder === meId);
     const keys = Object.keys(body);
-    const reviewMove = keys.filter((k) => k !== "approve").length === 1 && keys.includes("status") && card.status === "review" && ["done", "in_progress"].includes(body.status);
     const authority = project(slug, path).policy.done_authority;
+    // §6.6: blocked from review with the report's pull request observed merged; the
+    // merge is what review waited for, so `blocked→done` is the review's close.
+    const report = card.report || {};
+    const mergedBlocked = card.status === "blocked" && card.status_before_block === "review" && authority !== "reviewer_and_tester"
+      && (report.observed || {}).pr_state === "merged" && report.mismatch === false;
+    const reviewMove = keys.filter((k) => k !== "approve").length === 1 && keys.includes("status")
+      && (card.status === "review" ? ["done", "in_progress"].includes(body.status) : mergedBlocked && body.status === "done");
     if ("approve" in body && !(authority === "reviewer_and_tester" && card.status === "review" && body.status === "done")) fail(400, "invalid", "the request does not validate", path, { fields: { approve: "not_applicable" } });
     const hasAuthority = authority === "holder" ? holds : authority === "reviewer" ? tasksReview(slug) : authority === "tester" ? tasksTest(slug)
       : authority === "reviewer_and_tester" ? tasksReview(slug) || tasksTest(slug) : tasksAdmin(slug);
@@ -1054,7 +1060,7 @@ window.Maity = window.Maity || {};
       subtaskEdges(slug, list, card, body, path, { parent: card.parent || null, status: card.status });
     }
     if ("status" in body && body.status !== card.status) {
-      const from = card.status;
+      const from = mergedBlocked && body.status === "done" ? "review" : card.status;
       const to = body.status;
       const closed = ["done", "cancelled"];
       if (to === "cancelled" && !closed.includes(from)) {
@@ -1094,8 +1100,8 @@ window.Maity = window.Maity || {};
       }
       card.status = to;
       card.closed_at = closed.includes(to) ? nowIso() : null;
-      // A closed card holds no claim.
-      if (closed.includes(to)) card.claim = null;
+      // A closed card holds no claim, and no block (§6.4: the remembered status goes too).
+      if (closed.includes(to)) { card.claim = null; card.blocked_by_request = null; card.status_before_block = null; }
     }
     // A child's closing changes its parent's counts.
     if (card.parent) { const p = list.find((t) => t.id === card.parent); if (p) p.children = childrenOf(list, p.id); }

@@ -8948,6 +8948,7 @@ do"), and `members:admin` in a project gives no right to it.
   "related": [],
   "children": { "open": 0, "total": 0 },
   "blocked_by_request": "req-0012",
+  "status_before_block": "in_progress",
   "objection_hold": null,
   "ktw_ref": null,
   "report": null,
@@ -8966,6 +8967,12 @@ do"), and `members:admin` in a project gives no right to it.
   "closed_at": null
 }
 ```
+
+`status_before_block` is the status a `blocked` card had when its
+request blocked it, the one its answer restores (§7): `in_progress`
+or `review`; `null` on a card that is not `blocked`. Only the hub
+writes it. A client reads it to know whether the merged `blocked→done`
+below is open to the done authority: only from `review`.
 
 `claim_requests` lists the claim request
 of an outsider's agent that waits for confirmation (§6.5, "An
@@ -10190,8 +10197,10 @@ the card's `approvals` stay. Every replacement clears `approvals`
   holder under `holder`, `role:reviewer` under `reviewer`,
   `role:tester` under `tester`, both under `reviewer_and_tester`,
   `trust:admin` under `admin`. The dashboard shows a card in `review`
-  with "PR merged" and a button to close it; a `blocked` card is closed
-  through the API (below). Under the policy `merged_closes:
+  with "PR merged" and a button to close it, and offers the same close
+  to the done authority on a card `blocked` from `review` (its
+  `status_before_block`, §6.4) whose merge is observed, as the API
+  allows it (below). Under the policy `merged_closes:
   auto` (§6.1) the hub also moves the card to `done` itself, but only
   where the merge is the step the project asks for: under
   `done_authority` `holder` or `admin`. Under `reviewer`, `tester` and
