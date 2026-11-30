@@ -62,7 +62,9 @@ def test_outside_a_clone_with_no_join_the_hint_names_the_real_layout(outside: Pa
 
 
 def test_outside_a_clone_one_join_is_named_with_its_exact_line(outside: Path) -> None:
-    joined = _identity(outside, "127.0.0.1:8000", "agent-b")
+    # Where a join puts it, through the same builder: a port's colon is `_` on Windows.
+    joined = _identity(state.identity_dir("127.0.0.1:8000", "agent-b"))
+    assert joined.parent == outside / state.host_dir("127.0.0.1:8000")
     (outside / "env-secret").write_text("x")  # a file of the state home, no identity
     (outside / "other.example" / "left").mkdir(parents=True)  # no credential: no identity
     with pytest.raises(state.NotInClone) as info:
@@ -73,6 +75,23 @@ def test_outside_a_clone_one_join_is_named_with_its_exact_line(outside: Path) ->
     assert "If that is this agent" in text  # never taken on its own: one home, many agents
     if sys.platform != "win32":
         assert f"MAITY_STATE_DIR={joined} maity resume" in text
+
+
+def test_on_windows_a_joined_hub_with_a_port_is_a_valid_name_and_is_found(
+    outside: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The builder as Windows runs it: no character Windows reserves in a file name reaches
+    a directory below the state home, and what was made is read back by the hint."""
+    monkeypatch.setattr(sys, "platform", "win32")
+    hosts = ("127.0.0.1:8000", "[::1]:8443", "hub.example")
+    made = [state.identity_dir(host, "agent-b") for host in hosts]
+    for directory in made:
+        for part in directory.relative_to(outside).parts:
+            assert not set(part) & set('<>:"/\\|?*'), part
+        directory.mkdir(parents=True)
+        state.credential_path(directory).write_text("mty1.cred-x.secret")
+    assert sorted(state.joined_identities()) == sorted(made)
+    assert state.other_hub_hosts("127.0.0.1:8000") == ["[__1]_8443", "hub.example"]
 
 
 def test_outside_a_clone_several_joins_are_listed(outside: Path) -> None:
