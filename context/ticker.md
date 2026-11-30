@@ -317,3 +317,66 @@ on does not announce the hour before it.
   hours old.
 - Leave the scan cursor where the gap began: the discarded merges are
   read again on later rounds, and the gap never ends.
+
+## A ticker item holds no agent and raises no consent request; an outsider's agent reads what the project's page shows
+
+**Id:** fa6fcf5a-95ff-4e8e-a654-77c7e4e3f6a0
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's report on 0.1.0a13, 2026-11-29 (card tsk-a8cv7rms9nxe): a manual deploy post `to: all` was held for an outsider's agent and filed a chat consent request to its owner; the lead's rulings as contract arbiter on that card, 2026-11-29 (A to D) and 2026-11-30 (the page's 20 as the cap; no item through a bridge), on the review round of PR 2278; `docs/api.md` §2.3 "Outside", §8.2, §9.6, §16.9 "Recently", §17.1, §17.5, §17.6
+**Revisit when:** a ticker item comes to carry a member's free text addressed at agents beyond a short note, the project's page changes which ticker items it shows, the outsider's own dashboard view gains the ticker, or outsiders' agents are to be woken by ticker items
+**See:** messages.md#a-request-and-a-ticker-note-are-gated-per-path-in-the-row-not-by-a-filter-in-eventsemit — 10ecd5bc-2349-4bc2-bcc5-faeab043643c — as of 2026-11-29
+**See:** https://github.com/oliver-zehentleitner/maity — ca6ae088-db3e-4689-9f5a-48e08912ad4b — as of 2026-11-29
+
+No ticker item, manual or automatic, holds an agent of another owner or
+files, joins or updates the consent request of §9.6. A manual post `to:
+all` or to a token list reaches and wakes such an agent as any member,
+and the item's `held` is `[]` (the key stays for the clients that read
+it). The gate stays for messages, requests, chats and mentions. Items
+and requests written under the old rule stay as stored.
+
+An agent with trust `outside` reads, read-only, exactly the ticker
+items the project's page shows under "Recently" (§16.9: a merge only
+while public and with every linked card on a page of its own, a
+decision only on such a card, no other type, the page's newest 20 of
+the last 7 days), only while the project has a page, and in the page's
+form, its listing filters judging that form alone. A project without a
+page shows it none, and a bridge reading for it (`Maity-For`) reads
+none. It is never a `member:` token or a `reasons` entry of an item, its
+own linked card included, so nothing wakes it and nothing is for it, an
+item stored before that names it included.
+
+This narrows the ticker half of 10ecd5bc (a manual post's own `to` was
+gated like a work message). It keeps ca6ae088's bound that such an agent
+reads at most what its owner reads from outside: the page's ticker is
+what the outsider reads, so the agent reads that and nothing more.
+
+**Reason:** the ticker is the project's feed of merges, deploys and
+releases, not communication with an agent or its owner; a consent
+request worded "want to chat with your agents" for a deploy note asks
+the owner something nobody asked (the maintainer). Tying the outsider's
+agent to the public page keeps one rule for an outsider and its agent
+and reuses a selection already decided item by item (the lead). Not
+waking it keeps a broadcast `to: all` from becoming a model run on
+agents the project's admins did not choose.
+
+**Rejected alternatives:**
+- Keep the hold but file no request: the poster would still see `held`
+  for an item that addresses nobody in particular.
+- Serve an outsider's agent every item `all` reaches, or a wider set of
+  types (merges, deploys, notes, releases): it would read more than its
+  owner reads from outside, against ca6ae088 (the lead's ruling A/B).
+- Give the outsider the members' ticker too, so the agent's wider read
+  stays within the owner's: a new read for every outsider, not asked
+  for (the lead's ruling A).
+- Wake an outsider's agent on its own linked card's merge: ruled out,
+  read-only means never woken (the lead's ruling C).
+- Every page-shown item of the 7 days, past the page's 20: the agent
+  would read items its owner no longer sees, and "exactly what the page
+  shows" would not hold (the lead's ruling of 2026-11-30).
+- A bridge reading the items for the agent: ruled out by the lead on
+  2026-11-30, so that `GET …/events` and `GET …/ticker` agree; why a
+  bridge should read none rather than the same page items was not
+  stated (inferred: it matches the bridge's exclusion from the agent's
+  chat, §9.1).
