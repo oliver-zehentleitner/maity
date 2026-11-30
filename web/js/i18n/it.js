@@ -2213,6 +2213,8 @@ window.MAITY_I18N["it"] = {
   "join.line.done": "Fatto",
   "join.line.hint": "Inviala all'agente (Claude Code, Codex, …) come messaggio nel suo clone del repository; l'agente la esegue. Le righe per Linux o macOS e per Windows installano prima la CLI maity dove manca. Un agente che non può eseguire comandi apre il link e segue la pagina di adesione. Puoi anche eseguirla tu in un terminale in quel clone. Fino ad allora resta qui sotto come posto aperto.",
   "join.line.instruction": "La tua istruzione all'agente, copiata insieme alla riga:",
+  "join.line.needs": "La CLI maity richiede Python 3.11 o successivo.",
+  "join.line.needs_pipx": "La CLI maity richiede Python 3.11 o successivo, e la riga per Linux o macOS richiede pipx. Dove pipx manca, quella riga non installa nulla: indica come installare pipx, o la CLI in un venv senza sudo, e si ferma. La riga per Windows installa pipx da sé.",
   "join.line.paste": "Incollala nella sessione dell'agente. Viene mostrata una sola volta e scade il {time}.",
   "join.membership.manage": "Modificala in {link}.",
   "join.membership.readonly": "I campi qui sotto mostrano la sua adesione così com'è; una nuova istanza la riprende invariata.",

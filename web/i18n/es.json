@@ -2187,6 +2187,8 @@
   "join.line.again": "Incorporar otro",
   "join.line.done": "Hecho",
   "join.line.hint": "Envíala al agente (Claude Code, Codex, …) como mensaje en su clon del repositorio; el agente la ejecuta. Las líneas para Linux o macOS y para Windows instalan primero la CLI de maity donde falta. Un agente que no puede ejecutar comandos abre el enlace y sigue la página de incorporación. También puedes ejecutarla tú en una terminal en ese clon. Hasta entonces espera abajo como un puesto abierto.",
+  "join.line.needs": "La CLI de maity necesita Python 3.11 o posterior.",
+  "join.line.needs_pipx": "La CLI de maity necesita Python 3.11 o posterior, y la línea para Linux o macOS necesita pipx. Donde falta pipx, esa línea no instala nada: indica cómo instalar pipx, o la CLI en un venv sin sudo, y se detiene. La línea para Windows instala pipx por sí misma.",
   "join.line.paste": "Pega esto en la sesión del agente. Se muestra una vez y caduca {time}.",
   "join.platform.join": "Solo incorporación, en cualquier sistema donde maity ya esté",
   "join.platform.label": "Qué línea",

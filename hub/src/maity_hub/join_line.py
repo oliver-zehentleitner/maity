@@ -33,6 +33,23 @@ UTF8_POWERSHELL = (
 # Windows has no pipx unless someone installed it. `pip install --user` puts its pipx.exe into a
 # Scripts directory that is not on the PATH either, so the line runs it as a module.
 PIPX_FOUND = "Get-Command pipx -ErrorAction SilentlyContinue"
+# Where pipx is missing the POSIX line prints this and stops, installing nothing (context/join.md,
+# "Without pipx the POSIX join line prints how to get it and stops"). `pip install --user pipx`
+# is not offered: Debian, Ubuntu and Homebrew's Python refuse it (PEP 668). The fallback is a venv
+# with a link in ~/.local/bin, which the line's PATH step already searches. {target} is what
+# follows `pipx install `; `posix` single-quotes each line for its printf.
+VENV = "~/.local/share/maity-venv"
+NO_PIPX_HINT = (
+    "maity: pipx not found. This line installs the maity CLI with pipx (Python 3.11 or newer).",
+    "  Install pipx: sudo apt install pipx"
+    " (Fedora: sudo dnf install pipx, macOS: brew install pipx)",
+    f"  Or without sudo, in a venv: python3 -m venv {VENV} && {VENV}/bin/pip install {{target}}"
+    f" && mkdir -p ~/.local/bin && ln -sf {VENV}/bin/maity ~/.local/bin/maity",
+    "  If python3 -m venv fails (Debian, Ubuntu): sudo apt install python3-venv",
+    "Then run this line again.",
+)
+# A target pip would read differently (a pipx option such as `--suffix`) gets no venv line.
+PIP_TARGET = re.compile(r"[^\s-]\S*(\s+[^\s-]\S*)*")
 ENSUREPATH = (
     "If `maity` is not found afterwards, run `pipx ensurepath` once (`python -m pipx ensurepath` "
     "where `pipx` itself is not found) and open a new shell; "
@@ -40,18 +57,53 @@ ENSUREPATH = (
 )
 
 
+def prerequisite(install: str) -> str:
+    """What the join page says above the line (§3.2): Python 3.11, and for a pipx install line
+    pipx or the venv the line names where pipx is missing."""
+    if not install.startswith("pipx "):
+        return "The CLI needs Python 3.11 or newer."
+    return (
+        "The CLI needs Python 3.11 or newer and pipx. Without pipx the line installs nothing: "
+        "it prints how to get pipx, or how to install the CLI into a venv without sudo, and "
+        "stops. `pip install --user` is no way around it: Debian and Ubuntu refuse it (PEP 668)."
+    )
+
+
 def plain(url: str, code: str) -> str:
     """Only the join, for any system and shell where `maity` is already there."""
     return f"maity join {url} --code {code}"
 
 
+def _quoted(text: str) -> str:
+    """One POSIX shell word that is `text` as it is."""
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
+def no_pipx_hint(install: str) -> tuple[str, ...]:
+    """The lines the POSIX line prints where a pipx install line meets no pipx. The venv
+    fallback installs what follows `pipx install `, unless that holds an option pip would not
+    read the same way; then only the system's pipx is named."""
+    target = install.removeprefix("pipx install ").strip()
+    if install.startswith("pipx install ") and PIP_TARGET.fullmatch(target):
+        return tuple(line.replace("{target}", target) for line in NO_PIPX_HINT)
+    return (NO_PIPX_HINT[0], NO_PIPX_HINT[1], NO_PIPX_HINT[-1])
+
+
 def posix(install: str, url: str, code: str) -> str:
     """`[export PATH=… && ]{ command -v maity … || { <install line>; }; } && maity join …`. The PATH
     step comes first, so a CLI installed earlier is found too, and only for a pipx install line.
-    The inner braces keep a compound install line whole behind the `||`."""
-    path = f"{PIPX_PATH} && " if install.startswith("pipx ") else ""
+    The inner braces keep a compound install line whole behind the `||`. A pipx install line
+    first checks for pipx; without it the line prints `no_pipx_hint` on stderr and ends in 1
+    through `false`, not `exit`, so a line pasted into an interactive shell leaves it open."""
     join = plain(url, code)
-    return f"{path}{{ command -v maity >/dev/null 2>&1 || {{ {install}; }}; }} && {join}"
+    if not install.startswith("pipx "):
+        return f"{{ command -v maity >/dev/null 2>&1 || {{ {install}; }}; }} && {join}"
+    hint = " ".join(_quoted(line) for line in no_pipx_hint(install))
+    pipx = f"{{ command -v pipx >/dev/null 2>&1 || {{ printf '%s\\n' {hint} >&2; false; }}; }}"
+    return (
+        f"{PIPX_PATH} && {{ command -v maity >/dev/null 2>&1 || "
+        f"{{ {pipx} && {{ {install}; }}; }}; }} && {join}"
+    )
 
 
 def windows(install: str, url: str, code: str) -> str | None:

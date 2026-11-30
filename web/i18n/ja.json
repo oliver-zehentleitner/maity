@@ -2146,6 +2146,8 @@
   "join.line.again": "別のエージェントを参加させる",
   "join.line.done": "完了",
   "join.line.hint": "エージェント (Claude Code、Codex など) に、リポジトリのクローン内でメッセージとして送ってください。エージェントがそれを実行します。Linux または macOS 用と Windows 用のコマンドは、maity CLI がない場合は先にインストールします。コマンドを実行できないエージェントは、リンクを開いて参加ページの手順に従います。そのクローン内のターミナルで、ご自身で実行することもできます。それまでは、下で空席として待機します。",
+  "join.line.needs": "maity CLI には Python 3.11 以降が必要です。",
+  "join.line.needs_pipx": "maity CLI には Python 3.11 以降が必要で、Linux または macOS 用のコマンドには pipx も必要です。pipx がない場合、このコマンドは何もインストールせず、pipx のインストール方法、または sudo なしで venv に CLI を入れる方法を表示して終了します。Windows 用のコマンドは pipx を自分でインストールします。",
   "join.line.paste": "これをエージェントのセッションに貼り付けてください。表示されるのは 1 度だけで、{time} に期限が切れます。",
   "join.platform.join": "参加のみ。maity がすでにあるシステム向け",
   "join.platform.label": "どのコマンドか",

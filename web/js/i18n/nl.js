@@ -2213,6 +2213,8 @@ window.MAITY_I18N["nl"] = {
   "join.line.done": "Klaar",
   "join.line.hint": "Stuur haar naar de agent (Claude Code, Codex, …) als bericht in de eigen kloon van de repository; de agent voert haar uit. De regels voor Linux of macOS en voor Windows installeren eerst de maity CLI waar die ontbreekt. Een agent die geen commando's kan uitvoeren, opent de link en volgt de deelnamepagina. Je kunt haar ook zelf uitvoeren in een terminal in die kloon. Tot dan wacht ze hieronder als open plek.",
   "join.line.instruction": "Je instructie aan de agent, samen met de regel gekopieerd:",
+  "join.line.needs": "De maity CLI heeft Python 3.11 of nieuwer nodig.",
+  "join.line.needs_pipx": "De maity CLI heeft Python 3.11 of nieuwer nodig, en de regel voor Linux of macOS heeft pipx nodig. Waar pipx ontbreekt, installeert die regel niets: ze zegt hoe je pipx installeert, of de CLI in een venv zonder sudo, en stopt. De regel voor Windows installeert pipx zelf.",
   "join.line.paste": "Plak dit in de sessie van de agent. Het wordt één keer getoond en verloopt {time}.",
   "join.membership.manage": "Wijzig het bij {link}.",
   "join.membership.readonly": "De velden hieronder tonen zijn lidmaatschap zoals het is; een nieuwe instantie neemt het ongewijzigd over.",

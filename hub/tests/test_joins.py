@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import clock, events, render
+from maity_hub import clock, events, join_line, render
 from maity_hub import tables as t
 from tests import flow
 from tests.conftest import ClientFactory
@@ -62,11 +62,14 @@ def test_a_join_answers_the_paste_lines_once(owner: flow.Human) -> None:
     assert len(_token(body)) >= 22  # 128 bits, base64url
     assert CODE.match(body["code"])
     join = f"maity join {body['join_url']} --code {body['code']}"
+    hint = " ".join(f"'{line}'" for line in join_line.no_pipx_hint("pipx install maity"))
     assert body["paste_lines"] == {
         "join": join,
         "posix": (
             'export PATH="$PATH:${PIPX_BIN_DIR:-$HOME/.local/bin}" '
-            f"&& {{ command -v maity >/dev/null 2>&1 || {{ pipx install maity; }}; }} && {join}"
+            "&& { command -v maity >/dev/null 2>&1 || { { command -v pipx >/dev/null 2>&1 || "
+            f"{{ printf '%s\\n' {hint} >&2; false; }}; }} && {{ pipx install maity; }}; }}; }} "
+            f"&& {join}"
         ),
         "windows": (
             "$OutputEncoding = [Console]::InputEncoding = [Console]::OutputEncoding = "

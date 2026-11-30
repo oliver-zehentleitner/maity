@@ -472,7 +472,7 @@ window.Maity = window.Maity || {};
     return {
       id, join_url: url, code: "FIXT-URE0-0000", paste_lines: {
         join: "maity join " + url + " --code FIXT-URE0-0000",
-        posix: "export PATH=\"$PATH:${PIPX_BIN_DIR:-$HOME/.local/bin}\" && { command -v maity >/dev/null 2>&1 || { pipx install maity; }; } && maity join " + url + " --code FIXT-URE0-0000",
+        posix: "export PATH=\"$PATH:${PIPX_BIN_DIR:-$HOME/.local/bin}\" && { command -v maity >/dev/null 2>&1 || { { command -v pipx >/dev/null 2>&1 || { printf '%s\\n' 'maity: pipx not found. This line installs the maity CLI with pipx (Python 3.11 or newer).' '  Install pipx: sudo apt install pipx (Fedora: sudo dnf install pipx, macOS: brew install pipx)' '  Or without sudo, in a venv: python3 -m venv ~/.local/share/maity-venv && ~/.local/share/maity-venv/bin/pip install maity && mkdir -p ~/.local/bin && ln -sf ~/.local/share/maity-venv/bin/maity ~/.local/bin/maity' '  If python3 -m venv fails (Debian, Ubuntu): sudo apt install python3-venv' 'Then run this line again.' >&2; false; }; } && { pipx install maity; }; }; } && maity join " + url + " --code FIXT-URE0-0000",
         windows: "$OutputEncoding = [Console]::InputEncoding = [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; $env:Path += \";$(if ($env:PIPX_BIN_DIR) { $env:PIPX_BIN_DIR } else { \"$HOME\\.local\\bin\" })\"; if (-not (Get-Command maity -ErrorAction SilentlyContinue)) { if (Get-Command pipx -ErrorAction SilentlyContinue) { pipx install maity } else { python -m pip install --user pipx; python -m pipx install maity } }; if (Get-Command maity -ErrorAction SilentlyContinue) { maity join " + url + " --code FIXT-URE0-0000 }",
       },
       agent_id: agentId, project, expires_at: expires,

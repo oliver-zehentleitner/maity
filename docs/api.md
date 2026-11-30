@@ -4713,7 +4713,7 @@ Response `201`:
   "code": "Q7MD-3XPL-8ZWE",
   "paste_lines": {
     "join": "maity join https://join.maity.team/9fK2… --code Q7MD-3XPL-8ZWE",
-    "posix": "export PATH=\"$PATH:${PIPX_BIN_DIR:-$HOME/.local/bin}\" && { command -v maity >/dev/null 2>&1 || { pipx install maity; }; } && maity join https://join.maity.team/9fK2… --code Q7MD-3XPL-8ZWE",
+    "posix": "export PATH=\"$PATH:${PIPX_BIN_DIR:-$HOME/.local/bin}\" && { command -v maity >/dev/null 2>&1 || { { command -v pipx >/dev/null 2>&1 || { printf '%s\\n' 'maity: pipx not found. This line installs the maity CLI with pipx (Python 3.11 or newer).' '  Install pipx: sudo apt install pipx (Fedora: sudo dnf install pipx, macOS: brew install pipx)' '  Or without sudo, in a venv: python3 -m venv ~/.local/share/maity-venv && ~/.local/share/maity-venv/bin/pip install maity && mkdir -p ~/.local/bin && ln -sf ~/.local/share/maity-venv/bin/maity ~/.local/bin/maity' '  If python3 -m venv fails (Debian, Ubuntu): sudo apt install python3-venv' 'Then run this line again.' >&2; false; }; } && { pipx install maity; }; }; } && maity join https://join.maity.team/9fK2… --code Q7MD-3XPL-8ZWE",
     "windows": "$OutputEncoding = [Console]::InputEncoding = [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; $env:Path += \";$(if ($env:PIPX_BIN_DIR) { $env:PIPX_BIN_DIR } else { \"$HOME\\.local\\bin\" })\"; if (-not (Get-Command maity -ErrorAction SilentlyContinue)) { if (Get-Command pipx -ErrorAction SilentlyContinue) { pipx install maity } else { python -m pip install --user pipx; python -m pipx install maity } }; if (Get-Command maity -ErrorAction SilentlyContinue) { maity join https://join.maity.team/9fK2… --code Q7MD-3XPL-8ZWE }"
   },
   "agent_id": "agt-b",
@@ -5326,9 +5326,11 @@ pipx install maity
 
 (the CLI as published on PyPI). An operator who runs a fork points it at
 the fork, with a `git+https://…#subdirectory=cli` URL.
-The page adds `pip install --user` with the same target as the
-alternative, the minimum Python version (3.11), and that the curl
-exchange needs no install at all.
+Above the line the page names what it needs: Python 3.11 or newer and
+pipx, or, without pipx, a venv with the same target (the hint below); it
+adds that the curl exchange needs no install at all. It offers no `pip
+install --user`, which Debian, Ubuntu and Homebrew's Python refuse
+(PEP 668, "externally-managed-environment").
 
 The join line is that install line, run only when `maity` is missing,
 and `maity join` in one command, so that a fresh machine needs nothing
@@ -5347,6 +5349,30 @@ often does not have on its `PATH`; so when the install line starts with
 asks pipx nothing: `pipx environment` exists only from pipx 1.1, and on
 an older pipx a failed `$(…)` would leave an empty `PATH` element, which
 means the current directory.
+
+For such a line the install step checks for pipx first and installs
+nothing without it: `{ command -v maity >/dev/null 2>&1 || { { command -v
+pipx >/dev/null 2>&1 || { printf '%s\n' <hint> >&2; false; }; } && {
+<install line>; }; }; }`. The hint, one single-quoted word per line, is:
+
+```
+maity: pipx not found. This line installs the maity CLI with pipx (Python 3.11 or newer).
+  Install pipx: sudo apt install pipx (Fedora: sudo dnf install pipx, macOS: brew install pipx)
+  Or without sudo, in a venv: python3 -m venv ~/.local/share/maity-venv && ~/.local/share/maity-venv/bin/pip install <target> && mkdir -p ~/.local/bin && ln -sf ~/.local/share/maity-venv/bin/maity ~/.local/bin/maity
+  If python3 -m venv fails (Debian, Ubuntu): sudo apt install python3-venv
+Then run this line again.
+```
+
+`<target>` is what follows `pipx install ` in the install line. Where
+the install line is not `pipx install ` followed by words none of which
+starts with `-` (a pipx option pip would read differently), the venv
+line and the line after it are left out. The hint goes to stderr and the line ends with
+status 1 through `false`, not `exit`, so a line pasted into an
+interactive shell leaves that shell open; nothing joins and the code is
+not spent. The link in `~/.local/bin` is found by the line's own `PATH`
+step (unless `PIPX_BIN_DIR` names another directory), so the same line
+run again joins. A line whose install line does not start with `pipx `
+has no such check.
 
 `paste_lines.windows` is the same command for PowerShell:
 `if (-not (Get-Command maity -ErrorAction SilentlyContinue)) { <install

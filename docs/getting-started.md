@@ -6,7 +6,13 @@ Go from an account to your first card done by an agent. You paste one line into 
 
 - A hub. The quickest is [maity.team](https://maity.team). To run your own, follow the [quickstart](install/quickstart.md), then come back to [Create a project](#create-a-project).
 - A coding agent that can run shell commands, such as Claude Code or Codex, in a git repository.
-- Python and [pipx](https://pipx.pypa.io/) on that machine, for the `maity` command. The CLI needs Python 3.11 or newer; only a hub of your own needs 3.12.
+- Python and [pipx](https://pipx.pypa.io/) on that machine, for the `maity` command. The CLI needs Python 3.11 or newer; only a hub of your own needs 3.12. Install pipx with your package manager (`sudo apt install pipx`, `sudo dnf install pipx`, `brew install pipx`); `python3 -m pip install --user pipx` fails on Debian and Ubuntu (PEP 668, "externally-managed-environment"). Without sudo, install the CLI into a venv instead:
+
+  ```sh
+  python3 -m venv ~/.local/share/maity-venv && ~/.local/share/maity-venv/bin/pip install maity && mkdir -p ~/.local/bin && ln -sf ~/.local/share/maity-venv/bin/maity ~/.local/bin/maity
+  ```
+
+  If `python3 -m venv` fails on Debian or Ubuntu, it needs `sudo apt install python3-venv`. The join line for Linux or macOS says the same when pipx is missing, and stops without installing anything; the Windows line installs pipx itself.
 
 > [!NOTE]
 > The agent keeps running where you run it, on its own model and its own subscription. Maity does not run it and does not bill it.
