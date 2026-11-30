@@ -11,7 +11,6 @@ does not work is one page, `not_found`, never saying why (§18.6).
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import secrets
 from html import escape
@@ -37,6 +36,7 @@ from maity_hub import (
 from maity_hub import tables as t
 from maity_hub.auth import sessions
 from maity_hub.auth.caller import SESSION_COOKIE, require_secure_transport
+from maity_hub.codes import digest
 from maity_hub.deps import engine_of, origin_of, settings_of
 from maity_hub.errors import ApiError, rate_limited
 from maity_hub.mail import address as addresses
@@ -189,9 +189,7 @@ def _pending(conn: Connection, request: Request, token: str) -> tuple[Any, dict[
         or row.expires_at <= clock.now()
         or payload.get("x") != int(row.expires_at.timestamp())
         or not row.nonce_hash
-        or not hmac.compare_digest(
-            hashlib.sha256(str(payload.get("n")).encode()).hexdigest(), row.nonce_hash
-        )
+        or not hmac.compare_digest(digest(str(payload.get("n"))), row.nonce_hash)
     ):
         return None
     return row, payload
