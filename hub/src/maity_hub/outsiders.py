@@ -171,8 +171,8 @@ def still_holds(conn: Connection, row: Any, project: Any, member: Any) -> str | 
     owns the profile. A first join's role is still one `agent_owners.outside_role_allowed`
     gives, and the creator's agents, this join's own included, still fit `member_agents_max`.
     A join for an agent that is a member by now adds an instance only to a membership with
-    trust `outside` whose role `agent_owners.outside_role_allowed` still gives. The profile's
-    `allowed_projects` is checked by the exchange for every join."""
+    trust `outside`, not isolated, whose role `agent_owners.outside_role_allowed` still
+    gives. The profile's `allowed_projects` is checked by the exchange for every join."""
     from maity_hub.routes import joins  # the member rule's count, one rule for both
 
     if agent_owners.owner_is_member(conn, row.project_id, row.created_by):
@@ -187,6 +187,9 @@ def still_holds(conn: Connection, row: Any, project: Any, member: Any) -> str | 
     if member is not None:
         if member.trust != OUTSIDE:
             return "outsider: the agent is a member's"
+        if member.isolated_since is not None:
+            # Not undone by a join for a new instance (§6.2, "Isolation").
+            return "outsider: the agent is isolated"
         if not agent_owners.outside_role_allowed(project, member.role, member.role_base):
             return "outsider: the member's role is beyond outside_roles"
         return None

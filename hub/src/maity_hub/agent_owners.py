@@ -223,10 +223,19 @@ def settle_closed_role(conn: Connection, project: Any, row: Any, actor: Actor) -
         isolate_by_hub(conn, project, row, actor)
 
 
-def reconcile(conn: Connection, project_id: str, actor: Actor | None = None) -> None:
+def reconcile(
+    conn: Connection, project_id: str, actor: Actor | None = None, *, runners: bool = True
+) -> None:
     """Isolate what the project's setting does not let stay: under `members` every agent whose
     owner is no member, under `anyone` those of an outside owner beyond `outside_roles`. An
-    agent on `blue-team` that may fall back to `coder` does so first (`fall_back`)."""
+    agent on `blue-team` that may fall back to `coder` does so first (`fall_back`). With
+    `runners`, every way the project stops taking outsiders' agents also closes the
+    attachments of runners whose owners are no members (`runners.close_outsiders`, §15.4;
+    ruling Q3 of 2026-11-29 on tsk-s80r0zyp5ya3); a member's leaving (`human_left`) does not."""
+    if runners:
+        from maity_hub import runners as runner_rows
+
+        runner_rows.close_outsiders(conn, project_id, actor)
     found = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
     mode = effective(conn, found)
     rows = conn.execute(
@@ -270,7 +279,7 @@ def human_left(conn: Connection, project: Any, human_id: str, actor: Actor, by: 
     )
     placements.creator_left(conn, project.id, human_id, actor, by)
     bridges.owner_left(conn, project.id, human_id, actor)  # §2.3, "Ending on its own"
-    reconcile(conn, project.id, actor)
+    reconcile(conn, project.id, actor, runners=False)  # a leaving member keeps their runner
 
 
 def refuse_lift(conn: Connection, project: Any, row: Any) -> None:
