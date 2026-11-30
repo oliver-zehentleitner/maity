@@ -5398,7 +5398,6 @@ window.MAITY_I18N["fr"] = {
   "tabs.closed": "{name} n'est plus un onglet",
   "tabs.explore": "Explorer",
   "tabs.explore_close": "Fermer Explorer",
-  "tabs.explore_title": "Explorer les projets publics de ce hub",
   "tabs.keep_at_start": "Ouvrir ces onglets au démarrage",
   "tabs.keep_failed": "Non enregistré : {reason}",
   "tabs.kept": "Enregistré : un navigateur sans onglets à lui ouvre ceux-ci.",

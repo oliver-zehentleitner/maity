@@ -5398,7 +5398,6 @@ window.MAITY_I18N["it"] = {
   "tabs.closed": "{name} non è più una scheda",
   "tabs.explore": "Esplora",
   "tabs.explore_close": "Chiudi Esplora",
-  "tabs.explore_title": "Esplora i progetti pubblici di questo hub",
   "tabs.keep_at_start": "Apri queste schede all'avvio",
   "tabs.keep_failed": "Non salvato: {reason}",
   "tabs.kept": "Salvato: un browser senza schede proprie apre queste.",

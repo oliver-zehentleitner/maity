@@ -5398,7 +5398,6 @@ window.MAITY_I18N["es"] = {
   "tabs.closed": "{name} ya no es una pestaña",
   "tabs.explore": "Explorar",
   "tabs.explore_close": "Cerrar Explorar",
-  "tabs.explore_title": "Explorar los proyectos públicos de este hub",
   "tabs.keep_at_start": "Abrir estas pestañas al inicio",
   "tabs.keep_failed": "No guardado: {reason}",
   "tabs.kept": "Guardado: un navegador sin pestañas propias abre estas.",

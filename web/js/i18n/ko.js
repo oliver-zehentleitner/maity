@@ -5266,7 +5266,6 @@ window.MAITY_I18N["ko"] = {
   "tabs.closed": "{name}은(는) 더 이상 탭이 아니에요",
   "tabs.explore": "둘러보기",
   "tabs.explore_close": "둘러보기 닫기",
-  "tabs.explore_title": "이 허브의 공개 프로젝트 둘러보기",
   "tabs.keep_at_start": "시작할 때 이 탭들 열기",
   "tabs.keep_failed": "저장하지 못했어요: {reason}",
   "tabs.kept": "저장했어요: 자체 탭이 아직 없는 브라우저는 이 탭들을 열어요.",
