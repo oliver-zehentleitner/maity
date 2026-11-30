@@ -51,7 +51,7 @@ from . import (
     watch,
     workspace,
 )
-from .asuser import RUNNER, AsUser, Unreachable, present
+from .asuser import REALPATHS, RUNNER, AsUser, Unreachable, present
 from .capabilities import ClaudeSeccomp
 from .targets import Target
 from .tmux import IDLE, WAITING, WORKING, Session, Tmux, TmuxError, session_name
@@ -2311,6 +2311,11 @@ class Supervisor:
                         self.log(f"{p['id']}: cleared leftover worktree(s): {where}")
                         self.note(p["id"], f"cleared {len(pruned['removed'])} leftover "
                                   "worktree(s): <path>", log=False)  # fmt: skip
+                    if pruned.get("left"):  # one it could not remove, or not its own to remove
+                        where = ", ".join(str(w) for w in pruned["left"])
+                        self.log(f"{p['id']}: left worktree(s) the prune did not remove: {where}")
+                        self.note(p["id"], f"left {len(pruned['left'])} worktree(s) the prune "
+                                  "did not remove: <path>", log=False)  # fmt: skip
             workspace.prepare(
                 self.cfg, place, p["workspace"].get("repository") or "", owner, p["id"],
                 p["workspace"].get("branch"), as_user,
@@ -3687,13 +3692,6 @@ for d; do
 done"""
 
 
-# Each path resolved, one NUL after each, its name kept exactly (a trailing newline too).
-_REALPATHS = r"""for p; do
-  r=$(realpath -- "$p" && printf x) || exit 3
-  printf '%s\0' "${r%?x}"
-done"""
-
-
 def _listed(root: Path, as_user: AsUser, refused: workspace.Refused) -> list[Path]:
     """The credential directories under the real directory `root`, listed as the agents'
     user on their side, as the direct side lists them: every clone's two places for one
@@ -3731,7 +3729,7 @@ def _canonical(paths: list[Path], as_user: AsUser, refused: workspace.Refused) -
             return [path.resolve(strict=True) for path in paths]
         except OSError as exc:
             raise refused from exc
-    done = as_user.run(["sh", "-c", _REALPATHS, "sh", *(str(path) for path in paths)])
+    done = as_user.run(["sh", "-c", REALPATHS, "sh", *(str(path) for path in paths)])
     resolved = [Path(p) for p in done.stdout.split("\0")[:-1]]
     if done.returncode != 0 or len(resolved) != len(paths):
         raise refused

@@ -1285,6 +1285,37 @@ def test_a_start_prune_that_times_out_is_logged_and_the_start_goes_on(
     assert any("worktree prune skipped" in line for line in logs)
 
 
+def test_a_leftover_the_start_prune_could_not_remove_is_named_in_the_log(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """tsk-9352edeh9r09: what the prune left (one it could not remove, or one not its own) is
+    named in the runner's log beside what it removed, not only in the op's result."""
+    from maity.runner import asuser
+
+    sup, _, _, _, logs = world
+    sup.client = Pickups(PICKUP)
+    joining(monkeypatch)
+    place = new_clone(sup.cfg)
+    (place.path / ".git" / "worktrees").mkdir(parents=True)  # gates the prune block on
+
+    def prune(self: Any, repo: Path) -> dict[str, Any]:
+        return {
+            "result": "pruned",
+            "removed": [".claude/worktrees/agent-a"],
+            "left": [".claude/worktrees/agent-b", ".git/worktrees/agent-b"],
+        }
+
+    monkeypatch.setattr(asuser.AsUser, "worktree_prune", prune)
+    sup.update([placement(agent=NEW)])
+    settle(sup)
+    removed = "plc-0003: cleared leftover worktree(s): .claude/worktrees/agent-a"
+    left = (
+        "plc-0003: left worktree(s) the prune did not remove: "
+        ".claude/worktrees/agent-b, .git/worktrees/agent-b"
+    )
+    assert any(removed in line for line in logs) and any(left in line for line in logs)
+
+
 def test_start_refuses_a_foreign_clone_before_the_prune_touches_it(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

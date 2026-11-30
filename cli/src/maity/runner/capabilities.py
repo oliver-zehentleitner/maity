@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import proc, state
-from . import config, tools
+from . import asuser, config, tools
 from .asuser import RUNNER, AsUser
 
 VERSION_TIMEOUT = 10.0
@@ -573,11 +573,13 @@ def resolved(path: str, as_user: AsUser = RUNNER) -> str | None:
     try:
         if as_user.direct:
             return os.path.realpath(path, strict=True)
-        # -e: every part must exist, as `strict=True` asks on the direct side (#2119).
-        done = as_user.run(["realpath", "-e", "--", path], env=dict(_SYSTEM_ENV), timeout=30)
+        # Every part must exist, as `strict=True` asks on the direct side (#2119).
+        script = ["sh", "-c", asuser.REALPATHS_STRICT, "sh", path]
+        done = as_user.run(script, env=dict(_SYSTEM_ENV), timeout=30)
     except (proc.ToolError, subprocess.SubprocessError, OSError, ValueError):
         return None
-    real = (done.stdout or "").strip()
+    found = (done.stdout or "").split("\0")
+    real = found[0] if len(found) == 2 and not found[1] else ""
     return real if done.returncode == 0 and real else None
 
 
