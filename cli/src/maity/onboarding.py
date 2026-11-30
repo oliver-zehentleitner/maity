@@ -43,7 +43,14 @@ COMPACT_KINDS = 5
 FULL = "maity resume --full"
 WAIT_ON = (
     ", then start maity wait in the background and keep working from what it returns. "
+    "It ends after every wake: start it again each time, never poll on a timer. "
     "Do not wait for your human in the terminal."
+)
+# A runner supervises the session (`hints.duty: "supervised"`, §15.11): it starts a run for each
+# event, so the agent starts no wait and ends its turn; the rules' supervised line, as worded there.
+RUNNER_WAKES = (
+    "Do not start maity wait. When you have checkpointed, end your turn: the runner wakes you "
+    "with the next event."
 )
 
 # Characters a terminal acts on rather than shows, plus the Unicode line and paragraph
@@ -806,22 +813,34 @@ def _ticker(packet: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _then_wait(packet: dict[str, Any], step: str) -> str:
+    """`step` followed by how the agent is woken next (§13): the background wait it starts again
+    after every wake, or under a runner (`hints.duty: "supervised"`, §15.11) no wait and the end
+    of its turn. A packet without `hints.duty` waits for itself, as `"self"` does."""
+    if get(packet, "hints", "duty") == "supervised":
+        return f"{step}. {RUNNER_WAKES}" if step else RUNNER_WAKES
+    return f"{step}{WAIT_ON}" if step else WAIT_ON.removeprefix(", then ")
+
+
 def _next_step(
     packet: dict[str, Any], paused: bool, board_empty: bool = False, first: bool = False
 ) -> str:
     """The one action the text ends with, which the agent can take without asking its human
-    (§13): the work it holds or was given, and always the background wait after it."""
+    (§13): the work it holds or was given, and always how it is woken next after it."""
     claims = _items(packet.get("claims"))
     assigned = _items(packet.get("assigned"))
     handover = _items(get(packet, "handover", "items"))
     read_first = "read what was handed over to you above, then " if handover else ""
     if paused:
-        return "You are paused: park what you hold (checkpoint or report), then `maity wait`."
+        park = "You are paused: park what you hold (checkpoint or report)"
+        if get(packet, "hints", "duty") == "supervised":
+            return f"{park}. {RUNNER_WAKES}"
+        return f"{park}, then `maity wait`."
     if claims:
         card = inline(claims[0].get("id"))
-        return f"{read_first}continue {card} from its checkpoint{WAIT_ON}"
+        return _then_wait(packet, f"{read_first}continue {card} from its checkpoint")
     if assigned:
-        return f"{read_first}maity claim {inline(assigned[0].get('id'))}{WAIT_ON}"
+        return _then_wait(packet, f"{read_first}maity claim {inline(assigned[0].get('id'))}")
     if board_empty and is_admin(packet):
         state = get(packet, "project", "state")
         if state == "archived":
@@ -841,8 +860,8 @@ def _next_step(
             to = f'report to @{who} with maity say {who} "…" --type notice'
         else:
             to = 'report to your human with maity say human "…"'
-        return f"{read_first}{to}{WAIT_ON}"
-    return f"{read_first}{WAIT_ON.removeprefix(', then ')}"
+        return _then_wait(packet, f"{read_first}{to}")
+    return _then_wait(packet, read_first.removesuffix(", then "))
 
 
 def _author(by: Any) -> str:

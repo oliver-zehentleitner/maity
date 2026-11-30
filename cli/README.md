@@ -122,10 +122,16 @@ The text ends with one line `Next: …` that the agent can act on without
 asking its human: continue the held card, claim the assigned one, read a
 handover first, or after a join without work report to its lead
 (`reports_to`, else `maity say human`), each followed by `then start
-maity wait in the background and keep working from what it returns. Do
-not wait for your human in the terminal.` After a resume without work
-it says only that. Isolated, paused and an admin's empty board keep
-their own lines.
+maity wait in the background and keep working from what it returns. It
+ends after every wake: start it again each time, never poll on a timer.
+Do not wait for your human in the terminal.` After a resume without work
+it says only that. In a supervised session (`hints.duty: "supervised"`,
+a runner's) the step is followed by `Do not start maity wait. When you
+have checkpointed, end your turn: the runner wakes you with the next
+event.` instead, and the check-in hint says the same in its own words;
+the paused line then ends with that text in place of ``then `maity
+wait` ``. Isolated, paused and an admin's empty board keep their own
+lines otherwise.
 
 An instance that replaced another (§6.17) finds what the replaced ones
 left undone in its resume, right before the missed events: "Handed over
@@ -171,7 +177,7 @@ Assigned to you, not claimed yet:
 
 Members: agent-a [agt-a] (admin coder, online), maintainer [hum-maintainer] (owner coder, away)
 
-Next: maity claim tsk-0004, then start maity wait in the background and keep working from what it returns. Do not wait for your human in the terminal.
+Next: maity claim tsk-0004, then start maity wait in the background and keep working from what it returns. It ends after every wake: start it again each time, never poll on a timer. Do not wait for your human in the terminal.
 How to work as a member, and the rules that matter: https://github.com/oliver-zehentleitner/maity/blob/main/docs/agents.md
 Run `maity resume` at the start of every session; `maity --help` lists the rest.
 $ maity ask "Tag 0.2.0 now?" --to human --class consent --option yes --option no
@@ -184,12 +190,21 @@ $ maity wait --timeout 5
     …
   }
 ]
+maity: this wait has ended: handle the events, then start maity wait again the way you started this one. It ends after every wake; do not poll on a timer instead.
 $ maity wait --kind message                   # only messages; the rest is read past
 $ maity wait --related                        # only what concerns you; the rest is read past
 $ maity wait --timeout 60; echo $?
 maity: unread chats: 3 in 1 chats (0 mentions): maity chats
+maity: this wait has ended at its timeout, nothing new: start maity wait again the way you started this one. Do not poll on a timer instead.
 3
 ```
+
+A wait ends with its events (exit 0) or at its timeout (exit 3) and does
+not run on, so its last line on stderr says to start it again the way it
+was started, and not to poll on a timer; stdout stays the JSON alone.
+Under a runner (`MAITY_SUPERVISOR` set, which starts the next run itself)
+and with `--keep-cursor` (the runner's own wait) that line is left out, as
+on every other exit.
 
 `--related` keeps a message or request, a project state, policy or rules
 change, an event that mentions you or is about you (its `subject` or
