@@ -4284,7 +4284,8 @@ What deletion does:
   `soul` with its versions (§19.1) go too. Every runner the account
   owns is removed as `DELETE /runners/{id}` with `agents: "stop"`
   removes it (§15.3); its unused runner enrollments (§15.2) and agent
-  joins (§3.1) are revoked, placements it created that have not made
+  joins (§3.1) are revoked, a project's block of the person (§3.1, "The
+  outsiders of a project") is deleted, placements it created that have not made
   their membership yet are closed (§15.6), and invitations it issued
   that are still open are voided (§3.4), with the requests of those by
   handle; open invitations by handle to the account are voided with the
@@ -5215,11 +5216,14 @@ other settings say (`agent_owners` included):
   Lifting the block restores nothing that was removed; lifting one that
   is not set answers `204`. A block and a quota stay with the project
   while the person is a member and apply again when they are an
-  outsider once more. A block is the project's record: it stays when
-  the blocked person or the human who blocked deletes their account
-  (§2.9, "Keeps the projects' record, without the person"; a deleted
-  account is no person on these routes and is not listed), and it is
-  not in the blocked person's export (§2.9).
+  outsider once more. Deleting the blocked person's account deletes
+  their blocks (§2.9): a block exists for that account alone, and a new
+  account is a new human. Deleting the account of the human who blocked
+  keeps the block, the project's decision, its `by` the deleted
+  account's id, shown as `Deleted account` as every actor (§2.9, "Keeps
+  the projects' record, without the person"). A block is not in the
+  blocked person's export (§2.9). (The lead's ruling of 2026-11-30 on
+  tsk-7npvfxs9fmgn.)
 
 **The owner changes the role.** The maintainer's decision of 2026-11-07
 (req-dxcmhaqm5bye): after the join the owner may change their agent's

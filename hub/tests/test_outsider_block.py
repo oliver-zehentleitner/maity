@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import clock, events, outsiders, probe, public_pages
+from maity_hub import account_deletion, clock, events, outsiders, probe, public_pages
 from maity_hub import tables as t
 from maity_hub.errors import ApiError
 from tests import factory, flow
@@ -511,18 +511,33 @@ def test_a_starting_placement_not_admitted_yet_ends_detached(world: World) -> No
     assert (row.active, row.closed_reason) == (None, "detached")
 
 
-def test_a_deleted_account_keeps_its_block_row_and_is_no_longer_listed(world: World) -> None:
-    """F7: a project's block is the project's record (§2.9 keeps it without the person): the
-    row stays with the account row, and a deleted account is neither listed nor named."""
+def _delete_account(who: flow.Human, engine: Engine) -> None:
+    with events.transaction(engine) as conn:
+        account_deletion.delete_account(conn, who.client.app.state.settings, who.id)  # type: ignore[attr-defined]
+
+
+def test_deleting_the_blocked_persons_account_deletes_their_block(world: World) -> None:
+    """F7 (the lead's ruling of 2026-11-30, seq 249900): the block exists for that account
+    alone, so its rows go with the account; the person is no longer listed."""
     _blocked(world)
-    with world.engine.begin() as conn:
-        conn.execute(
-            update(t.human).where(t.human.c.id == world.outsider.id).values(deleted_at=clock.now())
-        )
-    assert _item(world.owner) is None
-    assert world.owner.delete(f"{BLOCK}/block").status_code == 404
+    _delete_account(world.outsider, world.engine)
     with world.engine.connect() as conn:
-        assert len(conn.execute(select(t.outsider_setting)).all()) == 1
+        assert conn.execute(select(t.outsider_setting)).all() == []
+    assert _item(world.owner) is None
+
+
+def test_deleting_the_blockers_account_keeps_the_block(
+    world: World, make_client: ClientFactory
+) -> None:
+    """F7: a block another human set stays, the project's decision; `blocked_by` keeps the
+    deleted account's id, which every view resolves as `Deleted account` (§2.9)."""
+    admin = _human(make_client, world.engine, "admin-human", "admin")
+    done = admin.delete(BLOCK)
+    assert done.status_code == 204, done.text
+    _delete_account(admin, world.engine)
+    item = _item(world.owner)
+    assert item is not None and item["blocked"]["by"] == admin.id
+    assert _error(_join(world.outsider, "own-after")) == (403, "forbidden", {"reason": "blocked"})
 
 
 def test_the_events_never_reach_an_agent_of_the_blocked_person(

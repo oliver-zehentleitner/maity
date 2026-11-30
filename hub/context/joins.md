@@ -1162,14 +1162,15 @@ and sets the block, all in one transaction under the project's lock, every check
 The runners are detached before the agents are removed, and a placement the detach left
 closing `detached` is not closed again as `membership_removed` by the removal, so it ends
 the uniform way (review A2949, F4); nor closed again as `withdrawn` when it made no membership
-yet (N1). The block row is the project's record and stays when the blocked person or the
-admin who blocked deletes their account (§2.9, "keeps the projects' record, without the
-person"), as a claim request's owner or a runner attachment's author does: the account row
-stays, so `blocked_by` still resolves (as `Deleted account`), and a deleted account is no
-person on the outsider routes and is not listed, so the kept row acts on nobody. Deleting
-the rows instead was the other choice: it would erase which admin blocked whom from the
-project's record for no gain, since a deleted handle never comes back to an account. The
-export leaves the row out: a project tells nobody that they are blocked (§3.1) (F7).
+yet (N1). On account deletion (F7, the lead's ruling of 2026-11-30, seq 249900): the blocked
+person's rows are deleted with their account, because a block exists for that account alone
+and a new account is a new human, so keeping the rows would only hold personal data. A block
+set by a human who deletes their account stays, the project's decision. Its `blocked_by`
+keeps the id unchanged, as every actor column does on deletion (`runner_attachment.
+detached_by`, `credential` revokers: the account row stays and views show `Deleted account`),
+neither nulled nor rewritten. Rejected: keeping the blocked person's rows as the project's
+record, my first choice in this round, which the lead replaced. The export leaves the row
+out: a project tells nobody that they are blocked (§3.1).
 Only an active account is a person here, a suspended one
 included; one waiting for approval answers as no human and is not listed (F3).
 The block is a row of `outsider_setting`, keyed by (project, human), with `blocked_at` and
