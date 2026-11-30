@@ -301,15 +301,19 @@ def test_the_holder_is_made_private_and_checked_at_every_make(
 
 def test_the_module_imports_only_the_standard_library_and_maity() -> None:
     """It runs with `-I` on the agents' side and imports only the standard library and maity
-    modules that do the same: followed through, no module from anywhere else is loaded."""
+    modules that do the same: followed through, no module from anywhere else is loaded. The
+    interpreter starts without `site` (`-S`), so nothing third-party is loaded at startup, and
+    every module loaded then is checked, not only those the import adds (review A1713 of
+    #2052)."""
     probe = (
-        "import sys; before = set(sys.modules); import maity.runner.scratchop; "
-        "print('\\n'.join(sorted(m for m in set(sys.modules) - before "
-        "if m.split('.')[0] not in sys.stdlib_module_names and m.split('.')[0] != 'maity')))"
+        "import maity.runner.scratchop; "
+        "print('\\n'.join(sorted(m for m in set(sys.modules) "
+        "if m.split('.')[0] not in sys.stdlib_module_names "
+        "and m.split('.')[0] not in ('maity', '__main__'))))"
     )
     src = str(Path(scratchop.__file__).resolve().parents[2])
     done = subprocess.run(
-        [sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {src!r}); {probe}"],
+        [sys.executable, "-I", "-S", "-c", f"import sys; sys.path.insert(0, {src!r}); {probe}"],
         capture_output=True, text=True, check=True, timeout=60,
     )  # fmt: skip
     assert done.stdout.strip() == ""

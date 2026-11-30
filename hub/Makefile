@@ -64,7 +64,8 @@ rechain:
 # builds and checks the sdist and wheel, with the build pins as constraints).
 # `lock` keeps every pin and only follows pyproject.toml; `lock-upgrade`
 # moves everything to the newest versions that resolve. Either way, commit
-# the five files and let CI prove them on all three engines.
+# the five files and let CI prove them on all three engines. Python 3.12: the oldest the hub
+# supports, the image's.
 LOCK = $(UV) pip compile --quiet --generate-hashes --universal --python-version 3.12 \
 	--custom-compile-command "make lock"
 
@@ -80,15 +81,18 @@ lock-upgrade:
 # changed in pyproject.toml without `make lock`.
 # The copy keeps the relative paths, which the files name in their comments.
 # Its hash lines are dropped first: uv would keep them as given, so a hash
-# edited by hand would pass; this way every hash is fetched again and compared.
+# edited by hand would pass; this way every hash is fetched again and compared
+# (../tools/lock_check.py, the one recipe of the four lock checks). Then
+# [build-system] and build.in must pin the same exact hatchling, as the CLI's
+# setuptools, so a build from the sdist uses the backend the release was built with.
+LOCK_FILES = runtime dev build tools release
+
 lock-check:
-	@tmp="$$(mktemp -d)" && trap 'rm -rf "$$tmp"' EXIT \
-	&& cp -r pyproject.toml requirements "$$tmp/" \
-	&& for f in "$$tmp"/requirements/*.txt; do \
-		sed -e '/^ *--hash=/d' -e 's/ \\$$//' "$$f" >"$$f.bare" && mv "$$f.bare" "$$f"; done \
-	&& $(MAKE) --no-print-directory -C "$$tmp" -f "$(CURDIR)/Makefile" _lock DIR=requirements FLAGS= \
-	&& for f in runtime dev build tools release; do \
-		diff -u "requirements/$$f.txt" "$$tmp/requirements/$$f.txt" || exit 1; done \
+	@python3 ../tools/lock_check.py locks \
+		--copy pyproject.toml requirements/build.in requirements/tools.in requirements/release.in \
+		--lock $(foreach f,$(LOCK_FILES),requirements/$(f).txt) \
+		-- $(MAKE) --no-print-directory -f "$(CURDIR)/Makefile" _lock DIR=requirements FLAGS= \
+	&& python3 ../tools/lock_check.py pins hatchling pyproject.toml requirements/build.in \
 	&& echo "lock-check: requirements/ matches pyproject.toml"
 
 _lock:

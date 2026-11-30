@@ -4,17 +4,30 @@ connected by the served agent's owner, across owners only after two consents
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 from sqlalchemy import Engine, select, update
 
+from maity_hub import bridges
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
 
 PROJECT = "/projects/maintainer/maity"
 PURPOSE = "git for the designer's files"
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_the_consent_the_dashboard_and_the_human_docs_say_the_same_sentence() -> None:
+    """What a bridge reads (tsk-25t226xqvxzj): one sentence, in the consent's summary, the
+    dashboard's hint before connecting one, and docs/humans.md."""
+    hint = json.loads((ROOT / "web" / "i18n" / "en.json").read_text(encoding="utf-8"))
+    assert hint["bridges.hint"].endswith(" " + bridges.BRIDGE_READS)
+    humans = (ROOT / "docs" / "humans.md").read_text(encoding="utf-8")
+    assert f"connections. {bridges.BRIDGE_READS} A connection" in humans
 
 
 @pytest.fixture
@@ -260,6 +273,8 @@ def test_across_owners_an_admin_asker_waits_only_for_the_bridges_owner(
     assert body["class"] == "consent" and body["to"] == f"human:{friend.id}"
     # Quoted on a line of its own, after the hub's words and before what a go grants.
     assert f"as the asker wrote it:\n\n> {PURPOSE}\n\nWhat a go grants:" in body["summary"]
+    # What the bridge reads through `Maity-For`, its owner's preferences and team memory named.
+    assert f"within the purpose stated. {bridges.BRIDGE_READS} The purpose" in body["summary"]
     [pending] = _requests(migrated)
     assert pending.proposal["kind"] == "bridge_owner" and pending.personal is True
     assert _bridges(migrated) == []

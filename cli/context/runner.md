@@ -1276,7 +1276,7 @@ exists, the code follows the contract and reports `off`.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** tsk-xjy2d5617sar, 2026-11-22: ops 3yc2's live check on the Ubuntu runner (note nte-vhg5zfwsje6h: agy 1.5.14's own `clone` of user, mount, pid and net namespaces succeeds there under its AppArmor profile, while plain `unshare` fails at `uid_map`); the four-host table (notes nte-dty526f7nv5s, nte-w7et0ds1eb3h); 3yc2's checks (a)–(c) on the same host; the lead's rulings on the warn-or-refuse question and on the fallback; the third review round of #2119, 2026-11-22 (the refused unshare call, the one-line refusal)
+**Source:** tsk-xjy2d5617sar, 2026-11-22: ops 3yc2's live check on the Ubuntu runner (note nte-vhg5zfwsje6h: agy 1.5.14's own `clone` of user, mount, pid and net namespaces succeeds there under its AppArmor profile, while plain `unshare` fails at `uid_map`); the four-host table (notes nte-dty526f7nv5s, nte-w7et0ds1eb3h); 3yc2's checks (a)–(c) on the same host; the lead's rulings on the warn-or-refuse question and on the fallback; the third review round of #2119, 2026-11-22 (the refused unshare call, the one-line refusal); its fourth round, 2026-11-23 (the refusal only with unshare's failure status 1, the EACCES sentence)
 **See:** runner.md#agys-sandbox-is-reported-off-until-the-runner-sees-agys-own-sandbox-start — 7b878d0c-623f-4aa9-97d5-8b3ecc23c2d6 — as of 2026-11-22
 **Revisit when:** an unprivileged process can run under, or read the attachment and rules of, a loaded AppArmor profile; agy gains a bounded start of its sandbox alone; the maintainer overrules the start-anyway rule below
 
@@ -1296,8 +1296,8 @@ run, a timeout, a failure that is no permission refusal, the profile list
 unreadable or read only in part, agy's path not resolvable): "not
 checked", a warning. A refusal counts only with unshare's own failure
 status 1 (a signal, sudo's or ssh's status tells nothing) and stderr that
-is exactly one line, `Operation not permitted` on one of those writes or on the unshare
-call (read under `LC_ALL=C`); a refusal beside any other line tells
+is exactly one line, `Operation not permitted` on one of those writes or
+on the unshare call (read under `LC_ALL=C`); a refusal beside any other line tells
 nothing. "cannot start" on the write needs every profile name read, and
 the agents'-side listing tells a missing part under a directory it can
 search (no AppArmor) from one it cannot reach (unreadable), and reads
@@ -5678,7 +5678,6 @@ directory of that other name.
 
 **Id:** 0bab0087-a0f1-4809-9e5c-31c878f35d11
 **Type:** decision
-**Type:** incident
 **Status:** active
 **Evidence:** inferred
 **Source:** cards tsk-x6wvgna4w95x and tsk-vt5hye6a6k6v; reviews A1715 and A1716 of PR #2053; live probe A1718 in a Codex placement on maity 0.1.0a17 and a second Codex placement's refusal, 2026-11-20; `cli/src/maity/inclone.py`. The refusal and its message are confirmed by the probe; the choice of fix and the rejected alternatives are the author's, not yet reviewed
@@ -5706,9 +5705,9 @@ directories. `O_PATH` needs that right and nothing more.
 **Boundary:** a descriptor opened with `O_PATH` reads nothing. A link on the
 way is still refused: with `O_DIRECTORY` and `O_NOFOLLOW`, Linux refuses it
 (ENOTDIR), and a check that each step is a directory catches anything else.
-Under Claude Code, maity runs outside the sandbox as the agents' user. Passing through a directory gives it nothing that this
-user's own path lookup does not already give, and the file checks are as
-before.
+Under Claude Code, maity runs outside the sandbox as the agents' user.
+Passing through a directory gives it nothing that this user's own path
+lookup does not already give, and the file checks are as before.
 
 **Rejected alternatives:**
 - Starting the walk at the recorded scratch path by name (`os.open(root,
@@ -7738,6 +7737,14 @@ TMPDIR leaf's `tmp` where that is in use. Nothing the sandbox may not read
 sits inside the own scratch: the clone, the credentials and the password
 holder `<root>/.maity-pg` lie outside every `.scratch`.
 
+So a sibling scratch made in the same project after this session started,
+or in another project whose `.scratch` already existed, lies under a
+read deny. Before, the list named only the scratches that existed at the
+start, so a later placement's scratch was readable from an earlier
+session, including its task output wherever the scratch's own `tmp` was
+the `TMPDIR`. Nothing written there was ever writable from that session:
+the sandbox writes only its allowed paths.
+
 On the agents' user's side and on an ssh host the listing's records are
 told apart by their depth below the root (`<project>/.scratch` a holder,
 `<project>/.scratch/<name>` an entry), never by their last name, which the
@@ -7748,14 +7755,6 @@ trace; a root of `/` given as `//` dropped every record (review A1930).
 Rejected: skipping unknown records (a silently short deny list); matching
 the last name `.scratch` (an entry named `.scratch` was read as a holder,
 review A1924).
-
-So a sibling scratch made in the same project after this session started,
-or in another project whose `.scratch` already existed, lies under a
-read deny. Before, the list named only the scratches that existed at the
-start, so a later placement's scratch was readable from an earlier
-session, including its task output wherever the scratch's own `tmp` was
-the `TMPDIR`. Nothing written there was ever writable from that session:
-the sandbox writes only its allowed paths.
 
 Left open here: a project that has no `.scratch` yet when the session
 starts. A scratch made there later was readable from that session. Closed
@@ -7881,7 +7880,7 @@ the nearest existing parent can be searched, so a denied look is no
 answer (A2073). Where the holder is there, the host's
 answer to the holder op on it decides: `holder`, or `former` for
 Unsupported. No answer (an ssh transport failure, a timeout, a path the
-runner cannot look at, or the holder op on an existing holder failing
+runner or the agents' user cannot look at, or the holder op on an existing holder failing
 otherwise) is `unknown`: the close asks nothing of that host this pass and
 keeps the placement uncleared to try again (A2055), and the cause is
 logged once per target until an answer comes (A2069). Rejected: taking a holder that exists as

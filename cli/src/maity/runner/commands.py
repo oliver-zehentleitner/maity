@@ -176,8 +176,8 @@ def starter_config(base: str) -> str:
         "# Written by `maity runner pair`. Add [limits] and at least one [harness.<id>],\n"
         "# then run `maity runner check` (every default: `maity runner check --explain`).\n"
         "[hub]\n"
-        f"url = {json.dumps(base)}\n"
-        f"state_dir = {json.dumps(config.DEFAULT_STATE_DIR)}\n"
+        f"url = {install.toml_str(base)}\n"
+        f"state_dir = {install.toml_str(config.DEFAULT_STATE_DIR)}\n"
     )
 
 
@@ -243,7 +243,11 @@ def _writable(path: Path) -> bool:
 def _preflight(state_dir: Path, new_config: Path | None) -> None:
     """Everything that would make storing the result fail, checked before the code is
     spent: the exchange is single use, and its credential exists nowhere else."""
-    if state.has_credential(state_dir):
+    try:
+        held = state.has_credential(state_dir)
+    except state.StateError as exc:  # a link in place of the state or credential
+        raise Refused(str(exc)) from None
+    if held:
         raise Refused(
             f"{state_dir} already holds a runner credential. To pair again, move that file "
             "away first (a re-pair revokes it at the exchange); to replace the runner, "
@@ -450,7 +454,12 @@ def _check_state(report: Report, cfg: config.Config) -> None:
         report.error(f"state_dir {directory} does not exist; run `maity runner pair` first")
         return
     _private(report, directory, "state_dir")
-    if state.has_credential(directory):
+    try:
+        held = state.has_credential(directory)
+    except state.StateError as exc:  # a link in place of the state or credential
+        report.error(str(exc))
+        return
+    if held:
         _private(report, state.credential_path(directory), "credential")
     else:
         report.error(f"no runner credential in {directory}; run `maity runner pair` first")
@@ -634,7 +643,10 @@ def _check_agent_user(report: Report, local: config.Local) -> None:
     as_user = AsUser(user)
     try:
         sudo = as_user.run(["true"], timeout=10)
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:  # an installed sudo that did not answer (review A2175)
+        report.error(f"`sudo -n -u {user} -- true` did not answer within 10 s")
+        return
+    except OSError:
         report.error("sudo is not installed; the agent_user layout runs every agent through it")
         return
     if sudo.returncode != 0:
@@ -851,8 +863,8 @@ def _check_antigravity(
             "kernel or a container refuses user namespaces to the agents' user (the unshare "
             "call itself is refused: a sysctl such as kernel.unprivileged_userns_clone, or a "
             "container's seccomp), so agy runs commands unsandboxed. An AppArmor profile for "
-            "agy does not clear this; allowing unprivileged user namespaces there does "
-            "(docs/runners.md#antigravity-agy). " + _AGY_UNTIL
+            "agy does not clear this; allowing unprivileged user namespaces there does, then a "
+            "restart of the runner (docs/runners.md#antigravity-agy). " + _AGY_UNTIL
         )
     elif state == capabilities.AGY_UNKNOWN:
         report.warn(
