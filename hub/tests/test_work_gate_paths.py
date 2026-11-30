@@ -1,7 +1,8 @@
 """docs/api.md §9.6 on the other paths that address an agent with a member's own text: a request
-(§7) and a ticker item's `to` (§17.6) from another side reach an agent only on its owner's yes,
-decided when they are written; and an update passes the gate for a card's watcher only by a
-watch that watcher set itself (§6.4) (tsk-yy88szfa7sfh)."""
+(§7) from another side reaches an agent only on its owner's yes, decided when it is filed, while a
+ticker item's `to` (§17.6) holds nobody and asks no owner (tsk-a8cv7rms9nxe); and an update
+passes the gate for a card's watcher only by a watch that watcher set itself (§6.4)
+(tsk-yy88szfa7sfh)."""
 
 from __future__ import annotations
 
@@ -309,19 +310,60 @@ def listed(who: Any) -> list[int]:
     return [i["seq"] for i in got.json()["items"]]
 
 
-def test_a_ticker_item_addressed_or_to_all_is_held_for_another_side(
+def hub_requests(engine: Engine, human_id: str) -> list[Any]:
+    """The consent requests the hub filed to `human_id` (§9.6, "The request")."""
+    with engine.connect() as conn:
+        return list(
+            conn.execute(
+                select(t.request.c.proposal).where(
+                    t.request.c.to_human == human_id, t.request.c.filed_by == "hub"
+                )
+            ).scalars()
+        )
+
+
+def test_a_ticker_item_addressed_or_to_all_reaches_another_side_without_a_request(
     poster: flow.Human, sides: dict[str, Any], migrated: Engine
 ) -> None:
+    """The maintainer's report of 2026-11-29: the ticker is the project's feed, not
+    communication with an agent, so it holds nobody and asks no owner (§17.6, §9.6)."""
     theirs, mine, other = sides["theirs"], sides["mine"], sides["other"]
     addressed = post(poster, to=[f"member:{theirs.id}"])
     everyone = post(poster, to="all")
-    assert addressed["payload"]["held"] == [theirs.id]
-    assert {theirs.id, mine.id} <= set(everyone["payload"]["held"])
-    for item in (addressed, everyone):
-        assert theirs.id not in reasons(migrated, item)
-        assert item["seq"] not in listed(theirs) and item["seq"] not in seqs(theirs)
-        assert item["seq"] not in woken(migrated, theirs.id)
-        assert item["seq"] in seqs(other)  # its owner reads along
+    deploy = post(
+        poster,
+        type="deploy",
+        text="Deployed 0.1.0a13 to production",
+        to="all",
+        deploy={"environment": "production", "version": "0.1.0a13"},
+    )
+    for item in (addressed, everyone, deploy):
+        assert item["payload"]["held"] == []
+        assert item["seq"] in listed(theirs) and item["seq"] in seqs(theirs)
+        assert item["seq"] in woken(migrated, theirs.id)
+    assert reasons(migrated, addressed)[theirs.id] == ["addressed"]
+    assert reasons(migrated, everyone)[theirs.id] == ["posted_to_all"]
+    assert everyone["seq"] in woken(migrated, mine.id)
+    assert hub_requests(migrated, other.id) == []  # its owner is asked nothing
+
+
+def test_a_direct_message_to_another_side_is_still_held(
+    poster: flow.Human, sides: dict[str, Any], migrated: Engine
+) -> None:
+    """The gate stays for messages (§9.6): the same poster's notice to the same agent is held
+    and its owner is asked, while its ticker post above was not."""
+    theirs, other = sides["theirs"], sides["other"]
+    item = post(poster, to=[f"member:{theirs.id}"])
+    sent = poster.post(
+        f"{PROJECT}/events",
+        {"kind": "message", "type": "notice", "to": theirs.id, "body": "Staging is down."},
+    )
+    assert sent.status_code == 201, sent.text
+    assert sent.json()["payload"]["held"] == [theirs.id]
+    assert sent.json()["seq"] not in seqs(theirs)
+    held = [h for p in hub_requests(migrated, other.id) for h in (p or {}).get("held", [])]
+    assert [h["seq"] for h in held] == [sent.json()["seq"]]
+    assert {h["type"] for h in held} == {"notice"} and item["seq"] in seqs(theirs)
 
 
 def test_computed_reasons_and_a_follow_of_its_own_still_reach(
@@ -339,15 +381,9 @@ def test_computed_reasons_and_a_follow_of_its_own_still_reach(
     )
     assert followed.status_code == 200, followed.text
     addressed = post(poster, to=[f"member:{follower.id}"])
-    assert follower.id not in addressed["payload"]["held"]
-    assert reasons(migrated, addressed)[follower.id] == [
-        "follow:type:note"
-    ]  # the gated reason is gone
+    assert addressed["payload"]["held"] == []
+    assert reasons(migrated, addressed)[follower.id] == ["addressed", "follow:type:note"]
     assert addressed["seq"] in listed(follower)
-    allow(other, agents=[sides["theirs"].id], owner_id=poster.id, their_human=True)
-    consented = post(poster, to=[f"member:{sides['theirs'].id}"])
-    assert consented["payload"]["held"] == []
-    assert consented["seq"] in woken(migrated, sides["theirs"].id)
 
 
 # --- an update's watchers (§6.4) -------------------------------------------------------
