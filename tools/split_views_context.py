@@ -11,14 +11,20 @@ for this run only; it is not written back into the table.
     python3 tools/split_views_context.py --views V --index I --write DIR --family ID=shell
 
 ``--check`` builds the topic files, with the See and prose locators inside
-them, and the index lines in memory and compares them with web/context here.
-The side files web/context/refresh.md and rendering.md are read from this
-tree, so their locators are checked, not rebuilt. It prints the lossless
-counts and exits 1 when a byte differs, an id is missing, extra or repeated,
-or a live ``views.md`` reference remains outside ``changelog.d/``,
-the root ``CHANGELOG.md``, ``web/vendor/`` and ``tools/``. The files it
-writes are refused if they still name ``views.md``. ``dashboard-views.md``
-is not that file.
+them, and the index lines in memory and compares them with a frozen copy of
+the files the split produced: tools/fixtures/split_views_context/after/, the
+web/context files of main 3cd0bd635233e3dec65d7ef185197e3ab2c71ea5 (#1606),
+or the directory ``--against`` names. The split was a one-time migration;
+the live web/context is not compared, so a later entry or index line there
+does not fail the check. With --check the side files refresh.md and
+rendering.md are read from that same reference, so their locators are
+checked, not rebuilt; a standalone ``--write`` reads them from the live
+web/context, so it keeps what was added there after the split. It
+prints the lossless counts and exits 1 when a byte differs, an id is missing,
+extra or repeated, or a live ``views.md`` reference remains in this tree
+outside ``changelog.d/``, the root ``CHANGELOG.md``, ``web/vendor/`` and
+``tools/``. The files it writes are refused if they still name ``views.md``.
+``dashboard-views.md`` is not that file.
 
 Standard library only.
 """
@@ -35,6 +41,8 @@ ROOT = Path(__file__).resolve().parent.parent
 CONTEXT = ROOT / "web" / "context"
 TABLE = Path(__file__).resolve().parent / "views_families.tsv"
 SUMMARIES = Path(__file__).resolve().parent / "views_index_summaries.json"
+# The web/context files the split produced, as main 3cd0bd63 committed them.
+FROZEN = Path(__file__).resolve().parent / "fixtures" / "split_views_context" / "after"
 
 TITLES = {
     "account": "Account",
@@ -421,7 +429,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--views", required=True, help="the views.md to split")
     parser.add_argument("--index", help="index.md that still has the views.md line; default web/context/index.md")
     parser.add_argument("--write", metavar="DIR", help="write the context directory under DIR")
-    parser.add_argument("--check", action="store_true", help="compare with web/context in this repository")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="compare with the frozen post-split files, not the live web/context",
+    )
+    parser.add_argument(
+        "--against",
+        metavar="DIR",
+        help="the post-split context files --check compares with; default " + str(FROZEN),
+    )
     parser.add_argument(
         "--family",
         action="append",
@@ -451,9 +468,14 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 2
+    reference = Path(args.against) if args.against else FROZEN
+    # The historical check reads the side files from its frozen reference; a
+    # standalone write reads them from the live web/context, so a note added
+    # there after the split is kept in what it writes.
+    side_source = reference if args.check else CONTEXT
     side: dict[str, str] = {}
     for name in ("refresh.md", "rendering.md"):
-        side[name] = (CONTEXT / name).read_text(encoding="utf-8")
+        side[name] = (side_source / name).read_text(encoding="utf-8")
     try:
         produced, counts = build(
             views_text, index_text, side, load_table(), load_summaries(), extra
@@ -465,15 +487,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         bad = []
         for relative, text in sorted(produced.items()):
-            path = ROOT / relative
+            path = reference / Path(relative).name
             if not path.is_file() or path.read_text(encoding="utf-8") != text:
                 bad.append(relative)
         if bad:
             print(report, end="")
-            print("differs:", ", ".join(bad), file=sys.stderr)
+            print(f"differs from {reference}:", ", ".join(bad), file=sys.stderr)
             return 1
         print(report, end="")
-        print("matches web/context")
+        print(f"matches {reference}")
         live = live_views_references(ROOT)
         if live:
             print("live views.md reference:", file=sys.stderr)
