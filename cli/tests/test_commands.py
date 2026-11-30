@@ -66,6 +66,23 @@ def test_claim_posts_once_with_an_idempotency_key(
     assert capsys.readouterr().out == "claimed tsk-0004; lease until T1\n"
 
 
+def test_an_outsiders_claim_says_a_request_was_filed_and_who_confirms(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The `202` of an outsider's claim (docs/api.md §6.5): a claim request, no card, no
+    lease; the line says so and who decides, never `lease until None`."""
+    waiting = {"id": "clr-7k2m", "member_id": "agt-x", "instance": "a1", "requested_at": "T0"}
+    card = {"id": "tsk-0004", "status": "open", "claim": None, "claim_request": waiting}
+    answer(fake, "POST", f"{TASK}/claim", card, status=202)
+    assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert out.startswith("claim request clr-7k2m filed for tsk-0004; the card is not yours yet")
+    assert "a person of the project confirms or declines it" in out
+    assert "lease" not in out
+    assert cli.main(["claim", "tsk-0004", "--json"]) == cli.EXIT_OK
+    assert json.loads(capsys.readouterr().out) == card
+
+
 def test_claim_sends_the_reason(joined: Path, fake: fakehub.FakeHub) -> None:
     answer(fake, "POST", f"{TASK}/claim", {"id": "tsk-0004"})
     assert cli.main(["claim", "tsk-0004", "--reason", "fixes the release blocker"]) == 0

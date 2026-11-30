@@ -100,7 +100,8 @@ def open_takeover(
         takeovers.refuse_human_holder(conn, card)
         if reads_from_outside(mine):
             # An outsider's agent opens no takeover, for itself or for anyone it names
-            # (§6.5, "Until the claim request is built"; §2.3 "What it writes"): refused
+            # (§6.5, "Only a human, or a confirmation, puts an outsider to work"; §2.3 "What
+            # it writes"): refused
             # before `to` is looked up, so the answer says nothing of the member it names.
             outsiders.refuse_taking(mine.row, mine, takeover=True)
         mine.require("tasks:write")

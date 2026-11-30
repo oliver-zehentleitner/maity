@@ -202,7 +202,7 @@ credential, a caller past its reads per credential, `Maity-For`), §5.4. Every s
 route stays.
 
 **Reason:** the dashboard's boot reads them in three waves, each waiting for the one before
-(the window and the session together, decision 63c48583 in `web/context/views.md`; then
+(the window and the session together, decision 63c48583 in `web/context/shell.md`; then
 `/me`; then the project, its members and the head together). The bundle saves two round
 trips on a project view and one elsewhere. One round trip from a development machine to the
 hub measured about 30 ms on a kept connection (2026-11-11, `GET /api/v1/maintenance`, ten
