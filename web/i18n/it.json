@@ -1789,6 +1789,8 @@
   "invite.no_registration": "Questo hub non crea nuovi account: accedi con un account che hai, oppure chiedi a {who} un altro modo per entrare.",
   "invite.none": "Nessun invito negli ultimi 30 giorni.",
   "invite.not_created": "Non creato: {reason}",
+  "invite.not_in_good_standing": "L'accesso di questa sessione non è ancora confermato, quindi non accetta inviti. Completa l'accesso: conferma questa sessione aprendo {sessions} da un dispositivo su cui avevi già effettuato l'accesso, oppure accedi di nuovo con la tua password.",
+  "invite.not_in_good_standing.sessions": "le tue sessioni",
   "invite.not_joined": "Adesione non riuscita: {reason}",
   "invite.not_revoked": "Non revocato: {reason}",
   "invite.not_you": "Non sei tu? Esci",

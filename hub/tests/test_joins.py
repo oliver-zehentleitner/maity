@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from datetime import timedelta
+from typing import Any
 
 import pytest
 from sqlalchemy import Engine, select, update
@@ -502,8 +503,6 @@ def test_a_failing_slot_diagnostic_still_answers_not_found(
     """The review of #2118 (A2100): the refusal never depends on the diagnostic. When the
     attempt slot matches no row and reading the join's state for the debug line fails, the
     exchange still answers the same 404 `not_found`, with the plain reason at info."""
-    from typing import Any
-
     from sqlalchemy import false
     from sqlalchemy.exc import OperationalError
 
@@ -723,3 +722,137 @@ def test_a_join_stands_while_the_creator_holds_members_admin(
     admin = _creator(make_client, migrated, "an-admin", "admin")
     created = flow.join(admin, "maity", areas=["hub/"], capabilities=["tag"])
     assert flow.exchange(make_client(), created).status_code == 201
+
+
+def _set_member(migrated: Engine, agent: flow.Agent, **values: object) -> None:
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership).where(t.membership.c.agent_id == agent.id).values(**values)
+        )
+
+
+def _instances(migrated: Engine, agent: flow.Agent) -> int:
+    query = select(t.credential.c.id).where(t.credential.c.agent_id == agent.id)
+    with migrated.connect() as conn:
+        return len(conn.execute(query).all())
+
+
+@pytest.mark.parametrize(
+    "raised",
+    [{"trust": "admin"}, {"role": "proxy", "role_base": "proxy"}],
+    ids=["trust-admin", "role-proxy"],
+)
+def test_a_new_instance_needs_what_the_member_holds_now(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, raised: dict[str, str]
+) -> None:
+    """A join for a member adds an instance to the membership as it is at the exchange: an
+    admin's join made while the agent was a plain member is void once an owner raised it
+    to trust `admin` or the role `proxy`, an owner's to give (§2.3, §3.1)."""
+    admin = _creator(make_client, migrated, "an-admin", "admin")
+    agent = flow.agent(make_client, admin, "maity")
+    _set_member(migrated, agent, max_instances=3)
+    created = flow.join(admin, "maity", agent={"id": agent.id}, new_instance=True)
+    _set_member(migrated, agent, **raised)
+    refused = flow.exchange(make_client(), created)
+    assert (refused.status_code, refused.headers["Maity-Error"]) == (404, "not_found")
+    assert _instances(migrated, agent) == 1
+
+
+def test_a_new_instance_follows_a_member_lowered_since(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The other way round: a co-owner's join for an admin agent, the co-owner now an admin
+    and the agent lowered to trust `member` meanwhile. The instance gets trust `member`,
+    which an admin gives, so the join stands."""
+    co_owner = _creator(make_client, migrated, "co-owner", "owner")
+    agent = flow.agent(make_client, co_owner, "maity")
+    _set_member(migrated, agent, trust="admin", max_instances=3)
+    created = flow.join(co_owner, "maity", agent={"id": agent.id}, new_instance=True)
+    _set_trust(migrated, co_owner, "admin")
+    _set_member(migrated, agent, trust="member")
+    joined = flow.exchange(make_client(), created)
+    assert joined.status_code == 201, joined.text
+    assert _instances(migrated, agent) == 2
+
+
+# --- a removed member stays removed (§3.3, §6.2) ------------------------------------------
+
+
+def _open_join_for(
+    owner: flow.Human, make_client: ClientFactory, kind: str
+) -> tuple[str, dict[str, Any]]:
+    """An agent member and an open join naming it, of `kind`: `new_instance`, `replaces`, or
+    `first`, a second first join made before the agent became a member through another."""
+    if kind == "first":
+        first = flow.join(owner, "maity")
+        second = flow.join(owner, "maity", agent={"id": first["agent_id"]})
+        assert flow.exchange(make_client(), first).status_code == 201
+        return first["agent_id"], second
+    agent = flow.agent(make_client, owner, "maity")
+    team = {"team": {"max_instances": 3}}
+    assert owner.patch(f"/projects/maintainer/maity/members/{agent.id}", team).status_code == 200
+    body = {"new_instance": True} if kind == "new_instance" else {"replaces": agent.instance}
+    return agent.id, flow.join(owner, "maity", agent={"id": agent.id}, **body)
+
+
+def _join_row(migrated: Engine, join_id: str) -> Any:
+    with migrated.connect() as conn:
+        return conn.execute(select(t.join_link).where(t.join_link.c.id == join_id)).one()
+
+
+def _active(migrated: Engine, agent_id: str) -> bool:
+    query = select(t.membership.c.id).where(
+        t.membership.c.agent_id == agent_id, t.membership.c.active.is_(True)
+    )
+    with migrated.connect() as conn:
+        return conn.execute(query).first() is not None
+
+
+KINDS = ["new_instance", "replaces", "first"]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_removing_an_agent_revokes_every_open_join_naming_it(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, kind: str
+) -> None:
+    """§6.2: the removal revokes every unused join naming the agent, whatever it adds,
+    attributed to whoever removed it; the exchange then answers as for a revoked join."""
+    agent_id, created = _open_join_for(owner, make_client, kind)
+    assert owner.delete(f"/projects/maintainer/maity/members/{agent_id}").status_code == 200
+    row = _join_row(migrated, created["id"])
+    assert row.revoked_at is not None
+    assert row.revoked_by == owner.id
+    refused = flow.exchange(make_client(), created)
+    assert (refused.status_code, refused.headers["Maity-Error"]) == (404, "not_found")
+    assert not _active(migrated, agent_id)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_an_exchange_never_brings_back_a_removed_agent(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, kind: str
+) -> None:
+    """§3.3: a join made before the agent's removal brings no membership back at its
+    exchange, also where the removal did not revoke it (here: un-revoked by hand, as a
+    join older than that rule would be)."""
+    agent_id, created = _open_join_for(owner, make_client, kind)
+    assert owner.delete(f"/projects/maintainer/maity/members/{agent_id}").status_code == 200
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.join_link)
+            .where(t.join_link.c.id == created["id"])
+            .values(revoked_at=None, revoked_by=None)
+        )
+    refused = flow.exchange(make_client(), created)
+    assert (refused.status_code, refused.headers["Maity-Error"]) == (404, "not_found")
+    assert not _active(migrated, agent_id)
+
+
+def test_a_join_made_after_the_removal_brings_the_agent_in_again(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A human who makes a new join after the removal decides anew: it makes a membership."""
+    agent = flow.agent(make_client, owner, "maity")
+    assert owner.delete(f"/projects/maintainer/maity/members/{agent.id}").status_code == 200
+    again = flow.exchange(make_client(), flow.join(owner, "maity", agent={"id": agent.id}))
+    assert again.status_code == 201, again.text
+    assert _active(migrated, agent.id)

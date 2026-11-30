@@ -4,6 +4,7 @@ personal consent request without a project, answered by the invited human alone.
 from __future__ import annotations
 
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -11,9 +12,12 @@ from sqlalchemy import Engine, func, insert, select, update
 
 from maity_hub import clock, org_invitations, orgs, proposals
 from maity_hub import tables as t
+from maity_hub.auth.caller import SESSION_COOKIE as SESSION
+from maity_hub.auth.caller import session_id_hash
 from maity_hub.errors import ApiError
 from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.test_invitations import ada_by_mail, by_device_code
 from tests.test_orgs import delete_org, make_org, team
 
 URL = "/orgs/oz-team/members/invitations"
@@ -375,9 +379,12 @@ def test_a_go_while_the_invitee_is_suspended_is_refused_and_the_request_stays_op
         conn.execute(
             update(t.human).where(t.human.c.id == guest.id).values(suspended_at=clock.now())
         )
+    # The answerer as the route passes it: her password session, in good standing (§2.6.5).
+    cookie = str(guest.client.cookies.get(SESSION))
+    answerer = SimpleNamespace(human_session=session_id_hash(cookie))
     with pytest.raises(ApiError) as refused, migrated.begin() as conn:
         row = conn.execute(select(t.request).where(t.request.c.id == pending["id"])).one()
-        proposals.settle(conn, row, "go", guest.id, None)
+        proposals.settle(conn, row, "go", guest.id, None, answerer=answerer)
     assert (refused.value.status, refused.value.code) == (403, "account_suspended")
     with migrated.connect() as conn:
         assert conn.execute(select(t.org_invitation.c.live)).scalar_one() is True
@@ -393,6 +400,77 @@ def test_a_go_while_the_invitee_is_suspended_is_refused_and_the_request_stays_op
     answered = guest.post(f"/requests/{pending['id']}/answer", {"reply_id": "go"})
     assert answered.status_code == 200, answered.text
     assert guest.get("/orgs/oz-team").json()["my_role"] == "member"
+
+
+def _not_accepted(engine: Engine, request_id: str) -> None:
+    """The `go` changed nothing: the invitation and its request open, no new member."""
+    with engine.connect() as conn:
+        assert conn.execute(select(t.org_invitation.c.live)).scalar_one() is True
+        status = select(t.request.c.status).where(t.request.c.id == request_id)
+        assert conn.execute(status).scalar_one() == "open"
+        assert conn.execute(select(func.count()).select_from(t.org_member)).scalar_one() == 1
+
+
+@pytest.mark.parametrize("how", ["email_link", "email_code"])
+def test_a_go_from_a_session_fresh_from_the_mailbox_accepts_nothing(
+    make_client: ClientFactory,
+    migrated: Engine,
+    owner: flow.Human,
+    monkeypatch: pytest.MonkeyPatch,
+    how: str,
+) -> None:
+    """§6.26 with §3.4: an organisation's invitation is accepted only from a session in good
+    standing (§2.6.5); refused, the request stays open with the invitation."""
+    make_org(owner)
+    two = ada_by_mail(make_client, migrated, monkeypatch, how)
+    assert invite(owner, "ada").status_code == 202
+    [pending] = requests_of(two.by_mail)
+    refused = two.by_mail.post(f"/requests/{pending['id']}/answer", {"reply_id": "go"})
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["error"]["code"] == "forbidden"
+    assert refused.json()["error"]["details"] == {"reason": "not_in_good_standing"}
+    _not_accepted(migrated, pending["id"])
+    # "This was me" from her password session: the same session's go now accepts.
+    assert two.confirm_from_password().status_code == 200
+    joined = two.by_mail.post(f"/requests/{pending['id']}/answer", {"reply_id": "go"})
+    assert joined.status_code == 200, joined.text
+    assert two.by_mail.get("/orgs/oz-team").json()["my_role"] == "member"
+
+
+def test_a_go_from_a_device_code_session_accepts_nothing(
+    make_client: ClientFactory, migrated: Engine, owner: flow.Human
+) -> None:
+    make_org(owner)
+    guest = by_device_code(make_client, migrated, "guest")
+    assert invite(owner, "guest").status_code == 202
+    [pending] = requests_of(guest.phone)
+    refused = guest.phone.post(f"/requests/{pending['id']}/answer", {"reply_id": "go"})
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["error"]["details"] == {"reason": "not_in_good_standing"}
+    _not_accepted(migrated, pending["id"])
+    assert guest.confirm_from_desk().status_code == 200
+    joined = guest.phone.post(f"/requests/{pending['id']}/answer", {"reply_id": "go"})
+    assert joined.status_code == 200, joined.text
+    assert guest.phone.get("/orgs/oz-team").json()["my_role"] == "member"
+
+
+def test_a_no_from_a_session_not_in_good_standing_still_declines(
+    make_client: ClientFactory,
+    migrated: Engine,
+    owner: flow.Human,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Declining grants nothing, so it needs no standing."""
+    make_org(owner)
+    two = ada_by_mail(make_client, migrated, monkeypatch, "email_link")
+    assert invite(owner, "ada").status_code == 202
+    [pending] = requests_of(two.by_mail)
+    no = two.by_mail.post(f"/requests/{pending['id']}/answer", {"reply_id": "no"})
+    assert no.status_code == 200, no.text
+    with migrated.connect() as conn:
+        closed = conn.execute(select(t.org_invitation)).one()
+    assert (closed.live, closed.closed_by) == (None, "declined")
+    assert two.by_mail.get("/orgs").json() == {"items": []}
 
 
 def test_a_go_after_the_expiry_withdraws_the_invitation_as_expired(

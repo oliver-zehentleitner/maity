@@ -1112,6 +1112,43 @@ def test_a_rejoin_as_an_outsiders_agent_stays_outside(
     assert _reason(again.post(f"{P}/tasks/{card}/claim", {})) == "not_open_to_outsiders"
 
 
+@pytest.mark.parametrize("revoked", [True, False], ids=["revoked", "unrevoked-by-hand"])
+def test_an_outsiders_instance_join_never_brings_back_a_removed_agent(
+    on: None,
+    owner: flow.Human,
+    outsider: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    revoked: bool,
+) -> None:
+    """§3.3, §6.2: removed while the outsider's join for a new instance is open, the agent
+    stays removed: the removal revokes the join, and the exchange refuses it also where it
+    was not revoked (put back by hand here)."""
+    agent = _outside_agent(make_client, owner, outsider)
+    _set_row(migrated, agent.id, max_instances=3)
+    issued = _join(outsider, agent={"id": agent.id}, new_instance=True)
+    assert issued.status_code == 201, issued.text
+    assert owner.delete(f"{P}/members/{agent.id}").status_code == 200
+    with migrated.begin() as conn:
+        join_id = issued.json()["id"]
+        row = conn.execute(select(t.join_link).where(t.join_link.c.id == join_id)).one()
+        assert (row.revoked_at is not None, row.revoked_by) == (True, owner.id)
+        if not revoked:
+            conn.execute(
+                update(t.join_link)
+                .where(t.join_link.c.id == join_id)
+                .values(revoked_at=None, revoked_by=None)
+            )
+    _refused_at_exchange(make_client, issued.json())
+    with migrated.connect() as conn:
+        active = conn.execute(
+            select(t.membership.c.id).where(
+                t.membership.c.agent_id == agent.id, t.membership.c.active.is_(True)
+            )
+        ).first()
+    assert active is None
+
+
 def test_a_rejoin_as_a_members_agent_is_the_one_way_out(
     on: None, owner: flow.Human, outsider: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
