@@ -28014,8 +28014,8 @@ answers them with the app shell (§16.11), and the dashboard draws
 Explore there as a tab of its own in the project tab row, without a
 project's views. The tab lasts for the browser session, as an outsider's
 unstarred tab does (§5.1, "Stars"), is closed with its own ×, and is
-never sent to the hub; the tab row's Explore link and the tabs menu's
-**Explore** open it or go to it. Its list comes from one route, which
+never sent to the hub; the tabs menu's **Explore** opens it or goes to
+it (the row's own Explore link went on 2026-11-29, tsk-hfxadm6w4s6p). Its list comes from one route, which
 lists what `/explore` lists:
 
 ```
