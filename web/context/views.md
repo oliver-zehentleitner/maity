@@ -8328,6 +8328,53 @@ second builder would drift from Chats'.
   found.
 - Falling back on any route: an outsider would get a tab of views the hub refuses.
 
+## A menu that would leave the screen is moved back inside it by the shared menu code, measured when it opens
+
+**Id:** 4e2bedf6-81b4-4d1f-8731-87a82025e478
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the lead's card tsk-v8yw7zdynvsf on the maintainer's report of 2026-11-29 (the tabs menu cut off at the left edge); review A2846 of 2026-11-29 (fitting menus near an edge were moved); the e2e step `tabs_menu_edge_layout`, which fails on the code before
+**Revisit when:** the dashboard can rely on CSS anchor positioning with position fallbacks in every browser it supports, or a menu has to open somewhere other than below its button
+**See:** views.md#the-project-tabs-are-the-browsers-own-moved-by-dragging-by-altshiftarrow-or-from-the-tabs-menu — cd4fe2ba-aaa7-47fd-aa04-43e97207d5d6 — as of 2026-11-29
+
+Every menu behind a button (`M.menuButton`) still opens below it, flush with the button's end
+edge. When it opens, `js/menu.js` measures the list; only one that would actually leave the
+screen (its start before 0 or its end past the viewport width) is moved sideways by
+`--menu-shift`, and lands on the 16 px gutter `.menu`'s `max-width: calc(100vw - 32px)` already
+leaves. A menu that fits stays at its button, even closer than 16 px to an edge.
+
+**Reason:** the end-edge alignment only kept the header's menus on screen because they stand at
+its right. The tabs menu's button follows the last tab, so where it stands depends on how many
+tabs are open, their names, the language and the screen: on a desktop with only All projects
+and nothing waiting it stands about 160 px from the left, and a 12rem list aligned to its end
+began 30 px off screen. On a phone, and on a desktop with many tabs, the same button stands at
+the right, where the end alignment is right. No fixed alignment holds for both, so the
+position is decided when the list opens, as `--menu-top` already is, and in the shared code, so
+every menu keeps inside the screen instead of the tabs menu getting a second positioning of its
+own (the card asked for no parallel code). The overflow, not the gutter, decides whether a
+list moves, because the end-edge alignment is the menu's anchor to its button: a list that fits
+keeps it, and only one already off screen has lost it and needs a place of its own, where the
+gutter is the natural landing.
+
+**Rejected alternatives:**
+- Opening the tabs menu from the button's start edge by CSS, as the card actions' and the Chats
+  lead's menus do: right for a short row, but the phone's button and a long row's stand at the
+  right, and the list would then leave the screen there.
+- Positioning code of the tabs menu's own (`tabsMenu` in `js/app.js`): a second way to place a
+  menu beside the shared one, which the card ruled out.
+- Flipping to the start edge before clamping: with per-place CSS that already starts some menus
+  at the start edge, "the other edge" differs by place; a clamp to the gutter is one rule for
+  every menu and every reading direction, and for the tabs menu it lands on the tab row's own
+  start (the header's 16 px padding).
+- CSS anchor positioning with `position-try` fallbacks: no script, but not available in every
+  browser the dashboard is opened in (inferred; not measured for this change).
+- Keeping the 16 px gutter for every menu, moving one that fits but comes closer than that to an
+  edge (the first version of this change): a menu at the screen's edge lost its alignment with
+  its button (a button ending at 1272 px of 1280 had its list moved 8 px to the left) and the
+  tabs menu after a lone tab with its count (4 px from the left, fitting) was moved 12 px for
+  nothing; review A2846 asked to correct only actual overflow.
+
 ## An outsider brings their agent in with the member's Join an agent, in the Team page's head; the dashed tab's own head holds no action
 
 **Id:** 4eb9da9c-76d8-473b-a819-e40609d31950
