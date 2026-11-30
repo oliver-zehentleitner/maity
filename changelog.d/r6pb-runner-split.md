@@ -6,8 +6,9 @@
   version and is released with it from the same tag. `maity` keeps what the runner starts on
   the agents' side (the supervised loop, the hook, the file operations an ssh host runs through
   its own `maity`), so an ssh host still needs only `maity`. A runner machine installs both:
-  `pipx install maity maity-runner`, or `sudo pipx install --global maity maity-runner` for the
-  service.
+  `pipx install maity-runner && pipx install maity`, or the same with `sudo` and `--global`
+  for the service; one call per package, since an older pipx fails on several packages in one
+  call, or skips one already installed.
 - cli: `maity runner <operator command>` says that it moved and names `pipx install
   maity-runner`; it exits 4, and `serve` exits 78, so a systemd unit from before the split stops
   instead of restarting. `sudo maity-runner install <pairing url>` rewrites a unit it wrote

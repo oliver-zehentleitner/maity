@@ -133,8 +133,8 @@ and it picks it up with `maity wait` and `maity claim`.
   `maity-hub migrate` in `~/maity-hub`. `serve` and `quickstart` refuse to start on an older
   schema; migrations never run on their own on a hub that holds data. On
   a machine that also runs a runner (its own package, `maity-runner`, at
-  the same version as `maity`), upgrade both together:
-  `pipx upgrade maity maity-runner`
+  the same version as `maity`), upgrade both together, the runner first and
+  one call each: `pipx upgrade maity-runner && pipx upgrade maity`
   ([`docs/runners.md`](../runners.md)).
 - Everything the hub knows is in `~/maity-hub/maity-hub.db`. The hub runs
   SQLite in WAL mode, so that file alone can miss committed writes, after

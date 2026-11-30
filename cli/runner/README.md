@@ -10,12 +10,13 @@ agents' user. Standard library only, Python 3.11 or newer, Linux or
 macOS.
 
 ```sh
-pipx install maity maity-runner      # both, at one version; upgrade them together
+pipx install maity-runner && pipx install maity   # both, at one version; upgrade them together
 maity-runner --version
 ```
 
-For the systemd service, `sudo pipx install --global maity maity-runner`
-(below). [`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md) is the guide: setting a
+For the systemd service, `sudo pipx install --global maity-runner && sudo pipx install
+--global maity` (below). One call per package: an older pipx fails on several packages in
+one call (before 1.4), or skips one when another is already installed (1.4 to 1.6). [`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md) is the guide: setting a
 runner up, the configuration, the harnesses, and what an agent can
 reach.
 
@@ -807,7 +808,8 @@ On Linux with systemd, one command sets the runner up as a system
 service:
 
 ```sh
-sudo pipx install --global maity maity-runner                        # both, where every user can run them
+sudo pipx install --global maity-runner                             # where every user can run it
+sudo pipx install --global maity                                    # its agents' CLI, the same way
 sudo maity-runner install https://<hub>/r/<token> --code-file -     # the code on stdin
 sudo maity-runner uninstall [--purge]
 ```
@@ -834,8 +836,8 @@ sudo maity-runner uninstall [--purge]
 
 `maity-runner` has to be installed where the service user can run it,
 and `maity` where its agents find it (the unit's `PATH`, which has
-`/usr/local/bin`); `sudo pipx install --global maity maity-runner` does
-both. While the configuration still lacks
+`/usr/local/bin`); `sudo pipx install --global maity-runner` and then
+`sudo pipx install --global maity`, one call each, do both. While the configuration still lacks
 `[limits]` or a `[harness.<id>]`, or names a key this version does not
 support yet, the service is enabled but not started, and `install`
 lists what is missing, then the next steps in order: the file, `sudo

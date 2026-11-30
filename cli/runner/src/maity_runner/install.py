@@ -674,7 +674,8 @@ def cmd_install(args: argparse.Namespace, host: Host | None = None) -> int:
     if host.run(_as_runner(host, ["--version"])) != 0:
         raise Refused(
             f"{USER} cannot run {host.runner()[0]}: install maity-runner where every user can "
-            "run it (`sudo pipx install --global maity maity-runner`), then run install again"
+            "run it (`sudo pipx install --global maity-runner`, then `sudo pipx install --global "
+            "maity` for its agents), then run install again"
         )
     if host.run(["runuser", "-u", USER, "--", "test", "-r", str(CONFIG)]) != 0:
         raise Refused(f"{USER} cannot read {CONFIG}; let it traverse that directory")

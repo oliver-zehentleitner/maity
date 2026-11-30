@@ -1025,9 +1025,12 @@ version as `maity`, which it depends on exactly. Install both on a
 runner machine, since the agents it starts use `maity`:
 
 ```sh
-pipx install maity maity-runner              # as the user the runner runs as
-sudo pipx install --global maity maity-runner   # for the systemd service
+pipx install maity-runner && pipx install maity     # as the user the runner runs as
+sudo pipx install --global maity-runner && sudo pipx install --global maity   # the service
 ```
+
+One call per package: an older pipx fails on several packages in one call (before 1.4), or
+skips one when another is already installed (1.4 to 1.6).
 
 Its commands are `maity-runner pair`, `check`, `serve`, `status`,
 `tools`, `unit`, `install`, `uninstall`, `logs`, `approve`, `stop-all`,

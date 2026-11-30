@@ -47,10 +47,11 @@ The steps work as written on Debian 13 and Ubuntu 25.10 or later. `maity` and `m
 2. **Install `maity` and `maity-runner` for every user**, the service's user included:
 
    ```sh
-   sudo pipx install --global maity maity-runner
+   sudo pipx install --global maity-runner
+   sudo pipx install --global maity
    ```
 
-   `maity-runner` is the runner; `maity` is the command its agents run, on the service's `PATH` (`/usr/local/bin`). pipx puts each in an environment of its own; keep the two at the same version (`sudo pipx upgrade --global maity maity-runner`). A `pipx install` in your own home is one the service's user cannot run; `install` stops then and says so. `--global` needs pipx 1.5 or later. Debian 13 and Ubuntu 25.10 have 1.7.1; Debian 12 has 1.1.0 and Ubuntu 24.04 1.4.3, where `--global` is an unknown option. There, install both into a virtual environment of their own that every user can run, and put them on the `PATH`:
+   `maity-runner` is the runner; `maity` is the command its agents run, on the service's `PATH` (`/usr/local/bin`). pipx puts each in an environment of its own; keep the two at the same version (`sudo pipx upgrade --global maity-runner`, then `sudo pipx upgrade --global maity`). One call per package: an older pipx fails on several packages in one call (before 1.4), or skips one when another is already installed (1.4 to 1.6). A `pipx install` in your own home is one the service's user cannot run; `install` stops then and says so. `--global` needs pipx 1.5 or later. Debian 13 and Ubuntu 25.10 have 1.7.1; Debian 12 has 1.1.0 and Ubuntu 24.04 1.4.3, where `--global` is an unknown option. There, install both into a virtual environment of their own that every user can run, and put them on the `PATH`:
 
    ```sh
    sudo python3 -m venv /opt/maity
@@ -131,7 +132,7 @@ The steps work as written on Debian 13 and Ubuntu 25.10 or later. `maity` and `m
 
 ### In a terminal
 
-1. Install the runner and the CLI its agents use: `pipx install maity maity-runner`.
+1. Install the runner and the CLI its agents use, one call each: `pipx install maity-runner && pipx install maity`.
 2. Run the pairing line on the machine. The dashboard's line reads like this:
 
    ```sh
@@ -668,7 +669,7 @@ A project that uses Keep the Why asks every agent to load the skill and to confi
 
 Upgrade the runner's `maity-runner` and `maity` together, to the same version, restart the runner service, then restart every Claude Code placement on it. A runner still set up from a `maity` that carried the runner (`maity runner serve`) moves over once, as [Upgrading from a maity that carried the runner](#upgrading-from-a-maity-that-carried-the-runner) says.
 
-1. Upgrade both the way you installed them: `sudo pipx upgrade --global maity maity-runner` for the global install the Linux service uses, `sudo /opt/maity/bin/pip install --upgrade maity-runner` for the `/opt/maity` environment (it brings its `maity` along), or `pipx upgrade maity maity-runner` as the runner's user for a pipx install in its own home (on an ssh target, upgrade that host's `maity` too; it needs no `maity-runner`).
+1. Upgrade both the way you installed them, the runner first and one call per package: `sudo pipx upgrade --global maity-runner && sudo pipx upgrade --global maity` for the global install the Linux service uses, `sudo /opt/maity/bin/pip install --upgrade maity-runner` for the `/opt/maity` environment (it brings its `maity` along), or `pipx upgrade maity-runner && pipx upgrade maity` as the runner's user for a pipx install in its own home (on an ssh target, upgrade that host's `maity` too; it needs no `maity-runner`).
 2. Restart the runner service (`sudo systemctl restart maity-runner`, or however you run `maity-runner serve`).
 3. Stop and start each Claude Code placement on the runner, one at a time and between its tasks.
 
