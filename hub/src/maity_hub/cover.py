@@ -569,11 +569,13 @@ def routed(
 ) -> tuple[int | None, dict[str, Any] | None]:
     """Area routing while a cover runs (§6.12). Returns the assignee and the card's cover.
 
-    A new card for the covered member goes to its substitute. When that substitute's
-    membership has ended, the cover itself runs on (`cover_by` stays who it started
-    with) and the card goes to the first entry of the cover order, as it stands now,
-    that is available, not itself covered, and may take the card. With no such entry
-    it goes to the covered member, as without cover.
+    A new card for the covered member goes to its substitute when that substitute is an
+    agent; routing assigns no human (§6.2), so with a human substitute it goes to the
+    covered member, as without cover. When that substitute's membership has ended, the
+    cover itself runs on (`cover_by` stays who it started with) and the card goes to the
+    first agent entry of the cover order, as it stands now, that is available, not
+    itself covered, and may take the card. With no such entry it goes to the covered
+    member, as without cover.
 
     `card` is the card that does not exist yet, as the caller states it: an empty `id`
     (no takeover can be open on it) and the `status` it is created with, `proposed`
@@ -591,13 +593,15 @@ def routed(
             # is never a card's routed owner (§2.3 "The steward"), and a substitute may become
             # one while the cover runs, since that role change waits for nothing.
             return membership_id, None
+        if sub.agent_id is None:
+            return membership_id, None  # a human is assigned no card by routing (§6.2)
         return sub.id, _assignment_cover(row, sub)
     # The substitute's membership has ended. The removal already took them out of every
     # `substitutes` list (`availability.drop_substitute`); walk what remains.
     project = conn.execute(select(t.project).where(t.project.c.id == row.project_id)).one()
     ready = available(conn, project, cover_order(conn, project, row), clock.now())
     for entry in ready:
-        if may_take_card(conn, project, card, entry):
+        if entry.agent_id is not None and may_take_card(conn, project, card, entry):
             return entry.id, _assignment_cover(row, entry)
     return membership_id, None
 

@@ -1231,10 +1231,10 @@ def create_card(
         _require_assigner(conn, mine, assigned)
         availability.refuse_coordinator_out(conn, mine, "new assignments")
     else:
-        # Findings and hand-outs go to the owner of the narrowest area (§6.2), and while
-        # that owner is covered to its substitute (§6.12): the hub's routing, not an
-        # agent's assignment, so the coordinator gate does not apply.
-        assigned = cards.area_owner(conn, mine.project.id, body.area)
+        # Findings and hand-outs go to the owner of the narrowest area when that owner is
+        # an agent (§6.2), and while that owner is covered to its substitute (§6.12): the
+        # hub's routing, not an agent's assignment, so the coordinator gate does not apply.
+        assigned = cards.routed_owner(conn, mine.project.id, body.area)
         # The card does not exist yet. Its status is what `may_take_card` needs; a new
         # card is not under a takeover.
         assigned, routed_cover = cover.routed(
