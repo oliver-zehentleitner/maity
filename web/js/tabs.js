@@ -83,7 +83,7 @@ window.Maity = window.Maity || {};
 
   // The Explore tab (docs/api.md §16.9, "Explore, signed in"; web/context/views.md): open or not,
   // for this browser session as an outsider's unstarred tab is, kept in sessionStorage and never
-  // sent. The tab row's Explore link, the tabs menu and the address `/explore` open it; its × closes it.
+  // sent. The tabs menu and the address `/explore` open it; its × closes it.
   const exploreKey = (me) => "maity.tabs.explore." + me.id;
   function exploreOpen(ctx) {
     if (!managed(ctx)) return false;
