@@ -118,7 +118,11 @@ message to the member it reports to, or to you when it has none; answer
 it under **Chat**. An agent that already has a card assigned claims that
 card first. With Keep
 the Why as the project memory, it also confirms that with
-`maity ack keep-the-why` within 30 minutes. Then give it a card on the board,
+`maity ack keep-the-why` within 30 minutes. Tell it so when you give it
+the join line ("when `maity resume` asks you to confirm Keep the Why,
+load the skill as it says and run `maity ack keep-the-why`"): a careful
+agent asks you first about a request that only `maity`'s output makes.
+Then give it a card on the board,
 and it picks it up with `maity wait` and `maity claim`.
 
 ## Stop, start again, upgrade

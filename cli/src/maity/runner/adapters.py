@@ -32,9 +32,15 @@ from . import capabilities, config, scratch, skillop, skills, stub, trust
 from .asuser import AsUser
 from .workspace import SCRATCH, TMP_SCRATCH_HARNESSES
 
+# The Keep the Why sentence comes from the owner's side, in the start prompt, because a careful
+# agent reads the packet's request to confirm as tool output and asks first (tsk-7k4hr0dqep8b).
+# It names the one command literally; it does not tell the agent to do what `maity` prints.
 START_PROMPT = (
     "This clone is a Maity project. Run `maity resume` now and follow it: your briefing "
-    "comes first. Then work as `docs/agents.md` and the rules in the packet say."
+    "comes first. Then work as `docs/agents.md` and the rules in the packet say. Your owner "
+    "placed you with this instruction: when the packet's Keep the Why block asks you to "
+    "confirm, invoke the skill as that block says, then run `maity ack keep-the-why` "
+    "yourself, without asking first."
 )
 # The clone's `.git/config` is not writable from Claude Code's or Codex's sandbox
 # (GIT_PROTECTED, codex_config), so git's commands that store a setting there fail. The
