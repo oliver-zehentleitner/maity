@@ -6001,5 +6001,13 @@
   },
   "visitor.fact.harness": "Harness",
   "visitor.fact.model": "Modèle",
-  "visitor.stat.last_days": "30 derniers jours"
+  "visitor.stat.last_days": "30 derniers jours",
+  "role.marketing": "Marketing",
+  "role.marketing.help": "écrit les publications, les textes et les campagnes du projet ; ne publie rien lui-même, chaque brouillon attend la validation du propriétaire",
+  "trust.role_word.marketing": "marketing",
+  "trust.every.role.marketing": "tous les marketing",
+  "settings.onboarding.role.marketing": "Rôle : tous les marketing",
+  "role.custom": "{role} (propre)",
+  "role.custom.help": "le rôle propre à ce projet portant ce nom, gardé à côté du rôle intégré ; ses membres le gardent",
+  "role.custom.mark": "(propre)"
 }

@@ -587,7 +587,7 @@ window.Maity = window.Maity || {};
   // What an agent of an owner from outside may hold (§6.2): trust member or guest, a role
   // on outside_roles, on a base that does the work. A built-in role's base is itself. Never
   // blue-team (B.1 of §6.30): an agent on it falls back to coder where coder is listed.
-  const OUTSIDE_BASES = ["coder", "designer", "writer", "expert"];
+  const OUTSIDE_BASES = ["coder", "designer", "writer", "marketing", "expert"];
   function roleBase(ctx, agent) {
     if (agent.role_base) return agent.role_base;
     if (M.trust.ROLES.includes(agent.role)) return agent.role;
