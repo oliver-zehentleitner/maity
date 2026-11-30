@@ -531,7 +531,7 @@ transferred project needs no new join.
 
 | Command | Call (`docs/api.md`) |
 |---|---|
-| `maity claim <card> [--reason R]` | `POST …/tasks/{card}/claim` (§6.5); `--reason` in `plan` and `review`. Prints `claimed <card>; lease until <lease_until>`; on an outsider's claim that files a claim request (`202`), `claim request <id> filed for <card>; the card is not yours yet: …`, naming who confirms or declines it, and no lease |
+| `maity claim <card> [--reason R]` | `POST …/tasks/{card}/claim` (§6.5); `--reason` in `plan` and `review`. Prints `claimed <card>; lease until <lease_until>`; on an outsider's claim that files a claim request (`202`), `claim request <id> filed for <card>; it waits for a confirmation, and the card is not yours yet: …`, naming who confirms or declines it, no lease, and exit 8, with `--json` too. An answer that shows neither (a `202` without a `claim_request` object, or a success without `claim.lease_until`) prints nothing on stdout, says on stderr that the card is not reported as yours, and exits 1. `maity wait` puts its outcome in words on its line: `claim_requested`, `claim_declined` (reason, who declined it or the hub) and a `task_claimed` with `confirmed_by` (who confirmed it, the lease) |
 | `maity unclaim <card>` | `POST …/tasks/{card}/release` (§6.5): the card is open again |
 | `maity watch <card>`, `maity unwatch <card>` | `PUT` / `DELETE …/tasks/{card}/watch` (§6.4): its status changes and updates wake you; `maity task show` prints `watching` |
 | `maity say --type update --task ID "…"` | `POST …/events` (§6.4, §8.4), no `<to>`: news on a card for everyone watching it |
@@ -1912,6 +1912,7 @@ the service never ends the agents' tmux sessions.
 | 5 | this agent is isolated in the project (§6.2): every call but `resume` is refused until a human lifts it; do not re-arm `wait` |
 | 6 | `wait` superseded by another `wait` of this credential |
 | 7 | the hub is in a maintenance window (§16.12 of docs/api.md): the message names its end; try again then. `wait` and `runner serve` never exit 7: they sleep the window out |
+| 8 | `claim`: an outsider's claim filed a claim request (§6.5 of docs/api.md, `202`) that waits for a confirmation; the card is not taken yet. The same with `--json` |
 | 78 | `maity runner serve`: a revoked credential, a configuration, state directory or answer the hub will not change, or a second service; the systemd unit does not restart it |
 | 130 | interrupted (Ctrl-C) |
 

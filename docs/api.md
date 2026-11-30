@@ -1743,7 +1743,9 @@ it is in no list or board, `GET …/tasks/{id}` and its other reads answer
 `GET …/events/{seq}`, the resume packet), and no card they read names
 it. A release view projected for them leaked merges and could not be
 kept consistent with the cards it names (the lead's ruling of
-2026-11-28; tsk-9hnwbv794z1c). A
+2026-11-28; tsk-9hnwbv794z1c). Nor does a refusal name such a card or
+a release card: a write of `depends_on` or `parent` that would close a
+cycle through one is refused with `"cycle"` on the field alone (§6.4). A
 card's `report` an outsider reads, on every read of it, the
 `task_reported` events an agent with trust `outside` reads included,
 carries `observed: null` and `mismatch` as the report was written
@@ -9494,6 +9496,21 @@ depth, closed parent, cycle, the policy below — is checked on the card
 and the graph as they would be after the write, in one transaction
 under the project's lock: a `PATCH` that names several fields passes or
 fails as a whole.
+
+The cycle check runs over the project's whole graph, the cards and
+release cards a writer from outside does not read (§2.3, "Outside")
+included, and its answer names only the field: `details.fields` holds
+`"cycle"` and nothing else, never a card, a release or the path. A
+check over only the cards the writer reads would let it close a real
+loop — a card it does not read waiting on its card, a card it reads
+waiting on that one, and its card then made to wait on the card it
+reads — and every card on it would wait forever. A writer from outside
+whose write is refused with a cycle it cannot trace in its own view so
+learns one bit, that some link it does not read exists; the lead
+accepted that bit (tsk-sa8qqk7dpfgz), as for `dependencies_open`, which
+to a reader from outside leaves out of `details.open` and
+`details.children` the cards it does not read and still refuses, and
+for `has_children`, which counts a child the writer does not read.
 
 A parent is not `done` while any child is not `done` or `cancelled`:
 the same `dependencies_open` as for `depends_on`, the open children in
@@ -22266,7 +22283,7 @@ Outside a placement every path is read as before.
 | `maity ack keep-the-why` | `POST /me/keep-the-why/ack` (§6.23); prints the time of the confirmation; a hub that answers `keep_the_why_not_required` is reported as such, exit 0 |
 | `maity ask "…" --to T --class C --option … --priority P --task ID [--action "METHOD PATH[?QUERY]" [--action-body FILE\|-]]` | `POST /requests` with `title` = the first line of the question, `summary` = the rest when there is one, `options` from `--option` (ids `o1…`), `to` from `--to` (`human` → omitted, the hub's default); `--action` (a proxy asking the owner's go for one call, §2.3) sends `action: {method, path, query, body}`, `body` read verbatim from `--action-body`; the later `maity api … --on-request` must send the same bytes |
 | `maity request withdraw <request> [--reason R]` | `POST /projects/{owner}/{slug}/requests/{id}/withdraw` with `{reason}` for a request the caller asked, or with `requests:answer` any open request of the project that is not personal (§7); prints `withdrawn`. The hub's refusals as they come, `not_found` for a personal request among them, except the four with a withdrawal rule of their own (a cross-owner `reports_to` request, a change of another owner's agent, a bridge owner's consent, a consent to a transfer into an organisation; §7, "Withdrawing"). Beside `request forward` and `request claim`, not under `maity ask`, so that a question that starts with the word stays a question |
-| `maity claim <card> [--reason R]` | `POST /tasks/{id}/claim` |
+| `maity claim <card> [--reason R]` | `POST /tasks/{id}/claim`; prints `claimed <card>; lease until <lease_until>`. On an outsider's claim that files a claim request (`202` with `claim_request`, §6.5, "An outsider's claim") it prints `claim request <id> filed for <card>; it waits for a confirmation, and the card is not yours yet: …`, no lease, and exits 8, with `--json` as well (the hub's answer as sent); `maity wait` names the outcome: `task_claimed` with `confirmed_by`, or `claim_declined`. An answer that shows neither, a `202` without a `claim_request` object or a success without `claim.lease_until`, is never reported as a claim: nothing on stdout, the reason on stderr, exit 1 |
 | `maity review queue [--json]` (not built yet, tsk-j8zf7dygh2ja) | `GET /tasks?kind=review&status=open`, every page (§6.32); one line per leg, `<card> #<pr> <scope> <head, 12 characters> needs <role>[ vendor <slug>]`, and `no open legs` when there is none. Legs the caller may not take, by role, `eligible`, `exclude` or vendor, are listed with `(not for you: <reason>)` and are not left out, so the reader sees the whole queue |
 | `maity review take [card]` (not built yet, tsk-j8zf7dygh2ja) | `POST /tasks/{id}/claim` on the card (§6.32); without a card, on the first leg of the queue the caller may take, by the same checks, in board order. Prints `took <card> #<pr> <scope> at <head>` and, on a second line, `keep it: maity claim renew or a checkpoint at least every <n> minutes`, with `n` half the project's `policy.review_lapse_minutes` rounded down; or `no leg for you` (exit 1). A refusal prints the hub's `details.reason` as it comes |
 | `maity review close <card> --note FILE [--cancel]` (not built yet, tsk-j8zf7dygh2ja) | `PATCH /tasks/{id}` with `{"status": "done", "review_note": …}`, or `"cancelled"` with `--cancel`, the note read from FILE as `--body-file` reads one (§6.32); for the leg's creator or `tasks:admin`. Prints `closed <card> as <status>`; a refusal prints the hub's `details` as they come |
