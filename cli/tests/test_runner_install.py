@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 
 from maity import cli, state
-from maity.runner import install
+from maity.runner import asuser, commands, install
 
 URL = "https://hub.example.org/r/tok-abc"
 
@@ -577,6 +577,36 @@ def test_the_starter_configuration_quotes_any_url_as_toml_reads_it() -> None:
     """`json.dumps` would write the non-BMP character as a surrogate pair, which TOML refuses."""
     url = 'https://h\U0001f600.example/a"b\\c\x7f'
     assert tomllib.loads(install.starter_config(url))["hub"]["url"] == url
+
+
+@pytest.mark.parametrize(
+    ("error", "said"),
+    [
+        (subprocess.TimeoutExpired(["sudo"], 10), "`sudo -n -u agents -- true` did not answer"),
+        (FileNotFoundError("sudo"), "sudo is not installed"),
+    ],
+)
+def test_check_tells_a_sudo_that_did_not_answer_from_one_not_installed(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, said: str
+) -> None:
+    """Review A2175 of #2125: a timeout is not "not installed"."""
+
+    def run(self: object, argv: Sequence[str], **kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(asuser.AsUser, "run", run)
+    report = commands.Report()
+    local = argparse.Namespace(agent_user="agents")
+    commands._check_agent_user(report, local)  # type: ignore[arg-type]
+    [(kind, text)] = report.lines
+    assert kind == "error" and said in text
+
+
+def test_pair_s_starter_configuration_quotes_any_url_as_toml_reads_it() -> None:
+    """`runner pair` writes its starter configuration with the same quote as install (from the
+    #1590 R7 review): a hub name outside the BMP still parses."""
+    url = 'https://h\U0001f600.example/a"b\\c\x7f'
+    assert tomllib.loads(commands.starter_config(url))["hub"]["url"] == url
 
 
 def test_a_purge_without_install_s_account_or_record_keeps_etc_maity_runner(

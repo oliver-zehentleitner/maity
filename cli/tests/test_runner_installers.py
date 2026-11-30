@@ -184,6 +184,16 @@ def codex_with(
     )
 
 
+def test_a_codex_tag_with_a_trailing_newline_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review A2017 of #2108: `latest` takes `tag_name` unstripped, so the version's fullmatch
+    is what refuses "rust-v1.2.3\\n"; and `version_key` gives no key for such a version."""
+    release = {"tag_name": "rust-v1.2.3\n", "draft": False, "prerelease": False}
+    monkeypatch.setattr(installers.Codex, "_release", lambda self, url: release)
+    with pytest.raises(tools.InstallError, match="unexpected release tag"):
+        installers.Codex().latest()
+    assert tools.version_key("1.2.3\n") is None
+
+
 def test_codex_unpacks_the_package_whose_digest_github_states(
     tmp_path: Path, linux_x64: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:

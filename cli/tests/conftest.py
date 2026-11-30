@@ -154,6 +154,18 @@ def isolate_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _umask() -> Iterator[None]:
+    """No test runs under the shell's umask: under umask 000 the directories a test makes are
+    writable by anyone, a parent the state checks refuse (review A2918). A test of the umask
+    sets its own; the shell's is back after each test."""
+    before = os.umask(0o022)
+    try:
+        yield
+    finally:
+        os.umask(before)
+
+
+@pytest.fixture(autouse=True)
 def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """No test sees the developer's git config, the shell's git or proxy variables, a
     MAITY_STATE_DIR, a placement or a runner's MAITY_SUPERVISOR from the shell, and none
@@ -166,6 +178,10 @@ def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # Nor a placement of the shell's: a test that wants one sets it (`placed`).
     monkeypatch.delenv("MAITY_PLACEMENT", raising=False)
     monkeypatch.delenv("MAITY_GIT_PRIVATE", raising=False)
+    # Nor a real harness home: a Codex launch on the direct side links the login of the shell's
+    # CODEX_HOME (adapters._codex), which inside a Codex placement is the placement's own and
+    # outside its sandbox (review A1823 of #2054). Every other harness home is read from HOME.
+    monkeypatch.delenv("CODEX_HOME", raising=False)
     # Nor the shell's runner supervision: under it `wait` leaves out its closing line (§13).
     monkeypatch.delenv("MAITY_SUPERVISOR", raising=False)
     isolate_git(monkeypatch)
