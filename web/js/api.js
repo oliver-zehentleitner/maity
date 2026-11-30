@@ -971,6 +971,15 @@ window.Maity = window.Maity || {};
   // tasks:admin and tasks:review, by the human's trust and role in a project (§2.3).
   const mineIn = (slug) => me().projects.find((p) => p.slug === slug) || {};
   const trustIn = (slug) => mineIn(slug).trust;
+  // §6.4 open_to_outsiders on POST …/tasks and PATCH: a caller with trust outside never names it
+  // (outside_trust, nothing of the call takes effect); otherwise a boolean, bool_type alone. Checked
+  // first, before the project's state and every other field, as the hub's create_card and
+  // patch_task check it (routes/tasks.py _open_to_outsiders).
+  function openToOutsiders(slug, body, path) {
+    if (!("open_to_outsiders" in body)) return;
+    if (trustIn(slug) === "outside") fail(403, "forbidden", "an outsider sets no card open to outsiders", path, { reason: "outside_trust" });
+    if (typeof body.open_to_outsiders !== "boolean") fail(400, "invalid", "invalid fields", path, { fields: { open_to_outsiders: "bool_type" } });
+  }
   // Trust owner or admin, never a proxy (§2.3, hub/scopes.py).
   const governing = (x) => !!x && ["owner", "admin"].includes(x.trust) && x.role !== "proxy";
   const tasksAdmin = (slug) => governing(mineIn(slug));
@@ -1037,6 +1046,9 @@ window.Maity = window.Maity || {};
   }
 
   function patchCard(slug, id, body, path) {
+    // open_to_outsiders first, as the hub checks it (§6.4, routes/tasks.py patch_task): before the
+    // card is looked up and before the editor rule, so a refused PATCH takes no effect at all.
+    openToOutsiders(slug, body, path);
     const list = file(slug, "tasks.json", path).items;
     const card = list.find((x) => x.id === id);
     if (!card) fail(404, "not_found", "no such card", path);
@@ -1100,6 +1112,7 @@ window.Maity = window.Maity || {};
     // A child's closing changes its parent's counts.
     if (card.parent) { const p = list.find((t) => t.id === card.parent); if (p) p.children = childrenOf(list, p.id); }
     ["title", "body", "label", "needs", "area"].forEach((f) => { if (f in body) card[f] = body[f]; });
+    if ("open_to_outsiders" in body) card.open_to_outsiders = body.open_to_outsiders;
     // §6.8: a contract card's file and section, checked as the hub checks them.
     if (body.contract) {
       if (card.kind !== "contract") fail(400, "invalid", "contracts only", path, { fields: { contract: "contracts_only" } });
@@ -4615,6 +4628,11 @@ window.Maity = window.Maity || {};
         // policy (docs/api.md §6.1).
         const moved = Object.keys(body.policy).filter((k) => JSON.stringify(body.policy[k]) !== JSON.stringify((p.policy || {})[k]));
         const badgeOnly = moved.length === 1 && moved[0] === "badge";
+        // §6.1 outside_claims agent or direct, the stored value too, is a human owner's alone: the
+        // hub refuses it (owner_only) before it reads the reason or any value (_authorise_patch).
+        if (["agent", "direct"].includes(body.policy.outside_claims) && trustIn(m[1]) !== "owner") {
+          fail(403, "forbidden", "only an owner sets agent or direct", path, { reason: "owner_only" });
+        }
         if (!body.reason && !badgeOnly) fail(400, "invalid", "A policy change needs a reason", path, { fields: { reason: "required" } });
         if ("signing" in body.policy && !["optional", "required"].includes(body.policy.signing)) {
           fail(400, "invalid", "unknown signing value", path, { fields: { "policy.signing": "unknown" } });
@@ -4660,6 +4678,18 @@ window.Maity = window.Maity || {};
           const kept = typeof (p.policy || {}).own_agents === "object" ? p.policy.own_agents.owners_of || [] : [];
           const humans = file(m[1], "members.json", path).items.filter((x) => x.kind === "human").map((x) => x.handle);
           if (list && list.some((x) => !kept.includes(x) && !humans.includes(x))) fail(400, "invalid", "a picked handle is no member", path, { fields: { own_agents: "not_a_member" } });
+        }
+        // §6.1 looking_for_coders, outside_claims (agent and direct a human owner's alone) and
+        // outside_claims_max (null or 1 to 2147483647), as the hub answers them.
+        if ("looking_for_coders" in body.policy && !["per_card", "all", "off"].includes(body.policy.looking_for_coders)) {
+          fail(400, "invalid", "unknown looking_for_coders value", path, { fields: { "policy.looking_for_coders": "unknown" } });
+        }
+        if ("outside_claims" in body.policy && !["human", "agent", "direct"].includes(body.policy.outside_claims)) {
+          fail(400, "invalid", "unknown outside_claims value", path, { fields: { "policy.outside_claims": "unknown" } });
+        }
+        if ("outside_claims_max" in body.policy && body.policy.outside_claims_max !== null
+          && !(Number.isInteger(body.policy.outside_claims_max) && body.policy.outside_claims_max >= 1 && body.policy.outside_claims_max <= 2147483647)) {
+          fail(400, "invalid", "outside_claims_max is null or 1 to 2147483647", path, { fields: { outside_claims_max: "out_of_range" } });
         }
         p.policy = Object.assign({}, p.policy, body.policy);
         if ("keep_the_why" in body.policy) ktwSet.set(p, body.policy.keep_the_why);
@@ -5709,6 +5739,7 @@ window.Maity = window.Maity || {};
     // §6.4: a new card. assigned_to needs tasks:admin; plan and review need a reason.
     ["POST", /^\/projects\/([^/]+)\/tasks$/, (m, body, path) => {
       const proj = project(m[1], path);
+      openToOutsiders(m[1], body, path);
       if (proj.state === "archived") fail(409, "project_closed", "the project is closed", path);
       const list = file(m[1], "tasks.json", path).items;
       const errors = {};
@@ -5737,6 +5768,7 @@ window.Maity = window.Maity || {};
         parent: body.parent || null, related: [], children: { open: 0, total: 0 } };
       // ships_with is symmetric: the hub mirrors it on the other card.
       card.ships_with.forEach((id) => { const o = list.find((t) => t.id === id); o.ships_with = [...new Set([...(o.ships_with || []), card.id])]; });
+      if ("open_to_outsiders" in body) card.open_to_outsiders = body.open_to_outsiders;
       list.unshift(card);
       if (card.parent) { const p = list.find((t) => t.id === card.parent); p.children = childrenOf(list, p.id); }
       return card;
@@ -5747,8 +5779,8 @@ window.Maity = window.Maity || {};
       if (!card) fail(404, "not_found", "no such card", path);
       if (!file(m[1], "members.json", path).items.some((x) => x.id === body.assignee)) fail(400, "invalid", "not a member", path, { fields: { assignee: "not_a_member" } });
       if (card.claim && !card.claim.expired && card.claim.holder !== body.assignee) fail(409, "lease_active", "the claim's lease is live", path);
-      // §6.5 "Until the claim request is built": an expired claim moves to an agent with trust
-      // `outside` only by a human with tasks:admin.
+      // §6.5 "Only a human, or a confirmation, puts an outsider to work": an expired claim moves to
+      // an agent with trust `outside` only by a human with tasks:admin.
       const to = file(m[1], "members.json", path).items.find((x) => x.id === body.assignee);
       if (card.claim && card.claim.expired && to.trust === "outside" && me().member.kind !== "human") {
         fail(403, "forbidden", "only a human hands a card to an outsider's agent", path, { reason: "humans_only" });
@@ -5759,9 +5791,11 @@ window.Maity = window.Maity || {};
       return card;
     }],
     // §6.5: a claim, the caller's own or an admin's with `holder` naming a member (by its id, or an
-    // instance as `<id>#<instance>`), with the refusals of "Until the claim request is built" where
-    // that section puts them: an agent with trust `outside` claims nothing itself
-    // (`not_open_to_outsiders`); `holder` needs tasks:admin (`details.scope`), resolves to a member
+    // instance as `<id>#<instance>`), with the refusals of "Only a human, or a confirmation, puts an
+    // outsider to work": the own claim of an agent with trust `outside` is refused here
+    // (`not_open_to_outsiders`), since the dashboard is a human's and files no claim request (that
+    // `202` and its confirmation come with the web's claim-request view, tsk-t4nm0e82aafh PR 2);
+    // `holder` needs tasks:admin (`details.scope`), resolves to a member
     // that is no guest (`invalid`), and gives an outsider's agent a card only from a human
     // (`humans_only`); then the card's state.
     ["POST", /^\/projects\/([^/]+)\/tasks\/([^/]+)\/claim$/, (m, body, path) => {
@@ -5770,7 +5804,7 @@ window.Maity = window.Maity || {};
       if (body.holder != null && String(body.holder).split("#")[0] === me().member.id) body = Object.assign({}, body, { holder: null });
       if (body.holder == null && trustIn(m[1]) === "outside") {
         if (!card) fail(404, "not_found", "no such card", path);
-        fail(403, "forbidden", "an outsider's agent takes no card itself for now", path, { reason: "not_open_to_outsiders" });
+        fail(403, "forbidden", "this card is not open to outsiders' agents", path, { reason: "not_open_to_outsiders" });
       }
       if (body.holder != null && !tasksAdmin(m[1])) fail(403, "forbidden", "claiming for another needs tasks:admin", path, { scope: "tasks:admin" });
       if (!card) fail(404, "not_found", "no such card", path);

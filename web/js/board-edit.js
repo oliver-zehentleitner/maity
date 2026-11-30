@@ -32,12 +32,14 @@ window.Maity = window.Maity || {};
     missing: () => M.t("cards.refused.missing"),
   };
   const refusal = (code) => (Object.hasOwn(REFUSALS, code) ? REFUSALS[code]() : null);
-  // The refusals of handing a card to an outsider's agent while the claim request is not built
-  // (docs/api.md §6.5 "Until the claim request is built"), in words: the agent's own claim, a call
-  // from an agent, a human without tasks:admin.
+  // The refusals of handing a card to an outsider's agent (docs/api.md §6.5 "Only a human, or a
+  // confirmation, puts an outsider to work"; "An outsider's claim"), in words: a card not open to
+  // it (a takeover that would leave it holding the card included), a call from an agent, a human
+  // without tasks:admin; and a caller with trust outside naming open_to_outsiders (§6.4).
   const FORBIDDEN = {
     not_open_to_outsiders: () => M.t("cards.refused.not_open_to_outsiders"),
     humans_only: () => M.t("cards.refused.humans_only"),
+    outside_trust: () => M.t("cards.refused.outside_trust"),
   };
   function forbidden(err) {
     const d = (err.code === "forbidden" && err.details) || null;
@@ -218,8 +220,9 @@ window.Maity = window.Maity || {};
   // Assign or reassign: a menu of the project's members, by handle, the
   // full name as the tooltip; picking one assigns at once.
   // handOver(c, member, focusKey): an open card nobody holds, claimed for an outsider's agent
-  // (docs/api.md §6.5 "Until the claim request is built"): such an agent takes no card itself, and
-  // an assign alone gives it no claim, so the menu also offers the claim with `holder`. An expired
+  // (docs/api.md §6.5 "Only a human, or a confirmation, puts an outsider to work"): its own claim
+  // is a claim request, and an assign alone gives it no claim, so the menu also offers the claim
+  // with `holder`, which needs no confirmation. An expired
   // claim moves to it by the assign above. The hub decides; its refusal is said in words (said).
   function assignControl(ctx, c, assign, handOver) {
     if (!isAdmin(ctx) || CLOSED.has(c.status)) return null;
@@ -265,6 +268,20 @@ window.Maity = window.Maity || {};
     return select;
   }
 
+  // "Open to outsiders" (§6.4 open_to_outsiders): whether an outsider's agent may claim the card under
+  // policy.looking_for_coders per_card (§6.1). Set by whoever may edit the card; a caller with trust
+  // outside never sets it (outside_trust), so it gets no box. Under all or off the mark decides
+  // nothing, and the box says so. Returns {box, el}, or null.
+  function outsidersBox(ctx, id, checked) {
+    if (ctx.trust === "outside") return null;
+    const box = h("input", { type: "checkbox", id });
+    box.checked = checked;
+    const looking = (ctx.project.policy || {}).looking_for_coders || "per_card";
+    const note = looking === "all" ? M.t("cards.open_to_outsiders.all") : looking === "off" ? M.t("cards.open_to_outsiders.off") : null;
+    return { box, el: [h("label", { class: "check", for: id }, box, " ", M.t("cards.open_to_outsiders")),
+      note ? h("p", { class: "hint" }, note) : null] };
+  }
+
   function newCardForm(ctx, cards, create, onCancel, parent) {
     const id = (f) => (parent ? "new-subtask-" : "new-card-") + f;
     const title = h("input", { id: id("title"), required: true, maxlength: "200", autocomplete: "off" });
@@ -280,6 +297,7 @@ window.Maity = window.Maity || {};
     const status = h("select", { id: id("status") }, h("option", { value: "proposed" }, M.t("cards.new.status.proposed")),
       h("option", { value: "open" }, M.t("cards.new.status.open")));
     status.value = "proposed";
+    const outsiders = outsidersBox(ctx, id("outsiders"), false);
     const locked = parent && childProposed(ctx);
     if (locked) status.disabled = true;
     const assignee = isAdmin(ctx)
@@ -314,6 +332,7 @@ window.Maity = window.Maity || {};
         if (label.value) card.label = label.value;
         if (needs.value) card.needs = needs.value;
         if (area.value.trim()) card.area = area.value.trim();
+        if (outsiders && outsiders.box.checked) card.open_to_outsiders = true;
         if (assignee && assignee.value) card.assigned_to = assignee.value;
         const d = chosen(deps);
         const sw = chosen(ships);
@@ -342,6 +361,7 @@ window.Maity = window.Maity || {};
     h("label", { for: id("area") }, M.t("cards.new.field.area")), area, areaList,
     h("label", { for: id("status") }, M.t("cards.new.field.status")), status,
     locked ? h("p", { class: "hint" }, M.t("cards.new.proposed_hint")) : null,
+    outsiders ? outsiders.el : null,
     assignee ? [h("label", { for: id("assigned") }, M.t("cards.new.field.assigned")), assignee] : null,
     h("label", { for: id("depends") }, M.t("cards.new.field.depends")), deps,
     h("label", { for: id("ships") }, M.t("cards.new.field.ships")), ships,
@@ -351,5 +371,5 @@ window.Maity = window.Maity || {};
     return { form, focus: () => title.focus(), body };
   }
 
-  M.boardEdit = { editable, childProposed, targets, moveControl, assignControl, orderControl, orderable, byOrder, newCardForm, needsSelect, signSlots, said, COLUMNS, columnName };
+  M.boardEdit = { editable, childProposed, targets, moveControl, assignControl, orderControl, orderable, byOrder, newCardForm, needsSelect, outsidersBox, signSlots, said, COLUMNS, columnName };
 })(window.Maity);
