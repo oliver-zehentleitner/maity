@@ -62,9 +62,10 @@ PRESPLIT_EXEC = re.compile(
     r"^ExecStart=(?:/usr/local/bin/maity runner serve --config /etc/maity-runner/runner\.toml"
     r'|"[^"\n]*" "-I" "-m" "maity" "runner" "serve" "--config" "/etc/maity-runner/runner\.toml")$'
 )
-# The command in an unquoted ExecStart (`…/maity runner serve`), swapped for the refusal's
-# suggestion.
-PRESPLIT_COMMAND = re.compile(r"\bmaity runner serve\b")
+# The command of an unquoted ExecStart, in its command position: systemd's prefix characters,
+# an executable (no space) whose name is `maity`, then the words `runner serve`. Only that is
+# swapped for the refusal's suggestion; the same words in an argument (a path) stay as they are.
+PRESPLIT_COMMAND = re.compile(r"^(ExecStart=[-@:+!]*[^\s\"']*\bmaity) runner serve(?=\s|$)")
 # Any ExecStart that starts `maity runner serve`, install's or not.
 PRESPLIT_ANY = re.compile(r'^ExecStart=.*\bmaity"? +"?runner"? +"?serve\b', re.M)
 
@@ -198,13 +199,15 @@ def _directives(text: str) -> list[str]:
     ]
 
 
-def presplit_unit(current: str | None, unit: str) -> bool:
+def presplit_unit(current: str | None, unit: str, force: bool = False) -> bool:
     """Whether the unit at UNIT_PATH (`current`) is install's own from before the runner was its
-    own package, which install may rewrite without --force: its ExecStart one of PRESPLIT_EXEC's
-    and every other directive as the unit install writes now (`unit`), comments aside. False
-    when there is none, or it starts no `maity runner serve`. A unit that starts `maity runner
-    serve` but is not install's own (another ExecStart, a directive changed by hand) is refused
-    with the manual step: install never guesses at a unit someone edited."""
+    own package: its ExecStart one of PRESPLIT_EXEC's and every other directive as the unit
+    install writes now (`unit`), comments aside. Install then rewrites the unit and never writes
+    the configuration, with --force or without (A2981). False when there is none, or it starts no
+    `maity runner serve`. A unit that starts `maity runner serve` but is not install's own
+    (another ExecStart, a directive changed by hand) is refused with the manual step, since
+    install never guesses at a unit someone edited; with --force it is False, and --force
+    rewrites the unit and the configuration as it always did."""
     if current is None or not PRESPLIT_ANY.search(current):
         return False
     execs = [line for line in current.splitlines() if line.startswith("ExecStart=")]
@@ -214,10 +217,12 @@ def presplit_unit(current: str | None, unit: str) -> bool:
         and (_directives(current) == _directives(unit))
     ):
         return True
+    if force:
+        return False
     # The unit's own line with only the command swapped: its paths and arguments are its
     # owner's (a hand-made unit may name another configuration, or none), never install's.
     swapped = [
-        PRESPLIT_COMMAND.sub("maity-runner serve", line)
+        PRESPLIT_COMMAND.sub(r"\1-runner serve", line, count=1)
         for line in execs
         if PRESPLIT_COMMAND.search(line)
     ]
@@ -644,11 +649,14 @@ def cmd_install(args: argparse.Namespace, host: Host | None = None) -> int:
     unit = unit_text(host)  # refuses an unquotable path
     for path in (CONFIG, UNIT_PATH, RECORD):
         _root_file(host, path)
-    # install's own unit from before the split is rewritten; one someone edited is refused here,
-    # before any change. --force rewrites every file anyway, as before.
-    presplit = not args.force and presplit_unit(_read_root(host, UNIT_PATH), unit)
+    # install's own unit from before the split is rewritten, with --force or without, and the
+    # configuration is never written on that path (A2981); one someone edited is refused here,
+    # before any change, unless --force, which rewrites it and the configuration as before.
+    presplit = presplit_unit(_read_root(host, UNIT_PATH), unit, args.force)
     user = _check_user(host)
-    other_hub = _check_state_dir(host, base, args.force)
+    # The kept configuration is checked as an unforced install checks it: --force does not
+    # write it on that path, so it cannot stand in for one that names another hub.
+    other_hub = _check_state_dir(host, base, args.force and not presplit)
     paired = _paired(host, user)
     if paired and other_hub:
         # --force writes this hub's configuration but cannot pair over the credential: serve

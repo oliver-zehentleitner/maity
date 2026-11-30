@@ -1025,27 +1025,79 @@ def test_install_rewrites_its_own_unit_from_before_the_split(
     assert "systemctl daemon-reload" in host.commands()
 
 
+@pytest.mark.parametrize("force", [False, True])
+@pytest.mark.parametrize("starter", [False, True])
+@pytest.mark.parametrize("exec_line", [PRESPLIT_WRITTEN, PRESPLIT_SHIPPED])
 def test_the_upgrade_from_before_the_split_never_writes_the_configuration(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    exec_line: str,
+    starter: bool,
+    force: bool,
 ) -> None:
-    """A2981: install's own starter configuration with a mode the operator narrowed (0640) is
-    left exactly as it is by the unit's upgrade: its bytes, mode and inode. The writer of a fresh
-    install would have replaced it with a 0644 file of the same bytes."""
+    """A2981: the unit's upgrade leaves the configuration exactly as it is, its bytes, mode,
+    inode and mtime, with --force or without: the operator's own file, and install's starter
+    file with a mode the operator narrowed (0640). The writer of a fresh install would have
+    replaced either with a 0644 file, and --force would have written the starter bytes."""
     from maity.hub import hub_base
 
-    host, unit = _installed_presplit(tmp_path, PRESPLIT_SHIPPED)
+    host, unit = _installed_presplit(tmp_path, exec_line)
     config_path = host.path(install.CONFIG)
-    config_path.write_text(install.starter_config(hub_base(args().url)))
+    text = install.starter_config(hub_base(URL)) if starter else COMPLETE + "# the operator's\n"
+    config_path.write_text(text)
     config_path.chmod(0o640)
     before = config_path.stat()
     capsys.readouterr()
-    assert install.cmd_install(args(code=None), host) == 0
+    assert install.cmd_install(args(code=None, force=force), host) == 0
     after = config_path.stat()
-    assert config_path.read_text() == install.starter_config(hub_base(args().url))
+    assert config_path.read_text() == text
     assert (after.st_ino, stat.S_IMODE(after.st_mode)) == (before.st_ino, 0o640)
     assert after.st_mtime_ns == before.st_mtime_ns
     assert host.path(install.UNIT_PATH).read_text() == unit
-    assert f"kept   {install.CONFIG}" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert f"kept   {install.CONFIG}" in err and f"updated {install.UNIT_PATH}" in err
+
+
+def test_force_on_a_current_unit_still_rewrites_the_configuration(tmp_path: Path) -> None:
+    """--force outside the upgrade from before the split is unchanged: it writes install's own
+    configuration over the operator's, as a fresh install would."""
+    from maity.hub import hub_base
+
+    host = FakeHost(tmp_path)
+    complete_config(host)
+    install.cmd_install(args(), host)
+    host.path(install.CONFIG).write_text(COMPLETE + "# the operator's\n")
+    assert install.cmd_install(args(code=None, force=True), host) == 0
+    assert host.path(install.CONFIG).read_text() == install.starter_config(hub_base(URL))
+
+
+def test_force_on_a_hand_made_presplit_unit_rewrites_it_as_before(tmp_path: Path) -> None:
+    """A pre-split unit that is not install's own is refused without --force; with it, --force
+    rewrites the unit (and the configuration) as it always did."""
+    host, unit = _installed_presplit(tmp_path, PRESPLIT_SHIPPED)
+    edited = host.path(install.UNIT_PATH).read_text().replace("NoNewPrivileges=yes\n", "")
+    host.path(install.UNIT_PATH).write_text(edited)
+    assert install.cmd_install(args(code=None, force=True), host) == 0
+    assert host.path(install.UNIT_PATH).read_text() == unit
+
+
+def test_the_suggested_line_swaps_only_the_command(tmp_path: Path) -> None:
+    """A2981 closure: the words `maity runner serve` in an argument (a path) are the unit's
+    own and stay as they are; only the command in the command position is swapped."""
+    host, _unit = _installed_presplit(tmp_path, PRESPLIT_SHIPPED)
+    own = (
+        "ExecStart=/opt/bin/maity runner serve --config " '"/srv/maity runner serve/settings.toml"'
+    )
+    edited = host.path(install.UNIT_PATH).read_text().replace(PRESPLIT_SHIPPED, own)
+    host.path(install.UNIT_PATH).write_text(edited)
+    with pytest.raises(install.Refused, match="not the unit install wrote") as refused:
+        install.cmd_install(args(code=None), host)
+    said = str(refused.value)
+    assert (
+        "here `ExecStart=/opt/bin/maity-runner serve --config "
+        '"/srv/maity runner serve/settings.toml"`'
+    ) in said
+    assert host.calls == []
 
 
 def test_a_presplit_unit_edited_by_hand_is_refused_before_any_change(

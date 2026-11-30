@@ -932,7 +932,7 @@ service is never left without its code:
 2. For the service, `sudo maity-runner install <your pairing URL>`. A
    unit install wrote (its `ExecStart` starts `maity runner serve`) is
    rewritten to start `maity-runner`, and install says `updated`;
-   `/etc/maity-runner/runner.toml` is not touched, and an already paired
+   `/etc/maity-runner/runner.toml` is not touched (with `--force` neither), and an already paired
    runner needs no code. A unit edited by hand is left alone, and install
    stops: replace `maity runner serve` with `maity-runner serve` in its
    `ExecStart` yourself and keep your arguments. Without systemd, start
