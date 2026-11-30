@@ -5392,7 +5392,6 @@ window.MAITY_I18N["pt"] = {
   "tabs.closed": "{name} não é mais uma aba",
   "tabs.explore": "Explorar",
   "tabs.explore_close": "Fechar Explorar",
-  "tabs.explore_title": "Explorar os projetos públicos deste hub",
   "tabs.keep_at_start": "Abrir estas abas ao iniciar",
   "tabs.keep_failed": "Não salvo: {reason}",
   "tabs.kept": "Salvo: um navegador sem abas próprias abre estas.",

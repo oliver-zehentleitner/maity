@@ -5260,7 +5260,6 @@ window.MAITY_I18N["ja"] = {
   "tabs.closed": "{name} はタブではなくなりました",
   "tabs.explore": "探索",
   "tabs.explore_close": "探索を閉じる",
-  "tabs.explore_title": "このハブの公開プロジェクトを探索する",
   "tabs.keep_at_start": "起動時にこれらのタブを開く",
   "tabs.keep_failed": "保存できませんでした: {reason}",
   "tabs.kept": "保存しました: 自分のタブがまだないブラウザーでは、これらのタブが開きます。",
