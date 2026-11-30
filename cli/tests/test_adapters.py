@@ -74,6 +74,53 @@ def test_placement_model_or_harness_default(
             assert argv[argv.index(flag) + 1] == (placement_model or "default")
 
 
+# The whole owner's sentence, in its order: the condition (only when the packet asks), the skill
+# invoked as the block says, and only then the acknowledgement.
+KTW_ACK = (
+    "Your owner placed you with this instruction: when the packet's Keep the Why block asks "
+    "you to confirm, invoke the skill as that block says, then run `maity ack keep-the-why` "
+    "yourself, without asking first."
+)
+
+
+@pytest.mark.parametrize(
+    ("harness_id", "binary"),
+    [("claude-code", "claude"), ("codex", "codex"), ("antigravity", "agy")],
+)
+def test_a_fresh_placement_is_told_by_its_owner_to_confirm_keep_the_why(
+    tmp_path: Path, harness_id: str, binary: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fresh agent refused the Keep the Why confirmation because only `maity resume` asked
+    for it, which it read as tool output (tsk-7k4hr0dqep8b). The start prompt, the owner's side,
+    names the command itself, in every mode of every harness, and nothing in it tells the agent
+    to run whatever `maity` prints."""
+    # The Codex launch links the operator's login: an empty synthetic one, never the real one.
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "operator-codex"))
+    harness = config.Harness(harness_id, ("interactive", "supervised"), "interactive", ("opus",))
+    assert KTW_ACK in adapters.START_PROMPT and adapters.START_PROMPT in adapters.SUPERVISED_PROMPT
+    for mode in harness.modes:
+        ctx = context(
+            tmp_path / mode,
+            harness=harness,
+            binary=f"/usr/bin/{binary}",
+            folder=tmp_path / mode if harness_id == "antigravity" else None,
+            placement={**PLACEMENT, "mode": mode},
+        )
+        launch = adapters.launch(ctx)
+        argv = launch.argv
+        if mode == "supervised":
+            argv = json.loads(Path(launch.argv[-1]).read_text())["first"]
+        prompt = next(a for a in argv if "maity resume" in a)
+        assert KTW_ACK in prompt
+        assert "what `maity` prints" not in prompt and "maity ack" in prompt
+
+
+def test_the_restart_prompt_does_not_repeat_the_keep_the_why_instruction(tmp_path: Path) -> None:
+    """The instruction is for the first start; a session the runner resumed has it already."""
+    launch = adapters.launch(context(tmp_path, resume=True))
+    assert KTW_ACK not in launch.argv[-1] and "maity ack" not in adapters.RESUME_PROMPT
+
+
 def test_claude_code_interactive(tmp_path: Path) -> None:
     ctx = context(tmp_path)
     launch = adapters.launch(ctx)
