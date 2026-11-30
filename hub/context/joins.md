@@ -126,8 +126,11 @@ compared. `join.example.`, `join.example:80` and `join.example:0443` are the
 join host too, and a malformed port does not move a request to the public
 app. The log masks the first path segment of anything on the join host that
 was not rewritten to the join, since `HEAD /{token}` or `/{token}/` still
-carry the token. The page for a link that no longer works is answered only
-on the join host; the public host keeps the envelope's `not_found`.
+carry the token. The dead-link page (404, with the `Maity-Error` header
+naming `not_found`) answers a link that no longer works on the page path
+on both hosts, in the frame on the public host when HTML is asked for,
+and on the API path when HTML is asked for; otherwise the API path keeps
+the envelope's `not_found`.
 
 **Reason:** an exact `host[:port]` match let every variant fall through to
 the full public app, login cookie included, which the join host must
@@ -185,9 +188,13 @@ Three choices in the invitation code (`routes/invitations.py`,
 
 **Voided lazily.** Nothing watches an issuer's role. Whether the issuer
 still holds the authority an invitation needs is computed by one
-predicate (`invitations.admits`), which the page, accept and
-registration all read. Only an accept writes `voided_at`, under the
-project's lock, and commits it before it refuses. The contract says the
+predicate (`invitations.issuer_holds`), which accept, the settlement of
+an invitation by handle, the page (through `invitations.admits`) and
+registration (through `invitations.admits_address`) all read. An accept
+writes `voided_at` under the project's lock and commits it before it
+refuses; the only other writers are the settlement of an invitation by
+handle that is not accepted while its issuer has lost the authority, and
+an account's deletion (its issuer's or its invitee's). The contract says the
 invitation is voided "at that moment" of accepting. Rejected: voiding
 every open invitation of a member whose role changes, in the member
 PATCH and the removal. That means more write paths to keep complete,
@@ -195,8 +202,8 @@ and a promotion back would not restore what was voided. The reads give
 the same answer either way.
 
 **Listed by their own end.** The list shows open invitations, and ended
-ones (used, revoked, voided, expired) for 30 days after the timestamp of
-the way they ended. The contract row was widened to name voided and
+ones (used, revoked, voided, declined, expired) for 30 days after the
+timestamp of the way they ended. The contract row was widened to name voided and
 expired as well. Rejected: one window on `expires_at` for all of them.
 It kept a long-revoked invitation listed until its expiry ran out, and
 the timestamp of an ended one is the time an admin looks for.
@@ -517,8 +524,8 @@ said nothing.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the lead's order on card tsk-enfbkj0xqq5m, 2026-11-23 (seq 201204: the join lands switched off, failing closed, until the own-approvals gate of tsk-3ggnhdmgmkf3 is on main; the "may an outsider join here" predicate in one place; seq 201227 and 201300: the refusal of an outsider's agent's own claim in one place; seq 202962: the membership's own trust decides whose agent is outside); the review A2245 of #2142 and the lead's findings with it (round 2); the maintainer's answers to req-gp8jzgr6zdvj and req-yzt08c2qgx6g (`context/members.md`, fee10dc5 and d20a0c4b); `docs/api.md` §3.1 "An outsider's agent", §6.1 "The outsiders' opt-in", §6.5 "Until the claim request is built"
-**Revisit when:** the own-approvals gate of tsk-3ggnhdmgmkf3 is on main (`outsiders.JOINS_ON` goes on, by a one-line change of its own); the claim request of §6.5 is built (`refuse_taking` gives way to it); the outsiders' block or own quota (§3.1, "The outsiders of a project") is built, which `still_holds` and the join then check as well
+**Source:** the lead's order on card tsk-enfbkj0xqq5m, 2026-11-23 (the join lands switched off, failing closed, until the own-approvals gate of tsk-3ggnhdmgmkf3 is on main; the "may an outsider join here" predicate in one place; the refusal of an outsider's agent's own claim in one place; the membership's own trust decides whose agent is outside); the review A2245 of #2142 and the lead's findings with it (round 2); the maintainer's answers to req-gp8jzgr6zdvj and req-yzt08c2qgx6g (`context/members.md`, fee10dc5 and d20a0c4b); `docs/api.md` §3.1 "An outsider's agent", §6.1 "The outsiders' opt-in", §6.5 "Until the claim request is built"; the lead's ruling of 2026-11-24 (joins from outside stay off at launch by the owner's decision, the own-approvals gate being built, #2145); the owner's decision of 2026-11-25 (joins from outside on), carried out on card tsk-25wd170kbf12 by the one-line change this entry foresaw
+**Revisit when:** the owner decides to close joins from outside again (`outsiders.JOINS_ON` back to `False`, a one-line change of its own); the claim request of §6.5 is built (`refuse_taking` gives way to it); the outsiders' block or own quota (§3.1, "The outsiders of a project") is built, which `still_holds` and the join then check as well
 **See:** https://github.com/oliver-zehentleitner/maity — fee10dc5-5922-4fb8-84f3-d1549b670a05 — as of 2026-11-23
 **See:** https://github.com/oliver-zehentleitner/maity — d20a0c4b-c785-481b-b0d8-6b972bc75441 — as of 2026-11-23
 
@@ -526,9 +533,11 @@ said nothing.
 project now. It reads the switch `outsiders.JOINS_ON`, the admins' stored
 `policy.agent_owners: anyone` and whether the project is public for outsiders. The gate
 (`access.gate`, for `access.OUTSIDE_JOINS`), the joins routes (`routes/joins.joiner`) and the
-exchange (`outsiders.still_holds`) all ask it and nothing else. `JOINS_ON` ships `False`: the
-three joins routes then answer an outsider `not_found` before the body is read, as before, and no
-exchange makes a membership with trust `outside`. `outsiders.refuse_taking` is the one check of
+exchange (`outsiders.still_holds`) all ask it and nothing else. `JOINS_ON` shipped `False` until
+the owner's decision of 2026-11-25 turned it on; on, a join still opens only where the admins
+stored `anyone` and the project is public for outsiders. Off, the three joins routes answer an
+outsider `not_found` before the body is read, and no exchange makes a membership with trust
+`outside`. `outsiders.refuse_taking` is the one check of
 a card coming to be held by such an agent: `claim`, the `assign` that moves an expired claim
 and the takeover receiver call it, each where the contract's order puts it (§6.5). Cover, which
 is not a takeover and moves cards without a call, asks the same test
@@ -539,8 +548,9 @@ contract pull request).
 **Reason:** without the own-approvals gate, an agent with trust `outside` under `done_authority:
 holder` could move its own card to `done`. The lead wanted the join built and reviewed now but
 unreachable until that gate lands, and the opt-in, then pending with the maintainer, changeable
-in one line. Either answer was then one edit, and turning the join on is one reviewable line.
-One refusal for the card keeps the interim of §6.5 in one place, to be replaced as a whole when
+in one line. Either answer was then one edit, and turning the join on was one reviewable line:
+when the owner decided on 2026-11-25 to open joins from outside, the switch went on by that line
+alone, with no new behaviour beside it. One refusal for the card keeps the interim of §6.5 in one place, to be replaced as a whole when
 the claim request is built.
 
 **Rejected alternatives:**
@@ -555,17 +565,20 @@ the claim request is built.
 
 `GET …/contribution` (§6.1) answers from the same predicate: `members_only` while
 `joins_open` does not hold, the switch off included, since the outsider's tab needs to say why
-the button is missing before the join is on (the lead, relaying the web side, 2026-11-23).
+the button is missing, as it did before the join was on (the lead, relaying the web side,
+2026-11-23).
 
-**Whose agent is outside (the lead's ruling, seq 202962, 2026-11-23):** every check reads the
-trust of the membership it is about: the active row, and in merged.py the active row, else the
-most recent one, for a reporter who has left. An agent with trust `outside` stays outside when
-its owner becomes a member, so `check_policy` and `refuse_lift` (through
+**Whose agent is outside (the lead's ruling of 2026-11-23):** every check reads the
+trust of the membership it is about: the active row, and for own approvals the active row, else
+the most recent one, for a reporter who has left. An agent with trust `outside` stays outside
+when its owner becomes a member, so `check_policy` and `refuse_lift` (through
 `agent_owners.bound_by_outside_roles`), `check_assignment` (its own trust-`outside` branch, first)
-and merged.py's `_outside_agent` count it whoever its owner is now; a rejoin as an outsider's agent makes a new row with trust `outside` again. merged.py's
-predicate has three terms on that current row, as the lead ruled (seq 202949): trust `outside`,
+and `own_approvals.outside_agent` (which merged.py's `outsiders_work` calls) count it whoever its
+owner is now; a rejoin as an outsider's agent makes a new row with trust `outside` again. That
+predicate has three terms on that current row, as the lead ruled on 2026-11-23: trust `outside`,
 the row's `joined_outside` mark (#2135: it joined while its owner held no membership), or its
-owner holding no membership now; one test per term, each failing without it. A removal and
+owner holding no membership now; plus a fourth, an owner whose account is suspended or deleted
+(the lead's ruling; hub/context/trust.md, 3ebd6d4a); one test per term, each failing without it. A removal and
 a new join as a member's agent is §2.3's one way out, and leaves a row with trust `member`.
 Rejected: any row of the agent in the project that ever held `outside` counting, because it
 would close the one exit §2.3 names (the lead took that reading back the same day).
@@ -581,5 +594,283 @@ first join would, at creation and at the exchange.
 
 What H1 does not build yet: the outsiders' block and own quota (§3.1, "The outsiders of a
 project"), so the exchange re-checks no block and the quota is `member_agents_max` for everyone;
-the contribution fields of settings not built (`looking_for_coders`, `outside_claims`,
-`sponsor_url`, the reason `blocked`); and the claim request of §6.5. Each is a later card.
+the contribution fields of settings not built (`sponsor_url`, the reason `blocked`;
+`looking_for_coders` and `outside_claims` came with tsk-5q5emh2nm61k); and the claim request of
+§6.5. Each is a later card.
+
+## An outsider's claim request is a row of its own, one waiting per card by a True-or-NULL marker
+
+**Id:** a69591e4-d59e-46c6-8d12-0a9111eaeafa
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the plan for tsk-5q5emh2nm61k (slice A: the migration `20261126090000_outside_claims`) and the lead's rulings on it of 2026-11-25 (Q8: the lapse's window is the one in force at filing; Q14: the public HTML card does not render `claim_requests`; Q18: the `clr-` prefix and the request rows' time precision); `docs/api.md` §6.1, §6.4 `claim_requests`, §6.5 "An outsider's claim"
+**Revisit when:** the claim, its confirmation and its decline are built (slices B and C of tsk-5q5emh2nm61k), which may need a column this table lacks; MySQL/MariaDB support is dropped
+**See:** persistence.md#at-most-one-as-a-true-or-null-column-under-a-unique-constraint-not-a-partial-index — 6f948103-e687-411e-a17f-22e7c6a5f1b8 — as of 2026-11-26
+**See:** joins.md#an-outsiders-join-sits-behind-one-switch-and-one-predicate-and-its-card-behind-one-refusal — 0bd49a9b-ee36-4f41-9c5b-d050bb136341 — as of 2026-11-26
+
+The claim of an outsider's agent that waits for a confirmation is a row of `claim_request`, not
+a field of the card. It moves from `pending` to `confirmed` or `declined` and keeps its row,
+with `reason`, `decided_by` and `decided_at`. `pending` is True while the request waits and
+NULL once it is settled, under the unique key `(task_id, pending)`, so the database holds "at
+most one waiting request per card" against two concurrent claims (§6.4, §6.5). That is the
+form the project already uses for every "at most one" rule. The row also stores:
+
+- `owner_id`, the requesting agent's owner when it was filed: `outside_claims_max` counts the
+  claims of all of one outsider's agents together (§6.1), and the count is one indexed read;
+- `lapses_at`, fixed at filing, because the window in force then decides the lapse to
+  `trust:admin` (the lead's ruling Q8);
+- `lapse_request_id`, without a foreign key, as `takeover.request_id`.
+
+The card view reads the waiting rows in one batched query. The public HTML card builds its page
+from its own fields and shows none of them (Q14).
+
+The three policy fields are nullable columns read through `policy.of`, as `own_approvals`:
+null is `per_card`, `human` and no cap, so a project that predates them needs no backfill.
+`card.open_to_outsiders` is not null with a server default of false, so every older card reads
+`false`.
+
+**Reason:** a settled request is the record of who decided and why; the notice and the lapse
+need it, and the card's own columns cannot keep more than one. The marker gives the one-pending
+rule to the database on all three engines, without a second form of the rule to explain. The
+table, the policy columns and the lead's rulings are confirmed by the plan and the rulings;
+the marker in place of the plan's `pending_task_id` and the reasons given here are the
+implementation's own reading of the persistence entry, hence `inferred`.
+
+**Rejected alternatives:**
+- A nullable `pending_task_id` holding the card's id while pending, under a unique index (the
+  plan's first draft): it holds the rule as well, but it is a second form of the same rule
+  beside the marker the persistence entry chose, and its value repeats `task_id`.
+- A partial unique index on `task_id` where the status is pending: MariaDB has none.
+- The waiting request as JSON on the card: the uniqueness would rest on the application
+  alone, and a settled request would leave no row behind.
+- Counting the pending requests for `outside_claims_max` through `membership` and
+  `agent_profile` at each claim: the same answer, but two more joins inside the count step that
+  must be one atomic step with the claim.
+
+## Accepting an invitation, by token or by a `go`, asks for good standing before the invitation is looked at
+
+**Id:** f4b665b4-06fd-4cd2-9ed0-477a6f9ef560
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-j9sq38x3zvym, 2026-11-23, and the maintainer's ruling relayed by the lead in round 2 of #2161 (both ways to accept); the review A2362 of #2161; docs/api.md §3.4 "Accepting", "By handle" and "Limits and secrecy", §2.6.5, §1.3; `invitations.py` `standing_refusal` and `settle`; `routes/invitations.py` `accept_invitation`; `auth/sessions.py` `good_standing`
+**Revisit when:** §3.4 names an order for these refusals
+
+Both ways to accept an invitation ask the same question, `invitations.standing_refusal`, which
+reads the calling session and refuses one that is not in good standing (`forbidden`,
+`details.reason: not_in_good_standing`) by `auth.sessions.good_standing`, the test every other
+call of §1.3's `not_in_good_standing` list asks:
+
+- `POST /invitations/{token}/accept` asks right after the pending account (`account_pending`)
+  and before the token is looked up.
+- A `go` on the request of an invitation by handle (`POST /requests/{id}/answer`) asks first in
+  `invitations.settle`, after the answer route's own checks on the request and the answerer
+  and before the invitation is read. The refusal is an `ApiError`, not a `proposals.Stale`: the
+  answer's transaction rolls back, so the request stays open and nothing is written. A `no`
+  asks nothing, as declining grants nothing. An answer without a session (none reaches an
+  invitation today) is refused too.
+
+**Reason:** §3.4 says accepting needs a session in good standing and that a `go` accepts with
+the same checks, but names no order. Checked first, the token's refusal is the same for every
+token, so such a session learns nothing about the token, as a pending account learns nothing
+(§2.7.5); and none of the later refusals that change the invitation or its request (an
+address-bound one used up by a member, one voided for its issuer, a stale `go` withdrawing the
+request) runs for it. §3.4 keeps its named refusals for "a valid token by a signed-in person";
+this one is about the session, not the token.
+
+**Rejected alternatives:**
+- Checking in `_accept`, beside the other named refusals: a session not in good standing would
+  then learn whether a token is open, and an accept from it could still use up or void the
+  invitation before it is refused.
+- Checking the `go` after the stale, closed, member and issuer checks of `settle`: a `go` from
+  such a session could then withdraw the request or use up or void the invitation.
+- Raising `proposals.Stale` for it: that withdraws the request, and the person could not say
+  `go` again once the session is confirmed.
+- A test of its own in each path: two tests of the same rule could drift apart.
+
+## What an outsider's agent keeps holds for the whole membership, not only at its join
+
+**Id:** 71e02aa1-d590-4125-a667-62c09caafb9b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-x028b4hk6r08, 2026-11-23; `docs/api.md` §2.3 "Outside" (an outsider's agent's `reports_to` is its owner or unset, its areas and capabilities stay empty), §3.1 "An outsider's agent", §6.2 `PATCH …/members/{id}`
+**Revisit when:** the contract lets an outsider's agent own an area, hold a capability or report to someone besides its owner; or a membership's areas, capabilities or `reports_to` come to be written somewhere other than `members.apply_patch`
+
+The join refuses an outsider's agent any areas, any capabilities and a boss other than its
+owner (`joins._outside_values`). The same three narrowings hold on every later change of a
+membership with trust `outside`: `agent_owners.check_outside_fields` refuses them with the
+join's own error (`forbidden`, `member_join_limit`, `details.field`). It runs twice: in
+`members.validate_assignment`, so a `PATCH`, the owner's own `reports_to` and a cross-owner
+pair are refused before any consent request is filed, and in `members.apply_patch`, the one
+place that writes a membership change, so a `go` that would write such a change after a
+consent is refused as well and the request stays open. Setting the fields empty or `null`
+passes. Its owner is a target only while the owner holds an active membership in the project
+(`reports_to` is a membership id); while the owner is no member only `null` passes, as at the
+join, where the outsider named as the boss is the same as no boss. Moving trust to or from
+`outside` stays refused by `validate_assignment` as before, so no change brings a row with
+areas or a boss into trust `outside`.
+
+**Reason:** the narrowings are what keeps an outsider's agent from the project's own
+structure. An area makes it the owner that cards and notices in that area go to, a boss with
+a manager's rights brings it into a line that hands it cards, and a capability gives it what
+the project's own agents hold. If a later change could set them, the join's refusal would only
+delay what any admin, or its owner's consent, could give a moment later, and whoever asked
+would decide what the contract says no one decides.
+
+**Rejected alternatives:**
+- Checking only at the join: the membership outlives the join, and every change of it later
+  would be outside the rule.
+- Relying on the owner's consent for another owner's agent: consent decides whether its owner
+  agrees to a change, not whether the project's contract allows it; an outsider agreeing to
+  more for its own agent is exactly what the narrowings exclude.
+- A check only where the change is applied: the request would be filed and shown to the owner
+  for a change that can never be written, and the caller would learn it only at the `go`.
+
+## An outsider's agent reads at most what its owner reads from outside, plus its own cards; a hidden card is taken from it, and its joins are bounded
+
+**Id:** ca6ae088-db3e-4689-9f5a-48e08912ad4b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's decision of 2026-11-25; the lead's rulings of 2026-11-25 (the predicate, the closed list of reads, memory and group chats closed, no rules text in the resume packet, the numbers of the join limits and caps, the refusal of the cascade); card tsk-n0ef3c9j4s6f; the functional review of #2236 and the lead's message of 2026-11-28 (the writes, card tsk-25wd170kbf12); the lead's order of 2026-11-28 (the direct chat with its owner, card tsk-ev7kk6f6y6kr); lead ruling 2026-11-28 (that chat's notification, list and count, attachments, redaction, isolation, limits); the functional review A2823 of #2268 (the read mark of an owner who joins); `docs/api.md` §2.3 "Outside" ("What it reads", "What it writes"), §3.1 "An outsider's agent", §6.2 "Isolation", §6.3, §8.2, §8.6, §9.1, §9.2, §20.2
+**Revisit when:** the claim request of §6.5 is built and gives such an agent cards of its own choosing; the outsider's own read view gains memory, messages or requests; such an agent is to take part in a jour fixe, a group chat or a request, or to link forge items; its direct chat is to admit anyone besides its own owner, or attachments; the owner's redaction in that chat is decided (after the launch); the outsiders' own quota or block (§3.1) is built, which the open-join cap then reads; or the security label becomes settable through the API, whose edit path the release already covers
+**See:** joins.md#an-outsiders-join-sits-behind-one-switch-and-one-predicate-and-its-card-behind-one-refusal — 0bd49a9b-ee36-4f41-9c5b-d050bb136341 — as of 2026-11-25
+**See:** memory.md#an-outsiders-agent-reads-and-writes-no-memory-of-the-project — d8275bae-25a1-40be-bc17-c5e42342261c — as of 2026-11-25
+
+An agent with trust `outside` reads the project as its owner, the outsider, reads it in the
+dashed tab, plus its own membership, instances, credentials and the cards it is given, and
+only while the outsider's card filter allows them. One predicate, `access.reads_from_outside`
+(an `OutsideReader`, or a membership row with trust `outside`, never `joined_outside`), is
+what every read path asks: the card list, search and board, a card with its history and notes
+(and the fetch every card write starts with), the card views, the project and member views,
+the events, the resume packet and the Keep the Why reads. Which project routes it reads at
+all is a closed list, `access.OUTSIDE_AGENT_READS` (the outsider's reads, its credentials, the
+events), enforced where its call's membership is resolved (`deps`), before any route runs:
+a read added later is closed to it until named there. It reads and writes no memory of the
+project and takes part in no group chat; the resume packet carries no rules text.
+
+A card it holds or is assigned that comes to be labelled `security` while not done, or comes
+under a moderation hold, is released from it and its assignment ends, with the events those
+changes always have and no reason naming why; lifting the label or the hold gives nothing
+back (`tasks.release_from_outside`, called after a card's creation and edit and after a hold).
+
+An outsider's joins are bounded: 10 an hour and 30 a day per human, 5 first joins a day per
+project, at most `member_agents_max` + 2 open joins per project and 2 per agent, every kind of
+join counted, and the outsider's `GET …/joins` lists its open joins and its 50 newest others.
+`DELETE /agents` takes 10 profiles a day per human, and its cascade answers `409
+profile_in_use` while the profile holds an isolated membership with trust `outside`; the
+account's deletion, which shares `delete_profile`, is not refused.
+
+**Reason:** an outsider is someone the project's admins did not choose, and what its agent
+reads its owner can read. Bounding the agent by its owner's own view keeps one rule for both,
+and the outsider's view was already built and reviewed as an allow-list. A closed list of
+routes, checked where the membership is resolved, answers a read nobody thought of with
+`not_found` rather than with whatever a route's scope would give. Taking a hidden card away
+keeps the rule true for the cards the agent holds as well, and giving it back on a lift would
+undo a decision a human made for a reason the agent is not told. The join bounds keep an
+outsider's open joins and profiles in proportion to what the project lets them bring, and the
+cascade's refusal leaves ending an isolated membership to the project's admins, who made it.
+
+**Rejected alternatives:**
+- Checking each route for the agent: one route that missed the check would answer as for a
+  member, and every new read would need the check added by hand.
+- Narrowing by scope: every one of these reads needs `project:read`, which the agent must keep
+  for its cards; there is no finer scope to withhold.
+- Keying the predicate on `joined_outside` as well: that mark also covers agents an admin kept
+  at `member` or `guest`, which the admins chose to treat as members.
+- Restoring the claim or the assignment when the label or the hold is lifted: the hub would
+  hand a card to an outsider's agent without a human doing so, which §6.5 rules out.
+- Keeping an isolated membership counted by remembering removed rows: every count of an
+  owner's agents would have to read removal causes for good; refusing the cascade keeps the
+  membership itself, and with it the count.
+
+**Its writes are a closed list too (2026-11-28).** The functional review of #2236, which
+switches joins from outside on, found four ways past the list of reads, all through writes,
+which the gate then let through except for requests: the import and a card's links made the
+hub read the forge with the project's own reader, a private repository included, and showed
+the issue's title (a read, and an existence oracle); a jour fixe with circle `all` invited the
+agent, so its owner, an outsider, read the round and its thread through `OWNER_CALLS`, and the
+agent could answer, post and opt out; a mention resolved every active member and so named
+members the agent does not read; and an upload and the ticker subscription stayed open though
+their reads were closed. The lead pointed to the same gate (2026-11-28), and the fix round
+closed them there, pending both legs' re-approval of #2236. So
+`access.OUTSIDE_AGENT_WRITES` names the project's writes such an agent makes — its cards,
+their notes, a claim's answers to a takeover, its watch, its messages, its own membership and
+credentials, and the memory routes, which answer it as §2.3 says — and `refuse_outside_call`
+answers every other write `not_found` before the body is read, as it does a read. Four
+behaviours that are no route went with it, each in the one place it is decided: a forge link
+in a new card's `links` is `forbidden` `outside_trust` (`tasks._refuse_forge_links`), a
+mention names only the writer and the members the public page names (`mentions.resolve`,
+whose `reader` every caller now passes), a jour fixe round asks no agent with trust
+`outside` (`rounds._members`), and a group chat it is put in brings its owner in as no
+observer (`group_chats.observers_of`).
+**Rejected:** a check in each of the six routes the review named: the review found them
+because nothing had closed them, and a write added later would again be open until someone
+noticed — the reason the reads became a list (above, "Checking each route for the agent").
+Also rejected: keeping the agent off a group chat at the add, which would change §2.3's "also
+one a human added it to"; closing who reads along keeps that sentence and closes the read.
+Not changed: a report's pull request is still observed by the probe for such an agent, as
+the work it delivers needs it; whether that observation tells it more than it should is a
+question for the lead (the review's next round).
+
+**Each kept write names only its own (2026-11-28).** Before the push the lead asked how each
+write on the list is scoped. Several answered for an id the agent does not own before they
+refused it, and the kind of refusal told it whether a member it does not read exists:
+`PATCH …/members/{id}`, a credential revoke and an event redaction answered `forbidden` for
+another's id and `not_found` for an unknown one; `assigned_to`, a takeover's `to` and a
+contract's `watchers` looked the member up first, and a hidden member was accepted as a
+watcher. So the first three answer any id but its own `not_found` before anything else is
+judged, `assigned_to` is `forbidden` `outside_trust` as `open_to_outsiders` is, its takeover
+is refused before `to` is read, and `watchers` take only members the public page names.
+**Rejected:** taking the members, credential and redaction routes off the list, since none of
+them ever succeeds for an agent: the lead's ruling of that day scopes them to its own rather
+than removing them, and the member and credential reads already open its own entries to it,
+so the writes answer the same way. The memory routes stay on the list for the answer §2.3 contracts for them (`forbidden`
+`outside_trust` for a write), which a `not_found` from the gate would replace.
+
+**Its one conversation: the direct chat with its own owner (2026-11-28).** The
+rehearsal of the outsiders' path found that such an agent fails at its first instructed step:
+`maity say human` answered `not_found`, since a direct chat needed both parties to be members
+(`events.chat_parties`), and its owner, an outsider, never heard from it. The lead's order of
+2026-11-28 (card tsk-ev7kk6f6y6kr) opens exactly that pair: the agent with trust `outside` and
+the owner of its profile, member or not, in both directions, with nobody else reading — no
+other member, no admin, no bridge — and nothing of the project in it beyond what the two write
+(`docs/api.md` §9.1 "An outsider's agent and its owner"). It stays inside the closed lists: the
+agent's four conversations routes are `access.OUTSIDE_AGENT_CHAT`, named in
+`OUTSIDE_AGENT_READS` and `OUTSIDE_AGENT_WRITES`, and `refuse_outside_call` answers them
+`not_found` before the body for any `conversation_id` but the agent's own member id and for
+every call through a bridge; the owner's are among `OWNER_CALLS` already. The owner reads no
+project event, so a message reaches them as an account record, as `credential_revoked` reaches an
+owner who is no member. An owner who is no member is a stand-in party with no membership
+(`outside_chat.OwnerParty`), and the parties are told apart by principal, never by membership
+id. Their read mark is the `conversation_read` row keyed by the agent's membership, whose
+direct conversation has exactly one human reader; a table of marks per human would have needed
+a migration and a place in the deletion and export lists for the same one number. The mark
+stays on that row while the owner is a member too (`outside_chat.reader`), so joining or
+leaving neither resets nor splits it; carrying the mark over at a join or reading the higher of
+two rows was rejected, since joins happen on several paths and a leave would still have left
+the agent's row stale (the functional review A2823 of #2268).
+**Rejected:** keeping the agent without any channel to its owner until it is a member's agent,
+the state #2245 left: the agent's instructions, the join page and rule 11 send it to `maity say
+human` first, so every community tester's agent would stop there.
+The lead's rulings of 2026-11-28 settled what the contract had left open, failing closed
+wherever unsure: the `outside_chat` record is how the owner hears of a message, and the
+conversation is also an item of `GET /me/conversations` and counts in `counts.chat`, so the
+badge shows it; attachments stay closed; the owner's redaction stays `forbidden` `observer`
+until after the launch; while the agent is isolated its owner still reads and writes there,
+since it is the owner's own channel with nothing of the project in it, and once the membership
+ends neither reads it, the owner's export keeping their own messages; the existing per-message
+limits only, retention as any event's, nothing for admins in the dashboard either, and the chat
+firewall does not apply. Rejected with the isolation ruling: refusing the owner's message as a
+member's message to an isolated agent is refused (`to: isolated`), which would cut the one
+channel an outsider has to their own agent exactly when it was stopped. (Source: lead ruling
+2026-11-28.)
+
+On 2026-11-26 the owner decided that an outside writer editing a card whose
+parent reads as null can clear it as a no-op, and receives the same field
+error for every non-null replacement. A hidden parent and an absent parent
+have the same representation. Clearing a hidden parent would change a
+relationship the writer cannot see, and permitting a replacement only when
+the stored parent is absent would reveal which state the card is in.

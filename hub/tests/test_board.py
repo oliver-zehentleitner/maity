@@ -517,6 +517,45 @@ def test_the_creator_resolves_a_note_and_the_holder_does_not(
     assert [n["id"] for n in everything["items"]] == [posted["id"]]
 
 
+def test_a_creator_lowered_to_guest_resolves_no_note(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§2.3 "Guest", §6.16: a note is resolved by the card's creator or `tasks:admin`, and a
+    guest holds neither right: having created the card, before the demotion, is no short-cut
+    past `tasks:write`. The same creator as a member still resolves it."""
+    creator = flow.agent(make_client, owner)
+    card = task(creator)
+    first = note(owner, card, "first").json()
+    second = note(owner, card, "second").json()
+
+    def path(posted: dict[str, Any]) -> str:
+        return f"/projects/maintainer/maity/tasks/{card['id']}/notes/{posted['id']}/resolve"
+
+    lowered = owner.patch(f"/projects/maintainer/maity/members/{creator.id}", {"trust": "guest"})
+    assert lowered.status_code == 200, lowered.text
+    refused = creator.post(path(first), {"state": "dismissed"})
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["error"]["details"]["scope"] == "tasks:admin"
+    assert events(migrated, "note_resolved") == []
+    again = owner.patch(f"/projects/maintainer/maity/members/{creator.id}", {"trust": "member"})
+    assert again.status_code == 200, again.text
+    done = creator.post(path(second), {"state": "incorporated"})
+    assert done.status_code == 200, done.text
+    listed = owner.get(f"/projects/maintainer/maity/tasks/{card['id']}/notes").json()["items"]
+    assert [n["id"] for n in listed] == [first["id"]]  # the guest's attempt changed nothing
+
+
+def test_an_admin_expert_without_tasks_write_still_resolves_a_note(
+    owner: flow.Human, make_client: ClientFactory
+) -> None:
+    """The counter-check of the test above: `tasks:admin` alone resolves, as on a link."""
+    expert = flow.agent(make_client, owner, trust="admin", role="expert", areas=["docs/"])
+    card = task(owner)
+    posted = note(owner, card).json()
+    path = f"/projects/maintainer/maity/tasks/{card['id']}/notes/{posted['id']}/resolve"
+    assert expert.post(path, {"state": "dismissed"}).status_code == 200
+
+
 def test_a_redacted_note_keeps_its_place_and_its_event_is_redacted(
     owner: flow.Human, migrated: Engine
 ) -> None:
@@ -880,6 +919,36 @@ def test_a_removed_link_answers_whom_the_rule_lets_remove_it_and_no_one_else(
     outside = other.client.delete(path, headers=other.auth)
     assert outside.status_code == unknown.status_code == 404
     assert outside.json() == unknown.json()
+
+
+def test_a_member_lowered_to_guest_removes_no_link_and_replays_none(
+    owner: flow.Human, make_client: ClientFactory
+) -> None:
+    """§6.13: removing a link takes `tasks:write` before the adder, the holder or the creator
+    is looked at, and the replay of a removal answers whom the same rule lets remove it. A
+    member lowered to guest is refused on the link it added and on one it holds the card by;
+    the link it removed as a member answers it `not_found` now, as it answers any outsider."""
+    member = flow.agent(make_client, owner)
+    card = task(member)
+    claimed = member.post(f"/projects/maintainer/maity/tasks/{card['id']}/claim", {})
+    assert claimed.status_code == 200, claimed.text
+    gone = link(member, card, kind="url", url="https://example.com/a").json()
+    kept = link(member, card, kind="url", url="https://example.com/b").json()
+    assert (
+        member.client.delete(_link_path(card, gone["id"]), headers=member.auth).status_code == 200
+    )
+    lowered = owner.patch(f"/projects/maintainer/maity/members/{member.id}", {"trust": "guest"})
+    assert lowered.status_code == 200, lowered.text
+    refused = member.client.delete(_link_path(card, kept["id"]), headers=member.auth)
+    assert refused.status_code == 403, refused.text
+    assert refused.json()["error"]["details"]["scope"] == "tasks:write"
+    replay = member.client.delete(_link_path(card, gone["id"]), headers=member.auth)
+    unknown = member.client.delete(_link_path(card, "lnk-000000000000"), headers=member.auth)
+    assert replay.status_code == unknown.status_code == 404
+    assert replay.json() == unknown.json()
+    assert [
+        x["id"] for x in owner.get(f"/projects/maintainer/maity/tasks/{card['id']}").json()["links"]
+    ] == [kept["id"]]
 
 
 def test_a_link_removed_in_a_hidden_window_answers_as_an_unknown_one(

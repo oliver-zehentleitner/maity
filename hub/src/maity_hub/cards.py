@@ -7,6 +7,7 @@ inside one transaction.
 from __future__ import annotations
 
 from collections.abc import Collection
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import ColumnElement, Connection, and_, delete, insert, select, update
@@ -22,8 +23,9 @@ if TYPE_CHECKING:  # access imports the caller, which reads the claims below: ca
 KINDS = ("task", "maintenance_round", "release", "contract", "setup")
 LABELS = ("fix", "feature", "chore")
 # The built-in roles a card may be for (§6.4), besides a project's own (§2.3): every role
-# that does a card's work, which the proxy, the manager and the expert do not.
-NEEDS = tuple(role for role in ROLES if role not in ("proxy", "manager", "expert"))
+# that does a card's work, which the proxy, the manager and the expert do not; never the
+# steward, which asks the owners of the work and is no one's work queue (§2.3 "The steward").
+NEEDS = tuple(role for role in ROLES if role not in ("proxy", "manager", "expert", "steward"))
 STATUSES = ("proposed", "open", "in_progress", "blocked", "review", "done", "cancelled")
 # The one list of closed statuses. A closed card keeps its holder's columns as a record, so
 # every reader of claims leaves these out; `open_claims` does it for them.
@@ -107,12 +109,15 @@ def sibling_holds(mine: Membership, card: Any) -> bool:
     return card.claim_holder == mine.id and not holds(mine, card)
 
 
-def has_done_authority(mine: Membership, card: Any) -> bool:
+def has_done_authority(conn: Connection, mine: Membership, card: Any) -> bool:
     """Who moves a card to done, by `policy.done_authority` (§6.1); under
-    `reviewer_and_tester` who may sign it (`sign`)."""
+    `reviewer_and_tester` who may sign it (`sign`). A role that reviews or tests gives an
+    outside agent none (`outside_caller`); the holder's is the holder's (§2.3)."""
     authority = mine.project.done_authority
     if authority == "holder":
         return holds(mine, card)
+    if authority in ("reviewer", "tester", "reviewer_and_tester") and outside_caller(conn, mine):
+        return False
     if authority == "reviewer":
         return mine.may("tasks:review")
     if authority == "tester":
@@ -120,6 +125,18 @@ def has_done_authority(mine: Membership, card: Any) -> bool:
     if authority == "reviewer_and_tester":
         return mine.may("tasks:review") or mine.may("tasks:test")
     return mine.may("tasks:admin")
+
+
+def outside_caller(conn: Connection, mine: Membership) -> bool:
+    """The caller is an agent `own_approvals.outside_agent` counts as outside (§2.3; that
+    function is the one definition). Whatever its role, it
+    holds no done authority through `tasks:review` or `tasks:test` and signs no approval
+    (§2.3 "Own approvals", §6.2)."""
+    if mine.kind != "agent":
+        return False
+    from maity_hub import own_approvals  # own_approvals reads cards
+
+    return own_approvals.outside_agent(conn, mine.project, mine.principal_id)
 
 
 def two_signatures(project: Any) -> bool:
@@ -133,7 +150,8 @@ def sign(
     scope gives, or under both the one it names. One member never fills both; a place
     already filled keeps its signature while its signer still stands (`standing`)."""
     slot = approve or _only_slot(mine)
-    if not mine.may(SIGNATURES[slot]):
+    # An outside agent signs nothing, as for a missing scope (§2.3 "Own approvals").
+    if not mine.may(SIGNATURES[slot]) or outside_caller(conn, mine):
         raise forbidden(SIGNATURES[slot], "this signature needs another scope")
     current = standing(conn, mine.project.id, card.approvals)
     other = current["test" if slot == "review" else "review"]
@@ -147,7 +165,9 @@ def sign(
 
 def _stands(conn: Connection, project_id: str, signer: str, scope: str) -> bool:
     """Whether `signer` is still an active member of the project, not isolated, whose
-    trust and role give `scope` (§6.4)."""
+    trust and role give `scope` (§6.4), and, for an agent, not one `own_approvals.outside_agent`
+    counts as outside now: the same eligibility as a new signature (`sign`), checked again
+    wherever a stored signature is read (§2.3 "Own approvals")."""
     m = t.membership.c
     row = conn.execute(
         select(m.trust, m.role_base, m.human_id, m.isolated_since).where(
@@ -159,7 +179,14 @@ def _stands(conn: Connection, project_id: str, signer: str, scope: str) -> bool:
     if row is None or row.isolated_since is not None:
         return False
     kind = "human" if row.human_id is not None else "agent"
-    return has_scope(row.trust, row.role_base, kind, scope)
+    if not has_scope(row.trust, row.role_base, kind, scope):
+        return False
+    if kind == "agent":
+        from maity_hub import own_approvals  # own_approvals reads cards
+
+        # `outside_agent` reads only the project's id.
+        return not own_approvals.outside_agent(conn, SimpleNamespace(id=project_id), signer)
+    return True
 
 
 def standing(conn: Connection, project_id: str, approvals: Any) -> dict[str, Any]:
@@ -247,7 +274,7 @@ def signed_by_two(approvals: dict[str, Any], revision: int | None) -> bool:
     return all(m is not None and m["revision"] == revision for m in marks)
 
 
-def check_transition(mine: Membership, card: Any, wanted: str) -> None:
+def check_transition(conn: Connection, mine: Membership, card: Any, wanted: str) -> None:
     """A `PATCH {status}`: the transition table of §6.4."""
     current = card.status
     if wanted == current:
@@ -265,7 +292,7 @@ def check_transition(mine: Membership, card: Any, wanted: str) -> None:
         # A merged report waits behind a request: the merge is what review asked for (§6.6).
         current = "review"
     if (current, wanted) in {("review", "done"), ("review", "in_progress")}:
-        if has_done_authority(mine, card):
+        if has_done_authority(conn, mine, card):
             refuse_same_team_review(mine, card)
             return
         raise ApiError(
@@ -349,7 +376,7 @@ def open_dependencies(conn: Connection, card_id: str) -> list[str]:
     return sorted(r.id for r in rows if r.status not in CLOSED)
 
 
-def refuse_open_dependencies(conn: Connection, card_id: str) -> None:
+def refuse_open_dependencies(conn: Connection, card_id: str, reader: Membership) -> None:
     children = list(
         conn.execute(
             select(t.card.c.id).where(t.card.c.parent == card_id, t.card.c.status.not_in(CLOSED))
@@ -357,6 +384,18 @@ def refuse_open_dependencies(conn: Connection, card_id: str) -> None:
     )
     pending = sorted(set(open_dependencies(conn, card_id)) | set(children))
     if pending:
+        from maity_hub import access, public_cards
+
+        if access.reads_from_outside(reader):
+            visible = set(
+                conn.scalars(
+                    select(t.card.c.id).where(
+                        t.card.c.id.in_(pending), public_cards.outside_clause()
+                    )
+                )
+            )
+            pending = [item for item in pending if item in visible]
+            children = [item for item in children if item in visible]
         raise ApiError(
             409,
             "dependencies_open",
@@ -533,7 +572,7 @@ def set_symmetric(
 
 def area_owner(conn: Connection, project_id: str, area: str | None) -> int | None:
     """The membership owning the narrowest area that contains `area` (§6.2 routing); a
-    guest or an expert is never routed to (§2.3)."""
+    guest, an expert or a steward is never routed to (§2.3, "The steward")."""
     if not area:
         return None
     rows = conn.execute(
@@ -542,7 +581,7 @@ def area_owner(conn: Connection, project_id: str, area: str | None) -> int | Non
             t.membership.c.project_id == project_id,
             t.membership.c.active.is_(True),
             t.membership.c.trust != "guest",
-            t.membership.c.role != "expert",
+            t.membership.c.role.not_in(("expert", "steward")),
         )
         .order_by(t.membership.c.joined_at, t.membership.c.id)
     ).all()

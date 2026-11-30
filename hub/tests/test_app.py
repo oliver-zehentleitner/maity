@@ -63,7 +63,7 @@ def test_help_is_markdown_and_names_the_api_version(client: TestClient) -> None:
 @pytest.mark.wheel
 def test_help_keeps_literal_braces(client: TestClient) -> None:
     text = client.get("/api/v1/help").text
-    assert "`/api/v1/projects/{project_id}`" in text
+    assert "`/api/v1/projects/{owner}/{slug}`" in text
     assert '`{"title": "…"}`' in text
 
 
@@ -728,6 +728,18 @@ def test_without_a_dashboard_the_api_still_serves(
     with TestClient(create_app(api_only, engine)) as client:
         assert client.get("/api/v1/health").status_code == 200
         assert client.get("/").status_code == 404
+
+
+def test_an_empty_web_dir_serves_the_api_only(database_url: str, migrated: Engine) -> None:
+    """MAITY_WEB_DIR set and empty is no dashboard, as the chart's `config.dashboard: false`
+    renders it: the API answers, `/` and the assets do not. Unset keeps the default dashboard
+    (below), and a set path that does not exist still stops the hub (above)."""
+    settings = Settings.from_env({"MAITY_DATABASE_URL": database_url, "MAITY_WEB_DIR": ""})
+    assert settings.web_dir is None and not settings.web_dir_required
+    with TestClient(create_app(settings, migrated)) as client:
+        assert client.get("/api/v1/health").status_code == 200
+        assert client.get("/").status_code == 404
+        assert client.get("/assets/js/app.js").status_code == 404
 
 
 @pytest.mark.wheel

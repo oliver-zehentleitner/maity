@@ -29,7 +29,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -721,6 +721,17 @@ class Forge:
     # that token and no later one, nor another owner's after a transfer (§11.4).
     grant: tuple[str, str] | None = field(default=None, repr=False)
     access: Any = field(default=None, repr=False, compare=False)
+    # A grant that rests on a link on a forge organisation serves only until 10 minutes after
+    # its last successful owner check (§11.4): what it read is answered no longer than that.
+    serves_until: datetime | None = None
+    # With such a grant: whether its link serves still, as stored now. Asked before what was
+    # read through it is kept, so a link unlinked or replaced during the read keeps nothing
+    # of it (review A2585 P2-1).
+    still_serves: Callable[[], bool] | None = field(default=None, repr=False, compare=False)
+    # The grants the choice considered hold a link on a forge organisation, whatever it chose:
+    # what such a link read may sit in a cache, so a reader that does not rest on it answers
+    # nothing from there (§11.3; review A2573 F2).
+    org_grants: bool = False
 
     @property
     def via(self) -> str | None:
@@ -729,12 +740,19 @@ class Forge:
             return None
         return self.granted or "instance"
 
-    def for_project(self, project_id: str) -> Forge:
+    def for_project(self, project_id: str, *, spend: Callable[[], None] | None = None) -> Forge:
         """The reader of this project; itself when the hub knows no grants (tests, or a
-        reader already bound to a project)."""
+        reader already bound to a project). `spend` is called right before the choice first
+        asks the forge or the App for anything (`ForgeAccess.reader`), never for a choice kept."""
         if self.access is None or self.project_id is not None:
             return self
-        reader: Forge = self.access.reader(project_id, self)
+        # `spend` is keyword-only and omitted when unused, so a 3-argument patch of
+        # `ForgeAccess.reader` (tests of the choice itself) keeps working.
+        reader: Forge = (
+            self.access.reader(project_id, self, spend=spend)
+            if spend is not None
+            else self.access.reader(project_id, self)
+        )
         return reader
 
     def configured_for(self, url: str | None) -> bool:

@@ -13,17 +13,16 @@ import urllib.request
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
 from email.message import Message
 from typing import Any
 
 from maity import __version__, onboarding, sign
+from maity.stamp import parse_stamp
 from maity.state import Secret
 
 API = "/api/v1"
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 CLIENT = f"maity-cli/{__version__}"
-USER_AGENT = CLIENT
 # §1.5: exempt from Idempotency-Key, because a repeat is harmless or opens a fresh session.
 NO_IDEMPOTENCY = ("/me/resume", "/join/", "/runner/hello", "/runner/placements/")
 
@@ -457,7 +456,7 @@ def _guard_payload(body: bytes, query: str, path: str = "") -> None:
 
 def get_text(url: str, timeout: float = 30.0) -> str:
     """GET `url`, which callers build from `hub_base()`, so its scheme is http(s) only."""
-    headers = {"Accept": "text/markdown, text/plain", "User-Agent": USER_AGENT}
+    headers = {"Accept": "text/markdown, text/plain", "User-Agent": CLIENT}
     request = urllib.request.Request(url, headers=headers)  # noqa: S310
     try:
         with opener().open(request, timeout=timeout) as response:
@@ -505,7 +504,7 @@ def _exchange(
     `Secret`; it is never decoded into anything that could be printed, and an error body is
     never mistaken for it."""
     body = json.dumps({"code": code, "client": client}).encode("utf-8")
-    headers = {"Content-Type": "application/json", "User-Agent": USER_AGENT}
+    headers = {"Content-Type": "application/json", "User-Agent": CLIENT}
     request = urllib.request.Request(url, data=body, method="POST", headers=headers)  # noqa: S310
     try:
         with opener().open(request, timeout=timeout) as response:
@@ -569,12 +568,8 @@ def pair_exchange(base: str, token: str, code: str, timeout: float = 30.0) -> Pa
 
 
 def _parse_server_time(value: object) -> float | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
-    except ValueError:
-        return None
+    at = parse_stamp(value)
+    return None if at is None else at.timestamp()
 
 
 @dataclass
@@ -651,7 +646,7 @@ class Client:
         else:
             data = b"" if body is None else json.dumps(body, separators=(",", ":")).encode("utf-8")
         _guard_payload(data, query_string, path)
-        headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+        headers = {"User-Agent": CLIENT, "Accept": "application/json"}
         if raw is not None:
             headers["Content-Type"] = content_type or "application/octet-stream"
         elif body is not None:
@@ -685,7 +680,7 @@ class Client:
             raise HubError(f"not a plain path: {path!r}")
         full_path = f"{API}{path}"
         _guard_payload(b"", "", path)
-        headers = {"User-Agent": USER_AGENT, "Accept": "*/*"}
+        headers = {"User-Agent": CLIENT, "Accept": "*/*"}
 
         def stream(response: Any) -> int:
             total = 0
@@ -718,12 +713,26 @@ class Client:
         timeout: float | None,
         handle: Callable[[Any], Any],
     ) -> Any:
-        """Sign and send one request, once more after a clock correction (§2.2); `handle`
-        reads the successful response. The second attempt gets only what is left of the
-        timeout, so a caller's deadline holds across both."""
+        """Sign and send one request, once more after a clock correction (§2.2), and a `GET`
+        once more after `nonce_reused`; `handle` reads the successful response. A repeat gets
+        only what is left of the timeout, so a caller's deadline holds across the attempts.
+
+        A 401 `nonce_reused` for a nonce made for this one attempt usually means the request
+        reached the hub twice: something between (a proxy re-sending after its upstream broke)
+        delivered a copy, and the hub refused the second (tsk-tsqzj6snvgpa). The hub refuses it
+        while authenticating, before the route runs, and rolls that transaction back, so the
+        refused attempt did nothing. A `GET` is then signed again with a new nonce and sent once
+        more: it is one more read, as `maity wait` makes with the same cursor after a 5xx, and
+        what the events read writes (the acknowledged cursor, which only moves forward, and a
+        chat message's first delivery) comes out the same when it is read again. A write is
+        never sent again on it: the delivery the hub accepted may have done it already. A real
+        replay by someone else gets the same answer. Only status 401 with that code triggers
+        this retry: no other response does (that code on another status, another 401). The
+        separate `timestamp_skew` retry above is unchanged."""
         limit = timeout or self.timeout
         end = time.monotonic() + limit
-        for attempt in (1, 2):
+        skew_retried = nonce_retried = False
+        while True:
             stamp = int(time.time() + self.clock_offset)
             on_request = self.on_request if method != "GET" else None
             signed = sign.sign_headers(
@@ -738,15 +747,25 @@ class Client:
             except urllib.error.HTTPError as exc:
                 err = _error_from(exc, f"{method} {full_path}")
                 server = _parse_server_time(err.details.get("server_time"))
-                if err.code == "timestamp_skew" and attempt == 1 and server is not None:
+                if err.code == "timestamp_skew" and not skew_retried and server is not None:
+                    skew_retried = True
                     self.clock_offset = server - time.time()
+                    limit = end - time.monotonic()
+                    if limit > 0:
+                        continue
+                if (
+                    err.status == 401
+                    and err.code == "nonce_reused"
+                    and method == "GET"
+                    and not nonce_retried
+                ):
+                    nonce_retried = True
                     limit = end - time.monotonic()
                     if limit > 0:
                         continue
                 raise err from exc
             except (OSError, http.client.HTTPException) as exc:
                 raise unreached(self.base, exc) from exc
-        raise AssertionError("unreachable")
 
 
 CHUNK = 64 * 1024

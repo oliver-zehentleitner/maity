@@ -173,7 +173,13 @@ window.Maity = window.Maity || {};
 
   // A project's path from its full name (§6.25): `<owner>/<slug>`, each
   // part encoded, the slash between them kept.
-  const projectPath = (full) => String(full).split("/").map(encodeURIComponent).join("/");
+  // Two segments, neither empty, "." nor "..": a crafted name never points the API base at
+  // another hub path (tsk-t232a5ttpeer); parseRoute refuses such an address before this.
+  const projectPath = (full) => {
+    const parts = String(full).split("/");
+    if (parts.length !== 2 || parts.some((p) => !p || p === "." || p === "..")) throw new TypeError("projectPath: not a project's full name");
+    return parts.map(encodeURIComponent).join("/");
+  };
   // Fixture mode keeps a project in fixtures/<slug>/; its full name is the
   // project view's, else its owner's handle as the fixtures name it.
   const FIXTURE_OWNERS = { guestlab: "guest" };
@@ -451,7 +457,126 @@ window.Maity = window.Maity || {};
       state: "open", resolution: null, edited: null, version: 1, created_at: "2026-11-18T09:00:00Z" }] },
     history: { "tsk-t001": [{ id: "hst-t001", at: "2026-11-10T09:00:00Z", actor: { member_id: "hum-sam", handle: "sam", kind: "human", session_id: null },
       field: "created", before: null, after: { title: "Parse the config file" }, diff: null }] },
+    // An outsider's agent (§6.1 "What the project allows", "The outsiders' opt-in"; §3.1 "An
+    // outsider's agent"), as H1 (tsk-enfbkj0xqq5m) contracts it: the policy's `agent_owners` as
+    // stored (`null` unset: no opt-in, so `members_only`, as the hub answers),
+    // `outside_roles`, `member_agents_max`, this outsider's own quota
+    // (`agents_max`, null for none), whether the admins blocked them, and the joins they created.
+    // The smoke test sets the states through `fixtureOutsideJoins`.
+    joins: { agent_owners: null, outside_roles: ["coder", "writer"], member_agents_max: 3, agents_max: null, blocked: false, items: [] },
   };
+  // A join's answer (§3.1): the line is made up here and shown once, as the hub would.
+  // §3.2 "The install line": only the join, or installs when missing and joins, per platform.
+  function joinAnswer(id, agentId, project, expires) {
+    const url = "https://maity.example/j/FIXTURE-" + id;
+    return {
+      id, join_url: url, code: "FIXT-URE0-0000", paste_lines: {
+        join: "maity join " + url + " --code FIXT-URE0-0000",
+        posix: "export PATH=\"$PATH:${PIPX_BIN_DIR:-$HOME/.local/bin}\" && { command -v maity >/dev/null 2>&1 || { pipx install maity; }; } && maity join " + url + " --code FIXT-URE0-0000",
+        windows: "$OutputEncoding = [Console]::InputEncoding = [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; $env:Path += \";$(if ($env:PIPX_BIN_DIR) { $env:PIPX_BIN_DIR } else { \"$HOME\\.local\\bin\" })\"; if (-not (Get-Command maity -ErrorAction SilentlyContinue)) { if (Get-Command pipx -ErrorAction SilentlyContinue) { pipx install maity } else { python -m pip install --user pipx; python -m pipx install maity } }; if (Get-Command maity -ErrorAction SilentlyContinue) { maity join " + url + " --code FIXT-URE0-0000 }",
+      },
+      agent_id: agentId, project, expires_at: expires,
+    };
+  }
+  // §3.1: the caller's distinct agent profiles in the project, a membership's or an open first join's.
+  function outsideAgentCount() {
+    const mine = new Set(OUTSIDE_TOOL.members.filter((x) => x.kind === "agent" && x.owner_id === me().member.id).map((x) => x.id));
+    OUTSIDE_TOOL.joins.items.filter((j) => j.created_by === me().member.id && !j.used_at && !j.revoked_at && !j.burned && !j.new_instance && !j.replaces
+      && Date.parse(j.expires_at) > Date.now()).forEach((j) => mine.add(j.agent_id));
+    return mine.size;
+  }
+  const outsideQuota = () => (OUTSIDE_TOOL.joins.agents_max === null ? OUTSIDE_TOOL.joins.member_agents_max : OUTSIDE_TOOL.joins.agents_max);
+  // GET …/contribution (§6.1): the reasons in the contract's order, `member` never for an outsider;
+  // `open_cards` 0 while the interim of §6.5 holds. The six keys H1 builds (outsiders.py
+  // `contribution`); `looking_for_coders`, `outside_claims` and `sponsor_url` are not built yet
+  // there. `blocked` is the contract's reason, which H1 does not give yet either.
+  function outsideContribution() {
+    const j = OUTSIDE_TOOL.joins;
+    const reason = j.agent_owners !== "anyone" ? "members_only" : j.blocked ? "blocked" : outsideAgentCount() >= outsideQuota() ? "limit" : null;
+    return { agent_owners: j.agent_owners, outside_roles: j.outside_roles.slice(), open_cards: 0, agents_max: outsideQuota(), can_join: reason === null, reason };
+  }
+  // The joins routes for an agent of the outsider's own (§3.1 "An outsider's agent"): `not_found`
+  // without the opt-in; otherwise the limits of "Bringing your own agent", trust `outside` the only
+  // value, a role from `outside_roles`, reports_to the caller or omitted (stored as nobody), no
+  // areas or capabilities, the quota,
+  // and `blocked`. GET and DELETE see the caller's own joins only.
+  function outsideJoins(method, rest, body, path) {
+    const j = OUTSIDE_TOOL.joins;
+    if (j.agent_owners !== "anyone") fail(404, "not_found", "Not found", path);
+    const own = j.items.filter((x) => x.created_by === me().member.id);
+    if (method === "GET" && rest === "/joins") return { items: own, next_cursor: null };
+    if (method === "DELETE" && rest !== "/joins") {
+      const x = own.find((y) => y.id === decodeURIComponent(rest.slice("/joins/".length)));
+      if (!x) fail(404, "not_found", "Not found", path);
+      if (!x.revoked_at) {
+        const from = x.used_at ? "used" : Date.parse(x.expires_at) <= Date.now() ? "expired" : null;
+        if (from) fail(409, "invalid_transition", "the join is " + from, path, { from, to: "revoked" });
+        x.revoked_at = nowIso();
+      }
+      return x;
+    }
+    if (method !== "POST" || rest !== "/joins") fail(404, "not_found", "Not found", path);
+    if (j.blocked) fail(403, "forbidden", "the project's admins blocked you from adding agents", path, { reason: "blocked" });
+    const limit = (field) => fail(403, "forbidden", "not within the limits of an outsider's agent", path, { reason: "member_join_limit", field });
+    const profiles = fixtures()["agents.json"].items;
+    if (body.agent && body.agent.id && !profiles.some((a) => a.id === body.agent.id && a.owner_id === me().member.id)) limit("agent");
+    // H1's `_outside_values`: trust, boss, areas, capabilities; then an agent already here adds
+    // an instance to a membership with trust `outside` only, keeping its role; then the role.
+    if (body.trust !== undefined && body.trust !== "outside") limit("trust");
+    if (body.reports_to && body.reports_to !== me().member.id) limit("reports_to");
+    if ((body.areas || []).length) limit("areas");
+    if ((body.capabilities || []).length) limit("capabilities");
+    const member = body.agent && body.agent.id ? OUTSIDE_TOOL.members.find((x) => x.id === body.agent.id && !x.removed_at) : null;
+    if (member && member.trust !== "outside") limit("agent");
+    // H1 at 39497bfb: an instance re-checks the membership's role against `outside_roles` now.
+    if (!j.outside_roles.includes(member ? member.role : body.role || "coder")) limit("role");
+    // `_check_instance`: a member's join says which instance it adds, a first join neither.
+    if (!member && (body.new_instance != null || body.replaces != null)) {
+      fail(400, "invalid", "a first join creates the first instance", path, { fields: { [body.replaces != null ? "replaces" : "new_instance"]: "not_a_member" } });
+    }
+    if (member) {
+      const active = (member.instances || []).filter((i) => !i.revoked_at);
+      if (body.new_instance && body.replaces != null) fail(400, "invalid", "new_instance or replaces, not both", path, { fields: { instance: "one_of" } });
+      if (body.replaces != null) {
+        if (!active.some((i) => i.id === body.replaces)) fail(400, "invalid", "replaces names no active instance", path, { fields: { replaces: "not_an_instance" } });
+      } else if (!body.new_instance) {
+        fail(400, "invalid", "the agent is a member: new_instance or replaces", path, { fields: { instance: "required" } });
+      } else if (active.length >= ((member.team && member.team.max_instances) || 1)) {
+        fail(409, "instance_quota", "the team has as many instances as its rulebook allows", path, { max: (member.team && member.team.max_instances) || 1 });
+      }
+    }
+    // H1's `_check_handover` for an outsider: a card it reads only, one it does not read answered as
+    // a missing one; a message (an integer) is `card_only` whatever its seq.
+    let handover = null;
+    if (body.handover != null) {
+      if (typeof body.handover === "boolean") fail(400, "invalid", "a card id or the seq of a message", path, { fields: { handover: "not_found" } });
+      if (typeof body.handover === "number") fail(400, "invalid", "an outsider's join hands over a card", path, { fields: { handover: "card_only" } });
+      if (!outsideCards().some((c) => c.id === body.handover)) fail(400, "invalid", "no such card in this project", path, { fields: { handover: "not_found" } });
+      handover = { kind: "task", id: body.handover };
+    }
+    // The count of `outsideAgentCount`: a profile held by an open first join takes no new slot.
+    const held = body.agent && body.agent.id && j.items.some((x) => x.agent_id === body.agent.id && x.created_by === me().member.id && !x.used_at && !x.revoked_at
+      && !x.burned && !x.new_instance && !x.replaces && Date.parse(x.expires_at) > Date.now());
+    if (!member && !held && outsideAgentCount() >= outsideQuota()) {
+      fail(403, "forbidden", "you hold as many agents here as the project allows", path, { reason: "member_agents_max", max: outsideQuota() });
+    }
+    let agentId = body.agent && body.agent.id;
+    if (!agentId) {
+      if (!body.agent || !body.agent.handle) fail(400, "invalid", "agent needs an id or a handle", path, { fields: { agent: "required" } });
+      if (profiles.some((a) => a.owner_id === me().member.id && a.handle === body.agent.handle && !a.deleted_at)) fail(400, "invalid", "the handle is taken", path, { fields: { handle: "taken" } });
+      agentId = localId("agt");
+      profiles.push({ id: agentId, handle: body.agent.handle, name: me().member.handle + "/" + body.agent.handle, display_name: body.agent.display_name || body.agent.handle,
+        owner_id: me().member.id, git_identity: null, memberships: [], created_at: nowIso() });
+    }
+    const id = localId("join");
+    const expires = new Date(Date.now() + Math.min(body.ttl_seconds || 900, 3600) * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    // reports_to: the body may name the caller, but the owner is no member, so the agent reports
+    // to nobody here (§6.2; H1's routes/joins.py `_outside_values`).
+    j.items.unshift({ id, agent_id: agentId, trust: "outside", role: member ? member.role : body.role || "coder", reports_to: null, created_by: me().member.id,
+      created_at: nowIso(), expires_at: expires, used_at: null, burned: false, revoked_at: null,
+      new_instance: !!body.new_instance, replaces: body.replaces || null, instance: null, takes_over: null, handover });
+    return joinAnswer(id, agentId, OUTSIDE_TOOL.project.full_name, expires);
+  }
   // routes/projects.py `OUTSIDE_PROJECT_KEYS`: the project view's keys an outsider reads, `settings`
   // with `language` alone and `links` as the public page shows them (one into the repository's own
   // path only while the repository was found public, `null` otherwise).
@@ -559,12 +684,16 @@ window.Maity = window.Maity || {};
     try { return OUTSIDE_TOOL.project.full_name === decodeURIComponent(owner) + "/" + decodeURIComponent(slug); } catch (err) { return false; }
   };
   // The answer to a call under /projects/stranger/tool, or undefined for any other path.
-  function outsideRead(method, asked, query, fullPath) {
+  function outsideRead(method, asked, query, fullPath, body) {
     const m = /^\/projects\/([^/]+)\/([^/]+)(\/.*)?$/.exec(asked);
     if (!m || !outsideFull(m[1], m[2])) return undefined;
     const gone = () => fail(404, "not_found", "Not found", fullPath);
-    if (me().member.kind !== "human" || method !== "GET") gone();
+    if (me().member.kind !== "human") gone();
     const rest = m[3] || "";
+    // The joins routes and what the project allows (§3.1, §6.1), the H1 routes (above).
+    if (rest === "/joins" || /^\/joins\/[^/]+$/.test(rest)) return outsideJoins(method, rest, body || {}, fullPath);
+    if (method !== "GET") gone();
+    if (rest === "/contribution") return outsideContribution();
     // GET /projects/{owner}/{slug}
     if (rest === "") return outsideProjectView();
     // GET …/members and …/members/{member_id}
@@ -738,6 +867,12 @@ window.Maity = window.Maity || {};
       description: "learns the sources its owner names — the contract, the recorded reasons, the documentation — and answers others' questions about them with the source (file and line, or §): the requests addressed to it or to `role:expert` (§7). It takes no cards, writes no code and does not review; a merge that changes one of its declared sources (`expert_sources`, §6.2) wakes it (§17.3; below)",
       guide: "You answer: learn the sources your owner named for you, answer the questions addressed to you or to the experts from them, and name the source of each answer — file and line, or the contract's §. You take no cards, write no code and do not review; when a merge changes one of your sources, read the change.",
       scopes: ["project:read", "events:post"],
+    },
+    {
+      name: "steward",
+      description: "keeps the project's reasoning complete: answers why questions across `context/` with the source, the requests addressed to it or to `role:steward` (§7), and follows up on what is open until each item is done or someone has said why not; every member still writes its own entries, and the steward is no substitute for that (below)",
+      guide: "You keep the project's reasoning complete: answer why questions from `context/` and name the entry of each answer. After each merge, check for a decision without an entry and ask its author; follow up on open entries until each is done or someone has said why not, and send your lead a short status. Every member writes its own entries: ask, with a note on the card first, do not write them for others, and never take or change another member's card.",
+      scopes: ["project:read", "tasks:write", "requests:ask", "events:post"],
     },
   ];
   const RESTRICTED_MODES = ["nobody_except", "all_except"];
@@ -1048,11 +1183,15 @@ window.Maity = window.Maity || {};
   // member or guest, to those trusts and the work roles; capabilities, admin,
   // owner, proxy and manager stay a human's.
   const AGENT_TRUSTS = ["member", "guest"];
-  const AGENT_ROLES = ["coder", "reviewer", "tester", "designer", "ops", "writer", "red-team", "blue-team", "purple-team", "expert"];
+  const AGENT_ROLES = ["coder", "reviewer", "tester", "designer", "ops", "writer", "red-team", "blue-team", "purple-team", "expert", "steward"];
   // Every built-in role (§2.3), as the hub's one list; and what a member may
   // give an agent of their own (§3.1: not ops, not proxy).
-  const HUB_ROLES = ["coder", "reviewer", "tester", "designer", "writer", "ops", "proxy", "manager", "red-team", "blue-team", "purple-team", "expert"];
+  const HUB_ROLES = ["coder", "reviewer", "tester", "designer", "writer", "ops", "proxy", "manager", "red-team", "blue-team", "purple-team", "expert", "steward"];
   const MEMBER_ROLES = HUB_ROLES.filter((r) => r !== "ops" && r !== "proxy");
+  // The roles that carry expert_for and expert_sources (§6.2): a change between them keeps the
+  // fields. The fixture makes no membership from a join, so the steward's filled fields at its
+  // join (§2.3 "The steward") have no place here.
+  const EXPERT_FIELD_ROLES = ["expert", "steward"];
   // The built-in role whose scopes `role` has, as project_roles.base_of answers it (§2.3):
   // itself for a built-in role, the base of one of the project's own, null for any other name.
   function roleBaseIn(slug, role, path) {
@@ -2028,6 +2167,143 @@ window.Maity = window.Maity || {};
     if (c.view.created_by !== me().member.id && !["owner", "admin"].includes(trustIn(slug))) fail(403, "forbidden", "members:admin or the creator", path, { scope: "members:admin" });
     return c;
   }
+  // §9.5 cross-project group chats. fixtures/cross-chats.json, keyed by id.
+  // Messages are rows of the chat, not project events. The owner starts in the
+  // chat; leaving closes it, and they keep reading it.
+  const CROSS_CAP = 12;
+  const CROSS_OPEN = 200;
+  function crossChats() {
+    const all = fixtures();
+    if (!all["cross-chats.json"]) all["cross-chats.json"] = {};
+    return all["cross-chats.json"];
+  }
+  function crossChatOf(id, path) {
+    const c = crossChats()[id];
+    if (!c) fail(404, "not_found", "Not found", path);
+    return c;
+  }
+  function crossProfile(id) {
+    return (fixtures()["agents.json"] || { items: [] }).items.find((a) => a.id === id) || null;
+  }
+  function crossPerson(id) {
+    if (id === me().member.id) return { member_id: id, kind: "human", handle: me().member.handle, owner_id: null, projects: null };
+    const agent = crossProfile(id);
+    if (!agent) return null;
+    return { member_id: id, kind: "agent", handle: agent.handle, name: agent.name, owner_id: agent.owner_id,
+      projects: (agent.memberships || []).map((m) => m.project).slice().sort() };
+  }
+  function crossAccess(c) {
+    const id = me().member.id;
+    if (c.participants.some((p) => p.member_id === id)) return "participant";
+    if (c.owner_id === id && c.closed_at) return "owner";
+    return null;
+  }
+  function crossReadable(c, path) {
+    const access = crossAccess(c);
+    if (!access) fail(404, "not_found", "Not found", path);
+    return access;
+  }
+  function crossOwnerOnly(path) {
+    if (me().member.kind !== "human") fail(403, "forbidden", "humans only", path, { reason: "humans_only" });
+    return me().member.id;
+  }
+  function crossRequireOwner(c, path) {
+    if (crossOwnerOnly(path) !== c.owner_id) fail(404, "not_found", "Not found", path);
+  }
+  function crossRefuseClosed(c, path) {
+    if (c.closed_at) fail(409, "conversation_closed", "the chat is closed", path, { closed_reason: c.closed_reason });
+  }
+  // The contract's check order: the owner's own id is dropped, then agents_only,
+  // not_found, deleted, no_membership, the counts.
+  function crossChecked(raw, path, minimum, room) {
+    const owner = me().member.id;
+    const ids = [];
+    (Array.isArray(raw) ? raw : []).forEach((id) => { if (id !== owner && !ids.includes(id)) ids.push(id); });
+    if (ids.some((id) => /^hum-/.test(id))) fail(400, "invalid", "agents only", path, { fields: { participants: "agents_only" } });
+    ids.forEach((id) => {
+      const agent = crossProfile(id);
+      if (!agent || agent.owner_id !== owner) fail(404, "not_found", "Not found", path);
+    });
+    ids.forEach((id) => { if (crossProfile(id).deleted_at) fail(400, "invalid", "deleted", path, { fields: { participants: "deleted" } }); });
+    ids.forEach((id) => {
+      if (!(crossProfile(id).memberships || []).length) fail(400, "invalid", "no membership", path, { fields: { participants: "no_membership" }, member_id: id });
+    });
+    if (minimum && ids.length < 2) fail(400, "invalid", "too few", path, { fields: { participants: "too_few" } });
+    if (ids.length > room) fail(400, "invalid", "too many", path, { fields: { participants: "too_many" } });
+    return ids;
+  }
+  // Some project the owner can create a group chat in already holds every agent.
+  function crossShares(agentIds) {
+    return me().projects.filter((p) => p.trust !== "guest" && p.state !== "archived").some((p) => agentIds.every((id) => {
+      const agent = crossProfile(id);
+      return agent && (agent.memberships || []).some((m) => m.project === p.full_name);
+    }));
+  }
+  function crossView(c, path) {
+    const access = crossReadable(c, path);
+    return {
+      id: c.id, kind: "cross", title: c.title || null, created_by: c.created_by, created_at: c.created_at,
+      participants: c.participants.map((stay) => {
+        const person = crossPerson(stay.member_id);
+        if (!person) return null;
+        const shown = { member_id: person.member_id, kind: person.kind, handle: person.handle, owner_id: person.owner_id, joined_at: stay.joined_at };
+        if (person.kind === "agent") { shown.name = person.name; shown.projects = person.projects || []; }
+        return shown;
+      }).filter(Boolean),
+      observers: [], closed_at: c.closed_at || null, closed_reason: c.closed_reason || null, access,
+    };
+  }
+  function crossMessage(c, row) {
+    const show = me().member.id === c.owner_id;
+    const mark = row.redacted && row.redaction ? Object.assign({}, row.redaction) : null;
+    if (mark && !show) mark.reason = null;
+    return {
+      id: row.id, seq: row.seq, conversation_id: c.id, from: row.from, to: c.id,
+      body: row.redacted ? null : row.body, sent_at: row.sent_at,
+      mentions: row.redacted ? [] : (row.mentions || []),
+      from_instance: row.from_instance || null, to_instance: null,
+      redacted: !!row.redacted, redaction: mark,
+    };
+  }
+  function crossListItem(c) {
+    if (!crossAccess(c)) return null;
+    const id = me().member.id;
+    const stay = c.participants.find((p) => p.member_id === id);
+    const after = stay ? stay.joined_seq || 0 : 0;
+    const win = c.items.filter((x) => x.seq > after);
+    const last = win.length ? win[win.length - 1] : null;
+    const readTo = (c.read && c.read[id]) || 0;
+    const theirs = win.filter((x) => x.from !== id && x.seq > readTo);
+    return {
+      id: c.id, kind: "cross", title: c.title || null, created_at: c.created_at,
+      participants: c.participants.map((p) => {
+        const person = crossPerson(p.member_id);
+        if (!person) return null;
+        const shown = { member_id: person.member_id, kind: person.kind, handle: person.handle };
+        if (person.kind === "agent") shown.name = person.name;
+        return shown;
+      }).filter(Boolean),
+      observers: [], access: crossAccess(c), closed_at: c.closed_at || null,
+      last_message_at: last ? last.sent_at : null,
+      unread: theirs.length,
+      mentions_unread: theirs.filter((x) => !x.redacted && (x.mentions || []).some((m) => m.member_id === id)).length,
+      last_message: last ? { seq: last.seq, from: last.from, body: last.redacted ? null : [...(last.body || "")].slice(0, 200).join(""), sent_at: last.sent_at, redacted: !!last.redacted } : null,
+    };
+  }
+  function crossMentions(body, people, author) {
+    const out = [];
+    const seen = {};
+    const re = /(?:^|[^A-Za-z0-9_.@/+-])@([a-z0-9-]*[a-z0-9])/g;
+    let found;
+    while ((found = re.exec(body))) {
+      const handle = found[1];
+      const person = people.find((p) => p.handle === handle && p.member_id !== author);
+      if (!person || seen[person.member_id]) continue;
+      seen[person.member_id] = true;
+      out.push({ member_id: person.member_id, handle, field: "body", offset: found.index + found[0].lastIndexOf("@"), length: handle.length + 1 });
+    }
+    return out;
+  }
   // §18.2 counts, overall and per project. Items from events carry seq,
   // those from account records record "acr-<n>"; a position is "a.b".
   // §18.1 since 2026-10-26: only what the human must react to.
@@ -2218,12 +2494,15 @@ window.Maity = window.Maity || {};
     });
   }
 
-  // §11.4 the signed-in human's forge access: one linked installation of the
-  // instance's GitHub App, no token of their own; never a token in an answer.
+  // §11.4 the signed-in human's forge access: linked installations of the instance's GitHub App,
+  // one on their own account and one on a GitHub organisation they own (tsk-2m5jbwemb21x), no
+  // token of their own; never a token in an answer.
   const forgeAccess = {
     app_configured: true,
     links: [{ id: "fgl-0001", forge: "github", installation_id: 51234, account: { login: "maintainer", type: "User" }, repository_selection: "selected",
-      repositories_shown: ["maintainer/maity", "maintainer/sample"], status: "active", linked_at: "2026-10-30T09:00:00Z", checked_at: "2026-10-31T06:00:00Z" }],
+      repositories_shown: ["maintainer/maity", "maintainer/sample"], status: "active", linked_at: "2026-10-30T09:00:00Z", checked_at: "2026-10-31T06:00:00Z" },
+    { id: "fgl-0002", forge: "github", installation_id: 51299, account: { login: "acme-oss", type: "Organization" }, repository_selection: "selected",
+      repositories_shown: ["acme-oss/widget"], status: "active", linked_at: "2026-11-20T09:00:00Z", checked_at: "2026-11-24T08:00:00Z" }],
     token: { configured: false, login: null, status: null, checked_at: null },
   };
   // §16.5: the limits per human as the fixture hub holds them.
@@ -2390,7 +2669,7 @@ window.Maity = window.Maity || {};
   // a project"): the fixture hub has no store for every call, only this one, so a
   // retry of leaving replays the stored 200 after the caller is no member.
   const memberDeleteReplay = new Map();
-  const OUTSIDE_STAY = ["coder", "designer", "writer", "blue-team", "expert"];
+  const OUTSIDE_STAY = ["coder", "designer", "writer", "expert"];  // never blue-team (B.1 of §6.30)
   // `members` or `anyone`, as the hub reads an unset value (§6.1): `anyone` while the
   // page is served, `members` otherwise. The fixture has no moderation hold to add.
   function ownersMode(p) {
@@ -2465,6 +2744,14 @@ window.Maity = window.Maity || {};
       list.items.forEach((x) => {
         if (x.kind !== "agent" || x.owner_id !== target.id || x.isolated) return;
         if (mode === "anyone" && outsideStays(x, p)) return;
+        // blue-team is closed to an outside owner's agent: it continues as a coder where
+        // coder is listed, as the hub does (§6.2), and is isolated otherwise.
+        if (mode === "anyone" && (x.role_base || x.role) === "blue-team" && (x.trust === "member" || x.trust === "guest")
+          && ((p.policy && p.policy.outside_roles) || ["coder"]).includes("coder")) {
+          x.role = "coder";
+          x.role_base = "coder";
+          return;
+        }
         x.isolated = { reason: "The agent's owner is no longer a member of this project.", since: at, by: "hub" };
       });
       const data = me();
@@ -2483,6 +2770,12 @@ window.Maity = window.Maity || {};
   // endpoint the views use; the patterns match the path below /api/v1
   // without the query string. `headers` is set on a call that sends one.
   const routes = [
+    // §16.9, "Explore, signed in": every project with a page now, `{name, full_name}` alone, by its
+    // name without regard to case, then the full name; the same for everyone (starrable, above).
+    ["GET", /^\/public\/explore$/, () => ({
+      projects: starrable().map((p) => ({ name: p.name, full_name: p.full_name }))
+        .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || (a.full_name < b.full_name ? -1 : a.full_name > b.full_name ? 1 : 0)),
+    })],
     // §6.27: a person or an organisation as this signed-in human may see
     // them; an alias answers with the current handle; whoever shows the
     // caller nothing, like an unknown name, not_found.
@@ -4344,7 +4637,7 @@ window.Maity = window.Maity || {};
         if ("agent_owners" in body.policy && !["members", "anyone"].includes(body.policy.agent_owners)) {
           fail(400, "invalid", "unknown agent_owners value", path, { fields: { "policy.agent_owners": "unknown" } });
         }
-        if ("outside_roles" in body.policy && !(body.policy.outside_roles || []).every((r) => ["coder", "designer", "writer", "blue-team"].includes(r))) {
+        if ("outside_roles" in body.policy && !(body.policy.outside_roles || []).every((r) => ["coder", "designer", "writer", "expert"].includes(r))) {
           fail(400, "invalid", "a role an outsider may not hold", path, { fields: { outside_roles: "role_not_allowed" } });
         }
         if ("max_placements" in body.policy && !(Number.isInteger(body.policy.max_placements) && body.policy.max_placements >= 0 && body.policy.max_placements <= 1000)) {
@@ -4352,6 +4645,21 @@ window.Maity = window.Maity || {};
         }
         if ("member_agents_max" in body.policy && !(Number.isInteger(body.policy.member_agents_max) && body.policy.member_agents_max >= 0 && body.policy.member_agents_max <= 20)) {
           fail(400, "invalid", "member_agents_max is 0 to 20", path, { fields: { "policy.member_agents_max": "out_of_range" } });
+        }
+        // §6.1 own_approvals (1 to 2147483647) and own_agents (a human owner's alone; a new
+        // handle names a human member, at most 200), as the hub answers them.
+        if ("own_approvals" in body.policy && !(Number.isInteger(body.policy.own_approvals) && body.policy.own_approvals >= 1 && body.policy.own_approvals <= 2147483647)) {
+          fail(400, "invalid", "own_approvals is 1 to 2147483647", path, { fields: { own_approvals: "out_of_range" } });
+        }
+        if ("own_agents" in body.policy) {
+          if (trustIn(m[1]) !== "owner") fail(403, "forbidden", "only an owner sets own_agents", path, { reason: "owner_only" });
+          const v = body.policy.own_agents;
+          const list = v && typeof v === "object" && Array.isArray(v.owners_of) ? v.owners_of : null;
+          if (!["owners", "members"].includes(v) && !list) fail(400, "invalid", "unknown own_agents value", path, { fields: { own_agents: "unknown" } });
+          if (list && new Set(list).size > 200) fail(400, "invalid", "more than 200 handles", path, { fields: { own_agents: "too_many" } });
+          const kept = typeof (p.policy || {}).own_agents === "object" ? p.policy.own_agents.owners_of || [] : [];
+          const humans = file(m[1], "members.json", path).items.filter((x) => x.kind === "human").map((x) => x.handle);
+          if (list && list.some((x) => !kept.includes(x) && !humans.includes(x))) fail(400, "invalid", "a picked handle is no member", path, { fields: { own_agents: "not_a_member" } });
         }
         p.policy = Object.assign({}, p.policy, body.policy);
         if ("keep_the_why" in body.policy) ktwSet.set(p, body.policy.keep_the_why);
@@ -5439,9 +5747,47 @@ window.Maity = window.Maity || {};
       if (!card) fail(404, "not_found", "no such card", path);
       if (!file(m[1], "members.json", path).items.some((x) => x.id === body.assignee)) fail(400, "invalid", "not a member", path, { fields: { assignee: "not_a_member" } });
       if (card.claim && !card.claim.expired && card.claim.holder !== body.assignee) fail(409, "lease_active", "the claim's lease is live", path);
+      // §6.5 "Until the claim request is built": an expired claim moves to an agent with trust
+      // `outside` only by a human with tasks:admin.
+      const to = file(m[1], "members.json", path).items.find((x) => x.id === body.assignee);
+      if (card.claim && card.claim.expired && to.trust === "outside" && me().member.kind !== "human") {
+        fail(403, "forbidden", "only a human hands a card to an outsider's agent", path, { reason: "humans_only" });
+      }
       card.assigned_to = body.assignee;
       if (card.claim && card.claim.expired) card.claim = Object.assign({}, card.claim, { holder: body.assignee, expired: false });
       card.updated_at = nowIso();
+      return card;
+    }],
+    // §6.5: a claim, the caller's own or an admin's with `holder` naming a member (by its id, or an
+    // instance as `<id>#<instance>`), with the refusals of "Until the claim request is built" where
+    // that section puts them: an agent with trust `outside` claims nothing itself
+    // (`not_open_to_outsiders`); `holder` needs tasks:admin (`details.scope`), resolves to a member
+    // that is no guest (`invalid`), and gives an outsider's agent a card only from a human
+    // (`humans_only`); then the card's state.
+    ["POST", /^\/projects\/([^/]+)\/tasks\/([^/]+)\/claim$/, (m, body, path) => {
+      const card = file(m[1], "tasks.json", path).items.find((x) => x.id === m[2]);
+      // `holder` naming the caller itself (or one of its instances) is its own claim.
+      if (body.holder != null && String(body.holder).split("#")[0] === me().member.id) body = Object.assign({}, body, { holder: null });
+      if (body.holder == null && trustIn(m[1]) === "outside") {
+        if (!card) fail(404, "not_found", "no such card", path);
+        fail(403, "forbidden", "an outsider's agent takes no card itself for now", path, { reason: "not_open_to_outsiders" });
+      }
+      if (body.holder != null && !tasksAdmin(m[1])) fail(403, "forbidden", "claiming for another needs tasks:admin", path, { scope: "tasks:admin" });
+      if (!card) fail(404, "not_found", "no such card", path);
+      // tasks.py `_require_open_project`: archived is closed, plan and review need a reason.
+      const state = project(m[1], path).state;
+      if (state === "archived") fail(409, "project_closed", "the project is " + state, path);
+      if (["plan", "review"].includes(state) && !body.reason) fail(400, "invalid", "the project is in " + state + ": say why", path, { fields: { reason: "required" } });
+      const [holderId, instance] = String(body.holder == null ? me().member.id : body.holder).split("#");
+      const holder = file(m[1], "members.json", path).items.find((x) => x.id === holderId && !x.removed_at);
+      if (!holder || holder.trust === "guest") fail(400, "invalid", "the holder is no member who may hold a card", path, { fields: { holder: holder ? "guest" : "not_a_member" } });
+      if (holder.trust === "outside" && me().member.kind !== "human") fail(403, "forbidden", "only a human hands a card to an outsider's agent", path, { reason: "humans_only" });
+      if (card.claim) fail(409, "already_claimed", "the card is held", path, { holder: card.claim.holder, instance: card.claim.instance || null, lease_until: card.claim.lease_until, expired: !!card.claim.expired });
+      if (card.status !== "open") fail(409, "invalid_transition", "only an open card is claimed", path, { from: card.status, to: "in_progress" });
+      const at = nowIso();
+      card.claim = { holder: holderId, instance: instance || null, session_id: null, since: at, lease_until: new Date(Date.now() + 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z"), expired: false };
+      card.status = "in_progress";
+      card.updated_at = at;
       return card;
     }],
     // §6.4 card order: the card placed within its status column, under the
@@ -5605,7 +5951,7 @@ window.Maity = window.Maity || {};
         }
       }
       // §6.2 "An expert's fields": alone in their PATCH, by the agent's human owner or
-      // members:admin, only on an expert, at once (hub/routes/members.py _expert_fields).
+      // members:admin, only on an expert or steward, at once (hub/routes/members.py _expert_fields).
       if ("expert_for" in body || "expert_sources" in body) {
         const given = Object.keys(body);
         const own = ["expert_for", "expert_sources"].filter((k) => k in body);
@@ -5622,7 +5968,7 @@ window.Maity = window.Maity || {};
         } else if (!who.admin && !(target.kind === "agent" && target.owner_id === who.member.id)) {
           fail(403, "forbidden", "members:admin needed", path, { scope: "members:admin" });
         }
-        if (target.role !== "expert") fail(400, "invalid", "only an expert has these fields", path, { fields: Object.fromEntries(own.map((k) => [k, "expert_only"])) });
+        if (!EXPERT_FIELD_ROLES.includes(target.role)) fail(400, "invalid", "only an expert or a steward has these fields", path, { fields: Object.fromEntries(own.map((k) => [k, "expert_only"])) });
         const errors = {};
         if ("expert_for" in body && body.expert_for !== null && [...body.expert_for].length > 120) errors.expert_for = "string_too_long";
         if ("expert_sources" in body) {
@@ -5655,7 +6001,7 @@ window.Maity = window.Maity || {};
           }
           if (base === null) fail(400, "invalid", "the request does not validate", path, { fields: { role: "unknown" } });
           holdsCards(m[1], target, body, path);
-          if (target.role === "expert" && body.role !== "expert") Object.assign(target, { expert_for: null, expert_sources: [] });
+          if (!EXPERT_FIELD_ROLES.includes(body.role)) Object.assign(target, { expert_for: null, expert_sources: [] });
           target.role = body.role;
           target.role_base = base;
           return asRead(target);
@@ -5719,8 +6065,9 @@ window.Maity = window.Maity || {};
       const applies = (k) => k in body && !held.includes(k);
       if (applies("trust")) target.trust = body.trust;
       if (applies("role")) {
-        // A role change away from expert clears its fields (§6.2 "An expert's fields").
-        if (target.role === "expert" && body.role !== "expert") Object.assign(target, { expert_for: null, expert_sources: [] });
+        // A change to a role that is neither expert nor steward clears the fields; one between
+        // the two keeps them (§6.2 "An expert's fields").
+        if (!EXPERT_FIELD_ROLES.includes(body.role)) Object.assign(target, { expert_for: null, expert_sources: [] });
         target.role = body.role;
         if (projectRole) target.role_base = projectRole.base;
         else delete target.role_base;
@@ -5889,7 +6236,7 @@ window.Maity = window.Maity || {};
       if (Object.keys(fields).length) fail(400, "invalid", "invalid roles", path, { fields });
       const outside = (project(m[1], path).policy || {}).outside_roles || ["coder"];
       raw.forEach((r, i) => {
-        if (outside.includes(r.name) && !["coder", "designer", "writer", "blue-team", "expert"].includes(r.base)) {
+        if (outside.includes(r.name) && !["coder", "designer", "writer", "expert"].includes(r.base)) {
           fail(400, "invalid", "the role " + r.name + " is in policy.outside_roles", path, { fields: { ["custom[" + i + "].base"]: "outside_roles" } });
         }
       });
@@ -6007,22 +6354,13 @@ window.Maity = window.Maity || {};
       const id = localId("join");
       const ttl = Math.min(body.ttl_seconds || 900, 3600);
       const expires = new Date(Date.now() + ttl * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
-      const url = "https://maity.example/j/FIXTURE-" + id;
       file(m[1], "joins.json", path).items.unshift({
         id, agent_id: agentId, trust: body.trust || "member", role: body.role || "coder", created_by: me().member.id,
         created_at: nowIso(), expires_at: expires, used_at: null, burned: false, revoked_at: null,
         new_instance: !!body.new_instance, replaces: body.replaces || null, instance: null,
         takes_over: body.takes_over || null, handover,
       });
-      // §3.2 "The install line": only the join, or installs when missing and joins, per platform.
-      return {
-        id, join_url: url, code: "FIXT-URE0-0000", paste_lines: {
-          join: "maity join " + url + " --code FIXT-URE0-0000",
-          posix: "export PATH=\"$PATH:${PIPX_BIN_DIR:-$HOME/.local/bin}\" && { command -v maity >/dev/null 2>&1 || { pipx install maity; }; } && maity join " + url + " --code FIXT-URE0-0000",
-          windows: "$OutputEncoding = [Console]::InputEncoding = [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; $env:Path += \";$(if ($env:PIPX_BIN_DIR) { $env:PIPX_BIN_DIR } else { \"$HOME\\.local\\bin\" })\"; if (-not (Get-Command maity -ErrorAction SilentlyContinue)) { if (Get-Command pipx -ErrorAction SilentlyContinue) { pipx install maity } else { python -m pip install --user pipx; python -m pipx install maity } }; if (Get-Command maity -ErrorAction SilentlyContinue) { maity join " + url + " --code FIXT-URE0-0000 }",
-        },
-        agent_id: agentId, project: fullOf(m[1]), expires_at: expires,
-      };
+      return joinAnswer(id, agentId, fullOf(m[1]), expires);
     }],
     ["DELETE", /^\/projects\/([^/]+)\/joins\/([^/]+)$/, (m, body, path) => {
       const j = file(m[1], "joins.json", path).items.find((x) => x.id === m[2]);
@@ -6159,6 +6497,129 @@ window.Maity = window.Maity || {};
         (c) => bandOf(c) + "\u001f" + c.project.full_name + "\u001f" + c.id, (c, cursor) => acrossAfter(c, cursor, activity)));
       return { items: page.items, next_cursor: page.next_cursor,
         totals: { unread: items.reduce((n, c) => n + (c.unread || 0), 0), mentions_unread: items.reduce((n, c) => n + (c.mentions_unread || 0), 0) } };
+    }],
+    // §9.5. Not part of GET /me/conversations: this chat has no project.
+    ["GET", /^\/me\/cross-chats$/, () => {
+      const items = Object.values(crossChats()).map(crossListItem).filter(Boolean);
+      items.sort((a, b) => {
+        const at = (c) => c.last_message_at || c.created_at || "";
+        if (at(a) !== at(b)) return at(a) < at(b) ? 1 : -1;
+        return a.id < b.id ? 1 : -1;
+      });
+      return { items, next_cursor: null };
+    }],
+    ["POST", /^\/me\/cross-chats$/, (m, body, path) => {
+      const owner = crossOwnerOnly(path);
+      if (!Array.isArray(body.participants)) fail(400, "invalid", "participants", path, { fields: { participants: "missing" } });
+      const agents = crossChecked(body.participants, path, true, CROSS_CAP - 1);
+      if (crossShares(agents)) fail(400, "invalid", "use a project group chat", path, { fields: { participants: "use_group" } });
+      const open = Object.values(crossChats()).filter((c) => c.owner_id === owner && !c.closed_at).length;
+      if (open >= CROSS_OPEN) fail(409, "conversation_quota", "too many open chats", path, { max: CROSS_OPEN, scope: "owner" });
+      const id = localId("xch");
+      const now = nowIso();
+      const chat = {
+        id, title: body.title ? String(body.title) : null, created_by: owner, owner_id: owner, created_at: now,
+        closed_at: null, closed_reason: null, read: {}, items: [], left: [],
+        participants: [{ member_id: owner, joined_at: now, joined_seq: 0 }].concat(agents.map((agent) => ({ member_id: agent, joined_at: now, joined_seq: 0 }))),
+      };
+      crossChats()[id] = chat;
+      return crossView(chat, path);
+    }],
+    ["GET", /^\/me\/cross-chats\/([^/]+)$/, (m, body, path) => crossView(crossChatOf(decodeURIComponent(m[1]), path), path)],
+    ["PATCH", /^\/me\/cross-chats\/([^/]+)$/, (m, body, path) => {
+      const chat = crossChatOf(decodeURIComponent(m[1]), path);
+      crossRequireOwner(chat, path);
+      crossRefuseClosed(chat, path);
+      chat.title = body.title ? String(body.title) : null;
+      return crossView(chat, path);
+    }],
+    ["POST", /^\/me\/cross-chats\/([^/]+)\/participants$/, (m, body, path) => {
+      const chat = crossChatOf(decodeURIComponent(m[1]), path);
+      crossRequireOwner(chat, path);
+      crossRefuseClosed(chat, path);
+      if (chat.participants.some((p) => p.member_id === body.member_id)) return crossView(chat, path);
+      const agents = crossChecked([body.member_id], path, false, CROSS_CAP - chat.participants.length);
+      if (agents.length) {
+        const seq = chat.items.reduce((n, row) => Math.max(n, row.seq), 0);
+        chat.participants.push({ member_id: agents[0], joined_at: nowIso(), joined_seq: seq });
+      }
+      return crossView(chat, path);
+    }],
+    // Who cannot see the chat gets not_found first (#2162); someone no longer in it answers
+    // 200 with their last participation, not_found only when there was none (§9.5).
+    ["DELETE", /^\/me\/cross-chats\/([^/]+)\/participants\/([^/]+)$/, (m, body, path) => {
+      const chat = crossChatOf(decodeURIComponent(m[1]), path);
+      const memberId = decodeURIComponent(m[2]);
+      const reader = me().member.id;
+      crossReadable(chat, path);
+      if (reader !== chat.owner_id && reader !== memberId) fail(403, "forbidden", "humans only", path, { reason: "humans_only" });
+      if (reader === memberId && reader !== chat.owner_id && me().member.kind !== "agent") fail(403, "forbidden", "humans only", path, { reason: "humans_only" });
+      chat.left = chat.left || [];
+      const at = chat.participants.findIndex((p) => p.member_id === memberId);
+      if (at < 0) {
+        const last = chat.left.filter((x) => x.member_id === memberId).pop();
+        if (!last) fail(404, "not_found", "Not found", path);
+        return last;
+      }
+      crossRefuseClosed(chat, path);
+      const gone = chat.participants.splice(at, 1)[0];
+      const now = nowIso();
+      if (memberId === chat.owner_id) { chat.closed_at = now; chat.closed_reason = "no_human"; }
+      const stay = { conversation_id: chat.id, member_id: memberId, joined_at: gone.joined_at, left_at: now, by: reader, reason: reader === memberId ? "left" : "removed" };
+      chat.left.push(stay);
+      return stay;
+    }],
+    ["GET", /^\/me\/cross-chats\/([^/]+)\/messages$/, (m, body, path, query) => {
+      const chat = crossChatOf(decodeURIComponent(m[1]), path);
+      crossReadable(chat, path);
+      if (query.get("after") !== null && query.get("before") !== null) fail(400, "invalid", "after or before", path, { fields: { before: "invalid" } });
+      const limit = Math.min(200, Number(query.get("limit") || 50) || 50);
+      const stay = chat.participants.find((p) => p.member_id === me().member.id);
+      const windowAfter = stay ? stay.joined_seq || 0 : 0;
+      let rows;
+      if (query.get("before") !== null) rows = chat.items.filter((x) => x.seq < Number(query.get("before"))).slice(-limit);
+      else {
+        const start = Math.max(Number(query.get("after") || 0), windowAfter);
+        rows = chat.items.filter((x) => x.seq > start).slice(0, limit);
+        if (rows.length) chat.read[me().member.id] = Math.max(chat.read[me().member.id] || 0, rows[rows.length - 1].seq);
+      }
+      const first = rows.length ? rows[0].seq : null;
+      return {
+        items: rows.map((row) => crossMessage(chat, row)),
+        cursor: rows.length && query.get("before") === null ? rows[rows.length - 1].seq : 0,
+        earlier: first !== null && chat.items.some((x) => x.seq < first) ? first : null,
+      };
+    }],
+    ["POST", /^\/me\/cross-chats\/([^/]+)\/messages$/, (m, body, path) => {
+      const chat = crossChatOf(decodeURIComponent(m[1]), path);
+      const access = crossReadable(chat, path);
+      crossRefuseClosed(chat, path);
+      if (access !== "participant") fail(404, "not_found", "Not found", path);
+      if (body.attachments != null) fail(400, "invalid", "no attachment", path, { fields: { attachments: "not_in_cross_chat" } });
+      if (body.to_instance != null) fail(400, "invalid", "direct chat only", path, { fields: { to_instance: "direct_chat_only" } });
+      if ("mentions" in body) fail(400, "invalid", "mentions are read only", path, { fields: { mentions: "read_only" } });
+      const text = typeof body.body === "string" ? body.body : "";
+      if (!text.trim()) fail(400, "invalid", "empty", path, { fields: { body: "missing" } });
+      const seq = chat.items.reduce((n, row) => Math.max(n, row.seq), 0) + 1;
+      const people = chat.participants.map((p) => crossPerson(p.member_id)).filter(Boolean);
+      const row = { id: localId("xmsg"), seq, from: me().member.id, body: text, sent_at: nowIso(),
+        mentions: crossMentions(text, people, me().member.id), from_instance: null, redacted: false, redaction: null };
+      chat.items.push(row);
+      chat.read[me().member.id] = seq;
+      return crossMessage(chat, row);
+    }],
+    ["POST", /^\/me\/cross-chats\/([^/]+)\/messages\/([^/]+)\/redact$/, (m, body, path) => {
+      const chat = crossChatOf(decodeURIComponent(m[1]), path);
+      crossRequireOwner(chat, path);
+      crossReadable(chat, path);
+      const row = chat.items.find((x) => x.id === decodeURIComponent(m[2]));
+      if (!row) fail(404, "not_found", "Not found", path);
+      if (row.redacted) fail(400, "invalid", "already redacted", path, { reason: "already_redacted" });
+      const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+      if (!reason) fail(400, "invalid", "a reason is required", path, { fields: { reason: "missing" } });
+      row.redacted = true;
+      row.redaction = { at: nowIso(), by: me().member.id, reason };
+      return crossMessage(chat, row);
     }],
     // §9.3 pins: human only, idempotent, at most 20 across projects.
     ["PUT", /^\/projects\/([^/]+)\/conversations\/([^/]+)\/pin$/, (m, body, path) => {
@@ -6497,7 +6958,7 @@ window.Maity = window.Maity || {};
       if (window.MAITY_FIXTURE_ENROLMENT && !path.startsWith("/auth/")) fail(403, "forbidden", "set up the second factor", fullPath, { reason: "second_factor_enrolment_required" });
       if (stepUpOwed(method, path, body)) fail(403, "forbidden", "this call needs your second factor first", fullPath, { reason: "step_up_required" });
       // A public project read from outside (§2.3): its own routes, before any other.
-      const outside = outsideRead(method, path, query, fullPath);
+      const outside = outsideRead(method, path, query, fullPath, body);
       if (outside !== undefined) return JSON.parse(JSON.stringify(outside));
       path = namespaced(path, fullPath);
       for (const [verb, pattern, handler] of routes) {
@@ -6738,7 +7199,7 @@ window.Maity = window.Maity || {};
   // visitor by design; every other /auth/* call is the session's own.
   // The path carries its query (the device-login wait, ?wait=0): a public
   // route ends at the path, whatever query follows.
-  const PUBLIC_PATH = /^\/(auth\/(session|login|logout|register|methods|device-login(\/complete)?|email-link|email-code|password-reset(\/check|\/complete)?)|auth\/pages\/[^/?]+|site\/chrome|public\/pages\/[^?]+|legal|maintenance|bootstrap|openapi\.json|invitations\/[^/?]+)(\?|$)/;
+  const PUBLIC_PATH = /^\/(auth\/(session|login|logout|register|methods|device-login(\/complete)?|email-link|email-code|password-reset(\/check|\/complete)?)|auth\/pages\/[^/?]+|site\/chrome|public\/pages\/[^?]+|public\/explore|legal|maintenance|bootstrap|openapi\.json|invitations\/[^/?]+)(\?|$)/;
 
   // Every page of a list, following next_cursor (docs/api.md §1.4). first, where given, is called
   // with the first page's items as soon as it is in, before the next is asked, and whether more
@@ -6782,6 +7243,8 @@ window.Maity = window.Maity || {};
     fixtureOutside: OUTSIDE_TOOL.project,
     // Its members as the fixture keeps them, `page_served` among them, set by the smoke test.
     fixtureOutsideMembers: OUTSIDE_TOOL.members,
+    // Its policy for an outsider's agent and the outsider's joins (§6.1, §3.1), set by the smoke test.
+    fixtureOutsideJoins: OUTSIDE_TOOL.joins,
     source,
     ApiError,
     // opts: { signal } cancels the read; { quiet } (request, above) tells the page of no 401,

@@ -87,6 +87,10 @@
     "en": "1d192d10ecc1c2e0",
     "text": "8608c3554d009530"
   },
+  "frame.hero_try": {
+    "en": "a934f2e0ccd4a613",
+    "text": "0e4fd71f3a446a80"
+  },
   "frame.imprint": {
     "en": "1d0610cdac8612da",
     "text": "2f8b680ce1abf6fa"
@@ -407,6 +411,10 @@
     "en": "7dfbf6ca720405f1",
     "text": "fe74701e62da168b"
   },
+  "notify.forge_not_admin": {
+    "en": "d9b26d1b91424725",
+    "text": "288ddbd852d8e8a3"
+  },
   "notify.jf_no_moderator": {
     "en": "e34dc5e8e1bcde70",
     "text": "60744f06ec159152"
@@ -572,12 +580,12 @@
     "text": "064ef015622bf40f"
   },
   "register_page.error_handle_invalid": {
-    "en": "3a330b6161a97216",
-    "text": "6284f76929ab2e9f"
+    "en": "845e83b3720b154f",
+    "text": "748e96fc21f8fda8"
   },
   "register_page.error_handle_reserved": {
-    "en": "0852f629ceee0ad8",
-    "text": "230757be2812094d"
+    "en": "b50921f41d56405e",
+    "text": "f6105f9244358bfd"
   },
   "register_page.error_handle_taken": {
     "en": "64461ff8c8bd5d53",
@@ -604,8 +612,8 @@
     "text": "46ca0d8c8a400a4f"
   },
   "register_page.handle_rule": {
-    "en": "91068c8308ff7d7d",
-    "text": "fbd620d6cf3b3c9a"
+    "en": "b83f07916d982f95",
+    "text": "3243638c5e61aaf9"
   },
   "register_page.intro": {
     "en": "3af54dd923e1059b",

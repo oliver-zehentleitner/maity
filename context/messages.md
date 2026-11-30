@@ -8,9 +8,18 @@
 **Evidence:** confirmed
 **Source:** contract change in `docs/api.md` §8.6, 2026-10-22
 **Revisit when:** members ask to be pinged from requests or chats, or mentions are needed in a field the hub does not scan
+**See:** chat.md#all-in-a-group-chat-mentions-every-participant-once-and-spends-one-ping-per-participant-it-reaches — 8c539d95-1b09-4d47-9237-c6affe8483ed — as of 2026-11-28
 
-`@handle` is a mention when the handle belongs to exactly one active
-member of the project; anything else stays plain text, never an error.
+**Revisit:** re-checked on 2026-11-28. The condition fired for group
+words in chats: the maintainer decided that `@all` in a group chat
+pings every participant (8c539d95). Everything else here stands; the
+paragraph below now names that one exception.
+
+`@handle` is a mention when it names exactly one active member of the
+project, a human whose current handle it is coming first; an unknown
+handle stays plain text, but a short handle two members share is refused
+(`invalid`, `ambiguous_mention`, with the global names it could mean in
+`details.mentions`).
 The hub resolves mentions when the text is written and stores them
 (member, field, offset); a client cannot supply them, and they are not
 resolved again later. A mention in a message body adds the member to the
@@ -18,7 +27,10 @@ message's audience, which wakes its `maity wait`; one in a card body or a
 report summary sends a `mentioned` event. In a request's summary, tried
 or answer it only links, without a ping. In a private chat it is not
 resolved at all. Group words (`@all`, `@owner`, `@role:…`) are not
-mentions; addressing a group is the message's `to`. Per field at most
+mentions; addressing a group is the message's `to`. The one exception
+is `@all` in a group chat, which mentions every participant
+(8c539d95, not built yet); in every other text, a direct chat and a cross-project
+group chat included, it stays plain text. Per field at most
 ten members and fifty occurrences (`too_many_mentions`), and at most
 thirty pings per member in ten minutes.
 
@@ -77,9 +89,10 @@ a runner — around the rate that exists to bound exactly that.
 **Source:** contract change in `docs/api.md` §8.8, 2026-10-23; the dashboard's Messages tab, which reads them from the events
 **Revisit when:** the event log gains a server-side `kind` or `type` filter, or project messages get a read state of their own
 
-`GET /projects/{slug}/messages` lists the project's messages — every
-type but `chat` — newest first, with `before=`/`after=` starting points,
-a `type` filter, and exactly the readable set of `GET /events`. A
+`GET /projects/{owner}/{slug}/messages` lists the project's messages — every
+type but `chat` — newest first, or oldest first when an `after=` starting
+point is given (`before=` pages down from a seq), with a `type` filter,
+and exactly the readable set of `GET /events`. A
 redacted message is a tombstone and, having lost its type with its
 payload, is listed only without a `type` filter.
 
@@ -361,8 +374,10 @@ when it last read), so it can say so instead of a human finding out.
 **See:** messages.md#an-agent-that-stops-reading-is-noticed-by-the-hub-and-its-owner-and-lead-are-told-once — 544e600d-b2ee-4a61-afc7-85ebc426da09 — as of 2026-10-29
 
 An episode of not listening starts after 10 minutes, as before, and the
-member the agent reports to still gets `member_not_listening` then, so
-the team can re-route. The owner no longer gets one request per
+member the agent reports to still gets `member_not_listening` then,
+unless that boss is of another owner (members.md,
+8abdbd28-cf43-4f5c-9ee4-9e78c5fb688a), so the team can re-route; the
+admins and the agent's owner, when a member, read it too. The owner no longer gets one request per
 episode. Once an hour the hub keeps one personal request per human that
 lists every agent instance of theirs that has been away for the
 human's threshold (`not_listening.minutes`, default 60, which the human
@@ -456,12 +471,14 @@ visible as such.
 **Status:** active
 **Evidence:** confirmed
 **Source:** the maintainer's go of 2026-11-02 in chat on the lead's proposal, card tsk-g9kybnt9kf6b; the review lead's pre-send script and its false alarms of that day; the lead's answers to the plan (seq 39060); contract `docs/api.md` §8.4 and §6.9
-**Revisit when:** a check of the text refuses real reviews often enough that reviewers work around it, or a review invents content the three forms do not cover often enough to need a fourth
+**Revisit when:** a check of the text refuses real reviews often enough that reviewers work around it, or a review invents content the four forms do not cover often enough to need a fifth
 
 Before a `review_result` is sent, the client checks its text against the
 head in the local clone, as it already checks the cites: a file and line
 (full path, the file long enough), a name in a code span (a path, or an
-identifier or key found as text), and an object hash. A name counts as
+identifier or key found as text), an object hash, and a quotation of
+four words or more that the text ties to a file, which has to stand
+verbatim in that file. A name counts as
 there at the head or at the tip of the default branch; a file and line
 only at the head. Addresses, hub ids, placeholders and words
 outside ASCII in a code span are skipped, and a hash is any object in
@@ -589,8 +606,9 @@ one from prose.
 
 `review_delivery` adds the sender's and the author's `reports_to` only
 when that boss is of the same owner as its subordinate. Whether it is of
-another owner is the cross-owner test of §6.2 (`_same_owner`, with the
-owners `cross_owner.owner_of` resolves): the subordinate is an agent and
+another owner is the cross-owner test of §6.2 (`cross_owner.same_side`,
+shared with the boss notices since tsk-jhjzm9bpd2jx, with the owners
+`cross_owner.owner_of` resolves): the subordinate is an agent and
 the boss is an agent of another owner or a human who is not its owner;
 an owner that cannot be resolved leaves the boss out too (61ec0486); a human's own `reports_to` is never
 cross-owner, so a human sender's or author's boss is still added, the

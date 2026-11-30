@@ -166,6 +166,14 @@ def recorded(cfg: config.Config, n: int = 3, credential: bool = True) -> workspa
     return place
 
 
+@pytest.fixture(autouse=True)
+def _no_codex_daemon_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No Codex start in this module runs the daemon stop: its probes name `/usr/bin/codex`,
+    which no test may start (conftest's `codex_guard`). The stop's own behaviour is tested
+    with a fake codex in test_codex_daemon.py, whose tests this fixture does not reach."""
+    monkeypatch.setattr(supervisor.Supervisor, "_stop_codex_daemon", lambda *args: None)
+
+
 @pytest.fixture
 def world(tmp_path: Path) -> Any:
     cfg = load(tmp_path)
@@ -208,6 +216,7 @@ def test_a_stub_placement_starts_and_runs(world: Any) -> None:
     assert name == "maity_maity_agent-3"
     assert env == {
         "MAITY_PLACEMENT": "plc-0003", "GIT_COMMON_DIR": str(clone / ".git"),
+        clonecheck.GIT_DEVICE_ENV: str(os.lstat(clone / ".git").st_dev),
         clonecheck.GIT_INODE_ENV: str(os.lstat(clone / ".git").st_ino),
         clonecheck.GIT_PRIVATE_ENV: env[clonecheck.GIT_PRIVATE_ENV],
         "MAITY_SUPERVISOR": f"maity-runner/{__version__}",
@@ -1065,7 +1074,51 @@ def test_a_failed_clone_logs_why_and_reports_only_the_code(
     assert (rec.state, rec.reason, rec.detail, rec.exit_code) == (
         "failed", "clone_failed", None, None
     )  # fmt: skip
-    assert "maity runs no git" not in repr(reports)
+    assert "maity runs no git" not in json.dumps(reports.sent)
+
+
+def test_a_workspaces_root_resolving_to_a_wildcard_path_logs_why(
+    world: Any, tmp_path: Path
+) -> None:
+    """A workspaces root that is a symlink to a real path carrying a wildcard char is refused
+    at the placement choke point (`workspace.locate`). The report keeps only the codes; the
+    runner log carries the `why`, so the operator can see which character and where."""
+    sup, backend, reports, _, logs = world
+    assert sup.cfg.local is not None
+    real = tmp_path / "ws-real*dir"
+    real.mkdir()
+    sup.cfg.local.workspaces.symlink_to(real)  # {root}/ws -> a real path carrying `*`
+    sup.update([placement()])
+    settle(sup)
+    assert backend.started == []
+    assert states(reports)[-1] == ("failed", "workspace_in_use", "workspace_unrecorded")
+    lines = [line for line in logs if line.startswith("plc-0003: ")]
+    why = next((line for line in lines if line.startswith("plc-0003: workspace_in_use: ")), None)
+    assert why is not None, lines  # absent without the start-path handler's `why` logging
+    assert "*" in why and "wildcard" in why and str(real) in why
+    sent = json.dumps(reports.sent)
+    assert "wildcard" not in sent and str(real) not in sent  # codes only
+
+
+def test_a_layout_mismatch_on_an_owned_clone_logs_why(world: Any) -> None:
+    """`workspace.owned` refuses with a `why` when the recorded layout is not the located one.
+    The report keeps only the codes; the runner log carries the `why`, like the locate handler
+    (the sibling start-path handler for the `owned` refusal logs it too)."""
+    sup, backend, reports, _, logs = world
+    assert sup.cfg.local is not None
+    # Recorded as a workspace folder, but the stub placement locates a plain clone.
+    place = workspace.locate(sup.cfg.local.workspaces, "maity", "agent-3", folder=True)
+    place.path.mkdir(parents=True)
+    workspace.record(sup.cfg.state_dir, place, "agt-3", "plc-0003")
+    sup.update([placement()])
+    settle(sup)
+    assert backend.started == []
+    assert states(reports)[-1] == ("failed", "workspace_in_use", "workspace_unrecorded")
+    lines = [line for line in logs if line.startswith("plc-0003: ")]
+    why = next((line for line in lines if line.startswith("plc-0003: workspace_in_use: ")), None)
+    assert why is not None, lines  # absent without the owned handler's `why` logging
+    assert "recorded as a folder, not a clone" in why
+    assert "recorded as a folder" not in json.dumps(reports.sent)  # codes only
 
 
 # What a session of the agent could leave behind for the next one, or for a person's git: each
@@ -1085,7 +1138,7 @@ def test_a_clone_with_a_planted_redirect_does_not_start(
     refuses it before the join and the harness; the report carries the codes, the log why.
     Nothing tries again: the clone stays as it is until someone looks at it."""
     sup, backend, reports, _, logs = world
-    sup.client = Pickups(PICKUP)
+    reports = sup.client = Pickups(PICKUP)  # the reports go to the pickup client the start uses
     calls = joining(monkeypatch)
     place = new_clone(sup.cfg)
     entry, text = PLANTED[planted]
@@ -1102,8 +1155,41 @@ def test_a_clone_with_a_planted_redirect_does_not_start(
     lines = [line for line in logs if line.startswith("plc-0003: ")]
     assert any(line.startswith("plc-0003: workspace_in_use: .git/") for line in lines), lines
     assert "plc-0003: failed workspace_in_use not_a_plain_clone (generation 1)" in lines
-    assert ".git/" not in repr(reports)
+    assert ".git/" not in json.dumps(reports.sent)
     assert (place.path / ".git" / entry).read_text() == text  # the runner deletes nothing
+
+
+@pytest.mark.parametrize(
+    ("entry", "shown"),
+    [("core.worktree", "core.worktree"), ("project.localname", "<key>")],
+)
+def test_refused_config_reaches_the_hub_without_its_private_data(
+    world: Any, entry: str, shown: str
+) -> None:
+    sup, backend, _, _, _ = world
+    reports = sup.client = Pickups(PICKUP)
+    place = new_clone(sup.cfg)
+    section, key = entry.split(".")
+    with (place.path / ".git" / "config").open("a") as config_file:
+        config_file.write(f"[{section}]\n {key} = private-workspace-value\n")
+    sup.update([placement(agent=NEW, session=None)])
+    settle(sup)
+    report = reports.sent[-1][1]
+    assert (
+        report["state"],
+        report["reason"],
+        report["detail"],
+        report["restarts"],
+    ) == ("failed", "workspace_in_use", "not_a_plain_clone", 0)
+    finding = report["finding"]
+    assert (finding["cause"], finding["signals"]["process"]) == ("unknown", "gone")
+    assert any(
+        line["line"] == f"plc-0003: workspace_in_use: its .git/config sets {shown}"
+        for line in finding["log"]
+    )
+    assert "private-workspace-value" not in json.dumps(report)
+    assert "localname" not in json.dumps(report)
+    assert not backend.started
 
 
 def test_a_leftover_subagent_worktree_is_cleared_on_start(
@@ -1199,6 +1285,37 @@ def test_a_start_prune_that_times_out_is_logged_and_the_start_goes_on(
     assert any("worktree prune skipped" in line for line in logs)
 
 
+def test_a_leftover_the_start_prune_could_not_remove_is_named_in_the_log(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """tsk-9352edeh9r09: what the prune left (one it could not remove, or one not its own) is
+    named in the runner's log beside what it removed, not only in the op's result."""
+    from maity.runner import asuser
+
+    sup, _, _, _, logs = world
+    sup.client = Pickups(PICKUP)
+    joining(monkeypatch)
+    place = new_clone(sup.cfg)
+    (place.path / ".git" / "worktrees").mkdir(parents=True)  # gates the prune block on
+
+    def prune(self: Any, repo: Path) -> dict[str, Any]:
+        return {
+            "result": "pruned",
+            "removed": [".claude/worktrees/agent-a"],
+            "left": [".claude/worktrees/agent-b", ".git/worktrees/agent-b"],
+        }
+
+    monkeypatch.setattr(asuser.AsUser, "worktree_prune", prune)
+    sup.update([placement(agent=NEW)])
+    settle(sup)
+    removed = "plc-0003: cleared leftover worktree(s): .claude/worktrees/agent-a"
+    left = (
+        "plc-0003: left worktree(s) the prune did not remove: "
+        ".claude/worktrees/agent-b, .git/worktrees/agent-b"
+    )
+    assert any(removed in line for line in logs) and any(left in line for line in logs)
+
+
 def test_start_refuses_a_foreign_clone_before_the_prune_touches_it(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1247,7 +1364,8 @@ def test_a_clone_with_only_the_sandboxs_empty_placeholders_starts(
     for entry in ("config.worktree", "objects/info/alternates"):
         (place.path / ".git" / entry).parent.mkdir(parents=True, exist_ok=True)
         (place.path / ".git" / entry).write_text("")
-    for entry in ("glab-cli", "modules", "remotes", "worktrees", "info/.claude-sandbox-noreplace",
+    for entry in ("glab-cli", "modules", "remotes", "worktrees", "NOTES_MERGE_WORKTREE",
+                  "info/.claude-sandbox-noreplace",
                   "objects/info/.claude-sandbox-noreplace",
                   "objects/info/commit-graphs/.claude-sandbox-noreplace"):  # fmt: skip
         (place.path / ".git" / entry).mkdir(parents=True)
@@ -2281,9 +2399,9 @@ def test_inspecting_an_existing_clone_happens_in_the_start_task(
     sup, backend, _, _, _ = world
     recorded(sup.cfg)
     seen: list[tuple[str, str]] = []
-    checks, reads = clonecheck.not_inspectable, workspace.origin
+    checks, reads = clonecheck.inspection_finding, workspace.origin
 
-    def checked(path: Path, files: Any = clonecheck.LOCAL) -> str | None:
+    def checked(path: Path, files: Any = clonecheck.LOCAL) -> clonecheck.Finding | None:
         seen.append(("check", threading.current_thread().name))
         return checks(path, files)
 
@@ -2291,7 +2409,7 @@ def test_inspecting_an_existing_clone_happens_in_the_start_task(
         seen.append(("origin", threading.current_thread().name))
         return reads(path, as_user)
 
-    monkeypatch.setattr(clonecheck, "not_inspectable", checked)
+    monkeypatch.setattr(clonecheck, "inspection_finding", checked)
     monkeypatch.setattr(workspace, "origin", read)
     sup.update([placement()])
     sup.tick()

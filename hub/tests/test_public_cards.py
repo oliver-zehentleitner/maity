@@ -4,6 +4,7 @@ once it is done."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from typing import Any
 
@@ -106,9 +107,9 @@ def test_a_note_author_follows_their_name(world: World) -> None:
     card_id = world.owner.post(TASKS, {"title": "Noted by anna"}).json()["id"]
     world.anna.post(f"{TASKS}/{card_id}/notes", {"body": "from anna"})
     assert data(world, card_id).json()["data"]["notes"][0]["author"]["handle"] == "anna"
-    assert world.anna.patch("/me", {"handle": "anne"}).status_code == 200
-    assert data(world, card_id).json()["data"]["notes"][0]["author"]["handle"] == "anne"
-    assert '<a href="/anne">Human anna</a>' in (page(world, card_id) or "")
+    assert world.anna.patch("/me", {"handle": "anne-marie"}).status_code == 200
+    assert data(world, card_id).json()["data"]["notes"][0]["author"]["handle"] == "anne-marie"
+    assert '<a href="/anne-marie">Human anna</a>' in (page(world, card_id) or "")
 
 
 def test_a_redacted_note_shows_as_removed_without_its_text_or_reason(world: World) -> None:
@@ -182,7 +183,11 @@ def test_the_editor_of_anothers_note_is_named_whatever_their_profile_and_a_hold_
     resolved = world.owner.post(f"/admin/reports/{made.json()['id']}/resolve", {"action": "hide"})
     assert resolved.status_code == 200, resolved.text
     assert data(world, card_id).json()["data"]["notes"][0]["edited"]["by"] == "member"
-    assert f'<a href="/{handle}">' not in (page(world, card_id) or "")
+    # Not named as a person anywhere on the page. The crumb `owner / project` is no naming of
+    # the editor: it links the namespace's owner, whose handle is its text and the project's
+    # address whatever the profile says (tsk-d0ktrdakakhp, hub/context/public-pages.md).
+    shown = re.sub(r'<p class="crumb">.*?</p>', "", page(world, card_id) or "")
+    assert f'<a href="/{handle}">' not in shown
 
 
 def test_a_security_card_has_a_page_only_once_it_is_done(world: World) -> None:
@@ -244,8 +249,8 @@ def test_the_holder_on_a_card_page_follows_their_name_and_a_hold(world: World) -
         )
         public_pages.touch(conn, "card", card_id)
     assert data(world, card_id).json()["data"]["holder"]["handle"] == "anna"
-    assert world.anna.patch("/me", {"handle": "anne"}).status_code == 200
-    assert data(world, card_id).json()["data"]["holder"]["handle"] == "anne"
+    assert world.anna.patch("/me", {"handle": "anne-marie"}).status_code == 200
+    assert data(world, card_id).json()["data"]["holder"]["handle"] == "anne-marie"
     made = report(world.owner, {"type": "profile", "id": world.anna.id}, "impersonation")
     assert made.status_code == 201, made.text
     path = f"/admin/reports/{made.json()['id']}/resolve"

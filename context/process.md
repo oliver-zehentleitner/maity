@@ -775,13 +775,19 @@ lock uses the same recipe as the hub's locks, so there is no second locking tool
 **Source:** the maintainer's go and the coordinator's brief (2026-10-28); the coordinator approved the plan; the security review of the pull request (2026-10-28) corrected the first version of this entry
 **Revisit when:** the repository stops being public, a job needs a secret of the repository, or hosted runners get as fast as the machine
 
-`ci.yml` lets `hub-sqlite` and `hub-postgresql`, and `hub-mariadb.yml` `hub-mariadb`, run on a self-hosted runner
+`ci.yml` lets `hub-sqlite` and `hub-postgresql`, and `hub-mariadb.yml` `hub-mariadb` and `hub-mariadb-11-8`, run on a self-hosted runner
 when the repository variable `HUB_RUNNER_LABEL` holds a label prefix (one runner service per job type, see below); unset, they run on GitHub's
 runners. The runner is a user of its own with rootless Docker, no read access to anything
-else on the machine and a firewall rule against local and internal services (IPv4 and
-IPv6); the runner's files, hook and unit are root-owned under /opt and a system unit, not in
-the runner user's home, where a job could replace them. It is not ephemeral, and a
-job-completed hook tidies containers, images, volumes and the workspace.
+else on the machine and a firewall chain against ssh, the metadata address and the internal
+networks, with the rest of loopback left to the job (IPv4 and IPv6; the decision is entry
+41cea0a5-28af-4a1a-87ad-aad00c580b77); the runner's files, hook and unit are root-owned under /opt and a system unit, not in
+the runner user's home, where a job could replace them. It is not ephemeral. The Actions
+runner stops its own job's service containers, and the job-completed hook
+(`job-completed.sh`, set as `ACTIONS_RUNNER_HOOK_JOB_COMPLETED` in the unit) then removes
+stopped containers and unused networks older than an hour, anonymous volumes no container
+uses, dangling images (the service images stay cached), build cache older than 24 hours,
+and the job's workspace and temp files; it leaves running containers alone, since the
+runner instances share one Docker. The workflows themselves clean up nothing.
 Install steps and the trust boundary: `deploy/runner/README.md`.
 
 The condition in `ci.yml` that sends fork pull requests to the hosted runners (since the entry "Only a push to main goes to the rented runner", every pull request) is **not** a
@@ -1281,7 +1287,7 @@ history is one human and one project with one kind of item (requests).
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** review findings on #755 by two reviewers (2026-10-30); task tsk-hzjqn875bcmt
+**Source:** review findings on #755 by a reviewer and the lead (2026-10-30); task tsk-hzjqn875bcmt
 **See:** https://github.com/oliver-zehentleitner/maity — 7cc9feea-3b89-4e54-b7d8-0f4dc1f09880 — as of 2026-10-30
 **Revisit when:** CLI documentation is generated directly from `cli.py` argparse definitions
 
@@ -1788,6 +1794,46 @@ fault close to the change that caused it without making every author wait for it
 - Notify agents directly from the workflow: that needs a Maity credential in the repository's secrets; the issue is the
   channel the workflow can use without one.
 
+## The MariaDB suites check out only a validated commit of main, and a test holds every checkout step to it
+
+**Id:** c4c37421-e251-4f98-840b-4754000692d9
+**Type:** constraint
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-jvxasxxe5hna, 2026-11-29 (a review of the repository's code-scanning findings, and the pull request's review round)
+**Revisit when:** `hub-mariadb.yml` gets a trigger from outside main (a pull request, `workflow_run`), restores or saves a cache, a job checks out anything but decide's `sha`, or a job fetches code another way than an `actions/checkout` step
+**See:** process.md#mariadb-checks-main-after-every-ci-run-and-every-hour-not-every-pull-request-postgresql-and-sqlite-stay-in-the-gate — 75a2382c-6a3d-450d-873e-8aade80d6e3b — as of 2026-11-29
+
+`hub-mariadb.yml` runs in the default branch's context (the clock, a start from `ci`) and, with `HUB_RUNNER_LABEL` set,
+its suites run on the self-hosted runner, where they run `make install` and `make test` from the commit they check out.
+Two kinds of checkout are involved. The first is `decide`'s, on a hosted runner: it checks out the candidate before
+anything is checked, the event's own commit or for a hand start the free-text `sha` input, and its script then refuses a
+hand start's commit that is not an ancestor of `origin/main`, with a nonzero status before it outputs anything, and
+outputs the commit as `sha` once only after that check. Every other job, the two suites among them, checks out that
+validated `sha` output. A scanner that cannot follow the ancestry check reads the suites' steps as running untrusted code
+in main's context; what it would guard against (code from outside main writing to main's cache scope or reaching the
+runner) cannot happen while those checkouts hold. `tools/test_mariadb_workflow.py` parses the workflow and finds every
+`actions/checkout` step of every job whatever the order of its keys: decide's must be the candidate's ref, every other
+job's decide's `sha`, and the suites must have one each. It runs decide's script with bash against stand-ins for git and
+gh, on a commit of main and one outside it: the outside one must end nonzero with no `sha` output, a commit of main in
+exactly one `sha` output, the checked one. A checkout made another way (a `git clone` or `git fetch` in a run script,
+another action that fetches code) is outside what the test sees and stays for review.
+
+**Reason:** the guarantee lives in a few lines spread over three jobs, and the entry above records it only as a rejected
+alternative; an edit that drops the check, or a new job that checks out `inputs.sha`, would look harmless in review.
+
+**Rejected alternatives:**
+- Reading the workflow as text and matching the refusal line: a checkout step whose `name` comes before `uses`, a
+  refusal turned into a no-op that still ends in `exit 1`, and a second `sha` output after the checked one all stayed
+  green, while a refusal with another nonzero status, which still refuses, turned red. Parsing the steps and running the
+  script judge what the workflow does instead.
+- PyYAML as the parser: the tools' tests run on the standard library; a small strict reader that raises on any form it
+  does not know is used instead, and it is compared with PyYAML where that is installed (ci installs it for the docs).
+- Checking out only `github.sha` in the suites: the hand start for a deploy candidate or a release tag, which
+  `tools/release_gate.py` reads, would then test the head of main instead of the commit asked for.
+- Changing the steps only so that the scanner stops reporting them: the steps are already safe, and the reason would
+  still be unwritten.
+
 ## Before the launch the contract says what runs, and nothing is built only to fulfil it
 
 **Id:** 55dd3656-2dbe-4c9b-bca6-5b3505545b92
@@ -1904,7 +1950,9 @@ state that holds nothing private.
 **Revisit when:** a screenshot would show someone else's account, a secret (a token, a join code, an address) or a private project; or the screenshots are made by a script
 **See:** process.md#docs-images-and-diagrams-live-in-docsimg-screenshots-are-of-fixture-mode-and-the-site-points-a-relative-image-at-the-deployed-file — 7f3f6220-0bf0-4d81-8521-5761b877a1dd — as of 2026-11-10
 
-The screenshots of the board, the inbox and Create a project in `docs/img/` are the
+(2026-11-25: the Create a project picture was removed in #2208. It showed two outdated hints, under Slug and under Private, and no current capture could be taken then; lotse decided that a picture that disagrees with the page is worse than none, and a new capture is on the post-launch list. The board and inbox pictures remain.)
+
+The screenshots of the board and the inbox in `docs/img/` are the
 maintainer's own, taken on the real hub. They show his name, his projects' tabs, agent
 handles, a session id and a card's checkpoint text, and no mail address, token or join
 code. They are scaled to 1600 px wide and reduced to 256 colours (libimagequant, then

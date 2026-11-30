@@ -35,7 +35,7 @@ convention without a lint — one forgotten call is enough.
 **Type:** constraint
 **Status:** active
 **Evidence:** confirmed
-**Source:** the dashboard's reconciliation with docs/api.md, 2026-10-21
+**Source:** the dashboard's reconciliation with docs/api.md, 2026-10-21; review of PR #2287, 2026-11-30
 **Revisit when:** another URL field from the API is rendered as a link, or the join flow gets a second place that shows the line
 **See:** rendering.md#everything-an-agent-wrote-is-rendered-as-text-html-parsing-dom-calls-are-refused-by-the-lint — ba30d469-65b0-4c83-ab90-a6e993c0ac33 — as of 2026-10-21
 
@@ -44,16 +44,31 @@ release, say — becomes a link only when it is plain `https://`
 (`Maity.dom.safeUrl`); anything else is shown as text. Since 2026-10-22
 that also excludes a URL with user info before the host
 (`https://bank.example@evil.example`) and one with control, bidi or
-zero-width characters: each reads as one address and goes to another. The paste line a
+zero-width characters: each reads as one address and goes to another. Since 2026-11-29
+(tsk-rrvff1qjdr2k) also one with a backslash anywhere: a browser reads `\` in an https URL as
+`/`, so `https://evil.example\.bank.example` goes to `evil.example`. Anywhere rather than only
+before the path, as KtW's `safeUrl` draws it: the hub's website check already refuses one in
+the host, and a backslash in a path is no address anyone writes on purpose. The hidden set is
+every control and format character (Unicode Cc, Cf) by category, as the hub's plain-text rule
+refuses them in a link (§1.7.1), and a card's link and a person's website and networks go
+through `safeUrl` before `h()`, so one refused value is text instead of a throw that leaves
+the view undrawn (tsk-t232a5ttpeer). On a person's view that holds for the website too: a
+refused non-empty website stands as its text, no anchor and no `href`, as the networks beside
+it do; a missing or empty one is no item (since 2026-11-30, the review of PR #2287). Leaving a
+refused website out, as the public page (`visitor.js`) does and as this view first did, lost:
+the change's changelog and its smoke test promised the website as text. Still no link: the
+security rule above is unchanged. The public page was not changed with it. The paste line a
 join returns, with its single-use code, is kept in the join view's own
 variables only: it is not stored in the page's storage, not put into the
 URL, not logged, and leaving the view drops it.
 
 An image source is never taken from data either (since 2026-10-22): a
 project's logo and banner are loaded only from the hub's own path, which
-the page builds from the slug and the ETag
-(`/api/v1/projects/<slug>/logo?v=<etag>`, `docs/api.md` §11.2), or from an
-object URL of a file chosen in the same tab; `Maity.dom.h` refuses any
+the page builds from the project's full name (owner and slug) and the ETag
+(`/api/v1/projects/<owner>/<slug>/logo?v=<etag>`, `docs/api.md` §11.2), or from an
+object URL of a file chosen in the same tab; `Maity.dom.h` accepts as `src` a
+relative dashboard file, a hub image it builds (logo, banner, avatar, public
+motif or badge) and an attachment or campaigns file path, and refuses any
 other `src` — an `https` URL of another origin included (links may be https, images may not). The hub serves the image from its own origin and never lets
 the browser load one from the forge.
 
@@ -971,15 +986,17 @@ under `forbidden` it says more. Each code is written out as `M.tOwn("error.<code
 **Status:** active
 **Evidence:** confirmed
 **Source:** the maintainer's card tsk-k9j3nxcw9htw, 2026-10-29 (multilingual support comes last, but what saves rework later is done now: a catalog function reading a static file per language, never the database; Intl for dates and numbers; no assembled sentences; a check that flags new strings in views if it can be done without noise; old strings move over view by view); the coordinator's instruction to land the mechanism and the check first, the views in small PRs after, 2026-10-30
-**Revisit when:** a second language is added, the account gets a language and locale of its own, the hub's WORDS move to per-language files, or the hub adds a role or trust (its sentence gets a key; the neutral one stays only the fallback)
+**Revisit when:** the account gets a language and locale of its own (a second language, which this line also waited for, has come: ten catalogs are named in the language list), the hub's WORDS move to per-language files, or the hub adds a role or trust (its sentence gets a key; the neutral one stays only the fallback)
 
 `js/i18n.js` gives `M.t(key, values)` over `window.MAITY_I18N[lang]`,
 which `js/i18n/<lang>.js` sets; `tools/check.py --write` builds that file
 from `i18n/<lang>.json`, as it builds the fixtures' bundle, because a
-page from `file://` cannot fetch JSON. The bundle sits under `js/`, the one script
-directory the hub serves at `/assets/` besides `css/` and `brand/`
-(`hub/src/maity_hub/shell.py`), so it needs no hub change; the JSON
-beside it is the file a translator edits. A text is a string or plural
+page from `file://` cannot fetch JSON. The bundle sits under `js/`, which
+the hub already serves at `/assets/` together with `css/`, `brand/` and `vendor/`
+(`hub/src/maity_hub/shell.py`), so it needs no further hub change. The file a
+translator edits is the JSON under `i18n/` (`en.json` and the other language
+files); `check.py --write` builds the script under `js/i18n/` from that JSON,
+and the two directories are not beside each other. A text is a string or plural
 forms chosen by `Intl.PluralRules`; a number in a placeholder is
 formatted for the locale; a key the catalog lacks reads as itself.
 `M.fmt` formats dates and numbers with `Intl` in `M.i18n.locale`, the
@@ -993,8 +1010,10 @@ at merge time, not from the branch's base: every view PR that lands
 first raises its file's count, so a ratchet PR merges main last and
 raises those counts by hand with the reason. Rejected: computing the
 baseline in CI from main, which would accept every new string and hold
-nothing back. English is the only catalog; the first
-keys are the chat's instance choice. A label kept in a table at load time
+nothing back. Ten catalogs are named in the language list (German,
+English, Spanish, French, Italian, Japanese, Korean, Dutch, Portuguese
+and Simplified Chinese); the English catalog's first keys are account
+texts, not the chat's instance choice. A label kept in a table at load time
 (the tabs, the states, a field's rules) is a getter that calls `M.t`
 when it is read, so a language set after the page loads still applies.
 A sentence that holds a link or a member
@@ -1025,9 +1044,10 @@ is a whole text of its own ("3 waiting for approval · 1 registered in
 the last hour"); what stays rejected is a sentence made of pieces. A language offered for choice
 is named in itself ("English", "Deutsch"), never through the catalog: a
 reader looks for their own language's name, not its name in the
-language shown now. Still the hub's words: an
-organisation's roles (`owner`, `admin`, `member`) in its sentences and
-options, until a second language gives them keys. A count said with a word ("3 in
+language shown now. An organisation's roles (`owner`, `admin`,
+`member`) are catalog sentences, one key each (`orgs.role.<role>`), and
+the other languages translate them; they are not left as the hub's raw
+words. A count said with a word ("3 in
 progress" in the board bar's name, "2 urgent") is one key per word with
 `{count}`, not the label lowercased after a number. A key that counts
 has its plural forms even where English writes them alike ("Earlier

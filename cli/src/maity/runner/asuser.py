@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .. import state
+from .. import clonecheck, state
 from . import limitread, scratchop, skillop
 
 TIMEOUT = 60.0
@@ -46,8 +46,38 @@ _WRITE = (
     'if cat > "$t" && chmod -- 600 "$t" && mv -f -- "$t" "$2"; then exit 0; fi; '
     'rm -f -- "$t"; exit 1'
 )
+# Each path ($@) resolved on the agents' side, one NUL after each, its name kept exactly (a
+# trailing newline too); exit 3 for one that is not. `realpath` gets no option: busybox's takes
+# not even `--` (tsk-3kzcxy6j37xw), BSD's and macOS's no `-e`, so a name that starts with `-`
+# goes in as `./-…`. REALPATHS takes what `realpath` takes (GNU's: a missing last part too);
+# REALPATHS_STRICT also wants the result to exist (`[ -e ]`), as realpath -e and
+# os.path.realpath(strict=True) do: a resolved path that exists has every part existing.
+_REALPATHS = r"""for p; do
+  case $p in -*) p=./$p ;; esac
+  r=$(realpath "$p" && printf x) || exit 3
+  r=${r%%?x}
+  %s
+  printf '%%s\0' "$r"
+done"""
+REALPATHS = _REALPATHS % ":"
+REALPATHS_STRICT = _REALPATHS % '[ -e "$r" ] || exit 3'
 REMOTE_HOME = re.compile(r"^/[A-Za-z0-9._/-]*$")
 SSH_UNREACHABLE = 255  # ssh's own exit code when the connection fails
+# A listing on the agents' side: one `find` walk with no `-printf` (GNU only; BSD, macOS and
+# busybox refuse it). Each entry is printed by printf(1) through `-exec … {} +`, a batch at a
+# time, as "<kind> <size> <path>\0": `d`, `l`, `f` or `?`, and for a file only whether it is
+# empty (`-size 0c`, the one size test every find reads alike), so its size is 0 or 1. The
+# first branch that holds prints; `-exec … +` is always true. No parentheses: the implicit
+# `-a` binds tighter than `-o` anyway, and busybox's find runs the last batch of an `-exec … +`
+# only outside them (one inside never printed). Links are tested, never followed. No
+# `-mindepth`: the start itself is dropped by the reader.
+_FIND_KINDS = (
+    "-type", "d", "-exec", "printf", "d 0 %s\\0", "{}", "+", "-o",
+    "-type", "l", "-exec", "printf", "l 0 %s\\0", "{}", "+", "-o",
+    "-type", "f", "-size", "0c", "-exec", "printf", "f 0 %s\\0", "{}", "+", "-o",
+    "-type", "f", "-exec", "printf", "f 1 %s\\0", "{}", "+", "-o",
+    "-exec", "printf", "? 0 %s\\0", "{}", "+",
+)  # fmt: skip
 
 
 def shell_quote(word: str) -> str:
@@ -251,35 +281,76 @@ class AsUser:
         `runner_module` names this interpreter."""
         return None
 
-    def tree(self, path: Path) -> list[tuple[str, str, int]]:
+    def tree(self, path: Path, limit: int | None = None) -> list[tuple[str, str, int]]:
         """Everything under a directory on the agents' side, which may be closed to the
-        runner: (path inside it, `f`/`d`/`l` or another `find -printf %y` letter, size).
-        Links are listed, never followed."""
+        runner: (path inside it, `f`/`d`/`l`/`?`, size). Links are listed, never followed. A
+        directory that cannot be listed raises OSError: unlisted, it would look empty.
+        At most `limit` + 1 entries (clonecheck.TREE_MAX by default): one more is enough to
+        refuse, and the rest is not listed. The size is exact here; on the agents' side it is
+        0 for an empty file and 1 for any other (_FIND_KINDS), which is all a caller decides
+        on: clonecheck reads `.git/config` again with its own bound."""
+        cap = clonecheck.TREE_MAX if limit is None else limit
         if self.direct:
-            found: list[tuple[str, str, int]] = []
+            return clonecheck.bounded_tree(path, cap)
+        start = str(path)
+        prefix = start.rstrip("/") + "/"
+        entries = []
+        for item in self._listing(["find", start, *_FIND_KINDS], cap + 1, path):
+            kind, size, where = item.split(" ", 2)
+            if where == start:
+                continue  # the start itself, which find lists first
+            if not where.startswith(prefix):
+                raise OSError(f"cannot list {path} on the agents' side")
+            entries.append((where[len(prefix) :].lstrip("/"), kind, int(size)))
+            if len(entries) > cap:
+                break
+        return entries
 
-            def unreadable(exc: OSError) -> None:
-                raise exc  # an unlisted directory would look empty
+    def _listing(self, argv: Sequence[str], most: int, path: Path) -> list[str]:
+        """The NUL-ended items a listing command prints on the agents' side, read as they come:
+        once `most` + 1 have come the command is ended and its exit status not waited for, so
+        the runner neither waits for nor reads a walk past what it needs. OSError when the
+        command fails or does not end within TIMEOUT."""
+        import selectors
+        import time
 
-            for root, dirs, files in os.walk(path, onerror=unreadable):  # no links followed
-                for name in dirs + files:
-                    full = Path(root) / name
-                    mode = full.lstat()
-                    kind = ("l" if stat.S_ISLNK(mode.st_mode) else "d" if stat.S_ISDIR(mode.st_mode)
-                            else "f" if stat.S_ISREG(mode.st_mode) else "?")  # fmt: skip
-                    found.append((full.relative_to(path).as_posix(), kind, mode.st_size))
-            return found
+        listing = subprocess.Popen(  # noqa: S603 - argv lists from fixed templates
+            self.argv(argv), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, cwd="/",
+        )  # fmt: skip
+        assert listing.stdout is not None  # noqa: S101 - stdout=PIPE
+        deadline = time.monotonic() + TIMEOUT
+        data = bytearray()
         try:
-            done = self.run(["find", str(path), "-mindepth", "1", "-printf", "%y %s %P\\0"])
+            with selectors.DefaultSelector() as ready:
+                ready.register(listing.stdout, selectors.EVENT_READ)
+                while data.count(0) <= most:
+                    left = deadline - time.monotonic()
+                    if left <= 0 or not ready.select(left):
+                        raise OSError(f"listing {path} on the agents' side did not end in time")
+                    chunk = os.read(listing.stdout.fileno(), 1 << 16)
+                    if not chunk:
+                        break
+                    data += chunk
+            stopped = data.count(0) > most
+            if not stopped and listing.wait(max(deadline - time.monotonic(), 0.1)) != 0:
+                raise OSError(f"cannot list {path} on the agents' side")
         except subprocess.TimeoutExpired:
             raise OSError(f"listing {path} on the agents' side did not end in time") from None
-        if done.returncode != 0:
-            raise OSError(f"cannot list {path} on the agents' side")
-        entries = []
-        for item in filter(None, done.stdout.split("\0")):
-            kind, size, where = item.split(" ", 2)
-            entries.append((where, kind, int(size)))
-        return entries
+        finally:
+            if listing.poll() is None:
+                # sudo hands the signal on to find. ssh only closes the connection: without a
+                # pty the remote find gets no signal, only its next printf dies of SIGPIPE, and
+                # find itself runs on to the end of the tree there.
+                listing.terminate()
+                try:
+                    listing.wait(5)
+                except subprocess.TimeoutExpired:
+                    listing.kill()
+                    listing.wait()
+            listing.stdout.close()
+        items = bytes(data).split(b"\0")[:-1]  # an item cut off at the end is not taken
+        return [item.decode("utf-8", "surrogateescape") for item in items]
 
     def entries(self, path: Path, depth: int) -> list[tuple[str, str]]:
         """The entries exactly `depth` levels below a directory on the agents' side, which may
@@ -306,9 +377,10 @@ class AsUser:
             return found
         # A trailing `/`, so a start path that is itself a link (a linked workspaces root) is
         # gone into, as os.scandir does on the direct side; below it no link is (A2056).
+        # `-mindepth` and `-maxdepth` are not POSIX, but GNU, BSD, macOS and busybox all
+        # have them; `-printf` only GNU has (_FIND_KINDS).
         start = str(path) if str(path).endswith("/") else f"{path}/"
-        argv = ["find", start, "-mindepth", str(depth), "-maxdepth", str(depth),
-                "-printf", "%y %P\\0"]  # fmt: skip
+        argv = ["find", start, "-mindepth", str(depth), "-maxdepth", str(depth), *_FIND_KINDS]
         try:
             done = self.run(argv)
         except subprocess.TimeoutExpired:
@@ -317,21 +389,26 @@ class AsUser:
             raise OSError(f"cannot list {path} on the agents' side")
         listed = []
         for item in filter(None, done.stdout.split("\0")):
-            kind, where = item.split(" ", 1)
-            listed.append((where, kind if kind in ("d", "l", "f") else "?"))
+            kind, _, where = item.split(" ", 2)
+            if not where.startswith(start):
+                raise OSError(f"cannot list {path} on the agents' side")
+            listed.append((where[len(start) :].lstrip("/"), kind))
         return listed
 
-    def inode(self, path: Path) -> int:
-        """The inode of `path` itself on the agents' side, a link not followed: `ls -di`,
-        which BSD, macOS and GNU all print the same way (POSIX follows no link named as an
-        operand without -H or -L)."""
+    def dev_inode(self, path: Path) -> tuple[int, int]:
+        """The device and inode of `path` itself on the agents' side, a link not followed:
+        `stat`, which follows no link without -L, as GNU's `-c '%d %i'` and else as BSD's and
+        macOS's `-f '%d %i'` (on GNU `-f` takes no format, and its answer does not parse)."""
         if self.direct:
-            return os.lstat(path).st_ino
-        done = self.run(["ls", "-di", "--", str(path)])
-        number = done.stdout.split(maxsplit=1)[0] if done.stdout.strip() else ""
-        if done.returncode != 0 or not number.isdigit():
-            raise OSError(f"cannot read the inode of {path} on the agents' side")
-        return int(number)
+            found = os.lstat(path)
+            return found.st_dev, found.st_ino
+        for option in ("-c", "-f"):
+            done = self.run(["stat", option, "%d %i", "--", str(path)])
+            numbers = done.stdout.split()
+            digits = all(n.isascii() and n.isdigit() for n in numbers)
+            if done.returncode == 0 and len(numbers) == 2 and digits:
+                return int(numbers[0]), int(numbers[1])
+        raise OSError(f"cannot read the device and inode of {path} on the agents' side")
 
     def exists(self, path: Path, kind: str = "-e") -> bool:
         """`test -e` (or `-f`, `-d`, `-L`) on the agents' side, which may be closed to the

@@ -22,10 +22,10 @@ from maity_hub import clock, events, idempotency, namespace, project_roles, prop
 from maity_hub import tables as t
 from maity_hub.access import Membership, membership, owns_agent
 from maity_hub.auth.caller import Caller
-from maity_hub.errors import ApiError, invalid, not_found
+from maity_hub.errors import ApiError, forbidden, invalid, not_found
 from maity_hub.events import Actor
 from maity_hub.ids import new_id
-from maity_hub.scopes import in_admin_team
+from maity_hub.scopes import OUTSIDE, in_admin_team
 from maity_hub.views import handles_of, ts
 
 # §1.7: in bytes of UTF-8, so that a cap means the same in every script.
@@ -366,6 +366,36 @@ def reads_role(mine: Membership, role: str) -> bool:
     return mine.role == role or role_admin(mine)
 
 
+def refuse_outside_write(mine: Membership) -> None:
+    """An agent with trust `outside` writes no memory of the project, its own team's included,
+    as it reads none (§2.3 "Outside", §19.2): `forbidden` with `details.reason:
+    outside_trust`, as for a role's memory before."""
+    if mine.trust == OUTSIDE:
+        raise ApiError(
+            403,
+            "forbidden",
+            "an outsider's agent writes no memory of the project",
+            {"reason": "outside_trust"},
+        )
+
+
+def refuse_role_change(mine: Membership) -> None:
+    """The one check of a write or a delete in a role's memory (§19.2): a guest changes none
+    (§2.3), and neither does an outsider's agent (trust `outside`, §2.3 "Outside"), which
+    reads and writes no memory of the project at all (`refuse_outside_write`, hub/context/
+    memory.md, "An outsider's agent reads and writes no memory of the project"). `forbidden`
+    either way; every other trust passes as before."""
+    if mine.trust == "guest":
+        raise forbidden("tasks:write", "a guest writes no memory")
+    if mine.trust == OUTSIDE:
+        raise ApiError(
+            403,
+            "forbidden",
+            "an outsider's agent neither writes nor deletes a role's memory",
+            {"reason": "outside_trust"},
+        )
+
+
 def readable_roles(mine: Membership) -> Any:
     c = t.memory_entry.c
     return and_(c.store == "role", c.role.is_not(None) if role_admin(mine) else c.role == mine.role)
@@ -651,3 +681,27 @@ def packet_block(conn: Connection, mine: Membership, agent_id: str, cursor: int)
         for e in changed
     )
     return {**compact_block(conn, mine, agent_id), "changed_since_cursor": mine_changed}
+
+
+def outside_packet_block(
+    conn: Connection, mine: Membership, agent_id: str, cursor: int
+) -> dict[str, Any]:
+    """`memory` of the resume packet of an agent with trust `outside` (§2.3 "Outside"): its
+    soul, which is its own and no project's, and none of the project's stores, the team's,
+    the role's or the community's; `changed_since_cursor` for the soul alone."""
+    empty: dict[str, Any] = {"items": [], "total": 0, "truncated": False}
+    changed = conn.execute(
+        select(t.event.c.payload).where(
+            t.event.c.project_id == mine.project.id,
+            t.event.c.seq > cursor,
+            t.event.c.kind == "soul_changed",
+        )
+    ).all()
+    return {
+        "notice": NOTICE,
+        "soul": soul_view(conn, agent_id),
+        "team": dict(empty),
+        "role": {"role": mine.role, **empty},
+        "community": dict(empty),
+        "changed_since_cursor": any((e.payload or {}).get("agent_id") == agent_id for e in changed),
+    }

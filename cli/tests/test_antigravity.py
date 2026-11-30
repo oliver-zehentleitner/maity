@@ -10,6 +10,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import time
 import tomllib
 import unicodedata
 from collections.abc import Callable, Sequence
@@ -24,6 +25,7 @@ from test_supervisor import FakeTmux
 from maity import cli, clonecheck, proc
 from maity.runner import (
     adapters,
+    asuser,
     capabilities,
     commands,
     config,
@@ -170,14 +172,17 @@ def test_the_settings_profile(tmp_path: Path) -> None:
     token = home / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
     hidden = [git_dir / "maity", tmp_path / "st", home / ".ssh", token, other]
     assert adapters.antigravity_settings(ctx) == {
-        # Not `auto`, agy 1.5.7's default, whose reviewer may let a command leave the sandbox.
-        "agentMode": "",
+        # `accept-edits` in interactive mode (PLACEMENT): the file tools' edits are accepted
+        # without a prompt. Never `auto`, agy 1.5.7's default, whose reviewer may let a command
+        # leave the sandbox.
+        "agentMode": "accept-edits",
         "toolPermission": "proceed-in-sandbox",
         "enableTerminalSandbox": True,
         "trustedWorkspaces": [str(ctx.folder)],
         "permissions": {
             # No command grant is applied to agy: `python3 -m pytest *` and `make test` both
-            # run in agy's sandbox, so only `command(maity)` and the hosts are allowed.
+            # run in agy's sandbox, so only `command(maity)` and the hosts are allowed. No
+            # skill is delivered here, so no `read_file` allow; no `write_file` allow ever.
             "allow": [
                 "command(maity)",
                 "read_url(github.com)", "read_url(maity.team)", "read_url(pypi.org)",
@@ -200,6 +205,22 @@ def test_agys_own_directory_stays_readable_but_its_login(tmp_path: Path) -> None
     ]["deny"]
     assert f"read_file({home / '.gemini'})" not in deny
     assert f"read_file({home / '.gemini' / adapters.AGY_LOGIN.relative_to('.gemini')})" in deny
+
+
+def test_accept_edits_in_interactive_mode_only(tmp_path: Path) -> None:
+    """Interactive gets `accept-edits`, so the file tools' edits are accepted without a prompt;
+    supervised runs headless and keeps the empty default mode."""
+    assert adapters.antigravity_settings(context(tmp_path / "i"))["agentMode"] == "accept-edits"
+    supervised = context(tmp_path / "s", placement={"id": "plc-0003", "mode": "supervised"})
+    assert adapters.antigravity_settings(supervised)["agentMode"] == ""
+
+
+def test_supervised_asks_the_loop_to_reap_the_turns_process_group(tmp_path: Path) -> None:
+    """agy has no setting to stop a background task outliving a turn, so the spec asks the
+    loop to end each turn's own process group (decision 4); interactive runs no loop."""
+    ctx = context(tmp_path, placement={"id": "plc-0003", "mode": "supervised"})
+    spec = json.loads(Path(adapters.launch(ctx).argv[-1]).read_text())
+    assert spec["reap_process_group"] is True
 
 
 def test_the_delivered_skill_is_never_written_by_agys_file_tools(tmp_path: Path) -> None:
@@ -624,6 +645,159 @@ def test_the_loop_waits_in_the_clone_its_spec_names(
     assert called == ["/ws/p/c/repo"]
 
 
+# --- the supervised loop ends each turn's own process group (decision 4) ----------------------
+
+
+def test_the_spec_flag_picks_the_reaping_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`reap_process_group` in the spec makes the loop run each turn through `_run_reaped`;
+    without it the plain `_run` is used, so other harnesses are unchanged."""
+    picked: list[Any] = []
+
+    def record(self: loop.Loop) -> int:
+        picked.append(self.run)
+        return 0
+
+    monkeypatch.setattr(loop.Loop, "main", record)
+    for flag in (True, False):
+        spec = tmp_path / f"loop-{flag}.json"
+        spec.write_text(json.dumps({"first": [], "again": [], "reap_process_group": flag}))
+        assert loop.main(["--spec", str(spec)]) == 0
+    assert picked == [loop._run_reaped, loop._run]
+
+
+def _alive(pid: int) -> bool:
+    """Whether `pid` is a process still doing something. A zombie (already exited, not yet
+    reaped) counts as gone, as `loop._reap` treats it: `os.kill(pid, 0)` alone would call a
+    defunct process alive and, in a PID namespace, make the reap look stalled."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    try:
+        with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as fh:
+            stat = fh.read()
+    except OSError:
+        return False
+    tail = stat[stat.rfind(")") + 1 :].split()
+    return not (tail and tail[0] == "Z")
+
+
+def test_the_reaping_run_ends_a_background_process_the_turn_left(tmp_path: Path) -> None:
+    """A turn that leaves a background process behind: the reaping run ends the turn's own
+    process group, so the leftover is gone, while a process in another group is left alone."""
+    # A sentinel in a group of its own (start_new_session): it must survive the reap.
+    sentinel = subprocess.Popen(["sleep", "30"], start_new_session=True)
+    try:
+        pidfile = tmp_path / "bg.pid"
+        # The "turn": a non-interactive shell (one process group) that starts a background
+        # process and exits; `maity wait` left running is this shape.
+        script = f"sleep 30 & echo $! > {shlex.quote(str(pidfile))}; exit 0"
+        assert loop._run_reaped(["sh", "-c", script], {}) == 0
+        leftover = int(pidfile.read_text())
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and _alive(leftover):
+            time.sleep(0.05)
+        assert not _alive(leftover)  # the leftover was in the turn's group: reaped
+        assert _alive(sentinel.pid)  # another group: never signalled
+    finally:
+        sentinel.terminate()
+        sentinel.wait(timeout=5)
+
+
+def test_the_reaping_run_bounds_a_turn_that_never_terminates(tmp_path: Path) -> None:
+    """A harness that never exits — here a non-interactive shell that starts a background child
+    and then `wait`s on it forever — is stopped at the turn's bound and the whole group reaped,
+    so the turn ends (EXIT_TURN) instead of hanging the loop."""
+    pidfile = tmp_path / "bg.pid"
+    # The "turn": a shell that backgrounds a long sleep and waits on it indefinitely; it never
+    # returns on its own, unlike a shell that merely leaves a background process and exits.
+    script = f"sleep 300 & echo $! > {shlex.quote(str(pidfile))}; wait"
+    started = time.monotonic()
+    code = loop._run_reaped(["sh", "-c", script], {}, timeout=0.5)
+    assert time.monotonic() - started < 20  # bounded, not hung on the never-returning shell
+    assert code == loop.EXIT_TURN
+    leftover = int(pidfile.read_text())
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and _alive(leftover):
+        time.sleep(0.05)
+    assert not _alive(leftover)  # the whole turn group, the waiting shell included, was reaped
+
+
+def test_reap_never_signals_pid_0_or_1(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`_reap` refuses a group id of 0 or 1, which could name a wide group, and does nothing
+    for an already-empty group (ProcessLookupError)."""
+    killed: list[tuple[int, int]] = []
+    monkeypatch.setattr(os, "killpg", lambda pgid, sig: killed.append((pgid, sig)))
+    loop._reap(0)
+    loop._reap(1)
+    assert killed == []
+
+    def gone(pgid: int, sig: int) -> None:
+        raise ProcessLookupError
+
+    monkeypatch.setattr(os, "killpg", gone)
+    loop._reap(999999)  # an empty group: ProcessLookupError is swallowed, no crash
+
+
+class _Done(Exception):
+    """Ends a loop under test at its second wait."""
+
+
+def _loop_with(codes: list[int]) -> tuple[loop.Loop, list[Any], list[str], list[float]]:
+    """A Loop whose runs exit with `codes` in turn (then 0), whose first wait hands event 5
+    and whose second ends the test; what happened in order (`("run", argv)` and `"wait"`),
+    its log and its sleeps."""
+    happened: list[Any] = []
+    logs: list[str] = []
+    sleeps: list[float] = []
+    waits = iter([(0, '{"seq": 5}', "")])
+
+    def run(argv: list[str], env: dict[str, str]) -> int:
+        happened.append(("run", argv))
+        return codes.pop(0) if codes else 0
+
+    def wait() -> tuple[int, str, str]:
+        happened.append("wait")
+        try:
+            return next(waits)
+        except StopIteration:
+            raise _Done from None
+
+    spec = {"first": ["agy", "-p", "first"], "again": ["agy", "-c", "-p", "again"],
+            "restart": dataclasses.asdict(config.Restart())}  # fmt: skip
+    turns = loop.Loop(spec, run, wait, sleep=sleeps.append, now=lambda: 100.0,
+                      rand=lambda: 0.5, log=logs.append)  # fmt: skip
+    return turns, happened, logs, sleeps
+
+
+def test_a_turn_ended_at_its_time_limit_is_not_run_again_and_the_next_event_starts_one() -> None:
+    """EXIT_TURN through `turn` itself: the timed-out turn is not started again and counts no
+    crash; the loop waits, and the next event's turn starts (P1 of #1939's pre-review)."""
+    turns, happened, logs, sleeps = _loop_with([loop.EXIT_TURN])
+    with pytest.raises(_Done):
+        turns.main()
+    first, again = ("run", turns.spec["first"]), ("run", turns.spec["again"])
+    assert happened == [first, "wait", again, "wait"]  # no retry before the wait
+    assert "the turn hit its time limit and was ended; waiting for the next event" in logs
+    assert turns.crashes == [] and sleeps == [loop.SETTLE]  # no backoff, only the settle
+
+
+def test_another_failed_turn_still_backs_off_and_runs_again() -> None:
+    """The counterpart: any other non-zero exit counts against the cap and runs again after
+    the backoff, before the loop waits."""
+    turns, happened, logs, sleeps = _loop_with([1])
+    with pytest.raises(_Done):
+        turns.main()
+    first, again = ("run", turns.spec["first"]), ("run", turns.spec["again"])
+    assert happened[:3] == [first, again, "wait"]  # retried before any wait
+    assert "the run exited 1" in logs and len(turns.crashes) == 1
+    assert sleeps[0] > 0  # the backoff before the retry
+
+
 # --- what the runner advertises ---------------------------------------------------------------
 
 
@@ -834,8 +1008,8 @@ def test_a_profile_named_after_agys_real_path_counts_when_agy_is_a_symlink(
 @pytest.mark.parametrize(
     "real, expected",
     [
-        ((0, "/opt/agy/agy\n"), "profile"),
-        ((0, "/opt/other\n"), "cannot"),
+        ((0, "/opt/agy/agy\0"), "profile"),
+        ((0, "/opt/other\0"), "cannot"),
         ((1, ""), "unknown"),  # realpath failed there: its profile not looked for
     ],
 )
@@ -847,24 +1021,25 @@ def test_agys_path_is_resolved_as_the_agents_user(
     user whose PATH found it."""
     calls: list[list[str]] = []
 
+    resolving = ["sh", "-c", asuser.REALPATHS_STRICT, "sh"]
+
     def run(self: AsUser, argv: Sequence[str], env: Any = None, **kw: Any) -> Any:
         argv = list(argv)
         calls.append(argv)
-        if argv[0] == "realpath":  # a realpath of the agents' would name any path (#2119)
+        if argv[:4] == resolving:  # a realpath of the agents' would name any path (#2119)
             assert env is not None and env["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin"
+            return subprocess.CompletedProcess(argv, real[0], real[1], "")
         if argv[:2] == ["sh", "-c"] and argv[2] == capabilities._PROFILE_NAMES:
             return subprocess.CompletedProcess(argv, 0, "bwrap\n/opt/agy/agy\n", "")
         if argv[:2] == ["sh", "-c"]:  # capabilities.which
             return subprocess.CompletedProcess(argv, 0, "/usr/bin/unshare\n", "")
-        if argv[0] == "realpath":
-            return subprocess.CompletedProcess(argv, real[0], real[1], "")
         return subprocess.CompletedProcess(argv, 1, "", UID_MAP)
 
     monkeypatch.setattr(AsUser, "run", run)
     found = capabilities.agy_sandbox(AsUser("agents"), "/usr/local/bin/agy")
     assert found == expected
-    # -e: a missing last part is no path, as on the direct side (the review of #2119).
-    assert ["realpath", "-e", "--", "/usr/local/bin/agy"] in calls
+    # Every part must exist, as on the direct side (the review of #2119): `[ -e ]` in the script.
+    assert [*resolving, "/usr/local/bin/agy"] in calls
 
 
 @pytest.mark.usefixtures("real_agy_sandbox")
@@ -1657,23 +1832,40 @@ def test_an_unsearchable_project_refuses_the_scratch_listing_where_pathlib_keeps
         (ws / "maity").chmod(0o700)
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root searches any directory")
-@pytest.mark.parametrize("linked", sorted(SLOTS))
-def test_the_check_needs_no_realpath_option_a_host_may_lack(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: str
-) -> None:
-    """A host's `realpath` may take no option but `--` (BSD, macOS): the listing still
-    finds and still refuses what the runner's own side does."""
-    shim = tmp_path / "bin"
-    shim.mkdir()
-    real = shutil.which("realpath")
-    assert real is not None
-    (shim / "realpath").write_text(
-        "#!/bin/sh\nfor a; do case $a in --) break ;; -*) exit 64 ;; esac; done\n"
-        f'exec {real} "$@"\n'
-    )
+# A host's `realpath` that takes no option but `--` (BSD, macOS), or none at all (busybox's, which
+# reads `--` as a path: tsk-3kzcxy6j37xw); and busybox's own where the host has it.
+REALPATH_SHIMS = {
+    "dashdash-only": "for a; do case $a in --) break ;; -*) exit 64 ;; esac; done\n",
+    "no-option": "for a; do case $a in -*) echo \"realpath: $a: no such file\" >&2; exit 1 ;; "
+                 "esac; done\n",
+    "busybox": "",
+}  # fmt: skip
+
+
+def realpath_shim(shim: Path, kind: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    shim.mkdir(exist_ok=True)
+    if kind == "busybox":
+        real = shutil.which("busybox")
+        if real is None:
+            pytest.skip("no busybox on this host")
+        real += " realpath"
+    else:
+        real = shutil.which("realpath")
+        assert real is not None
+    (shim / "realpath").write_text(f'#!/bin/sh\n{REALPATH_SHIMS[kind]}exec {real} "$@"\n')
     (shim / "realpath").chmod(0o755)
     monkeypatch.setenv("PATH", f"{shim}:{os.environ['PATH']}")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root searches any directory")
+@pytest.mark.parametrize("kind", sorted(REALPATH_SHIMS))
+@pytest.mark.parametrize("linked", sorted(SLOTS))
+def test_the_check_needs_no_realpath_option_a_host_may_lack(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: str, kind: str
+) -> None:
+    """A host's `realpath` may take no option but `--` (BSD, macOS), or none (busybox): the
+    listing still finds and still refuses what the runner's own side does."""
+    realpath_shim(tmp_path / "bin", kind, monkeypatch)
     ws, locked = tmp_path / "ws", tmp_path / "elsewhere" / "locked"
     own = ws / "maity" / "agent-3"
     (own / ".git" / "maity").mkdir(parents=True)
@@ -1692,6 +1884,29 @@ def test_the_check_needs_no_realpath_option_a_host_may_lack(
             supervisor.other_credentials(ws, own, Remote("a"))
     finally:
         locked.chmod(0o700)
+
+
+@pytest.mark.parametrize("kind", sorted(REALPATH_SHIMS))
+def test_agys_path_resolves_with_a_realpath_that_takes_no_option(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """tsk-3kzcxy6j37xw: `realpath -e --` failed on busybox, so agy's path never resolved
+    there and its sandbox was reported unknown. With no option it resolves as on the direct
+    side: through a link, a name that starts with `-` included, and a missing path is none."""
+    realpath_shim(tmp_path / "bin", kind, monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "opt").mkdir()
+    (tmp_path / "opt" / "-agy").write_text("")
+    (tmp_path / "agy").symlink_to(tmp_path / "opt" / "-agy")
+    (tmp_path / "opt" / "line\nbreak").write_text("")
+    (tmp_path / "-top").write_text("")
+    for path in (str(tmp_path / "agy"), "agy", "opt/-agy", "-top",
+                 str(tmp_path / "opt" / "line\nbreak")):  # fmt: skip
+        expected = os.path.realpath(path, strict=True)
+        assert capabilities.resolved(path, Agents("a")) == expected == capabilities.resolved(path)
+    (tmp_path / "dangling").symlink_to(tmp_path / "gone")
+    for path in ("gone", "dangling", str(tmp_path / "gone" / "agy")):
+        assert capabilities.resolved(path, Agents("a")) is None
 
 
 @pytest.mark.parametrize("side", sorted(SIDES))
@@ -2006,7 +2221,7 @@ def started(
     backend, logs = Backend(), list[str]()
     probes = {"stub": capabilities.Probe(None, None, None),
               "antigravity": capabilities.Probe("/usr/bin/agy", "1.5.7", None)}  # fmt: skip
-    monkeypatch.setattr(clonecheck, "not_inspectable", lambda path, as_user=None: None)
+    monkeypatch.setattr(clonecheck, "inspection_finding", lambda path, as_user=None: None)
     sup = supervisor.Supervisor(cfg, backend, None, logs.append, probes)  # type: ignore[arg-type]
     return sup, backend, logs
 

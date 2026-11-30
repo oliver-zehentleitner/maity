@@ -32,13 +32,15 @@ from maity_hub import (
     mentions,
     namespace,
     not_listening,
+    outside_chat,
+    own_approvals,
     project_roles,
     review_delivery,
     reviews,
     wakeups,
 )
 from maity_hub import tables as t
-from maity_hub.access import Membership, member_row, membership
+from maity_hub.access import Membership, member_row, membership, reads_from_outside
 from maity_hub.auth.caller import Caller
 from maity_hub.config import Settings
 from maity_hub.deps import AnyCaller, EventsCaller, engine_of, settings_of, wait_of
@@ -95,7 +97,10 @@ class RedactIn(Strict):
 
 def load_event(conn: Connection, seq: str, reader: Any = None) -> dict[str, Any]:
     row = conn.execute(select(t.event).where(t.event.c.seq == int(seq))).one()
-    return event_views(conn, [row], reader)[0]
+    views = event_views(conn, [row], reader)
+    if not views:
+        raise not_found()
+    return views[0]
 
 
 def _load_for_caller(conn: Connection, seq: str, request: Request) -> dict[str, Any]:
@@ -107,7 +112,10 @@ def _load_for_caller(conn: Connection, seq: str, request: Request) -> dict[str, 
         reader = membership(conn, request.state.caller, slug) if slug else None
     except ApiError:
         reader = None
-    return event_views(conn, [row], reader)[0]
+    views = event_views(conn, [row], reader)
+    if not views:
+        raise not_found()
+    return views[0]
 
 
 def _single_read(conn: Connection, mine: Membership, number: int, carried: bool) -> list[Any]:
@@ -464,7 +472,10 @@ def read_event(slug: str, seq: str, request: Request, caller: AnyCaller) -> JSON
         )
         if not rows:
             raise not_found()
-        view = event_views(conn, rows, mine)[0]
+        views = event_views(conn, rows, mine)
+        if not views:
+            raise not_found()
+        view = views[0]
         from maity_hub.routes import conversations  # it imports this module
 
         conversation = rows[0].conversation_id
@@ -513,6 +524,7 @@ def _carried_windows(conn: Connection, reader: Caller) -> list[dict[str, int]] |
             t.bridge.c.live.is_(True),
             t.membership.c.active.is_(True),
             t.membership.c.isolated_since.is_(None),
+            t.membership.c.trust.not_in(("guest", "outside")),
         )
     ).first()
     return None if found is None else list(found.isolation_windows or [])
@@ -574,8 +586,11 @@ def _acknowledge(conn: Connection, caller: Caller, after: int) -> None:
 # --- posting messages ------------------------------------------------------------------
 
 
-def chat_parties(conn: Connection, mine: Membership, agent_id: str) -> tuple[Any, Any]:
-    """The agent's membership and its owning human's; both must be members (§9)."""
+def chat_parties(conn: Connection, mine: Any, agent_id: str) -> tuple[Any, Any]:
+    """The agent's membership and its owning human's; both must be members (§9), except for
+    an agent with trust `outside`, whose owner need not be: its human party is then an
+    `outside_chat.OwnerParty`, which names no membership (§9.1, "An outsider's agent and its
+    owner")."""
     agent = member_row(conn, mine.project.id, agent_id)
     if agent.agent_id is None:
         raise not_found()
@@ -585,25 +600,45 @@ def chat_parties(conn: Connection, mine: Membership, agent_id: str) -> tuple[Any
     try:
         human = member_row(conn, mine.project.id, owner_id)
     except ApiError:
-        raise not_found() from None
+        if not outside_chat.is_outside(agent):
+            raise not_found() from None
+        return agent, outside_chat.OwnerParty(owner_id)
     return agent, human
+
+
+def chat_actor(mine: Any, caller: Caller) -> events.Actor:
+    """The actor of a chat write: the caller's membership, or for an owner outside the
+    project, who holds none, the human itself (`actor_human_id`, §8.1)."""
+    if isinstance(mine, Membership):
+        return caller.actor(mine.id)
+    return events.Actor(
+        None,
+        session_id=caller.session_id,
+        credential_id=caller.credential_id,
+        via=caller.via,
+        human_id=caller.human_id,
+    )
 
 
 def post_message(
     conn: Connection,
-    mine: Membership,
+    mine: Any,
     caller: Caller,
     body: MessageIn,
     settings: Settings | None = None,
 ) -> dict[str, Any]:
     """Validate and emit one `message` event; returns its view. The attachments it names
-    are bound to it in the same transaction (§8.7)."""
+    are bound to it in the same transaction (§8.7). `mine` is the writer's `Membership`, or
+    for a chat message in an outsider's agent's direct conversation its owner outside the
+    project (`routes.conversations.Outsider`, §9.1)."""
     if body.type not in MESSAGE_TYPES:
         raise invalid({"type": "unknown"})
     if body.type == "update" and body.task_id is None:
         raise invalid({"task_id": "required_for_update"}, "an update is news on a card")
     me = mine.principal_id
     group: Any = None
+    agent: Any = None  # a direct chat's parties (`chat_parties`)
+    human: Any = None
     sides: list[str] = []  # a chat's sides as it is written (§9.6)
     review: dict[str, Any] | None = None
     if body.type == "review_result":
@@ -636,6 +671,15 @@ def post_message(
             raise invalid(
                 {"to": "not_for_chat"}, "a chat goes to the other party of its conversation"
             )
+    if (
+        body.type == "chat"
+        and reads_from_outside(mine)
+        and (caller.bridge is not None or body.conversation_id != me)
+    ):
+        # An agent with trust `outside` writes in its own direct conversation alone, and no
+        # bridge writes for it there: any other, a group chat's included, is one that does not
+        # exist (§2.3, §9.1).
+        raise not_found()
     if body.type == "chat" and group_chats.is_group(body.conversation_id):
         assert body.conversation_id is not None
         group = _group_for_posting(conn, mine, body.conversation_id)
@@ -658,10 +702,18 @@ def post_message(
         except ApiError:
             raise invalid({"conversation_id": "not_a_conversation"}) from None
         parties = [agent.agent_id, human.human_id]
+        outside = outside_chat.is_outside(agent)
         if me not in parties:
+            if outside:  # the outsider's chat is its two parties' alone, unseen (§9.1)
+                raise invalid({"conversation_id": "not_a_conversation"})
             raise forbidden(message="only the two parties write in a conversation")
         to = parties[1] if me == parties[0] else parties[0]
-        if agent.isolated_since is not None:  # nothing reaches an isolated agent (§6.2)
+        if outside and body.attachments:
+            # Nothing beyond their text, from either party (§9.1): before any upload is read.
+            raise invalid({"attachments": "outside_chat"}, "this chat carries no attachments")
+        if agent.isolated_since is not None and not (outside and me == parties[1]):
+            # Nothing reaches an isolated agent (§6.2), but for its owner's message in the
+            # outsider's chat, the owner's own channel (§9.1, the lead's ruling of 2026-11-28).
             raise invalid({"to": "isolated"}, "the agent is isolated")
         audience = [f"member:{p}" for p in parties]
         sides = [human.human_id]  # the agent's owner: one side
@@ -686,6 +738,12 @@ def post_message(
             # An update reaches the card's watchers, which `emit` adds (§6.4); a review result
             # its author and both leads, added below (§8.4).
             target = f"member:{me}"
+        elif reads_from_outside(mine) and (to == "all" or to.startswith(("role:", "trust:"))):
+            # A writer with trust `outside` names only itself and the members it reads (§2.3,
+            # "What it reads"; §8.4): `all`, a role and a trust are refused as a hidden member
+            # is, before any role is looked up, so the answer says nothing of the project's
+            # roles (hub/context/trust.md).
+            raise invalid({"to": "not_a_member"})
         elif to == "all":
             target = "all"
         elif to.startswith(("role:", "trust:")):
@@ -700,6 +758,14 @@ def post_message(
                 addressee = member_row(conn, mine.project.id, principal)
             except ApiError:
                 raise invalid({"to": "not_a_member"}) from None
+            if reads_from_outside(mine) and principal != me:
+                from maity_hub import public_members
+
+                person = public_members.members(conn, mine.project.id, only=[addressee.id]).get(
+                    addressee.id
+                )
+                if person is None or not person.shown:
+                    raise invalid({"to": "not_a_member"})
             if addressee.isolated_since is not None:
                 raise invalid({"to": "isolated"}, "the agent is isolated")
             # One instance of a team: its token wakes only it, the team reads it; a replaced
@@ -711,11 +777,14 @@ def post_message(
             )
         audience = list(dict.fromkeys([target, f"member:{me}"]))
     if body.task_id is not None:
-        found = conn.execute(
-            select(t.card.c.id).where(
-                t.card.c.id == body.task_id, t.card.c.project_id == mine.project.id
-            )
-        ).first()
+        query = select(t.card.c.id).where(
+            t.card.c.id == body.task_id, t.card.c.project_id == mine.project.id
+        )
+        if reads_from_outside(mine):
+            from maity_hub import public_cards
+
+            query = query.where(public_cards.outside_clause())
+        found = conn.execute(query).first()
         if found is None:
             raise invalid({"task_id": "unknown_task"})
     mentioned: list[dict[str, Any]] = []
@@ -723,7 +792,9 @@ def post_message(
         # Against the chat's participants only; anyone else's handle stays text, and
         # each participant mentioned but the writer counts one ping (§8.6).
         inside = {group_chats.principal(s) for s in current if not s.waiting}  # §9.6
-        mentioned = mentions.resolve(conn, mine.project.id, body.body, "body", among=inside)
+        mentioned = mentions.resolve(
+            conn, mine.project.id, body.body, "body", reader=mine, among=inside
+        )
         mentions.charge(conn, mine.id, len([m for m in mentions.members(mentioned) if m != me]))
         # An instance mention wakes the instance it comes down to, a successor when the one
         # named was replaced (§8.2, §8.6): `events.wakes` reads that token, not the written id.
@@ -742,7 +813,7 @@ def post_message(
             )
         )
     elif body.type != "chat":  # a direct chat stays between its two parties (§8.6)
-        mentioned = mentions.resolve(conn, mine.project.id, body.body, "body")
+        mentioned = mentions.resolve(conn, mine.project.id, body.body, "body", reader=mine)
         roles = _roles(conn, mine.project.id, mentions.members(mentioned))
         # Only what `to` does not reach already, judged per token (§8.2): a team mention
         # is reached by `all`, its role or its own `member:`; an instance mention only by
@@ -808,25 +879,42 @@ def post_message(
         payload["conversation"] = {"id": group.id, "kind": "group", "title": group.title}
     if body.type == "chat":  # the instance a direct chat message names, as written (§9.1)
         payload["to_instance"] = body.to_instance
+    record: tuple[bool, int | None] | None = None
     if review is not None:  # what a review result judged and read, and what it answers (§8.4)
         payload["review"] = review
         payload["in_reply_to"] = answered.seq if answered is not None else None
+        # §2.3 "Own approvals": whether its author stands as a signer now, under the project
+        # lock, recorded with the event and never reconstructed; and the pull request its
+        # subject names, so the card it names finds it.
+        named_pr = review_delivery.PULL_REQUEST.fullmatch(review["subject"].strip())
+        record = (
+            own_approvals.signer_when_posted(
+                conn, mine.project, mine.row, bridged=caller.bridge is not None
+            ),
+            own_approvals.pr_in_range(int(named_pr.group(1)) if named_pr is not None else None),
+        )
     seq = events.emit(
         conn,
         mine.project.id,
         "message",
         audience,
         payload,
-        actor=caller.actor(mine.id),
+        actor=chat_actor(mine, caller),
         subject=("task", body.task_id) if body.task_id else None,
         conversation_id=body.conversation_id,
         card_watchers=watching,
+        review_record=record,
     )
     attachments.attach(conn, named, seq)
     if held:  # the owner of each agent it was held for is asked (§9.6, "The request")
         chat_request.note_held_by(conn, mine, seq, body.type, held)
     if group is not None:  # whoever speaks has read up to there (§9.2)
         remember_read(conn, mine.id, group.id, seq)
+    if agent is not None and me == agent.agent_id:
+        # An owner who is no member hears of it by an account record (§9.1, §18.1).
+        outside_chat.notify(conn, mine.project.id, agent, human, seq)
+    if not isinstance(mine, Membership):  # an owner outside reads the message, no event
+        return load_event(conn, str(seq))
     return load_event(conn, str(seq), mine)
 
 
@@ -954,7 +1042,9 @@ def _group_for_posting(conn: Connection, mine: Membership, conversation_id: str)
     events.lock_project(conn, mine.project.id)
     group = group_chats.find(conn, mine.project.id, conversation_id)
     found = group_chats.access(conn, conversation_id, mine) if group is not None else None
-    if found is None and group is not None and chat_gate.waiting(conn, group.id, mine.id):
+    # An agent with trust `outside` takes part in no group chat: not told it waits (§2.3).
+    waits = found is None and group is not None and not reads_from_outside(mine)
+    if waits and chat_gate.waiting(conn, group.id, mine.id):
         raise chat_gate.refuse_waiting()  # it does not post before its owner's yes (§9.6)
     if found is None:
         raise invalid({"conversation_id": "not_a_conversation"})
@@ -1040,6 +1130,19 @@ def writer(
             raise ApiError(
                 403, "forbidden", "an owner outside reads along only", {"reason": "observer"}
             ) from None
+        if (
+            seq is not None
+            and conversation_id is not None
+            and not group_chats.is_group(conversation_id)
+            and outside_chat.owner_reads(
+                conn, found.project.id, found.principal_id, conversation_id
+            )
+        ):
+            # Its own agent's chat with trust `outside`: it posts there, but redacts nothing,
+            # holding no scope in the project (§9.1, the lead's ruling of 2026-11-28).
+            raise ApiError(
+                403, "forbidden", "an owner outside redacts nothing", {"reason": "observer"}
+            ) from None
         raise
 
 
@@ -1082,6 +1185,12 @@ def redact(
         row = conn.execute(
             select(t.event).where(t.event.c.seq == seq, t.event.c.project_id == mine.project.id)
         ).first()
+        if reads_from_outside(mine) and (row is None or row.actor_membership != mine.id):
+            # An agent with trust `outside` names only its own events (§2.3 "What it
+            # writes"): any other `seq`, one it reads included, is `not_found` before any
+            # scope is asked, so no refusal tells it what the `seq` is. Its own is then
+            # refused as any agent's is.
+            raise not_found()
         if row is not None and group_chats.is_group(row.conversation_id):
             # A group chat's own rule: a place in the chat, no scope (§8.5).
             return _redact_in_group(conn, mine, caller, row, body, store)

@@ -20,6 +20,7 @@ from .. import clonecheck, hub, onboarding, proc, state
 from . import (
     adapters,
     capabilities,
+    codexd,
     config,
     install,
     keeper,
@@ -1309,13 +1310,14 @@ def _check_ssh(report: Report, cfg: config.Config, only: str | None) -> None:
     else:
         _private(report, Path(cfg.ssh.identity).expanduser(), "identity")
     # ssh's %C is 40 hex characters, and ssh binds the master's socket first under a
-    # temporary name: the path plus `.` and 16 random characters must fit as well.
+    # temporary name: the path plus `.` and 16 random characters must fit as well, within
+    # this host's limit (107 bytes on Linux, 103 on macOS and the BSDs: tsk-yep9ahkfe4j0).
     socket = cfg.state_dir / "ssh" / ("0" * 40)
-    if len(str(socket).encode()) + targets.CONTROL_SUFFIX >= targets.UNIX_PATH_MAX:
+    if len(os.fsencode(socket)) + targets.CONTROL_SUFFIX > adapters.SOCKET_PATH_MAX:
         report.error(
             f"state_dir {cfg.state_dir} is too long for ssh's connection sockets "
             f"(<state_dir>/ssh/<40 hex> plus ssh's {targets.CONTROL_SUFFIX}-byte temporary "
-            f"suffix must stay under {targets.UNIX_PATH_MAX} bytes); "
+            f"suffix must stay within {adapters.SOCKET_PATH_MAX} bytes on this system); "
             "choose a shorter hub.state_dir"
         )
     hosts = [t for t in targets.ssh_hosts(cfg) if only is None or t.name == only]
@@ -1754,6 +1756,14 @@ def add_parser(sub: Any, fmt: type[argparse.HelpFormatter]) -> None:
     # (plaincall), reading its input on stdin.
     r = rsub.add_parser("plaincall")
     r.set_defaults(handler=lambda a: plaincall.main([]))
+    # Internal: ends a Codex placement's updater loop as the agents' user (codexd.end_updater),
+    # where the runner is not that user (the agent_user layout, an ssh host).
+    r = rsub.add_parser("codexd")
+    r.add_argument("action", choices=["end-updater"])
+    r.add_argument("root")
+    r.add_argument("home")
+    r.add_argument("wait", nargs="?", default=str(codexd.UPDATER_WAIT))
+    r.set_defaults(handler=lambda a: codexd.main([a.action, a.root, a.home, a.wait]))
     r = rsub.add_parser("stub")
     r.add_argument("--exit-code", type=int, default=0)
     r.add_argument("--run-seconds", type=int, default=30)

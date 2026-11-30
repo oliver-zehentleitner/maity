@@ -549,15 +549,148 @@ def test_the_agents_user_records_it_through_sudo(
     assert not (Path.home() / ".claude.json").exists()  # never the runner's own
 
 
-def test_the_inode_of_a_path_reads_the_same_through_sudo(tmp_path: Path, fake_sudo: Path) -> None:
-    """The runner records `.git`'s inode at a start (adapters.launch); the agents' side may be
-    closed to the runner, so it is read there with `ls -di`, a link not followed."""
+def test_the_device_and_inode_of_a_path_read_the_same_through_sudo(
+    tmp_path: Path, fake_sudo: Path
+) -> None:
+    """The runner records `.git`'s device and inode at a start (adapters.launch); the agents'
+    side may be closed to the runner, so they are read there with `stat`, a link not
+    followed."""
     real = tmp_path / "dot-git"
     real.mkdir()
     link = tmp_path / "link"
     link.symlink_to(real, target_is_directory=True)
     for path in (real, link):
-        assert AsUser("maity-agent").inode(path) == AsUser().inode(path) == os.lstat(path).st_ino
-    assert "ls -di --" in fake_sudo.read_text()
-    with pytest.raises(OSError, match="inode"):
-        AsUser("maity-agent").inode(tmp_path / "missing")
+        found = os.lstat(path)
+        expected = (found.st_dev, found.st_ino)
+        assert AsUser("maity-agent").dev_inode(path) == AsUser().dev_inode(path) == expected
+    assert "stat -c %d %i --" in fake_sudo.read_text()
+    with pytest.raises(OSError, match="device and inode"):
+        AsUser("maity-agent").dev_inode(tmp_path / "missing")
+
+
+# A `find` that answers GNU's own options as BSD, macOS and busybox do: refused. `-mindepth`
+# and `-maxdepth` only where a test allows them (`entries`; every one of those finds has them).
+STRICT_FIND = (
+    "#!/bin/sh\n"
+    'for a; do case "$a" in -printf|-fprintf{depth}) '
+    'echo "find: unknown predicate $a" >&2; exit 1;; esac; done\n'
+    'exec {find} "$@"\n'
+)
+
+
+def _userland(bin_dir: Path, userland: str, *, depth: bool) -> None:
+    """`find` (and for busybox `printf`) in `bin_dir`, ahead of the system's on PATH."""
+    if userland == "busybox":
+        busybox = shutil.which("busybox")
+        if busybox is None:
+            pytest.skip("no busybox on this host")
+        for tool in ("find", "printf"):
+            (bin_dir / tool).write_text(f'#!/bin/sh\nexec {busybox} {tool} "$@"\n')
+            (bin_dir / tool).chmod(0o755)
+        return
+    find = shutil.which("find", path="/usr/bin:/bin")
+    assert find is not None
+    refused = "" if depth else "|-mindepth|-maxdepth"
+    (bin_dir / "find").write_text(STRICT_FIND.format(find=find, depth=refused))
+    (bin_dir / "find").chmod(0o755)
+
+
+def _odd_tree(root: Path) -> None:
+    (root / "a" / "b").mkdir(parents=True)
+    (root / "a" / "b" / "full").write_text("x" * 100)
+    (root / "a" / "empty").write_bytes(b"")
+    (root / "with space").write_text("y")
+    (root / "new\nline").write_text("z")
+    (root / "100% %s").write_bytes(b"")  # printf formats nothing from an operand
+    (root / "back\\0slash").write_text("w")
+    (root / "link").symlink_to(root / "missing")
+    (root / "linked-dir").symlink_to(root / "a", target_is_directory=True)
+    os.mkfifo(root / "fifo")
+
+
+@pytest.mark.parametrize("userland", ["refuses-gnu-options", "busybox"])
+def test_the_agents_side_lists_a_tree_with_posix_find_options_only(
+    tmp_path: Path, fake_sudo: Path, userland: str
+) -> None:
+    """tsk-1xv8fjfzbh93: the listing through sudo (and over ssh, the same argv) used GNU's
+    `find -printf`, which BSD, macOS and busybox refuse, so every start there failed as no
+    plain clone. With a `find` that refuses `-printf` and `-mindepth`, and with busybox's,
+    it lists what the runner's own walk lists: kinds alike, a link never followed, and a
+    file's size known as empty or not."""
+    _userland(fake_sudo.parent / "sbin", userland, depth=False)
+    root = tmp_path / "tree"
+    root.mkdir()
+    _odd_tree(root)
+    here = sorted((where, kind, min(size, 1) if kind == "f" else 0)
+                  for where, kind, size in AsUser().tree(root))  # fmt: skip
+    there = sorted(AsUser("maity-agent").tree(root))
+    assert there == here
+    assert ("a/b/full", "f", 1) in there and ("a/empty", "f", 0) in there
+    assert ("linked-dir", "l", 0) in there and ("fifo", "?", 0) in there
+    assert not any(where.startswith("linked-dir/") for where, _, _ in there)
+
+
+@pytest.mark.parametrize("userland", ["refuses-gnu-options", "busybox"])
+def test_the_agents_side_lists_one_level_without_gnu_printf(
+    tmp_path: Path, fake_sudo: Path, userland: str
+) -> None:
+    """`entries` (gc's scratch listing) used `-printf` too; it keeps `-mindepth` and
+    `-maxdepth`, which GNU, BSD, macOS and busybox all have."""
+    _userland(fake_sudo.parent / "sbin", userland, depth=True)
+    root = tmp_path / "tree"
+    root.mkdir()
+    _odd_tree(root)
+    for depth in (1, 2):
+        assert sorted(AsUser("maity-agent").entries(root, depth)) == sorted(
+            AsUser().entries(root, depth)
+        )
+
+
+def test_a_tree_through_sudo_stops_after_one_entry_more_than_the_cap(
+    tmp_path: Path, fake_sudo: Path
+) -> None:
+    """The runner stops reading and ends the listing once one entry more than the cap has
+    come: a walk that would go on (here one that never ends) is not waited for."""
+    find = fake_sudo.parent / "sbin" / "find"
+    find.write_text(
+        "#!/bin/sh\n"
+        'printf "d 0 %s\\0" "$1"\n'
+        'i=0; while [ $i -lt 10 ]; do printf "f 0 %s/e$i\\0" "$1"; i=$((i+1)); done\n'
+        "exec sleep 30\n"
+    )
+    find.chmod(0o755)
+    found = AsUser("maity-agent").tree(tmp_path, limit=3)
+    assert [where for where, _, _ in found] == ["e0", "e1", "e2", "e3"]
+
+
+def test_a_tree_through_sudo_that_cannot_be_listed_is_an_error(
+    tmp_path: Path, fake_sudo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unlisted, a directory would look empty: a failed walk raises, a stuck one too."""
+    from maity.runner import asuser
+
+    with pytest.raises(OSError, match="cannot list"):
+        AsUser("maity-agent").tree(tmp_path / "missing")
+    (fake_sudo.parent / "sbin" / "find").write_text("#!/bin/sh\nexec sleep 30\n")
+    (fake_sudo.parent / "sbin" / "find").chmod(0o755)
+    monkeypatch.setattr(asuser, "TIMEOUT", 0.5)
+    with pytest.raises(OSError, match="did not end in time"):
+        AsUser("maity-agent").tree(tmp_path)
+
+
+def test_a_git_dir_with_too_many_entries_is_refused_through_sudo(
+    tmp_path: Path, fake_sudo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """clonecheck's cap holds on the agents' side too: one entry more than TREE_MAX is all
+    that is listed, and the clone is refused."""
+    from maity import clonecheck
+
+    monkeypatch.setattr(clonecheck, "TREE_MAX", 20)
+    dot_git = tmp_path / "clone" / ".git"
+    (dot_git / "objects" / "aa").mkdir(parents=True)
+    for i in range(60):
+        (dot_git / "objects" / "aa" / f"{i:038x}").write_bytes(b"")
+    assert len(AsUser("maity-agent").tree(dot_git)) == 21
+    assert "more than 20 entries" in str(
+        clonecheck.not_inspectable(tmp_path / "clone", AsUser("maity-agent"))
+    )

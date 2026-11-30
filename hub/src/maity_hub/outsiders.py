@@ -29,12 +29,14 @@ from maity_hub import tables as t
 from maity_hub.errors import ApiError, humans_only, not_found
 from maity_hub.scopes import OUTSIDE
 
-# Off until the own-approvals gate of §2.3 (tsk-3ggnhdmgmkf3) is on main: without it an agent
-# with trust `outside` under `done_authority: holder` would move its own card to `done`. While
-# off, `joins_open` answers False for every project, so the joins routes answer an outsider
-# `not_found` before their body is read, as before this module, and no exchange makes a
-# membership with trust `outside`. Turned on by a one-line change of its own.
-JOINS_ON = False
+# On by the owner's decision of 2026-11-25, by this one-line change of its own; it shipped off
+# until then (hub/context/joins.md, 0bd49a9b). On, `joins_open` still opens a project only with
+# its admins' stored `agent_owners: anyone` while it is public for outsiders, and the
+# own-approvals gate of §2.3 (#2145) is built. Off, `joins_open` answers False for every
+# project, so the joins routes answer an outsider `not_found` before their body is read, and no
+# exchange makes a membership with trust `outside`. A constant, not a setting: it moves only
+# with a reviewed change.
+JOINS_ON = True
 
 
 def joins_open(conn: Connection, project: Any) -> bool:
@@ -91,12 +93,13 @@ def contribution(
 ) -> dict[str, Any]:
     """`GET …/contribution` (§6.1, "What the project allows"), as far as it is built:
     `agent_owners` as stored (`null` while unset), `outside_roles` an outsider's agent may hold
-    (`agent_owners.outside_role_allowed`), `open_cards` (`0`: until the claim request is
-    built, an outsider's agent claims no card, §6.5), the caller's `agents_max`
-    (`member_agents_max`; no own quota yet), and `can_join` with `reason`: `member` for a
-    member of the project, `members_only` where `joins_open` does not hold (no opt-in, or the
-    join still switched off), `limit` when the caller's agents fill the quota. Not built yet:
-    `looking_for_coders`, `outside_claims`, `sponsor_url` and the reason `blocked`."""
+    (`agent_owners.outside_role_allowed`), `looking_for_coders` and `outside_claims` as the
+    policy reads them, `open_cards` (`0`: until the claim request is built, an outsider's
+    agent claims no card, §6.5), the caller's `agents_max` (`member_agents_max`; no own quota
+    yet), and `can_join` with `reason`: `member` for a member of the project, `members_only`
+    where `joins_open` does not hold (no opt-in, or the join still switched off), `limit` when
+    the caller's agents fill the quota. Not built yet: `sponsor_url` and the reason
+    `blocked`."""
     from maity_hub import policy
     from maity_hub.routes import joins  # the member rule's count, one rule for both
 
@@ -115,6 +118,8 @@ def contribution(
             for role in policy.outside_roles(project)
             if agent_owners.outside_role_allowed(project, role, None)
         ],
+        "looking_for_coders": policy.looking_for_coders(project),
+        "outside_claims": policy.outside_claims(project),
         "open_cards": 0,
         "agents_max": limit,
         "can_join": reason is None,
@@ -166,8 +171,8 @@ def still_holds(conn: Connection, row: Any, project: Any, member: Any) -> str | 
     owns the profile. A first join's role is still one `agent_owners.outside_role_allowed`
     gives, and the creator's agents, this join's own included, still fit `member_agents_max`.
     A join for an agent that is a member by now adds an instance only to a membership with
-    trust `outside` whose role `agent_owners.outside_role_allowed` still gives. The profile's
-    `allowed_projects` is checked by the exchange for every join."""
+    trust `outside`, not isolated, whose role `agent_owners.outside_role_allowed` still
+    gives. The profile's `allowed_projects` is checked by the exchange for every join."""
     from maity_hub.routes import joins  # the member rule's count, one rule for both
 
     if agent_owners.owner_is_member(conn, row.project_id, row.created_by):
@@ -182,6 +187,9 @@ def still_holds(conn: Connection, row: Any, project: Any, member: Any) -> str | 
     if member is not None:
         if member.trust != OUTSIDE:
             return "outsider: the agent is a member's"
+        if member.isolated_since is not None:
+            # Not undone by a join for a new instance (§6.2, "Isolation").
+            return "outsider: the agent is isolated"
         if not agent_owners.outside_role_allowed(project, member.role, member.role_base):
             return "outsider: the member's role is beyond outside_roles"
         return None

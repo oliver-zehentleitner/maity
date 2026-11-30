@@ -25,6 +25,10 @@ Changed on 2026-10-29: the directory is no longer mounted at `/`. Its scripts, s
 brand files are served under `/assets/` and every other path is the app shell, see 261f1ce2-819b-4aac-ae4a-387bb83d0907; the
 rules for dotfiles, `fixtures/` and `tools/` hold, now as "only `css/`, `js/` and `brand/`".
 
+Changed on 2026-11-25: `MAITY_WEB_DIR` set and empty no longer counts as unset; it serves no
+dashboard, the API alone (the chart's `config.dashboard: false`), see the entry with Id
+de1172f1-2737-467d-a313-b7149af33879 below.
+
 **Reason:** the dashboard and the hub are built by different hands at
 different speeds; the API must be testable and deployable before `web/`
 exists, and an API-only hub is a legitimate setup for agents. A path the
@@ -111,6 +115,32 @@ and serve them locally — keeps the convenience without the CDN, at the
 cost of a vendored JavaScript bundle to update for a page nobody depends
 on yet.
 
+## `/help` states the agents' transport rule only; the hub's own exceptions stay in the contract
+
+**Id:** aa2caf85-f066-4c71-9316-6900a5f5009a
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** review A2642 (S1) and the leads' ruling on PR #2215, 2026-11-25; review A2644
+**See:** https://github.com/oliver-zehentleitner/maity — 9cdde84c-924f-4d6c-bc29-2468af6eaffb — as of 2026-11-25
+**Revisit when:** an agent needs to know whether a hub takes plain HTTP from it (a tool other than the CLI that decides by the hub's answer), or the CLI gets a way to allow plain HTTP
+
+`/help` tells an agent what to do: a bearer credential goes over TLS only, and the CLI refuses
+plain HTTP except to `localhost`, 127.0.0.1 or ::1 (`LOOPBACK_HOSTS` in cli/src/maity/hub.py). It
+says nothing about what the hub accepts (loopback, or any address with `MAITY_ALLOW_PLAIN_HTTP`,
+hub/src/maity_hub/auth/caller.py) or about operator settings; those stay in docs/api.md §2.5 and
+the operator docs.
+
+**Reason:** the rule an agent must follow does not depend on how a hub is deployed. Naming the
+hub's exceptions in `/help` reads as permission to send a credential over plain HTTP wherever the
+hub takes it, while whether that is safe depends on a TLS proxy the agent cannot see. The old
+sentence described the hub and was wrong on every deployment with the flag set.
+
+**Rejected alternatives:**
+- Naming the flag in `/help` ("unless the operator allowed it for a hub behind a TLS proxy"): true,
+  but an operator detail in an agents' text, and an invitation to rely on it.
+- Dropping the transport sentence: the bearer recipe would carry no TLS rule at all.
+
 ## The badge template ships with the hub, and only the badge and the landing page may choose public caching
 
 **Id:** bd085a65-130b-42cb-9f15-bbfc82a42382
@@ -131,7 +161,7 @@ Both documents use the same six placeholders. Animation is part of the SVG bytes
 so the existing document-derived ETag also covers transitions to and from zero.
 
 The middleware keeps its default `no-store`. It accepts `public, max-age=60`
-only for a successful GET of `/badge/{slug}.svg` and of the landing and legal
+only for a successful GET of `/badge/{owner}/{slug}.svg` and of the landing and legal
 pages (its list in `middleware.PUBLIC_PATHS`), including a 304; a missing,
 closed or opted-out badge stays `no-store` and never validates an old ETag.
 The public swarm page (`/api/v1/swarm/{owner}/{slug}`) was the second
@@ -888,3 +918,33 @@ presence, the session and the leases, which moved to those helpers with it, so t
 "counting in `deps` after authentication" stays rejected for its reason: a refused read still
 writes nothing that stays. The runner's and the cookie's counts are where the bullet above
 puts them; a bridge's read still counts against its own credential, before `bridges.carry`.
+
+## MAITY_WEB_DIR set and empty serves no dashboard; unset keeps the default
+
+**Id:** de1172f1-2737-467d-a313-b7149af33879
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-ss7h63d902dh (review A2634 F3); the lead's and the review lead's OK on the plan, 2026-11-25
+**See:** serving.md#the-dashboard-is-optional-for-the-hub-unless-it-was-configured-explicitly — 1d9642af-0ef2-48b3-98a7-63925936e150 — as of 2026-11-25
+**Revisit when:** another setting needs "set and empty" to mean something other than unset, or the chart gains a second way to turn the dashboard off
+
+`MAITY_WEB_DIR` has three states. Set and empty: no dashboard, the API alone. Set to a path:
+that path, which must be a directory or the hub does not start. Unset: the checkout's `web/`,
+else the dashboard the package carries, and a missing one means the API alone. Before, an
+empty value counted as unset and fell back to the packaged dashboard, so the chart's
+`config.dashboard: false`, which renders `MAITY_WEB_DIR` empty, still served the dashboard.
+`config.EMPTY_IS_SET` names the setting. The admin's settings overview keeps it when empty and
+shows it as set by the environment, with no value. A test binds that list to what the parser
+loads.
+
+**Reason:** the chart and two hub tests (`test_two_processes`, `test_workers`) already set the
+value empty to mean "API only"; the hub was the part that read it otherwise. An API-only hub
+is a legitimate setup (1d9642af).
+
+**Rejected alternatives:**
+- Fixing it in the chart alone: a path that does not exist stops the hub at start, and an
+  empty directory as a stand-in would serve a broken shell.
+- A new `MAITY_DASHBOARD` switch: one more setting in the contract's list, the overview and the
+  docs, for what one value of the existing setting already says.
+- Leaving the hub and documenting "no effect": the chart would offer a switch that does nothing.
