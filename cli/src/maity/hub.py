@@ -462,7 +462,7 @@ def get_text(url: str, timeout: float = 30.0) -> str:
     try:
         with opener().open(request, timeout=timeout) as response:
             body: bytes = response.read()
-            return body.decode(_charset(response.headers, safe_url(url)), errors="replace")
+            return _decode(body, response.headers, safe_url(url))
     except urllib.error.HTTPError as exc:
         raise _error_from(exc, safe_url(url)) from exc
     except (OSError, http.client.HTTPException) as exc:
@@ -480,10 +480,25 @@ def _charset(headers: Message, where: str) -> str:
     except LookupError:
         known = False
     if not known:
-        raise HubError(
-            f"the answer from {where} names an unknown charset ({onboarding.inline(charset)})"
-        )
+        raise _unknown_charset(where, charset)
     return charset
+
+
+def _unknown_charset(where: str, charset: str) -> HubError:
+    return HubError(
+        f"the answer from {where} names an unknown charset ({onboarding.inline(charset)})"
+    )
+
+
+def _decode(body: bytes, headers: Message, where: str) -> str:
+    """A text answer's body as text, in the charset it names (`_charset`). A text encoding
+    whose decode still fails is refused the same way: idna refuses `errors="replace"` and
+    undefined refuses any decode, both with a UnicodeError (tsk-ax5wn8f3mjfs)."""
+    charset = _charset(headers, where)
+    try:
+        return body.decode(charset, errors="replace")
+    except (LookupError, UnicodeError) as exc:
+        raise _unknown_charset(where, charset) from exc
 
 
 def unreached(where: str, exc: OSError | http.client.HTTPException) -> HubError:
@@ -832,5 +847,4 @@ def _json_or_text(response: Any) -> Any:
     kind = response.headers.get_content_type()
     if kind == "application/json" or kind.endswith("+json"):
         return json.loads(answer)
-    charset = _charset(response.headers, "the hub")
-    return Text(answer.decode(charset, errors="replace"), kind)
+    return Text(_decode(answer, response.headers, "the hub"), kind)

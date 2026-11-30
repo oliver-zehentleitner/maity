@@ -73,13 +73,16 @@ def test_the_pairing_exchange_drops_an_attached_name_or_id_of_another_shape(
         ("x-nope", b"x"),
         ("base64", b"eA=="),
         ("rot13", b"x"),
+        ("idna", b"x"),
+        ("undefined", b"x"),
     ],
 )
 def test_an_answer_s_charset_is_used_and_an_unknown_one_is_refused_with_an_error(
     charset: str | None, body: bytes
 ) -> None:
     """A charset Python does not know is a HubError, not a LookupError out of the decode, and
-    so is a codec it knows that is no text encoding (base64, rot13); none named is utf-8."""
+    so is a codec it knows that is no text encoding (base64, rot13) and a text encoding whose
+    decode fails (idna, undefined: a UnicodeError); none named is utf-8."""
 
     class Answer:
         headers = email.message.Message()
@@ -88,8 +91,42 @@ def test_an_answer_s_charset_is_used_and_an_unknown_one_is_refused_with_an_error
             return body
 
     Answer.headers["Content-Type"] = "text/plain" + (f"; charset={charset}" if charset else "")
-    if charset in ("x-nope", "base64", "rot13"):
+    if charset in ("x-nope", "base64", "rot13", "idna", "undefined"):
         with pytest.raises(hub.HubError, match=rf"names an unknown charset \({charset}\)"):
             hub._json_or_text(Answer())
         return
     assert hub._json_or_text(Answer()).body == "caf\xe9"
+
+
+@pytest.mark.parametrize("charset", ["idna", "undefined", "base64"])
+def test_the_hub_help_in_a_charset_that_cannot_decode_is_a_clean_error(
+    charset: str,
+    fake: fakehub.FakeHub,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`maity help --hub` reads the help through `get_text`: a charset it cannot decode in is
+    the one error line, not a traceback."""
+    monkeypatch.setenv("MAITY_STATE_DIR", str(tmp_path / "no-state"))  # before a join
+    fake.help_type = f"text/plain; charset={charset}"
+    assert cli.main(["help", "--hub", fake.url]) != cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert f"names an unknown charset ({charset})" in captured.err
+    assert "Traceback" not in captured.out + captured.err
+
+
+@pytest.mark.parametrize("charset", ["idna", "undefined", "base64"])
+def test_a_text_answer_in_a_charset_that_cannot_decode_is_a_clean_error(
+    charset: str, joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`maity api` reads a text answer through `_json_or_text`: the same error line."""
+    fake.routes[("GET", "/api/v1/projects/oliver/maity/rules")] = lambda s: (
+        200,
+        b"x",
+        {"Content-Type": f"text/markdown; charset={charset}"},
+    )
+    assert cli.main(["api", "GET", "/projects/oliver/maity/rules"]) != cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert f"names an unknown charset ({charset})" in captured.err
+    assert "Traceback" not in captured.out + captured.err

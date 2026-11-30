@@ -243,7 +243,11 @@ def _writable(path: Path) -> bool:
 def _preflight(state_dir: Path, new_config: Path | None) -> None:
     """Everything that would make storing the result fail, checked before the code is
     spent: the exchange is single use, and its credential exists nowhere else."""
-    if state.has_credential(state_dir):
+    try:
+        held = state.has_credential(state_dir)
+    except state.StateError as exc:  # a link in place of the state or credential
+        raise Refused(str(exc)) from None
+    if held:
         raise Refused(
             f"{state_dir} already holds a runner credential. To pair again, move that file "
             "away first (a re-pair revokes it at the exchange); to replace the runner, "
@@ -450,7 +454,12 @@ def _check_state(report: Report, cfg: config.Config) -> None:
         report.error(f"state_dir {directory} does not exist; run `maity runner pair` first")
         return
     _private(report, directory, "state_dir")
-    if state.has_credential(directory):
+    try:
+        held = state.has_credential(directory)
+    except state.StateError as exc:  # a link in place of the state or credential
+        report.error(str(exc))
+        return
+    if held:
         _private(report, state.credential_path(directory), "credential")
     else:
         report.error(f"no runner credential in {directory}; run `maity runner pair` first")

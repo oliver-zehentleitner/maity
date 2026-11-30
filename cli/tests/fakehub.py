@@ -104,6 +104,7 @@ class FakeHub:
     # (status, code, details[, message]) the join exchange answers instead of a credential
     join_error: tuple[Any, ...] | None = None
     help_text: str = "# Maity help\n"  # what GET /api/v1/help answers
+    help_type: str = "text/plain; charset=utf-8"  # and the Content-Type it answers with
 
     def signed(self) -> list[Seen]:
         return [s for s in self.seen if s.headers.get("authorization", "").startswith("Maity-HMAC")]
@@ -121,10 +122,12 @@ def _handler(hub: FakeHub) -> type[BaseHTTPRequestHandler]:
             else:
                 data = json.dumps(payload).encode()
                 ctype = "application/json"
+            headers = dict(headers or {})
+            ctype = headers.pop("Content-Type", ctype)  # a route may name its own type
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
-            for k, v in (headers or {}).items():
+            for k, v in headers.items():
                 self.send_header(k, v)
             if status >= 400 and isinstance(payload, dict) and payload["error"]["code"]:
                 self.send_header("Maity-Error", payload["error"]["code"])
@@ -191,7 +194,7 @@ def _handler(hub: FakeHub) -> type[BaseHTTPRequestHandler]:
                 self.end_headers()
                 return None
             if path == "/api/v1/help":
-                return self._send(200, hub.help_text)
+                return self._send(200, hub.help_text, {"Content-Type": hub.help_type})
             if path == "/api/v1/health":
                 return self._send(200, {"status": "ok"})
             if path == f"/api/v1/runners/pair/{PAIR_TOKEN}" and self.command == "POST":

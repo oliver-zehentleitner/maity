@@ -198,8 +198,9 @@ an entry's owner, for group members as for others.
   directories would refuse setups that work today; the card asks for the
   state directory's own checks.
 - Checking every ancestor up to the home directory: the standard paths
-  lie under the home (`~/.local/state/maity`) or in the clone's `.git`, so
-  the parent check already covers the directory a rename there would use.
+  lie under the home (`~/.local/state/maity`) or in the clone's `.git`, and
+  the check covers the direct parent only, the directory in which a rename
+  replaces the state directory itself; a rename further up is not checked.
 - Reading through file descriptors throughout, as `read_placed` does for a
   runner's clone: a descriptor walk for every state read is a larger
   change than the card. The risk left is a writable ancestor together with

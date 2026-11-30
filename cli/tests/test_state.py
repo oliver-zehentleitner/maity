@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from conftest import assert_private, posix
 
-from maity import state
+from maity import cli, state
 
 
 def mode(path: Path) -> int:
@@ -317,6 +317,37 @@ def test_a_dangling_link_as_a_state_file_is_refused_not_taken_for_absence(
             state.read_credential(directory)
         else:
             state.load_state(directory)
+
+
+@posix
+@pytest.mark.parametrize("target", ["dangling", "file"])
+def test_a_credential_link_is_refused_by_the_check_for_a_credential(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    target: str,
+) -> None:
+    """Review A2928: `has_credential` refuses a link as `read_credential` does, so a command
+    says the link is refused, not that the clone has not joined; the hint that scans the
+    state home for other hubs passes over it."""
+    directory = tmp_path / "s"
+    state._ensure_dir(directory)
+    real = tmp_path / "real"
+    if target == "file":
+        state.write_credential(real, state.Secret("tok"))
+    (directory / state.CREDENTIAL_FILE).symlink_to(real / state.CREDENTIAL_FILE)
+    with pytest.raises(state.StateError, match="is a symbolic link"):
+        state.has_credential(directory)
+    monkeypatch.setenv(state.STATE_DIR_ENV, str(directory))
+    assert cli.main(["api", "GET", "/me"]) != cli.EXIT_OK
+    captured = capsys.readouterr()
+    assert "is a symbolic link" in captured.err
+    assert "has not joined" not in captured.err and "Traceback" not in captured.err
+    home = tmp_path / "home"
+    monkeypatch.setenv("XDG_STATE_HOME", str(home))
+    (home / "maity").mkdir(parents=True)
+    (home / "maity" / "h.example").symlink_to(directory)
+    assert state.other_hub_hosts("x.example") == []
 
 
 @posix

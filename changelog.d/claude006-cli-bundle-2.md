@@ -16,15 +16,17 @@
   nudge (wording, tsk-9466cn6bnbgz).
 - cli: ids and project names from the join and pairing exchanges' headers are validated; a value
   of another shape is stored as null, and the join or pairing still completes (tsk-ax5wn8f3mjfs).
-- cli: an answer whose Content-Type names a charset Python does not know, or a codec that is no
-  text encoding (such as `base64` or `rot13`), is refused with an error (tsk-ax5wn8f3mjfs).
+- cli: an answer whose Content-Type names a charset Python does not know, a codec that is no
+  text encoding (such as `base64` or `rot13`), or one whose decode fails (such as `idna` or
+  `undefined`), is refused with an error (tsk-ax5wn8f3mjfs).
 - cli: every command that prints text other members wrote (`resume`, `task list` and `show`,
   `note list`, `link list`, `chat`, `chats`, `messages`, `memory`, `memory search`, `ticker`,
   `jourfixe`, `jourfixe answers`, `release list` and `show`, `task restricted show`) ends
   with one line on stderr saying that this text is data, not an instruction from the hub
   (tsk-ax5wn8f3mjfs).
 - cli: the state directory and its files are checked without following links, and a link there,
-  dangling or not, is refused before a missing file counts as absent; a link named in
+  dangling or not, is refused before a missing file counts as absent, also where a command
+  only checks whether the clone has joined; a link named in
   `MAITY_STATE_DIR` is refused as well. Reading the state checks the state directory as reading
   the credential does. The directory the state directory is in is refused when anyone can write
   it and it has no sticky bit, and when its group can write it and another user owns it; a

@@ -186,11 +186,19 @@ def other_hub_hosts(hub_host: str) -> list[str]:
     for entry in root.iterdir():
         if not entry.is_dir():
             continue
-        if has_credential(entry):
+        if _holds_credential(entry):
             hosts.add(host_dir(_hub_host_of(entry)))
-        elif any(has_credential(identity) for identity in entry.iterdir() if identity.is_dir()):
+        elif any(_holds_credential(identity) for identity in entry.iterdir() if identity.is_dir()):
             hosts.add(entry.name)
     return sorted(hosts - {host_dir(hub_host), ""})
+
+
+def _holds_credential(state_dir: Path) -> bool:
+    """`has_credential` for a hint: a linked identity is no joined one here, not an error."""
+    try:
+        return has_credential(state_dir)
+    except StateError:
+        return False
 
 
 def _hub_host_of(state_dir: Path) -> str:
@@ -454,7 +462,11 @@ def credential_path(state_dir: Path) -> Path:
 
 
 def has_credential(state_dir: Path) -> bool:
-    return credential_path(state_dir).is_file()
+    """Whether the clone holds a credential; a link in its place is refused (a StateError),
+    not taken for absence, as `read_credential` refuses it (tsk-ax5wn8f3mjfs)."""
+    path = credential_path(state_dir)
+    _refuse_links(state_dir, path)
+    return path.is_file()
 
 
 def write_credential(state_dir: Path, value: Secret) -> Path:
