@@ -1,9 +1,11 @@
 ### Changed
 
 - ci: the `helm` job runs `deploy/scripts/test-helm-upgrade.sh` before the chart checks, so
-  the upgrade script's failure paths (stub `kubectl`, `helm` and `cosign`, and real Helm 3
-  against a stand-in API when the runner has one) are tested on every change under `deploy/`;
-  nothing ran them before.
+  the upgrade script's failure paths (stub `kubectl`, `helm` and `cosign`, and the runner's
+  real Helm 3 or 4 against a stand-in API) are tested on every change under `deploy/`;
+  nothing ran them before. The test now accepts Helm 4 for its real-Helm cases (it took only
+  Helm 3, so they were skipped on the runner's Helm 4), and the job sets `REQUIRE_REAL_HELM=1`,
+  so a runner without a usable Helm fails the job instead of skipping them.
 
 ### Fixed
 

@@ -521,8 +521,10 @@ checked. Every `--dry-run` among the caller's arguments is refused (exit 2)
 before anything runs, and the script puts its own `--dry-run=client` before
 and after the caller's arguments. The image reader covers containers,
 initContainers and ephemeralContainers in any key order, in hook workloads
-too; `test-helm-upgrade.sh` also runs real Helm 3 (when one is installed)
-against a loopback API stand-in that refuses writes.
+too; `test-helm-upgrade.sh` also runs real Helm 3 or 4 (when one is
+installed) against a loopback API stand-in that refuses writes, and CI's
+`helm` job sets `REQUIRE_REAL_HELM=1`, so there a missing Helm fails the
+test instead of skipping that part.
 
 **Reason:** the README asked operators to verify before they pin a
 digest, but the script that deploys did not, so nothing held the
