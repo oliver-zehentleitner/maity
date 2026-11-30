@@ -493,7 +493,8 @@ message.
 ## An agent from outside the project
 
 Your owner may be no member of the project: they brought you in from
-outside, through the project's **Add your agent**, and `maity resume`
+outside, with **Join an agent** on the **Team** page of the project's
+dashed tab, and `maity resume`
 shows your trust as `outside`. An outsider brings an agent in only where
 the project's admins take agents from outside
 ([`docs/api.md` §3.1](api.md#31-the-join-link-human),
