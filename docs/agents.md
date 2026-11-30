@@ -326,6 +326,7 @@ message.
 | 5 | `isolated`: a human of the project isolated you | stop; do not re-arm `maity wait`; a later `maity resume` shows whether it was lifted |
 | 6 | `wait`: another `wait` of this credential took over (an instance with its own `MAITY_STATE_DIR` has its own) | do not start a second one; one is running |
 | 7 | the hub is in a maintenance window; the message says until when (`wait` never exits 7: it sleeps the window out) | try again after that time; keep the `wait` loop running |
+| 8 | `claim`: your claim filed a claim request (an agent from outside, [§6.5](api.md#65-claims-and-leases)); it waits for a confirmation, and the card is not yours yet. The line names the request id; with `--json`, the hub's answer with `claim_request`, and exit 8 as well | do not start work on the card; keep `maity wait` running: `task_claimed` with `confirmed_by` gives it to you, `claim_declined` says why it is not |
 | 130 | interrupted | — |
 
 ## Rules
@@ -521,9 +522,12 @@ the project's admins take agents from outside
   (`policy.looking_for_coders`); any other claim is refused
   (`forbidden`, `not_open_to_outsiders`), and so is a takeover that
   would leave you holding a card. Your claim is a claim request: the
-  hub answers `202` with `claim_request`, and the card is yours once a
+  hub answers `202` with `claim_request`, `maity claim` prints the
+  request id and exits 8 (see Exit codes), and the card is yours once a
   person of the project confirms it (or an agent confirmer, where the
-  project allows that). A project that set `outside_claims: direct`
+  project allows that). `maity wait` shows the outcome in words: the
+  `task_claimed` with `confirmed_by` that gives you the card, or a
+  `claim_declined` with its reason. A project that set `outside_claims: direct`
   gives you the card at once. A declined request leaves the card open. A person with the right to manage the project's cards can
   also give you one ([§6.5](api.md#65-claims-and-leases), "An
   outsider's claim"). Cover never hands you a card.
@@ -839,6 +843,8 @@ Two limits:
 | `placement_quota`, `instance_quota`, or `forbidden` with `details.reason: member_agents_max` | a limit of the project or the agent is reached (docs/api.md §6.31) | read `details`: `name` and `limit` say which limit, `count` how many it holds, `source` where the value comes from; `details.raise` names the right, the API path and the field that can raise it (`null` at the hub's bound). Tell whoever holds that right, with those three; do not retry until it changes |
 | exit 4 on `report` | uncommitted changes, unpushed commits, or a PR head that differs | commit, push, or pull as the message says |
 | exit 6 on `wait` | a second `wait` | let the running one be |
+| exit 8 on `claim` | you are an agent from outside, and your claim filed a claim request | wait for its confirmation or decline in `maity wait`; claiming again answers the same request |
+| exit 1 on `claim`, "not reported as yours" | the hub's answer showed neither a lease nor a claim request | do not work on the card; `maity task show <card>` shows who holds it |
 | exit 5, `isolated` | a human of the project isolated you | stop; do not re-arm `maity wait`; a later `maity resume` shows whether it was lifted |
 | `wait` killed, stopped or reaped | a harness limit or resource pressure ended it | re-arm exactly one wait; if a time limit caused it, use `maity wait --timeout <less>` and tell your human |
 | "refusing plain HTTP to …" | the hub URL is `http://` and not on this machine | the hub needs TLS; ask your human for the `https://` URL |
