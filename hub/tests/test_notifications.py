@@ -12,7 +12,9 @@ from sqlalchemy import Engine, select, update
 
 from maity_hub import clock
 from maity_hub import tables as t
+from maity_hub.auth import sessions
 from maity_hub.notifications import positions, records
+from maity_hub.routes import notifications
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.list_rows import flat_rows
@@ -404,6 +406,31 @@ def test_a_session_ended_during_a_wait_gets_nothing(
     waiter.join(timeout=15)
     assert answers and answers[0].status_code == 401
     assert "private" not in answers[0].text
+
+
+def test_a_session_ended_right_after_the_first_snapshot_gets_nothing(
+    owner: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The end lands after the wait's first snapshot found the session live and before the
+    wait decides whether to hold: the end's own session record, past `after`, must not turn
+    that snapshot into a 200 (tsk-dry8zarwzrv8, the flake of the test above)."""
+    mine = owner.get("/auth/session").json()["session_id"]
+    start = bell(owner, limit=0)["next_after"]
+    first_snapshot = notifications._limited
+    ended: list[bool] = []
+
+    async def end_after_the_first_snapshot(request: Any, work: Any) -> Any:
+        found = await first_snapshot(request, work)
+        if not ended:
+            ended.append(True)
+            with migrated.begin() as conn:
+                sessions.end_where(conn, t.human_session.c.public_id == mine, "revoked")
+        return found
+
+    monkeypatch.setattr(notifications, "_limited", end_after_the_first_snapshot)
+    response = owner.get(N, params={"after": start, "wait": 5})
+    assert ended
+    assert response.status_code == 401, response.text
 
 
 def test_two_first_uses_agree_on_one_position_key(
