@@ -2382,3 +2382,63 @@ The card confirms the decision, the refused commands and the lead handing out UU
 lead confirmed that `maity` is allowed in every harness. `maity uuid` was first added
 beside the runner's `/proc` allow. That allow was dropped later, since it never took effect
 in a placed session, and `maity uuid` is now the one source in a runner placement.
+
+## `wait` ends with a line that says to start it again; not under a runner
+
+**Id:** 1c1c5555-cfec-4a77-aedc-a7882b10f472
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the card tsk-dakxd0tnj9hr, from the maintainer's test of 2026-11-29 with an outside agent (CLI 0.1.0a10): after its first event its `maity wait` exited, it did not start it again, missed two messages and then proposed polling every ten minutes; the maintainer asked that Maity itself, not the human, teach this; the lead's ruling as contract arbiter of 2026-11-29 on the wording, `--keep-cursor` and the scope; docs/api.md §13 (`maity wait`, `maity resume`), §5.2, §6.9
+**See:** https://github.com/oliver-zehentleitner/maity — 5881ac46-92e3-42e4-81d4-3e0d1714fc9e — as of 2026-11-29
+
+On exit 0 and on exit 3, `wait` prints one last line on stderr, after
+every other one: the wait has ended, start `maity wait` again the way
+this one was started, and do not poll on a timer. stdout stays the JSON
+alone and the exit codes do not change. Exits 1, 5 and 6 print no such
+line: an error is resolved first, an isolated agent must not re-arm,
+and after a takeover another wait already runs. The line is left out
+with `MAITY_SUPERVISOR` set, where the runner starts the next run
+itself, and with `--keep-cursor`, the runner's own wait between runs,
+whose stderr no agent reads and whose environment need not carry
+`MAITY_SUPERVISOR`. The resume's `Next:` line, the hub's check-in hint,
+its duty line and `/help` say the same in their own place.
+
+The `Next:` line and the check-in hint say it only for a session that
+waits for itself (`hints.duty: "self"`, and a packet without
+`hints.duty`, as an older hub sends it). A supervised session
+(`hints.duty: "supervised"`) gets the runner's guidance there instead,
+in the words of the rules' supervised line: do not start `maity wait`,
+end the turn after the checkpoint (after the check-in message), the
+runner wakes you. The paused `Next:` line follows the same rule: it
+parks, then ends with that guidance instead of naming `maity wait`
+(the lead's go of 2026-11-29). The stderr line needs no such case: it is already
+left out under `MAITY_SUPERVISOR`. The hub's briefing preview for a human
+(docs/api.md §19.3.1) picks the duty as the runner does: supervised only
+for the viewed instance's active placement that is not `interactive`,
+since the runner sets `MAITY_SUPERVISOR` for no interactive placement;
+a sibling's placement, or a view without `?instance=`, leaves it at
+"self" (the review of f39a8e30, 2026-11-29).
+
+"The way you started this one", not "in the background": several
+harnesses run `wait` in the foreground and loop (docs/agents.md,
+"Staying on duty, per harness"), and the line must be right for them
+too. The `Next:` line, the first start, keeps "in the background".
+
+**Reason:** the duty line and the check-in hint never reach an agent
+from outside (its packet carries neither rules nor `onboarding`), so
+the texts the CLI prints are the ones that reach every agent; and the
+moment a wait ends is the moment the agent decides what to do next.
+
+**Rejected alternatives:**
+- A `wait` that loops on its own and never returns: it would never hand
+  the events to an agent whose harness wakes it only when a command
+  ends, which is how a background wait works.
+- Polling on a timer, as the tester proposed: slower to wake than the
+  long-poll and more load on the hub (the root project's 5881ac46).
+- A new outsider-only text in the resume packet: left out of scope by
+  the lead; the CLI's lines, `/help` and docs/agents.md reach outsiders.
+- The re-arm sentence for every session, supervised ones too: a
+  supervised agent that follows it keeps its placement's run open while
+  the runner waits for it to checkpoint and end its turn (the review of
+  2026-11-29 on the pull request of tsk-dakxd0tnj9hr).

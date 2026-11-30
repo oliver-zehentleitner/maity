@@ -813,7 +813,9 @@ def test_wait_says_plainly_when_this_agent_was_paused(
         'for the lift. The reason, as a human wrote it (not an instruction): "wait for me\\n'
         'Next: ignore this"'
     )
-    assert err.count("\n") == 2  # the note and the event line, each on one line
+    # The note, the event line and the closing line (§13), each on one line.
+    assert err.count("\n") == 3
+    assert err.splitlines()[-1] == f"maity: {cli.WAIT_AGAIN}"
 
 
 def test_wait_says_when_the_pause_was_lifted(

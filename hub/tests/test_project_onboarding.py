@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select
 
+from maity_hub import onboarding
 from maity_hub import tables as t
 from maity_hub.db import downgrade, migrate
 from tests import factory, flow
@@ -37,10 +38,36 @@ def test_default_checkin_and_no_briefing(owner: flow.Human, make_client: ClientF
     assert packet["onboarding"]["check_in_with"]["member_id"] == owner.id
     assert packet["onboarding"]["check_in_with"]["kind"] == "human"
     assert "before taking any work" in packet["onboarding"]["instruction"]
+    # The answer comes through a wait, which ends after every wake (tsk-dakxd0tnj9hr).
+    assert packet["onboarding"]["instruction"].endswith(
+        "say that you joined and ask how to start. The answer reaches you through maity "
+        "wait, which ends after every wake: start it again each time, never poll on a timer."
+    )
     assert put(owner, {}).status_code == 200
     assert "onboarding" not in agent.resume().json()
     assert put(owner, None).status_code == 200
     assert agent.resume().json()["onboarding"]["check_in_with"]["member_id"] == owner.id
+
+
+def test_a_supervised_first_resume_is_told_the_runner_wakes_it(
+    owner: flow.Human, make_client: ClientFactory
+) -> None:
+    """A runner starts the next run itself (§15.11): the check-in of a supervised session says
+    to end the turn, not to start a wait again (tsk-dakxd0tnj9hr)."""
+    agent = flow.agent(make_client, owner)
+    packet = agent.resume(supervisor="maity-runner/0.1.0").json()
+    assert packet["hints"]["duty"] == "supervised"
+    assert packet["onboarding"]["check_in_with"]["member_id"] == owner.id
+    instruction = packet["onboarding"]["instruction"]
+    assert instruction.endswith(
+        "say that you joined and ask how to start. Do not start maity wait. When you have "
+        "sent it, end your turn: the runner wakes you with the answer."
+    )
+    assert "start it again" not in instruction and "poll" not in instruction
+    # The same member resuming for itself keeps the wait it starts again.
+    plain = agent.resume().json()
+    assert plain["hints"]["duty"] == "self"
+    assert plain["onboarding"]["instruction"].endswith(onboarding.CHECK_IN_SELF)
 
 
 def test_metadata_versions_reset_and_no_text_in_events(owner: flow.Human, migrated: Engine) -> None:

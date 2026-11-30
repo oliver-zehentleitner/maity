@@ -154,7 +154,8 @@ def test_identity_project_rules_and_next_step() -> None:
     assert "Members: agent-a [agt-a] (admin coder, online)" in text
     assert text.rstrip().endswith(
         "Next: start maity wait in the background and keep working from what "
-        "it returns. Do not wait for your human in the terminal."
+        "it returns. It ends after every wake: start it again each time, never poll on a "
+        "timer. Do not wait for your human in the terminal."
     )
 
 
