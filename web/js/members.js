@@ -743,13 +743,7 @@ window.Maity = window.Maity || {};
   // public project gets the same button where the project takes agents from outside (below,
   // `outsiderJoin`). Returns the nodes.
   M.teamHead = (ctx, chosen) => {
-    if (M.trust.outsider(ctx)) {
-      const note = h("span", { class: "muted outsider-reason" });
-      const slot = h("div", { class: "outsider-join-slot" });
-      const head = M.pageHead({ title: M.t("members.title"), note, actions: [], tabs: M.teamTabs(ctx, chosen) });
-      outsiderJoin(ctx, head.querySelector(".page-head-actions"), note, slot);
-      return [head, slot];
-    }
+    if (M.trust.outsider(ctx)) return M.outsiderHead(ctx, { title: M.t("members.title"), tabs: M.teamTabs(ctx, chosen) });
     const inviteUser = ctx.canAdmin && ctx.me.kind === "human"
       ? h("a", { class: "button primary members-invite-user", href: "/invite?project=" + encodeURIComponent(ctx.slug) }, M.t("members.invite_user")) : null;
     const { memberAdds, mayAdd } = M.bringing(ctx);
@@ -770,8 +764,8 @@ window.Maity = window.Maity || {};
   // outsider mode) into `actions`, its form into `slot` under the head; for `limit` and `blocked`
   // the reason in `note`; otherwise, and when the read fails (a hub without the route included),
   // nothing. A page drawn again meanwhile has its own head: this answer then lands in nodes no
-  // longer shown, and is harmless there.
-  async function outsiderJoin(ctx, actions, note, slot) {
+  // longer shown, and is harmless there. `started` as M.joinButton's.
+  async function outsiderJoin(ctx, actions, note, slot, started) {
     if (ctx.me.kind !== "human" || !M.join) return;
     let answer;
     try {
@@ -785,10 +779,25 @@ window.Maity = window.Maity || {};
       if (Object.hasOwn(OUTSIDER_REASONS, answer.reason || "")) note.textContent = OUTSIDER_REASONS[answer.reason](answer);
       return;
     }
-    const joining = M.joinButton(ctx, { outsider: { roles } });
+    // The form's last part then starts the agent on a runner of their own (js/placements.js
+    // `startOffered`; §3.1 "An outsider's agent on their own runner", tsk-s80r0zyp5ya3).
+    ctx.outsiderJoins = true;
+    const joining = M.joinButton(ctx, { outsider: { roles }, started });
     append(actions, joining.el);
     append(slot, joining.slot);
   }
+
+  // An outsider's page head: the title, the reason beside it where there is one, Join an agent at
+  // the right end (`outsiderJoin`), the tabs under them. The Team page's, and the Agents page's
+  // for an outsider who manages their agent there (js/agents-page.js, tsk-s80r0zyp5ya3): one
+  // button, one place. spec: { title, titleId, tabs, started }. Returns the nodes.
+  M.outsiderHead = (ctx, spec) => {
+    const note = h("span", { class: "muted outsider-reason" });
+    const slot = h("div", { class: "outsider-join-slot" });
+    const head = M.pageHead({ title: spec.title, titleId: spec.titleId, note, actions: [], tabs: spec.tabs });
+    outsiderJoin(ctx, head.querySelector(".page-head-actions"), note, slot, spec.started);
+    return [head, slot];
+  };
 
   M.views.members = async function (ctx, root, args) {
     if (args && args[0] && M.memberPage) { await M.memberPage.page(ctx, root, args[0], args[1], args[2]); return; }
