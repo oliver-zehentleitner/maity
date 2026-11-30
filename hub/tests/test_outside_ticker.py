@@ -8,19 +8,21 @@ review round of PR 2278 and the lead's rulings of 2026-11-30)."""
 from __future__ import annotations
 
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, func, select
 
-from maity_hub import clock, public_snapshot
+from maity_hub import clock, events, merged, not_listening, public_snapshot
 from maity_hub import tables as t
-from tests import factory
+from maity_hub.views import principal_id
+from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.test_bridge_calls import Calls
 from tests.test_outside_agent_reads import Team, _gone, _seen_public, _ticker_seqs
 from tests.test_outside_agent_reads import labels as labels  # noqa: F401  (fixtures)
 from tests.test_outside_agent_reads import team as team  # noqa: F401
-from tests.test_outsider_join import P
+from tests.test_outsider_join import P, _row
 from tests.test_outsider_join import make_client as make_client  # noqa: F401
 from tests.test_outsider_join import on as on  # noqa: F401
 from tests.test_outsider_join import outsider as outsider  # noqa: F401
@@ -196,3 +198,49 @@ def test_a_bridge_reading_for_an_outside_agent_reads_no_ticker_item(
     itself = Calls(make_client(), served)
     assert seq in _ticker_seqs(itself.get(f"{P}/ticker"))
     assert itself.get(f"{P}/events/{seq}").status_code == 200
+
+
+def test_a_batch_with_a_merge_and_a_ticker_item_wakes_the_outside_agent_by_neither(
+    team: Team, make_client: ClientFactory
+) -> None:
+    """§2.3 and §17.5 in one read: the `task_merged` under `done_authority: reviewer` (the
+    outside flag `events.merge_reader_outside` asks, tsk-4bfgr4q6zz3x) and a page-shown ticker
+    item stored with a waking reason for the outside agent. The outside agent reads the item and
+    is woken by neither, on `read_waking` and in the not-listening check; a member reviewer named
+    by the same item is woken by both, so neither rule holds back the other."""
+    project_id = _seen_public(team.engine)
+    reviewer = flow.agent(make_client, team.owner, role="reviewer")
+    with events.transaction(team.engine) as conn:
+        cursor = int(conn.execute(select(func.max(t.event.c.seq))).scalar_one())
+        events.emit(
+            conn,
+            project_id,
+            "task_merged",
+            merged.AUTHORITY["reviewer"],
+            {"done_authority": "reviewer", "closed": False},
+        )
+    reasons = [
+        {"member_id": who.id, "why": ["area_owner:/"], "wake": True, "muted": False}
+        for who in (team.agent, reviewer)
+    ]
+    seq = _stored(
+        team.engine,
+        project_id,
+        _merge("hub: both at once", reasons=reasons),
+        audience=["all", f"member:{team.agent.id}", f"member:{reviewer.id}"],
+    )
+    both = {"task_merged", "ticker"}
+    readers = [(_row(team.engine, a.id), w) for a, w in ((team.agent, set()), (reviewer, both))]
+    with team.engine.connect() as conn:
+        for row, woken in readers:
+            agent = row.agent_id
+            who = principal_id(conn, row.id)
+            assert who is not None
+            waking, _ = events.read_waking(conn, project_id, row, who, cursor, 50)
+            assert {r.kind for r in waking} == woken, (agent, [r.kind for r in waking])
+            read, _, _ = events.read(conn, project_id, row, who, cursor, 50)
+            assert seq in {r.seq for r in read}, agent  # the item reads either way
+            session = SimpleNamespace(acknowledged_seq=cursor)
+            credential = SimpleNamespace(dormant_since=None, instance=None, id=None)
+            waiting = not_listening.oldest_waiting(conn, session, row, credential)
+            assert (waiting.kind if waiting else None) == ("task_merged" if woken else None), agent
