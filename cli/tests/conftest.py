@@ -156,9 +156,9 @@ def isolate_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """No test sees the developer's git config, the shell's git or proxy variables, a
-    MAITY_STATE_DIR or a placement from the shell, and none writes into the developer's home:
-    an interactive Claude Code launch records the clone's folder trust in ~/.claude.json
-    (runner/trust.py)."""
+    MAITY_STATE_DIR, a placement or a runner's MAITY_SUPERVISOR from the shell, and none
+    writes into the developer's home: an interactive Claude Code launch records the clone's
+    folder trust in ~/.claude.json (runner/trust.py)."""
     home = tmp_path / "isolated-home"  # not `home`: tests make their own
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
@@ -166,6 +166,8 @@ def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # Nor a placement of the shell's: a test that wants one sets it (`placed`).
     monkeypatch.delenv("MAITY_PLACEMENT", raising=False)
     monkeypatch.delenv("MAITY_GIT_PRIVATE", raising=False)
+    # Nor the shell's runner supervision: under it `wait` leaves out its closing line (§13).
+    monkeypatch.delenv("MAITY_SUPERVISOR", raising=False)
     isolate_git(monkeypatch)
     isolate_proxy(monkeypatch)
     # Nor the host's managed Claude Code settings (runner/capabilities.claude_hooks_off).
