@@ -184,6 +184,35 @@ with _tempfile.TemporaryDirectory() as tree:
     check.findings.clear()
     check.I18N, check.ROOT = saved_i18n, saved_root
 
+# --family: one key family's words per language, English first, plural forms on one line.
+FAMILY = {
+    "de": {"a.security": "Sicherheit", "b.security": "Schutz", "a.plain": "Schlicht"},
+    "en": {"a.security": "Security", "b.security": "Security", "a.plain": "Plain",
+           "c.security": {"one": "{count} key", "other": "{count} keys"}},
+    "ja": {"a.plain": "プレーン"},
+}
+expect(check.family_lines("*.security", FAMILY) == [
+    "en", "  a.security  Security", "  b.security  Security", "  c.security  {count} key | {count} keys",
+    "de", "  a.security  Sicherheit", "  b.security  Schutz"], "--family: each language's words of the family, English first")
+expect(check.family_lines("*.nothing", FAMILY) == [], "--family: a glob nothing matches lists nothing")
+import contextlib as _contextlib  # noqa: E402
+import io as _io  # noqa: E402
+import json as _json  # noqa: E402
+
+with _tempfile.TemporaryDirectory() as tree:
+    saved_i18n = check.I18N
+    check.I18N = tree
+    for _lang, _data in FAMILY.items():
+        Path(tree, _lang + ".json").write_text(_json.dumps(_data), encoding="utf-8")
+    Path(tree, "de.meta.json").write_text("{}", encoding="utf-8")
+    check.findings.clear()
+    _out = _io.StringIO()
+    with _contextlib.redirect_stdout(_out):
+        _found, _none, _bare = check.main(["--family", "*.security"]), check.main(["--family", "x.*"]), check.main(["--family"])
+    expect((_found, _none, _bare) == (0, 1, 2) and "  b.security  Schutz" in _out.getvalue() and not check.findings,
+           "--family: reads the catalogs, not their meta files; 1 when nothing matches, 2 without a glob")
+    check.I18N = saved_i18n
+
 
 def glossary(lang, text, english):
     return check.glossary_problems(lang, {"k.t": text}, {"k.t": english}, fixed, address)

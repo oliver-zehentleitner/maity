@@ -8,6 +8,9 @@
     python3 tools/check.py --release also fail on a translation that lacks a
                                      key or follows an older English text
     python3 tools/check.py --missing de  the keys `de` lacks or has out of date
+    python3 tools/check.py --family '*.security'  per language, the key and
+                                     text of each key the glob matches, so
+                                     two words for one term show before review
 
 What is checked:
 
@@ -54,6 +57,7 @@ What is checked:
 - all text files: no tabs, no trailing whitespace, final newline.
 """
 
+import fnmatch
 import glob
 import hashlib
 import importlib.util
@@ -801,6 +805,28 @@ def list_gaps(lang):
     for key in stale:
         print("stale   " + key)
     return 0
+
+
+def family_lines(pattern, catalogs):
+    """Per language, English first, the key and text of each key matching the glob (`*.security`),
+    so two words for one term stand side by side before review. Plural forms are joined by " | "."""
+    lines = []
+    for lang in sorted(catalogs, key=lambda lang: (lang != "en", lang)):
+        keys = sorted(k for k in catalogs[lang] if fnmatch.fnmatchcase(k, pattern))
+        if keys:
+            lines.append(lang)
+        for key in keys:
+            entry = catalogs[lang][key]
+            lines.append("  %s  %s" % (key, entry if isinstance(entry, str) else " | ".join(map(str, entry.values()))))
+    return lines
+
+
+def list_family(pattern):
+    names = sorted(f for f in os.listdir(I18N) if f.endswith(".json") and not f.endswith(I18N_META))
+    catalogs = {name[:-len(".json")]: load_catalog(os.path.join(I18N, name)) or {} for name in names}
+    lines = family_lines(pattern, catalogs)
+    print("\n".join(lines) if lines else "no key matches %r" % pattern)
+    return 0 if lines else 1
 
 
 def placeholder_counts(text):
@@ -1748,6 +1774,12 @@ def main(argv):
             print("--missing takes a language")
             return 2
         return list_gaps(argv[at])
+    if "--family" in argv:
+        at = argv.index("--family") + 1
+        if at >= len(argv):
+            print("--family takes a glob of keys, such as '*.security'")
+            return 2
+        return list_family(argv[at])
     write = "--write" in argv
     notes = []
     check_fixtures(write)

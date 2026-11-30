@@ -48,8 +48,8 @@ The reviews of `es`, `fr`, `it` and `pt` found the same classes of error one lan
   starts with the date, so no word for "at" (`um`, `à`, `alle`, `às`, `om`) stands before it; only one filled by
   `M.fmt.time` takes it. Check: find where the view fills the placeholder and with which `M.fmt` function.
 - **One word per term:** a term reads as its row in the Words table and, where the table has none, as the
-  catalog on main already says it; a new key brings no second word for it. Check: search the catalog for the
-  keys of the same family (`*.security`) and compare their words.
+  catalog on main already says it; a new key brings no second word for it. Check: `python3 tools/check.py
+  --family '*.security'` (in `web/`) lists a family's keys per language, to compare their words.
 - **Pronoun gender:** a pronoun for a member, an agent or a person assumes no gender (**No gender guess**); one
   for a thing agrees with the noun it stands for in the language, not with English's "it". Check: read each
   third-person pronoun against the word it stands for.
