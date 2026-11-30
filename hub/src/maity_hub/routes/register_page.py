@@ -26,8 +26,7 @@ from maity_hub import (
     catalog,
     clock,
     landing,
-    landing_stats,
-    legal,
+    link_frame,
     registration,
     registration_accounts,
     registration_mail,
@@ -59,66 +58,43 @@ AGAIN_FOR = 600  # seconds: long enough to follow the link, gone soon after
 # The handle's syntax (`models.HANDLE_PATTERN`) as an HTML `pattern`: the page has no script
 # (§16.7.5), so the browser's own check and the door's stylesheet show the rule while it is typed.
 HANDLE_PATTERN = "[a-z0-9][a-z0-9\\-]{1,30}"
-# The door's policy (docs/api.md §16.7.5, `render.DOOR_CSP`): the hub's own stylesheets and
-# fonts, no script, nothing from elsewhere (the token is in the address), and the form posts only
-# to this page.
-CSP = render.DOOR_CSP
 
 
-class Frame(NamedTuple):
-    """What the frame of the pages without a session is drawn from (§16.7.5)."""
-
-    setting: dict[str, Any]
-    legal: dict[str, Any]
-    stats: dict[str, Any] | None
-
-
-def _frame(conn: Connection) -> Frame:
-    setting = landing.stored(conn)
-    return Frame(setting, legal.public(legal.stored(conn)), landing_stats.for_frame(conn, setting))
-
-
-def _frame_read(request: Request) -> Frame:
+def _frame_read(request: Request) -> render.FrameInputs:
     with engine_of(request).begin() as conn:
-        return _frame(conn)
+        return render.frame_inputs(conn)
 
 
 def _html(
-    frame: Frame, request: Request, body: str, title: str, status: int = 200, *, lang: str = "en"
+    frame: render.FrameInputs,
+    request: Request,
+    body: str,
+    title: str,
+    status: int = 200,
+    *,
+    lang: str = "en",
 ) -> HTMLResponse:
     """The page in the landing page's header and footer around the door (§16.7.5), as the mail
-    link pages are; the frame's footer names the legal pages."""
-    html = render.door_document(
-        lang=lang,
-        title=title,
-        content=body,
-        setting=frame.setting,
-        legal=frame.legal,
-        stats=frame.stats,
-        accept_language=request.headers.get("accept-language"),
-    )
-    # The token is in the address and the form holds a password: nothing that carries
-    # either may leak in a `Referer` or sit in a cache.
-    return HTMLResponse(
-        html,
-        status_code=status,
-        headers={
-            "Referrer-Policy": "no-referrer",
-            "Cache-Control": "no-store",
-            "Content-Security-Policy": CSP,
-        },
-    )
+    link pages are, with their headers (`link_frame.HEADERS`): the token is in the address and
+    the form holds a password, so nothing that carries either may leak in a `Referer` or sit in
+    a cache; the door's policy lets the form post only to this page."""
+    return link_frame.framed(frame, request, lang, title, body, status)
 
 
 def _message(
-    frame: Frame, request: Request, title: str, text: str, status: int, lang: str = "en"
+    frame: render.FrameInputs,
+    request: Request,
+    title: str,
+    text: str,
+    status: int,
+    lang: str = "en",
 ) -> HTMLResponse:
     return _html(
         frame, request, f"<h1>{escape(title)}</h1><p>{escape(text)}</p>", title, status, lang=lang
     )
 
 
-def _dead(frame: Frame, request: Request) -> HTMLResponse:
+def _dead(frame: render.FrameInputs, request: Request) -> HTMLResponse:
     """Invalid, expired, used or voided: one page, `not_found`, never which (§18.6). Nobody is
     known here, so it is in the browser's language, as the sign-in link's dead page (§16.7.5)."""
     lang = render.choose_language(
@@ -220,7 +196,7 @@ def _seen_terms(hub: Any, nonce: str, signed: str) -> str | None:
 
 
 def _form(
-    frame: Frame,
+    frame: render.FrameInputs,
     request: Request,
     words: dict[str, str],
     *,
@@ -316,7 +292,7 @@ def register_page(token: str, request: Request) -> Response:
     hub = settings_of(request)
     require_secure_transport(origin_of(request), hub.allow_plain_http)
     with engine_of(request).begin() as conn:
-        frame = _frame(conn)
+        frame = render.frame_inputs(conn)
         found = _pending(conn, request, token)
         if found is None:
             return _dead(frame, request)
@@ -365,7 +341,7 @@ class Outcome(NamedTuple):
     payload: dict[str, Any]
     terms: dict[str, str] | None
     device: str | None  # the device cookie's new value, when this browser needs one
-    frame: Frame  # the frame of the pages without a session (§16.7.5)
+    frame: render.FrameInputs  # the frame of the pages without a session (§16.7.5)
 
 
 def _complete(request: Request, token: str, fields: dict[str, str]) -> Outcome | None:
@@ -402,7 +378,7 @@ def _complete(request: Request, token: str, fields: dict[str, str]) -> Outcome |
             device = sessions.remember_device(
                 conn, done.human_id, request.cookies.get(sessions.DEVICE_COOKIE)
             )
-        return Outcome(done, row, payload, _terms(conn, request), device, _frame(conn))
+        return Outcome(done, row, payload, _terms(conn, request), device, render.frame_inputs(conn))
 
 
 @page_router.post("/mail/register/{token}")
