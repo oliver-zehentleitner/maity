@@ -235,7 +235,7 @@ window.Maity = window.Maity || {};
     function credentialsPart(m) {
       const P = M.agentParts;
       if (!P) return null;
-      // A list: it keeps the panel's full width beside the form column (web/context/views.md).
+      // A list: it keeps the panel's full width beside the form column (web/context/shell.md).
       const slot = h("div", { class: "member-credentials full-width" });
       // A revocation reads this row's list again, in place: the row stays
       // open and the focus goes to the list's heading.
