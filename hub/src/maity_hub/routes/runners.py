@@ -53,7 +53,6 @@ from maity_hub.runners import (
     enrollment_view,
     live_credential_id,
     load_runner,
-    may_attach,
     runner_view,
     visible_to,
 )
@@ -541,11 +540,12 @@ def _consume(conn: Connection, row: Any, client: str) -> tuple[str, str, str, li
 
 def _attach_at_exchange(conn: Connection, row: Any, runner_id: str) -> list[str]:
     """The enrollment's projects where its creator may still attach a runner of their own
-    (`runners.may_attach`, §15.4); the slugs attached now, for `Maity-Attached` (§15.2)."""
+    (`runners.may_attach`, §15.4, decided by `attach` under the project's lock); the slugs
+    attached now, for `Maity-Attached` (§15.2)."""
     attached = []
     for project_id in row.attach:
-        project = conn.execute(select(t.project).where(t.project.c.id == project_id)).first()
-        if project is None or not may_attach(conn, project, row.created_by):
+        found = conn.execute(select(t.project.c.id).where(t.project.c.id == project_id)).first()
+        if found is None:
             continue
         _, created = attach(conn, project_id, runner_id, row.created_by)
         if created:
@@ -902,6 +902,12 @@ def attach_runner(slug: str, body: AttachIn, request: Request, caller: HumanCall
         if owned is None:
             raise invalid({"runner_id": "not_yours"}, "attach one of your own runners")
         row, created = attach(conn, project.id, body.runner_id, caller.principal_id)
+        if row is None:
+            # The right was lost between the check above and the project's lock (an opt-out,
+            # the project no longer public, a member's right withdrawn): asked again under
+            # the lock, it answers as it would have before; nothing is attached (§15.4).
+            _attach_right(conn, caller, slug)
+            raise not_found()
         view = attachment_view(conn, row, caller.principal_id)
         if not created:
             raise ApiError(

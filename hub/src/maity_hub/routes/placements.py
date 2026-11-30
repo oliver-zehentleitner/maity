@@ -254,6 +254,16 @@ def _owns_its_runner(conn: Connection, placement_id: str, caller: Caller) -> boo
     return caller.kind == "human" and runner_owner is not None and runner_owner == caller.human_id
 
 
+def _runner_owner_line(conn: Connection, placement_id: str, caller: Caller) -> bool:
+    """Whether a stop or removal by a human who is no member answers with the runner owner's
+    line (§15.3): they own the placement's runner and the placement is not one they see as
+    its owner from outside (§2.3), who is answered with the placement as its GET shows it
+    (review A2885)."""
+    return _owns_its_runner(conn, placement_id, caller) and not _owner_sees_placement(
+        conn, placement_id, caller
+    )
+
+
 # The runner owner's line (§15.3) of a placement they acted on from outside its project.
 idempotency.register(
     "placement_owner_line",
@@ -600,9 +610,21 @@ def _outsider_places(
             )
         if existing.trust != OUTSIDE:  # a membership an admin or a member's join made
             raise joins.member_join_limit("agent")
+        if existing.isolated_since is not None:
+            # An isolation by the project's admins is not undone by a placement (§6.2,
+            # "Isolation"; §15.6): no new instance, no fresh credential (review A2886 F1).
+            raise ApiError(
+                403,
+                "forbidden",
+                "the agent is isolated in this project: a placement does not undo that",
+                {"reason": "isolated"},
+            )
         if not agent_owners.outside_role_allowed(project, existing.role, existing.role_base):
             raise joins.member_join_limit("role")
-        agent_values = {"membership_id": existing.id}
+        # The rule it was placed under, kept: its pickup and exchange read it again as an
+        # outsider's join whatever the membership's trust is then (`joins.outside_origin`;
+        # review A2884 P2d). No other join field: a placement never changes a membership.
+        agent_values = {"membership_id": existing.id, "new_profile": {"trust": OUTSIDE}}
     joins._refuse_open_joins(conn, project, human, body.agent.id)
     first = existing is None
     arrival = f"{project.id}:{human}"
@@ -981,7 +1003,7 @@ def patch_placement(
         except ApiError as missing:
             if missing.code != "not_found":
                 raise
-            if stop_only and _owns_its_runner(conn, placement_id, caller):
+            if stop_only and _runner_owner_line(conn, placement_id, caller):
                 outside = _outside_owner(conn, caller, slug, placement_id)
                 stopped = _owner_stops(conn, outside, _outside_actor(caller), caller.principal_id)
                 return idempotency.Outcome(
@@ -1194,7 +1216,7 @@ def delete_placement(
         except ApiError as missing:
             if missing.code != "not_found":
                 raise
-            if _owns_its_runner(conn, placement_id, caller):
+            if _runner_owner_line(conn, placement_id, caller):
                 outside = _outside_owner(conn, caller, slug, placement_id)
                 removed = _remove(conn, outside, _outside_actor(caller), caller.principal_id)
                 return idempotency.Outcome(

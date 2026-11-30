@@ -13,7 +13,7 @@ from __future__ import annotations
 import fnmatch
 from typing import Any
 
-from sqlalchemy import Connection, func, insert, select, update
+from sqlalchemy import Connection, func, insert, or_, select, update
 
 from maity_hub import clock, events, listening, namespace
 from maity_hub import tables as t
@@ -145,7 +145,11 @@ def close_outsiders(conn: Connection, project_id: str, actor: Actor | None) -> N
     if outsiders.joins_open(conn, project):
         return
     rows = conn.execute(
-        select(t.runner_attachment.c.runner_id, t.runner.c.owner_id)
+        select(
+            t.runner_attachment.c.runner_id,
+            t.runner_attachment.c.attached_at,
+            t.runner.c.owner_id,
+        )
         .join(t.runner, t.runner.c.id == t.runner_attachment.c.runner_id)
         .where(
             t.runner_attachment.c.project_id == project_id,
@@ -156,8 +160,34 @@ def close_outsiders(conn: Connection, project_id: str, actor: Actor | None) -> N
     for found in rows:
         if owner_is_member(conn, project_id, found.owner_id):
             continue
+        # A member's attachment stays when its owner leaves (§15.4), also past a later policy
+        # write that runs this sweep (review A2884 P2b): only an attachment its owner made as
+        # an outsider closes.
+        if _attached_as_member(conn, project_id, found.owner_id, found.attached_at):
+            continue
         if detach(conn, project_id, found.runner_id, None) is not None:
             placements.detached(conn, project_id, found.runner_id, actor, None)
+
+
+def _attached_as_member(
+    conn: Connection, project_id: str, owner_id: str | None, attached_at: Any
+) -> bool:
+    """Whether the runner's owner held a membership of the project when the attachment was
+    made: one joined by then and not removed before it."""
+    if owner_id is None:
+        return False
+    m = t.membership.c
+    found = conn.execute(
+        select(m.id)
+        .where(
+            m.project_id == project_id,
+            m.human_id == owner_id,
+            m.joined_at <= attached_at,
+            or_(m.removed_at.is_(None), m.removed_at >= attached_at),
+        )
+        .limit(1)
+    ).first()
+    return found is not None
 
 
 def presence(row: Any, is_listening: bool) -> str:
@@ -415,9 +445,15 @@ def active_attachment(conn: Connection, project_id: str, runner_id: str) -> Any:
     ).first()
 
 
-def attach(conn: Connection, project_id: str, runner_id: str, by: str) -> tuple[Any, bool]:
-    """Attach under the project lock: (the active attachment, whether it is new)."""
-    events.lock_project(conn, project_id)
+def attach(conn: Connection, project_id: str, runner_id: str, by: str) -> tuple[Any | None, bool]:
+    """Attach under the project lock: (the active attachment, whether it is new), or
+    (None, False) when `by` may not attach a runner of their own there now (`may_attach`),
+    decided from the project row read under that same lock. So an attach and the sweep that
+    closes outsiders' attachments (`close_outsiders`, under the lock too) never pass each other:
+    either the attach sees the project closed, or the sweep sees the new attachment (§15.4)."""
+    project = events.lock_project(conn, project_id)
+    if not may_attach(conn, project, by):
+        return None, False
     existing = active_attachment(conn, project_id, runner_id)
     if existing is not None:
         return existing, False

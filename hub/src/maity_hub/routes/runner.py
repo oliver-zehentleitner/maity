@@ -47,7 +47,7 @@ from maity_hub.errors import ApiError, invalid, not_found
 from maity_hub.ids import new_id
 from maity_hub.models import Effort, Strict
 from maity_hub.routes.events import FALLBACK_SECONDS, answer, parse_after, parse_limit
-from maity_hub.routes.joins import admission_holds, join_link
+from maity_hub.routes.joins import admission_holds, join_link, outside_origin
 from maity_hub.runners import (
     event_project_ids,
     listening_key,
@@ -798,12 +798,15 @@ def _join_fields(conn: Connection, placement: Any) -> tuple[dict[str, Any], str]
         member = conn.execute(
             select(t.membership).where(t.membership.c.id == placement.membership_id)
         ).one()
-        if member.trust == OUTSIDE and not agent_owners.owner_is_member(
-            conn, placement.project_id, placement.created_by
+        if outside_origin(placement) or (
+            member.trust == OUTSIDE
+            and not agent_owners.owner_is_member(conn, placement.project_id, placement.created_by)
         ):
             # An outsider's agent placed by its owner, no member (§3.1, "An outsider's agent on
             # their own runner"; ruling Q5): the owner may still add an instance as their join
-            # would.
+            # would. A placement made under that rule is read so whatever the membership's
+            # trust or its creator's membership are now (review A2884 P2d): `still_holds`
+            # refuses a member's agent and a creator who is a member now.
             project = conn.execute(
                 select(t.project).where(t.project.c.id == placement.project_id)
             ).one()
@@ -814,6 +817,10 @@ def _join_fields(conn: Connection, placement: Any) -> tuple[dict[str, Any], str]
                 role=member.role,
             )
             if outsiders.still_holds(conn, stored, project, member) is not None:
+                raise _pickup_refused("creator_lacks_authority")
+            if member.isolated_since is not None:
+                # An isolation by the admins since the placement: not undone by its pickup
+                # (§6.2, "Isolation"; review A2886 F1).
                 raise _pickup_refused("creator_lacks_authority")
         replaces = None
         if placement.rejoin and placement.credential_id is not None:

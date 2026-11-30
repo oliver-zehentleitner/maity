@@ -257,9 +257,13 @@ beyond the member rule doing the same.
 **Open:** the owner's removal reaches an agent with trust `outside`
 alone (Q4); whether an owner removes their own agent of another trust
 the same way stays open. Closing the attachment when an outsider
-is blocked follows once the block is built (tsk-yr3ckca01b9q). The
-contract names `POST …/placements/{id}/nudge` for such an owner, which
-the hub does not build yet.
+is blocked is not built, because the project's block of an outsider is
+not built (tsk-7npvfxs9fmgn); the contract arbiter accepted that only
+with the account suspension (§16.8), the one block that exists, shown
+to cut the outsider's agent credentials, pickup, exchange and new
+placements (seq 245326, 245355). The contract names `POST
+…/placements/{id}/nudge` for such an owner, which the hub does not
+build yet (tsk-z23zf1bb41qy).
 
 ## What revoking a runner does to its agents is a setting: the operator sets the default and a floor, the project chooses within it
 

@@ -336,11 +336,14 @@ def _sees_credential(conn: Connection, mine: Membership, key: str) -> bool:
     return target is not None and _manages_credentials(conn, mine, target)
 
 
+_CREDENTIAL_IN_PROJECT = idempotency.in_project(_credential_project, _sees_credential)
+
+
 def _sees_member(conn: Connection, membership_id: str, caller: Caller) -> bool:
     """A member write: one's own membership, also the one one's leave ended (its repeat
     replays, §6.2), or a member of a project the caller reads now."""
     row = conn.execute(
-        select(t.membership.c.human_id, t.membership.c.agent_id).where(
+        select(t.membership.c.human_id, t.membership.c.agent_id, t.membership.c.trust).where(
             t.membership.c.id == int(membership_id)
         )
     ).first()
@@ -348,7 +351,33 @@ def _sees_member(conn: Connection, membership_id: str, caller: Caller) -> bool:
         return False
     if caller.kind in ("human", "agent") and caller.principal_id in (row.human_id, row.agent_id):
         return True
+    # The owner from outside of an agent with trust `outside`, whose removal of it replays
+    # (§2.3, §6.2 "An outsider removes their own agent"; review A2884 P2c).
+    if _owner_from_outside(conn, row, caller):
+        return True
     return _IN_MEMBERS_PROJECT(conn, membership_id, caller)
+
+
+def _owner_from_outside(conn: Connection, row: Any, caller: Caller) -> bool:
+    """The caller is the human, on no bridge, who owns the agent of the membership `row`
+    (`agent_id`, `trust`), whose trust is `outside`: what the owner calls of §2.3 check."""
+    if row.trust != OUTSIDE or row.agent_id is None:
+        return False
+    if caller.kind != "human" or caller.bridge is not None or caller.human_id is None:
+        return False
+    owner = conn.execute(
+        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == row.agent_id)
+    ).scalar()
+    return owner is not None and owner == caller.human_id
+
+
+def _sees_credential_replay(conn: Connection, key: str, caller: Caller) -> bool:
+    """A replayed revocation: a member who reads the credentials list (§10), or the owner from
+    outside of the agent with trust `outside` it is attached to (review A2884 P2c)."""
+    if _CREDENTIAL_IN_PROJECT(conn, key, caller):
+        return True
+    target = _attachment_named(conn, key)
+    return target is not None and _owner_from_outside(conn, target, caller)
 
 
 idempotency.register("member", load_member_write, _sees_member)
@@ -415,11 +444,7 @@ idempotency.register(
     idempotency.plain(load_member_set),
     lambda _conn, credential_id, caller: caller.credential_id == credential_id,
 )
-idempotency.register(
-    "credential",
-    idempotency.plain(load_credential),
-    idempotency.in_project(_credential_project, _sees_credential),
-)
+idempotency.register("credential", idempotency.plain(load_credential), _sees_credential_replay)
 
 
 def validate_assignment(
@@ -1840,8 +1865,17 @@ def _owner_removes(
     """The human who owns an agent with trust `outside` removes it from the project, member or
     not, without `members:admin` and without consent (§6.2, "An outsider removes their own
     agent"; the maintainer's ruling of 2026-11-29, tsk-s80r0zyp5ya3): the removal's cascade
-    unchanged, the owner the `actor`, a repeat answered `200` as it is."""
+    unchanged, the owner the `actor`, a repeat answered `200` as it is. Not while the agent
+    is isolated: an isolated membership stays and counts until a human with `members:admin`
+    removes it or lifts the isolation (§6.2, "Isolation"; review A2885)."""
     if target.active is not None:
+        if target.isolated_since is not None:
+            raise ApiError(
+                403,
+                "forbidden",
+                "the agent is isolated in this project: only its admins remove it now",
+                {"reason": "isolated"},
+            )
         change = Change(
             project,
             line.owner_actor(caller, membership_id),
