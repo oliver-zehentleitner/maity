@@ -820,11 +820,12 @@ def left_open(
     *,
     task_updated: bool = True,
 ) -> list[str] | None:
-    """A card that left `open` by its own status change (`proposed`, `cancelled`, `done`): its
-    waiting request is declined once with `taken`, `decided_by` the member whose change it
-    was, inside the change's own write (§6.5, "Settled by another call", the lead's ruling of
-    2026-11-30). With `task_updated=False` the caller's own `task_updated` names
-    `claim_requests` (as `hidden`); None when nothing was settled."""
+    """A card that left `open` by its own status change (`proposed` or `cancelled`, a
+    `tasks:admin` cancel included): its waiting request is declined once with `taken`,
+    `decided_by` the member whose change it was, inside the change's own write (§6.5,
+    "Settled by another call", the lead's ruling of 2026-11-30). With `task_updated=False`
+    the caller's own `task_updated` names `claim_requests` (as `hidden`); None when nothing
+    was settled."""
     waiting = pending(conn, card_id)
     if waiting is None:
         return None

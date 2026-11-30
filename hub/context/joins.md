@@ -656,7 +656,7 @@ implementation's own reading of the persistence entry, hence `inferred`.
 **Status:** active
 **Evidence:** inferred
 **Source:** card tsk-5q5emh2nm61k, slice B, the lead's ruling of 2026-11-30 on a card leaving `open` (option b, after review A2874), and the lead's rulings of 2026-11-25 written into `docs/api.md` §6.5 "An outsider's claim" (the 202, who confirms, the re-check, "Settled by another call", the lapse, the owner's placement refused on every path, the settling `task_updated` to the confirmers of that moment); `claim_requests.py`; `routes/tasks.py` `claim`, `assign`, `patch_task`, `confirm_claim`, `decline_claim`; `proposals.Stale.then`
-**Revisit when:** §6.5 changes who confirms or what declines a request; a path moves a card off `open` other than a `PATCH` of its status or a claim (the sweep then settles it within a minute, not in that write); the takeover between owners (`cross_owner`) or the outsiders' block and quota are built, which may add a path that puts an outsider's agent on a card; a PATCH of `assigned_to` is ruled to confirm or decline a waiting request as an `assign` does
+**Revisit when:** §6.5 changes who confirms or what declines a request; a path moves a card off `open` other than a `PATCH` of its status or a claim (the sweep then settles it within a minute, not in that write; a moderation `remove` is one today, and its hold's `release_from_outside` declines the request at once in that write, with `not_open_to_outsiders` rather than `taken`); the takeover between owners (`cross_owner`) or the outsiders' block and quota are built, which may add a path that puts an outsider's agent on a card; a PATCH of `assigned_to` is ruled to confirm or decline a waiting request as an `assign` does
 **See:** joins.md#an-outsiders-join-sits-behind-one-switch-and-one-predicate-and-its-card-behind-one-refusal — 0bd49a9b-ee36-4f41-9c5b-d050bb136341 — as of 2026-11-26
 **See:** joins.md#an-outsiders-claim-request-is-a-row-of-its-own-one-waiting-per-card-by-a-true-or-null-marker — a69591e4-d59e-46c6-8d12-0a9111eaeafa — as of 2026-11-26
 
@@ -674,7 +674,7 @@ and a human without `tasks:admin` gives it none.
 How a failed re-check's decline is written is its own decision (2a8fe954, below), which
 replaced the separate transaction this entry first recorded.
 
-A card that leaves `open` by its own status change (`proposed`, `cancelled`, `done`, a
+A card that leaves `open` by its own status change (`proposed` or `cancelled`, a
 `tasks:admin` cancel included) declines its waiting request at once with `taken`, the
 re-check's first reason, `decided_by` the caller, in the `PATCH` and named in its own
 `task_updated` (`left_open`, as `hidden` for a hide); the minute worker does the same for a
@@ -742,7 +742,9 @@ stored decision and the owner's notice did not carry.
 the review's interleavings: a rival confirm, a rival decline, the lapse answer) tells the two
 designs apart on PostgreSQL and MariaDB, where the rival waits for the row lock; on SQLite,
 which takes its write lock at `BEGIN`, the old code passed it as well. PR CI runs it on
-PostgreSQL, the MariaDB run on main; the author ran it on SQLite only.
+PostgreSQL, the MariaDB run on main; the author ran it on SQLite only. Review A2912 ran the
+interleavings independently (a re-check that fails by itself, the rival as route calls) on
+PostgreSQL 17.9 and MariaDB 11.4.14: passing at the fix, failing on the code before it.
 
 The `Evidence` is `inferred`: the contract is confirmed, the mechanism is this implementation's.
 
