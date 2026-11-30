@@ -473,3 +473,35 @@ inferred.
 - Signed in, keeping `/explore` a page load as well: correct, since the hub
   answers the session with the shell, but every Explore link and the tabs
   menu's item would reload the whole dashboard to draw one of its tabs.
+
+## A project's two segments are refused as `.`, `..` or with an encoded slash, in the dashboard alone; `projectPath` refuses them too
+
+**Id:** 6197d414-f9b3-4710-b50e-45aa29eedb05
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-t232a5ttpeer (hardening from the security rounds, tsk-v9kheekgq115), 2026-11-29; web/js/app.js `parseRoute`, web/js/api.js `projectPath`
+**See:** routing.md#an-address-that-can-never-be-a-page-says-not-found-with-the-hubs-404-one-that-shows-nothing-keeps-the-words-that-never-tell-whether-a-name-exists — 4062e001-9683-4a81-b1f1-c88dcb38374f — as of 2026-11-29
+**Revisit when:** §16.11's never-a-page rule is changed, or a project's address gets a third segment
+
+`parseRoute` decodes each segment after the split, so `/owner/%2E%2E/board`
+read as the project `owner/..` and `/owner/a%2Fb/board` as `owner/a/b`, and
+`projectPath` turned either into an API path outside the project
+(`/api/v1/projects/owner/..` is the project list). Now the owner and slug of a
+project address, of `/observe/…` and of a project's chat under `/chats/…` are
+refused when one is `.` or `..` or holds a `/`, as the scope `never` (the
+not-found view); `projectPath` throws for anything but two non-empty segments
+that are not `.` or `..`, as the last fence for a name from elsewhere.
+
+**Reason:** the project's own segments are where the API base comes from; a
+crafted link should not make the dashboard read another hub path in the
+reader's session.
+
+**Rejected alternatives:**
+- Refusing a decoded `/` in every segment: below Why a segment may be a whole
+  URL (`at/<uuid>/<canonical>`, js/ktw-host.js), which would no longer route.
+- Adding the rule to `neverAPage`: that function mirrors the hub's
+  `paths.never_a_page` and §16.11 (the hub's 404); changing it alone would
+  break the parity the smoke test pins, changing both would be a contract
+  change for a card meant to stay small. The hub keeps answering such an
+  address with the shell's 200, the dashboard draws not found.
