@@ -16,7 +16,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from maity import clonecheck, hub, onboarding, proc, state
+from maity import hub, onboarding, proc, state
 from maity.runner import worktree
 
 from . import (
@@ -1699,8 +1699,9 @@ def add_parser(rsub: Any, fmt: type[argparse.HelpFormatter]) -> None:
         f"{install.UNIT_PATH} with the path of this maity-runner, pairs as {install.USER}, "
         "enables the service and runs `maity-runner check`. Existing files are left as they are "
         "unless --force; a unit install wrote before the runner was its own package (it starts "
-        "`maity runner serve`) is updated, and one edited by hand is refused. While the configuration is not one serve would accept (no [limits] or "
-        "[harness.<id>] yet), the service is enabled but not started, and what is missing is "
+        "`maity runner serve`) is updated, and one edited by hand is refused. While the "
+        "configuration is not one serve would accept (no [limits] or [harness.<id>] yet), the "
+        "service is enabled but not started, and what is missing is "
         "listed. Running it again is safe: it creates only what is missing and pairs only an "
         "unpaired runner; an already paired one needs no code. The paths are fixed; other paths "
         "are the manual steps of `maity-runner unit`. Anything on those paths that is not as "

@@ -8197,3 +8197,49 @@ allowed `make` runs. The rule limits the form, not what the code can reach.
 - Normalising odd characters the way a harness might (trimming them, or splitting at them)
   before the check: it would have to match each harness's reading exactly, and refusing such
   a line costs a session nothing it needs (the lead).
+
+## The runner ships as `maity-runner`; what it starts on the agents' side stays in `maity`
+
+**Id:** 9b07748e-3d2c-4bb4-b84e-4ff53d16d757
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's decision of 2026-11-30 (chat, card tsk-ya8yy1h3tjbm: `maity` is the agent CLI that works in a sandbox, `maity-runner` the runner, outside only); the design go_request of that card and the lead's go (2026-11-30)
+**Revisit when:** an ssh host is to run the runner's ops through `maity-runner` instead of its own `maity`, no running session can still name `maity.runner.<op>` (a release after every runner has restarted its placements), or the agents' side gets a command an agent can reach at all
+
+The runner is its own PyPI package, `maity-runner` (cli/runner/, top-level `maity_runner`),
+which depends on `maity` at exactly its own version and is released with it from the
+`cli-v` tag. Its operator's commands are `maity-runner pair|check|serve|…`. What the
+runner starts as the agents' user stays in `maity` at the same module paths and internal
+subcommands as before (`maity.runner.<op>`, `maity runner <op>`): the supervised loop, the
+stub, the pane's log cap, the plain-call hook, and the file operations on the agents' side
+(limitread, scratchop, skillop, trust, codexd's end-updater, worktree-prune), with the folder
+check and the restart policy the loop needs moved beside them (folder.py, restart.py).
+`maity runner <operator command>` says it moved and names `pipx install maity-runner`, exit
+4, and `serve` exits 78 so a systemd unit from before the split stops instead of restarting
+every ten seconds. `maity-runner install` rewrites a unit it wrote before the split, only one
+that is install's own (one of the two old ExecStart lines, every other directive as it writes
+now), says so, and never touches `runner.toml`; a unit edited by hand is refused with the
+ExecStart line to set (the lead's condition). The command rules of every harness and the
+plain-call hook refuse `maity-runner` (and `maity_runner`, `-m maity_runner`) as they refuse
+`maity runner`, so the split opens no way to the operator's commands that was closed before.
+
+**Reason:** three facts in the code. An ssh host runs these ops through its own `maity`
+(`Ssh.runner_module`, `pin_maity`), so keeping them there means no ssh host needs a second
+package. A running session names them in its settings (`<python> -I -m maity.runner.plaincall`
+as Claude Code's hook) and outlives a service restart (`KillMode=process`): had they moved,
+upgrading `maity` would have taken the hook from under every running session, and the hook
+fails closed, refusing every command. And `maity` itself already used two of them
+(clonecheck: limitread, worktree). The pin is exact because the runner uses `maity`'s own
+modules (hub, state, clonecheck, …), which have no compatibility promise between versions.
+
+**Rejected alternatives:**
+- A namespace package `maity.runner` split across the two distributions: `maity` keeps its
+  `__init__.py` (its version), and uninstalling one distribution may take the other's files.
+- Moving the agents' side too and installing `maity-runner` on every ssh host: every host
+  needs a second package for code an agent's `maity` ran before, and running sessions' hooks
+  break on the upgrade.
+- `maity runner <operator command>` doing nothing (argparse's "invalid choice"): an old
+  systemd unit would restart every ten seconds with no word of the fix.
+- Letting `install --force` do the unit's rewrite: `--force` also rewrites `runner.toml`, and
+  the operator's harness tables would be lost.

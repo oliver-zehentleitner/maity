@@ -20,23 +20,24 @@ from typing import Any
 
 import pytest
 from conftest import git
-from test_supervisor import FakeTmux
-
-from maity import cli, clonecheck, proc
-from maity.runner import (
+from maity_runner import (
     adapters,
     asuser,
     capabilities,
     commands,
     config,
-    loop,
     operate,
     skills,
     supervisor,
     targets,
     workspace,
 )
-from maity.runner.asuser import AsUser
+from maity_runner import cli as runner_cli
+from maity_runner.asuser import AsUser
+from test_supervisor import FakeTmux
+
+from maity import clonecheck, proc
+from maity.runner import loop
 
 PLACEMENT = {"id": "plc-0003", "mode": "interactive", "model": "gemini-3-pro"}
 REPO = "https://github.com/oliver-zehentleitner/maity"
@@ -192,6 +193,7 @@ def test_the_settings_profile(tmp_path: Path) -> None:
                 *(f"write_file({git_dir / name})" for name in adapters.GIT_PROTECTED),
                 "command(git -c)", "command(git --config-env)", "command(git --exec-path)",
                 "command(gh)", "command(maity runner)",  # S201/S202: not from an agent's shell
+                "command(maity-runner)",  # the same commands, since the runner's own package
             ],
         },
     }  # fmt: skip
@@ -2568,11 +2570,11 @@ def test_gc_lists_what_lies_beside_the_clone_and_removes_the_folder(
     workspace.record(cfg.state_dir, place, "agt-g", "plc-0007")
     monkeypatch.setattr(operate, "credential_revoked", lambda place, as_user: True)
     monkeypatch.setattr(operate, "_active_with_skills", lambda cfg: (set(), set(), set(), set()))
-    assert cli.main(["runner", "gc", "--revoked", "--config", str(path)]) == 0
+    assert runner_cli.main(["gc", "--revoked", "--config", str(path)]) == 0
     out = capsys.readouterr().out
     assert "?? draft.txt" in out and "notes.md (beside the clone)" in out
     assert place.path.exists()
-    assert cli.main(["runner", "gc", "--revoked", "--yes", "--config", str(path)]) == 0
+    assert runner_cli.main(["gc", "--revoked", "--yes", "--config", str(path)]) == 0
     assert not place.path.exists()  # the folder as a whole, on the operator's --yes
     assert str(place.path) not in workspace.records(cfg.state_dir)
 
@@ -2591,7 +2593,7 @@ def test_gc_leaves_a_folder_whose_repo_is_a_link(
     monkeypatch.setattr(operate, "credential_revoked", lambda place, as_user: True)
     monkeypatch.setattr(operate, "_active_with_skills", lambda cfg: (set(), set(), set(), set()))
     path = tmp_path / "runner.toml"
-    assert cli.main(["runner", "gc", "--revoked", "--yes", "--config", str(path)]) == 0
+    assert runner_cli.main(["gc", "--revoked", "--yes", "--config", str(path)]) == 0
     assert "not removed" in capsys.readouterr().out
     assert place.path.exists() and elsewhere.exists()
 
@@ -2602,12 +2604,12 @@ def test_claim_records_a_workspace_folder_as_one(tmp_path: Path) -> None:
     place.repo.mkdir(parents=True)
     git(place.repo, "init", "-q")
     path = tmp_path / "runner.toml"
-    assert cli.main(["runner", "workspace", "claim", "maity/agent-3", "--agent", "agt-3",
-                     "--config", str(path)]) == 0  # fmt: skip
+    assert runner_cli.main(["workspace", "claim", "maity/agent-3", "--agent", "agt-3",
+                            "--config", str(path)]) == 0  # fmt: skip
     assert workspace.records(cfg.state_dir)[str(place.path)]["layout"] == "folder"
 
 
-# --- maity runner check -----------------------------------------------------------------------
+# --- maity-runner check -----------------------------------------------------------------------
 
 
 def checked(

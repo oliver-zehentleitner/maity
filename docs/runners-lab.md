@@ -30,7 +30,7 @@ Status as of **2026-11-18**, maity **0.1.0a15**. Environments are named by OS an
 
 Sources for the Ubuntu cells: the lab's notes on tsk-gw1e87ev707f, tsk-5b5x3k5zvg7x, tsk-66zyvc4xnhtv and tsk-hv7jbgy75zjt. "PR via `maity gh`" ✓ is lead report 162561, that two Claude Code coders on that runner used `maity gh pr view` successfully after the repository grant was added; `pr create` is not covered by it.
 
-Without the host fix, every sandboxed Claude Code command fails on the seccomp step (tsk-5b5x3k5zvg7x). `maity runner check` reports that as an error.
+Without the host fix, every sandboxed Claude Code command fails on the seccomp step (tsk-5b5x3k5zvg7x). `maity-runner check` reports that as an error.
 
 ### Debian 13
 
@@ -43,14 +43,14 @@ Without the host fix, every sandboxed Claude Code command fails on the seccomp s
 
 On Debian, Start for claude-code and antigravity is the hub's placement state after a runner upgrade; antigravity's "namespaces start" is the runner's `runner check` output after the 0.1.0a15 upgrade (chat 160741: `ok harness antigravity: the namespaces agy's terminal sandbox needs start`); the nested namespace is from the lab's note on tsk-5b5x3k5zvg7x; opencode's start is from its model card. Everything else there is not tested yet, and the codex cell is an expectation, marked so.
 
-The test cycle after each CLI release: start · `maity resume` · `maity wait` · a subagent with Bash · read and open a PR with `maity gh` · stop · a runner restart that takes the session over · `maity runner check` without false greens. Results go on the lab card (tsk-gw1e87ev707f) and into this page.
+The test cycle after each CLI release: start · `maity resume` · `maity wait` · a subagent with Bash · read and open a PR with `maity gh` · stop · a runner restart that takes the session over · `maity-runner check` without false greens. Results go on the lab card (tsk-gw1e87ev707f) and into this page.
 
 ## Install the harnesses
 
 Everything runs as the agents' user (in the `single` layout, the runner's own user, here `maity-runner`). The service's `PATH` is systemd's default, so tools in `~/.local/bin` need `agent_path` (below).
 
-- **maity:** `pipx install maity`. Upgrade with `pipx upgrade maity`, then restart the service.
-- **Claude Code and Codex:** let the runner manage them: `install = true` and `update = "daily"` under `[harness.claude-code]` and `[harness.codex]` ([Keeping Claude Code and Codex current](runners.md#keeping-claude-code-and-codex-current)). Claude Code's update stops at the sandbox-checked version unless `track = "newest"` is set. Sign in once as the agents' user: for Claude Code, the `claude` the runner installed, which is not on `PATH` (`<tools_dir>/claude-code/versions/<version>/bin/claude`, as in [Keeping Claude Code and Codex current](runners.md#keeping-claude-code-and-codex-current)), and for Codex the `codex login` of the version `maity runner tools` lists.
+- **maity and maity-runner:** `pipx install maity maity-runner`. Upgrade both together with `pipx upgrade maity maity-runner`, then restart the service. A runner from before the split moves over as [Upgrading from a maity that carried the runner](runners.md#upgrading-from-a-maity-that-carried-the-runner) says.
+- **Claude Code and Codex:** let the runner manage them: `install = true` and `update = "daily"` under `[harness.claude-code]` and `[harness.codex]` ([Keeping Claude Code and Codex current](runners.md#keeping-claude-code-and-codex-current)). Claude Code's update stops at the sandbox-checked version unless `track = "newest"` is set. Sign in once as the agents' user: for Claude Code, the `claude` the runner installed, which is not on `PATH` (`<tools_dir>/claude-code/versions/<version>/bin/claude`, as in [Keeping Claude Code and Codex current](runners.md#keeping-claude-code-and-codex-current)), and for Codex the `codex login` of the version `maity-runner tools` lists.
 - **Antigravity:** `agy` in `~/.local/bin` and signed in as the agents' user ([Antigravity (agy)](runners.md#antigravity-agy)).
 - **OpenCode:** from the GitHub release of `sst/opencode`:
   1. Download `opencode-linux-x64.tar.gz` and `SHA256SUMS` of the release, for example with `gh release download v2.3.0 -R sst/opencode -p opencode-linux-x64.tar.gz -p SHA256SUMS`.
@@ -61,7 +61,7 @@ Everything runs as the agents' user (in the `single` layout, the runner's own us
 
 ## Configure the runner
 
-`~/.config/maity-runner/runner.toml` (or, after `sudo maity runner install`, the configuration file that command names), besides the `[hub]` and state directory `pair` writes. Replace `<agents-home>` with the home of the user the agents run as:
+`~/.config/maity-runner/runner.toml` (or, after `sudo maity-runner install`, the configuration file that command names), besides the `[hub]` and state directory `pair` writes. Replace `<agents-home>` with the home of the user the agents run as:
 
 ```toml
 [limits]
@@ -103,10 +103,10 @@ pull_requests = true
 
 - **`default_model`** is meant for a placement that names no model. In 0.1.0a15 it does not apply to opencode yet: such a placement runs opencode's own default model (tsk-kf2kp09d6qew). Name the model on the placement on 0.1.0a15. From 0.1.0a16 the runner applies `default_model` and refuses a placement without a model it can use (#1969); the lab has not re-run this yet.
 - **A repository grant** gives a Claude Code placement its `allow` commands and, with `pull_requests = true`, `maity gh` ([Letting agents run a repository's checks](runners.md#letting-agents-run-a-repositorys-checks)); opencode gets only the plain commands of the list. Without a grant for a repository, its agents get neither. With its sandbox on, Codex runs every command in that sandbox, listed or not, and gets neither `pull_requests` nor `lead`; without its sandbox, such a grant refuses the start. agy gets no command grant. `check` names what Codex starts without and each agy entry it leaves out, but not an entry with a `*` other than a closing ` *` (such as `npm run test:*`), which agy leaves out without a word.
-- **The service.** Either `sudo maity runner install`, or a systemd unit of your own for an existing user (`maity runner unit` prints one). After changing `runner.toml`, restart the service. Running placements are taken over (`running adopted`), not restarted.
-- **Check with the service's `PATH`**, not your shell's. Read the `PATH` the running service actually has: `tr '\0' '\n' < /proc/$(systemctl show maity-runner -p MainPID --value)/environ | grep ^PATH=` (as the service's user). Then run the check with that `PATH`, the `maity` that the service's `ExecStart` names, by its absolute path, and the `--config` that the `ExecStart` passes: `env -i HOME="$HOME" PATH='<the PATH printed above>' /usr/local/bin/maity runner check --config /etc/maity-runner/runner.toml` for the shipped unit. For a pipx install the `maity` is, for example, `~/.local/bin/maity`, which the service's `PATH` usually lacks. Your login shell may find tools that the service does not.
+- **The service.** Either `sudo maity-runner install`, or a systemd unit of your own for an existing user (`maity-runner unit` prints one). After changing `runner.toml`, restart the service. Running placements are taken over (`running adopted`), not restarted.
+- **Check with the service's `PATH`**, not your shell's. Read the `PATH` the running service actually has: `tr '\0' '\n' < /proc/$(systemctl show maity-runner -p MainPID --value)/environ | grep ^PATH=` (as the service's user). Then run the check with that `PATH`, the `maity-runner` that the service's `ExecStart` names, by its absolute path, and the `--config` that the `ExecStart` passes: `env -i HOME="$HOME" PATH='<the PATH printed above>' /usr/local/bin/maity-runner check --config /etc/maity-runner/runner.toml` for the shipped unit. For a pipx install the `maity-runner` is, for example, `~/.local/bin/maity-runner`, which the service's `PATH` usually lacks. Your login shell may find tools that the service does not.
 
-### What `maity runner check` warnings mean
+### What `maity-runner check` warnings mean
 
 | Warning | Meaning |
 |---|---|

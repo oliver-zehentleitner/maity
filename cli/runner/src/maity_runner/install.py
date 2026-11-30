@@ -59,7 +59,7 @@ SHIPPED_EXEC = "ExecStart=/usr/local/bin/maity-runner serve --config /etc/maity-
 # The two ExecStart lines a unit of install's had before the runner was its own package: the
 # shipped one, and the one install wrote (`"<python>" "-I" "-m" "maity" "runner" "serve" …`).
 PRESPLIT_EXEC = re.compile(
-    r'^ExecStart=(?:/usr/local/bin/maity runner serve --config /etc/maity-runner/runner\.toml'
+    r"^ExecStart=(?:/usr/local/bin/maity runner serve --config /etc/maity-runner/runner\.toml"
     r'|"[^"\n]*" "-I" "-m" "maity" "runner" "serve" "--config" "/etc/maity-runner/runner\.toml")$'
 )
 # Any ExecStart that starts `maity runner serve`, install's or not.
@@ -189,7 +189,8 @@ def _directives(text: str) -> list[str]:
     return [
         line.strip()
         for line in text.splitlines()
-        if line.strip() and not line.lstrip().startswith(("#", ";"))
+        if line.strip()
+        and not line.lstrip().startswith(("#", ";"))
         and not line.startswith("ExecStart=")
     ]
 
@@ -204,8 +205,10 @@ def presplit_unit(current: str | None, unit: str) -> bool:
     if current is None or not PRESPLIT_ANY.search(current):
         return False
     execs = [line for line in current.splitlines() if line.startswith("ExecStart=")]
-    if len(execs) == 1 and PRESPLIT_EXEC.match(execs[0]) and (
-        _directives(current) == _directives(unit)
+    if (
+        len(execs) == 1
+        and PRESPLIT_EXEC.match(execs[0])
+        and (_directives(current) == _directives(unit))
     ):
         return True
     wanted = next(line for line in unit.splitlines() if line.startswith("ExecStart="))

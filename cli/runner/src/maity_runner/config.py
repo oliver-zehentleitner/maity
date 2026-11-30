@@ -429,7 +429,7 @@ def _https_url(value: Any) -> str | None:
 
 
 def _missing(path: Path) -> str:
-    """Why `path` is no configuration. Where it is the default and the service of `maity runner
+    """Why `path` is no configuration. Where it is the default and the service of `maity-runner
     install` has its own, the message names that one: the service's commands read it only when
     given, never in place of the default (cli/context/runner.md)."""
     said = f"{path}: no such file; write it first (runner design §5.1)"
@@ -439,7 +439,7 @@ def _missing(path: Path) -> str:
         service = False
     if path == DEFAULT_PATH.expanduser() and service:
         said += (
-            f"; the service of `maity runner install` reads {SERVICE_PATH}: pass "
+            f"; the service of `maity-runner install` reads {SERVICE_PATH}: pass "
             f"--config {SERVICE_PATH}, as its user (sudo -u maity-runner -H)"
         )
     return said

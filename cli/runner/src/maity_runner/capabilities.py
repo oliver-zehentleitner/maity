@@ -307,7 +307,7 @@ def unchecked_warning(
         warning += f"; the runner's update takes at most {checked} and does not go back"
         kept = tools.load(tools_dir, harness.id).previous_version
         if kept is not None and not above_checked(harness.id, kept):
-            warning += (f"; `maity runner tools rollback {harness.id}` starts new sessions"
+            warning += (f"; `maity-runner tools rollback {harness.id}` starts new sessions"
                         f" on the kept {kept}")  # fmt: skip
         else:
             warning += f"; no version at or below {checked} is kept for a rollback"
@@ -922,7 +922,7 @@ def probe_stale_line(passed: str | None, installed: str | None) -> str | None:
         return None
     before = f"last passed with {passed}" if passed else "has not passed on this target"
     return (f"harness claude-code: the Unix socket probe {before}, installed "
-            f"{installed or 'an unknown version'}; run `maity runner check`")  # fmt: skip
+            f"{installed or 'an unknown version'}; run `maity-runner check`")  # fmt: skip
 
 
 def agy_login(as_user: AsUser = RUNNER) -> Path:

@@ -93,7 +93,7 @@ jobs:
                 cli:cli/*|cli:docs/runners.md) hit=true ;;
                 helm:deploy/*) hit=true ;;
                 # capabilities.py: hub/tests/test_runner_confinement.py checks the hub against it
-                contract:docs/api.md|contract:hub/*|contract:cli/src/maity/runner/capabilities.py) hit=true ;;
+                contract:docs/api.md|contract:hub/*|contract:cli/runner/src/maity_runner/capabilities.py) hit=true ;;
                 vendor:web/vendor/*|vendor:web/tools/vendor_ktw.py) hit=true ;;
                 dist:hub/*|dist:web/*|dist:docs/join-page.md) hit=true ;;
               esac
@@ -235,17 +235,18 @@ jobs:
       - run: pip install --no-deps --no-build-isolation -e hub
       # The CLI in an environment of its own, from its hashed release lock, whose setuptools
       # is the CLI's build backend pin; editable without build isolation, so nothing is
-      # resolved unpinned. Only its `maity` goes on PATH: the environment's own python and
-      # pip would otherwise come before the hub's.
+      # resolved unpinned. Only its `maity` and `maity-runner` go on PATH: the environment's own
+      # python and pip would otherwise come before the hub's.
       - run: |
           python -m venv "$RUNNER_TEMP/cli"
           "$RUNNER_TEMP/cli/bin/pip" install --quiet --require-hashes -r cli/requirements/release.txt
-          "$RUNNER_TEMP/cli/bin/pip" install --quiet --no-deps --no-build-isolation -e cli
+          "$RUNNER_TEMP/cli/bin/pip" install --quiet --no-deps --no-build-isolation -e cli -e cli/runner
           mkdir "$RUNNER_TEMP/cli-path"
           ln -s "$RUNNER_TEMP/cli/bin/maity" "$RUNNER_TEMP/cli-path/maity"
+          ln -s "$RUNNER_TEMP/cli/bin/maity-runner" "$RUNNER_TEMP/cli-path/maity-runner"
           echo "$RUNNER_TEMP/cli-path" >> "$GITHUB_PATH"
       # The Runners view's starter configurations, as the page writes them,
-      # through the runner's own `maity runner check` (Python 3.11+).
+      # through the runner's own `maity-runner check` (Python 3.11+).
       - run: python web/tools/starter_configs.py
       # The headless shell only, and from apt only the libraries it lacks on
       # the runner; `--with-deps` installed 9 and upgraded 8 packages and took
@@ -316,7 +317,7 @@ jobs:
   # The contract tests: the test files that read docs/api.md (the endpoint index against the
   # routes, the reserved paths, the guide texts), on SQLite. A change of the contract alone does not start the
   # hub jobs (`hub` does not list docs/api.md: the database jobs take about an hour); this part
-  # does, and a change under hub/ or to cli/src/maity/runner/capabilities.py (test_runner_confinement) starts it too. It is in ci-ok.
+  # does, and a change under hub/ or to cli/runner/src/maity_runner/capabilities.py (test_runner_confinement) starts it too. It is in ci-ok.
   hub-contract:
     needs: changes
     if: needs.changes.outputs.contract == 'true'
@@ -536,9 +537,10 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       # The dev tools from requirements/dev.txt with their hashes (the hub's versions of black,
-      # ruff, mypy and pytest), the CLI editable without build isolation on the lock's setuptools.
+      # ruff, mypy and pytest), the CLI and the runner (runner/, the maity-runner package)
+      # editable without build isolation on the lock's setuptools.
       - run: pip install --require-hashes -r requirements/dev.txt
-      - run: pip install --no-deps --no-build-isolation -e .
+      - run: pip install --no-deps --no-build-isolation -e . -e runner
       - run: make check
       # The release build's hashed lock follows release.in, and the build backend's and the
       # dev extra's setuptools pins match it; it builds (release-cli.yml), so a tag never finds it broken; once, on the release's Python.
@@ -571,7 +573,8 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install --require-hashes -r requirements/dev.txt
-      - run: pip install --no-deps --no-build-isolation -e .
+      # The runner too: the tests import it (conftest), though its own tests are not collected here.
+      - run: pip install --no-deps --no-build-isolation -e . -e runner
       - run: python -m pytest -q --tb=short
 
   # The PowerShell join lines in the shells they are for. Its own job, not a step of cli-windows:

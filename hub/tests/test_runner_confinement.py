@@ -1,8 +1,8 @@
-"""The confinements a runner advertises (docs/api.md §15.3): the CLI, the hub and the contract
-name the same values, so a value one side sends cannot be refused by the other at hello.
+"""The confinements a runner advertises (docs/api.md §15.3): the runner, the hub and the
+contract name the same values, so a value one side sends cannot be refused by the other at hello.
 
-The CLI is not installed beside the hub, so its `harness_entry` is read as source: the values it
-can put into `confinement` are the string values of that one expression.
+The runner (maity-runner) is not installed beside the hub, so its `harness_entry` is read as
+source: the values it can put into `confinement` are the string values of that one expression.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from typing import get_args
 from maity_hub.routes.runner import Confinement
 
 ROOT = Path(__file__).parents[2]
-CAPABILITIES = ROOT / "cli/src/maity/runner/capabilities.py"
+CAPABILITIES = ROOT / "cli/runner/src/maity_runner/capabilities.py"
 # Written as "docs" / "api.md", so that the hub-contract job of CI finds this file (ci.yml).
 CONTRACT = ROOT / "docs" / "api.md"
 

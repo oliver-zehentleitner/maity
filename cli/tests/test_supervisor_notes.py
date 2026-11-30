@@ -7,10 +7,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from maity_runner import capabilities, supervisor, watch, workspace
 from test_supervisor import Clock, FakeTmux, Reports, load, placement, recorded, settle
 
 from maity import hub
-from maity.runner import capabilities, supervisor, watch, workspace
 
 
 @pytest.fixture

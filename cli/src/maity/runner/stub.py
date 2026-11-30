@@ -16,6 +16,7 @@ from pathlib import Path
 
 # The adapter's command for it is the runner's (maity_runner.stub.argv).
 
+
 def _maity(*args: str, timeout: float) -> int:
     try:
         return subprocess.run(  # noqa: S603 - this interpreter, fixed arguments

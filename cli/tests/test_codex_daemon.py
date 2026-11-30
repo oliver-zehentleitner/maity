@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from maity_runner import capabilities, codexd, config, supervisor, workspace
+from maity_runner.asuser import AsUser
 from test_supervisor import (
     SESSION,
     Clock,
@@ -29,8 +31,7 @@ from test_supervisor import (
     started,
 )
 
-from maity.runner import capabilities, codexd, config, supervisor, workspace
-from maity.runner.asuser import AsUser
+from maity.runner import codexd as agents_codexd
 
 
 def fake_codex(path: Path, calls: Path, stop_exit: int = 0) -> None:
@@ -859,13 +860,13 @@ def test_the_agents_side_command_prints_one_token_and_refuses_other_arguments(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     home = tmp_path / "h"
-    assert codexd.main(["end-updater", str(tmp_path), str(home)]) == 0
+    assert agents_codexd.main(["end-updater", str(tmp_path), str(home)]) == 0
     assert capsys.readouterr().out == "absent\n"
     for bad in (["end-updater", str(home)], ["end-updater", "rel", str(home)],
                 ["end-updater", str(tmp_path), "rel"], ["stop", str(tmp_path), str(home)],
                 ["end-updater", str(tmp_path), str(home), "x"],
                 ["end-updater", str(tmp_path), str(home), "99"]):  # fmt: skip
-        assert codexd.main(bad) == 2, bad
+        assert agents_codexd.main(bad) == 2, bad
 
 
 @pytest.mark.parametrize(("timeout", "wait"), [(5.0, "3"), (2.5, "1.5"), (1.0, "0"), (0.4, "0")])
