@@ -241,6 +241,119 @@ window.Maity = window.Maity || {};
     };
   }
 
+  // A paged listing the project's feed keeps current, as Messages (§8.8) and the Ticker
+  // (§17.9) read theirs: the newest page first, older ones by the listing's cursor, and on
+  // a signal the listing forward from the newest item shown, oldest first. Every read follows
+  // next_cursor, which is null only on the last page (§1.4): a page may be short, even empty,
+  // while more follow. Each view draws its items, its Older control and its empty line.
+  //   list, status       the view's list and status line
+  //   query(extra)       the listing's path, its filters and limit, extra appended
+  //   forward(from, cur) the extra of a forward page: from the seq after which it reads, cur the cursor to follow
+  //   item(x)            an item's element
+  //   words              { readFailed(), newFailed(), added(count) }: what the status line says, read when said
+  //   drawMore(), fillEmpty()   the view's Older control and empty line, from feed.cursor and feed.busy
+  //   olderFocused(), paged(added, hadFocus)   optional: whether Older held the focus, and what an older page then does
+  // A read belongs to one filter set: load(true) starts a new one, and an answer of an older one is dropped.
+  const LIVE_PAGES = 20; // how many pages one forward round reads at most; the rest waits for the next
+  function pagedFeed(opts) {
+    const { list, status, words } = opts;
+    const shown = new Map();
+    const feed = { shown, cursor: null, busy: false, top: 0, floor: 0 };
+    let gen = 0;
+    // A first page still on its way: no forward read until it is in, since top is not known
+    // yet; a signal meanwhile is kept for after. True from the start, for the view's first page.
+    let resetting = true;
+    let liveAgain = false;
+    // Whether the first page of this filter set is in; after a failed one a signal reads
+    // that page again rather than everything from the start.
+    let loaded = false;
+    let liveBusy = false;
+    // A forward round out of pages leaves its start and cursor to the next round.
+    let liveFrom = null;
+    let liveCursor = null;
+    // Items of one answer not shown yet, each once, also within the answer.
+    const fresh = (items) => items.filter((x, i) => !shown.has(x.seq) && items.findIndex((y) => y.seq === x.seq) === i);
+    const mark = (x) => { shown.set(x.seq, x); if (x.seq > feed.top) feed.top = x.seq; };
+
+    // A page, newest first: the first one of a filter set (reset), or the next older one
+    // by the listing's cursor. given: a page already read.
+    async function load(reset, given) {
+      if (!reset && feed.busy) return;
+      const mine = reset ? ++gen : gen;
+      if (reset) { clear(list); shown.clear(); feed.top = 0; feed.cursor = null; liveFrom = null; liveCursor = null; resetting = true; loaded = false; }
+      feed.busy = true;
+      opts.drawMore();
+      const hadFocus = !reset && !!opts.olderFocused && opts.olderFocused();
+      let page = given;
+      try {
+        if (!page) page = await M.api.get(opts.query(feed.cursor ? "cursor=" + encodeURIComponent(feed.cursor) : null));
+      } catch (err) {
+        if (mine !== gen) return;
+        feed.busy = false;
+        resetting = false;
+        opts.drawMore();
+        status.fail(words.readFailed(), err);
+        return;
+      }
+      if (mine !== gen) return;
+      feed.busy = false;
+      const added = fresh(page.items);
+      added.forEach((x) => { mark(x); append(list, opts.item(x)); });
+      feed.cursor = page.next_cursor;
+      opts.fillEmpty();
+      opts.drawMore();
+      if (opts.paged) opts.paged(added, hadFocus);
+      if (reset) {
+        resetting = false;
+        loaded = true;
+        // The page is in: a failure said before is over.
+        status.done();
+        if (liveAgain) live();
+      }
+    }
+
+    // New items with the feed. A signal while a read runs, or while a first page is on its
+    // way, is kept: the read runs once more afterwards, so nothing waits for the next event.
+    async function live() {
+      if (liveBusy || resetting) { liveAgain = true; return; }
+      if (!loaded) { load(true); return; }
+      liveBusy = true;
+      liveAgain = false;
+      const mine = gen;
+      let added = 0;
+      const from = liveCursor ? liveFrom : feed.top || feed.floor;
+      let next = liveCursor;
+      try {
+        for (let n = 0; n < LIVE_PAGES; n++) {
+          const page = await M.api.get(opts.query(opts.forward(from, next)));
+          if (mine !== gen) return;
+          fresh(page.items).forEach((x) => { mark(x); list.insertBefore(opts.item(x), list.firstChild); added += 1; });
+          next = page.next_cursor;
+          if (!next) break;
+        }
+        liveFrom = next ? from : null;
+        liveCursor = next;
+      } catch (err) {
+        if (mine === gen) status.fail(words.newFailed(), err);
+        return;
+      } finally {
+        liveBusy = false;
+        if (liveAgain && !resetting) live();
+      }
+      // Nothing new: a failure said earlier is over.
+      if (!added) { status.done(); return; }
+      opts.fillEmpty();
+      status.done();
+      append(status.el, h("span", null, words.added(added)));
+    }
+
+    feed.load = load;
+    feed.live = live;
+    // Seqs that arrived while none is shown: a forward read starts just below the first of them.
+    feed.below = (seqs) => { const at = Math.min(...seqs) - 1; feed.floor = feed.floor ? Math.min(feed.floor, at) : at; };
+    return feed;
+  }
+
   // The header lockup (web/brand/BRAND.md: 28 px, the small mark), one file
   // per theme; app.css shows the one the page's theme asks for, so a theme
   // picked in the menu switches it too. It is the way home: signed in to
@@ -3652,6 +3765,7 @@ window.Maity = window.Maity || {};
   M.logout = logout;
   M.brandTitle = brandTitle;
   M.statusLine = statusLine;
+  M.pagedFeed = pagedFeed;
 
   // Back, forward, a link of the dashboard, M.route.go: the view follows. Another view starts
   // at the top of the page: the window keeps its scroll over a change of the address, so a

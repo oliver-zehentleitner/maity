@@ -44,8 +44,6 @@ window.Maity = window.Maity || {};
     get note() { return M.t("ticker.why.follow_type.note"); },
   };
   const PAGE = 50;
-  // How many pages of new items one live round reads at most.
-  const LIVE_PAGES = 20;
 
   // "You are a <role>" and "you are an <trust>": one sentence each, the article
   // being the language's; a value the hub adds later reads as a plain phrase.
@@ -136,20 +134,6 @@ window.Maity = window.Maity || {};
     let forMe = true;
     let type = "";
     let area = "";
-    let cursor = null;
-    // Each read belongs to one filter set; an answer of an older one is dropped.
-    let gen = 0;
-    let busy = false;
-    // A first page of a filter set still on its way: no live read until it is
-    // in, since `top` is not known yet; a signal meanwhile is kept for after.
-    // True from the start: a signal before the first page is in waits for it.
-    let resetting = true;
-    let liveAgain = false;
-    // Whether the first page of this filter set is in; after a failed one a
-    // signal reads that page again rather than everything from the start.
-    let loaded = false;
-    const shown = new Set();
-    let top = 0;
     const list = h("ol", { class: "ticker-list" });
     const more = h("div", { class: "actions" });
     const query = (extra) => ctx.base + "/ticker?" + [forMe ? "for=me" : "for=all", type ? "type=" + encodeURIComponent(type) : null,
@@ -174,9 +158,6 @@ window.Maity = window.Maity || {};
     }
     // The reasons as a list, in the catalog's language: "a, b, c" in English.
     const reasons = (why) => M.fmt.list(why.map(whyWords));
-    // Items of one answer not shown yet, each once, also within the answer.
-    const fresh = (items) => items.filter((x, i) => !shown.has(x.seq) && items.findIndex((y) => y.seq === x.seq) === i);
-    const mark = (x) => { shown.add(x.seq); if (x.seq > top) top = x.seq; };
     const fillEmpty = () => {
       const blank = list.querySelector("li.empty");
       if (list.querySelector("li.ticker-item")) { if (blank) list.removeChild(blank); return; }
@@ -184,97 +165,37 @@ window.Maity = window.Maity || {};
     };
     function drawMore() {
       clear(more);
-      if (cursor) append(more, h("button", { type: "button", class: "small", disabled: busy ? true : null, onclick: () => load(false) }, M.t("ticker.older")));
+      if (feed.cursor) append(more, h("button", { type: "button", class: "small", disabled: feed.busy ? true : null, onclick: () => feed.load(false) }, M.t("ticker.older")));
     }
-
-    // A page, newest first: the first one of a filter set (reset), or the
-    // next older one by the hub's cursor. given: a page already read.
-    async function load(reset, given) {
-      if (!reset && busy) return;
-      const mine = reset ? ++gen : gen;
-      if (reset) { clear(list); clear(more); shown.clear(); top = 0; cursor = null; resetting = true; loaded = false; }
-      busy = true;
-      drawMore();
-      let page = given;
-      try {
-        if (!page) page = await M.api.get(query(cursor ? "cursor=" + encodeURIComponent(cursor) : null));
-      } catch (err) {
-        if (mine !== gen) return;
-        busy = false;
-        resetting = false;
-        drawMore();
-        status.fail(M.t("ticker.status.read_failed"), err);
-        return;
-      }
-      if (mine !== gen) return;
-      busy = false;
-      fresh(page.items).forEach((x) => { mark(x); append(list, item(x)); });
-      cursor = page.next_cursor;
-      fillEmpty();
-      drawMore();
-      if (reset) {
-        resetting = false;
-        loaded = true;
-        // The page is in: a failure said before is over.
-        status.done();
-        if (liveAgain) live();
-      }
-    }
-
-    // New items with the feed: read from the newest one shown, oldest first,
-    // page by page with after= (§17.9), in this view's filters.
-    // A signal while a read runs (or while a first page is on its way) is
-    // kept: the read runs once more afterwards, so nothing waits for the
-    // next event.
-    let liveBusy = false;
-    async function live() {
-      if (liveBusy || resetting) { liveAgain = true; return; }
-      if (!loaded) { load(true); return; }
-      liveBusy = true;
-      liveAgain = false;
-      const mine = gen;
-      let added = 0;
-      try {
-        for (let n = 0; n < LIVE_PAGES; n++) {
-          const page = await M.api.get(query("after=" + top));
-          if (mine !== gen) return;
-          fresh(page.items).forEach((x) => { mark(x); list.insertBefore(item(x), list.firstChild); added += 1; });
-          if (page.items.length < PAGE) break;
-        }
-      } catch (err) {
-        if (mine === gen) status.fail(M.t("ticker.status.new_failed"), err);
-        return;
-      } finally {
-        liveBusy = false;
-        if (liveAgain && !resetting) live();
-      }
-      // Nothing new: a failure said earlier is over.
-      if (!added) { status.done(); return; }
-      fillEmpty();
-      status.done();
-      append(status.el, h("span", null, M.t("ticker.new_items", { count: added })));
-    }
+    // The pages (js/app.js pagedFeed), in this view's filters. Forward from the newest
+    // item shown with after= (§17.9), then by next_cursor alone: the hub refuses after=
+    // beside a cursor, whose own order (oldest first here) it goes on in.
+    const feed = M.pagedFeed({
+      list, status, query, item, drawMore, fillEmpty,
+      forward: (from, next) => (next ? "cursor=" + encodeURIComponent(next) : "after=" + from),
+      words: { readFailed: () => M.t("ticker.status.read_failed"), newFailed: () => M.t("ticker.status.new_failed"), added: (count) => M.t("ticker.new_items", { count }) },
+    });
 
     const first = await M.api.get(query());
 
     const tab = (mine, label) => h("button", { type: "button", class: "small", "aria-pressed": String(forMe === mine),
-      onclick: (e) => { forMe = mine; Array.from(tabs.querySelectorAll("button")).forEach((b) => b.setAttribute("aria-pressed", String(b === e.target))); load(true); } }, label);
+      onclick: (e) => { forMe = mine; Array.from(tabs.querySelectorAll("button")).forEach((b) => b.setAttribute("aria-pressed", String(b === e.target))); feed.load(true); } }, label);
     const tabs = h("div", { class: "ticker-tabs", role: "group", "aria-label": M.t("ticker.tabs.label") }, tab(true, M.t("ticker.tabs.for_me")), tab(false, M.t("ticker.tabs.everything")));
-    const typePick = h("select", { id: "ticker-type", onchange: (e) => { type = e.target.value; load(true); } },
+    const typePick = h("select", { id: "ticker-type", onchange: (e) => { type = e.target.value; feed.load(true); } },
       h("option", { value: "" }, M.t("ticker.filter.every_type")), TYPES.map((v) => h("option", { value: v }, TYPE_LABELS[v])));
     const areaField = h("input", { id: "ticker-area", placeholder: M.t("ticker.filter.area_placeholder"), autocomplete: "off" });
-    const filter = h("form", { class: "board-filter", role: "search", onsubmit: (e) => { e.preventDefault(); area = areaField.value.trim(); load(true); } },
+    const filter = h("form", { class: "board-filter", role: "search", onsubmit: (e) => { e.preventDefault(); area = areaField.value.trim(); feed.load(true); } },
       h("label", { for: "ticker-type" }, M.t("ticker.filter.type")), typePick, h("label", { for: "ticker-area" }, M.t("ticker.filter.area")), areaField,
       h("button", { type: "submit", class: "small" }, M.t("ticker.filter.submit")));
 
-    ctx.onEvents((events) => { if (events.some((e) => e.kind === "ticker" && !shown.has(e.seq))) live(); });
+    ctx.onEvents((events) => { if (events.some((e) => e.kind === "ticker" && !feed.shown.has(e.seq))) feed.live(); });
 
     append(root, toolbar,
       h("p", { class: "muted" }, M.t("ticker.intro")),
       tabs, filter, status.el, list, more,
       await subscription(ctx),
-      ctx.canAdmin ? postForm(ctx, () => load(true)) : null);
-    await load(true, first);
+      ctx.canAdmin ? postForm(ctx, () => feed.load(true)) : null);
+    await feed.load(true, first);
   };
 
   // §17.8: the viewer's own follow and mute, changed by what is added or removed.

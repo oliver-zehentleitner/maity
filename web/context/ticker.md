@@ -41,6 +41,43 @@ tokens as they are: they are the CLI's text form, not words for a
 person.
 
 
+## The Ticker and Messages share one paged feed, and its forward read ends only where next_cursor is null
+
+**Id:** 430ae83f-949f-4919-90f0-68503b326a2b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the web clean-up audit, area 17, finding 37 (tsk-hgnbapyw7hnh), and its card tsk-5q6vkgn4syh6 with the lead's instruction to keep behaviour apart from the stop rule, 2026-11-30; docs/api.md §1.4 (`next_cursor` is `null` on the last page), §8.8, §17.9; `hub/src/maity_hub/routes/ticker.py` (`after` refused beside a `cursor`, an ascending cursor reads on forward); `web/js/app.js` `pagedFeed`; web/tools/smoke.js "ticker: short forward pages are followed by next_cursor, alone, until it is null"
+**Revisit when:** a third view pages a listing with the feed as its signal, or the ticker listing takes `after=` beside a cursor
+**See:** messages.md#the-projects-messages-are-read-from-the-hubs-message-listing-a-page-at-a-time — 8e483bb1-53be-4ce2-a139-561989db21af — as of 2026-11-30
+
+The paging and the live read of both views are one helper,
+`M.pagedFeed` in `web/js/app.js`: the first page, older pages by the
+cursor, and on a signal the listing forward from the newest item shown,
+at most 20 pages a round, a round out of pages leaving its cursor to the
+next. Each view keeps its own items, its Older control (Messages one
+button that keeps the focus, the Ticker a button redrawn and `disabled`
+while it reads) and its empty line. The forward read follows
+`next_cursor` until it is `null`. Messages sends it beside its `after=`,
+as §8.8 takes it; the Ticker sends the cursor alone, since its hub
+refuses `after` beside a `cursor` and the cursor already goes on oldest
+first. The fixture API's ticker pages the same way.
+
+**Reason:** the Ticker stopped on a page shorter than `limit`, which
+holds today only because the ticker listing has no scan budget; with
+one, new items past a short page would stay unseen until a reload, as
+they did in Messages on #1348. §1.4 makes `null` the only end. The two
+copies of the state (generation, the reset in flight, the signal kept
+for after, the carried cursor) had already drifted on that rule.
+
+**Rejected alternatives:** one shared Older button and empty line for
+both: it would change the Ticker's button from `disabled` to
+`aria-disabled` and its focus, which the card did not ask for (the lead
+kept behaviour apart from the stop rule). The helper in a file of its
+own: one more script in the shell for about a hundred lines, beside
+`statusLine`, which both views already use.
+
+
 ## The ticker's contract implementers are edited as lines of text
 
 **Id:** b1c60ee1-addd-4e0f-897c-937fcdea8b29

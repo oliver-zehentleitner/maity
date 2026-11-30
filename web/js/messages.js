@@ -14,7 +14,7 @@
 window.Maity = window.Maity || {};
 
 (function (M) {
-  const { h, append, clear, formatTime } = M.dom;
+  const { h, append, formatTime } = M.dom;
 
   // The words are read when drawn, so a language set after the page loads applies.
   const TYPE_WORDS = {
@@ -24,8 +24,6 @@ window.Maity = window.Maity || {};
   };
   const typeWord = (type) => (Object.hasOwn(TYPE_WORDS, type) ? TYPE_WORDS[type]() : type);
   const PAGE = 50;
-  // How many pages of new messages one live round reads at most.
-  const LIVE_PAGES = 20;
 
   // A project message on the feed (§8.3), as the listing has it: not a chat's.
   const isMessage = (e) => e.kind === "message" && !e.redacted && e.payload && e.payload.type !== "chat";
@@ -88,18 +86,6 @@ window.Maity = window.Maity || {};
     const status = M.statusLine();
     status.el.setAttribute("tabindex", "-1");
     let filter = "";
-    let cursor = null;
-    // Each read belongs to one filter; an answer of an older one is dropped.
-    let gen = 0;
-    let busy = false;
-    // A first page still on its way: a signal meanwhile waits for it (ticker.js).
-    let resetting = true;
-    let liveAgain = false;
-    let loaded = false;
-    // The newest seq shown; floor, where a live read starts while none is.
-    let top = 0;
-    let floor = 0;
-    const shown = new Map();
     const list = h("ol", { class: "project-messages" });
     const more = h("div", { class: "actions" });
     const query = (extra) => ctx.base + "/messages?" + [filter ? "type=" + encodeURIComponent(filter) : null, "limit=" + PAGE, extra || null].filter(Boolean).join("&");
@@ -108,23 +94,36 @@ window.Maity = window.Maity || {};
     // null, §8.8); a page the hub's scan budget cut short may be empty while
     // older messages are still unread.
     const empty = () => h("li", { class: "empty muted" },
-      cursor ? M.t("messages.not_read_yet") : filter ? M.t("messages.none_of_type") : M.t("messages.none"));
+      feed.cursor ? M.t("messages.not_read_yet") : filter ? M.t("messages.none_of_type") : M.t("messages.none"));
     const fillEmpty = () => {
       const blank = list.querySelector("li.empty");
       if (blank) list.removeChild(blank);
       if (!list.querySelector("li.pmsg")) append(list, empty());
     };
-    // Items of one answer not shown yet, each once, also within the answer.
-    const fresh = (items) => items.filter((x, i) => !shown.has(x.seq) && items.findIndex((y) => y.seq === x.seq) === i);
-    const mark = (x) => { shown.set(x.seq, x); if (x.seq > top) top = x.seq; };
     // One button for older pages, kept while a cursor remains, so it keeps
     // the focus across clicks; busy is aria-disabled, which keeps it too.
-    const older = h("button", { type: "button", class: "small", onclick: () => load(false) }, M.t("messages.older"));
+    const older = h("button", { type: "button", class: "small", onclick: () => feed.load(false) }, M.t("messages.older"));
     function drawMore() {
-      if (busy) older.setAttribute("aria-disabled", "true"); else older.removeAttribute("aria-disabled");
-      if (cursor && older.parentNode !== more) append(more, older);
-      if (!cursor && older.parentNode === more) more.removeChild(older);
+      if (feed.busy) older.setAttribute("aria-disabled", "true"); else older.removeAttribute("aria-disabled");
+      if (feed.cursor && older.parentNode !== more) append(more, older);
+      if (!feed.cursor && older.parentNode === more) more.removeChild(older);
     }
+    // The pages (js/app.js pagedFeed): a forward round keeps its after= and follows
+    // next_cursor on it (§8.8).
+    const feed = M.pagedFeed({
+      list, status, query, item, drawMore, fillEmpty,
+      forward: (from, next) => "after=" + from + (next ? "&cursor=" + encodeURIComponent(next) : ""),
+      words: { readFailed: () => M.t("messages.read_failed"), newFailed: () => M.t("messages.new_failed"), added: (count) => M.t("messages.new", { count }) },
+      olderFocused: () => document.activeElement === older,
+      // The last older page takes the button away: the focus goes to the
+      // first message it added, not to the page's body.
+      paged: (added, hadFocus) => {
+        if (!hadFocus || feed.cursor) return;
+        const to = added.length ? itemOf(added[0].seq) : null;
+        if (to) { to.setAttribute("tabindex", "-1"); to.focus(); } else status.el.focus();
+      },
+    });
+    const shown = feed.shown;
 
     // Removed, here or by someone else (§8.5): the tombstone in its place,
     // as the listing has it; a list filtered by type drops it.
@@ -189,88 +188,6 @@ window.Maity = window.Maity || {};
         })());
     }
 
-    // A page, newest first: the first one of a filter (reset), or the next
-    // older one by the listing's cursor. given: a page already read.
-    async function load(reset, given) {
-      if (!reset && busy) return;
-      const mine = reset ? ++gen : gen;
-      if (reset) { clear(list); shown.clear(); top = 0; cursor = null; liveFrom = null; liveCursor = null; resetting = true; loaded = false; }
-      busy = true;
-      drawMore();
-      const hadFocus = !reset && document.activeElement === older;
-      let page = given;
-      try {
-        if (!page) page = await M.api.get(query(cursor ? "cursor=" + encodeURIComponent(cursor) : null));
-      } catch (err) {
-        if (mine !== gen) return;
-        busy = false;
-        resetting = false;
-        drawMore();
-        status.fail(M.t("messages.read_failed"), err);
-        return;
-      }
-      if (mine !== gen) return;
-      busy = false;
-      const added = fresh(page.items);
-      added.forEach((x) => { mark(x); append(list, item(x)); });
-      cursor = page.next_cursor;
-      fillEmpty();
-      drawMore();
-      // The last older page takes the button away: the focus goes to the
-      // first message it added, not to the page's body.
-      if (hadFocus && !cursor) {
-        const to = added.length ? itemOf(added[0].seq) : null;
-        if (to) { to.setAttribute("tabindex", "-1"); to.focus(); } else status.el.focus();
-      }
-      if (reset) {
-        resetting = false;
-        loaded = true;
-        status.done();
-        if (liveAgain) live();
-      }
-    }
-
-    // New messages with the feed: the listing forward from the newest one
-    // shown, oldest first (§8.8), in this filter. A round keeps its after=
-    // and follows next_cursor, empty pages too, until it is null: a page
-    // examines at most the hub's scan budget, so a short one is not the
-    // end. A round out of pages leaves its cursor to the next one. A signal
-    // while a read runs is kept: the read runs once more afterwards.
-    let liveBusy = false;
-    let liveFrom = null;
-    let liveCursor = null;
-    async function live() {
-      if (liveBusy || resetting) { liveAgain = true; return; }
-      if (!loaded) { load(true); return; }
-      liveBusy = true;
-      liveAgain = false;
-      const mine = gen;
-      let added = 0;
-      const from = liveCursor ? liveFrom : top || floor;
-      let next = liveCursor;
-      try {
-        for (let n = 0; n < LIVE_PAGES; n++) {
-          const page = await M.api.get(query("after=" + from + (next ? "&cursor=" + encodeURIComponent(next) : "")));
-          if (mine !== gen) return;
-          fresh(page.items).forEach((x) => { mark(x); list.insertBefore(item(x), list.firstChild); added += 1; });
-          next = page.next_cursor;
-          if (!next) break;
-        }
-        liveFrom = next ? from : null;
-        liveCursor = next;
-      } catch (err) {
-        if (mine === gen) status.fail(M.t("messages.new_failed"), err);
-        return;
-      } finally {
-        liveBusy = false;
-        if (liveAgain && !resetting) live();
-      }
-      if (!added) { status.done(); return; }
-      fillEmpty();
-      status.done();
-      append(status.el, h("span", null, M.t("messages.new", { count: added })));
-    }
-
     const first = await M.api.get(query());
     if (M.route.current().path !== here) return;
 
@@ -282,12 +199,11 @@ window.Maity = window.Maity || {};
       });
       if (!arrived.length) return;
       // Nothing shown yet: the read starts just below the first that arrived.
-      const below = Math.min(...arrived) - 1;
-      floor = floor ? Math.min(floor, below) : below;
-      live();
+      feed.below(arrived);
+      feed.live();
     });
 
-    const pick = h("select", { id: "messages-type", onchange: (ev) => { filter = ev.target.value; load(true); } },
+    const pick = h("select", { id: "messages-type", onchange: (ev) => { filter = ev.target.value; feed.load(true); } },
       h("option", { value: "" }, M.t("messages.filter.every_type")), Object.keys(TYPE_WORDS).map((v) => h("option", { value: v }, typeWord(v))));
     append(root,
       h("div", { class: "toolbar" }, h("h2", null, M.t("messages.title")), h("a", { class: "button small", href: ctx.link("message") }, M.t("messages.write"))),
@@ -295,13 +211,13 @@ window.Maity = window.Maity || {};
       h("form", { class: "board-filter", role: "search", onsubmit: (ev) => ev.preventDefault() },
         h("label", { for: "messages-type" }, M.t("messages.filter.type")), pick),
       status.el, list, more);
-    await load(true, first);
+    await feed.load(true, first);
     if (!target) return;
     // Older pages while the message is not shown and the listing goes below it; a filter
     // chosen meanwhile ends the search.
     const filterAt = filter;
-    for (let n = 0; !itemOf(target) && n < REVEAL_PAGES && cursor && filter === filterAt
-      && (!shown.size || Number(target) < Math.min(...shown.keys())); n += 1) await load(false);
+    for (let n = 0; !itemOf(target) && n < REVEAL_PAGES && feed.cursor && filter === filterAt
+      && (!shown.size || Number(target) < Math.min(...shown.keys())); n += 1) await feed.load(false);
     const li = itemOf(target);
     if (!li) { list.parentNode.insertBefore(h("p", { class: "muted seq-missed", role: "status" }, M.t("event.not_reached", { seq: target })), list); return; }
     // Scrolled to once the view is in the page, which the router does after this returns.

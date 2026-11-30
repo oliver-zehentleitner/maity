@@ -14990,6 +14990,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   for (let i = 0; i < 60; i++) await win.Maity.api.post("/projects/maintainer/maity/ticker", { type: "note", text: "burst " + i, to: ["trust:admin"] });
   await fireIntervals(); for (let k = 0; k < 12; k++) await tick();
   expect(tkItems().length === tkMany + 60 && text(tkItems()[0]).includes("burst 59"), "ticker: more than a page of new items, every one arrives");
+  // A forward page shorter than the limit is not the end while next_cursor is set (§1.4): the read
+  // follows it, by the cursor alone, which the hub takes without after= (tsk-5q6vkgn4syh6).
+  const tkFwd = [];
+  win.Maity.api.get = (p) => {
+    if (!p.includes("/ticker?") || !(p.includes("after=") || p.includes("cursor=%2B"))) return tkGet(p);
+    tkFwd.push(p);
+    return tkGet(p.replace("limit=50", "limit=1"));
+  };
+  const tkShort = tkItems().length;
+  for (let i = 0; i < 3; i++) await win.Maity.api.post("/projects/maintainer/maity/ticker", { type: "note", text: "short page " + i, to: ["trust:admin"] });
+  await fireIntervals(); for (let k = 0; k < 12; k++) await tick();
+  expect(tkItems().length === tkShort + 3 && text(tkItems()[0]).includes("short page 2") && tkFwd.length >= 3
+    && /after=\d+/.test(tkFwd[0]) && tkFwd.slice(1).every((p) => p.includes("cursor=%2B") && !p.includes("after=")),
+    "ticker: short forward pages are followed by next_cursor, alone, until it is null " + JSON.stringify([tkItems().length - tkShort, tkFwd.length]));
+  win.Maity.api.get = tkGet;
   // A failed live read is said.
   win.Maity.api.get = (p) => (p.includes("/ticker?") && p.includes("after=") ? Promise.reject(new win.Maity.api.ApiError("down", 500, p, "internal", {})) : tkGet(p));
   await win.Maity.api.post("/projects/maintainer/maity/ticker", { type: "note", text: "lost?", to: ["trust:admin"] });
