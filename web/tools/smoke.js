@@ -18882,15 +18882,27 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const agGet = M_.api.get, agAll = M_.api.getAll, agDel = M_.api.del;
       let agTrust = "outside";
       const agRow = (m) => (m.id === "agt-tool-mine" ? Object.assign({}, m, { trust: agTrust }) : m);
-      const agList = (r) => Object.assign({}, r, { items: r.items.map(agRow) });
+      // A second agent of the same owner kept there as a member (review A2924): its row is shown and
+      // counted, but neither its credentials nor its removal are the outsider's, nor its placement's
+      // credentials.
+      const agKept = { id: "agt-tool-kept", kind: "agent", handle: "kept", display_name: "Kept", owner_id: "hum-maintainer", trust: "member",
+        presence: "offline", removed_at: null, instances: [] };
+      const agList = (r) => Object.assign({}, r, { items: r.items.filter((m) => m.id !== agKept.id).map(agRow).concat([agKept]) });
       const agProfile = { id: "agt-tool-mine", kind: "agent", handle: "helper", name: "maintainer/helper", display_name: "Helper", owner_id: "hum-maintainer",
         avatar_url: null, deleted_at: null, memberships: [] };
-      const agCreds = /^\/projects\/stranger\/tool\/members\/agt-tool-mine\/credentials/;
+      const agKeptProfile = Object.assign({}, agProfile, { id: agKept.id, handle: "kept", name: "maintainer/kept", display_name: "Kept" });
+      const agAnyCreds = /^\/projects\/stranger\/tool\/members\/[^/]+\/credentials/;
       const agCredList = { items: [{ id: "crd-tool-1", instance: "q1aa", label: "q1aa", created_at: "2026-11-29T09:00:00Z", last_used_at: null, revoked_at: null }], next_cursor: null };
-      const agRead = [], agDeleted = [];
+      const agRead = [], agDeleted = [], agCredAsked = [];
+      const agPlaced = (id) => ({ id: "plc-" + id, project: "stranger/tool", agent: { id, handle: id, display_name: id, avatar_url: null },
+        runner: { id: "run-home", name: "home-laptop" }, target: null, harness: "claude-code", mode: "auto", model: null,
+        workspace: { clone: id, branch: null, continues_existing: false }, desired: "running", generation: 1, rejoin: false, fresh_session: false,
+        stop_grace_seconds: 120, approval: { status: "approved", request_id: null, pending_change: null }, credential_id: null, reported_current: true,
+        active: true, closed_at: null, closed_reason: null, created_by: "hum-maintainer", proposed_by: null, foreign: false,
+        created_at: "2026-11-30T08:00:00Z", updated_by: "hum-maintainer", updated_at: "2026-11-30T08:00:00Z", reported: null });
       M_.api.get = (p, o) => {
         if (p === "/projects/stranger/tool/members") return agGet(p, o).then(agList);
-        if (agCreds.test(p)) return Promise.resolve(agCredList);
+        if (agAnyCreds.test(p)) { agCredAsked.push(p); return Promise.resolve(agCredList); }
         if (p === "/projects/stranger/tool/members/agt-tool-mine") {
           agRead.push(p);
           return agGet("/projects/stranger/tool/members", o).then((r) => Object.assign({}, agRow(r.items.find((m) => m.id === "agt-tool-mine")),
@@ -18899,8 +18911,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         return agGet(p, o);
       };
       M_.api.getAll = (p, f) => (p === "/projects/stranger/tool/members" ? agAll(p, f).then(agList)
-        : agCreds.test(p) ? Promise.resolve(agCredList)
-        : p === "/agents" ? agAll(p, f).then((r) => Object.assign({}, r, { items: r.items.filter((a) => a.id !== agProfile.id).concat([agProfile]) }))
+        : agAnyCreds.test(p) ? (agCredAsked.push(p), Promise.resolve(agCredList))
+        : p === "/projects/stranger/tool/placements" ? Promise.resolve({ items: [agPlaced("agt-tool-mine"), agPlaced(agKept.id)] })
+        : p === "/agents" ? agAll(p, f).then((r) => Object.assign({}, r, { items: r.items.filter((a) => a.id !== agProfile.id && a.id !== agKept.id)
+          .concat([agProfile, agKeptProfile]) }))
         : agAll(p, f));
       M_.api.del = (p) => { if (p !== "/projects/stranger/tool/members/agt-tool-mine") return agDel(p); agDeleted.push(p); return Promise.resolve({ id: "agt-tool-mine", removed_at: "2026-11-30T10:00:00Z" }); };
       await go("#/all"); for (let k = 0; k < 4; k++) await tick();
@@ -18913,7 +18927,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         && JSON.stringify(agViewTabs) === JSON.stringify([M_.t("agents.tab.list"), M_.t("placements.title")]),
         "outside agents: the owner from outside gets the Agents tab, their agent's row read by id, the head without New agent profile, no Organisation tab "
         + JSON.stringify([agTabs, agViewTabs, agRead.length]));
-      btn(agRowEl, "Manage").click(); for (let k = 0; k < 8; k++) await tick();
+      // The count is the rows shown, both of them (review A2924: the member-only predicate counted none).
+      const agCount = text(main.querySelector(".agents-count"));
+      const agKeptEl = main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === agKept.id);
+      expect(agKeptEl && agCount === M_.t("agents.count.own", { count: 2 }) + " · " + M_.t("agents.count.online", { count: 0 }),
+        "outside agents: the count names the agents shown " + JSON.stringify([agCount, !!agKeptEl]));
+      // Its agent kept there as a member: its card has neither the credentials nor Remove, and no credentials are read for it.
+      btn(agKeptEl, "Manage").click(); for (let k = 0; k < 8; k++) await tick();
+      const agKeptHere = main.querySelector("section.agent-here");
+      expect(agKeptHere && !agKeptHere.querySelector(".member-credentials") && !btn(agKeptHere, M_.t("members.remove"))
+        && !agCredAsked.some((p) => p.includes(agKept.id)),
+        "outside agents: an agent of theirs kept as a member gets no credentials panel or Remove " + JSON.stringify(agCredAsked));
+      btn(main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === agKept.id), "Manage").click();
+      for (let k = 0; k < 8; k++) await tick();
+      btn(main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === "agt-tool-mine"), "Manage").click();
+      for (let k = 0; k < 8; k++) await tick();
       const agHere = main.querySelector("section.agent-here");
       const agHereText = agHere ? text(agHere) : "";
       expect(agHere && btn(agHere, M_.t("members.remove")) && agHere.querySelector(".member-credentials")
@@ -18925,6 +18953,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       win.confirm = agConfirm;
       expect(JSON.stringify(agDeleted) === '["/projects/stranger/tool/members/agt-tool-mine"]',
         "outside agents: Remove from the project is DELETE …/members/{id} of their agent " + JSON.stringify(agDeleted));
+      // Managed agents: a restart's credentials are read for their agent from outside alone (review A2924).
+      agCredAsked.length = 0;
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/stranger/tool/placements"); for (let k = 0; k < 10; k++) await tick();
+      expect(agCredAsked.some((p) => p.includes("/agt-tool-mine/")) && !agCredAsked.some((p) => p.includes(agKept.id)),
+        "outside agents: the placements' credentials are read for the agent from outside only " + JSON.stringify(agCredAsked));
+      // A saved Organisation address: an outsider gets the list, not the tree (review A2924).
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/stranger/tool/agents/organisation"); for (let k = 0; k < 10; k++) await tick();
+      expect(!main.querySelector(".org-box") && !main.querySelectorAll("h3").some((x) => text(x) === M_.t("agents.fleet.title"))
+        && main.querySelectorAll("tr.agent-row").length === 2,
+        "outside agents: the Organisation address draws no Organisation for an outsider " + text(main).slice(0, 160));
       // Their agent there as a member (not from outside): no Agents tab for an outsider.
       agTrust = "member";
       await go("#/all"); for (let k = 0; k < 4; k++) await tick();
