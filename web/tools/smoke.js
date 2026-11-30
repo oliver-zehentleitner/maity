@@ -15045,6 +15045,28 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "ticker: a filter changed or the view left during the pause ends the continuation; no read goes on "
     + JSON.stringify([tkResetAt, tkResetReads, tkLeftAt, tkLeftReads]));
   await go("#/maintainer/maity/ticker"); for (let k = 0; k < 4; k++) await tick();
+  // The view left while a request of the continuation is under way: its answer is dropped and no further page is
+  // read, also where the list still counts as connected when the route's disposers run (A2972 closure at #2309).
+  btn(main.querySelector(".ticker-tabs"), "Everything").click(); for (let k = 0; k < 4; k++) await tick();
+  win.Maity.pagedFeed.pauseMs = 5;
+  let tkPendHold = null;
+  const tkFwdGet = win.Maity.api.get;
+  win.Maity.api.get = (p) => (tkFwd.length === 20 && !tkPendHold && p.includes("cursor=%2B")
+    ? new Promise((done) => { tkFwd.push(p); tkPendHold = () => tkGet(p.replace("limit=50", "limit=1")).then(done); })
+    : tkFwdGet(p));
+  const tkPendAt = await tkRound("pending page");
+  for (let k = 0; k < 100 && !tkPendHold; k++) { await tick(); await tkSleep(5); }
+  const tkPendHeld = !!tkPendHold;
+  await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
+  if (tkPendHold) tkPendHold();
+  await tkSleep(100); for (let k = 0; k < 4; k++) await tick();
+  const tkPendReads = tkFwd.length;
+  win.Maity.pagedFeed.pauseMs = tkPause;
+  win.Maity.api.get = tkFwdGet;
+  expect(tkPendAt >= 20 && tkPendHeld && tkPendReads === 21 && !text(main).includes("pending page 21"),
+    "ticker: the view left while the continuation's request is under way: its answer is dropped, no page after it is read "
+    + JSON.stringify([tkPendAt, tkPendHeld, tkPendReads]));
+  await go("#/maintainer/maity/ticker"); for (let k = 0; k < 4; k++) await tick();
   win.Maity.api.get = tkGet;
   // A failed live read is said.
   win.Maity.api.get = (p) => (p.includes("/ticker?") && p.includes("after=") ? Promise.reject(new win.Maity.api.ApiError("down", 500, p, "internal", {})) : tkGet(p));

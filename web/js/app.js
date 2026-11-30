@@ -271,6 +271,9 @@ window.Maity = window.Maity || {};
     // A forward round out of pages leaves its start and cursor to the next round.
     let liveFrom = null;
     let liveCursor = null;
+    // The view left (feed.dispose, the route's disposer): no read starts any more, and one under
+    // way drops its answer, as for a filter set replaced.
+    let disposed = false;
     // Items of one answer not shown yet, each once, also within the answer.
     const fresh = (items) => items.filter((x, i) => !shown.has(x.seq) && items.findIndex((y) => y.seq === x.seq) === i);
     const mark = (x) => { shown.set(x.seq, x); if (x.seq > feed.top) feed.top = x.seq; };
@@ -315,6 +318,7 @@ window.Maity = window.Maity || {};
     // New items with the feed. A signal while a read runs, or while a first page is on its
     // way, is kept: the read runs once more afterwards, so nothing waits for the next event.
     async function live() {
+      if (disposed) return;
       if (liveBusy || resetting) { liveAgain = true; return; }
       if (!loaded) { load(true); return; }
       liveBusy = true;
@@ -354,6 +358,8 @@ window.Maity = window.Maity || {};
     feed.load = load;
     feed.live = live;
     // Seqs that arrived while none is shown: a forward read starts just below the first of them.
+    // The generation moves on, so every await of a read under way finds its answer stale.
+    feed.dispose = () => { disposed = true; gen += 1; };
     feed.below = (seqs) => { const at = Math.min(...seqs) - 1; feed.floor = feed.floor ? Math.min(feed.floor, at) : at; };
     return feed;
   }

@@ -175,6 +175,8 @@ window.Maity = window.Maity || {};
       forward: (from, next) => (next ? "cursor=" + encodeURIComponent(next) : "after=" + from),
       words: { readFailed: () => M.t("ticker.status.read_failed"), newFailed: () => M.t("ticker.status.new_failed"), added: (count) => M.t("ticker.new_items", { count }) },
     });
+    // Leaving the view ends its reads, a round under way and its continuation too (A2972 closure at #2309).
+    ctx.onDispose(feed.dispose);
 
     const first = await M.api.get(query());
 

@@ -124,6 +124,8 @@ window.Maity = window.Maity || {};
       },
     });
     const shown = feed.shown;
+    // Leaving the view ends its reads, a round under way and its continuation too (A2972 closure at #2309).
+    ctx.onDispose(feed.dispose);
 
     // Removed, here or by someone else (§8.5): the tombstone in its place,
     // as the listing has it; a list filtered by type drops it.
