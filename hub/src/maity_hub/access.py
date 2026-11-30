@@ -256,6 +256,8 @@ OUTSIDE_AGENT_READS = OUTSIDE_READS | frozenset(
     {
         ("GET", f"{API_PROJECT}/events"),
         ("GET", f"{API_PROJECT}/events/{{seq}}"),
+        # The ticker items the project's page shows, read as the events read them (§17.5).
+        ("GET", f"{API_PROJECT}/ticker"),
         ("GET", f"{API_PROJECT}/members/{{member_id}}/credentials"),
         *((m, p) for m, p in OUTSIDE_AGENT_CHAT if m == "GET"),
     }
