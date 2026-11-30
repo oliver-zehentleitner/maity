@@ -494,6 +494,9 @@ EXPECTED = {
     "participation",
     "placement",
     "placement_owner_line",
+    # placement_outside: a placement as its owner from outside reads it (§2.3), replayed only
+    # while that owner still sees it (routes/placements `_owner_sees_placement`).
+    "placement_outside",
     "preferences",
     "project",
     "project_banner",
