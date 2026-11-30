@@ -18965,8 +18965,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(!main.querySelector(".org-box") && !main.querySelectorAll("h3").some((x) => text(x) === M_.t("agents.fleet.title"))
         && main.querySelectorAll("tr.agent-row").length === 2,
         "outside agents: the Organisation address draws no Organisation for an outsider " + text(main).slice(0, 160));
-      // The first read's rows by id reach ctx.members before any reload (review A2925): the join panel opened
-      // right after the page's first draw offers their agent's instance from the read by id (the list's row has none).
+      // The rows read by id are the join panel's members (review A2925): the page's first read hands them over
+      // before any reload, and the panel's own read on opening reads their agent by id too. Opened right after
+      // the page's first draw, it offers their agent's instance from the read by id (the list's row has none).
       {
         const agOJ = M_.api.fixtureOutsideJoins, agOwners = agOJ.agent_owners;
         agOJ.agent_owners = "anyone";
@@ -19210,7 +19211,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const rsWithProfiles = (r) => Object.assign({}, r, { items: r.items.filter((a) => !rsProfiles.some((p) => p.id === a.id)).concat(rsProfiles) });
       let rsRefuse = null;
       const rsSent = [];
-      M_.api.get = (p, o) => (p === "/projects/stranger/tool/members" ? rsGet(p, o).then(rsList) : rsGet(p, o));
+      // Their agent's read by id fails here, so the list's row without instances is what the form holds.
+      M_.api.get = (p, o) => (p === "/projects/stranger/tool/members" ? rsGet(p, o).then(rsList)
+        : p === "/projects/stranger/tool/members/agt-tool-mine" ? Promise.reject(new M_.api.ApiError("Unavailable", 503, p, "unavailable"))
+        : rsGet(p, o));
       M_.api.getAll = (p, f) => (p === "/projects/stranger/tool/members" ? rsAll(p, f).then(rsList)
         : p === "/projects/stranger/tool/runners" ? Promise.resolve({ items: [{ runner: rsRunner }] })
         : p === "/projects/stranger/tool/placements" || p === "/projects/stranger/tool/placements?closed=true" ? Promise.resolve({ items: [] })

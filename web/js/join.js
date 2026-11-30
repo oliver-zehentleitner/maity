@@ -400,8 +400,12 @@ window.Maity = window.Maity || {};
     // Choosing an instance is choosing to replace it.
     replaced.addEventListener("change", () => { replaceOne.checked = true; another.checked = false; });
     // The project's members read again, for the instances a choice offers.
+    // An outsider's list gives an outsider's keys, no instances: their agents from outside are read
+    // by id, as the Agents page reads them (review A2925); a failed read keeps the list's row.
+    const byIdOutside = (items) => (outside ? Promise.all(items.map((m) => (m.kind === "agent" && m.owner_id === ctx.me.id && !m.removed_at && m.trust === "outside"
+      ? M.api.get(ctx.base + "/members/" + encodeURIComponent(m.id)).catch(() => m) : m))) : Promise.resolve(items));
     async function rereadMembers() {
-      try { M.withMembers(ctx, (await M.api.getAll(ctx.base + "/members")).items); } catch (ignored) { /* the refusal shown says enough */ }
+      try { M.withMembers(ctx, await byIdOutside((await M.api.getAll(ctx.base + "/members")).items)); } catch (ignored) { /* the refusal shown says enough */ }
     }
 
     // An agent never holds trust owner; admin and the role proxy only from an
