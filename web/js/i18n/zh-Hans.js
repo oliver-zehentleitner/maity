@@ -4610,7 +4610,7 @@ window.MAITY_I18N["zh-Hans"] = {
   "runners.pair.service.check": "工具和代码托管平台都登录后，以它的用户身份检查；它会说明还缺什么：",
   "runners.pair.service.checks": "如果智能体运行项目自身的检查（make、Python 环境、PostgreSQL），还需要：",
   "runners.pair.service.checks_hint": "Debian 将 PostgreSQL 的服务器程序放在 PATH 之外的 /usr/lib/postgresql/<version>/bin；请让需要它们的脚本指向那里（Maity 自己的脚本读取 MAITY_PG_BIN）。",
-  "runners.pair.service.cli": "为所有用户（包括服务的用户）安装 Maity CLI：",
+  "runners.pair.service.cli": "为所有用户（包括服务的用户）安装 Maity 运行器和 CLI：",
   "runners.pair.service.cli_hint": "安装在你自己主目录中的 pipx 程序，服务的用户无法运行。--global 需要 pipx 1.5 或更高版本，maity-runner 需要 Python 3.11 或更高版本：Debian 12 和 Ubuntu 24.04 的 pipx 较旧（docs/runners.md 说明了该怎么做），Ubuntu 22.04 的 Python 较旧。",
   "runners.pair.service.forge": "以 maity-runner 身份登录代码托管平台，GitHub 用 gh（sudo apt install gh）：智能体的 git push 使用此登录，其拉取请求（maity gh）也需要它。",
   "runners.pair.service.forge_hint": "没有登录时，第一次 push 会因 \"could not read Username\" 而失败。请使用你愿意交给智能体的登录：允许的命令所运行的代码可以 push 到该登录允许的任何地方。",

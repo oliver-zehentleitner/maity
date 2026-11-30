@@ -4610,7 +4610,7 @@ window.MAITY_I18N["ja"] = {
   "runners.pair.service.check": "ツールとフォージにログインしたら、そのユーザーとしてチェックします。まだ足りないものを表示します:",
   "runners.pair.service.checks": "エージェントがプロジェクト自身のチェック (make、Python 環境、PostgreSQL) を動かす場合は、さらに:",
   "runners.pair.service.checks_hint": "Debian は PostgreSQL のサーバープログラムを PATH の外、/usr/lib/postgresql/<version>/bin に置きます。それを必要とするスクリプトにはその場所を指定してください (Maity 自身のスクリプトは MAITY_PG_BIN を読みます)。",
-  "runners.pair.service.cli": "Maity CLI を、サービスのユーザーを含むすべてのユーザー向けにインストールします:",
+  "runners.pair.service.cli": "Maity のランナーと CLI を、サービスのユーザーを含むすべてのユーザー向けにインストールします:",
   "runners.pair.service.cli_hint": "自分のホームに pipx でインストールしたものは、サービスのユーザーからは実行できません。--global には pipx 1.5 以降、maity-runner には Python 3.11 以降が必要です。Debian 12 と Ubuntu 24.04 の pipx は古く (その場合の手順は docs/runners.md にあります)、Ubuntu 22.04 の Python は古すぎます。",
   "runners.pair.service.forge": "フォージに maity-runner としてログインします。GitHub なら gh で (sudo apt install gh)。エージェントの git push はこのログインを使い、そのプルリクエスト (maity gh) にも必要です。",
   "runners.pair.service.forge_hint": "ログインがないと、最初の push が \"could not read Username\" で失敗します。エージェントに任せてよいログインを使ってください。許可されたコマンドが実行するコードは、そのログインが許す先ならどこへでも push できます。",

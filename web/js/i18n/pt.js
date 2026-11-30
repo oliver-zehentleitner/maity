@@ -4720,7 +4720,7 @@ window.MAITY_I18N["pt"] = {
   "runners.pair.service.check": "Depois do login das ferramentas e da forja, verifique-o como o usuário dele; ele diz o que ainda falta:",
   "runners.pair.service.checks": "Se os agentes rodam as verificações do próprio projeto (make, ambientes Python, PostgreSQL), também:",
   "runners.pair.service.checks_hint": "O Debian guarda os programas de servidor do PostgreSQL fora do PATH, em /usr/lib/postgresql/<version>/bin; aponte para lá um script que precise deles (os scripts do próprio Maity leem MAITY_PG_BIN).",
-  "runners.pair.service.cli": "Instale a CLI do Maity para todos os usuários, inclusive o usuário do serviço:",
+  "runners.pair.service.cli": "Instale o runner do Maity e a CLI para todos os usuários, inclusive o usuário do serviço:",
   "runners.pair.service.cli_hint": "Uma instalação com pipx na sua própria pasta pessoal não pode ser rodada pelo usuário do serviço. --global precisa do pipx 1.5 ou mais recente, e o maity-runner precisa do Python 3.11 ou mais recente: Debian 12 e Ubuntu 24.04 têm um pipx mais antigo (docs/runners.md diz o que fazer lá), Ubuntu 22.04 um Python mais antigo.",
   "runners.pair.service.forge": "Faça login na forja como maity-runner, para o GitHub com gh (sudo apt install gh): o git push de um agente usa esse login, e os pull requests dele (maity gh) precisam dele.",
   "runners.pair.service.forge_hint": "Sem ele, o primeiro push falha com \"could not read Username\". Use um login que você confiaria aos agentes: o código que um comando permitido roda pode fazer push para onde esse login puder.",

@@ -4673,7 +4673,7 @@
   "runners.pair.service.packages_hint": "tmux runs the agents' sessions; socat and bubblewrap give Claude Code its OS sandbox (without them, maity-runner check says there is no OS sandbox); git fetches the Keep the Why skill.",
   "runners.pair.service.checks": "If the agents run the project's own checks (make, Python environments, PostgreSQL), also:",
   "runners.pair.service.checks_hint": "Debian keeps PostgreSQL's server programs outside the PATH, in /usr/lib/postgresql/<version>/bin; point a script that needs them there (Maity's own scripts read MAITY_PG_BIN).",
-  "runners.pair.service.cli": "Install the Maity CLI for every user, the service's user included:",
+  "runners.pair.service.cli": "Install the Maity runner and CLI for every user, the service's user included:",
   "runners.pair.service.cli_hint": "A pipx install in your own home is one the service's user cannot run. --global needs pipx 1.5 or later, and maity-runner needs Python 3.11 or later: Debian 12 and Ubuntu 24.04 have an older pipx (docs/runners.md says what to do there), Ubuntu 22.04 an older Python.",
   "runners.pair.service.install": "Install the service and pair it. This line is shown once and expires {time}:",
   "runners.pair.service.install_hint": "It makes the user maity-runner itself, with its home in {home} (not /home/maity-runner). Do not create that user by hand: install refuses a user it did not make. It writes {path} with the hub and where the credential and the workspaces go, pairs, and enables the service. It starts the service only once [limits] and a [harness.<id>] are in that file; until then it names what is missing (limits: required, harness: required).",

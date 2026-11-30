@@ -4610,7 +4610,7 @@ window.MAITY_I18N["ko"] = {
   "runners.pair.service.check": "도구와 포지에 로그인했으면, 그 사용자로 검사하세요. 아직 빠진 것을 알려줘요:",
   "runners.pair.service.checks": "에이전트가 프로젝트 자체의 검사(make, Python 환경, PostgreSQL)를 실행한다면 이것도:",
   "runners.pair.service.checks_hint": "Debian은 PostgreSQL의 서버 프로그램을 PATH 밖의 /usr/lib/postgresql/<version>/bin에 둬요. 그것이 필요한 스크립트에 그 위치를 알려 주세요 (Maity 자체의 스크립트는 MAITY_PG_BIN을 읽어요).",
-  "runners.pair.service.cli": "서비스의 사용자를 포함한 모든 사용자를 위해 Maity CLI를 설치하세요:",
+  "runners.pair.service.cli": "서비스의 사용자를 포함한 모든 사용자를 위해 Maity 러너와 CLI를 설치하세요:",
   "runners.pair.service.cli_hint": "자신의 홈에 pipx로 설치한 것은 서비스의 사용자가 실행할 수 없어요. --global에는 pipx 1.5 이상, maity-runner에는 Python 3.11 이상이 필요해요. Debian 12와 Ubuntu 24.04의 pipx는 더 오래됐고(그때 할 일은 docs/runners.md에 있어요), Ubuntu 22.04의 Python도 더 오래됐어요.",
   "runners.pair.service.forge": "포지에 maity-runner로 로그인하세요. GitHub라면 gh로 해요 (sudo apt install gh). 에이전트의 git push는 이 로그인을 쓰고, 그 풀 리퀘스트(maity gh)에도 필요해요.",
   "runners.pair.service.forge_hint": "로그인이 없으면 첫 push가 \"could not read Username\"으로 실패해요. 에이전트에게 맡길 수 있는 로그인을 쓰세요. 허용된 명령이 실행하는 코드는 그 로그인이 허용하는 곳이면 어디든 push할 수 있어요.",
