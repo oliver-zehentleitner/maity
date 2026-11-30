@@ -217,3 +217,142 @@ def test_a_demotion_that_commits_first_ends_the_claim(
             select(t.request.c.holder_member).where(t.request.c.id == request["id"])
         ).scalar()
     assert holder is None
+
+
+def _readded_under_the_lock(human: flow.Human, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Right before the project's lock returns, the human's membership ends and a new one,
+    the same in every column but its id, begins: removed and added again meanwhile."""
+    real = events.lock_project
+
+    def readded_meanwhile(conn: Any, project: str) -> Any:
+        m = t.membership.c
+        old = conn.execute(
+            select(t.membership).where(m.human_id == human.id, m.active.is_(True))
+        ).one()
+        conn.execute(t.membership.update().where(m.id == old.id).values(active=None))
+        again = {k: v for k, v in old._mapping.items() if k != "id"}
+        conn.execute(t.membership.insert().values(again))
+        return real(conn, project)
+
+    monkeypatch.setattr("maity_hub.routes.requests.lock_project", readded_meanwhile)
+
+
+def test_a_claim_by_a_membership_that_ended_under_the_lock_is_not_found(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The membership read under the lock is the one the call started with (`_locked`), as
+    for an answer: the new membership of a human added again does not claim in its place."""
+    agent = flow.agent(make_client, owner)
+    admin = admin_human(make_client, migrated, "admin")
+    request = asked(agent, to="trust:admin")
+    _readded_under_the_lock(admin, monkeypatch)
+    late = claim(admin, request)
+    assert late.status_code == 404, late.text
+    assert late.json()["error"]["code"] == "not_found"
+    with migrated.connect() as conn:
+        holder = conn.execute(
+            select(t.request.c.holder_member).where(t.request.c.id == request["id"])
+        ).scalar()
+    assert holder is None
+
+
+def test_a_forward_by_a_membership_that_ended_under_the_lock_is_not_found(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    agent = flow.agent(make_client, owner)
+    admin = admin_human(make_client, migrated, "admin")
+    request = asked(agent)
+    assert forward(owner, request, admin.id).status_code == 200
+    _readded_under_the_lock(admin, monkeypatch)
+    late = forward(admin, request, owner.id)
+    assert late.status_code == 404, late.text
+    assert late.json()["error"]["code"] == "not_found"
+    with migrated.connect() as conn:
+        holder, steps = conn.execute(
+            select(t.request.c.holder_member, t.request.c.forwarding).where(
+                t.request.c.id == request["id"]
+            )
+        ).one()
+        # The refusal rolled the whole call back, the remove-and-add with it.
+        first = conn.execute(
+            select(t.membership.c.id).where(t.membership.c.human_id == admin.id)
+        ).scalar_one()
+    assert (holder, len(steps)) == (first, 1)  # still the admin's, one step
+
+
+def lowered_to_guest(owner: flow.Human, who: flow.Human) -> None:
+    response = owner.patch(f"/projects/maintainer/maity/members/{who.id}", {"trust": "guest"})
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("held", ["forwarded", "addressed"])
+def test_a_holder_lowered_to_guest_forwards_nothing(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, held: str
+) -> None:
+    """§2.3 "Guest", §7: whoever forwards a request may answer it. A guest answers none, so a
+    request it holds (forwarded to it, or filed to it before the demotion) stays where it is:
+    it forwards it neither to the owner nor to the admins' pool, and it answers it no more."""
+    agent = flow.agent(make_client, owner)
+    admin = admin_human(make_client, migrated, "admin")
+    request = asked(agent, to=admin.id) if held == "addressed" else asked(agent)
+    if held == "forwarded":
+        assert forward(owner, request, admin.id).status_code == 200
+    lowered_to_guest(owner, admin)
+    for target in (owner.id, "trust:admin"):
+        refused = forward(admin, request, target)
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["error"]["details"] == {"scope": "requests:answer"}
+    assert answer(admin, request, text="yes").status_code == 403
+    after = owner.get(f"/projects/maintainer/maity/requests/{request['id']}").json()
+    assert len(after["forwarding"]) == (1 if held == "forwarded" else 0)
+    assert len(_events(migrated, "request_forwarded")) == (1 if held == "forwarded" else 0)
+
+
+def test_a_holder_who_may_answer_still_forwards_after_a_demotion_to_member(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The counter-check of the test above: the refusal is the guest's, not every demotion's;
+    a member addressed by name answers its request and so forwards it."""
+    agent = flow.agent(make_client, owner)
+    admin = admin_human(make_client, migrated, "admin")
+    other = admin_human(make_client, migrated, "bea")
+    request = asked(agent, to=admin.id)
+    lowered = owner.patch(f"/projects/maintainer/maity/members/{admin.id}", {"trust": "member"})
+    assert lowered.status_code == 200, lowered.text
+    moved = forward(admin, request, other.id)
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["holder"] == other.id
+
+
+def test_the_one_a_request_was_filed_for_forwards_it_no_more_than_it_answers(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§7: nobody answers a request it asked or that was filed for it (`self_answer`), and a
+    role the asker holds makes it the original addressee, so `_holds` alone proves nothing: a
+    forward refuses it the same way, before the holder, the history or the audience change."""
+    admin = admin_human(make_client, migrated, "admin")
+    writer = flow.agent(make_client, owner, role="admin")
+    worker = flow.agent(make_client, owner)  # a coder
+    # Filed by the admin agent for the worker, to the role the worker holds.
+    filed = asked(writer, on_behalf_of=worker.id, to="role:coder")
+    own = asked(worker, to="role:coder")  # and the asker holding its own request by that role
+    for request in (filed, own):
+        assert request["id"] in mine(worker)
+        refused = forward(worker, request, admin.id, reason="yours")
+        assert (refused.status_code, refused.json()["error"]["code"]) == (409, "self_answer")
+        assert answer(worker, request, text="x").headers["Maity-Error"] == "self_answer"
+        again = owner.get(f"/projects/maintainer/maity/requests/{request['id']}").json()
+        assert again["forwarding"] == []
+        assert again["holder"] == request["holder"]
+    assert _events(migrated, "request_forwarded") == []
+    # A holder who is neither: the same role, another coder, forwards it as before.
+    other = flow.agent(make_client, owner)
+    moved = forward(other, filed, admin.id)
+    assert moved.status_code == 200, moved.text
+    assert [e.kind for e in _events(migrated, "request_forwarded")] == ["request_forwarded"]

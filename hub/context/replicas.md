@@ -336,7 +336,11 @@ in the deployment's connection budget. Rejected: the count on the request's own 
 refused request's rollback would undo, a wrong code included. That transaction is exempt from `write_guard` (`write_guard.exempt`): it
 changes nothing of an account, and taking the human's shared `account_lock` there would wait for
 the request's own transaction, which may have just made that row (a hang `create_invitation`
-showed in the tests). The earlier rejection of a second engine is superseded here: a bounded extra pool costs two
+showed in the tests). The rows are now made with the account (account.md, "An account's
+`account_lock` row is made with the account"), so that cause is gone; the exemption stays, since
+the transaction still needs no account lock and one taken there could still queue behind a
+deletion that waits for the request's own shared lock (InnoDB queues a shared request behind a
+waiting exclusive one; inferred, not shown by a test). The earlier rejection of a second engine is superseded here: a bounded extra pool costs two
 connections per process, but avoids competition with the request connections. Using the serving
 pool was rejected because requests can exhaust it while retaining locks; adding more overflow
 only moves that threshold. The existing `write_guard.exempt` remains explicit. Every thousandth add of a process deletes windows older than two days, inside that add's
@@ -432,7 +436,7 @@ insert changed.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** `forge.py:125-126` (`_budgets`: `remaining`, `in_flight`, `until` per token, `LOW` reserve of 5 %), `forge.py:246-250` (`_visible`, `_public`), `github_app.py:182` (`_tokens`), `forge_access.py:62` (`_chosen`), `forge_access.py:258-277` (`_last_via`, `probe_via`, read in `views.py:185` and `releases.py:190`), `forge_links.forget_token`, `ktw.CACHE` and its `forget` at `routes/projects.py:743`, `contract_text`
+**Source:** `forge.py:125-126` (`_budgets`: `remaining`, `in_flight`, `until` per token, `LOW` reserve of 5 %), `forge.py:246-250` (`_visible`, `_public`), `github_app.py:182` (`_tokens`), `forge_access.py:62` (`_chosen`), `forge_access.py:258-277` (`_last_via`, `probe_via`, read in `views.py:185` and `releases.py:190`), `forge_links.forget_token`, `ktw.CACHE` and its `forget` at `routes/projects.py:743`, `contract_text`; the generation each pod counts on a `repository:` notice, from review A2585 P2-2 of #2192 (card tsk-2m5jbwemb21x), 2026-11-24
 **See:** keep-the-why.md — f5af1bd9-bb11-4310-b751-334de2668dfe — as of 2026-10-30
 **Revisit when:** forge reads per hour approach the token's limit with the probe on one pod, or a cache's staleness across pods is seen by a user, or the forge answers 403 or 429 while the shared row shows the reserve intact, or the budget's two statements show as pool waits in the load test
 
@@ -473,6 +477,12 @@ which costs one more mint. A listener whose connection dropped forgets every tok
 the Why read when it is back: a lost notice could otherwise leave a removed token in use for up to
 an hour, and asking the forge again costs a read.
 
+A `repository:` notice runs the same `ktw.Cache.forget` on the pod that hears it as on the one that
+wrote, so it also counts up that pod's own generation of the project: a family read under way there
+when the notice arrives keeps nothing of what it read and marks nothing read (review A2585 P2-2;
+keep-the-why.md 07614661). A notice lost to a dropped connection is covered by the forget of
+everything once the listener is back, which counts up the cache-wide generation.
+
 A dropped connection forgets at once as well, since no notice arrives until it is back, and that
 includes a first attempt that fails. A first connection that succeeds does not forget: nothing was
 cached yet beyond the moments of its start, and clearing there would empty what a starting process
@@ -504,6 +514,9 @@ causes errors (403 or 429 from the forge for everyone).
   what a starting process has just read.
 - **A held token may turn a link that is not `active` back to `active`:** a replica that missed the
   notice would undo what another one found.
+- **One generation per project in the database, shared by the pods:** no notice would be needed for
+  it, but every §11.3 call and every family read would cost one more query, where the pod's own
+  count rides on the notice it already gets.
 
 ## Attachments move to S3-compatible object storage
 
@@ -786,7 +799,7 @@ production and would otherwise have passed as a test system's name (found in the
 means the same host and port as reached (`https://a` and `https://a:443`); another port on one
 host stays another target, as a test system's pods may be port-forwards on one machine.
 
-Changed on 2026-11-04: the prefix is now reserved. The lead (@lotse) approved the plan on card
+Changed on 2026-11-04: the prefix is now reserved. The lead approved the plan on card
 tsk-ch8nt5dfgmp7. A person or an organisation may not take a handle of the form `lt-` followed by
 digits. The pattern is not in `RESERVED_FIRST`, because that list is also read by the robots file
 (`routes/seo.py`), the join host (`join_host.py`) and the migration's holder check
@@ -903,8 +916,8 @@ SQLite, the later arrival still takes over.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-hnp19jx1ajvx; the maintainer's rule for the scaling cards (2026-11-03): the single-server hub (one process, SQLite, local attachments) stays the default and keeps working, every scaling path is opt-in; `serving.py`, `cli._serve_workers`, `tests/test_workers.py`; uvicorn 0.54 `supervisors.multiprocess`; for the minimum share, card tsk-zm2z04ep2cma: checkouts of the serving pool counted per HTTP request on PostgreSQL across ten test files (383 tests, 4605 checkouts inside requests), peak one per request; the one nested checkout was the deliberate second writer of `test_of_two_concurrent_redactions_the_first_stands`, which showed the count sees one
-**Revisit when:** uvicorn's `Multiprocess` changes how it builds a worker's `Server`, the load test shows that more workers per pod buy less than more pods, or a request path takes a second connection from the serving pool while it holds one (a pool share of one would then wait on itself until the pool's timeout once the overflow share is in use, at once when it is 0), or card tsk-p80cre8r9355 maps the pool timeout (the known consequence below then reads differently)
+**Source:** card tsk-hnp19jx1ajvx; the maintainer's rule for the scaling cards (2026-11-03): the single-server hub (one process, SQLite, local attachments) stays the default and keeps working, every scaling path is opt-in; `serving.py`, `cli._serve_workers`, `tests/test_workers.py`; uvicorn 0.54 `supervisors.multiprocess`; for the minimum share, card tsk-zm2z04ep2cma: checkouts of the serving pool counted per HTTP request on PostgreSQL across ten test files (383 tests, 4605 checkouts inside requests), peak one per request; the one nested checkout was the deliberate second writer of `test_of_two_concurrent_redactions_the_first_stands`, which showed the count sees one; for the 503 on a used-up pool, card tsk-p80cre8r9355 and `tests/test_db_pool.py`
+**Revisit when:** uvicorn's `Multiprocess` changes how it builds a worker's `Server`, the load test shows that more workers per pod buy less than more pods, or a request path takes a second connection from the serving pool while it holds one (a pool share of one would then wait on itself until the pool's timeout once the overflow share is in use, at once when it is 0)
 
 `MAITY_WORKERS` (chart: `config.workers`) sets how many processes `maity-hub serve` runs on one
 socket. The default is 1, and 1 is the hub as it always was: one process, no supervisor, any
@@ -916,22 +929,36 @@ only about processes.
 
 - **The pool is the hub's total.** `MAITY_DB_POOL_SIZE` and `MAITY_DB_MAX_OVERFLOW` keep their
   meaning for the operator; each process holds its share, rounded down, so raising the workers
-  never adds to the pool connections asked of the database (entry on connections above). A share
-  of 0 pooled connections is refused at the start: SQLAlchemy reads `pool_size=0` as no limit, so
-  the rounded-down share would lift the cap it is meant to keep. The minimum was two while a
+  never adds to the pool connections asked of the database (entry on connections above). Since
+  tsk-v874y63b4z8p each process splits its share between its two engines (`serving.pool_shares`,
+  persistence.md 66f0bcf9): the async engine holds `MAITY_DB_ASYNC_POOL_SIZE` (set: divided by
+  the workers, at least one, never the whole share; unset: 8 of the share, at most half of it),
+  the sync engine the rest and the whole overflow, so the split adds nothing to the budget
+  either. The default was 2 while no call used the async engine (PR 1); since every call
+  authenticates there (PR 2) it is 8 but at most half the share, the project lead's decisions
+  (2026-11-11) after the load test and the review, so the sync cap is 8 of the default 16 (24
+  with the overflow), with about 3 threads busy on average in that test, and 4 of a pool of 8. This is a server database's budget: on SQLite the engines take no pool sizes
+  and keep SQLAlchemy's default for a file database each. A part of 0 pooled connections is refused at the start: SQLAlchemy reads
+  `pool_size=0` as no limit, so a rounded-down part would lift the cap it is meant to keep, and a
+  share therefore needs two, one per engine. The minimum was two while a
   shared count or the forge budget took a second connection from the same pool (entry 2bd65fec),
   so that a process with one waited on itself until the pool's timeout once its overflow share was
   in use. Since #1320 they have their own engine, and a measurement on PostgreSQL (card
   tsk-zm2z04ep2cma) found no request in the request handlers of the measured test files that held
-  two serving connections at once, so one is enough to be correct and more is throughput, the
-  operator's choice. The shared-counter connections (two per process), the listener connections
+  two serving connections at once, so one per engine is enough to be correct and more is
+  throughput, the operator's choice. The shared-counter connections (two per process), the listener connections
   (one per process) and the readiness probe's come on top. A known consequence of a share of one:
   the background passes take from the same pool, so a request that finds its pool share and its
   overflow share (`MAITY_DB_MAX_OVERFLOW` divided by the workers, rounded down) in use waits up to
-  SQLAlchemy's pool timeout (30 s) and then answers 500 `internal`, since
-  `sqlalchemy.exc.TimeoutError` is not mapped to 503. The gap predates the minimum of one, which
-  makes it reachable with one held connection when the overflow share is 0; mapping it is its own
-  card (tsk-p80cre8r9355).
+  SQLAlchemy's pool timeout (30 s). Since card tsk-p80cre8r9355 it then answers 503
+  `database_unavailable` with `Retry-After` (`errors.DATABASE_RETRY_AFTER_SECONDS`, the same as
+  for an unreachable database), not 500 `internal`: a used-up pool is load, not a fault, and a
+  client that waits and sends again is right to. The middleware's own reads before the route
+  (the maintenance window, the pre-check of a large body) answer that 503 themselves instead of
+  handing on to the route as they do for an unreachable database: the route would take from the
+  same used-up pool and wait the timeout a second time. Before that card it was a 500; the gap
+  predates the minimum of one, which makes it reachable with one held connection when the
+  overflow share is 0.
 - **The checks and the one-time work of a start run in the parent** before any worker is
   spawned: the startup checks (schema, secrets, mail, reserved holders, a required dashboard
   directory), then `app.start_once` (the generated text, the public pages, the sign-in

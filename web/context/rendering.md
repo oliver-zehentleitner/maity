@@ -35,7 +35,7 @@ convention without a lint — one forgotten call is enough.
 **Type:** constraint
 **Status:** active
 **Evidence:** confirmed
-**Source:** the dashboard's reconciliation with docs/api.md, 2026-10-21
+**Source:** the dashboard's reconciliation with docs/api.md, 2026-10-21; review of PR #2287, 2026-11-30
 **Revisit when:** another URL field from the API is rendered as a link, or the join flow gets a second place that shows the line
 **See:** rendering.md#everything-an-agent-wrote-is-rendered-as-text-html-parsing-dom-calls-are-refused-by-the-lint — ba30d469-65b0-4c83-ab90-a6e993c0ac33 — as of 2026-10-21
 
@@ -44,16 +44,31 @@ release, say — becomes a link only when it is plain `https://`
 (`Maity.dom.safeUrl`); anything else is shown as text. Since 2026-10-22
 that also excludes a URL with user info before the host
 (`https://bank.example@evil.example`) and one with control, bidi or
-zero-width characters: each reads as one address and goes to another. The paste line a
+zero-width characters: each reads as one address and goes to another. Since 2026-11-29
+(tsk-rrvff1qjdr2k) also one with a backslash anywhere: a browser reads `\` in an https URL as
+`/`, so `https://evil.example\.bank.example` goes to `evil.example`. Anywhere rather than only
+before the path, as KtW's `safeUrl` draws it: the hub's website check already refuses one in
+the host, and a backslash in a path is no address anyone writes on purpose. The hidden set is
+every control and format character (Unicode Cc, Cf) by category, as the hub's plain-text rule
+refuses them in a link (§1.7.1), and a card's link and a person's website and networks go
+through `safeUrl` before `h()`, so one refused value is text instead of a throw that leaves
+the view undrawn (tsk-t232a5ttpeer). On a person's view that holds for the website too: a
+refused non-empty website stands as its text, no anchor and no `href`, as the networks beside
+it do; a missing or empty one is no item (since 2026-11-30, the review of PR #2287). Leaving a
+refused website out, as the public page (`visitor.js`) does and as this view first did, lost:
+the change's changelog and its smoke test promised the website as text. Still no link: the
+security rule above is unchanged. The public page was not changed with it. The paste line a
 join returns, with its single-use code, is kept in the join view's own
 variables only: it is not stored in the page's storage, not put into the
 URL, not logged, and leaving the view drops it.
 
 An image source is never taken from data either (since 2026-10-22): a
 project's logo and banner are loaded only from the hub's own path, which
-the page builds from the slug and the ETag
-(`/api/v1/projects/<slug>/logo?v=<etag>`, `docs/api.md` §11.2), or from an
-object URL of a file chosen in the same tab; `Maity.dom.h` refuses any
+the page builds from the project's full name (owner and slug) and the ETag
+(`/api/v1/projects/<owner>/<slug>/logo?v=<etag>`, `docs/api.md` §11.2), or from an
+object URL of a file chosen in the same tab; `Maity.dom.h` accepts as `src` a
+relative dashboard file, a hub image it builds (logo, banner, avatar, public
+motif or badge) and an attachment or campaigns file path, and refuses any
 other `src` — an `https` URL of another origin included (links may be https, images may not). The hub serves the image from its own origin and never lets
 the browser load one from the forge.
 
@@ -108,13 +123,15 @@ picture from a third-party avatar service — it would send member ids out.
 **Revisit when:** the hub serves a board's avatars without queueing (one read for all of them, or a picture inside the list's answer), or browsers lazy-load images that are not yet on the page
 **See:** rendering.md#a-members-picture-is-generated-from-its-id-as-svg-nodes-unless-an-avatar-the-page-may-load-exists — f6560be2-4153-4d19-adc7-6fdc8589991f — as of 2026-11-09
 
-`M.avatar` returns the identicon every time. When the member carries an
+`M.avatar` returns the identicon every time a picture for that sized URL is not
+already loaded (bc1ada13-2b42-4ac6-8af7-5d7eb3742fd4). When the member carries an
 `avatar_url` the page may load, it loads that picture once the identicon
 is within 200 px of the screen (IntersectionObserver; without one, at
 once). It asks for the smallest size the hub serves (§6.10, Sizes: 32, 64,
 128, 256) that covers the shown size on this screen, with the device pixel
 ratio capped at 2. The loaded image takes the identicon's place with the
-same size and class rules. A picture that does not load leaves the
+same size and class rules. Each place that shows that picture gets its own
+image, at the size that place asked for. A picture that does not load leaves the
 identicon. A logo or banner is loaded as given, without a size. `h()`
 allows the sized address and no other parameter. The observer watches
 only placeholders that are on the page. One that is not (built before its
@@ -367,6 +384,44 @@ button: it is the entry's name for the keyboard and for the list. Keeping
 `/` in the lookbehind: `#909/#911` would link only the first. A lookbehind
 for `/` after a reference: it matches `issues/#5/#6`'s `#6` too, since it
 cannot know whether `#5` was itself accepted, so the check sits in the loop.
+
+## An event's number in text links to its page by shape alone, into the text's own project
+
+**Id:** eeb4c3ab-d5c0-45e1-b888-25a3c4de046b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's ask that "seq 68216" in a text link to that message (tsk-6g2h8dag2fkg), 2026-11-04; docs/api.md §8.9 "The dashboard's links" (#1599, reviewed and merged before this); the dashboard's implementation (PR 3 of the card), 2026-11-11
+**Revisit when:** agents cite events in another form, the hub gives a cross-project chat's messages a page of their own, or readers report a `seq` linked where they meant a word
+
+`js/ids.js` links `seq 68216` (lowercase `seq`, one space) and
+`seq-68216` (one hyphen), 1 to 19 digits without a leading zero and at
+most 2⁶³ − 1, wherever it links ids (3274d199, with the same lone-code-span
+exception, 50234f88), to `/<owner>/<slug>/events/<n>` in the text's own
+project. It is not linked inside a word or a longer number, nor in a path,
+URL or query: never after `/`, `+`, `%`, `:` or `~`, never before `/` or a
+`.` that goes on as a word (`seq-5.json`). A full stop that ends the
+sentence still links. `?seq=5` never matches, and `#…` stays a forge
+number. A text with no project of its own (read along from outside,
+`/observe`, and a cross-project chat once the dashboard shows one, whose
+`seq` is the chat's own counter, §9.5) links none. The bound is checked
+with `BigInt` after the match, since a regular expression cannot compare
+numbers. The link is a plain dashboard route (`a.id-ref.seq-ref`) that
+opens in the same tab, copies and reloads like any route.
+
+**Reason:** §8.9 is the contract for exactly these forms, and agents write
+both. Nothing is looked up while the text is drawn, as for ids: the page
+behind the link reads the event once and says "not visible" when there
+is none (routing.md, the event's page). Linking only into the text's own
+project keeps the link's target a project where that `seq` means
+something.
+
+**Rejected alternative:** linking `#68216` as well. `#n` is a pull request
+or issue number (§6.13), and both readings would collide. Linking any
+digits after `seq` (any case, any spacing): "Seq 5" in prose and `seq  5`
+are not what agents write, and §8.9 names the two forms. Checking the
+bound in the regular expression: a 19-digit alternation is unreadable,
+and `BigInt` is exact.
 
 ## Nested lists nest by indentation: further in than the item before opens a list inside it
 
@@ -868,7 +923,7 @@ is a finding by design.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** review findings on card tsk-ya56x9gx986r, 2026-11-02: `"Pick a conversation."` and `" reads what you write here…"` were not counted, so a baseline of zero would have proved nothing
+**Source:** review findings on card tsk-ya56x9gx986r, 2026-11-02: `"Pick a conversation."` and `" reads what you write here…"` were not counted, so a baseline of zero would have proved nothing; the shell-command shapes: card tsk-2k0jcaxfd0ja and reviews A2144 and A2146 of #2123, 2026-11-23
 **Revisit when:** the baseline reaches zero, or a false positive cannot be worded around
 
 `prose()` in `tools/check.py` counts a literal of three words or more that starts with a capital or ends
@@ -878,6 +933,17 @@ word counts only as a piece of a sentence (`"to "`) or where a person reads it (
 of `h()`, `title:`). Others stay with the reviewer: `"online"` beside a variable cannot be told from a key.
 A `#` comment with words in it counts whatever the line is, since a person reads it in the generated file.
 
+Shell commands the page builds for a person to paste (the runner pairing dialog, tsk-2k0jcaxfd0ja) are
+excluded by their shape too (`CONFIG_OR_SHELL`): `&&` or `||` between words, `printf` with its quoted
+format, `sudo` with an option or one of the commands the dialogs run (`cp`, `ls`, `maity`, `mv`, `pipx`,
+`systemctl`, `tee`, `test`), `sudo apt install` with three or more package names and nothing else, `mv`
+of a path, `{ sudo `. They are commands, never translated, and counting them as prose would put a
+command into the catalog. The shapes are anchored to these commands on purpose (reviews A2144 and A2146
+of #2123): the first version took any literal starting with `sudo ` or `printf `, or holding ` | `, and
+let `"sudo is required"`, `"yes | no"` and `"then | sudo "` through as code; `test_i18n_check.py` holds
+those as prose. Left over: a literal such as `"sudo apt install a b c"` with three plain words after
+`install` reads as a command, since its shape is one; a capitalised sentence stays prose either way.
+
 `prose()` stays an approximation on purpose: a lone word in an `h()` call over several lines is not seen,
 because `before` holds one line. The ratchet shows the direction. The proof that nothing is left untranslated
 is the run with a pseudo catalog, so further single cases are not chased here.
@@ -886,6 +952,8 @@ is the run with a pseudo catalog, so further single cases are not chased here.
 - Counting every lone word: thousands of keys and values, and the ratchet would mean nothing.
 - Shape alone: `"Text (Markdown)"` and `", in "` read like code to it, `"reply primary"` like words.
 - A browser run that collects what is on screen: it sees only the views a run opens.
+- For the commands: the exact command strings in `NOT_PROSE`: the dialog builds its lines from pieces
+  (the URL and code quoted in between), so every piece would have to be listed and kept in step.
 
 ## A refusal is translated by code in `ApiError`; in English the hub's message stays
 
@@ -918,15 +986,17 @@ under `forbidden` it says more. Each code is written out as `M.tOwn("error.<code
 **Status:** active
 **Evidence:** confirmed
 **Source:** the maintainer's card tsk-k9j3nxcw9htw, 2026-10-29 (multilingual support comes last, but what saves rework later is done now: a catalog function reading a static file per language, never the database; Intl for dates and numbers; no assembled sentences; a check that flags new strings in views if it can be done without noise; old strings move over view by view); the coordinator's instruction to land the mechanism and the check first, the views in small PRs after, 2026-10-30
-**Revisit when:** a second language is added, the account gets a language and locale of its own, the hub's WORDS move to per-language files, or the hub adds a role or trust (its sentence gets a key; the neutral one stays only the fallback)
+**Revisit when:** the account gets a language and locale of its own (a second language, which this line also waited for, has come: ten catalogs are named in the language list), the hub's WORDS move to per-language files, or the hub adds a role or trust (its sentence gets a key; the neutral one stays only the fallback)
 
 `js/i18n.js` gives `M.t(key, values)` over `window.MAITY_I18N[lang]`,
 which `js/i18n/<lang>.js` sets; `tools/check.py --write` builds that file
 from `i18n/<lang>.json`, as it builds the fixtures' bundle, because a
-page from `file://` cannot fetch JSON. The bundle sits under `js/`, the one script
-directory the hub serves at `/assets/` besides `css/` and `brand/`
-(`hub/src/maity_hub/shell.py`), so it needs no hub change; the JSON
-beside it is the file a translator edits. A text is a string or plural
+page from `file://` cannot fetch JSON. The bundle sits under `js/`, which
+the hub already serves at `/assets/` together with `css/`, `brand/` and `vendor/`
+(`hub/src/maity_hub/shell.py`), so it needs no further hub change. The file a
+translator edits is the JSON under `i18n/` (`en.json` and the other language
+files); `check.py --write` builds the script under `js/i18n/` from that JSON,
+and the two directories are not beside each other. A text is a string or plural
 forms chosen by `Intl.PluralRules`; a number in a placeholder is
 formatted for the locale; a key the catalog lacks reads as itself.
 `M.fmt` formats dates and numbers with `Intl` in `M.i18n.locale`, the
@@ -940,8 +1010,10 @@ at merge time, not from the branch's base: every view PR that lands
 first raises its file's count, so a ratchet PR merges main last and
 raises those counts by hand with the reason. Rejected: computing the
 baseline in CI from main, which would accept every new string and hold
-nothing back. English is the only catalog; the first
-keys are the chat's instance choice. A label kept in a table at load time
+nothing back. Ten catalogs are named in the language list (German,
+English, Spanish, French, Italian, Japanese, Korean, Dutch, Portuguese
+and Simplified Chinese); the English catalog's first keys are account
+texts, not the chat's instance choice. A label kept in a table at load time
 (the tabs, the states, a field's rules) is a getter that calls `M.t`
 when it is read, so a language set after the page loads still applies.
 A sentence that holds a link or a member
@@ -972,9 +1044,10 @@ is a whole text of its own ("3 waiting for approval · 1 registered in
 the last hour"); what stays rejected is a sentence made of pieces. A language offered for choice
 is named in itself ("English", "Deutsch"), never through the catalog: a
 reader looks for their own language's name, not its name in the
-language shown now. Still the hub's words: an
-organisation's roles (`owner`, `admin`, `member`) in its sentences and
-options, until a second language gives them keys. A count said with a word ("3 in
+language shown now. An organisation's roles (`owner`, `admin`,
+`member`) are catalog sentences, one key each (`orgs.role.<role>`), and
+the other languages translate them; they are not left as the hub's raw
+words. A count said with a word ("3 in
 progress" in the board bar's name, "2 urgent") is one key per word with
 `{count}`, not the label lowercased after a number. A key that counts
 has its plural forms even where English writes them alike ("Earlier
@@ -1466,3 +1539,73 @@ every page for one value `/me` can carry. Rendering times on the hub: the contra
 API and leaves display to the dashboard. Keeping the browser's local clock for day boundaries
 while formatting in the account's zone: a message at 23:50 in the account's zone could then sit
 under the next day's separator.
+
+## A redraw keeps an `<img>` whose src and attributes are unchanged; every redraw site goes through `M.dom.keepImages`
+
+**Id:** bc1ada13-2b42-4ac6-8af7-5d7eb3742fd4
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-4pgj07raakw7, the lead's go 2026-11-12; the review of that card, 2026-11-12
+**Revisit when:** a redraw updates a tree in place, or the hub sends a view's pictures inside the list so a page draws no separate image
+**See:** rendering.md#an-avatar-shows-the-generated-picture-at-once-and-loads-the-hubs-picture-only-near-the-screen-at-the-size-shown — 4db0d863-545e-46bb-b031-b5c9bbbfacb8 — as of 2026-11-12
+
+`M.dom.keepImages(old, fresh)` runs before a fresh tree replaces an old one.
+For every `<img>` in the fresh tree whose `src` equals an `<img>` in the old
+one, in document order and with each old node used once, the old node takes
+the fresh node's place, but only when every other attribute matches as well.
+A different `src` (an avatar whose `?v=` moved), or a different alt, class,
+width or any other attribute, keeps the fresh node. An `<img>` that `h()`
+gave an `on*` handler is never swapped: listeners cannot be compared, and
+`h()` marks those nodes. `keptBrand` keeps the header's `h1.brand` when that
+heading is still there with the same link href and the same tag.
+`renderHeader` asks for the signed-in home (`/all`). The brand `index.html`
+ships points at `/`, and a signed-out header builds a new brand, so neither
+of those is that element. The lockup `<img>` nodes from `index.html` stay
+on the first signed-in header because `keepImages` finds the same src and
+the same other attributes. `keepImages` also keeps the switcher's logos and
+the profile. The same call runs in `render()` before the view replaces
+`main`, in `renderSwitcher`, and at the local redraws that rebuild a list
+of pictures: the agents list, a project's agent cards, the fleet, the
+members list, the organisation, and both chat lists.
+
+`M.avatar` returns the identicon while that sized URL is not loaded yet. It
+does not start a second load for one that is already loaded, or in flight.
+Every placeholder that is still in a tree when the load arrives becomes its
+own `<img>`: the loaded node fills one of them, and each other place gets a
+clone (`cloneNode`), which the browser serves from cache. A node that is on
+the page is never moved, including one in the header and one in `main` that
+a later draw did not replace (a chat list that then loads its messages, a
+new message, a placeholder the observer claims). A redraw reuses the
+remembered node only when it is off the page. The width and height of each
+image are the size that place asked for. At a device pixel ratio of 1, 16 px
+and 24 px ask for the same `s=32` URL, and each image still has the size its
+place asked. The map drops only a loaded image that has left the page. A
+load that has not finished is left to fill its placeholders, so the map can
+sit above 64 sized URLs until a loaded image that has left the page can be
+dropped.
+
+**Reason:** Firefox aborts the load of an `<img>` that a redraw removes
+(`NS_BINDING_ABORTED`) and the new `<img>` with the same `src` starts it
+again. That was every lockup and every avatar, on each change of view, each
+reload and each quiet refresh. The bytes were already on the way, or
+already here; the new node was the whole cost. Keeping the node leaves the
+load running. A handler cannot be seen on the fresh node, so those images
+stay new. One shared node cannot sit in two places: the header's picture
+and a row in `main` are both on the page at once, and moving the node
+empties the place that had it. A clone of a picture that has already loaded
+does not start that request again. The reuse map has to be bounded, or a
+long session would keep every picture it had ever shown, but dropping a
+load that has not finished leaves its placeholders as identicons for good.
+
+**Rejected alternatives:** skipping the header rebuild on a content-only
+redraw. Out of scope: the header's DOM is cheap, and the images were the
+cost. A virtual-DOM or morph library. None is allowed; the stack is plain
+JS. One shared `<img>` moved into the newest placeholder. The other places
+stayed identicons, and a later draw pulled the image out of a place that
+was still showing it. Evicting the oldest entry whenever nothing loaded had
+left the page. A load in flight was dropped and its placeholders never
+filled. Keying the map by the presentation size as well as the URL. Two
+sizes that share one `s=` would start two loads of the same bytes. Setting
+the size only on the shared node. A 16 px place kept the 24 px width of the
+node it reused.

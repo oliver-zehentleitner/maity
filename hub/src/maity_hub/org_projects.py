@@ -22,9 +22,9 @@ from typing import Any
 
 from sqlalchemy import Connection, select, update
 
-from maity_hub import clock, restricted, start_tabs
+from maity_hub import clock, restricted, stars, start_tabs, wakeups
 from maity_hub import tables as t
-from maity_hub.events import Actor, emit, lock_project
+from maity_hub.events import Actor, emit, lock_project, newest_seq
 from maity_hub.views import member_view
 
 HUB = Actor(None)  # the events name no actor: the hub's own change
@@ -79,6 +79,7 @@ def keep_owner(conn: Connection, project: Any, human_id: str, by: str | None = N
                 areas=["/"],
                 capabilities=[],
                 joined_at=now,
+                joined_seq=newest_seq(conn, project.id),
                 last_seen_at=now,
                 org_keep="created",
             )
@@ -86,6 +87,7 @@ def keep_owner(conn: Connection, project: Any, human_id: str, by: str | None = N
         key = made.inserted_primary_key
         assert key is not None
         start_tabs.append(conn, human_id, project.id)  # it opens as the last tab (§5.1)
+        stars.drop(conn, human_id, project.id)  # a membership tab from now on (§5.1 "Stars")
         row = conn.execute(select(t.membership).where(t.membership.c.id == int(key[0]))).one()
         emit(
             conn,
@@ -104,6 +106,11 @@ def keep_owner(conn: Connection, project: Any, human_id: str, by: str | None = N
         return
     if found.trust == "owner":
         return  # their own ownership, or one the hub keeps already
+    from maity_hub import cards
+
+    # A signature that stopped counting before the raise goes first, so that the raise
+    # never brings it back (§6.4), as in the members PATCH.
+    cards.drop_signatures(conn, project.id, human_id, HUB)
     conn.execute(
         update(t.membership)
         .where(t.membership.c.id == found.id)
@@ -133,9 +140,16 @@ def release_owner(conn: Connection, project: Any, human_id: str) -> None:
     conn.execute(
         update(t.membership)
         .where(t.membership.c.id == found.id)
-        .values(trust=found.org_keep_trust, org_keep=None, org_keep_trust=None)
+        .values(org_keep=None, org_keep_trust=None)
     )
-    _announce(conn, project, found.id, human_id)
+    from maity_hub.routes.members import Change, apply_patch
+
+    # The earlier trust comes back as any trust change does (§6.2): through the members
+    # PATCH's own step, so every hook of a lowering runs (signatures, rules, a manager's
+    # rights, a guest's claims), not a column written past them.
+    target = conn.execute(select(t.membership).where(t.membership.c.id == found.id)).one()
+    change = Change(project, HUB, human_id, human_id, None, None)
+    apply_patch(conn, change, target, {"trust": found.org_keep_trust}, (False, None))
 
 
 def _announce(conn: Connection, project: Any, membership_id: int, human_id: str) -> None:
@@ -170,15 +184,18 @@ def forget_confirmation(conn: Connection, project: Any, human_id: str) -> None:
     """The repository confirmation of `human_id`, who stops being an owner of the project's
     organisation, ends with their grants (§11.4): another owner confirms again. The `UPDATE`
     names the owner again because `project` may be older than the row: a confirmation that
-    another owner made since is theirs and stays."""
+    another owner made since is theirs and stays. Nothing read with the ended grants is
+    answered after it: the project's reads are forgotten, now and again after the commit."""
     if project.repository_confirmed_by != human_id:
         return
     lock_project(conn, project.id)
-    conn.execute(
+    ended = conn.execute(
         update(t.project)
         .where(t.project.c.id == project.id, t.project.c.repository_confirmed_by == human_id)
         .values(repository_owner_confirmed=False, repository_confirmed_by=None)
-    )
+    ).rowcount
+    if ended:
+        wakeups.forget_repository_everywhere(conn, project.id)
 
 
 def keep_all_owners(conn: Connection, org_id: str, project: Any) -> None:

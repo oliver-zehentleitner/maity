@@ -40,7 +40,7 @@ window.Maity = window.Maity || {};
       novalidate: true,
       onsubmit: async (e) => {
         e.preventDefault();
-        const wanted = input.value.trim().toLowerCase();
+        const wanted = input.value.trim();
         error.textContent = "";
         input.removeAttribute("aria-invalid");
         const bad = (text) => { error.textContent = text; input.setAttribute("aria-invalid", "true"); input.focus(); status.done(); };
@@ -62,7 +62,7 @@ window.Maity = window.Maity || {};
         }
       },
     }, h("label", { for: id }, M.t("handles.label", { what })), h("span", { class: "handle-at" }, "@"), input, " ", save,
-    explain("you", input), error, status.el);
+    explain("you", input), rule(input, { person: true, keep: [who.handle].concat(aliases) }), error, status.el);
     return h("div", { class: "handle-editor" }, form,
       aliases.length
         ? h("p", { class: "muted" }, M.tn("handles.aliases", { list: aliases.map((a) => "@" + a).join(", ") }))
@@ -89,5 +89,39 @@ window.Maity = window.Maity || {};
     return h("p", { class: "hint handle-explain", id }, WORDS[kind]());
   }
 
-  M.handles = { editor, refusal, explain, FORMAT };
+  // The handle's rule beside a field where a person picks or changes a handle, and a word while
+  // what is typed breaks it (tsk-pxc5cx4hgb0y), before anything is sent. An upper-case letter
+  // gets its own word: nothing is lower-cased for the person. A leading "@" is the form's to
+  // drop, as the forms that take one do. Returns the two hints, in order, for the field's form.
+  // opts.person: a person's or an organisation's handle, six characters at least (§16.11);
+  // opts.keep: its own current handle and aliases, which may be taken back however short.
+  function rule(input, opts) {
+    const o = opts || {};
+    const id = "handle-rule-" + (++explained);
+    const HANDLE = o.person ? M.dom.NAME_RULES.personHandle : M.dom.NAME_RULES.handle;
+    const said = h("p", { class: "hint", id }, HANDLE.text);
+    const state = h("p", { class: "hint handle-check", id: id + "-check", role: "status" });
+    const before = input.getAttribute("aria-describedby");
+    input.setAttribute("aria-describedby", (before ? before + " " : "") + id + " " + id + "-check");
+    const check = () => {
+      const words = problem(input.value.trim().replace(/^@/, ""), HANDLE, o.keep);
+      state.textContent = words || "";
+      state.className = "hint handle-check" + (words ? " field-error" : "");
+    };
+    input.addEventListener("input", check);
+    if (input.value) check();
+    return [said, state];
+  }
+
+  // What is wrong with a typed handle, in words, or "" for one that keeps the rule, is one of
+  // `keep` or is empty. `rules`: M.dom.NAME_RULES.handle unless given.
+  function problem(v, rules, keep) {
+    const RULE = rules || M.dom.NAME_RULES.handle;
+    if (!v || RULE.test.test(v) || (keep || []).includes(v)) return "";
+    if (/[A-Z]/.test(v) && RULE.test.test(v.toLowerCase())) return M.t("name_rules.handle_lowercase");
+    if (/[A-Z]/.test(v)) return M.t("name_rules.handle_lowercase") + " " + RULE.text;
+    return M.t("name_rules.handle_bad", { rule: RULE.text });
+  }
+
+  M.handles = { editor, refusal, explain, rule, problem, FORMAT };
 })(window.Maity);

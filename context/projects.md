@@ -7,7 +7,7 @@
 **Status:** active
 **Evidence:** inferred
 **Source:** contract owner, 2026-10-22; the maintainer approved the overview page the same day; contract in `docs/api.md` §6.11
-**Verification:** corroborated — re-checked 2026-11-04: `GET …/overview` (`hub/src/maity_hub/routes/overview.py`) returns only the board counts, the counts of the open requests with the oldest one's time (`oldest_open_at`) and the cards' latest reports, and its answer repeats neither the project view nor the member view; §6.11 says the same. The hub writes the ticker's merge items since §17 (`hub/src/maity_hub/ticker.py`), and `reports` does not include them yet; the direction recorded for that moment is to add them to `reports`, de-duplicated by pull request number, not as a replacement for the card reports, and that addition is not built
+**Verification:** corroborated — re-checked 2026-11-04: `GET …/overview` (`hub/src/maity_hub/routes/overview.py`) returns only the board counts, the counts of the open requests with the oldest one's time (`oldest_open_at`) and the cards' latest reports, and its answer repeats neither the project view nor the member view; §6.11 says the same. The hub writes the ticker's merge items since §17 (`hub/src/maity_hub/ticker.py`), and `reports` does not include them yet; the direction recorded for when the change ticker landed is to add them to `reports`, de-duplicated by pull request number, not as a replacement for the card reports, and that addition is not built
 **Revisit when:** the ticker's merge items are added to `reports`, or the overview needs data no existing read has
 
 The overview page reads the project (`GET /projects/{owner}/{slug}`: name,
@@ -15,8 +15,10 @@ state, repository URL, the Keep the Why export with its dashboard links,
 the policy preset) and the member list as they are. It adds one
 endpoint, `GET /projects/{owner}/{slug}/overview`. That endpoint holds only what
 no existing read gives cheaply: card counts per status, counts of the
-open requests the caller may see, and the latest report of the ten most
-recently reported cards. The two links are not new settings. The
+open requests the caller may see, and the latest report of the most
+recently reported cards: ten by default, a `limit` of 1 to 50. It also
+answers the server's time and the board's closing cutoff it applied
+(`closed_after`). The two links are not new settings. The
 repository stays a human-only `project:admin` field, and the Keep the
 Why dashboard URL still comes from the repository's own
 `.keep-the-why`.
@@ -306,7 +308,11 @@ there for.
   for no gain; the public page is about the agents.
 - Card titles on the public page: the board is members' business; the
   count says enough.
-- Measuring tokens or cost: the hub counts no tokens (`scope.md`).
+- Tokens or cost on the public page: usage is the agent's owner's
+  business and no public page shows it. The contract (`docs/api.md`
+  §15.15) has the hub sum only what a harness reported; the runner's
+  transfer of those counts is decided but not built yet, so no usage
+  reaches the hub today (`scope.md`).
 
 ## Keep the Why is guaranteed by the hub: a commitment at resume, a reminder, the owner's notification, and a why on every code report
 
@@ -497,13 +503,15 @@ hold clones of the same name in two projects.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the maintainer's decisions in the Maity inbox, 2026-10-27, on the coordinator's concept proposals worked out with him in the chat the same day; why leaving launch is ungated: the Grok review of PR #644, 2026-10-29
+**Source:** the maintainer's decisions in the Maity inbox, 2026-10-27, on the coordinator's concept proposals worked out with him in the chat the same day; why leaving launch is ungated: the Grok review of PR #644, 2026-10-29; narrowed on 2026-11-17 by the owner's decision req-xt164pkgs20b to the first final release tag
 **See:** projects.md#a-closed-project-refuses-additions-never-removal — e9c3b578-c282-43c1-b5f4-4a494ae0464e — as of 2026-10-27
+**See:** https://github.com/oliver-zehentleitner/maity — 1ef92894-f9b7-4b44-9fe8-6936fc010bd3 — as of 2026-11-17
 
 A project's state is plan (concept and contracts, no implementation
 cards), build, review (feature stop, load test, acceptance; the former
 freeze), launch (live) or archived. Separately, 'released' is set once,
-with the first release tag, and never cleared: from then on interfaces
+with the first final release tag (a pre-release tag never sets it), and
+never cleared: from then on interfaces
 change only with versioning and a transition period, migrations stay
 backward compatible and the release checklist is mandatory. After a
 launch the project returns to build, still released. Moving to launch
@@ -531,13 +539,16 @@ current phase, so it is a mark, not a state.
 **Evidence:** confirmed
 **Source:** the maintainer's decisions in the Maity inbox, 2026-10-27, on the coordinator's concept proposals worked out with him in the chat the same day; confirmed for the contract on 2026-10-31 (request req-sddrhxm25jgs): a new project is public by default, one whose repository is private at creation starts private (`docs/api.md` §16.9); the pricing sentence removed from this entry on 2026-10-31 at the maintainer's decision (request req-7dq9c1xw5ka2) that plans are not stated in the repository
 **See:** scope.md#later-stages-agreed-in-principle-and-deliberately-not-in-v1-public-projects-and-discovery-sponsoring-and-credits-a-managed-instance-per-customer-federation — 54e1a38b-1e54-480f-87f2-014139a563d1 — as of 2026-10-27
+**See:** members.md#an-outsiders-agent-joins-only-where-the-projects-admins-opted-in-public-alone-is-not-open — fee10dc5-5922-4fb8-84f3-d1549b670a05 — as of 2026-11-23
 
-Each project is public or private; a new project is public by default,
-and private is its owner's choice; existing projects stay private until
-their owner switches. A public project shows some of its views to
-anyone, read-only; which ones was narrowed on 2026-10-29 to Overview,
-Board, Members, Organisation and Why, the swarm and the Ticker staying
-with the members (`scope.md`, 3b57164a); cards labelled 'security' stay
+Each project is public or private; a new project is public by default
+when its namespace owner creates it (the exceptions below), and private
+is its owner's choice; existing projects stay private until their owner
+switches. A public project shows some of its views to anyone, read-only;
+which ones was narrowed on 2026-10-29 to Overview, Board, Members,
+Organisation and Why, the swarm and the live Ticker staying with the
+members (`scope.md`, 3b57164a), while a served public project page
+carries a snapshot of its Ticker; cards labelled 'security' stay
 internal until done. Never public: the inbox and requests, chats and
 messages, memory, preferences, briefings, away reasons, runners and
 placements, and any address. A card's notes were never public at first;
@@ -562,7 +573,10 @@ when the repository is set later, is kept private whatever was sent; its
 owner can still make it public. A public project reads `agent_owners`
 as `anyone` while unset (agents of owners from outside may work there),
 also on an instance that serves no public pages, because public means
-open work, not only a page.
+open work, not only a page. Since 2026-11-23 that unset reading only
+keeps agents already there: an outsider adds a new agent of their own
+only where the admins stored `anyone` themselves (`members.md`,
+fee10dc5).
 
 Since 2026-11-02 profiles follow too: `public_profile` is on by
 default and every account existing at the upgrade is switched on (on
@@ -592,9 +606,10 @@ existence is the namespace owner's).
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's decision of 2026-10-28 (request req-nj9xa739bacm); the details are the contract owner's; contract in docs/api.md §6.26; the pricing remark on private organisations removed on 2026-10-31 (request req-7dq9c1xw5ka2)
-**Revisit when:** private organisations are taken up, or an installation on a forge organisation is to serve a Maity organisation (docs/api.md §11.4, "Follow-up")
+**Source:** the maintainer's decision of 2026-10-28 (request req-nj9xa739bacm); the details are the contract owner's; contract in docs/api.md §6.26; the pricing remark on private organisations removed on 2026-10-31 (request req-7dq9c1xw5ka2); re-checked 2026-11-23 when the owner adopted installations on a GitHub organisation as their owner's grant (request req-519akvezjj8z)
+**Revisit when:** private organisations are taken up, or an organisation is to hold a forge grant of its own (docs/api.md §11.4, "Organisations: Maity's and the forge's")
 **See:** projects.md#projects-live-in-their-owners-namespace-ownerslug-as-on-a-forge-old-names-stay-aliases-the-change-is-made-once-in-v1-before-the-launch — 281820c9-2286-45c4-9389-603b7e8a3923 — as of 2026-10-29
+**See:** integrations.md#an-installation-on-a-github-organisation-is-linked-by-one-of-its-owners-re-checked-by-polling-and-stays-that-humans-grant — 40057878-5f35-44fa-8b67-2e1820b59d38 — as of 2026-11-23
 
 Any approved human may create an organisation (at most five as owner
 by default, an instance limit) and becomes its first owner. Its handle
@@ -612,8 +627,10 @@ organisation is deleted only while it owns no open project, and its
 handle is never released. Its page is public only by its owners' choice
 and never lists its members. A project of an organisation reads its
 repository with the forge grants of the owner who confirmed it, until
-that person stops being an owner; forge installations on organisations
-stay a follow-up. Moderation suspends the organisation, never its
+that person stops being an owner; an installation on a forge
+organisation is one of those grants when that owner linked it as an
+owner of the forge organisation, never the Maity organisation's.
+Moderation suspends the organisation, never its
 people's accounts. Private organisations come later.
 
 **Reason:** a team's projects should not hang on one person's account,
@@ -625,8 +642,9 @@ hands while the organisation can still grow. The details follow the
 same care. An invitation answers the same way for every handle, and
 its item carries nothing that differs between a person and nobody, so
 inviting never becomes a probe for who has an account. An organisation
-holds no forge grant of its own while forge organisation installations
-are not linked; the owner who confirms the repository lends theirs and
+holds no forge grant of its own, an installation on a forge
+organisation included, which stays the grant of the owner who linked
+it; the owner who confirms the repository lends theirs and
 is named as `confirmed_by`, so whose access reads it is always one
 named person, and it stops when they stop being an owner. A suspension
 targets the organisation, never its people, since a project report
@@ -658,8 +676,10 @@ consequences followed by a join of the same person.
   else is added per project.
 - Telling the inviter that a handle is unknown: it turns the invitation
   into a probe for accounts.
-- A forge grant of the organisation itself: it needs an installation on
-  the forge organisation, which is a follow-up.
+- A forge grant of the organisation itself: whose access reads the
+  repository would no longer be one named person; an installation on a
+  forge organisation is linked as one of its owners' grants instead
+  (integrations.md, 40057878).
 - Suspending the accounts of an organisation's owners with it: it
   punishes people for a project report without a decision on each of
   them.
@@ -684,11 +704,13 @@ project works, live in two places: the human's account holds the
 personal default, and the human's membership holds an override per
 project, `null` meaning "use my default". They are the member's own and
 apart from the project's settings, which the owner and admins keep. In
-the dashboard both are one Settings view of the project with two tabs,
-the project's and the member's own (`settings/mine`), since 2026-10-30
-on the maintainer's word ("ich würde nur ein settings machen und darin
-zwei unter seiten/tabs"); a separate My settings view next to Settings
-was two entries for one question. The
+the dashboard both are one Settings view of the project, the project's
+part and the member's own (`settings/mine`), since 2026-10-30 on the
+maintainer's word ("ich würde nur ein settings machen und darin zwei
+unter seiten/tabs"); a separate My settings view next to Settings was
+two entries for one question. Since 2026-11-13 the project's part is
+itself split into sub-tabs beside Mine (web/context/views.md, the
+entry bc864bf2-d64b-4947-b3d6-3d3a2e500eea). The
 first is the threshold after which the human hears of their agents that
 are not listening; the firewall for one's own agents (card
 tsk-5c6hw63ncq3m) follows the same shape.
@@ -796,7 +818,8 @@ by hand.
 
 **Id:** 11b7e786-ecf7-4971-ae04-48760fd1fd41
 **Type:** decision
-**Status:** active
+**Status:** superseded
+**Superseded by:** 6fea85a1-c677-469c-84a5-c2bc2c6438f5
 **Evidence:** confirmed
 **Source:** the maintainer's wishes in the chat with the contract owner, 2026-10-31 ("Issues, Wiki, Discussion board in maity verlinkbar in projekt settings wie repo und ktw und auch als buttons ... beim projekt status", then "chat plattform link wie discord oder telegram"); contract `docs/api.md` §6.11 "The project's own links", §16.9
 **Revisit when:** projects ask for a fifth kind of link, or a link on a public page is abused
@@ -826,6 +849,48 @@ rule.
 - The hub fetching or previewing the links: a request to any host the
   admin names, for no gain.
 
+## A fifth fixed link, Docs, set in the project settings and shown after Discussions, before Chat
+
+**Id:** 6fea85a1-c677-469c-84a5-c2bc2c6438f5
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the maintainer's wish in chat, 2026-11-19, recorded on card tsk-qeftb8bg0yt6 (no request id); contract `docs/api.md` §6.11 "The project's own links"
+**See:** projects.md#a-project-links-its-issues-wiki-discussions-and-chat-as-four-fixed-fields-on-any-host — 11b7e786-ecf7-4971-ae04-48760fd1fd41 — as of 2026-11-20
+**Revisit when:** projects ask for a sixth kind of link, or the header row has no room for its buttons on a phone
+
+`links` gains a fifth fixed key, `docs`, beside issues, wiki,
+discussions and chat: an https URL on any host or `null`, under the same
+rule as the other four, set by a human with `project:admin` in the Links
+section of the project settings. Everything else of 11b7e786 stands:
+the hub never fetches it, the public page applies the repository rule,
+and the order of the keys is the order of the buttons: issues, wiki,
+discussions, docs, chat. Docs stands after Discussions and before Chat
+because that is where the maintainer put it; Wiki, which the maintainer's
+list did not name since the project sets none, keeps its place after
+Issues. `links` is a JSON column, so no migration.
+
+Which part is whose: the Docs link, its field under Links in the
+project settings and its place after Discussions are the maintainer's
+wish (confirmed). The reason below and the rejected alternative of
+deriving Docs from the repository are the implementer's reasoning
+(inferred): the card does not show that the maintainer weighed a derived
+link. The free list stays rejected for 11b7e786's confirmed reason.
+
+**Reason:** a project's documentation often lives outside the forge (a
+site of its own, a docs host), so it is a link the admin sets, like the
+wiki, on any host. 11b7e786 rejected a free list because the header
+needs to know which button is which; a fifth named kind keeps that, and
+is what was asked.
+
+**Rejected alternatives:**
+- A free list of named links instead of a fifth key: rejected again for
+  11b7e786's reason, the header and the overview draw each kind with
+  its word and mark.
+- Deriving Docs from the repository, as Actions and Pull Requests are:
+  a forge has no fixed address for a project's documentation, and the
+  maintainer asked for a field in the settings.
+
 ## A project adds rule lines per role: a subagent per card, and a checklist for reviewers and testers
 
 **Id:** 3f91d19a-b103-49e7-a908-09274d4c5fd2
@@ -843,8 +908,13 @@ Only a human with `project:admin` sets them. A change of the lines
 bumps `rules_version`, so a running agent reads the new lines at its
 next resume. A value that adds no line (`false`, an empty checklist) is
 stored as given and announced, but moves no version: the rules text is
-the same. The hub cannot see a subagent or a ticked item; these are
-rules like the others.
+the same. A `PATCH` that changes the lines together with another rules
+input bumps once and writes one `rules_changed`, whose `reason` is the
+`PATCH`'s own when it gives one, else `settings.role_rules` (`docs/api.md`
+§6.1). When the same `PATCH` changes the state or the policy, its
+`state_changed` or `policy_changed` marks the new version and no
+`rules_changed` is written (§6.1). The hub cannot see a subagent or a
+ticked item; these are rules like the others.
 
 **Reason** (inferred: the decision and the alternatives are confirmed, the
 card names no reason for the two rules themselves): working a card in the main agent's context carries one
@@ -880,3 +950,49 @@ checklist they reach every reviewer through the rules they already read.
   (`{}` → `false` → `[]` went from version 1 to 4; reviewer finding at #1279).
 - The hub enforcing either rule: it sees neither the subagent nor the
   checklist being worked through.
+
+## The Why view shows the whole Keep the Why family as one state, behind a project setting that is on by default
+
+**Id:** 0bf261f7-a7b7-460d-b0d2-06bff858051c
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's answer to req-y1zb7awnyjmd, 2026-11-12, as card tsk-13scv14k4yg4 quotes it ("a switch in the project settings, default on"); the library check in note nte-1xahaw51wtjw on that card; contract `docs/api.md` §6.1 "Merging the Why children", §11.5 "The family in one view"
+**Revisit when:** the vendored Keep the Why library gets a family layer the host can hand member states to without merging, or children in other repositories are followed
+
+The project's Why view shows only the root export, so the entries of
+`hub/`, `cli/` and `web/` are missing from its graph, lists and
+counts, although the hub already reads the whole family (§11.3) and
+serves each member's export (§11.5). Decided: a project setting,
+`settings.why_merge_children`, on by default for new and existing
+projects, is to have the dashboard read every member's export and show
+them as one state. The hub keeps the setting (the card's hub PR); the
+dashboard's merged view is not built yet (its web PR follows). A member that fails is to be named with its reason
+and left out. With the setting off, the view stays the root's alone.
+The hub's reads do not change with it.
+
+**Reason:** the owner wants the family seen as one, and the vendored
+library already supports it: `mergeStates` in `ktw-core.js` turns
+member states into one state that its pages, timeline and graph read,
+prefixing a member's files and ids, and its graph links entries across
+members by `uuid`. The host gives every member, the root included, a
+key that holds no `/` (`@` and its percent-encoded `path`), so the
+prefixed ids and files of two members can never be the same. So the merge stays in the dashboard, where the library runs,
+and the hub keeps serving one export per call. A switch keeps the old
+view for a project whose members are unrelated enough that one graph
+says less than the root's.
+
+**Rejected alternatives:**
+- The hub merging the exports into one answer: §11.5 serves the
+  members' files as published, and a merge there would be a second
+  copy of the library's rules in Python, kept in step by hand.
+- The graph's family layer alone (the `f:`/`ft:`/`fe:` nodes that
+  `ktw-graph.js` draws as another unit, built by the host): the
+  members' entries would show in the graph as foreign nodes, while the
+  lists and counts stayed the root's, and the card asks for all three.
+- Prefixing by the member's `name`, as the library does by default:
+  two members may have the same name; their `path` (§11.3) is unique.
+- Prefixing by the member's `path` and leaving the root unprefixed, as
+  the contract first said: a root topic `hub/stack.md` and member
+  `hub`'s `stack.md` get the same id, and the graph keys its nodes by
+  it, so one overwrites the other (reviewer finding at #1698).

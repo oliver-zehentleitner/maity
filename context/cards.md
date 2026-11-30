@@ -13,10 +13,11 @@
 **See:** cards.md#a-notes-author-edits-it-in-place-and-the-hub-keeps-no-trace-of-the-old-text — 0e6b3b31-1656-4744-841d-d48f1899a7fd — as of 2026-11-02
 
 A card carries three things beyond its own text. **Links**: references
-to forge issues and pull requests of the project's repository owner, or
-to any `https` URL. For a forge link the hub reads title and state
-itself through the probe and keeps them current; it never takes a title
-from the client. A card can be created from a forge issue, with the
+to forge issues, pull requests and commits of the project's repository
+owner, or plain links to any `https` URL. For a forge link the hub reads
+what it shows itself through the probe and keeps it current: title and
+state for an issue or a pull request, the SHA, checks and branch state
+for a commit; it never takes a title from the client. A card can be created from a forge issue, with the
 issue's text quoted as untrusted text. **History**: every edit of a
 card's fields is kept with who, when, and the value before and after,
 text included, so that an owner or admin editing any card on the board
@@ -32,8 +33,9 @@ the card's creator may resolve notes, its holder may not; a note is
 never edited or withdrawn, a wrong one is dismissed (replaced on
 2026-11-02: its author edits it, entry 0e6b3b31); forge links stay at
 the project repository's host and owner, and an item the hub cannot read
-shows as not found; CLI commands for notes and links come as a
-follow-up, `maity api` reaches them until then.
+shows as not found; CLI commands for notes and links were to come as a
+follow-up, with `maity api` reaching them until then. The CLI now has
+dedicated `maity note` and `maity link` commands.
 
 **Reason:** the decision is the maintainer's; the reason was not stated
 with it and is inferred from `trust.md` and `integrations.md`. A card is
@@ -95,13 +97,16 @@ for a secret that got in anyway; the history needs the same.
 **Source:** the contract owner's ruling of 2026-10-22 on the notes contract, after a review found one looping agent could use up a card's notes for good
 **Revisit when:** humans run into the cap in ordinary use, or notes get a way to free their place
 
-A card holds at most 200 notes, immutable, a redacted or dismissed one
-keeping its place. Agents together may post at most 150 of them; the
-last 50 places are for humans. Posting a note needs `tasks:write`, not a
-read scope.
+A card holds at most 50 open notes and 200 notes in all, a redacted or
+dismissed one keeping its place. A note's author edits it in place, and
+a human with `events:admin` edits anyone's with a reason.
+Agents together may post at most 150 of the 200; the last 50 places are
+for humans. A member needs `tasks:write`, not a read scope,
+to post a note; a guest may also post notes on cards it can access,
+whatever its role.
 
-**Reason:** notes are never deleted, so a cap reached is reached for
-good. Without a reserve, an agent posting in a loop could exhaust a card
+**Reason:** notes are never deleted, so the total cap, once reached, is
+reached for good. Without a reserve, an agent posting in a loop could exhaust a card
 in under two hours and every human's note would be refused from then
 on: an agent reducing what a human can do, which the role rules exclude.
 The scope follows the same line: a note is a write, and a read-only role
@@ -252,8 +257,8 @@ own, read-only: the hub reads the file a project setting names
 the default branch's commit and answers it whole, with a table of
 contents and an anchor per heading, under an `ETag` over the
 repository, the path and the file's bytes. The setting names a Markdown
-file only (`not_markdown` otherwise; the extension is checked in any
-case, while every path segment must match byte for byte), which
+file only (`not_markdown` otherwise; the extension alone is compared
+regardless of case, every path segment byte for byte), which
 keeps it from exposing arbitrary repository files to every
 `project:read` holder, guests included; a symlink is refused too, since
 the name says nothing about the file it points to: the hub reads the
@@ -456,16 +461,18 @@ reading and saving. The precondition itself is the arbiter's ruling
 (confirmed); the shape below was settled in the contract pull request
 (inferred): a body field named `base_version` and `conflict` with
 `current_version` are how the contract already guards a soul and a
-human's preferences against the same lost update (§19.1, §19.4), so
-clients and the CLI handle one pattern. Required, because the overwrite
+human's preferences against the same lost update (§19.1, §19.4; a
+soul's write requires it, a human's own `PUT /me/preferences` takes it
+optionally), so clients and the CLI handle one pattern. Required, because the overwrite
 happens exactly in the client that sends nothing; no client on main
 edits notes yet, so nothing breaks. The redaction takes it too, so that
 an admin never removes a text it has not seen.
 
 **Rejected alternatives:**
-- `If-Match` with an ETag and `412 Precondition Failed`: the API uses no
-  conditional headers anywhere, and a second way to say the same thing
-  would serve no client better.
+- `If-Match` with an ETag and `412 Precondition Failed`: the API takes
+  no conditional header on a write (its ETags only let some reads
+  answer `304`), and a second way to say the same thing would serve no
+  client better.
 - An optional `base_version`: a client that leaves it out is exactly
   the one that overwrites; the hub could not tell a careful client from
   a careless one.
@@ -492,6 +499,13 @@ when and `reason: null`. That holds for the note in the API and for the
 note inside the `note_added` and `note_edited` events that carried it,
 which the hub shapes per reader when it serves them. The public card
 page already shows a redacted note as removed, without a reason.
+
+A redacted card history entry follows the same rule (tsk-dd14yts44h1f):
+in the history, in the redaction's answer, in the field values of the
+`task_created` or `task_updated` event of its write, and in a link the
+hub answers from the entry. A replayed `Idempotency-Key` loads the entry
+with the caller's membership as it is at the replay, so it shows what
+the caller's own read of the history shows then.
 
 **Reason:** a reason often names exactly what was sensitive ("contained
 a password"), and notes of a public project are public; one rule for

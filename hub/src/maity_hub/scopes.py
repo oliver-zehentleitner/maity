@@ -5,6 +5,11 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 TRUSTS = ("owner", "admin", "member", "guest")
+# An outsider's agent (§2.3 "Outside", §3.1 "An outsider's agent"): a trust of its own, never
+# in `TRUSTS`, the list a PATCH, an invitation or any other join may set. Only the outsider's
+# join gives it (`outsiders`), and nothing changes it afterwards. A check that names a trust
+# and not this one refuses it (fail closed).
+OUTSIDE = "outside"
 # The tokens a request, a message or a setting names (§7, §8.2): `trust:<trust>`
 # for the two governing trusts, `role:<role>` for every role.
 TOKEN_TRUSTS = ("owner", "admin")
@@ -30,11 +35,30 @@ _ROLE_SCOPES: dict[str, tuple[str, ...]] = {
     "purple-team": _REVIEWER,
     # The expert (§2.3 "The expert") answers and posts: no card, no request of its own.
     "expert": ("project:read", "events:post"),
+    # The steward (§2.3 "The steward") keeps the reasoning complete: the coder's scopes, so
+    # that it posts notes, opens cards and files requests; it carries the expert's fields.
+    "steward": _CODER,
 }
 ROLES = tuple(_ROLE_SCOPES)
+# The roles that carry `expert_for` and `expert_sources` (§6.2): a change between them keeps
+# the fields, a change to any other role clears them.
+EXPERT_FIELD_ROLES = ("expert", "steward")
+# What a join that gives the steward fills where it names neither field (§2.3 "The steward").
+STEWARD_EXPERT_FOR = "`context/`: the project's reasoning"
+STEWARD_SOURCES = ("context/",)
+
+
+def joined_expert_fields(role: str) -> dict[str, object]:
+    """The expert's fields a new membership with `role` starts with (§2.3 "The steward"): a
+    steward's are filled, every other role's are empty, and a join names neither."""
+    if role != "steward":
+        return {}
+    return {"expert_for": STEWARD_EXPERT_FOR, "expert_sources": list(STEWARD_SOURCES)}
+
+
 # What a project role may be built on (§2.3 "Project roles"): never `proxy`, `manager` or a
-# security team, whose scopes are already those of a base, and never `expert`, whose scopes
-# are fewer than any base's.
+# security team, whose scopes are already those of a base, never `expert`, whose scopes
+# are fewer than any base's, and never `steward`, whose duty no project role carries.
 BASES = ("coder", "reviewer", "tester", "designer", "ops", "writer")
 # Where the hub resolves a built-in role to find who holds done authority, whom a change
 # waits for the owner's go, a substitute (§6.12), a security team counts as the role whose
@@ -106,11 +130,20 @@ SCOPES = (
 
 def _granted(trust: str, role: str) -> set[str]:
     """`role` is a built-in role: a project role is passed as its base (`role_base`), and
-    any other name is a fault of the caller, never a coder."""
+    any other name is a fault of the caller, never a coder. A trust outside `TRUSTS` and
+    `OUTSIDE`, null included, gets no scopes."""
     if role not in _ROLE_SCOPES:
         raise ValueError(f"no built-in role {role!r}: pass a project role's role_base")
+    if trust not in (*TRUSTS, OUTSIDE):
+        # A trust the hub does not know, or none, gives nothing, whatever the role (fail
+        # closed): never the role's scopes.
+        return set()
     if trust == "guest":
         return set(_GUEST)
+    if trust == OUTSIDE:
+        # What trust `member` holds for the role, never more (§2.3 "Outside"): no governance
+        # scope, no `line:lead`, and no `requests:answer` a proxy would add.
+        return set(_ROLE_SCOPES[role]) - {"line:lead"}
     granted = set(_ROLE_SCOPES[role])
     if role == "proxy":
         # A proxy relays answers. It holds no other governance scope of its own: the owner's

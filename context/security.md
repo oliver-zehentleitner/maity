@@ -47,9 +47,12 @@ installs the CLI.
 Every connection to the hub that crosses a network is encrypted: logins, cookies, bearer
 credentials and the join exchange are accepted over TLS only (plain HTTP
 is refused outside loopback, `insecure_transport`), the CLI refuses plain
-HTTP, and agent requests are signed and replay-proof. The content itself
-is readable by the hub; only secrets the hub stores (the SMTP password)
-are encrypted at rest with the instance key. Two exceptions stay plain
+HTTP, and signed agent requests are replay-proof. An agent's ordinary
+calls may use bearer authentication while no project its credential is
+attached to requires signing; a runner credential signs every call. The
+content itself is readable by the hub; only secrets the hub stores are
+encrypted at rest with the instance key: the SMTP password, TOTP
+secrets, personal forge tokens and project webhook secrets. Two exceptions stay plain
 on purpose: `MAITY_ALLOW_PLAIN_HTTP=1` for a hub reachable only on one
 machine or a private network (the Compose file sets it; the hub logs a
 warning at startup, `docs/api.md` §2.5), and the hop from a TLS proxy to
@@ -81,6 +84,37 @@ instance it is required (platform duties, spam, prompt injection through
 public projects).
 
 **Rejected alternatives:** none were weighed.
+
+## A public page's Report is a link to the sign-in that comes back to the page with its form open
+
+**Id:** 52623823-cf5b-4c58-87be-2cf761c34ac9
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-7ze5w6ymf7bw and the coordinator's answers of 2026-11-11 (the link on the hub-rendered pages in its own contract and hub change, after the dashboard's Report, #1681); docs/api.md §16.9, "A report link"; `render.report_link` in hub/src/maity_hub/render.py
+**Revisit when:** a report can be filed without an account, the static pages get a script of their own, or an organisation becomes a report target (its page then carries the link too)
+**See:** security.md#abuse-can-be-reported-on-profiles-projects-messages-and-cards-before-the-launch — 0d9cecfb-ee4f-4246-aeb5-f42a97047463 — as of 2026-11-11
+
+The page of a project and each of its public views, a card's page, an agent's page and a person's
+page carry under their title a link **Sign in to report** to `/login?next=<the page's path>?report`, with the
+page's language added as on every sign-in link. Signed in, the reader comes back to the same address,
+where the dashboard draws that page with its report form open (`?report`, web/js/report.js), and the
+form names the target the way a stranger may (§16.8). The link is the same for every reader and
+names nothing the page does not; `rel="nofollow"`. The page's meta description leaves the link's
+paragraph out, so a search snippet shows the page, not its controls (review of #1682). A person's
+agents page and an organisation's page carry none.
+
+**Reason:** a report needs an account (§16.8), and these pages are static HTML without a session or
+a script, so the page itself cannot send one. The sign-in's own way back already exists, so the link
+needs no route of its own, and the dashboard's form is the one place that knows the reasons and the
+limits.
+
+**Rejected alternatives:**
+- A form on the static page: it would need a session and a script, which these pages do not carry.
+- A link to the page's own address alone: a reader without a session gets the same static page
+  back, and still no way to report.
+- A link on a person's agents page and an organisation's page: every agent on the list has its own
+  page to report from, and an organisation is no report target yet.
 
 ## An abuse report keeps a snapshot for the instance admin; suspending an agent suspends its owner
 
@@ -124,10 +158,12 @@ owner start the next.
 **Source:** the maintainer's plan to open registration to other people (Maity chat, 2026-10-28) and the coordinator's list of what that needs; the contract text is the coordinator's proposal, its legal sufficiency is for the maintainer to check
 **Revisit when:** the maintainer or a legal review asks for a different treatment of the words a deleted person wrote in shared projects
 
-A human exports their data as one JSON document (`GET /me/export`) and
-deletes their account in two steps: a request with the password (the
-proof of the second-factor enrolment) and a step-up, then a
-confirmation link by mail. Deletion ends every access at once, removes
+A human exports their data as one JSON document (`GET /me/export`, which
+takes the step-up too) and deletes their account in two steps: a request
+with a proof and a step-up, then a confirmation link by mail. The proof
+is the password, given on the calling session in the past ten minutes,
+or, for an account without a password, a session in good standing at
+least 24 hours old. Deletion ends every access at once, removes
 the person's own data, ends their memberships and deletes the agent
 profiles they own; what they wrote in shared projects stays, shown as
 written by "a deleted account", with every id and field shape kept.
@@ -136,8 +172,8 @@ words gone redacts them first.
 
 **Reason:** opening registration to other people means each of them
 must be able to leave with their data without asking the operator. The
-password and the mail together keep both a stolen session and a read
-mailbox from deleting an account alone. Keeping ids and reserving the
+password, where the account has one, and the mail together keep both a
+stolen session and a read mailbox from deleting an account alone. Keeping ids and reserving the
 handle keeps old links, names and mentions from ever meaning someone
 else.
 Keeping the projects' record keeps other members' history readable.
@@ -186,7 +222,7 @@ dropping it.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-w62n5p0v9d47 (the maintainer found the four pages bare, 2026-11-04) and lotse#wtwy's go on the plan (2026-11-05); contract `docs/api.md` §1.1, §16.7.5, §16.13, §18.6
+**Source:** card tsk-w62n5p0v9d47 (the maintainer found the four pages bare, 2026-11-04) and the lead's go on the plan (2026-11-05); contract `docs/api.md` §1.1, §16.7.5, §16.13, §18.6
 **See:** security.md#the-pages-without-inline-style-allow-the-product-lines-one-block-by-its-hash — 32f18f7d-91c7-40c3-898f-6137cac6969a — as of 2026-11-05
 
 The pages of §18.6 (verify the address, unsubscribe, second-factor
@@ -212,7 +248,7 @@ alike. A test pins the string.
   needs `landing.css` and the fonts as well; it adds nothing over `'self'`.
 - The whole look as more inline style allowed by its hash: every change
   to the look changes the header, and the fonts still need `font-src`.
-- The product line under the frame's footer: lotse#wtwy chose the same
+- The product line under the frame's footer: the lead chose the same
   ending for every link page, as on `/mail/sign-in` and the framed
   `/login` (req-5k1gvfsmcg9k).
 
@@ -249,3 +285,80 @@ policy yet.
 - Relying on the browsers' default policy
   (`strict-origin-when-cross-origin`): it is a default, not a promise,
   and an older or configured browser sends the whole path.
+
+## The middleware gives every HTML page the framing and opener headers, the shell its full policy, TLS answers HSTS
+
+**Id:** 0111050a-68d4-4e70-b690-2c96a30ddcc1
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-gk1kgz4gwpqe (from the security rounds of tsk-v9kheekgq115) and its implementation; contract `docs/api.md` §1.1, §2.5, §16.11; `hub/src/maity_hub/middleware.py`
+**See:** security.md#a-page-with-a-token-in-its-path-sends-no-referrer-its-outgoing-links-say-so-too — 4a01739c-d565-4384-b806-3662f935e0a5 — as of 2026-11-13
+
+The hub's middleware, which already put `default-src 'self'` on every
+HTML answer without a policy, is the one place for the rest: every HTML
+answer gets `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy:
+same-origin` and a `Permissions-Policy` that denies camera, microphone,
+geolocation, payment and USB, unless its route set the header. An HTML
+answer without a policy of its own (the app shell at every path) gets `default-src 'self'; frame-ancestors 'none'; base-uri
+'self'; form-action 'self'; object-src 'none'` and, unless the route
+chose one, `Referrer-Policy: same-origin`. Every answer that went out
+over TLS (the scheme decided from the trusted proxies, §2.5) carries
+`Strict-Transport-Security: max-age=<MAITY_HSTS_MAX_AGE>`, one year by
+default, `0` none, without `includeSubDomains`.
+
+**Reason:** the shell is one route that answers every path the hub does
+not own, so a header set per route would have missed some of them (the
+stored public page served inside the shell is a second code path); the
+middleware's existing fallback is already the shell's policy. HSTS from
+the hub reaches every deployment, whatever proxy or ingress terminates
+TLS, and it follows the scheme the request really arrived with, so a
+hub at home over plain HTTP never sends it. The referrer rule goes only
+with the default policy: the pages with a policy of their own (landing,
+legal, the pages with a token in their path) already chose their
+referrer behaviour, and the landing page's outgoing links were left as
+they were.
+
+**Rejected alternatives:**
+- `base-uri 'none'`, as on the hub's other pages: the shell carries its
+  own `<base href="/assets/">` (`shell.BASE`), which `'none'` would void.
+- The headers in `shell.py` per answer: two answer paths (the shell and
+  a stored page in the shell), and `/` answers the shell from a third
+  route; one place in the middleware covers them all.
+- `Referrer-Policy: same-origin` on every HTML page: it would change
+  the landing page's outgoing links, which no card asked for.
+- HSTS in the chart's Ingress annotations: specific to one controller
+  (ingress-nginx), the k3s path runs Traefik.
+- `includeSubDomains`: the hub does not own its host's siblings.
+
+**Alternatives for the default max-age:** one year was chosen without a
+recorded comparison (unknown).
+
+## An error answer escapes a lone surrogate in a field path, so no client key can make it a 500
+
+**Id:** 3f9c2a71-6d48-4b0e-9a57-c1e83d24f6b9
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** decided by the project manager in review of card tsk-dks1vknta4kv (pull request #1987); contract `docs/api.md` §1.3; `hub/src/maity_hub/errors.py`
+
+The field paths in an `invalid` answer are made encodable in one place,
+the error envelope (`errors.envelope`): every lone surrogate in a string
+or key of `details` is written as its escape text (`\ud800`, six
+characters). A client's JSON may hold one, Python's parser accepts it,
+and UTF-8 cannot encode it, so a path that echoes such a key made the
+answer itself fail with a 500. Codes and messages the hub writes are not
+touched, and a valid path looks as before.
+
+**Reason:** the hand-written validators of the landing, legal, sign-in
+and sign-up pages echo client keys into their paths (an extra key, a
+variant slug, a language key); a refusal in each validator is something
+every new validator would have to remember, and one missed path is a
+500 again.
+
+**Rejected alternatives:**
+- A refusal or the parent's path in each validator: kept only for the
+  language keys of the landing, legal, sign-in and sign-up pages, where
+  the parent's path is the better answer.
+- Dropping the key from the answer: the client could not find its
+  mistake.

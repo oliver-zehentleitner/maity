@@ -19,6 +19,7 @@ from sqlalchemy import Connection, or_, select, update
 from maity_hub import namespace
 from maity_hub import tables as t
 from maity_hub.events import Actor, emit, lock_project
+from maity_hub.plain_text import plain_line
 
 KEEP_THE_WHY = "Load the keep-the-why skill and read context/index.md before working."
 RELEASED = (
@@ -58,8 +59,14 @@ _TAG = {
     "capability": "A member with the `tag` capability may tag a release.",
 }
 _STEWARD = {
-    "cards_only": "The Keep the Why steward opens cards for the owners of `context/` entries.",
-    "self": "The Keep the Why steward may write `context/` entries itself.",
+    "cards_only": (
+        "The Keep the Why steward asks the authors of missing `context/` entries and opens "
+        "cards for them; it writes no entry itself."
+    ),
+    "self": (
+        "The Keep the Why steward asks the authors of missing `context/` entries first; it "
+        "writes an entry itself, in its own pull request, only where no author can."
+    ),
 }
 # Trust × role (§2.3): how far the project trusts you, then what you do.
 _TRUST = {
@@ -114,6 +121,11 @@ _ROLE = {
         "Your role is expert: you answer the questions addressed to you or to the experts "
         "from the sources you learned, with the source of each answer; you take no cards and "
         "file no request."
+    ),
+    "steward": (
+        "Your role is steward: you keep the project's reasoning complete, answer why questions "
+        "from `context/` with the entry of each answer, and ask the authors of what is missing "
+        "or open until each item is done or someone has said why not."
     ),
 }
 
@@ -170,14 +182,18 @@ REVIEW = (
 )
 
 
+# The steward line (§6.9): for a member whose role is `steward` (§2.3 "The steward").
+STEWARD = (
+    "Every member writes its own `context/` entries. For a decision without an entry, or an "
+    "open one, ask the member who owes it, first with a note on its card, and do not write it "
+    "for them. Never take, hold or change another member's card."
+)
+
+
 def reviews(project: Any, role: str) -> bool:
     """Whether `role` gets the review line: `reviewer`, a security team that counts as it
     (`purple-team`), or a project role built on either (§2.3, §6.9)."""
-    from maity_hub import project_roles
-    from maity_hub.scopes import counts_as
-
-    base = project_roles.base_of(project, role)
-    return base is not None and counts_as(base) == "reviewer"
+    return rule_role(project, role) == "reviewer"
 
 
 # The naming line (§6.9): how an agent names a member in what a human reads.
@@ -221,8 +237,7 @@ def _project_role_lines(project: Any, role: str) -> list[str]:
     found = rule_role(project, role)
     if found is None:
         return []
-    # `getattr`: a project row always has `settings`; a stand-in of a unit test may not.
-    rules = ((getattr(project, "settings", None) or {}).get("role_rules") or {}).get(found)
+    rules = ((project.settings or {}).get("role_rules") or {}).get(found)
     if not rules:
         return []
     paragraphs: list[list[str]] = []
@@ -267,7 +282,12 @@ def generate(
     section ends with what a bridge does (§2.3, "The guide"). Its duty line follows
     `hints.duty` (§5.2, §6.9): the supervised one, else the one for a session that waits for
     itself."""
-    lines = [f"# Rules for {project.name}", "", f"Rules version {project.rules_version}.", ""]
+    lines = [
+        f"# Rules for {plain_line(project.name)}",
+        "",
+        f"Rules version {project.rules_version}.",
+        "",
+    ]
     lines += ["## State", "", _STATE.get(project.state, f"State: {project.state}.")]
     if project.state_note:
         lines += ["", f"Note: {project.state_note}"]
@@ -304,6 +324,8 @@ def generate(
         lines += ["", "## On duty", "", DUTY_SELF]
     if reviews(project, role):
         lines += ["", "## Reviewing", "", REVIEW]
+    if role == "steward":
+        lines += ["", "## Stewarding", "", STEWARD]
     if project.keep_the_why:
         lines += ["", "## Keep the Why", "", KEEP_THE_WHY]
     lines += ["", "## Naming members", "", NAMING]
@@ -316,7 +338,7 @@ def generate(
 
 def text_digest() -> str:
     """The digest of the text the hub generates (§6.9): every text constant of this module
-    and eight rendered sample documents, so that a sentence written inside `generate` changes
+    and ten rendered sample documents, so that a sentence written inside `generate` changes
     it as well, the lines of a project role and the role lines of `settings.role_rules`
     included. The same on every start of the same code."""
     constants = {
@@ -339,7 +361,7 @@ def text_digest() -> str:
     )  # fmt: skip
     rendered = [
         generate(sample, "member", role, "the owner", supervised=supervised)
-        for role in ("coder", "sample", "reviewer", "tester")
+        for role in ("coder", "sample", "reviewer", "tester", "steward")
         for supervised in (False, True)
     ]
     text = json.dumps([constants, rendered], sort_keys=True, ensure_ascii=False, default=str)

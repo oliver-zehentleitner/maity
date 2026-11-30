@@ -153,12 +153,16 @@ window.Maity = window.Maity || {};
 
   // One script per language, however many ask while it loads; a failed one may be tried again.
   const loading = {};
+  // Only a language of the list: the script's name is never a raw tag (a caller's ?lang=, say).
   function load(tag) {
+    if (!available.includes(tag)) return Promise.resolve(false);
     if (catalogs[tag]) return Promise.resolve(true);
     if (!Object.hasOwn(loading, tag)) {
       loading[tag] = new Promise((resolve) => {
         const script = window.document.createElement("script");
-        script.src = new URL("i18n/" + tag + ".js", new URL(here, window.document.baseURI)).href;
+        // Under its version where the hub lists one, so the browser keeps it (js/assets.js).
+        const version = M.assetQuery ? M.assetQuery("js/i18n/" + tag + ".js") : "";
+        script.src = new URL("i18n/" + tag + ".js" + version, new URL(here, window.document.baseURI)).href;
         script.onload = () => { delete loading[tag]; resolve(!!catalogs[tag]); };
         script.onerror = () => { delete loading[tag]; resolve(false); };
         window.document.head.appendChild(script);
@@ -246,7 +250,13 @@ window.Maity = window.Maity || {};
   // `timezone` from GET /me, or the browser's while the account has none. A name this browser
   // does not know counts as none. Relative times ("5 min ago") do not use it.
   let accountZone = null;
-  const browserZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch (err) { return "UTC"; } };
+  // Read once: the browser's zone is the page's for its whole life, and reading it makes a
+  // formatter, which `when` would otherwise do for every time it formats (tsk-3b2t7hwc352s).
+  let ownZone = null;
+  const browserZone = () => {
+    if (ownZone === null) { try { ownZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch (err) { ownZone = "UTC"; } }
+    return ownZone;
+  };
   const knownZone = (name) => {
     try { new Intl.DateTimeFormat("en", { timeZone: name }); return true; } catch (err) { return false; }
   };
@@ -255,10 +265,24 @@ window.Maity = window.Maity || {};
   const asDate = (value) => (value instanceof Date ? value : new Date(value));
   // A date and time, a date, or a time in the zone; `value` an ISO string or a Date. An option
   // `timeZone` of the caller's own wins. An unreadable value is returned as given.
+  // One formatter per language, zone and options, made once: the board formats a date or two on
+  // every card at every draw, and making the formatter cost more than formatting (tsk-3b2t7hwc352s).
+  // A formatter never changes, so a kept one formats as a new one would.
+  const formatters = new Map();
+  function formatterFor(options) {
+    const key = i18n.locale + "\n" + JSON.stringify(options);
+    let made = formatters.get(key);
+    if (!made) {
+      if (formatters.size >= 64) formatters.clear();
+      made = new Intl.DateTimeFormat(i18n.locale, options);
+      formatters.set(key, made);
+    }
+    return made;
+  }
   function when(value, options) {
     const d = asDate(value);
     if (Number.isNaN(d.getTime())) return String(value);
-    return new Intl.DateTimeFormat(i18n.locale, Object.assign({ timeZone: zone() }, options)).format(d);
+    return formatterFor(options && Object.hasOwn(options, "timeZone") ? options : Object.assign({ timeZone: zone() }, options)).format(d);
   }
   // The wall clock of a moment in the zone, as numbers; null for an unreadable value.
   function wall(value) {
@@ -319,6 +343,7 @@ window.Maity = window.Maity || {};
     date: (value) => when(value, { year: "numeric", month: "short", day: "numeric" }),
     time: (value) => when(value, { hour: "2-digit", minute: "2-digit" }),
     when,
+    wall,
     day,
     toWall,
     fromWall,
@@ -349,12 +374,15 @@ window.Maity = window.Maity || {};
     return readFrame().then(() => (account ? undefined : use(visitorChoice())));
   };
   // A choice made on a page before sign-in.
+  // A tag with no catalog here changes nothing; de-AT reads de, as everywhere else.
   i18n.choose = (tag) => {
-    chosen = closest(tag) || chosen;
-    picked = closest(tag) || picked;
-    if (closest(tag)) pageAsked = tag;
+    const own = closest(tag);
+    if (!own) return Promise.resolve();
+    chosen = own;
+    picked = own;
+    pageAsked = tag;
     carry(tag);
-    return use(tag);
+    return use(own);
   };
   // The frame's own read (js/site-chrome.js) at the same address: its `language` counts as the
   // read above does. True when the page's language changed, so the page draws itself again once;
@@ -362,7 +390,8 @@ window.Maity = window.Maity || {};
   i18n.frameAddress = frameAddress;
   i18n.frame = (tag) => {
     const found = closest(tag);
-    if (!found) return Promise.resolve(false);
+    // Not in fixture mode, as readFrame: its frame answers English whatever ?lang= asked.
+    if (!found || (window.location && window.location.protocol === "file:")) return Promise.resolve(false);
     framed[frameAddress()] = found;
     const next = visitorChoice();
     if (account || next === i18n.language) return Promise.resolve(false);

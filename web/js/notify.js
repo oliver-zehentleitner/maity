@@ -17,6 +17,7 @@ window.Maity = window.Maity || {};
     // Read from the catalog when asked, so a language set later applies.
     get inbox() { return M.t("bell.kind.inbox"); },
     get chat() { return M.t("bell.kind.chat"); },
+    get invitation() { return M.t("bell.kind.invitation"); },
     get mention() { return M.t("bell.kind.mention"); },
     get security() { return M.t("bell.kind.security"); },
   };
@@ -39,6 +40,10 @@ window.Maity = window.Maity || {};
   // counts: null until read. sessionsRev: the hub's `sessions_rev` (§18.2), which moves
   // with every sign-in and end; the banner and the "Current sessions" box follow it.
   const state = { counts: null, byProject: {}, settings: null, sessionsRev: null };
+  // The counts' answers in the order they were asked (read) or came (the long-poll): `countsAsked`
+  // counts every one, `countsApplied` is the one the state stands on.
+  let countsAsked = 0;
+  let countsApplied = 0;
   // Who follows `sessions_rev` without asking for the long-poll (the banner):
   // told whenever any answer moves it, the count round's or the long-poll's.
   const revWatchers = new Set();
@@ -53,7 +58,8 @@ window.Maity = window.Maity || {};
   }
 
   // The page's address for an item, from its target. Account records lead
-  // to the account: a security alert to the sessions, the settings to the
+  // to the account: a security alert to the sessions, one about forge access
+  // (target settings/forge) to Forge access, the settings to the
   // notification settings; a personal request of a project one is no
   // member of, to everything waiting, until the page has the personal
   // inbox (§18.2 names /requests/<id>). A security item of another target
@@ -75,6 +81,8 @@ window.Maity = window.Maity || {};
 
   function linkOf(item) {
     const t0 = item.target || {};
+    // Forge access added or stopped (§11.4, §18.1): the account's Forge access, not its sessions.
+    if (item.kind === "security" && t0.type === "settings" && t0.id === "forge") return "/account/security/forge";
     if (t0.type === "session" || item.kind === "security") return "/account/security/sessions";
     if (t0.type === "settings" && !projectSetting(t0)) return "/account/notifications";
     // Agent instances not listening (agents_not_listening, §5.3): one's agents.
@@ -82,21 +90,33 @@ window.Maity = window.Maity || {};
     // A registration waiting for the instance admin (§16.4): Admin → Registration.
     if (t0.type === "registration") return "/admin/registration";
     const full = item.project && item.project.full_name;
+    const t = item.target || {};
+    // The direct chat of an outsider's agent with its owner, who is no member (§9.1, the account
+    // record `outside_chat`): on Chats, which opens it whether or not the project is still public
+    // (js/chats.js), unlike the project's dashed tab, which needs a public project (review A2831).
+    if (full && item.project.member === false && t.type === "conversation") return "/chats/" + M.api.projectPath(full) + "/" + encodeURIComponent(t.id);
     if (!full || item.project.member === false) return "/all";
     const base = "/" + M.api.projectPath(full) + "/";
-    const t = item.target || {};
     if (t.type === "conversation") return base + "chat/" + encodeURIComponent(t.id);
     if (t.type === "task") return base + "tasks/" + encodeURIComponent(t.id);
     if (t.type === "request") return base + "inbox/" + encodeURIComponent(t.id);
-    // The restricted-access set changed (§6.4): the project's setting.
-    if (projectSetting(t)) return base + "settings";
+    // The restricted-access set changed (§6.4): the project's setting, on Settings' Members and
+    // agents tab; a member without project:admin is led on to settings/mine, where it is read.
+    if (projectSetting(t)) return base + "settings/members";
     return base + "inbox";
   }
 
   // The counts, per project too (by_project, computed by the hub over
   // every unread item, §18.2), and the head for the long-poll; no items.
-  async function read() {
-    const answer = await M.api.get("/me/notifications?limit=0");
+  // opts: { quiet } for the boot's head, asked before the session is known (js/app.js).
+  // A drawing no longer waits for its read (tsk-hyfqc0sp2bvc), so reads overlap: one that answers
+  // after a later one, or after the long-poll, was answered (applied), keeps nothing and tells
+  // nobody; the state that stands is newer than its answer.
+  async function read(opts) {
+    const mine = ++countsAsked;
+    const answer = await M.api.get("/me/notifications?limit=0", opts && opts.quiet ? { quiet: true } : undefined);
+    if (mine < countsApplied) return state;
+    countsApplied = mine;
     state.counts = answer.counts;
     state.byProject = answer.by_project || {};
     if ("sessions_rev" in answer) knowSessionsRev(answer.sessions_rev);
@@ -104,16 +124,24 @@ window.Maity = window.Maity || {};
     return state;
   }
 
+  // Mentions are the bell's alone (the maintainer, 2026-11-16, tsk-e78jc2jgqhcb): the numbers on the
+  // pills and in the tab title are the open requests and unread chats, not the hub's `total`, which
+  // adds the mentions (§18.2).
+  const badgeCount = (c) => (c.inbox || 0) + (c.chat || 0);
+
   // What asks for the human in one project of theirs, as the hub counts it.
   function projectCount(p) {
     const c = state.byProject[p.full_name];
-    if (!c || c.member === false) return { requests: p.open_requests || 0, chat: 0, mention: 0, total: p.open_requests || 0 };
-    return { requests: c.inbox || 0, chat: c.chat || 0, mention: c.mention || 0, total: c.total || 0 };
+    if (!c) return { requests: p.open_requests || 0, chat: 0, total: p.open_requests || 0 };
+    // A project one is no member of: its requests as before, and the unread of the direct chat with one's
+    // agent from outside, which the hub counts in this entry (§9.1, §18.2), so its Chat tab says it too.
+    if (c.member === false) return { requests: p.open_requests || 0, chat: c.chat || 0, total: (p.open_requests || 0) + (c.chat || 0) };
+    return { requests: c.inbox || 0, chat: c.chat || 0, total: badgeCount(c) };
   }
 
-  // The tab title: "(6) " before it while anything asks for the human.
+  // The tab title: "(6) " before it while a request or a chat asks for the human.
   function title(base) {
-    const n = state.counts ? state.counts.total : 0;
+    const n = state.counts ? badgeCount(state.counts) : 0;
     return (n ? "(" + n + ") " : "") + base;
   }
 
@@ -223,7 +251,7 @@ window.Maity = window.Maity || {};
     }
     // One pinned alert, with Mark read where this session may mark it (§18.8);
     // a sign-in is no alert, its "This was me" is on the banner and in
-    // Profile → Sessions (§2.6.5).
+    // Security → Sessions (§2.6.5).
     function pinnedRow(x) {
       const cur = sessions.find((y) => y.current) || null;
       const mark = M.sessions && M.sessions.mayMark(cur, x, null);
@@ -362,6 +390,7 @@ window.Maity = window.Maity || {};
           if (after === null) {
             const head = await M.api.get("/me/notifications?limit=0");
             after = head.next_after;
+            countsApplied = ++countsAsked;
             state.counts = head.counts || state.counts;
             state.byProject = head.by_project || state.byProject;
             if ("sessions_rev" in head) knowSessionsRev(head.sessions_rev);
@@ -391,6 +420,7 @@ window.Maity = window.Maity || {};
         if (answer.superseded) { await pause(SUPERSEDED_MS); after = null; continue; }
         const items = answer.items || [];
         if (answer.next_after) after = answer.next_after;
+        countsApplied = ++countsAsked;
         state.counts = answer.counts || state.counts;
         state.byProject = answer.by_project || state.byProject;
         if ("sessions_rev" in answer) knowSessionsRev(answer.sessions_rev);
@@ -465,5 +495,5 @@ window.Maity = window.Maity || {};
     return () => { watchers.delete(fn); wakeLoop(); };
   }
 
-  M.notify = { known, keepsUnread, skippedWhy, state, read, projectCount, title, bell, chatButton, linkOf, startBrowser, stopBrowser, halt, resume, running: () => !!browserConfig && !!browserLoop, subscribe, changed, onSessionsRev, KIND_WORDS };
+  M.notify = { known, keepsUnread, skippedWhy, state, read, projectCount, badgeCount, title, bell, chatButton, linkOf, startBrowser, stopBrowser, halt, resume, running: () => !!browserConfig && !!browserLoop, subscribe, changed, onSessionsRev, KIND_WORDS };
 })(window.Maity);

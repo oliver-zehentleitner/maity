@@ -9,13 +9,16 @@ of the maintainer's instead of a GitHub-hosted runner. Everything else stays hos
 `ci.yml` (and `hub-mariadb.yml`) read the repository variable `HUB_RUNNER_LABEL` (Settings → Secrets and variables →
 Actions → Variables): a label prefix, for example `maity-hub`. Each database job then asks for one
 runner of its own type: `hub-sqlite` for `[self-hosted, maity-hub-sqlite]`, `hub-postgresql` for
-`maity-hub-pg`, `hub-mariadb` for `maity-hub-maria`.
+`maity-hub-pg`, and both MariaDB jobs of `hub-mariadb.yml` (`hub-mariadb` and `hub-mariadb-11-8`)
+for `maity-hub-maria`.
 
 - **One runner service per job type**, so the three jobs of a push run side by side, and two
   pushes queue only per type. A pool of identical runners would let two Postgres jobs run at
   once, both binding the host port 5432 for their service container (`ports: 127.0.0.1:5432`).
 - Each service sets `PYTEST_ARGS=-n 2` in its unit: two workers per job, six on the machine's
   eight cores. Hosted runners keep `-n auto`.
+- `hub-sqlite` and `hub-postgresql` are matrices of three shards each (`hub-sqlite (1)` to `(3)`); on
+  the one runner of their type the three shards run one after another, on hosted runners side by side.
 - `HUB_RUNNER_TYPES` (optional, a space-separated list of `sqlite`, `pg`, `maria`) names the jobs that go to the machine; unset or empty means
   all three. A job whose type is not listed stays hosted: with a runner for one type only, the other two jobs do not wait for a runner
   that is not there.
@@ -82,12 +85,9 @@ So the machine is capped, not trusted:
   systemd manager. That is why the unit is a system unit with `User=<runner-user>`.
 - Rootless Docker for that user (`dockerd-rootless-setuptool.sh install`): the jobs'
   `services:` (PostgreSQL, MariaDB) need a Docker API, and the Docker group would be root.
-  The services bind to `127.0.0.1` only, with their images pinned by digest in `ci.yml`.
-- A firewall rule per user that keeps the runner user away from local services and the
-  internal network, IPv4 and IPv6, for example
-  `iptables -A OUTPUT -m owner --uid-owner <uid> -d 127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16 -j REJECT`
-  and `ip6tables -A OUTPUT -m owner --uid-owner <uid> -d ::1/128,fc00::/7,fe80::/10 -j REJECT`,
-  with the loopback ports of its own Docker services allowed first.
+  The services bind to `127.0.0.1` only, with their images pinned by digest in `ci.yml` and
+  `hub-mariadb.yml`.
+- A firewall chain for that user's uid, IPv4 and IPv6 (on a rented server bootstrap-server.sh installs it as MAITY_RUNNER, see SERVER-SETUP.md). It keeps the runner user away from ssh (port 22, on loopback and on the machine's own public address), from 169.254.169.254 and from the internal networks. The rest of loopback stays open to the job: its service containers and the test suite's own servers listen there.
 - Lingering keeps the runner user's systemd user manager running. `KillMode=control-group`
   does nothing against a process a job starts there (`systemd-run --user`, a unit under
   `~/.config/systemd/user`): it lives outside the unit's cgroup, under the same uid, and can
@@ -107,7 +107,9 @@ So the machine is capped, not trusted:
    registration token from that page (Settings → Actions → Runners; valid for an hour).
 3. As root, with every `maity-runner*` service stopped and no container left in the runner user's Docker (stopping a
    service ends the runner but not the service containers of a job it was running; `docker ps` as the runner user
-   must be empty, the script refuses otherwise): `RUNNER_TOKEN=<token> RUNNER_TARBALL=<tarball> install-services.sh`. For each
+   must be empty, the script refuses otherwise): `RUNNER_TARBALL=<tarball> install-services.sh`, which asks for the token
+   without echoing it (or reads it from standard input, `< token-file`; `RUNNER_TOKEN` in the environment also works). The
+   token never goes on a command line: `config.sh` gets it through its environment, not as `--token`. For each
    selected instance (default `pg` only; `INSTANCES="sqlite maria"` adds others later) it unpacks the runner to `/opt/actions-runner-<type>`, runs `config.sh` **as the
    runner user** (as root it refuses: "Must not run with sudo"; with `--disableupdate`, because the runner's
    self-update would write into its own directory, which the runner user may not: update by hand, as root, when
@@ -123,7 +125,9 @@ So the machine is capped, not trusted:
 4. For each instance, as root, with no job running (it restarts the service if it is running and never starts one; the script refuses otherwise unless
    `FORCE=1`): `RUNNER_DIR=/opt/actions-runner-<type> SERVICE=maity-runner@<type> install-python.sh`. The jobs use
    `actions/setup-python` for 3.12, which has no Python for Debian and would fail; the script installs 3.12 with
-   uv as the runner user, puts it in the runner's tool cache where `setup-python` looks first, removes uv's PEP 668
+   uv as the runner user (uv itself from its release tarball, checked against the pinned `UV_SHA256` before it
+   runs; a different `UV_VERSION` needs its own checksum; an existing uv, e.g. from the old `curl | sh` setup, is left
+   untouched, so whoever wants the pinned one deletes the runner user's `~/.local/bin/uv` first), puts it in the runner's tool cache where `setup-python` looks first, removes uv's PEP 668
    "externally managed" marker from that private copy (without it `pip install` fails in the jobs), and replaces
    the stored `.path`.
 5. `systemctl enable --now maity-runner@pg` (the instance(s) you installed, one at a time); GitHub shows it as Idle.
@@ -133,8 +137,11 @@ So the machine is capped, not trusted:
 
 An ephemeral runner registers per job, which needs a repository-admin token on the machine
 to fetch a new registration each time. That token is the one secret the machine must not
-hold. `job-completed.sh` instead removes every container, volume, image, the build cache
-and the job's workspace after each job. That is tidying, not isolation.
+hold. `job-completed.sh` instead tidies up after each job: it removes stopped containers
+and unused networks older than an hour, anonymous volumes no container uses, dangling images
+(the service images stay cached), build cache older than 24 hours, and the job's workspace and
+temp files. It leaves running containers alone, because the instances share one Docker. That
+is tidying, not isolation.
 
-One job at a time per runner, and one runner per job type: the services bind the host ports 5432 (Postgres) and
-3306 (MariaDB).
+One job at a time per runner, and one runner per job type: the services bind the host ports 5432 (Postgres),
+3306 (MariaDB 11.4, `hub-mariadb`) and 3307 (MariaDB 11.8, `hub-mariadb-11-8`).

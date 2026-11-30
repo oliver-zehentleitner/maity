@@ -97,7 +97,7 @@ def test_while_suspended_the_organisation_takes_nothing_new(
     held(boss.post("/projects", {"slug": "again", "name": "Again", "owner": "oz-team"}))
     held(boss.post("/orgs/oz-team/members/invitations", {"handle": "pat", "role": "member"}))
     held(boss.patch("/orgs/oz-team", {"public_page": "on"}))
-    held(boss.patch("/orgs/oz-team", {"handle": "oz"}))
+    held(boss.patch("/orgs/oz-team", {"handle": "oz-crew"}))
     assert boss.patch("/orgs/oz-team", {"handle": "oz-team"}).status_code == 200  # a no-op
     # what stays allowed: its settings, its members and roles, its deletion
     assert boss.patch("/orgs/oz-team", {"display_name": "OZ Team II"}).status_code == 200
@@ -211,6 +211,17 @@ def test_while_suspended_its_archived_projects_cannot_be_reopened_or_made_public
     again = boss.patch(f"/projects/{PROJECT}", {"state": "build", "reason": "back again"})
     assert again.status_code == 200, again.text
     assert boss.get(f"/projects/{PROJECT}").json()["state"] == "build"
+
+
+def test_while_suspended_the_project_page_alone_is_not_turned_on_either(
+    world: dict[str, Any],
+) -> None:
+    # §16.8: `public_page` on its own, without the policy, meets the organisation's hold too.
+    boss = world["boss"]
+    assert boss.patch(f"/projects/{PROJECT}", {"public_page": "off"}).status_code == 200
+    assert resolve(world, filed(world), "suspend").status_code == 200
+    held(boss.patch(f"/projects/{PROJECT}", {"public_page": "on"}))
+    assert boss.get(f"/projects/{PROJECT}").json()["public_page"] == "off"
 
 
 def test_a_hide_of_the_project_does_not_hide_the_suspension_of_its_organisation(

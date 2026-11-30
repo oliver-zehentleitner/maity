@@ -5,7 +5,10 @@ The hub keeps no copy: `path` and `section` name a section of a file, read throu
 probe at the default branch's commit and cut out by the hub's own heading parser; the
 whole contract is the file `settings.contract_path` names, with its table of contents.
 One read is kept for `MAX_AGE` seconds and answers concurrent calls, keyed so that a
-changed selection, repository or commit is never answered from an older read.
+changed selection, repository or commit is never answered from an older read. A read that
+no kept head or text answers spends the forge's shared budget: the route counts it per
+caller (`Spend`, `READS_PER_MINUTE`), so repeated reads cannot drain that budget for the
+project's other readers and sources.
 """
 
 from __future__ import annotations
@@ -15,11 +18,13 @@ import re
 import threading
 import time
 import urllib.parse
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from maity_hub import clock, forge
+from maity_hub import bounded, clock, forge
+from maity_hub.ratelimit import Limiter
 
 DEFAULT_PATH = "docs/api.md"
 FILE_CAP = 4 * 1024 * 1024  # bytes of the file read at all, for a section and the whole file
@@ -33,8 +38,19 @@ FILE_MODES = ("100644", "100755")
 NUMBER = re.compile(r"\d+(?:\.\d+)*")
 TEXT_CAP = 64 * 1024  # bytes of the section shown
 MAX_AGE = 60  # seconds one read answers (§6.8, as the observation cache of §11)
+HEAD_AGE = 30.0  # seconds a default branch's head answers, per reader, repository and branch
+HEADS_KEPT = 1024  # branch heads kept, the oldest written dropped first
+READS_KEPT = 256  # texts kept, the oldest written dropped first
+READS_PER_MINUTE = 20  # reads that reach the forge, per caller (exact: up to ratelimit.EXACT_UP_TO)
 PATH_MAX = 255
 SECTION_MAX = 32
+
+# Reads that reach the forge, per caller (the member's principal id), counted across replicas.
+BY_CALLER = Limiter(READS_PER_MINUTE, 60, name="contract_text.BY_CALLER")
+
+# Called, at most once per read, right before the read first asks the forge (a head, a tree or
+# the file that no kept read answers); raises what refuses the caller. None counts nothing.
+Spend = Callable[[], None]
 
 SECTION = re.compile(r"[^\s#]+")
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)$")
@@ -208,7 +224,7 @@ def blob_url(repository: str, ref: str, path: str) -> str:
 Key = tuple[str, str, str, str]  # repository, commit, path, section
 
 _lock = threading.Lock()
-_reads: dict[Key, tuple[float, dict[str, Any] | ContractTextError]] = {}
+_reads: OrderedDict[Key, tuple[float, dict[str, Any] | ContractTextError]] = OrderedDict()
 _pending: dict[Key, threading.Lock] = {}
 
 
@@ -223,7 +239,7 @@ def _remember(key: Key, value: dict[str, Any] | ContractTextError) -> None:
     now = time.monotonic()
     for old in [k for k, (at, _) in _reads.items() if now - at > MAX_AGE]:
         del _reads[old]
-    _reads[key] = (now, value)
+    bounded.put(_reads, key, (now, value), READS_KEPT)
 
 
 def _once(key: Key, read: Callable[[], dict[str, Any]]) -> dict[str, Any]:
@@ -255,12 +271,59 @@ def _once(key: Key, read: Callable[[], dict[str, Any]]) -> dict[str, Any]:
     return kept
 
 
+# --- the default branch's head -------------------------------------------------------------
+
+HeadKey = tuple[str, str, str]  # digest of the reader's token, repository, branch
+_heads: OrderedDict[HeadKey, tuple[float, dict[str, Any]]] = OrderedDict()
+
+
+def _head(
+    fg: forge.Forge, repository: str, branch: str, spend: Spend | None = None
+) -> dict[str, Any]:
+    """`fg.branch(repository, branch)`, kept for HEAD_AGE seconds: within it a call asks the
+    forge nothing, so the calls of many viewers cost one read of the branch, and a read that
+    a kept head and a kept text answer goes on while the source's budget is spent. Keyed by
+    the reader's token too, so a head is answered only to a reader that read it itself (a
+    token that cannot see a repository never gets its head from another's read). A forge
+    that did not answer is not kept. `spend` is called before the forge is asked."""
+    token = hashlib.sha256((fg.token or "").encode()).hexdigest()
+    key = (token, repository, branch)
+    now = time.monotonic()
+    with _lock:
+        kept = _heads.get(key)
+        if kept is not None and now - kept[0] < HEAD_AGE:
+            return kept[1]
+    if spend is not None:
+        spend()
+    found = fg.branch(repository, branch)
+    with _lock:
+        bounded.put(_heads, key, (time.monotonic(), found), HEADS_KEPT)
+    return found
+
+
+def spent_once(spend: Spend | None) -> Spend | None:
+    """`spend` for one request: called the first time only, however many reads of the forge
+    it makes: the choice of the source (`Forge.for_project`) and the head and the text."""
+    if spend is None:
+        return None
+    called = False
+
+    def once() -> None:
+        nonlocal called
+        if not called:
+            spend()
+            called = True  # after the call: a refusal counts nothing and may be asked again
+
+    return once
+
+
 def forget() -> None:
     """Drop every kept read and tree (tests)."""
     with _lock:
         _reads.clear()
         _pending.clear()
         _trees.clear()
+        _heads.clear()
 
 
 # --- what the setting's name points to ----------------------------------------------------
@@ -308,16 +371,27 @@ def check_file(fg: forge.Forge, repository: str, ref: str, path: str) -> None:
             raise ContractTextError(SETTING, "not_markdown")
 
 
-def read(fg: forge.Forge, repository: str, branch: str, path: str, section: str) -> dict[str, Any]:
+def read(
+    fg: forge.Forge,
+    repository: str,
+    branch: str,
+    path: str,
+    section: str,
+    spend: Spend | None = None,
+) -> dict[str, Any]:
     """The section at the default branch's commit: `{path, section, ref, heading, text,
     url, truncated, fetched_at}`. `forge.ForgeUnavailableError` when the forge does not
-    answer; `ContractTextError` when there is nothing to show."""
-    head = fg.branch(repository, branch)
+    answer; `ContractTextError` when there is nothing to show. `spend` is called once,
+    before the first read of the forge, and not at all when kept reads answer."""
+    spend = spent_once(spend)
+    head = _head(fg, repository, branch, spend)
     if not head["found"]:
         raise ContractTextError("contract.path", "not_found_on_forge")
     ref: str = head["head_sha"]
 
     def fetch() -> dict[str, Any]:
+        if spend is not None:
+            spend()
         try:
             data = fg.file_at(repository, path, ref, FILE_CAP)
         except ValueError as error:
@@ -348,21 +422,26 @@ def read(fg: forge.Forge, repository: str, branch: str, path: str, section: str)
 WHOLE = "\0whole"  # the section key of a whole read: no card's section is ever this
 
 
-def read_whole(fg: forge.Forge, repository: str, branch: str, path: str) -> dict[str, Any]:
+def read_whole(
+    fg: forge.Forge, repository: str, branch: str, path: str, spend: Spend | None = None
+) -> dict[str, Any]:
     """The file `path` names, whole, at the default branch's commit: `{path, ref, url,
     size, fetched_at, toc, text}` and its `etag` (§6.8 "The whole contract"), a digest
     over the repository, `path` and the bytes. `forge.ForgeUnavailableError` when the
     forge does not answer; `ContractTextError` under `settings.contract_path` when there
-    is nothing to show."""
+    is nothing to show. `spend` as for `read`."""
+    spend = spent_once(spend)
     reason = setting_error(path)
     if reason is not None:  # a setting stored before the rule: the read checks it too
         raise ContractTextError(SETTING, reason)
-    head = fg.branch(repository, branch)
+    head = _head(fg, repository, branch, spend)
     if not head["found"]:
         raise ContractTextError(SETTING, "not_found_on_forge")
     ref: str = head["head_sha"]
 
     def fetch() -> dict[str, Any]:
+        if spend is not None:
+            spend()
         check_file(fg, repository, ref, path)
         try:
             data = fg.file_at(repository, path, ref, FILE_CAP)

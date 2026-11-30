@@ -1,7 +1,7 @@
 // Shell: sign-in, project switcher, header with project state and the
 // owner's absence, navigation, the router on paths (js/route.js, §16.11).
 // Each view is a function
-// (ctx, root, args) registered in Maity.views; see inbox.md in context/
+// (ctx, root, args) registered in Maity.views; see views.md in context/
 // for the order.
 //
 // Routes:
@@ -20,35 +20,47 @@ window.Maity = window.Maity || {};
   // watch: the event kinds that change what the view shows; one arriving
   // from someone else offers a reload. The inbox follows the open counts,
   // the chat reads its own messages.
+  // outsider: the view is one of those a signed-in human who is no member of a public project
+  // reads there (docs/api.md §2.3; the owner, 2026-11-19: no separate view for outsiders, the
+  // member views with what they may not do left out; web/context/views.md f461c919). Each such
+  // route is switched on here alone, Why's included (its reads open to an outsider only while
+  // the repository is public, #2078); every other route is not found for an outsider.
   const NAV = [
     { route: "inbox", get label() { return M.t("nav.inbox"); } },
     // Redrawn in place on task_*, request_*, probe_observed and member_* (js/overview.js).
-    { route: "overview", get label() { return M.t("nav.overview"); } },
-    { route: "board", get label() { return M.t("nav.board"); }, watch: /^task_/, get changed() { return M.t("nav.board.changed"); } },
+    { route: "overview", get label() { return M.t("nav.overview"); }, outsider: true },
+    { route: "board", get label() { return M.t("nav.board"); }, outsider: true, watch: /^task_/, get changed() { return M.t("nav.board.changed"); } },
     // The whole contract (js/contract.js, §6.8): opened from the overview's
     // Contract row and a contract card's section; its tab is the overview's.
     { route: "contract", get label() { return M.t("nav.contract"); }, tab: false, current: "overview" },
     // One card (/<owner>/<slug>/tasks/<id>, an id's link, js/ids.js): the board
     // with that card marked; its tab is the board's.
-    { route: "tasks", view: "board", get label() { return M.t("nav.board"); }, tab: false, current: "board", watch: /^task_/, get changed() { return M.t("nav.board.changed"); } },
-    { route: "team", view: "members", get label() { return M.t("nav.members"); }, watch: /^(member_|session_|credential_)/, get changed() { return M.t("nav.members.changed"); } },
+    { route: "tasks", view: "board", get label() { return M.t("nav.board"); }, tab: false, current: "board", outsider: true, watch: /^task_/, get changed() { return M.t("nav.board.changed"); } },
+    { route: "team", view: "members", get label() { return M.t("nav.members"); }, outsider: true, watch: /^(member_|session_|credential_)/, get changed() { return M.t("nav.members.changed"); } },
     // The Team page's Organisation tab (js/org.js); its tab in the row is Members'.
     { route: "organisation", get label() { return M.t("nav.organisation"); }, tab: false, current: "team" },
     // One's own agents in the project (js/agents-page.js), the component of
     // /agents; right after Members (the maintainer, 2026-10-31; before Why since 2026-10-29).
     { route: "agents", view: "projectAgents", get label() { return M.t("nav.agents"); }, when: (ctx) => ctx.me.kind === "human", watch: /^(member_|credential_)/, get changed() { return M.t("nav.agents.changed"); } },
-    { route: "chat", get label() { return M.t("nav.chat"); } },
+    // Managed agents (js/agents-page.js, §16.11's `placements`, tsk-3s3eb6bsp15n; "Where they
+    // run" until tsk-vkyp71qp95n9): the Agents page's second tab, so no tab of its own in this
+    // row; its list reads itself again on a placement event (js/placements.js).
+    { route: "placements", view: "projectPlacements", get label() { return M.t("placements.title"); }, tab: false, current: "agents" },
+    // An outsider who owns an agent here (trust `outside`) chats with it directly (§9.1, "An outsider's
+    // agent and its owner", tsk-0mm651tfss4a): the tab is theirs too, for that chat alone.
+    { route: "chat", get label() { return M.t("nav.chat"); }, outsider: "owner" },
     // The hub's listing (§8.8), new messages from the feed, in place (js/messages.js).
     { route: "messages", get label() { return M.t("nav.messages"); } },
     // The change feed (js/ticker.js); new items from the feed, in place.
     { route: "ticker", get label() { return M.t("nav.ticker"); } },
     // No tab: opened from the Chat tab, the Messages view and a chat (js/project-message.js).
     { route: "message", get label() { return M.t("nav.message"); }, tab: false },
-    // The account-level view is views.runners; this one is the project's,
-    // linked from the project's Settings, no tab of its own (the maintainer, 2026-10-31).
-    { route: "runners", view: "projectRunners", get label() { return M.t("nav.runners"); }, tab: false, current: "settings", section: "runners", admin: true, watch: /^runner_/, get changed() { return M.t("nav.runners.changed"); } },
+    // One event by its number (js/event.js, §8.9), the target of a `seq 68216` link: it opens
+    // the event where it lives, so it has no tab of its own.
+    { route: "events", view: "event", get label() { return M.t("nav.event"); }, tab: false },
     // Where the hub knows the Keep the Why export (docs/api.md §6.1, §11.3).
-    { route: "why", get label() { return M.t("nav.why"); } },
+    // For an outsider too (the owner, 2026-11-19): `outsider: false` takes it out of their nav.
+    { route: "why", get label() { return M.t("nav.why"); }, outsider: true },
     // What the agents and members have written down (js/memory.js, §19, tsk-6tqytgmcp17p).
     { route: "memory", get label() { return M.t("nav.memory"); } },
     // The jour fixe (js/jour-fixe.js, §20): its rounds, one round at jour-fixe/<id>;
@@ -56,11 +68,16 @@ window.Maity = window.Maity || {};
     { route: "jour-fixe", view: "jourFixe", get label() { return M.t("nav.jour_fixe"); } },
     // The project's own settings, its last tab (the maintainer's request,
     // 2026-10-25); a save stays here.
-    // One view with two tabs (§16.11): the project's for its admins, one's
-    // own at settings/mine for every human member.
+    // One view in sub-tabs (§16.11, web/context/views.md): the project's for its admins,
+    // one's own at settings/mine for every human member.
     { route: "settings", get label() { return M.t("nav.settings"); }, when: (ctx) => ctx.canAdmin || ctx.me.kind === "human" },
   ];
-  const offered = (ctx, item) => (!item.admin || ctx.canAdmin) && (!item.when || item.when(ctx));
+  // `outsider: "owner"`: offered to an outsider only while one of their own agents is a member here with
+  // trust `outside`, whose direct chat with them is theirs to read and write (§9.1).
+  const ownsOutsideAgent = (ctx) => (ctx.members || []).some((m) => m.kind === "agent" && m.owner_id === ctx.me.id && m.trust === "outside");
+  M.ownsOutsideAgent = ownsOutsideAgent;
+  const offered = (ctx, item) => (!M.trust.outsider(ctx) || item.outsider === true || (item.outsider === "owner" && ownsOutsideAgent(ctx)))
+    && (!item.admin || ctx.canAdmin) && (!item.when || item.when(ctx));
 
   // docs/api.md §6.1; moving to launch is the owner's go.
   const STATES = ["plan", "build", "review", "launch", "archived"];
@@ -99,16 +116,57 @@ window.Maity = window.Maity || {};
   // is still caught there: ids.js links only what M.route.isRoute accepts.
   M.reservedFirst = OWN_WORDS;
 
-  // Throws URIError on a malformed escape; called inside render's try.
+  // An address that can never be a page (docs/api.md §16.11), as the hub answers it `404`
+  // (hub/src/maity_hub/paths.py, `never_a_page`): the path's words alone decide, never a read,
+  // so "not found" there tells nobody whether a name exists.
+  const NO_ROUTE_FIRST = ["components", "health", "imprint"];
+  // The deepest route, /<owner>/<slug>/team/<id>/sessions/<instance>; below Why there is no bound.
+  const DEEPEST = 6;
+  const HANDLE = /^[a-z0-9][a-z0-9-]{1,30}$/; // §6.24
+  function neverAPage(parts) {
+    if (!parts.length) return false;
+    const first = parts[0];
+    if (!HANDLE.test(first) || NO_ROUTE_FIRST.includes(first)) return true;
+    // Below the dashboard's own first words only the depth counts.
+    const shaped = !OWN_WORDS.includes(first);
+    if (shaped && parts.length === 2 && parts[1] === "agents") return true;
+    if (shaped && parts.length >= 3 && parts[1] !== "agents") {
+      if (!NAV.some((n) => n.route === parts[2])) return true;
+      if (parts[2] === "why") return false;
+    }
+    return parts.length > DEEPEST;
+  }
+  M.neverAPage = neverAPage;
+
+  // One segment, split before it is decoded (§16.11): an escape that does not decode leaves the
+  // segment as it was sent, where it used to throw and draw the failed page.
+  function segmentOf(raw) {
+    try {
+      return decodeURIComponent(raw);
+    } catch (err) {
+      return raw;
+    }
+  }
+
   function parseRoute() {
     // A route's own query (/login?next=…) is the page's to read (M.route.current).
-    const parts = M.route.current().path.split("/").filter(Boolean).map(decodeURIComponent);
+    const parts = M.route.current().path.split("/").filter(Boolean).map(segmentOf);
     if (!parts.length) return { scope: null };
+    if (neverAPage(parts)) return { scope: "never" };
+    // A project's two segments as decoded: never "." or "..", never one with a slash in it (%2F), so a
+    // crafted address cannot point the API base at another hub path (tsk-t232a5ttpeer). Only these:
+    // below Why a segment may be a whole URL (js/ktw-host.js, `at/<uuid>/<canonical>`).
+    const projectShaped = (owner, slug) => [owner, slug].every((p) => p !== "." && p !== ".." && !p.includes("/"));
+    if (parts[0] === "observe" && parts[2] && !projectShaped(parts[1], parts[2])) return { scope: "never" };
+    if (parts[0] === "chats" && parts[3] && !projectShaped(parts[1], parts[2])) return { scope: "never" };
+    if (parts[1] && !OWN_WORDS.includes(parts[0]) && !projectShaped(parts[0], parts[1])) return { scope: "never" };
     // Signed out as much as signed in: an invitation (§3.4) and registration (§2.7).
     if (parts[0] === "invite" && parts[1]) return { scope: "invite", token: parts[1] };
     // /invite alone: the person invitations of one's projects (§16.11, js/invitations.js).
     if (parts[0] === "invite") return { scope: "invitations" };
     if (parts[0] === "register") return { scope: "register" };
+    // §2.10: the mailed link of a forgotten password, signed in or not.
+    if (parts[0] === "sign-in" && parts[1] === "reset" && !parts[2]) return { scope: "reset" };
     if (parts[0] === "notifications") return { scope: "notifications" };
     if (parts[0] === "chats") return { scope: "chats", args: parts.slice(1) };
     // The login page, always reachable (docs/api.md §16.7); signed in, the root.
@@ -117,12 +175,15 @@ window.Maity = window.Maity || {};
     if (parts[0] === "all" && parts[1] === "why") return { scope: "all-why" };
     if (parts[0] === "all") return { scope: "all" };
     if (parts[0] === "new") return { scope: "new" };
-    // /account/orgs[/<handle>]: organisations (§6.26), under the account (organisations.md).
+    // Signed in, /explore is the Explore tab (§16.9, "Explore, signed in"); signed out the hub's page.
+    if (parts[0] === "explore" && !parts[1]) return { scope: "explore" };
+    // /account/orgs[/<handle>]: organisations (§6.26), under the account (views.md).
     if (parts[0] === "account" && parts[1] === "orgs") return { scope: "orgs", args: parts.slice(2) };
     // /settings/forge: the account's Forge access (§11.4, §16.11), where the hub's setup redirect lands.
     if (parts[0] === "settings" && parts[1] === "forge" && !parts[2]) return { scope: "account", args: ["forge"] };
     if (parts[0] === "account") return { scope: "account", args: parts.slice(1) };
-    if (parts[0] === "runners") return { scope: "runners" };
+    // /runners[/pair]: one's runners; /pair opens the pairing form at once (js/runners.js).
+    if (parts[0] === "runners") return { scope: "runners", args: parts.slice(1) };
     // /agents[/<id>]: one's agent profiles across projects (js/agents-page.js).
     if (parts[0] === "agents") return { scope: "agents", args: parts.slice(1) };
     if (parts[0] === "observe" && parts[2]) return { scope: "observe", slug: parts[1] + "/" + parts[2], args: parts.slice(3) };
@@ -134,6 +195,11 @@ window.Maity = window.Maity || {};
       || parts[1] === "pages" && !parts[3] && (!parts[2] || ["landing", "legal", "sign-in", "sign-up", "site"].includes(parts[2])))) {
       return { scope: "instance-admin", section: parts[1], args: parts.slice(2) };
     }
+    // /<handle>/agents names nothing since the person's agents stand on their one page (§16.9, "A
+    // person's agents", tsk-2t7efzj1p8zt): the person scope answers it with "not found", no redirect.
+    // `agents` is never a slug (a project view), and an agent's own page, /<owner>/agents/<handle>,
+    // stays the project scope's.
+    if (parts.length === 2 && parts[1] === "agents" && !OWN_WORDS.includes(parts[0])) return { scope: "person", handle: parts[0], tab: "agents" };
     if (parts[1] && !OWN_WORDS.includes(parts[0])) {
       return { scope: "project", slug: parts[0] + "/" + parts[1], route: parts[2] || "inbox", args: parts.slice(3) };
     }
@@ -143,11 +209,12 @@ window.Maity = window.Maity || {};
   }
 
   // Whether an address shows a visitor nothing once its public page, if any, was asked for
-  // (§16.11): a handle, or a project address whose view word is none of the dashboard's. An
+  // (§16.11): an address that can never be a page (neverAPage, the hub's `404`), a handle, or a
+  // project address whose view word is none of the dashboard's. An
   // address under one of the dashboard's own first words keeps the sign-in, which leads on
   // there (`/sign-in/code`, `/requests/<id>` from a mail, `/inbox`), even where it names no view.
   function showsVisitorNothing(where) {
-    if (where.scope === "person") return true;
+    if (where.scope === "person" || where.scope === "never") return true;
     return where.scope === "project" && !NAV.some((n) => n.route === where.route);
   }
 
@@ -184,8 +251,29 @@ window.Maity = window.Maity || {};
     const label = home ? M.t("header.brand.signed_in") : M.t("header.brand.signed_out");
     return h(tag || "h1", { class: "brand" },
       h("a", { class: "brand-home", href: home ? "/all" : "/", "aria-label": label, title: label },
-        h("img", { class: "brand-lockup brand-light", src: "brand/maity-lockup.svg", alt: "", width: "94", height: "28" }),
-        h("img", { class: "brand-lockup brand-dark", src: "brand/maity-lockup-dark.svg", alt: "", width: "94", height: "28" })));
+        h("img", { class: "brand-lockup brand-light", src: "brand/maity-lockup.svg" + M.assetQuery("brand/maity-lockup.svg"), alt: "", width: "94", height: "28" }),
+        h("img", { class: "brand-lockup brand-dark", src: "brand/maity-lockup-dark.svg" + M.assetQuery("brand/maity-lockup-dark.svg"), alt: "", width: "94", height: "28" })));
+  }
+
+  // The lockup already in the header, when the link still goes where this
+  // drawing's does and the heading's tag is the same. renderHeader asks for
+  // the signed-in home. The brand index.html ships points at "/", and a
+  // signed-out header builds a new brand with brandTitle, so neither is kept
+  // here. A later signed-in redraw keeps the element. The lockup <img>
+  // nodes, including the ones index.html shipped, stay when keepImages finds
+  // the same src and the same other attributes. The accessible name is
+  // brought up to date on the kept link.
+  function keptBrand(previous, signedIn, tag) {
+    const old = previous && previous.querySelector ? previous.querySelector(".brand") : null;
+    if (!old || old.tagName !== (tag || "h1").toUpperCase()) return null;
+    const link = old.querySelector("a.brand-home");
+    if (!link) return null;
+    const home = signedIn === undefined ? !!M.api.session() : signedIn;
+    if (link.getAttribute("href") !== M.route.href(home ? "/all" : "/")) return null;
+    const label = home ? M.t("header.brand.signed_in") : M.t("header.brand.signed_out");
+    if (link.getAttribute("aria-label") !== label) link.setAttribute("aria-label", label);
+    if (link.getAttribute("title") !== label) link.setAttribute("title", label);
+    return old;
   }
 
   // Light, dark, or as the system has it; per browser (js/theme.js). The
@@ -242,11 +330,13 @@ window.Maity = window.Maity || {};
   };
   const BOOK = "M2 2.5A1.5 1.5 0 013.5 1H13v11H3.5a.5.5 0 000 1H13v1.5H3.5A1.5 1.5 0 012 13V2.5zM5 4v1h5V4H5z";
   // The project's own links (§6.11), in this order, each with its word and a 16 × 16 mark
-  // (Octicons, MIT): an issue, a book, a speech bubble, a chat bubble.
+  // (Octicons, MIT): an issue, a book, a speech bubble, a page, a chat bubble. Docs stands
+  // after Discussions and before Chat, where the maintainer listed it (tsk-qeftb8bg0yt6).
   const OWN_LINKS = [
     ["issues", () => M.t("project.link.issues"), "M8 1.5a6.5 6.5 0 100 13 6.5 6.5 0 000-13zM0 8a8 8 0 1116 0A8 8 0 010 8zm9 3a1 1 0 11-2 0 1 1 0 012 0zm-.25-6.25a.75.75 0 00-1.5 0v3.5a.75.75 0 001.5 0v-3.5z"],
     ["wiki", () => M.t("project.link.wiki"), BOOK],
     ["discussions", () => M.t("project.link.discussions"), "M1.75 1A1.75 1.75 0 000 2.75v6.5C0 10.216.784 11 1.75 11H3v3.25a.75.75 0 001.28.53L7.56 11H11.25A1.75 1.75 0 0013 9.25v-6.5A1.75 1.75 0 0011.25 1H1.75z"],
+    ["docs", () => M.t("project.link.docs"), "M2 1.75C2 .784 2.784 0 3.75 0h6.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v9.586A1.75 1.75 0 0 1 13.25 16h-9.5A1.75 1.75 0 0 1 2 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h9.5a.25.25 0 0 0 .25-.25V6h-2.75A1.75 1.75 0 0 1 9 4.25V1.5Zm6.75.062V4.25c0 .138.112.25.25.25h2.688l-.011-.013-2.914-2.914-.013-.011Z"],
     ["chat", () => M.t("project.link.chat"), "M2.75 2h10.5c.966 0 1.75.784 1.75 1.75v7A1.75 1.75 0 0113.25 12.5H6.06L3.28 14.78A.75.75 0 012 14.25V12.5h-.25A1.75 1.75 0 010 10.75v-7C0 2.784.784 2 1.75 2h1z"],
   ];
   // The links that are set, as plain https only: what the header and the overview show.
@@ -255,13 +345,15 @@ window.Maity = window.Maity || {};
   // Where a forge lists its pull requests. No hub field: the repository's own URL and forge
   // say it, and a forge not in this table gets no button.
   const PULL_PATHS = { github: "/pulls", gitea: "/pulls", gitlab: "/-/merge_requests", bitbucket: "/pull-requests" };
+  // A forge page under the repository: its URL without a trailing slash or `.git`, then the page's path.
+  const forgePage = (repo, forge, paths) => (repo && Object.hasOwn(paths, forge) ? repo.replace(/\/+$/, "").replace(/\.git$/, "") + paths[forge] : null);
   const PULLS_MARK = "M1.5 3.25a2.25 2.25 0 1 1 3 2.122v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.25 2.25 0 0 1 1.5 3.25Zm5.677-.177L9.573.677A.25.25 0 0 1 10 .854V2.5h1A2.5 2.5 0 0 1 13.5 5v5.628a2.251 2.251 0 1 1-1.5 0V5a1 1 0 0 0-1-1h-1v1.646a.25.25 0 0 1-.427.177L7.177 3.427a.25.25 0 0 1 0-.354ZM3.75 2.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm0 9.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm8.25.75a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Z";
-  const pullsUrl = (repo, forge) => (repo && Object.hasOwn(PULL_PATHS, forge) ? repo.replace(/\/+$/, "").replace(/\.git$/, "") + PULL_PATHS[forge] : null);
+  const pullsUrl = (repo, forge) => forgePage(repo, forge, PULL_PATHS);
   // Where a forge runs its workflows, derived the same way (tsk-kdkdy864q11r). Only the forges that
   // call them Actions: GitLab and Bitbucket call theirs Pipelines, a word of its own.
   const ACTIONS_PATHS = { github: "/actions", gitea: "/actions" };
   const ACTIONS_MARK = "M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Zm4.879-2.773 4.264 2.559a.25.25 0 0 1 0 .428l-4.264 2.559A.25.25 0 0 1 6 10.559V5.442a.25.25 0 0 1 .379-.215Z";
-  const actionsUrl = (repo, forge) => (repo && Object.hasOwn(ACTIONS_PATHS, forge) ? repo.replace(/\/+$/, "").replace(/\.git$/, "") + ACTIONS_PATHS[forge] : null);
+  const actionsUrl = (repo, forge) => forgePage(repo, forge, ACTIONS_PATHS);
   function mark(d) {
     const svg = document.createElementNS(SVG, "svg");
     [["viewBox", "0 0 16 16"], ["width", "16"], ["height", "16"], ["aria-hidden", "true"], ["focusable", "false"], ["class", "header-link-mark"]]
@@ -328,8 +420,6 @@ window.Maity = window.Maity || {};
   // The sign-in calls of js/device-sign-in.js send it too.
   M.signInNext = routeNext;
   M.safeNext = safeNext;
-  // A page's link to sign in or register and come back to it.
-  M.withNext = (route, back) => route + "?next=" + encodeURIComponent(back);
 
   // The session ended while the page was signed in (a 401 on a call that
   // needs it, js/api.js): everything in the background stops, and the
@@ -348,7 +438,9 @@ window.Maity = window.Maity || {};
     M.api.endSession();
     renderSeq++;
     M.notify.halt();
+    M.presence.stop();
     stopTimers();
+    dragTab.reset();
     if (M.clearChatDrafts) M.clearChatDrafts();
     // As a sign-out does: the next human in this tab starts with their own settings.
     M.notify.stopBrowser();
@@ -382,7 +474,11 @@ window.Maity = window.Maity || {};
     const pitch = M.authPages.pitch("sign_in", M.t("login.title"));
     // A code from another device or a link by mail, as the hub offers them
     // (js/device-sign-in.js), on this page's own timers.
-    const options = M.deviceSignIn ? M.deviceSignIn.loginOptions((ms, fn) => { timers.push(window.setInterval(fn, ms)); }, () => render()) : null;
+    // "Forgot password?" under the password field where the hub offers it (§2.6.7, §2.10).
+    const forgot = M.passwordReset ? M.passwordReset.forgot(() => email.value.trim()) : null;
+    if (forgot) forgot.hidden = true;
+    const options = M.deviceSignIn ? M.deviceSignIn.loginOptions((ms, fn) => { timers.push(window.setInterval(fn, ms)); }, () => render(),
+      (methods) => { if (forgot && methods.password_reset) forgot.hidden = false; }) : null;
     const form = h("form", {
       class: "login",
       onsubmit: async (e) => {
@@ -410,7 +506,7 @@ window.Maity = window.Maity || {};
       },
     },
     h("label", { for: "login-email" }, M.t("login.email")), email,
-    h("label", { for: "login-password" }, M.t("login.password")), password,
+    h("label", { for: "login-password" }, M.t("login.password")), password, forgot,
     site ? h("label", { for: "login-interface" }, M.t("language.interface.label")) : null, site,
     h("button", { type: "submit", class: "btn btn-primary" }, M.t("login.title")),
     status.el);
@@ -473,8 +569,9 @@ window.Maity = window.Maity || {};
   // out (H on #461); anything else, and none, is the root.
   async function logout(back) {
     const after = safeNext(back);
-    // The held long-poll goes before the session does (§18.2).
+    // The held long-poll goes before the session does (§18.2), and the presence calls with it.
     M.notify.halt();
+    M.presence.stop();
     // Signing out on purpose is no session that ended under the page.
     sessionEnded = true;
     kept = null;
@@ -505,7 +602,7 @@ window.Maity = window.Maity || {};
 
   // The repository (§6.1, project:admin, humans only): where the probe, the
   // Keep the Why dashboard and the runners' clones look. https only here;
-  // the hub checks the forge host. Changing or removing it asks first.
+  // the hub checks the rest of the shape. Changing or removing it asks first.
   function repositoryForm(ctx) {
     const current = ctx.project.repository && ctx.project.repository.url;
     const status = statusLine();
@@ -521,9 +618,12 @@ window.Maity = window.Maity || {};
         e.preventDefault();
         error.textContent = "";
         input.removeAttribute("aria-invalid");
-        const url = input.value.trim().replace(/\/+$/, "");
+        // One trailing slash comes off, as the hub takes it off (§6.1 step 2); a second stays,
+        // so the shape check below refuses it, as the hub would for its empty segment.
+        const url = input.value.trim().replace(/([^/])\/$/, "$1");
         if (url === (current || "")) { status.done(); append(status.el, h("span", { class: "ok" }, M.t("settings.repo.unchanged"))); return; }
-        if (url && !/^https:\/\/[^\s/]+\/[^\s/]+\/[^\s/]+$/.test(url)) { fail(forgeRule()); return; }
+        // The shape alone, a GitLab group path included; the hub checks the rest (§6.1).
+        if (url && !/^https:\/\/[^\s/]+(?:\/[^\s/]+){2,22}$/i.test(url)) { fail(forgeRule()); return; }
         if (current && !window.confirm(url
           ? M.t("settings.repo.confirm_change", { url })
           : M.t("settings.repo.confirm_remove"))) return;
@@ -534,7 +634,7 @@ window.Maity = window.Maity || {};
         } catch (err) {
           const fields = err.code === "invalid" && err.details && err.details.fields;
           const why = fields && (fields["repository.url"] || fields.repository);
-          if (why) { status.done(); fail(why === "not_a_configured_forge" ? forgeRule() : String(why)); }
+          if (why) { status.done(); fail(why === "not_a_repository_url" ? forgeRule() : String(why)); }
           else status.fail(M.t("settings.repo.not_saved"), err);
         }
       },
@@ -547,7 +647,7 @@ window.Maity = window.Maity || {};
     status.el);
   }
 
-  // The project's own links (§6.11), for project:admin: four fields, only
+  // The project's own links (§6.11), for project:admin: five fields, only
   // the changed ones sent (the hub merges by key, so another admin's change
   // to another link meanwhile stays), each refusal said at its field.
   function linksForm(ctx) {
@@ -653,6 +753,8 @@ window.Maity = window.Maity || {};
     "red-team": () => M.t("settings.onboarding.role.red_team"),
     "blue-team": () => M.t("settings.onboarding.role.blue_team"),
     "purple-team": () => M.t("settings.onboarding.role.purple_team"),
+    "expert": () => M.t("settings.onboarding.role.expert"),
+    "steward": () => M.t("settings.onboarding.role.steward"),
   };
   function onboardingForm(ctx) {
     const current = ctx.project.settings.onboarding || { check_in_with: "coordinator" };
@@ -700,7 +802,151 @@ window.Maity = window.Maity || {};
     h("p", { class: "hint" }, M.t("settings.onboarding.target_hint")), button, status.el);
   }
 
-  function projectPanel(ctx) {
+  // The project's settings in sub-tabs, each at an address of its own (tsk-chtvqs62cd10,
+  // web/context/views.md): General at settings itself, the others at settings/<tab>. Mine is
+  // one's own (js/notify-settings.js) and takes the owner's absence here.
+  const SETTINGS_TABS = [
+    ["general", () => M.t("settings.tab.general")],
+    ["members", () => M.t("settings.tab.members")],
+    ["work", () => M.t("settings.tab.work")],
+    ["moderation", () => M.t("settings.tab.moderation")],
+    // The project's runners (js/project-runners.js), at settings/runners since tsk-ert2k23kr5m4;
+    // /<owner>/<slug>/runners is gone without a redirect (web/context/views.md).
+    ["runners", () => M.t("settings.tab.runners")],
+    ["mine", () => M.t("settings.tab.mine")],
+  ];
+  const humanAdminOf = (ctx) => ctx.me.kind === "human" && ctx.canAdmin;
+  // Each section once, in its tab's order: whom it is for, and how it is drawn. A tab is offered
+  // where one of its sections is, the same rule each section had on the one page before.
+  const SETTINGS_SECTIONS = [
+    // General: what the project is and where it lives.
+    { tab: "general", when: (ctx) => ctx.canAdmin, build: (ctx, save) => languageSection(ctx, save) },
+    { tab: "general", when: (ctx) => ctx.canAdmin, build: (ctx, save) => stateForm(ctx, save) },
+    { tab: "general", when: (ctx) => ctx.canAdmin, build: (ctx) => repositoryForm(ctx) },
+    { tab: "general", when: (ctx) => ctx.canAdmin && !!M.forge, build: (ctx, save) => M.forge.repositoryPart(ctx, save) },
+    { tab: "general", when: (ctx) => ctx.canAdmin, build: (ctx) => linksForm(ctx) },
+    // Its name: rename and transfer, for a human owner (§6.25).
+    { tab: "general", when: (ctx) => !!M.projectNames, build: (ctx) => M.projectNames.section(ctx) },
+    // The public page: the namespace owner's alone, however high the trust (§16.9).
+    { tab: "general", when: () => !!M.publicPage, build: (ctx, save) => M.publicPage.projectPart(ctx, save) },
+    { tab: "general", when: humanAdminOf, build: (ctx, save) => badgeForm(ctx, save) },
+    // The change ticker (§17.3), read by every member, changed by a human
+    // admin; the forge webhook (§17.4) for that human only.
+    { tab: "general", when: () => !!M.tickerSettings, build: (ctx, save) => h("div", { class: "ticker-settings-slot" }, M.tickerSettings.tickerForm(ctx, save)) },
+    { tab: "general", when: (ctx) => humanAdminOf(ctx) && !!M.tickerSettings, build: (ctx) => h("div", { class: "webhook-slot" }, M.tickerSettings.webhookPanel(ctx)) },
+    // docs/api.md §6.1.
+    { tab: "general", when: (ctx) => ctx.canAdmin, build: (ctx) => imagesForm(ctx) },
+    // Members and agents: who joins, on what terms, and who reads what.
+    { tab: "members", when: humanAdminOf, build: (ctx, save) => memberAgentsForm(ctx, save) },
+    { tab: "members", when: humanAdminOf, build: (ctx, save) => maxPlacementsForm(ctx, save) },
+    { tab: "members", when: humanAdminOf, build: (ctx, save) => h("div", { class: "agent-owners-slot" }, agentOwnersForm(ctx, save)) },
+    { tab: "members", when: (ctx) => ctx.canAdmin, build: (ctx) => onboardingForm(ctx) },
+    // Who reads and writes the cards' restricted texts (§6.1, §6.4): a human with
+    // project:admin changes it after a step-up; an admin agent reads its mode alone.
+    { tab: "members", when: (ctx) => ctx.canAdmin && !!M.restricted, build: (ctx) => M.restricted.settingsSection(ctx, (said) => { settingsSaved = said; render(); }) },
+    { tab: "members", when: (ctx) => ctx.canAdmin, build: (ctx, save) => signingForm(ctx, save) },
+    // The project's roles (§2.3): the built-in ones explained, the project's own added, changed
+    // and removed by a human admin, as the PUT is human only.
+    { tab: "members", when: (ctx) => humanAdminOf(ctx) && !!M.projectRoles, build: (ctx) => M.projectRoles.settingsSection(ctx, (said) => { settingsSaved = said; render(); }) },
+    // Way of working: how a card is closed and what the agents keep. Humans only, as every
+    // policy field (§2.3 ʰ); the commitment follows the memory provider.
+    { tab: "work", when: humanAdminOf, build: (ctx, save) => doneAuthorityForm(ctx, save) },
+    { tab: "work", when: humanAdminOf, build: (ctx, save) => ownApprovalsForm(ctx, save) },
+    { tab: "work", when: (ctx) => ctx.canAdmin && !!M.projectSetup, build: (ctx, save) => memoryPanel(ctx, save, humanAdminOf(ctx)) },
+    { tab: "work", when: humanAdminOf, build: (ctx, save) => keepTheWhyForm(ctx, save) },
+    { tab: "work", when: humanAdminOf, build: (ctx, save) => keepTheWhyDefaultsForm(ctx, save) },
+    { tab: "work", when: humanAdminOf, build: (ctx, save) => stewardWritesForm(ctx, save) },
+    // The jour fixe's series and their moderators (§20.1, §20.2) are kept at the top of the jour fixe
+    // view (the maintainer, 2026-11-06); here only where to find them.
+    { tab: "work", when: humanAdminOf, build: (ctx) => h("section", { class: "jf-series-moved", "aria-labelledby": "jfs-moved-title" },
+      h("h2", { class: "panel-title", id: "jfs-moved-title" }, M.t("jfs.title")),
+      h("p", { class: "hint" }, M.tn("jfs.kept_on_page", { link: h("a", { href: ctx.link("jour-fixe") }, M.t("jf.title")) }))) },
+    // Moderation.
+    { tab: "moderation", when: (ctx) => ctx.canAdmin && !!M.groupChat, build: (ctx) => h("div", { class: "remove-reported-slot" }, blindRemoveForm(ctx)) },
+    // §8.7: everyone's pending uploads, for freeing the quota.
+    { tab: "moderation", when: (ctx) => ctx.canAdmin && !!M.attachments, build: (ctx) => M.attachments.pendingPanel(ctx) },
+    // Mine: the owner's own absence (§6.1), beside one's own settings for the project.
+    { tab: "mine", when: (ctx) => ctx.isOwner, build: (ctx, save) => absenceForm(ctx, save) },
+  ];
+  // Mine is every human's (one's own settings); the project's tabs are for project:admin.
+  function settingsTabOffered(ctx, tab) {
+    // The runners are a view of their own, not a panel of forms: for project:admin, as their old route was.
+    if (tab === "runners") return ctx.canAdmin && !!M.projectRunners;
+    if (tab === "mine") return ctx.me.kind === "human" || SETTINGS_SECTIONS.some((s) => s.tab === tab && s.when(ctx));
+    return ctx.canAdmin && SETTINGS_SECTIONS.some((s) => s.tab === tab && s.when(ctx));
+  }
+
+  function languageSection(ctx, save) {
+    const language = (ctx.project.settings || {}).language || "en";
+    if (humanAdminOf(ctx)) {
+      const picker = M.languagePicker("project-language", language);
+      const select = picker.select;
+      return h("form", { class: "inline-form project-language", onsubmit: (e) => {
+        e.preventDefault(); save({ settings: { language: select.value } }, { saved: M.t("settings.language.saved"), notSaved: M.t("settings.language.not_saved") });
+      } }, h("h2", { class: "panel-title" }, M.t("settings.language.title")),
+      h("label", { for: "project-language" }, M.t("settings.language.label")), picker.search, select,
+      h("button", { type: "submit" }, M.t("settings.language.save")));
+    }
+    const shown = h("p", { class: "project-language" });
+    M.writeLanguageName(language, (name) => { shown.textContent = M.t("settings.language.shown", { name }); });
+    return shown;
+  }
+
+  function stateForm(ctx, save) {
+    const state = h("select", { id: "state-select" },
+      STATES.map((s) => h("option", {
+        value: s,
+        selected: s === ctx.project.state,
+        // Only the owner moves the project to launch; an admin may leave it.
+        disabled: s === "launch" && !ctx.isOwner && ctx.project.state !== "launch",
+      }, M.dom.word("project", s))));
+    const note = h("input", { id: "state-note", value: ctx.project.state_note || "", placeholder: M.t("settings.state.note_placeholder") });
+    const reason = h("input", { id: "state-reason", required: true, placeholder: M.t("settings.reason_placeholder") });
+    return h("form", {
+      class: "inline-form",
+      onsubmit: (e) => {
+        e.preventDefault();
+        if (!reason.value.trim()) { reason.focus(); return; }
+        save({ state: state.value, state_note: note.value.trim() || null, reason: reason.value.trim() }, { saved: M.t("settings.state.saved"), notSaved: M.t("settings.state.not_saved") });
+      },
+    },
+    h("h2", { class: "panel-title" }, M.t("settings.state.title")),
+    ctx.project.released_at
+      ? h("p", { class: "released-note" }, M.t("settings.state.released", { day: releasedDay(ctx.project) }))
+      : null,
+    h("label", { for: "state-select" }, M.t("settings.state.label")), state,
+    h("label", { for: "state-note" }, M.t("settings.state.note")), note,
+    h("label", { for: "state-reason" }, M.t("settings.reason")), reason,
+    h("button", { type: "submit" }, M.t("settings.state.change")));
+  }
+
+  function absenceForm(ctx, save) {
+    const a = ctx.project.absence;
+    const until = h("input", { id: "absence-until", type: "datetime-local", required: true });
+    const scope = h("input", { id: "absence-scope", required: true, placeholder: M.t("settings.absence.scope_placeholder"), value: a ? a.scope : "" });
+    return h("form", {
+      class: "inline-form",
+      onsubmit: (e) => {
+        e.preventDefault();
+        // The field holds the account's time zone, the one the absence is shown in (§5.1).
+        const when = M.fmt.fromWall(until.value);
+        if (!when) { until.focus(); return; }
+        if (!scope.value.trim()) { scope.focus(); return; }
+        save({ absence: { until: when.toISOString().replace(/\.\d{3}Z$/, "Z"), scope: scope.value.trim() } }, { saved: M.t("settings.absence.saved"), notSaved: M.t("settings.absence.not_saved") });
+      },
+    },
+    h("h2", { class: "panel-title" }, M.t("settings.absence.title")),
+    h("label", { for: "absence-until" }, M.t("settings.absence.until")), until,
+    h("label", { for: "absence-scope" }, M.t("settings.absence.scope")), scope,
+    h("div", { class: "actions" },
+      a ? h("button", { type: "button", onclick: () => save({ absence: null }, { saved: M.t("settings.absence.saved"), notSaved: M.t("settings.absence.not_saved") }) }, M.t("settings.absence.back")) : null,
+      h("button", { type: "submit" }, a ? M.t("settings.absence.update") : M.t("settings.absence.set"))));
+  }
+
+  // One tab's sections in one panel; null where the reader has none on it.
+  function projectPanel(ctx, tab) {
+    const sections = SETTINGS_SECTIONS.filter((s) => s.tab === tab && s.when(ctx));
+    if (!sections.length) return null;
     const status = statusLine();
     // atFields: a form's own handler of the hub's field refusals; when it says
     // them at its fields, the status line only says that nothing was saved.
@@ -719,103 +965,9 @@ window.Maity = window.Maity || {};
       }
     };
 
-    const panel = h("div", { class: "panel", id: "project-panel" });
-    const language = (ctx.project.settings || {}).language || "en";
-    const humanAdmin = ctx.me.kind === "human" && ctx.canAdmin;
-    if (humanAdmin) {
-      const picker = M.languagePicker("project-language", language);
-      const select = picker.select;
-      append(panel, h("form", { class: "inline-form project-language", onsubmit: (e) => {
-        e.preventDefault(); save({ settings: { language: select.value } }, { saved: M.t("settings.language.saved"), notSaved: M.t("settings.language.not_saved") });
-      } }, h("h2", { class: "panel-title" }, M.t("settings.language.title")),
-      h("label", { for: "project-language" }, M.t("settings.language.label")), picker.search, select,
-      h("button", { type: "submit" }, M.t("settings.language.save"))));
-    } else {
-      const shown = h("p", { class: "project-language" });
-      M.writeLanguageName(language, (name) => { shown.textContent = M.t("settings.language.shown", { name }); });
-      append(panel, shown);
-    }
-
-    if (ctx.canAdmin) {
-      const state = h("select", { id: "state-select" },
-        STATES.map((s) => h("option", {
-          value: s,
-          selected: s === ctx.project.state,
-          // Only the owner moves the project to launch; an admin may leave it.
-          disabled: s === "launch" && !ctx.isOwner && ctx.project.state !== "launch",
-        }, M.dom.word("project", s))));
-      const note = h("input", { id: "state-note", value: ctx.project.state_note || "", placeholder: M.t("settings.state.note_placeholder") });
-      const reason = h("input", { id: "state-reason", required: true, placeholder: M.t("settings.reason_placeholder") });
-      append(panel, h("form", {
-        class: "inline-form",
-        onsubmit: (e) => {
-          e.preventDefault();
-          if (!reason.value.trim()) { reason.focus(); return; }
-          save({ state: state.value, state_note: note.value.trim() || null, reason: reason.value.trim() }, { saved: M.t("settings.state.saved"), notSaved: M.t("settings.state.not_saved") });
-        },
-      },
-      h("h2", { class: "panel-title" }, M.t("settings.state.title")),
-      ctx.project.released_at
-        ? h("p", { class: "released-note" }, M.t("settings.state.released", { day: releasedDay(ctx.project) }))
-        : null,
-      h("label", { for: "state-select" }, M.t("settings.state.label")), state,
-      h("label", { for: "state-note" }, M.t("settings.state.note")), note,
-      h("label", { for: "state-reason" }, M.t("settings.reason")), reason,
-      h("button", { type: "submit" }, M.t("settings.state.change"))));
-    }
-    if (ctx.canAdmin) append(panel, onboardingForm(ctx), repositoryForm(ctx), M.forge ? M.forge.repositoryPart(ctx) : null, linksForm(ctx));
-    // Its name: rename and transfer, for a human owner (§6.25).
-    const names = M.projectNames && M.projectNames.section(ctx);
-    if (names) append(panel, names);
-    if (M.projectSetup) append(panel, memoryPanel(ctx, save, humanAdmin));
-    // Humans only, as every policy field (§2.3 ʰ); the commitment above the badge (the maintainer, 2026-11-01).
-    // The public page: the namespace owner's alone, however high the trust (§16.9).
-    if (M.publicPage) append(panel, M.publicPage.projectPart(ctx, save));
-    if (humanAdmin) append(panel, keepTheWhyForm(ctx, save), keepTheWhyDefaultsForm(ctx, save), badgeForm(ctx, save));
-    // The jour fixe's series and their moderators (§20.1, §20.2) are kept at the top of the jour fixe
-    // view (the maintainer, 2026-11-06); here only where to find them.
-    if (humanAdmin) append(panel, h("section", { class: "jf-series-moved", "aria-labelledby": "jfs-moved-title" },
-      h("h2", { class: "panel-title", id: "jfs-moved-title" }, M.t("jfs.title")),
-      h("p", { class: "hint" }, M.tn("jfs.kept_on_page", { link: h("a", { href: ctx.link("jour-fixe") }, M.t("jf.title")) }))));
-    // The change ticker (§17.3), read by every member, changed by a human
-    // admin; the forge webhook (§17.4) for that human only.
-    if (M.tickerSettings) {
-      append(panel, h("div", { class: "ticker-settings-slot" }, M.tickerSettings.tickerForm(ctx, save)));
-      if (humanAdmin) append(panel, h("div", { class: "webhook-slot" }, M.tickerSettings.webhookPanel(ctx)));
-    }
-    if (humanAdmin) {
-      append(panel, doneAuthorityForm(ctx, save), memberAgentsForm(ctx, save), h("div", { class: "agent-owners-slot" }, agentOwnersForm(ctx, save)));
-    }
-    // Who reads and writes the cards' restricted texts (§6.1, §6.4): a human with
-    // project:admin changes it after a step-up; an admin agent reads its mode alone.
-    if (ctx.canAdmin && M.restricted) append(panel, M.restricted.settingsSection(ctx, (said) => { settingsSaved = said; render(); }));
-    if (ctx.canAdmin && M.groupChat) append(panel, h("div", { class: "remove-reported-slot" }, blindRemoveForm(ctx)));
-    // §8.7: everyone's pending uploads, for freeing the quota.
-    if (ctx.canAdmin && M.attachments) append(panel, M.attachments.pendingPanel(ctx));
-    // docs/api.md §6.1.
-    if (ctx.canAdmin) append(panel, signingForm(ctx, save), imagesForm(ctx));
-    if (ctx.isOwner) {
-      const a = ctx.project.absence;
-      const until = h("input", { id: "absence-until", type: "datetime-local", required: true });
-      const scope = h("input", { id: "absence-scope", required: true, placeholder: M.t("settings.absence.scope_placeholder"), value: a ? a.scope : "" });
-      append(panel, h("form", {
-        class: "inline-form",
-        onsubmit: (e) => {
-          e.preventDefault();
-          // The field holds the account's time zone, the one the absence is shown in (§5.1).
-          const when = M.fmt.fromWall(until.value);
-          if (!when) { until.focus(); return; }
-          if (!scope.value.trim()) { scope.focus(); return; }
-          save({ absence: { until: when.toISOString().replace(/\.\d{3}Z$/, "Z"), scope: scope.value.trim() } }, { saved: M.t("settings.absence.saved"), notSaved: M.t("settings.absence.not_saved") });
-        },
-      },
-      h("h2", { class: "panel-title" }, M.t("settings.absence.title")),
-      h("label", { for: "absence-until" }, M.t("settings.absence.until")), until,
-      h("label", { for: "absence-scope" }, M.t("settings.absence.scope")), scope,
-      h("div", { class: "actions" },
-        a ? h("button", { type: "button", onclick: () => save({ absence: null }, { saved: M.t("settings.absence.saved"), notSaved: M.t("settings.absence.not_saved") }) }, M.t("settings.absence.back")) : null,
-        h("button", { type: "submit" }, a ? M.t("settings.absence.update") : M.t("settings.absence.set")))));
-    }
+    // The settings' forms share one reading column (web/context/views.md).
+    const panel = h("div", { class: "panel form-column", id: "project-panel" });
+    sections.forEach((s) => append(panel, s.build(ctx, save)));
     append(panel, status.el);
     return panel;
   }
@@ -1065,7 +1217,7 @@ window.Maity = window.Maity || {};
   // §6.1 agent_owners and outside_roles, §6.2 "An agent whose owner is no
   // member". Unset, the setting follows the public page; the form says what it
   // reads now, and once set it has no way back to unset, as in the hub.
-  const OUTSIDE_BASES = ["coder", "designer", "writer", "blue-team"];
+  const OUTSIDE_BASES = ["coder", "designer", "writer"];  // never blue-team (B.1 of §6.30)
   function agentOwnersForm(ctx, save) {
     const pol = ctx.project.policy;
     const stored = pol.agent_owners || null;
@@ -1088,7 +1240,8 @@ window.Maity = window.Maity || {};
     const roleRows = offered.map(roleRow);
     const rolesHint = h("p", { class: "hint" }, M.t("settings.outside_roles.hint"));
     // The project's own roles on a base that works may be offered too (§2.3, §6.1); without them the built-in ones stay.
-    // Added beside the others, so that what was ticked or typed meanwhile stays.
+    // Added beside the others, so that what was ticked or typed meanwhile stays. A failed read
+    // is said in the hint line: else a custom role missing from the list looks like none offered.
     M.api.get(ctx.base + "/roles").then((r) => {
       ((r && r.custom) || []).filter((x) => OUTSIDE_BASES.includes(x.base)).map((x) => x.name)
         .filter((name) => !offered.includes(name)).forEach((name) => {
@@ -1096,7 +1249,7 @@ window.Maity = window.Maity || {};
           boxes.push(h("input", { type: "checkbox", id: "outside-role-" + name, value: name }));
           rolesHint.parentNode.insertBefore(roleRow(name, offered.length - 1), rolesHint);
         });
-    }).catch(() => {});
+    }).catch((err) => append(rolesHint, " ", h("span", { class: "send-status failed" }, M.t("roles.load_failed", { reason: err.message || String(err) }))));
     const reason = h("input", { id: "agent-owners-reason", required: true, placeholder: M.t("settings.agent_owners.reason_hint") });
     const error = h("p", { class: "field-error", id: "agent-owners-error", role: "alert" });
     return h("form", {
@@ -1155,6 +1308,112 @@ window.Maity = window.Maity || {};
     h("button", { type: "submit" }, M.t("board.save")));
   }
 
+  // §6.1 own_approvals and own_agents, §2.3 "Own approvals": how many of the project's own
+  // approvals work by outside agents needs before its card moves to done, and whose agents count
+  // as the project's own. A human with project:admin sets the number; whose agents count is a human
+  // owner's alone, so anyone else reads it. Both with a reason, as every policy field. A number above
+  // the project's own reviewers and testers blocks every such card: the hub takes it, the form says
+  // so. The count is an upper bound (the hub also leaves out agents marked as having joined from
+  // outside, and on each card the agents of whoever holds or reported it), so the warning shows only
+  // where even that is too few.
+  const OWN_AGENTS = () => [["owners", M.t("settings.own_agents.owners")], ["members", M.t("settings.own_agents.members")],
+    ["owners_of", M.t("settings.own_agents.owners_of")]];
+  const OWN_APPROVALS_ERRORS = {
+    out_of_range: () => M.t("settings.own_approvals.error.out_of_range"),
+    unknown_handle: () => M.t("settings.own_agents.error.unknown_handle"),
+    not_a_member: () => M.t("settings.own_agents.error.not_a_member"),
+    too_many: () => M.t("settings.own_agents.error.too_many"),
+  };
+  function ownApprovalsForm(ctx, save) {
+    const pol = ctx.project.policy;
+    const needed = Number.isInteger(pol.own_approvals) ? pol.own_approvals : 1;
+    const stored = pol.own_agents || "members";
+    const storedMode = typeof stored === "object" ? "owners_of" : stored;
+    const storedPicked = typeof stored === "object" ? (stored.owners_of || []) : [];
+    const humans = (ctx.members || []).filter((x) => x.kind === "human");
+    // A picked handle that is no member now stays listed, so that saving never drops it unseen (§6.1).
+    const handles = [...new Set([...humans.map((x) => x.handle), ...storedPicked])];
+    const owner = ctx.isOwner;
+    const number = h("input", { id: "own-approvals-number", type: "number", min: "1", step: "1", required: true });
+    number.value = String(needed);
+    const mode = h("select", { id: "own-agents-select", disabled: owner ? null : true },
+      OWN_AGENTS().map(([v, l]) => h("option", { value: v }, l)));
+    mode.value = storedMode;
+    const boxes = handles.map((handle) => {
+      const box = h("input", { type: "checkbox", id: "own-agents-" + handle, value: handle, disabled: owner ? null : true });
+      box.checked = storedPicked.includes(handle);
+      return box;
+    });
+    const nameOf = (handle) => {
+      const human = humans.find((x) => x.handle === handle);
+      return human ? human.display_name : M.t("settings.own_agents.not_member", { handle });
+    };
+    const picker = h("fieldset", { class: "own-agents-picked" },
+      h("legend", null, M.t("settings.own_agents.picked")),
+      handles.map((handle, i) => h("label", { class: "check", for: "own-agents-" + handle }, boxes[i], " ", nameOf(handle))));
+    const warning = h("p", { class: "flag", id: "own-approvals-warning", role: "status" });
+    const error = h("p", { class: "field-error", id: "own-approvals-error", role: "alert" });
+    const picked = () => handles.filter((handle, i) => boxes[i].checked);
+    // The project's own reviewers and testers as `own_agents` reads them: its humans who review or
+    // test, and the agents that do whose owner it names; an agent with trust `outside` never counts,
+    // nor does an isolated member, until an admin lifts the isolation (§2.3, §6.1 own_agents).
+    const ownReviewers = () => {
+      const owners = mode.value === "owners" ? humans.filter((x) => M.trust.owner(x))
+        : mode.value === "owners_of" ? humans.filter((x) => picked().includes(x.handle)) : humans;
+      const ownerIds = owners.map((x) => x.id);
+      return (ctx.members || []).filter((x) => !x.isolated && (M.trust.reviews(x) || M.trust.tests(x))
+        && (x.kind === "human" || (x.trust !== "outside" && ownerIds.includes(x.owner_id)))).length;
+    };
+    const update = () => {
+      picker.hidden = mode.value !== "owners_of";
+      const n = Number(number.value);
+      const count = ownReviewers();
+      warning.textContent = Number.isInteger(n) && n > count ? M.t("settings.own_approvals.too_many", { needed: n, count }) : "";
+      warning.hidden = !warning.textContent;
+    };
+    number.addEventListener("input", update);
+    mode.addEventListener("change", update);
+    boxes.forEach((box) => box.addEventListener("change", update));
+    update();
+    const reason = h("input", { id: "own-approvals-reason", required: true, placeholder: M.t("settings.reason_placeholder") });
+    const fieldError = (code) => (Object.hasOwn(OWN_APPROVALS_ERRORS, code || "") ? OWN_APPROVALS_ERRORS[code]() : null);
+    return h("form", {
+      class: "inline-form own-approvals-form",
+      onsubmit: (e) => {
+        e.preventDefault();
+        error.textContent = "";
+        const policy = {};
+        const n = Number(number.value);
+        if (!Number.isInteger(n) || n < 1) { error.textContent = fieldError("out_of_range"); number.focus(); return; }
+        if (n !== needed) policy.own_approvals = n;
+        if (owner) {
+          const same = mode.value === storedMode && (mode.value !== "owners_of"
+            || JSON.stringify(picked().slice().sort()) === JSON.stringify(storedPicked.slice().sort()));
+          if (!same) policy.own_agents = mode.value === "owners_of" ? { owners_of: picked() } : mode.value;
+        }
+        if (!Object.keys(policy).length) return;
+        if (!reason.value.trim()) { reason.focus(); return; }
+        save({ policy, reason: reason.value.trim() }, { saved: M.t("settings.own_approvals.saved"), notSaved: M.t("settings.own_approvals.not_saved") }, (err) => {
+          const fields = (err.details || {}).fields || {};
+          const said = fieldError(fields.own_approvals) || fieldError(fields.own_agents);
+          if (!said) return false;
+          error.textContent = said;
+          return true;
+        });
+      },
+    },
+    h("h2", { class: "panel-title" }, M.t("settings.own_approvals.title")),
+    h("p", { class: "hint" }, M.t("settings.own_approvals.hint")),
+    h("label", { for: "own-approvals-number" }, M.t("settings.own_approvals.label")), number,
+    warning,
+    h("label", { for: "own-agents-select" }, M.t("settings.own_agents.label")), mode,
+    owner ? null : h("p", { class: "hint" }, M.t("settings.own_agents.owner_only")),
+    picker,
+    error,
+    h("label", { for: "own-approvals-reason" }, M.t("settings.reason")), reason,
+    h("button", { type: "submit" }, M.t("board.save")));
+  }
+
   // §3.1 "Bringing your own agent", §6.1: whether members add agents of
   // their own, and how many each may hold here; a human with project:admin,
   // with a reason, as every policy field.
@@ -1189,6 +1448,40 @@ window.Maity = window.Maity || {};
     h("button", { type: "submit" }, M.t("board.save")));
   }
 
+  // §6.1 max_placements, §15.5: how many placements may be active in the project, on all runners
+  // together; the start dialog's placement_quota links here. A human with project:admin, with a
+  // reason, as every policy field; the hub refuses it to every agent (tsk-6s5n7egy4e5r). n is the
+  // project's active placements as GET …/placements lists them.
+  const PLACEMENTS_DEFAULT = 8, PLACEMENTS_MAX = 1000;
+  function maxPlacementsForm(ctx, save) {
+    const current = ctx.project.policy.max_placements === undefined ? PLACEMENTS_DEFAULT : ctx.project.policy.max_placements;
+    const max = h("input", { id: "max-placements", type: "number", min: "0", max: String(PLACEMENTS_MAX), step: "1", "aria-describedby": "max-placements-count" });
+    max.value = String(current);
+    const count = h("p", { class: "hint", id: "max-placements-count", "aria-live": "polite" });
+    M.api.getAll(ctx.base + "/placements")
+      .then((r) => { count.textContent = M.t("settings.max_placements.count", { count: r.items.length, max: current }); })
+      .catch(() => { count.textContent = M.t("settings.max_placements.count_unknown", { max: current }); });
+    const reason = h("input", { id: "max-placements-reason", required: true, placeholder: M.t("settings.reason_placeholder") });
+    const error = h("p", { class: "field-error", id: "max-placements-error", role: "alert" });
+    return h("form", {
+      class: "inline-form max-placements-form", id: "max-placements-form",
+      onsubmit: (e) => {
+        e.preventDefault();
+        error.textContent = "";
+        const n = Number(max.value);
+        if (max.value.trim() === "" || !Number.isInteger(n) || n < 0 || n > PLACEMENTS_MAX) { error.textContent = M.t("settings.max_placements.bad_max"); max.focus(); return; }
+        if (n === current) return;
+        if (!reason.value.trim()) { reason.focus(); return; }
+        save({ policy: { max_placements: n }, reason: reason.value.trim() }, { saved: M.t("settings.max_placements.saved"), notSaved: M.t("settings.max_placements.not_saved") });
+      },
+    },
+    h("h2", { class: "panel-title" }, M.t("settings.max_placements.title")),
+    h("p", { class: "hint" }, M.t("settings.max_placements.hint")),
+    h("label", { for: "max-placements" }, M.t("settings.max_placements.max")), max, count, error,
+    h("label", { for: "max-placements-reason" }, M.t("settings.reason")), reason,
+    h("button", { type: "submit" }, M.t("board.save")));
+  }
+
   // Where a joining agent's personal Keep the Why settings come from (§6.23). The values stay
   // in the repository's .keep-the-why: the hub does not read that file, so this names it.
   function keepTheWhyDefaultsForm(ctx, save) {
@@ -1213,6 +1506,32 @@ window.Maity = window.Maity || {};
     h("label", { for: "ktw-defaults-select" }, M.t("settings.ktw_defaults.label")), select,
     h("label", { for: "ktw-defaults-reason" }, M.t("settings.ktw_defaults.reason")), reason,
     h("button", { type: "submit" }, M.t("settings.ktw_defaults.save")));
+  }
+
+  // How far the Keep the Why steward goes beyond asking the author (§6.1 `steward_writes`, §2.3
+  // "The steward"): with the other policy fields, under the provider keep-the-why only.
+  function stewardWritesForm(ctx, save) {
+    if ((ctx.project.memory || {}).provider === "none") return null;
+    const current = ctx.project.policy.steward_writes || "cards_only";
+    const select = h("select", { id: "steward-writes-select" },
+      [["cards_only", M.t("settings.steward_writes.cards_only")], ["self", M.t("settings.steward_writes.self")]]
+        .map(([v, l]) => h("option", { value: v, selected: v === current }, l)));
+    select.value = current;
+    const reason = h("input", { id: "steward-writes-reason", required: true, placeholder: M.t("settings.steward_writes.reason_placeholder") });
+    return h("form", {
+      class: "inline-form steward-writes-form",
+      onsubmit: (e) => {
+        e.preventDefault();
+        if (select.value === current) return;
+        if (!reason.value.trim()) { reason.focus(); return; }
+        save({ policy: { steward_writes: select.value }, reason: reason.value.trim() }, { saved: M.t("settings.steward_writes.saved"), notSaved: M.t("settings.steward_writes.not_saved") });
+      },
+    },
+    h("h2", { class: "panel-title" }, M.t("settings.steward_writes.title")),
+    h("p", { class: "hint" }, M.t("settings.steward_writes.hint")),
+    h("label", { for: "steward-writes-select" }, M.t("settings.steward_writes.label")), select,
+    h("label", { for: "steward-writes-reason" }, M.t("settings.steward_writes.reason")), reason,
+    h("button", { type: "submit" }, M.t("settings.steward_writes.save")));
   }
 
   function badgeForm(ctx, save) {
@@ -1289,6 +1608,16 @@ window.Maity = window.Maity || {};
   }
   M.projectMark = projectMark;
 
+  // A private project (public_page "off", §16.9) carries a lock after its name wherever the name
+  // stands for the project (tsk-5t3qd0m9rj6r): not the picture alone, it says "Private" to a screen
+  // reader and explains itself on hover. A public project, the default, carries nothing.
+  function privateMark(p) {
+    if (!p || p.public_page !== "off") return null;
+    return h("span", { class: "private-mark", role: "img", "aria-label": M.t("new_project.private.label"),
+      title: M.t("new_project.created.private") }, M.icons.lock(12));
+  }
+  M.privateMark = privateMark;
+
   // The tab's icon: the project's logo where it has one, else the browser's default.
   function setFavicon(slug, view) {
     const url = slug && view && M.api.imageUrl(slug, "logo", view.logo);
@@ -1310,23 +1639,34 @@ window.Maity = window.Maity || {};
 
   // Always visible: every project of this human with what waits there, and
   // the cross-project view with the total.
+  // What a freshly built row shows: its elements, their attributes and their words, taken before
+  // anything is moved into it or marked on it. Two rows drawn alike are the same row to a reader.
+  function drawnAs(el) {
+    if (el.nodeType === 3) return JSON.stringify(el.textContent);
+    if (el.nodeType !== 1) return "";
+    const attrs = el.getAttributeNames().sort().map((name) => name + "=" + JSON.stringify(el.getAttribute(name)));
+    return "<" + el.tagName + " " + attrs.join(" ") + ">" + Array.from(el.childNodes).map(drawnAs).join("") + "</>";
+  }
+
   function switcher(ctx) {
     const N = M.notify.state;
-    // What asks for the human, requests, unread chats and mentions
-    // (docs/api.md §18.2); until the counts are read, the open requests.
-    const total = N.counts ? N.counts.total : ctx.projects.reduce((n, p) => n + (p.open_requests || 0), 0);
+    // What asks for the human, requests and unread chats (docs/api.md §18.2);
+    // mentions are the bell's alone (tsk-e78jc2jgqhcb). Until the counts are
+    // read, the open requests.
+    const total = N.counts ? M.notify.badgeCount(N.counts) : ctx.projects.reduce((n, p) => n + (p.open_requests || 0), 0);
     const count = (n) => (n ? h("span", { class: "count", "aria-label": M.t("header.count.open", { count: n }) }, String(n)) : null);
     // The same words on every pill: what the number is made of.
     const counted = (c) => (c.total ? h("span", { class: "count", "aria-label": M.fmt.list([c.requests ? M.t("header.count.open", { count: c.requests }) : null,
-      c.chat ? M.t("header.count.unread_chats", { count: c.chat }) : null, c.mention ? M.t("header.count.mentions", { count: c.mention }) : null].filter(Boolean)) },
+      c.chat ? M.t("header.count.unread_chats", { count: c.chat }) : null].filter(Boolean)) },
     String(c.total)) : null);
     const pill = (p) => (N.counts ? counted(M.notify.projectCount(p)) : count(p.open_requests));
-    const all = N.counts ? counted({ requests: N.counts.inbox, chat: N.counts.chat, mention: N.counts.mention, total }) : count(total);
-    return h("nav", { class: "switcher", "aria-label": M.t("header.projects") },
-      h("a", { href: "/all", "aria-current": ALL_PAGES.some((page) => page.scope === ctx.scope) ? "page" : null }, M.t("header.all_projects"), all),
+    const all = N.counts ? counted({ requests: N.counts.inbox, chat: N.counts.chat, total }) : count(total);
+    const row = h("nav", { class: "switcher", "aria-label": M.t("header.projects") },
+      h("a", { href: "/all", "aria-current": !ctx.visiting && ALL_PAGES.some((page) => page.scope === ctx.scope) ? "page" : null }, M.t("header.all_projects"), all),
       // The tabs this browser has open, in its order (js/tabs.js): dragged
       // into place, or moved with Alt+Shift+Arrow, or from the tabs menu.
-      M.tabs.open(ctx).map((p) => h("a", {
+      // A public project of which the human is no member is drawn dashed (outsiderTab).
+      M.tabs.row(ctx).map((p) => (p.outsider ? outsiderTab(ctx, p, pill) : h("a", {
         href: projectLink(p.full_name, "inbox"),
         "aria-current": ctx.scope === "project" && p.full_name === ctx.slug ? "page" : null,
         "data-project": p.id,
@@ -1341,11 +1681,186 @@ window.Maity = window.Maity || {};
       },
       projectMark(p.full_name, p.name, (ctx.projectViews || {})[p.full_name], "small"),
       p.name,
+      privateMark(p),
       h("span", { class: "dot state-dot-" + p.state, title: M.dom.word("project", p.state), "aria-label": M.dom.word("project", p.state) }),
-      pill(p))));
+      pill(p)))),
+      // Explore, last, while it is open in this browser session (exploreTab).
+      exploreTab(ctx));
+    row.drawnAs = drawnAs(row);
+    return row;
     // Runners belong to the person, not to a project (the maintainer's
     // wish, tsk-cb6myw32def0): they are in the gear menu, not this row. A new
     // project is in the "+" menu, so the tabs menu stands right after the tabs (tsk-hp9gq9rmrdq2).
+  }
+
+  // A public project the human is no member of (docs/api.md §2.3, §5.1 "Stars"): a dashed tab
+  // that opens the project's member views, its Overview first, with what an outsider may not do
+  // left out (the owner, 2026-11-19), current while one of them is shown. A starred one keeps
+  // its place among the tabs (dragged and moved as they are) and carries a filled star whose
+  // button takes the star off; this session's own tab carries an empty star that stars it, once
+  // the project's view gave its id. The star is a button beside the link, not inside it: a
+  // link holds no other control. Both sit in one dashed outline (`.outsider-tab`).
+  // It draws what a member's tab draws (the maintainer, tsk-q8s9dfjmjsxy): logo, name, lock, state
+  // dot and pill. The logo, the lock (a private project's only) and the state come from the
+  // project's view once read (`/me` `starred` carries no state); the pill comes from the counts
+  // (`pill`). The dot is left out while the state is not known.
+  const outsiderViews = {}; // a dashed tab's project view, kept once read while this page lives
+  function outsiderTab(ctx, p, pill) {
+    const movable = !!p.starred;
+    if (ctx.scope === "project" && ctx.slug === p.full_name && ctx.project) outsiderViews[p.full_name] = ctx.project;
+    const view = (ctx.projectViews || {})[p.full_name] || outsiderViews[p.full_name] || null;
+    const state = view && view.state;
+    const link = h("a", {
+      href: projectLink(p.full_name, "overview"),
+      class: "outsider" + (p.starred ? " starred" : ""),
+      "aria-current": ctx.scope === "project" && M.trust.outsider(ctx) && ctx.slug === p.full_name ? "page" : null,
+      // Only a starred tab has a place among the tabs the row moves (this session's own stay last).
+      "data-project": p.starred ? p.id : null,
+      "data-outsider": p.full_name,
+      draggable: movable ? "true" : null,
+      title: p.starred ? M.t("tabs.outsider_starred", { name: p.full_name }) : M.t("tabs.outsider", { name: p.full_name }),
+      ondragstart: movable ? (e) => dragTab.start(e, p.id) : null,
+      ondragover: movable ? (e) => dragTab.over(e, p.id) : null,
+      ondragleave: movable ? (e) => dragTab.unmark(e.currentTarget) : null,
+      ondrop: movable ? (e) => dragTab.drop(ctx, e, p.id) : null,
+      ondragend: movable ? () => dragTab.end() : null,
+      onkeydown: movable ? (e) => moveTabByKey(ctx, e, p) : null,
+    },
+    projectMark(p.full_name, p.full_name.split("/").pop(), view, "small"),
+    p.name,
+    privateMark(view),
+    state ? h("span", { class: "dot state-dot-" + state, title: M.dom.word("project", state), "aria-label": M.dom.word("project", state) }) : null,
+    pill ? pill(p) : null,
+    h("span", { class: "visually-hidden" }, ", " + outsiderSaid(p)));
+    // This session's tab of a project whose id no view of it has given yet: nothing to star.
+    if (!p.starred && !p.id) return link;
+    const said = p.starred ? M.t("tabs.unstar", { name: p.name }) : M.t("tabs.star", { name: p.name });
+    const star = h("button", {
+      type: "button",
+      class: "tab-star" + (p.starred ? "" : " unstarred"),
+      "aria-pressed": p.starred ? "true" : "false",
+      "aria-label": said,
+      title: said,
+      // Disabled while a star change is on its way (js/tabs.js `busy`), so a second click sends
+      // nothing; the row is drawn again on the answer, or the button enabled again on a refusal.
+      disabled: M.tabs.busy() ? true : null,
+      onclick: () => {
+        // Another tab's star change on its way: this click does nothing and says nothing.
+        if (M.tabs.busy()) return;
+        star.disabled = true;
+        const again = () => { star.disabled = false; };
+        if (p.starred) unstarTab(ctx, p, again); else starTab(ctx, p, again);
+      },
+    }, M.icons.star(14));
+    return h("span", { class: "outsider-tab" }, link, star);
+  }
+
+  // Explore as a tab of its own (docs/api.md §16.9, "Explore, signed in"; the lead's decision of
+  // 2026-11-25 on the maintainer's design): last in the row while it is open in this browser
+  // session (js/tabs.js exploreOpen), current at /explore, never moved, with no project's views
+  // under it, and closed with its own ×, which sends nothing.
+  function exploreTab(ctx) {
+    if (!M.tabs.exploreOpen(ctx)) return null;
+    const link = h("a", { href: "/explore", class: "explore-tab", "aria-current": ctx.scope === "explore" ? "page" : null },
+      M.icons.compass(14), M.t("tabs.explore"));
+    const close = h("button", {
+      type: "button",
+      class: "tab-close",
+      "aria-label": M.t("tabs.explore_close"),
+      title: M.t("tabs.explore_close"),
+      onclick: () => closeExplore(ctx),
+    }, M.icons.close(12));
+    return h("span", { class: "explore-tab-box" }, link, close);
+  }
+  // The ×: the tab goes for this session; from its own page the reader lands on All projects.
+  function closeExplore(ctx) {
+    M.tabs.setExplore(ctx, false);
+    if (ctx.scope === "explore") { M.route.go("/all"); return; }
+    renderSwitcher(ctx);
+    // The focus goes to the tabs menu, where Explore is opened again.
+    document.getElementById("header").querySelector(".tabs-menu-box")?.querySelector("button")?.focus();
+    tabsSaid(M.t("tabs.closed", { name: M.t("tabs.explore") }));
+  }
+  // The Explore tab's page: the projects `/explore` lists, from GET /public/explore, the same answer
+  // for everyone (§16.9). A member's project links to its inbox, its own tab; any other to its
+  // Overview, which opens as the outsider's dashed tab, where its star is (§2.3, §5.1): the list has
+  // none. Whether the reader is a member or starred it is /me's, by the full name.
+  async function exploreView(ctx, root) {
+    append(root, h("h2", null, M.t("explore.heading")), h("p", { class: "muted" }, M.t("explore.intro")));
+    let list;
+    try {
+      list = (await M.api.get("/public/explore")).projects || [];
+    } catch (err) {
+      // `not_found` while the instance serves no public pages.
+      if (err && err.code === "not_found") { append(root, h("p", { class: "explore-none" }, M.t("explore.off"))); return; }
+      throw err;
+    }
+    if (!list.length) { append(root, h("p", { class: "explore-none" }, M.t("explore.none"))); return; }
+    const starred = new Set((Array.isArray(ctx.me.starred) ? ctx.me.starred : []).map((s) => s.full_name));
+    append(root, h("ul", { class: "explore-list" }, list.map((p) => {
+      const member = ctx.projects.some((x) => x.full_name === p.full_name);
+      const mark = member ? M.t("explore.member") : starred.has(p.full_name) ? M.t("explore.starred") : null;
+      return h("li", null, h("a", { class: "explore-card", href: projectLink(p.full_name, member ? "inbox" : "overview"), "data-full-name": p.full_name },
+        projectMark(p.full_name, p.name, member ? (ctx.projectViews || {})[p.full_name] : null, "small"),
+        h("span", { class: "explore-name" }, h("strong", null, p.name), h("small", null, p.full_name)),
+        mark ? h("span", { class: "explore-mark" }, mark) : null));
+    })));
+  }
+
+  // What a dashed tab is, after its name: on the tab for a screen reader, in the tabs menu for all.
+  const outsiderSaid = (p) => (p.starred ? M.t("tabs.outsider_starred_said") : M.t("tabs.outsider_said"));
+  // Why `PATCH /me` refused a `starred` list (§5.1), in the reader's words.
+  const STAR_REFUSED = {
+    not_public: () => M.t("tabs.star_refused.not_public"),
+    member: () => M.t("tabs.star_refused.member"),
+    duplicate: () => M.t("tabs.star_refused.duplicate"),
+    too_many: () => M.t("tabs.star_refused.too_many"),
+  };
+
+  // The star's button: the tab stays, unstarred, for this session; a refusal leaves the star
+  // and says why. Refused as `member`, the human is one now: /me again makes it a member's tab.
+  function unstarTab(ctx, p, again) {
+    M.tabs.unstar(ctx, p).then(() => {
+      renderSwitcher(ctx);
+      tabsChanged(ctx);
+      const nav = document.getElementById("header").querySelector("nav.switcher");
+      const link = nav && Array.from(nav.querySelectorAll("a")).find((a) => a.getAttribute("data-outsider") === p.full_name);
+      if (link) link.focus();
+      tabsSaid(M.t("tabs.unstarred", { name: p.name }));
+    }, (err) => {
+      const refused = starRefused(err);
+      if (again) again();
+      tabsSaid(M.t("tabs.unstar_failed", { name: p.name, reason: refused.reason }));
+      if (refused.why === "member" && ctx.refreshCounts) ctx.refreshCounts().catch(() => {});
+    });
+  }
+  // A refused `starred` list (§5.1): its field's reason, and the reason in words.
+  function starRefused(err) {
+    const fields = err && err.code === "invalid" && err.details && err.details.fields;
+    const why = fields && fields.starred;
+    const hidden = err && err.details && Number(err.details.hidden) > 0 ? Number(err.details.hidden) : 0;
+    const reason = why === "too_many" && hidden ? M.t("tabs.star_refused.too_many_hidden", { hidden })
+      : Object.prototype.hasOwnProperty.call(STAR_REFUSED, why || "") ? STAR_REFUSED[why]()
+      : (err && err.message) || "";
+    return { why, reason };
+  }
+  // The empty star on this session's own tab: `starred` again whole with the project's id last
+  // (§5.1); the tab is then a starred one among the tabs. A refusal leaves the tab unstarred and
+  // says why; refused as `member`, /me is read again, as for the unstar.
+  function starTab(ctx, p, again) {
+    M.tabs.star(ctx, p).then(() => {
+      renderSwitcher(ctx);
+      tabsChanged(ctx);
+      const nav = document.getElementById("header").querySelector("nav.switcher");
+      const link = nav && Array.from(nav.querySelectorAll("a")).find((a) => a.getAttribute("data-outsider") === p.full_name);
+      if (link) link.focus();
+      tabsSaid(M.t("tabs.starred_now", { name: p.name }));
+    }, (err) => {
+      const refused = starRefused(err);
+      if (again) again();
+      tabsSaid(M.t("tabs.star_failed", { name: p.name, reason: refused.reason }));
+      if (refused.why === "member" && ctx.refreshCounts) ctx.refreshCounts().catch(() => {});
+    });
   }
 
   // Dragging a tab onto another puts it there: before the tab dropped on,
@@ -1358,6 +1873,7 @@ window.Maity = window.Maity || {};
     marked: null,
     start(e, id) {
       dragTab.id = id;
+      dragTab.redraw = null;
       if (e.dataTransfer) {
         e.dataTransfer.effectAllowed = "move";
         try { e.dataTransfer.setData("text/plain", id); } catch (err) { /* the id is kept here too */ }
@@ -1395,11 +1911,26 @@ window.Maity = window.Maity || {};
       if (!id || id === targetId) return;
       e.preventDefault();
       const after = dragTab.pastMiddle(e);
-      const order = M.tabs.open(ctx).map((p) => p.id);
+      const order = M.tabs.placed(ctx).map((p) => p.id);
       const before = after ? order[order.indexOf(targetId) + 1] || null : targetId;
       if (M.tabs.moveBefore(ctx, id, before)) tabsMoved(ctx, id);
     },
-    end() { dragTab.id = null; dragTab.unmark(dragTab.marked); },
+    // A redraw of the row that came while a tab was dragged (renderSwitcher) runs once the drag ends.
+    redraw: null,
+    end() {
+      dragTab.id = null;
+      dragTab.unmark(dragTab.marked);
+      const redraw = dragTab.redraw;
+      dragTab.redraw = null;
+      if (redraw) redraw();
+    },
+    // The header is drawn anew (another page, a session ended): a drag of the old row is over,
+    // and a redraw it held is the old page's, so neither carries over (A2598).
+    reset() {
+      dragTab.id = null;
+      dragTab.unmark(dragTab.marked);
+      dragTab.redraw = null;
+    },
   };
 
   // The keyboard's way, and the one without a drag (WCAG 2.5.7): Alt+Shift
@@ -1417,7 +1948,7 @@ window.Maity = window.Maity || {};
   function tabsMoved(ctx, id) {
     renderSwitcher(ctx);
     tabsChanged(ctx);
-    const order = M.tabs.open(ctx);
+    const order = M.tabs.placed(ctx);
     const at = order.findIndex((p) => p.id === id);
     const nav = document.getElementById("header").querySelector("nav.switcher");
     const link = nav && Array.from(nav.querySelectorAll("a")).find((a) => a.getAttribute("data-project") === id);
@@ -1435,9 +1966,10 @@ window.Maity = window.Maity || {};
 
   // Beside the row: which projects are tabs, moving the current one, and
   // the row as the account's start set (docs/api.md §5.1 "Start tabs").
+  // For every signed-in human, one without projects too: New project and Explore are in it
+  // (the lead's decision of 2026-11-25).
   function tabsMenu(ctx) {
-    if (!M.tabs.managed(ctx) || !ctx.projects.length) return null;
-    const current = ctx.scope === "project" ? ctx.projects.find((p) => p.full_name === ctx.slug) : null;
+    if (!M.tabs.managed(ctx)) return null;
     const menu = M.menuButton({
       label: M.t("tabs.menu"),
       class: "tabs-menu",
@@ -1445,10 +1977,34 @@ window.Maity = window.Maity || {};
       items: () => {
         const open = M.tabs.open(ctx);
         const closed = ctx.projects.filter((p) => !open.includes(p)).sort((a, b) => a.name.localeCompare(b.name));
-        const at = current ? open.indexOf(current) : -1;
+        // The places a move counts: the member and starred tabs (this session's own stay last).
+        // The current tab is one of them, a starred outsider's included, so Move left/right reach
+        // every tab a drag or Alt+Shift+Arrow moves (cd4fe2ba: nothing is drag-only).
+        const placedTabs = M.tabs.placed(ctx);
+        const current = ctx.scope === "project" ? placedTabs.find((p) => p.full_name === ctx.slug) || null : null;
+        const placed = placedTabs.map((p) => p.id);
+        const at = current ? placed.indexOf(current.id) : -1;
+        // The dashed tabs after the projects, marked as such: the open ones in the row's order,
+        // then the starred ones closed here. Closing one hides it in this browser and sends
+        // nothing: a starred one keeps its star and can be opened again here, this session's
+        // own is gone until its page is opened again.
+        const outsiders = M.tabs.row(ctx).filter((p) => p.outsider).concat(M.tabs.starredClosed(ctx)
+          .sort((a, b) => a.name.localeCompare(b.name)));
+        const shown = M.tabs.row(ctx);
+        const projects = open.concat(closed).length + outsiders.length > 0;
         return [
+          // The actions first, then the projects (the lead's decision of 2026-11-25): a new project
+          // beside the projects, where one looks for it (the owner, 2026-11-10, tsk-c4dz5x6rb2h8; the
+          // "+" menu keeps its entry); Explore, which opens its tab or goes to it, an action and no
+          // switch; and the row as the start set.
+          { label: M.t("view.new_project"), href: "/new", current: ctx.scope === "new" },
+          { label: M.t("tabs.explore"), href: "/explore", current: ctx.scope === "explore" },
+          ctx.projects.length ? { label: M.t("tabs.keep_at_start"), onSelect: () => {
+            M.tabs.keepAsStart(ctx).then(() => tabsSaid(M.t("tabs.kept")), (err) => tabsSaid(M.t("tabs.keep_failed", { reason: err.message })));
+          } } : null,
+          projects ? { separator: true } : null,
           ...open.concat(closed).map((p) => ({
-            label: p.name,
+            label: [p.name, privateMark(p)],
             checkbox: true,
             checked: open.includes(p),
             onSelect: () => {
@@ -1458,14 +2014,24 @@ window.Maity = window.Maity || {};
               tabsSaid(open.includes(p) ? M.t("tabs.closed", { name: p.name }) : M.t("tabs.opened", { name: p.name }));
             },
           })),
+          ...outsiders.map((p) => {
+            const on = shown.some((x) => x.full_name === p.full_name);
+            return {
+              label: [p.name, h("span", { class: "outsider-mark" }, outsiderSaid(p))],
+              checkbox: true,
+              checked: on,
+              onSelect: () => {
+                if (p.starred) M.tabs.setOpen(ctx, p.id, !on);
+                else M.tabs.closeOutsider(ctx, p.full_name);
+                renderSwitcher(ctx);
+                tabsSaid(on ? M.t("tabs.closed", { name: p.name }) : M.t("tabs.opened", { name: p.name }));
+              },
+            };
+          }),
           current && at >= 0 ? { separator: true } : null,
           current && at > 0 ? { label: M.t("tabs.move_left"), onSelect: () => { if (M.tabs.move(ctx, current.id, -1)) tabsMoved(ctx, current.id); } } : null,
-          current && at >= 0 && at < open.length - 1
+          current && at >= 0 && at < placed.length - 1
             ? { label: M.t("tabs.move_right"), onSelect: () => { if (M.tabs.move(ctx, current.id, 1)) tabsMoved(ctx, current.id); } } : null,
-          { separator: true },
-          { label: M.t("tabs.keep_at_start"), onSelect: () => {
-            M.tabs.keepAsStart(ctx).then(() => tabsSaid(M.t("tabs.kept")), (err) => tabsSaid(M.t("tabs.keep_failed", { reason: err.message })));
-          } },
         ].filter(Boolean);
       },
     });
@@ -1474,26 +2040,96 @@ window.Maity = window.Maity || {};
   }
 
   // A row that scrolls shows it: a fade on the side with more entries. Set
-  // on render, on the row's scroll and on a resize or rotation.
+  // on render, on the row's scroll, on a change of the row's own size and on
+  // a resize or rotation. before and
+  // after are the row's start and end: scrollLeft runs from 0 to the end,
+  // negative in a right-to-left row, so its distance from the start is its
+  // size; cue-rtl turns the fade's gradients to the physical sides (app.css).
+  function rightToLeft(el) {
+    return typeof window.getComputedStyle === "function" && window.getComputedStyle(el).direction === "rtl";
+  }
   function updateCue(nav) {
     const more = nav.scrollWidth - nav.clientWidth;
-    nav.classList.toggle("more-before", more > 1 && nav.scrollLeft > 1);
-    nav.classList.toggle("more-after", more > 1 && nav.scrollLeft < more - 1);
+    const at = Math.abs(nav.scrollLeft);
+    nav.classList.toggle("more-before", more > 1 && at > 1);
+    nav.classList.toggle("more-after", more > 1 && at < more - 1);
+    nav.classList.toggle("cue-rtl", more > 1 && rightToLeft(nav));
+  }
+  // The row's own size changes too, with no scroll and no window resize: the state block beside
+  // the tabs grows, a count comes or goes, a narrower box at scrollLeft 0 (review, PR #2115). One
+  // ResizeObserver for every row that has the cue; a row a render replaced is let go on the next
+  // call, so the observer holds no more than the rows of the screen. Without one (an old browser)
+  // the window's resize listener below stays the only one.
+  let cueSized = null;
+  const cueRows = new Set();
+  function watchSize(nav) {
+    if (typeof window.ResizeObserver !== "function") return;
+    if (!cueSized) {
+      cueSized = new window.ResizeObserver((entries) => {
+        entries.forEach((entry) => { if (entry.target.isConnected !== false) updateCue(entry.target); });
+      });
+    }
+    cueRows.forEach((row) => {
+      if (row.isConnected === false) { cueSized.unobserve(row); cueRows.delete(row); }
+    });
+    if (cueRows.has(nav)) return;
+    cueRows.add(nav);
+    cueSized.observe(nav);
   }
   function scrollCue(nav) {
     nav.addEventListener("scroll", () => updateCue(nav), { passive: true });
+    watchSize(nav);
     updateCue(nav);
   }
 
-  // A tab row scrolls sideways on its own when it is wider than the screen;
-  // the current tab is scrolled into it, without moving the page.
+  // A tab row scrolls sideways on its own when it is wider than its room;
+  // the current tab is scrolled into it, without moving the page, clear of
+  // the fade (32px, app.css) so it is not drawn faded. Measured on the screen
+  // (the row's box against the tab's) and moved by the difference, so a
+  // right-to-left row, whose scrollLeft is negative, is served alike; the
+  // browser keeps scrollLeft within the row.
+  const CUE_WIDTH = 32;
+  function intoRow(nav, el) {
+    if (!el || !nav.clientWidth) return;
+    const row = nav.getBoundingClientRect();
+    const tab = el.getBoundingClientRect();
+    if (tab.left < row.left + CUE_WIDTH) nav.scrollLeft += tab.left - (row.left + CUE_WIDTH);
+    else if (tab.right > row.right - CUE_WIDTH) nav.scrollLeft += tab.right - (row.right - CUE_WIDTH);
+  }
   function showCurrent(nav) {
-    const cur = nav && nav.querySelector('[aria-current="page"]');
-    if (!cur || !nav.clientWidth) return;
-    const left = cur.offsetLeft - nav.offsetLeft;
-    const right = left + cur.offsetWidth;
-    if (left < nav.scrollLeft) nav.scrollLeft = Math.max(0, left - 8);
-    else if (right > nav.scrollLeft + nav.clientWidth) nav.scrollLeft = right - nav.clientWidth + 8;
+    if (nav) intoRow(nav, nav.querySelector('[aria-current="page"]'));
+  }
+  // A tab reached with Tab stands in sight too, not under the fade (tsk-dradpje67ak1). Only a
+  // focus the browser would ring (:focus-visible, a keyboard's): a mouse press focuses the tab
+  // between its down and its up, and a row scrolled then put the up on another tab or none, so
+  // the click was lost (review, PR #2115). A browser without :focus-visible scrolls on every focus.
+  function showFocused(nav) {
+    nav.addEventListener("focusin", (e) => {
+      if (e.target === nav) return;
+      let keyboard = true;
+      try { keyboard = e.target.matches(":focus-visible"); } catch (err) { keyboard = true; }
+      if (keyboard) intoRow(nav, e.target.closest("a, button"));
+    });
+  }
+  // A mouse wheel turns the project's tabs (the nav.views in .views-row, a project's own): its up
+  // and down move the row while the row has more that way, and the page as before once the row is
+  // at its end or fits (tsk-dradpje67ak1). Only there: the other rows, All projects' pages among
+  // them, keep the wheel for the page (review, PR #2115).
+  // A trackpad's or a touch's sideways move is the browser's own; Ctrl (a zoom), Shift (the
+  // browser's own sideways wheel), Alt and Meta are left alone.
+  function wheelSideways(nav) {
+    nav.addEventListener("wheel", (e) => {
+      if (e.ctrlKey || e.shiftKey || e.altKey || e.metaKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      const more = nav.scrollWidth - nav.clientWidth;
+      if (more <= 1) return;
+      const rtl = rightToLeft(nav);
+      const step = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? nav.clientWidth : 1);
+      // scrollLeft runs from 0 to the end, negative in a right-to-left row.
+      const at = Math.abs(nav.scrollLeft);
+      if ((step > 0 && at >= more - 1) || (step < 0 && at <= 1)) return;
+      e.preventDefault();
+      nav.scrollLeft += rtl ? -step : step;
+    }, { passive: false });
   }
 
 
@@ -1504,20 +2140,6 @@ window.Maity = window.Maity || {};
     const c = M.notify.projectCount(ctx.projects.find((p) => p.full_name === ctx.slug) || { full_name: ctx.slug });
     const n = route === "inbox" ? c.requests : c.chat;
     return n ? h("span", { class: "count", "aria-label": route === "inbox" ? M.t("header.count.open", { count: n }) : M.t("header.count.unread", { count: n }) }, String(n)) : null;
-  }
-
-  // The project's mentions have no tab (the inbox is the requests alone),
-  // yet the pill counts them (§18.2): while some are unread, a link beside
-  // the tabs leads to them on /notifications, filtered to this project
-  // (tsk-xb7bf1x0h3cy). Filled again with every count read.
-  const mentionsHref = (fullName) => "/notifications?kind=mention&project=" + encodeURIComponent(fullName);
-  function fillMentionNote(ctx, box) {
-    clear(box);
-    const n = M.notify.state.counts
-      ? M.notify.projectCount(ctx.projects.find((p) => p.full_name === ctx.slug) || { full_name: ctx.slug }).mention : 0;
-    box.hidden = !n;
-    if (n) append(box, h("a", { href: mentionsHref(ctx.slug) }, M.t("header.mentions.unread", { count: n })));
-    return box;
   }
 
   // All projects has two pages (the maintainer, tsk-gw59z3w3fenf): the
@@ -1532,6 +2154,10 @@ window.Maity = window.Maity || {};
     { scope: "agents", href: "/agents", label: () => M.t("all.page.agents"), when: (ctx) => ctx.me.kind === "human", count: () => 0 },
     { scope: "all-jour-fixe", href: "/all/jour-fixe", label: () => M.t("all.page.jour_fixe"), count: () => 0 },
     { scope: "all-why", href: "/all/why", label: () => M.t("all.page.why"), count: () => 0 },
+    // One's runners (/runners, the app's own route, so any host works): after Why, nothing
+    // counted on it (the maintainer, tsk-fznk0me1vydz); a human's, as /agents (the hub's runner
+    // routes take a human caller).
+    { scope: "runners", href: "/runners", label: () => M.t("all.page.runners"), when: (ctx) => ctx.me.kind === "human", count: () => 0 },
   ];
   function allCount(page) {
     const n = M.notify.state.counts ? page.count(M.notify.state.counts) : 0;
@@ -1550,10 +2176,10 @@ window.Maity = window.Maity || {};
         const fresh = allCount(page);
         if (fresh) a.appendChild(fresh);
       });
+      // A count that came or went changed the row's width: the fade follows.
+      updateCue(nav);
       return;
     }
-    const note = document.getElementById("header").querySelector(".mention-note");
-    if (note) fillMentionNote(ctx, note);
     nav.querySelectorAll("a").forEach((a) => {
       // dom.h writes a route through M.route.href (a fragment in the fixture), so compare with that.
       const route = NAV.find((n) => a.getAttribute("href") === M.route.href(projectLink(ctx.slug, n.route)));
@@ -1563,6 +2189,8 @@ window.Maity = window.Maity || {};
       const fresh = tabCount(ctx, route.route);
       if (fresh) a.appendChild(fresh);
     });
+    // The fade follows the row's new width; the scroll stays where the reader left it.
+    updateCue(nav);
   }
 
   // The bell follows the counts; an open one stays as it is until closed.
@@ -1579,6 +2207,18 @@ window.Maity = window.Maity || {};
       const profileBox = me ? Array.from(me.children).find((c) => c.querySelector && c.querySelector(".profile-menu")) : null;
       if (me) me.insertBefore(fresh, profileBox || null);
     }
+  }
+
+  // Everything in the header that shows M.notify's counts: the switcher, Chat, the bell, the tabs
+  // and the tab title. After a counts read, the page's own (render) or a later round (refreshCounts).
+  // The title only once the drawing that stands has named its page (render, `titled`): before, the
+  // base is the last page's, and its name would show for a moment (22c5 at #1582).
+  function renderCounts(ctx) {
+    renderSwitcher(ctx);
+    renderChat(ctx);
+    renderBell(ctx);
+    renderTabCounts(ctx);
+    if (titled === renderSeq) document.title = M.notify.title(baseTitle);
   }
 
   // The Chat button follows the counts too, keeping the focus if it had it.
@@ -1620,19 +2260,41 @@ window.Maity = window.Maity || {};
 
   // The counts changed: only the switcher is replaced, so an open State &
   // absence panel and the tab row's scroll position stay as they are.
+  // The counts now often answer just after the page is drawn (tsk-hyfqc0sp2bvc): a redraw keeps a
+  // tab's focus on the same tab, and waits while a tab is dragged, so neither is lost mid-way.
   function renderSwitcher(ctx) {
     const old = document.getElementById("header").querySelector("nav.switcher");
     if (!old) return;
+    if (dragTab.id) { dragTab.redraw = () => renderSwitcher(ctx); return; }
+    // This redraw is the latest (a drop's move included): one held during the drag is not run again.
+    dragTab.redraw = null;
     const fresh = switcher(ctx);
+    // Drawn alike, the row stays: most counts rounds change nothing in it, and a row replaced for
+    // nothing takes a read or a click aimed at the old one along (PR 2201's web-e2e, outsider tab).
+    if (old.drawnAs && fresh.drawnAs === old.drawnAs) return;
+    const active = document.activeElement;
+    const keyOf = (el) => el.getAttribute("data-project") || el.getAttribute("href");
+    const focusedKey = active && active !== old && old.contains && old.contains(active) && active.getAttribute ? keyOf(active) : null;
     const scrolled = old.scrollLeft;
+    M.dom.keepImages(old, fresh);
     old.parentNode.insertBefore(fresh, old);
     old.remove();
     fresh.scrollLeft = scrolled;
     scrollCue(fresh);
+    showFocused(fresh);
+    if (focusedKey) {
+      const again = Array.from(fresh.querySelectorAll("a")).find((a) => keyOf(a) === focusedKey);
+      if (again) again.focus({ preventScroll: true });
+    }
   }
 
   function renderHeader(ctx, current) {
-    const header = clear(document.getElementById("header"));
+    const header = document.getElementById("header");
+    dragTab.reset();
+    // Park what is there, then build. The lockups stay when the link matches;
+    // keepImages moves the other images (switcher logos, the profile) across.
+    const previous = h("div");
+    while (header.firstChild) previous.appendChild(header.firstChild);
     const absence = ctx.scope === "project" ? ctx.project.absence : null;
     const mayConfigure = ctx.scope === "project" && (ctx.canAdmin || ctx.isOwner);
     // Views lead to the project's Settings tab too (the overview's Set the
@@ -1655,7 +2317,8 @@ window.Maity = window.Maity || {};
     });
     // "+": bring someone in, an agent or a person, pair a runner, or a new project (the maintainer,
     // 2026-10-31; the order and the runner, tsk-45fhe2yrwzb7): the agents page with its join, the
-    // invitations page, the runners page with its pairing form, the create form. Humans only.
+    // invitations page, the runners page with its pairing form open (/runners/pair, tsk-raghxwjf3e0e),
+    // the create form. Humans only.
     const add = ctx.me.kind === "human" ? M.menuButton({
       label: M.t("menu.add.label"),
       class: "add-menu",
@@ -1663,7 +2326,7 @@ window.Maity = window.Maity || {};
       items: () => [
         { label: M.t("menu.add.agent"), href: "/agents", current: ctx.scope === "agents" },
         { label: M.t("menu.add.user"), href: "/invite", current: ctx.scope === "invitations" },
-        { label: M.t("menu.add.runner"), href: "/runners", current: ctx.scope === "runners" },
+        { label: M.t("menu.add.runner"), href: "/runners/pair", current: ctx.scope === "runners" },
         // A new project too, since the row of tabs no longer has its own (tsk-hp9gq9rmrdq2).
         { label: M.t("menu.add.project"), href: "/new", current: ctx.scope === "new" },
       ],
@@ -1680,12 +2343,14 @@ window.Maity = window.Maity || {};
         { label: M.t("menu.sign_out"), onSelect: logout },
       ].filter(Boolean),
     });
-    append(header,
+    const brand = keptBrand(previous, true) || brandTitle(true);
+    const fresh = h("div");
+    append(fresh,
       h("div", { class: "bar" },
-        brandTitle(true),
+        brand,
         ctx.scope === "project"
-          ? [projectMark(ctx.slug, ctx.project.name, ctx.project), h("span", { class: "project" }, ctx.project.name)]
-          : h("span", { class: "project" }, ({ new: M.t("header.new"), account: M.t("header.account"), orgs: M.t("header.orgs"), agents: M.t("header.agents"), runners: M.t("header.runners"), invitations: M.t("header.invitations"),
+          ? [projectMark(ctx.slug, ctx.project.name, ctx.project), h("span", { class: "project" }, ctx.project.name, privateMark(ctx.project))]
+          : h("span", { class: "project" }, ({ new: M.t("header.new"), explore: M.t("tabs.explore"), account: M.t("header.account"), orgs: M.t("header.orgs"), agents: M.t("header.agents"), runners: M.t("header.runners"), invitations: M.t("header.invitations"),
             "instance-admin": M.t("header.instance_admin"), observe: M.t("header.observe"), person: M.t("header.person") })[ctx.scope] || M.t("header.all")),
         M.api.source === "fixtures"
           ? h("span", { class: "source", title: M.t("header.fixtures.title") }, M.t("header.fixtures"))
@@ -1693,43 +2358,45 @@ window.Maity = window.Maity || {};
         // (Lead,) Chat, "+", the gear, Notifications, the profile: in one row on a phone too.
         // The Lead button goes in right before Chat once known (renderLead).
         h("span", { class: "me" }, M.notify.chatButton(ctx), add ? add.el : null, settings.el, M.notify.bell(ctx, () => ctx.refreshCounts()), profile.el)),
-      // The projects, and at their right, apart, this project's state and
-      // the owner's absence with the settings that change them.
+      // The projects and their tabs menu.
       h("div", { class: "switcher-row" },
         switcher(ctx),
-        tabsMenu(ctx),
-        ctx.scope === "project"
-          ? h("div", { class: "project-state", role: "group", "aria-label": M.t("header.state_group") },
-            // On a phone the links are one row that scrolls; the state beside it stays in sight
-            // (the maintainer, tsk-m9ew7v609fq0).
-            projectLinkRow(ctx.project),
-            stateBadge(ctx.project.state, ctx.project.state_note),
-            releasedMark(ctx.project),
-            absence ? h("span", { class: "state away", title: absence.scope }, M.t("header.away_until", { time: formatTime(absence.until) })) : null)
-          : null),
+        tabsMenu(ctx)),
       ctx.scope === "project" && ctx.project.state_note ? h("p", { class: "state-note" }, ctx.project.state_note) : null,
-      // The time is in the block above; what holds meanwhile, here.
+      // The time is in the block below; what holds meanwhile, here.
       absence
         ? h("p", { class: "flag absence" }, M.t("header.while_away", { scope: absence.scope }))
         : null,
+      // The project's tabs, and at their right, apart, its links, its state and the owner's
+      // absence, in one line: the tabs take the room the block leaves and scroll in it (the
+      // maintainer, tsk-dradpje67ak1). On a phone the block is a line of its own under the tabs,
+      // in the order the keyboard reaches them.
       ctx.scope === "project"
-        ? h("nav", { class: "views", "aria-label": M.t("header.views") },
-          NAV.filter((item) => offered(ctx, item) && item.tab !== false).map((item) => h("a", {
-            href: projectLink(ctx.slug, item.route),
-            "aria-current": item.route === current ? "page" : null,
-          }, item.label, tabCount(ctx, item.route))))
+        ? h("div", { class: "views-row" },
+          h("nav", { class: "views", "aria-label": M.t("header.views") },
+            NAV.filter((item) => offered(ctx, item) && item.tab !== false).map((item) => h("a", {
+              href: projectLink(ctx.slug, item.route),
+              "aria-current": item.route === current ? "page" : null,
+            }, item.label, tabCount(ctx, item.route)))),
+          h("div", { class: "project-state", role: "group", "aria-label": M.t("header.state_group") },
+            // On a phone the links and the state wrap as one list under the tabs (tsk-v1hb8543hxa1).
+            projectLinkRow(ctx.project),
+            stateBadge(ctx.project.state, ctx.project.state_note),
+            releasedMark(ctx.project),
+            absence ? h("span", { class: "state away", title: absence.scope }, M.t("header.away_until", { time: formatTime(absence.until) })) : null))
         : ALL_PAGES.some((page) => page.scope === ctx.scope)
           ? h("nav", { class: "views", "aria-label": M.t("all.pages") },
-            ALL_PAGES.filter((page) => !page.when || page.when(ctx)).map((page) => h("a", { href: page.href, "aria-current": ctx.scope === page.scope ? "page" : null }, page.label(), allCount(page))))
-          : null,
-      // Not on the Chat tab, the maintainer's choice (tsk-sesdq48m9ewk): its list shows each chat's unread mention as an @
-      // at a glance. The @ covers chat mentions only; those in project messages and on cards stay in the bell and on the
-      // other tabs' line, which is why the maintainer kept the removal (chat 103539).
-      ctx.scope === "project" && current !== "chat" ? fillMentionNote(ctx, h("p", { class: "mention-note" })) : null);
-    header.querySelectorAll("nav").forEach((nav) => { showCurrent(nav); scrollCue(nav); });
+            ALL_PAGES.filter((page) => !page.when || page.when(ctx)).map((page) => h("a", { href: page.href, "aria-current": !ctx.visiting && ctx.scope === page.scope ? "page" : null }, page.label(), allCount(page))))
+          : null);
+    M.dom.keepImages(previous, fresh);
+    while (fresh.firstChild) header.appendChild(fresh.firstChild);
+    header.querySelectorAll("nav").forEach((nav) => { showCurrent(nav); scrollCue(nav); showFocused(nav); });
+    header.querySelectorAll(".views-row nav.views").forEach(wheelSideways);
     const linkRow = header.querySelector(".project-links");
     if (linkRow) scrollCue(linkRow);
     // Whom the Lead button reaches: known at once in a project, read for every project outside one.
+    // A failed lookup draws no button, as where it reaches no one: found() already takes a project
+    // it cannot read as one without leads, so only a fault of its own is let go here.
     header.chatCtx = ctx;
     if (M.leadChat) {
       M.leadChat.found(ctx).then((f) => {
@@ -1745,20 +2412,37 @@ window.Maity = window.Maity || {};
   let settingsFocus = null;
   // What the last save on Settings did, said once on the redrawn tab.
   let settingsSaved = null;
-  // Settings (§16.11): the project's tab at settings for those with
-  // project:admin, one's own at settings/mine for every human member; a
-  // member without the right who opens settings gets settings/mine.
+  // Settings (§16.11): the project's tabs for those with project:admin, General at settings and
+  // the others at settings/<tab>, one's own at settings/mine for every human member. A tab the
+  // reader is not offered (a member without the right at settings) leads to the first one they are.
   M.views.settings = async function (ctx, root, args) {
-    const mine = (args || [])[0] === "mine";
+    const asked = (args || [])[0] || "general";
+    const offeredTabs = SETTINGS_TABS.filter(([key]) => settingsTabOffered(ctx, key));
+    const tabLink = (key) => (key === "general" ? projectLink(ctx.slug, "settings") : projectLink(ctx.slug, "settings", key));
+    // A guard: NAV offers this view only to project:admin and humans, who always have a tab (an
+    // agent without the right gets page not found, as on the one page). Should none be offered,
+    // Mine with its humans-only sentence, never an empty page.
+    if (!offeredTabs.length) offeredTabs.push(SETTINGS_TABS.find(([key]) => key === "mine"));
+    const chosen = offeredTabs.find(([key]) => key === asked);
+    // settings/general is General's longer name; the address is settings.
+    if (!chosen || (args || [])[0] === "general" || (args || []).length > 1) {
+      M.route.go(tabLink(chosen ? chosen[0] : offeredTabs[0][0]), { replace: true });
+      return;
+    }
+    const tab = chosen[0];
     const human = ctx.me.kind === "human";
-    if (!mine && !ctx.canAdmin) { M.route.go(projectLink(ctx.slug, "settings", "mine"), { replace: true }); return; }
-    const tabs = [ctx.canAdmin ? [M.t("settings.tab.project"), projectLink(ctx.slug, "settings"), !mine] : null,
-      human ? [M.t("settings.tab.mine"), projectLink(ctx.slug, "settings", "mine"), mine] : null].filter(Boolean);
     append(root, h("h2", null, M.t("settings.title")),
-      tabs.length > 1 ? h("nav", { class: "settings-tabs", "aria-label": M.t("settings.title") },
-        tabs.map(([label, href, on]) => h("a", { href, "aria-current": on ? "page" : null }, label))) : null);
-    if (mine) {
-      await M.mySettings(ctx, root);
+      offeredTabs.length > 1 ? M.tabBar("settings-tabs", M.t("settings.title"),
+        offeredTabs.map(([key, label]) => [key, tabLink(key), label()]), tab) : null);
+    const saved = settingsSaved ? h("p", { class: "ok", role: "status" }, settingsSaved) : null;
+    settingsSaved = null;
+    if (tab === "mine") {
+      // The owner's absence stands among one's own settings, above leaving the project.
+      const absence = projectPanel(ctx, "mine");
+      append(root, saved);
+      if (human) await M.mySettings(ctx, root, absence);
+      else if (absence) append(root, absence);
+      else await M.mySettings(ctx, root);
       // A member in the restricted-access set who may not change it reads it here: the set's
       // notice links to settings, which leads such a member to settings/mine (§6.1, §19).
       const restricted = ((ctx.project && ctx.project.settings) || {}).restricted_access;
@@ -1767,13 +2451,15 @@ window.Maity = window.Maity || {};
       }
       return;
     }
+    if (tab === "runners") {
+      // Its own reads, refresh and status line; nothing here is saved through projectPanel.
+      await M.projectRunners.tab(ctx, root);
+      return;
+    }
     append(root,
       h("p", { class: "muted" }, M.t("settings.intro")),
-      // The project's runners, no tab of their own any more.
-      h("p", { class: "settings-runners" }, h("a", { href: projectLink(ctx.slug, "runners") }, M.t("settings.runners_link"))),
-      settingsSaved ? h("p", { class: "ok", role: "status" }, settingsSaved) : null,
-      projectPanel(ctx));
-    settingsSaved = null;
+      saved,
+      projectPanel(ctx, tab));
     const wanted = settingsFocus ? Array.from(root.querySelectorAll("input")).find((el) => el.id === settingsFocus) : null;
     settingsFocus = null;
     if (wanted) window.setTimeout(() => wanted.focus(), 0);
@@ -1802,15 +2488,27 @@ window.Maity = window.Maity || {};
 
   // §6.25: a full name that is no project of one's own may be an alias (a
   // rename, a transfer), which the hub answers with the current full name.
-  // Null where nothing moved: the view says what it says.
-  async function movedTo(where, me) {
+  // Null where nothing moved: the view says what it says. An outsider (§2.3) reads the project
+  // view too, and follows its current name to the same view there.
+  // An outsider's project view as this read got it at its current name, kept for the
+  // outsiderContext of the same drawing, which takes it once instead of asking again.
+  let outsideRead = null;
+  const takeOutsideRead = (slug) => {
+    const one = outsideRead && outsideRead.slug === slug ? outsideRead.view : null;
+    outsideRead = null;
+    return one;
+  };
+  async function movedTo(where, me, outsider) {
+    outsideRead = null;
     if (where.scope !== "project" || me.projects.some((p) => p.full_name === where.slug)) return null;
     const view = await M.api.get("/projects/" + M.api.projectPath(where.slug)).catch(() => null);
-    return view && view.full_name && view.full_name !== where.slug && me.projects.some((p) => p.full_name === view.full_name)
+    if (outsider && view && view.full_name === where.slug) outsideRead = { slug: where.slug, view };
+    return view && view.full_name && view.full_name !== where.slug && (outsider || me.projects.some((p) => p.full_name === view.full_name))
       ? projectLink(view.full_name, where.route, ...where.args) : null;
   }
 
-  async function loadContext(where, me, kept) {
+  // `outsider`: the reader is a signed-in human and no member of the project (§2.3).
+  async function loadContext(where, me, kept, outsider) {
     const ctx = {
       me: me.member,
       // A deletion waiting for its mail (§2.9) stands beside the member in GET /me.
@@ -1824,6 +2522,8 @@ window.Maity = window.Maity || {};
       releasedMark,
       ownLinks,
       refresh: render,
+      // A view's own read the drawing started beside the context (mineAhead), once, or null.
+      ahead: takeAhead,
       markSeen: () => {},
       // Once the session ended, a view still drawing starts nothing more.
       every: (ms, fn) => { if (!sessionEnded) timers.push(window.setInterval(fn, ms)); },
@@ -1843,20 +2543,19 @@ window.Maity = window.Maity || {};
         const names = (list) => (list || []).map((p) => p.full_name).join(" ");
         const moved = names(fresh.projects) !== names(ctx.projects);
         ctx.projects = fresh.projects;
-        renderSwitcher(ctx);
-        renderChat(ctx);
-        renderBell(ctx);
-        renderTabCounts(ctx);
+        // A star added or taken off elsewhere (§5.1): the row follows, as for a membership.
+        if (fresh.member && Array.isArray(fresh.member.starred) && ctx.me) ctx.me.starred = fresh.member.starred;
+        renderCounts(ctx);
         if (moved) tabsChanged(ctx);
-        document.title = M.notify.title(baseTitle);
         // While the banner stands, or when `sessions_rev` moved (a sign-in,
         // an end elsewhere): the banner is built again, so an approved
         // session ending elsewhere shows at once (§2.6.5).
-        if (bannerShown || sessionsRev() !== bannerFor) renderBanner(ctx);
+        if (bannerShown || (!bannerWaits && sessionsRev() !== bannerFor)) renderBanner(ctx);
       },
     };
     if (where.scope !== "project") return ctx;
     const mine = me.projects.find((p) => p.full_name === where.slug);
+    if (!mine && outsider) return outsiderContext(ctx, where, kept);
     if (!mine) {
       throw new M.api.ApiError(M.t("error.not_member", { slug: where.slug }), 404, "/me", "not_found");
     }
@@ -1887,11 +2586,78 @@ window.Maity = window.Maity || {};
     return withMembers(ctx, members.items);
   }
 
+  // A public project's member views for a signed-in human who is no member of it (§2.3; the
+  // owner, 2026-11-19; web/context/views.md f461c919): the project and its members, read through
+  // the member routes the hub opens to an outsider, and nothing else; no event feed (`…/events`
+  // is a member's), so no head is read and the views offer no reload on events. No trust, no
+  // role: every control keyed on a right is left out, and the views leave out what a membership
+  // gives at any trust (js/trust.js `outsider`, `writes`). An owner of an agent or a runner in the
+  // project is such a reader too: their owner calls (§2.3) stay with the CLI, none is offered here.
+  // `outsideViews`: the project's views open for them, so a member's name links to its page
+  // (`opensViews`), unlike a group chat read along (js/observe.js). The project is a dashed tab of
+  // this browser session, or its starred tab, and the current one (js/tabs.js visit).
+  async function outsiderContext(ctx, where, kept) {
+    ctx.slug = where.slug;
+    ctx.outsider = true;
+    ctx.outsideViews = true;
+    ctx.trust = null;
+    ctx.role = null;
+    ctx.canAdmin = false;
+    ctx.isOwner = false;
+    ctx.base = "/projects/" + M.api.projectPath(where.slug);
+    ctx.link = (view, ...rest) => projectLink(where.slug, view, ...rest);
+    const known = kept && kept.slug === where.slug ? kept : null;
+    // A project the hub does not let them read (not public, or no such one, which it answers
+    // alike, §2.3) is what it was before: not one of theirs, said as a member's error is.
+    const notMine = (err) => {
+      if (err && err.status === 404) throw new M.api.ApiError(M.t("error.not_member", { slug: where.slug }), 404, err.path || ctx.base, "not_found");
+      throw err;
+    };
+    // The project view movedTo read just now for this drawing, if it did; else read here.
+    const readJustNow = known ? null : takeOutsideRead(where.slug);
+    let project, members;
+    try {
+      [project, members] = await Promise.all([
+        known ? known.project : readJustNow || M.api.get(ctx.base).catch(notMine),
+        known ? known.members : M.api.get(ctx.base + "/members").catch(notMine),
+      ]);
+    } catch (err) {
+      // The project no longer public: its owner of an agent from outside still reads that agent's direct chat (§9.1),
+      // so the Chat tab is made from the chat's item of GET /me/conversations, as Chats does (tsk-ckz2acstt3gz).
+      // Nothing is kept for the next view, whose own reads are then not found as before.
+      const id = (where.args || [])[0];
+      const conv = err.status === 404 && where.route === "chat"
+        ? (await M.api.getAll("/me/conversations?observed=true").catch(() => ({ items: [] }))).items.find((c) => c.kind === "direct"
+          && c.project && c.project.full_name === where.slug && (!id || (c.agent_id || c.id) === id)) : null;
+      if (!conv) throw err;
+      ctx.eventCursor = null;
+      ctx.keptProject = null;
+      M.tabs.visit(ctx, { full_name: where.slug, name: conv.project.name });
+      return fromConversation(ctx, where.slug, conv);
+    }
+    ctx.project = project;
+    ctx.eventCursor = null;
+    ctx.keptProject = { slug: where.slug, project, members };
+    M.tabs.visit(ctx, { full_name: where.slug, name: project.name, id: project.id });
+    return withMembers(ctx, members.items);
+  }
+
+  // A project's member list read once per page drawn (per ctx) for the views outside a project
+  // that need several projects' members: on All projects the Lead button (js/lead-chat.js) reads
+  // every project's members and the inbox (js/inbox.js) those of the projects its requests come
+  // from, so a project with requests was read twice before (tsk-f78z1dvbs26a). The next drawing
+  // has a ctx of its own and reads afresh.
+  const membersDrawn = new WeakMap();
+  M.membersOnce = (ctx, slug) => {
+    let bySlug = membersDrawn.get(ctx);
+    if (!bySlug) { bySlug = new Map(); membersDrawn.set(ctx, bySlug); }
+    if (!bySlug.has(slug)) bySlug.set(slug, M.api.getAll("/projects/" + M.api.projectPath(slug) + "/members"));
+    return bySlug.get(slug);
+  };
   // One project's context inside a view that is not the project's (the
   // global chat, js/chats.js): its project, members and role, its own
   // listeners and no events feed of its own. chatLink builds the links of
   // its chats, so that they stay in that view.
-  M.withMembers = (ctx, members) => withMembers(ctx, members);
   M.projectContext = async (ctx, slug, chatLink) => {
     const mine = ctx.projects.find((p) => p.full_name === slug);
     if (!mine) throw new M.api.ApiError(M.t("error.not_member", { slug }), 404, "/me", "not_found");
@@ -1905,6 +2671,40 @@ window.Maity = window.Maity || {};
     pctx.project = project;
     return withMembers(pctx, members.items);
   };
+  // The same for a public project the reader is no member of, where an agent of theirs is (trust
+  // `outside`): the outsider's reads of the dashed tab (outsiderContext), for the direct chat with that
+  // agent on Chats (§9.1, "An outsider's agent and its owner"; tsk-0mm651tfss4a).
+  // `conv`: the chat's item of GET /me/conversations. The owner reads the chat's own routes whether or not
+  // the project is still public (§9.1), the project and its members only while it is: where those reads
+  // fail, the context is made from that item alone (its project, the agent among its participants), so
+  // the chat stays readable and writable (review A2831).
+  M.outsiderProjectContext = async (ctx, slug, chatLink, conv) => {
+    const pctx = Object.assign({}, ctx, {
+      slug, trust: null, role: null, canAdmin: false, isOwner: false, outsider: true, outsideViews: true,
+      base: "/projects/" + M.api.projectPath(slug), listeners: [],
+    });
+    pctx.onEvents = (fn) => { pctx.listeners.push(fn); };
+    pctx.link = (view, ...rest) => (view === "chat" ? chatLink(slug, rest[0]) : projectLink(slug, view, ...rest));
+    try {
+      const [project, members] = await Promise.all([M.api.get(pctx.base), M.api.getAll(pctx.base + "/members")]);
+      pctx.project = project;
+      return withMembers(pctx, members.items);
+    } catch (err) {
+      if (!conv || !conv.project) throw err;
+      return fromConversation(pctx, slug, conv);
+    }
+  };
+  // An outsider's context made from their agent's direct chat, its item of GET /me/conversations, where the project
+  // and its members are not readable: its project, the agent among its participants (review A2831).
+  function fromConversation(pctx, slug, conv) {
+    pctx.project = Object.assign({ state: null }, conv.project, { full_name: slug });
+    const agentId = conv.agent_id || conv.id;
+    const fromItem = (conv.participants || []).filter((p) => p && p.member_id).map((p) => (p.member_id === agentId
+      ? { id: p.member_id, kind: "agent", handle: p.handle, display_name: p.display_name || p.handle || p.member_id, owner_id: pctx.me.id, trust: "outside" }
+      : { id: p.member_id, kind: p.kind || "human", handle: p.handle, display_name: p.display_name || p.handle || p.member_id }));
+    if (!fromItem.some((m) => m.id === agentId)) fromItem.push({ id: agentId, kind: "agent", display_name: conv.title || agentId, owner_id: pctx.me.id, trust: "outside" });
+    return withMembers(pctx, fromItem);
+  }
 
   // Timers belong to one render; the next render stops them.
   let timers = [];
@@ -1926,9 +2726,11 @@ window.Maity = window.Maity || {};
   // the view watches, from someone else, offers a reload. Listeners added
   // with ctx.onEvents get every event, the human's own included.
   // Set by a quiet reload of the inbox, shown once by the next watch().
+  // noteOnce says one line on the next view, such as having left a project.
   let quietNote = null;
+  M.noteOnce = (text) => { quietNote = text; };
 
-  function watch(ctx, where, item, main) {
+  function watch(ctx, where, item, main, countsRead, live) {
     // The inbox count as §18.2 keeps it (counts.inbox, by_project's inbox),
     // which counts the personal requests the list holds; /me's open_requests
     // does not. Until the counts are read: open_requests.
@@ -1936,6 +2738,8 @@ window.Maity = window.Maity || {};
     const openNow = () => (where.scope === "all"
       ? (notified() ? M.notify.state.counts.inbox || 0 : ctx.projects.reduce((n, p) => n + (p.open_requests || 0), 0))
       : (() => { const p = ctx.projects.find((x) => x.full_name === ctx.slug); return p ? (notified() ? M.notify.projectCount(p).requests : p.open_requests) : undefined; })());
+    // Where the count is offered (the inbox), its list was read after the page's own counts read
+    // answered (render): the count starts there, and a later difference is a change.
     let seen = openNow();
     const countLine = h("div");
     const changeLine = h("div");
@@ -1970,7 +2774,10 @@ window.Maity = window.Maity || {};
       }
     }
     const failed = (err) => append(clear(failLine), h("p", { class: "send-status failed" }, M.t("watch.refresh_failed", { message: err.message })));
-    if (notifyError) { append(failLine, h("p", { class: "send-status failed" }, M.t("watch.notifications_failed", { message: notifyError.message }))); notifyError = null; }
+    const notifyFailed = (err) => append(failLine, h("p", { class: "send-status failed" }, M.t("watch.notifications_failed", { message: err.message })));
+    if (notifyError) { notifyFailed(notifyError); notifyError = null; }
+    // The page's own counts read, said here when it fails, also after the page was drawn.
+    countsRead.then((err) => { if (err && live()) notifyFailed(err); });
     // A hidden tab asks nothing; shown again, it reads what it missed.
     let missed = false;
     const poll = () => { missed = false; return counts().then(() => clear(failLine), failed); };
@@ -1980,7 +2787,8 @@ window.Maity = window.Maity || {};
     // updates what counts as seen.
     ctx.markSeen = () => { seen = openNow(); };
 
-    if (where.scope !== "project") return;
+    // An outsider reads no event feed of the project (§2.3): its views read on their own.
+    if (where.scope !== "project" || M.trust.outsider(ctx)) return;
     ctx.onEvents((events) => {
       const theirs = events.filter((e) => !(e.actor && e.actor.member_id === ctx.me.id));
       const texts = [];
@@ -2059,7 +2867,70 @@ window.Maity = window.Maity || {};
   // change them: the next drawing reads afresh.
   // Counted too: a drawing or a read again that began before a write keeps nothing it read.
   let writes = 0;
-  M.onWrite = () => { kept = null; writes += 1; };
+  M.onWrite = (path) => { kept = null; writes += 1; if (M.factorBanner) M.factorBanner.wrote(path); };
+  // Reads one drawing started that the next one may take (tsk-zf3wd9t5gjab): the notifications
+  // head, and Settings → Mine's own read. A drawing that leads on at once (/settings to
+  // settings/mine) would otherwise ask them again. Taken while in flight or answered less than
+  // SHARED_MS ago, and only with no write of this tab, no new session since it was started and
+  // the same session and member as the drawing that takes it (an account switched in another
+  // tab, which keepFresh finds, bumps no epoch); a failed one is not taken. Only a switch takes
+  // one (`reuse`): every other drawing reads afresh, as it reads the session and /me afresh.
+  const SHARED_MS = 2000;
+  // The session and member the drawing that stands drew for (whoOf), set once it read them.
+  let drawnFor = null;
+  const whoOf = (session) => JSON.stringify([session && session.member ? session.member.id : null, session ? session.session_id || null : null]);
+  function shared(answer) {
+    const read = { answer, writes, epoch: M.sessionEpoch || 0, who: drawnFor, done: null, failed: false, taken: false };
+    answer.then(() => { read.done = Date.now(); }, () => { read.done = Date.now(); read.failed = true; });
+    return read;
+  }
+  const takeable = (read) => !!read && !read.failed && read.writes === writes && read.epoch === (M.sessionEpoch || 0)
+    && read.who === drawnFor && (read.done === null || Date.now() - read.done < SHARED_MS);
+  // The notifications head (§18.2) the last drawing waited for.
+  let lastHead = null;
+  // A view's own read started beside the context (aheadRead below), taken once by the view.
+  let ahead = null; // { path, read }
+  function aheadRead(path, reuse) {
+    if (reuse && ahead && ahead.path === path && takeable(ahead.read)) return;
+    const answer = M.api.get(path);
+    answer.catch(() => {});
+    ahead = { path, read: shared(answer) };
+  }
+  function takeAhead(path) {
+    const one = ahead && ahead.path === path ? ahead : null;
+    if (!one) return null;
+    ahead = null;
+    return takeable(one.read) ? one.read.answer : null;
+  }
+  // A drawing that returns before the context (the root and the sign-in, which lead on, the
+  // second factor's own address, a public page's `?report` that leads a member to the Overview)
+  // waits for no head: asked at its boot, one would be wasted, and a visitor's sign-in would ask
+  // one that can only answer 401. The drawing it leads on to asks its own (tsk-zf3wd9t5gjab).
+  function headless(first, firstWhere) {
+    if (first === null || first === "login") return true;
+    const path = M.route.current().path;
+    if (path === "/sign-in/second-factor") return true;
+    return first === "project" && reportLeadsOn(firstWhere, path);
+  }
+  // A public page's Report coming back signed in (`?report`, §16.9) at a page of the project that
+  // has no report form for a member: the project's page and its public views (review of #1681).
+  function reportLeadsOn(where, path) {
+    if (where.scope !== "project" || !M.report || !M.report.asked()) return false;
+    const parts = path.split("/").filter(Boolean);
+    return parts.length === 2 || (parts.length === 3 && ["board", "team", "organisation", "why"].includes(parts[2]));
+  }
+  // The path of Settings → Mine's own read (js/notify-settings.js) where this address draws that
+  // tab: settings/mine, or settings for a human without project:admin, whom the view leads on
+  // to Mine (M.views.settings). Null elsewhere, so no other view pays for it.
+  function mineAhead(where, me) {
+    if (where.scope !== "project" || where.route !== "settings" || !me.member || me.member.kind !== "human") return null;
+    const p = me.projects.find((x) => x.full_name === where.slug);
+    if (!p) return null;
+    const args = where.args || [];
+    const mine = args.length === 1 && args[0] === "mine"
+      || (!args.length || (args.length === 1 && args[0] === "general")) && !M.trust.governs(p);
+    return mine ? "/projects/" + M.api.projectPath(where.slug) + "/me/settings" : null;
+  }
   const keptKey = (session, me) => JSON.stringify([
     session.member && session.member.id, session.second_factor || null, session.session_id || null,
     me.member, me.maintenance || null, me.limit || null,
@@ -2105,16 +2976,89 @@ window.Maity = window.Maity || {};
   // page renders, and again while it stands or when `sessions_rev` moves (a
   // sign-in or an end, §18.2); a sign-in is no bell item to count.
   let bannerFor = null;
+  // The early read (startBannerReads) the banner waits on while `sessions_rev` is not yet known: the
+  // rev the page's counts read brings is the one that read is for, not a move to read again for.
+  let bannerWaits = null;
   let bannerShown = false;
   let bannerSeq = 0;
   const sessionsRev = () => M.notify.state.sessionsRev;
-  function renderBanner(ctx) {
+  // The banner toward an authenticator app (§2.10), under the sign-in banner: a human whose
+  // second factor is the mail. What it stands on is read again after a write of this tab, and
+  // the banner drawn again once that is a minute old or the tab is shown again.
+  let factorSession = null;
+  let factorSeq = 0;
+  function renderFactorBanner(ctx) {
+    if (!M.factorBanner || !ctx.me || ctx.me.kind !== "human") return;
+    const main = document.getElementById("main");
+    const seq = ++factorSeq;
+    const security = /^\/account\/security(?:\/|$)/.test(M.route.current().path);
+    // The banner gone while the focus was in it (Later, or an app enrolled elsewhere): the focus
+    // goes to the page it stood on, not to the document's body (review of #1716).
+    const toPage = () => {
+      if (!main.getAttribute("tabindex")) main.setAttribute("tabindex", "-1");
+      main.focus({ preventScroll: true });
+    };
+    M.factorBanner.banner(factorSession, security, toPage).then((b) => {
+      if (seq !== factorSeq) return;
+      const old = main.querySelector(".factor-banner");
+      // Kept current while it stands: a change made elsewhere ends it on this page too.
+      const watch = (box) => M.factorBanner.keep(box, () => main.contains(box), () => renderFactorBanner(ctx));
+      // The same sentence for the same session: the one standing stays, and with it the
+      // reader's focus (review of #1716).
+      if (old && b && old.factorKey === b.factorKey) { watch(old); return; }
+      const focused = old && document.activeElement && old.contains(document.activeElement) ? document.activeElement.tagName : null;
+      if (old) main.removeChild(old);
+      M.factorBanner.keep(null);
+      if (!b) { if (focused) toPage(); return; }
+      const signin = main.querySelector(".signin-banner");
+      main.insertBefore(b, signin ? signin.nextSibling : main.firstChild);
+      // A changed sentence: the focus moves to the same control in the new one.
+      const same = focused && b.querySelector(focused === "A" ? "a" : "button");
+      if (same) same.focus();
+      watch(b);
+    });
+  }
+  // The two banners' reads, started before the page's view runs (tsk-qw08c8ds214g): they do not
+  // depend on the page, and after the view they waited on all of its reads (the board's 1.2 s).
+  // The banners are still drawn after the view. The sessions' read carries the sessions_rev it
+  // began under: a sign-in or an end meanwhile reads them again (renderBanner).
+  // countsRead: the page's own counts read, which the page no longer waits for (tsk-hyfqc0sp2bvc).
+  // While `sessions_rev` is unknown (the first drawing), the sessions are read once that read
+  // answered, under the rev it brought: read before it, they were read again for that rev (22c5 at
+  // #1582). The banner is drawn after the view, which rarely answers before the counts.
+  function startBannerReads(ctx, countsRead) {
+    if (!ctx.me || ctx.me.kind !== "human") return null;
+    if (M.factorBanner) M.factorBanner.warm(factorSession, /^\/account\/security(?:\/|$)/.test(M.route.current().path));
+    if (!M.sessions) return null;
+    const rev = sessionsRev();
+    if (rev === null && countsRead) {
+      const early = { rev: undefined, known: null, reading: null };
+      early.known = countsRead.then(() => { early.rev = sessionsRev(); });
+      early.reading = early.known.then(() => M.sessions.bannerSessions());
+      early.reading.catch(() => {});
+      return early;
+    }
+    const reading = M.sessions.bannerSessions();
+    reading.catch(() => {});
+    return { rev, reading };
+  }
+  // early: what startBannerReads() began for this render; without it, or with sessions_rev moved
+  // since, the sessions are read now.
+  function renderBanner(ctx, early) {
     if (!M.sessions || !ctx.me || ctx.me.kind !== "human") return; // a human's sessions only
     const main = document.getElementById("main");
     const seq = ++bannerSeq;
     bannerFor = sessionsRev();
+    bannerWaits = null;
+    let reading = null;
+    if (early && early.rev === undefined) {
+      // The early read waits for the page's counts: the banner stands on the rev those bring.
+      reading = early.reading;
+      bannerWaits = early;
+      early.known.then(() => { if (bannerWaits === early) { bannerFor = early.rev; bannerWaits = null; } });
+    } else if (early && early.rev === bannerFor) reading = early.reading;
     const drop = () => { const old = main.querySelector(".signin-banner"); if (old) main.removeChild(old); };
-    M.sessions.banner(ctx, () => render()).then((b) => {
+    M.sessions.banner(ctx, () => render(), reading).then((b) => {
       if (seq !== bannerSeq) return;
       drop();
       bannerShown = !!b;
@@ -2122,8 +3066,9 @@ window.Maity = window.Maity || {};
     });
   }
 
-  // The tab title without its count, and a failed notifications read to say.
+  // The tab title without its count, the drawing that set it, and a failed notifications read to say.
   let baseTitle = "Maity";
+  let titled = 0;
   let notifyError = null;
 
   // Browser notifications run across renders, once per page; the account's
@@ -2138,7 +3083,19 @@ window.Maity = window.Maity || {};
     }
   }
 
+  // A drawing, and the end of its boot's bundle on every way out (review of #1672): a failure
+  // page, the second factor's step, the setup, a window's full page, a visitor's page and a pending
+  // account all return early; their parts end with the drawing, not 15 s later.
   async function render(how) {
+    const boot = { primed: null };
+    try {
+      return await drawing(how, boot);
+    } finally {
+      if (boot.primed) M.api.unprime(boot.primed);
+    }
+  }
+
+  async function drawing(how, boot) {
     const seq = ++renderSeq;
     const wrote = writes;
     const reuse = how === SWITCH && kept && !sessionEnded && kept.epoch === (M.sessionEpoch || 0)
@@ -2151,8 +3108,9 @@ window.Maity = window.Maity || {};
     // takes no click or key any more: an action there (a Revoke) would be
     // answered into a view that is gone, while the new one shows what it read
     // before. Every way out of render() replaces main or renders again.
-    // The hub's own page in <main> (§16.9) counts for this first drawing only, and stays usable
-    // meanwhile: it is what stands if its data cannot be read.
+    // The hub's own page in <main> (§16.9) counts for this first drawing only. A page in the
+    // dashboard's design stands and stays usable meanwhile; any other stays hidden (css/app.css,
+    // `.hub-page`) until it is replaced or 3 s pass. Either is what stands if its data cannot be read.
     const hubPage = !!(main.hasAttribute && main.hasAttribute("data-public-page"));
     if (hubPage) main.removeAttribute("data-public-page");
     // Busy too, for a screen reader; the bar it shows is in css/app.css.
@@ -2165,8 +3123,13 @@ window.Maity = window.Maity || {};
     // page, a failed page, every signed-in drawing).
     if (M.api.session()) M.siteChrome.leave();
     let where = { scope: "unknown" };
+    // The path `where` was parsed from: a click while this drawing waits moves the address on, and
+    // the newer drawing answers it; this one reads the page of its own address, if any (tsk-25x1t18ergxz).
+    let wherePath = null;
     let ctx;
     let keptSlug = null;
+    // The page's own counts read (below): it answers with its failure, or null.
+    let countsRead = null;
     // The invitation's token is in its path: no referrer before this drawing asks anything
     // (GET /maintenance below), also when the tab came here from another view, whose shell had
     // no header for it, and while a maintenance window stands (§16.13).
@@ -2188,27 +3151,52 @@ window.Maity = window.Maity || {};
     // §16.12: the window as the hub has it, read at most once a minute; while it runs, the
     // full page stands instead of the view (heldPage), the sign-in and its step excepted.
     M.maintenance.drawing();
+    // A newer dashboard deployed under this page (js/new-version.js): its band follows the language.
+    if (M.newVersion) M.newVersion.draw();
     // The window and the session are read together (tsk-y8gkq1kvt63c): they were two round trips
     // one after the other. Their answers are handled in the old order, the window first. /me still
     // waits for the session: asked before it, /me fails by design for a session that owes the
     // second factor and for a session cookie that outlived its session.
     // Not for the invitation and registration pages, which read the session themselves (review
     // of #1524): an early read there was one more, and its late answer could still set a language.
-    let first = null;
-    try { first = parseRoute().scope; } catch { /* the drawing below says why */ }
-    const ownRead = (first === "invite" && M.invite) || (first === "register" && M.register);
+    let firstWhere = null;
+    try { firstWhere = parseRoute(); } catch { /* the drawing below says why */ }
+    const first = firstWhere ? firstWhere.scope : null;
+    const ownRead = (first === "invite" && M.invite) || (first === "register" && M.register) || (first === "reset" && M.passwordReset);
+    // The three waves (the window and the session, then /me, then the project's head, project and
+    // members) come in one GET /bootstrap (§5.4, tsk-j591fzgnmspf): the reads below take their
+    // answers from its parts, in the same order and with the same handling; an older hub's 404
+    // leaves them to their own routes. They end once the context is read (below), at the latest
+    // when the drawing returns (render), and serve no read once a newer drawing has started.
+    const primed = reuse || ownRead ? null : M.api.prime(first === "project" ? firstWhere.slug : null, () => seq === renderSeq);
+    boot.primed = primed;
     const early = reuse || ownRead ? null : M.api.get("/auth/session");
     if (early) early.catch(() => {});
+    // The notifications head (§18.2) beside /bootstrap, not after it (tsk-zf3wd9t5gjab): the
+    // context waits for it below, so asked there it came one round trip after the bundle. It is
+    // not a part of the bundle (§5.4 stays as it is). Asked before the session is known, it is
+    // quiet: a visitor's 401 and a 403 of a session that owes the second factor or its setup tell
+    // the page nothing and are dropped where the drawing never reaches the context; so is a 503 of
+    // a running window, which the drawing learns from /maintenance, /bootstrap and /me instead.
+    const bootHead = reuse || ownRead || headless(first, firstWhere) ? null : M.notify.read({ quiet: true });
+    if (bootHead) bootHead.catch(() => {});
     await M.maintenance.fresh();
     if (seq !== renderSeq) return;
     try {
       where = parseRoute();
+      wherePath = M.route.current().path;
       const held = M.maintenance.running();
+      // The reset reads no session: it ends every one and signs nobody in (§2.10).
+      if (where.scope === "reset" && M.passwordReset && !held) { await M.passwordReset.page(main, document.getElementById("header")); return; }
+      // Any other drawing ends the reset's kept link (js/password-reset.js), before any page
+      // returns early: the invitation, registration, a maintenance window's page, the rest.
+      if (M.passwordReset) M.passwordReset.leave();
       if (where.scope === "invite" && M.invite && !held) { M.siteChrome.leave(); await M.invite.page(main, document.getElementById("header"), where.token); return; }
       if (where.scope === "register" && M.register && !held) { await M.register.page(main, document.getElementById("header"), routeNext()); return; }
       let session;
       try {
         session = reuse ? reuse.session : await (early || M.api.get("/auth/session"));
+        factorSession = session && session.session_id || null;
       } catch (err) {
         // The mail's second-factor link in a browser without the session it was sent for (§2.8.8).
         if (err.status === 401 && M.secondFactor && M.secondFactor.isMailLink()) { M.siteChrome.leave(); renderStepElsewhere(main, false); return; }
@@ -2224,20 +3212,19 @@ window.Maity = window.Maity || {};
             M.maintenance.fullPage(main, document.getElementById("header"), { brand: brandTitle(false), tools: themeMenu(), signIn: true });
             return;
           }
-          // A public page of this address, read-only (§16.9); otherwise the login.
-          // A frame of the sign-in drawn before stays until the page is known, then goes.
-          const shown = M.visitor ? await M.visitor.page(main, document.getElementById("header"), where, M.route.current().path, { signedIn: false, brand: brandTitle(false), tools: themeMenu(), live: () => seq === renderSeq }) : false;
-          if (shown) {
-            if (seq === renderSeq) M.siteChrome.leave();
-            return;
-          }
+          // A public page of this address, read-only (§16.9), in the landing's frame as the
+          // sign-in is (js/visitor.js); otherwise the login. A drawing overtaken while it read the
+          // session asks for no page: a click during the first drawing went elsewhere.
+          if (seq !== renderSeq) return;
+          const shown = M.visitor ? await M.visitor.page(main, document.getElementById("header"), where, wherePath, { signedIn: false, brand: brandTitle(false), tools: themeMenu(), live: () => seq === renderSeq }) : false;
+          if (shown) return;
           // The hub's own page in <main> stands when its data could not be read. A dashboard
           // route asks for the sign-in; an address that shows a visitor nothing says so
           // (js/not-found.js), with the sign-in one link away, but only where the hub said it
           // has no page: a read that failed otherwise (null) keeps the sign-in.
           if (seq === renderSeq && !hubPage) {
             if (M.notFound && shown === false && showsVisitorNothing(where)) {
-              M.notFound.page(main, document.getElementById("header"), M.route.current().path, h("div", { class: "bar" }, brandTitle(false, "div"), themeMenu()));
+              M.notFound.page(main, document.getElementById("header"), wherePath, h("div", { class: "bar" }, brandTitle(false, "div"), themeMenu()));
             } else renderLogin(main);
           }
           return;
@@ -2278,34 +3265,91 @@ window.Maity = window.Maity || {};
         renderPending(main);
         return;
       }
+      // The tab's presence for the mail hold (§18.4); js/presence.js decides whether this page sends it.
+      M.presence.start(me);
       if (where.scope === null || where.scope === "login") {
         const next = where.scope === "login" ? routeNext() : null;
         M.route.go(next || (me.projects.length === 1 ? projectLink(me.projects[0].full_name, "inbox") : "/all"), { replace: true });
         return;
       }
-      // Someone else's project may have a public page (§16.9): the reader sees it, read-only,
-      // under their own header. Asked first: a stranger's address touches no member route.
-      if (where.scope === "project" && !me.projects.some((p) => p.full_name === where.slug) && M.visitor) {
+      // A project the reader is no member of. An agent's page (/<owner>/agents/<handle>, no
+      // project: `agents` is never a slug) is its public page (§16.9), read-only under the
+      // reader's own header, asked first: it touches no member route.
+      const stranger = where.scope === "project" && !me.projects.some((p) => p.full_name === where.slug);
+      if (stranger && where.slug.split("/")[1] === "agents" && M.visitor) {
         const head = async () => {
           const own = await loadContext({ scope: "all" }, me);
           own.projectViews = await projectViews(me);
+          // The page shown is none of "All projects": nothing there is current.
+          own.visiting = true;
           if (seq === renderSeq) renderHeader(own, null);
         };
-        if (await M.visitor.page(main, null, where, M.route.current().path, { signedIn: true, head, live: () => seq === renderSeq })) return;
+        if (await M.visitor.page(main, null, where, wherePath, { signedIn: true, head, live: () => seq === renderSeq })) return;
         if (seq !== renderSeq) return;
       }
+      // Any other project: its member views, as far as the hub lets an outsider read them (§2.3;
+      // the owner, 2026-11-19: no separate view for outsiders, and never the stored public page
+      // inside them, not even where the read fails, which says so as any failed page does). The
+      // boot's bundle reads a project's parts for members only (§5.4): the outsider's reads go to
+      // their own routes.
+      const outsider = stranger && where.slug.split("/")[1] !== "agents" && me.member && me.member.kind === "human";
+      if (outsider && primed) M.api.unprime(primed);
+      // The project's own address is its Overview for an outsider, who has no inbox there. A public
+      // page's Report coming back (`?report`) is led on below, as a member's is, to `overview?report`
+      // (URLSearchParams would write `report=`).
+      const bare = outsider && M.route.current().path.split("/").filter(Boolean).length === 2;
+      if (bare && !reportLeadsOn(where, M.route.current().path)) {
+        M.route.go(projectLink(where.slug, "overview") + (M.route.current().query.toString() ? "?" + M.route.current().query.toString() : ""), { replace: true });
+        return;
+      }
       // An earlier address of a project (a rename, a transfer) leads to its current one.
-      const moved = await movedTo(where, me);
+      const moved = await movedTo(where, me, outsider);
       if (seq !== renderSeq) return;
       if (moved) { M.route.go(moved, { replace: true }); return; }
-      // Notifications never stop the page: a failed read is said in the
-      // notice (watch), and the counts stay as /me has them.
+      // A public page's Report signs a reader in and comes back with `?report` (§16.9, §16.8). A member
+      // of the project gets their own view at that address, which has no report form there: the
+      // project's page and its public views lead to the Overview, whose Report opens (review of #1681).
+      // A card's page is the board with its panel, which opens its own.
+      // An outsider's member views have no report form at those addresses either (§2.3): theirs too.
+      if (reportLeadsOn(where, M.route.current().path) && (outsider || me.projects.some((p) => p.full_name === where.slug))) {
+        M.route.go(projectLink(where.slug, "overview") + "?report", { replace: true });
+        return;
+      }
       // The project's own reads are kept only for a switch inside the same project.
       keptSlug = reuse && reuse.project && where.scope === "project" && reuse.project.slug === where.slug ? where.slug : null;
-      const [loaded, views] = await Promise.all([loadContext(where, me, keptSlug ? reuse.project : null), projectViews(me),
-        M.notify.read().catch((err) => { notifyError = err; })]);
+      // The head this drawing reads: the boot's, asked beside /bootstrap; on a switch the last
+      // drawing's while it is fresh (takeable: a drawing that led on to this address), else a new
+      // read. The boot's quiet head that met a 401, a 403, an ended session or a window's 503 is
+      // asked again the usual way, now that the session is known and no running window held the
+      // page: a window that started meanwhile is then told (M.onMaintenance), and its redraw stops
+      // at the full page, before any head. Asked again only for the drawing that stands, or for
+      // the switch that took it; an overtaken drawing's head is asked by the newer one itself.
+      // Another session or member than the last drawing's takes nothing that drawing started.
+      const who = whoOf(session);
+      if (who !== drawnFor) { lastHead = null; ahead = null; drawnFor = who; }
+      let head;
+      if (bootHead) {
+        const again = (err) => err && (err.status === 401 || err.status === 403 || err.code === "aborted" || err.code === "maintenance");
+        head = shared(bootHead.catch((err) => (again(err) && (seq === renderSeq || head.taken) ? M.notify.read() : Promise.reject(err))));
+      } else if (reuse && takeable(lastHead)) { head = lastHead; head.taken = true; }
+      else head = shared(M.notify.read());
+      lastHead = head;
+      // Notifications never stop the page, and hold up only the inbox's list (below): the head
+      // runs beside the page's reads, the page draws with the counts M.notify has so far (until
+      // the first read, /me's), and the header follows when the head answers (tsk-hyfqc0sp2bvc).
+      // A failed head is said in the notice (watch), and the counts stay as they were.
+      countsRead = head.answer.then(() => null, (err) => err);
+      // Settings → Mine's own read beside the context, not after it (tsk-zf3wd9t5gjab).
+      const minePath = mineAhead(where, me);
+      if (minePath) aheadRead(minePath, reuse);
+      const [loaded, views] = await Promise.all([loadContext(where, me, keptSlug ? reuse.project : null, outsider), projectViews(me)]);
       ctx = loaded;
+      // The boot's reads are done: a part nobody asked for (a window read a minute ago) is dropped.
+      if (primed) M.api.unprime(primed);
       ctx.projectViews = views;
+      // At /explore the Explore tab is open, also when the address was opened by a reload or a link;
+      // not by a drawing a newer one overtook (its × may have closed the tab meanwhile).
+      if (where.scope === "explore" && seq === renderSeq) M.tabs.setExplore(ctx, true);
       ctx.followRoute = (fn) => { if (seq === renderSeq) followingRoute = fn; };
       if (seq !== renderSeq) return;
       // What the next switch may start from: read just now, or kept and read again below; nothing
@@ -2315,6 +3359,8 @@ window.Maity = window.Maity || {};
       else if (writes === wrote && kept === reuse) reuse.project = ctx.keptProject || null;
     } catch (err) {
       if (seq !== renderSeq) return;
+      // An address that does not parse, or a page that failed, is no reset either.
+      if (M.passwordReset) M.passwordReset.leave();
       // The page could not load: the header with the lockup stays, the
       // failure stands where the loader stood, with a way to try again.
       M.siteChrome.leave();
@@ -2325,14 +3371,33 @@ window.Maity = window.Maity || {};
     if (seq !== renderSeq) return;
     const item = where.scope === "project" ? NAV.find((n) => n.route === where.route) : null;
     renderHeader(ctx, (item && item.current) || where.route);
+    // The counts that come after the header was drawn: the header shows them at once, while the
+    // view may still be loading. A failed read changed nothing to show (watch says it).
+    countsRead.then((err) => { if (!err && seq === renderSeq) renderCounts(ctx); });
     const empty = where.scope === "all" && !ctx.projects.length;
-    const known = ["all", "all-jour-fixe", "all-why", "new", "account", "orgs", "agents", "runners", "instance-admin", "observe", "notifications", "chats", "person"].includes(where.scope)
-      || (item && own(M.views, item.view || item.route) && offered(ctx, item));
+    const known = ["all", "all-jour-fixe", "all-why", "new", "explore", "account", "orgs", "agents", "runners", "instance-admin", "observe", "notifications", "chats", "person"].includes(where.scope)
+      || (item && own(M.views, item.view || item.route) && (offered(ctx, item)
+        // One chat's own address opens for an outsider in the dashed tab, whose tab is offered only while the
+        // member list names their agent from outside: an isolated one it leaves out, and the chat view then
+        // finds the chat in the hub's list or says there is none (§9.1; review A2832).
+        || (item.route === "chat" && M.trust.outsider(ctx) && ctx.outsideViews === true && !!(where.args && where.args[0]))));
     let viewName = "unknown";
-    if (["all", "all-jour-fixe", "all-why", "new", "account", "orgs", "agents", "runners", "instance-admin", "observe", "notifications", "chats", "person", "invitations"].includes(where.scope)) viewName = where.scope;
+    if (["all", "all-jour-fixe", "all-why", "new", "explore", "account", "orgs", "agents", "runners", "instance-admin", "observe", "notifications", "chats", "person", "invitations"].includes(where.scope)) viewName = where.scope;
     // `section`: a view whose tab stands for another (`current`) keeps its own name here.
     else if (known) viewName = (item && (item.section || item.current)) || where.route;
-    const root = h("section", { class: "view view-" + viewName });
+    // The account's tabs (Organisations among them) and a project's Settings (Project and Mine)
+    // are forms: one reading column (web/context/views.md).
+    const root = h("section", { class: "view view-" + viewName + (["account", "orgs", "settings"].includes(viewName) ? " form-column" : "") });
+    const bannerReads = startBannerReads(ctx, countsRead);
+    // The inbox reads its list after the page's own counts read answered, so that watch's count
+    // starts from counts that are no newer than the list: a request that comes between the two is
+    // in the list, or a change on the next round, never in neither (4hch at #1582). Its header
+    // draws before; every other page does not wait at all, nor does an inbox this member is not
+    // offered (an outsider's, which is not found).
+    if (known && (where.scope === "all" || where.route === "inbox")) {
+      await countsRead;
+      if (seq !== renderSeq) return;
+    }
     try {
       if (empty) {
         // A personal request (§7) reaches its human without a membership:
@@ -2363,6 +3428,8 @@ window.Maity = window.Maity || {};
         await M.views.observe(ctx, root, where);
       } else if (where.scope === "new") {
         await M.views.newProject(ctx, root);
+      } else if (where.scope === "explore") {
+        await exploreView(ctx, root);
       } else if (where.scope === "account") {
         await M.views.account(ctx, root, where.args);
       } else if (where.scope === "orgs") {
@@ -2370,13 +3437,13 @@ window.Maity = window.Maity || {};
       } else if (where.scope === "instance-admin") {
         await M.views.instanceAdmin(ctx, root, where);
       } else if (where.scope === "runners") {
-        await M.views.runners(ctx, root);
+        await M.views.runners(ctx, root, where.args);
       } else if (where.scope === "invitations") {
         await M.views.invitations(ctx, root);
       } else if (where.scope === "agents") {
         await M.views.agentsPage(ctx, root, where.args);
       } else if (where.scope === "person") {
-        await M.views.person(ctx, root, where.handle);
+        await M.views.person(ctx, root, where.handle, where.tab);
       } else if (known) {
         await M.views[item.view || item.route](ctx, root, where.args);
       } else {
@@ -2387,15 +3454,19 @@ window.Maity = window.Maity || {};
       append(clear(root), errorBox(err));
     }
     if (seq !== renderSeq) return;
+    M.dom.keepImages(main, root);
     append(clear(main), root);
     // A view's own tab rows that scroll sideways (the account's, js/account.js), set up now that
     // they are in the page and have a width: the current tab in sight, the fade on the side with more.
     root.querySelectorAll("nav.account-tabs").forEach((nav) => { showCurrent(nav); scrollCue(nav); });
-    renderBanner(ctx);
+    renderBanner(ctx, bannerReads);
+    renderFactorBanner(ctx);
     // Any answer that moves `sessions_rev` builds the banner again, the long-poll's too where
     // it runs (the Notifications page), not only the count round (§2.6.5 "shows at once").
-    ctx.onDispose(M.notify.onSessionsRev(() => { if (seq === renderSeq && sessionsRev() !== bannerFor) renderBanner(ctx); }));
-    watch(ctx, where, known ? item : null, main);
+    ctx.onDispose(M.notify.onSessionsRev(() => { if (seq === renderSeq && !bannerWaits && sessionsRev() !== bannerFor) renderBanner(ctx); }));
+    // Settings → Runners says when the runners changed, as their own route did (runner_ events).
+    const runnersTab = known && !!item && item.route === "settings" && (where.args || [])[0] === "runners";
+    watch(ctx, where, runnersTab ? { watch: /^runner_/, changed: M.t("nav.runners.changed") } : known ? item : null, main, countsRead, () => seq === renderSeq);
     if (reuse) keepFresh(seq, reuse, keptSlug, keptSlug ? null : ctx.keptProject || null);
     let label = M.t("not_found.title");
     if (empty) label = M.t("view.no_projects");
@@ -2405,6 +3476,7 @@ window.Maity = window.Maity || {};
     else if (where.scope === "all-jour-fixe") label = M.t("all.page.jour_fixe");
     else if (where.scope === "all-why") label = M.t("all.page.why");
     else if (where.scope === "new") label = M.t("view.new_project");
+    else if (where.scope === "explore") label = M.t("tabs.explore");
     else if (where.scope === "account") label = M.t("view.account");
     else if (where.scope === "orgs") label = where.args && where.args[0] ? M.t("view.org", { handle: M.orgs.handleOf(where.args[0]) }) : M.t("view.orgs");
     else if (where.scope === "runners") label = M.t("view.runners");
@@ -2415,8 +3487,10 @@ window.Maity = window.Maity || {};
     else if (where.scope === "observe") label = M.t("view.read_along", { slug: where.slug });
     else if (known) label = item.label + " · " + ctx.project.name;
     baseTitle = label + " · Maity";
+    titled = seq;
     document.title = M.notify.title(baseTitle);
-    if (M.notify.state.counts) startBrowserNotifications(ctx);
+    // Browser notifications start once counts are known: the page's read, or an earlier one.
+    countsRead.then(() => { if (seq === renderSeq && M.notify.state.counts) startBrowserNotifications(ctx); });
     setFavicon(where.scope === "project" ? ctx.slug : null, where.scope === "project" ? ctx.project : null);
   }
 
@@ -2459,7 +3533,7 @@ window.Maity = window.Maity || {};
     const again = h("button", { type: "button", class: "primary", onclick: () => { append(clear(document.getElementById("main")), loading()); render(); } }, M.t("page.failed.again"));
     const signIn = err.status === 401
       ? h("button", { type: "button", onclick: () => { M.route.go("/login"); } }, M.t("page.failed.sign_in")) : null;
-    const mark = (file, theme) => h("img", { class: "page-failed-mark brand-mark " + theme, src: "brand/" + file, alt: "", width: "40", height: "40" });
+    const mark = (file, theme) => h("img", { class: "page-failed-mark brand-mark " + theme, src: "brand/" + file + M.assetQuery("brand/" + file), alt: "", width: "40", height: "40" });
     const technical = (text) => h("span", { translate: "no" }, text);
     return h("div", { class: "page-failed", role: "alert" },
       mark("maity-mark-small.svg", "brand-light"), mark("maity-mark-small-dark.svg", "brand-dark"),
@@ -2510,6 +3584,18 @@ window.Maity = window.Maity || {};
     document.getElementById("header").querySelectorAll("nav, .project-links").forEach(updateCue);
     document.querySelectorAll("nav.account-tabs").forEach(updateCue);
   });
+  // The fonts load with font-display: swap, so a view can be drawn in the fallback face first.
+  // Inter is wider: the current tab, brought into sight before it arrived, could end outside its
+  // row (Security at 390 px, tsk-1cs7h9jhww36). Once a face is in, every row that brought its
+  // current tab into sight does so again (the header's and the account's), and the cues follow.
+  if (document.fonts && document.fonts.addEventListener) {
+    document.fonts.addEventListener("loadingdone", () => {
+      const header = document.getElementById("header");
+      header.querySelectorAll("nav").forEach((nav) => { showCurrent(nav); updateCue(nav); });
+      header.querySelectorAll(".project-links").forEach(updateCue);
+      document.querySelectorAll("nav.account-tabs").forEach((nav) => { showCurrent(nav); updateCue(nav); });
+    });
+  }
   M.maintenance.onChange(() => render());
   document.addEventListener("DOMContentLoaded", render);
 })(window.Maity);

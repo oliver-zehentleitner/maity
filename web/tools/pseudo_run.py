@@ -34,13 +34,19 @@ KEPT = {"Afaraf", "العربية", "Deutsch", "English", "français", "日本�
 
 # Names in the fixtures that are also a word of the catalog: as data they would be taken
 # out with the catalog's texts, and then count as a text of the interface.
-FIXTURE_NAMES = {"Reviewer", "OZ Team"}
+# "Tool" is the outsider's public project `stranger/tool` (js/api.js OUTSIDE_TOOL) and the
+# catalog's placements.new.tool.
+FIXTURE_NAMES = {"Reviewer", "OZ Team", "Tool"}
 
 COLLECT = """() => {
   const SKIP = new Set(["SCRIPT", "STYLE", "CODE", "PRE", "KBD", "SAMP", "TIME", "TEMPLATE", "NOSCRIPT"]);
   // translate="no" marks what stays as it is on purpose (an example, a tag, a technical
-  // reason); aria-hidden is decoration such as a monogram, no text anyone reads.
-  const kept = (e) => e.closest('[translate="no"], [aria-hidden="true"]');
+  // reason); aria-hidden is decoration such as a monogram, no text anyone reads. A part with a
+  // lang of its own other than the page's is in another language on purpose: the hub's frame
+  // around a page without a session, written by the instance in its language (§16.7.5).
+  const page = document.documentElement.lang;
+  const other = (e) => { const l = e.closest("[lang]"); return l && l !== document.documentElement && l.getAttribute("lang") !== page ? l : null; };
+  const kept = (e) => e.closest('[translate="no"], [aria-hidden="true"]') || other(e);
   const found = [];
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
@@ -113,7 +119,7 @@ def unmarked(text: str, data: set[str], data_text: str = "") -> bool:
     """A text of the interface the catalog's marks did not reach. What is marked comes out
     first, so a word beside a marked one still counts; each piece of a line composed with
     `·` is judged by itself, a piece as it stands before the stops come off it; data and
-    what has no word are no text. Long pieces are data
+    what has no word are no text, nor is a list of data. Long pieces are data
     also inside a fixture's text, which markup splits into several nodes. An accent without
     a mark is a catalog text with its ends cut off."""
     if text.strip() in data or text.strip() in KEPT:
@@ -128,6 +134,11 @@ def unmarked(text: str, data: set[str], data_text: str = "") -> bool:
         if any(c in ACCENTED for c in piece):
             continue
         if piece in KEPT or piece in check.NOT_PROSE or (len(piece.split()) > 2 and " ".join(piece.split()) in data_text):
+            continue
+        # A list of data, as `M.fmt.list` joins it (an untitled chat named after its people):
+        # data, when every item is.
+        items = [x.strip() for x in piece.split(", ")]
+        if len(items) > 1 and all(x in data for x in items):
             continue
         return True
     return False

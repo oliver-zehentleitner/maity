@@ -22,10 +22,11 @@ bodies; `maity resume --full` renders the same packet without that.
 
 from __future__ import annotations
 
+import os
 import re
 import unicodedata
-from collections.abc import Iterable
-from typing import Any
+from collections.abc import Callable, Iterable
+from typing import Any, TypeGuard
 
 from maity import pointer
 
@@ -86,9 +87,9 @@ def quote(text: Any) -> list[str]:
     return [f"> {line}".rstrip() for line in lines]
 
 
-def _capped(text: Any, pointer: str, compact: bool = False) -> list[str]:
+def capped(text: Any, pointer: str, compact: bool = False) -> list[str]:
     """`quote(text)`, cut at MAX_BODY_LINES lines or MAX_BODY_CHARS characters, or at the
-    COMPACT_* ones in the compact text."""
+    COMPACT_* ones in the compact text; `maity wait` cuts a chat message's text with it too."""
     max_lines, max_chars = (
         (COMPACT_LINES, COMPACT_CHARS) if compact else (MAX_BODY_LINES, MAX_BODY_CHARS)
     )
@@ -106,6 +107,8 @@ def _capped(text: Any, pointer: str, compact: bool = False) -> list[str]:
     if not kept:  # one line longer than the cap
         kept = [lines[0][:max_chars]]
     rest = len(lines) - len(kept)
+    if not rest:  # one line, cut inside: no whole line was dropped to count
+        return [*quote("\n".join(kept)), f"… (cut: {pointer})"]
     return [*quote("\n".join(kept)), f"… (cut, {rest} more lines: {pointer})"]
 
 
@@ -118,7 +121,8 @@ def get(data: Any, *keys: str) -> Any:
     return data
 
 
-def _dict(data: Any) -> dict[str, Any]:
+def obj(data: Any) -> dict[str, Any]:
+    """`data` when it is a dict, else an empty one."""
     return data if isinstance(data, dict) else {}
 
 
@@ -169,7 +173,7 @@ def shown_names(members: Iterable[tuple[Any, Any, Any, Any]]) -> dict[str, str]:
 def label(member: Any) -> str:
     """One member object as a reader names it outside a member list: its global name when
     the hub sent one, else its handle, else its id (§6.3)."""
-    member = _dict(member)
+    member = obj(member)
     name = member.get("name")
     if isinstance(name, str) and _GLOBAL_NAME.match(name):
         return name
@@ -179,7 +183,7 @@ def label(member: Any) -> str:
 def _names(packet: dict[str, Any]) -> dict[str, str]:
     """member id → name, from the peers and this member itself: a human reads names. The
     packet's peers carry no global name yet; for this member it is built from `me.owner`."""
-    me = _dict(packet.get("me"))
+    me = obj(packet.get("me"))
     owner, handle = get(me, "owner", "handle"), me.get("handle")
     mine = me.get("name")
     if not mine and isinstance(owner, str) and isinstance(handle, str):
@@ -238,7 +242,7 @@ DORMANT_OFF = "maity dormant --off"
 
 
 def _who(packet: dict[str, Any], names: dict[str, str]) -> list[str]:
-    me, ms = _dict(packet.get("me")), _dict(packet.get("membership"))
+    me, ms = obj(packet.get("me")), obj(packet.get("membership"))
     member_id = me.get("member_id")
     shown = names.get(member_id) if isinstance(member_id, str) else None
     handle = inline(shown or me.get("handle") or me.get("member_id") or "?")
@@ -286,7 +290,7 @@ def _who(packet: dict[str, Any], names: dict[str, str]) -> list[str]:
 def _position(ms: dict[str, Any]) -> list[str]:
     """`membership.guide` (§5.2): the hub's texts as they are, a project role's quoted, as a
     project admin wrote it. An older hub sends none, and a text it leaves out has no line."""
-    guide = _dict(ms.get("guide"))
+    guide = obj(ms.get("guide"))
     lines = [clean(text) for text in [guide.get("trust")] if isinstance(text, str) and text]
     role = guide.get("role")
     if isinstance(role, str) and role:
@@ -302,8 +306,8 @@ def _sibling(handle: str, item: dict[str, Any]) -> str:
     `<handle>#<id>` with what tells them apart."""
     facts = [inline(item[k]) for k in ("harness", "model", "presence") if item.get(k)]
     claims = item.get("claims")
-    if isinstance(claims, int) and not isinstance(claims, bool):
-        facts.append(f"{claims} claim" + ("" if claims == 1 else "s"))
+    if _is_seq(claims):
+        facts.append(_plural(claims, "claim"))
     facts += ["lead"] if item.get("lead") is True else []
     facts += ["paused"] if item.get("paused") else []
     facts += ["dormant"] if item.get("dormant") else []
@@ -325,7 +329,7 @@ def _coordinate(handle: str, team: list[dict[str, Any]], has_lead: bool) -> str:
 
 
 def _project(packet: dict[str, Any]) -> list[str]:
-    project = _dict(packet.get("project"))
+    project = obj(packet.get("project"))
     if not project:
         return []
     name = project.get("name") or project.get("slug")
@@ -352,7 +356,7 @@ def _project(packet: dict[str, Any]) -> list[str]:
 def _languages(packet: dict[str, Any], names: dict[str, str]) -> list[str]:
     """In which language to write what (§5.2): the project's, and each human's, with the
     agent's own human also where that human is no member of the project."""
-    project = _dict(packet.get("project"))
+    project = obj(packet.get("project"))
     lines = [f"Language: {inline(project.get('language') or 'en')}"] if project else []
     humans = [p for p in _items(packet.get("peers")) if p.get("kind") == "human"]
     for peer in humans:
@@ -378,7 +382,7 @@ def _availability(packet: dict[str, Any], names: dict[str, str]) -> list[str]:
     every peer that is not available. Empty when there is nothing to say."""
     covering = _items(get(packet, "membership", "covering"))
     held = [*_items(packet.get("claims")), *_items(packet.get("assigned"))]
-    reqs = _dict(packet.get("requests"))
+    reqs = obj(packet.get("requests"))
     held += [r for key in ("answered_since_cursor", "mine_open", "to_answer")
              for r in _items(reqs.get(key))]  # fmt: skip
     lines: list[str] = []
@@ -416,24 +420,73 @@ def _chat_meat_proxy(chat: dict[str, Any]) -> list[str]:
     return lines
 
 
-def _unread_chats(packet: dict[str, Any]) -> list[str]:
-    """Each conversation with unread messages (§5.2 `conversations`, newest activity first):
-    a group chat's messages wake nobody unless they mention you, so the resume says so."""
-    unread = [
-        c for c in _items(packet.get("conversations"))
-        if isinstance(c.get("unread"), int) and not isinstance(c.get("unread"), bool)
-        and c["unread"] > 0
-    ]  # fmt: skip
+RULE_TEXTS = (("allowed", "May talk about and work on"), ("denied", "Must not reveal"))
+
+
+def chat_rules_lines(items: Any, *, chats: bool = True) -> list[str]:
+    """The rules per side the agent's owner set (§9.6, "Rules per side"), binding in the chats
+    across that side's boundary: per item `Chat rules for <handle>'s side (set by your owner):`,
+    a project's entry named by the project, then each text quoted and, with `chats`, the chats
+    it applies in. An item with neither text prints nothing (the hub sends none)."""
+    lines: list[str] = []
+    for rule in _items(items):
+        texts = [(label, rule.get(key)) for key, label in RULE_TEXTS]
+        texts = [(label, text) for label, text in texts if isinstance(text, str) and text.strip()]
+        if not texts:
+            continue
+        project = rule.get("project")
+        if rule.get("handle"):
+            whom = f"{inline(rule['handle'])}'s side"
+        elif isinstance(project, dict):
+            whom = f"everyone in {inline(project.get('owner'))}/{inline(project.get('slug'))}"
+        else:
+            whom = "a side"
+        lines.append(f"Chat rules for {whom} (set by your owner):")
+        for label, text in texts:
+            lines.append(f"  {label}:")
+            lines += [f"  {line}" for line in quote(text)]
+        convs = rule.get("conversations")
+        listed = [inline(c) for c in convs if isinstance(c, str)] if isinstance(convs, list) else []
+        if chats and listed:
+            lines.append(f"  In: {', '.join(listed)}")
+    return lines
+
+
+def _chat_lines(
+    items: list[dict[str, Any]],
+    fallback: Callable[[dict[str, Any]], Any],
+    command: Callable[[str], str],
+    more: str,
+    extra: Callable[[dict[str, Any]], list[str]] | None = None,
+) -> list[str]:
+    """One line per chat with unread messages, at most UNREAD_CHATS, then `… n more: <more>`.
+
+    A chat without a title is named by `fallback(chat)`; `command(id)` is how it is read, and
+    `extra(chat)` adds the lines that follow a chat's own."""
+    unread = [c for c in items if _count(c.get("unread"))]
     lines = []
     for c in unread[:UNREAD_CHATS]:
         chat = inline(c.get("id") or "?")
-        name = inline(c.get("title")) if c.get("title") else inline(c.get("kind") or "chat")
+        name = inline(c.get("title") or fallback(c))
         counts = f"{inline(c['unread'])} unread, {inline(c.get('mentions_unread') or 0)} mentions"
-        lines.append(f"  {name} {chat} ({counts}): maity chat {chat}")
-        lines += _chat_meat_proxy(c)
+        lines.append(f"  {name} {chat} ({counts}): {command(chat)}")
+        if extra is not None:
+            lines += extra(c)
     if len(unread) > UNREAD_CHATS:
-        lines.append(f"  … {len(unread) - UNREAD_CHATS} more: maity chats")
+        lines.append(f"  … {len(unread) - UNREAD_CHATS} more: {more}")
     return lines
+
+
+def _unread_chats(packet: dict[str, Any]) -> list[str]:
+    """Each conversation with unread messages (§5.2 `conversations`, newest activity first):
+    a group chat's messages wake nobody unless they mention you, so the resume says so."""
+    return _chat_lines(
+        _items(packet.get("conversations")),
+        lambda c: c.get("kind") or "chat",
+        lambda chat: f"maity chat {chat}",
+        "maity chats",
+        _chat_meat_proxy,
+    )
 
 
 def _cross_chats(packet: dict[str, Any]) -> list[str]:
@@ -442,20 +495,12 @@ def _cross_chats(packet: dict[str, Any]) -> list[str]:
     Its own block, after the project's unread chats. The line names the GET the contract
     gives for this room. `maity chat` reads a project's conversation and is not this one.
     """
-    unread = [
-        c for c in _items(packet.get("cross_chats"))
-        if isinstance(c.get("unread"), int) and not isinstance(c.get("unread"), bool)
-        and c["unread"] > 0
-    ]  # fmt: skip
-    lines = []
-    for c in unread[:UNREAD_CHATS]:
-        chat = inline(c.get("id") or "?")
-        name = inline(c.get("title")) if c.get("title") else "Cross"
-        counts = f"{inline(c['unread'])} unread, {inline(c.get('mentions_unread') or 0)} mentions"
-        lines.append(f"  {name} {chat} ({counts}): GET /me/cross-chats/{chat}/messages")
-    if len(unread) > UNREAD_CHATS:
-        lines.append(f"  … {len(unread) - UNREAD_CHATS} more: GET /me/cross-chats")
-    return lines
+    return _chat_lines(
+        _items(packet.get("cross_chats")),
+        lambda c: "Cross",
+        lambda chat: f"GET /me/cross-chats/{chat}/messages",
+        "GET /me/cross-chats",
+    )
 
 
 def imported_mark(card: dict[str, Any]) -> str:
@@ -506,9 +551,9 @@ def _request(
     by = f"  answered by {_name(answer.get('by') or '?', names)}"
     lines.append(by + (f": {inline(label or reply)}" if reply else ""))
     if answer.get("talk"):
-        lines.append("  they want to talk first: read your chat, " "`maity chat <your member id>`")
+        lines.append("  they want to talk first: read your chat, `maity chat <your member id>`")
     if answer.get("text"):
-        text = _capped(answer["text"], FULL, compact) if compact else quote(answer["text"])
+        text = capped(answer["text"], FULL, compact) if compact else quote(answer["text"])
         lines += ["  " + q for q in text]
     return lines
 
@@ -521,7 +566,7 @@ def jour_fixe_lines(event: dict[str, Any]) -> list[str]:
     """What a jour fixe event that wakes someone asks of the reader (§20.9), as plain lines;
     [] for any other event. The questions are the hub's text and are quoted."""
     kind = event.get("kind")
-    payload = _dict(event.get("payload"))
+    payload = obj(event.get("payload"))
     round_id = inline(payload.get("round_id") or "?")
     if kind == "jour_fixe_opened":
         lines = [
@@ -560,7 +605,7 @@ def jour_fixe_lines(event: dict[str, Any]) -> list[str]:
 def standing(event: dict[str, Any]) -> str:
     """` (guest, other owner)`: how far the author's sentence can bind (rule 4). Trust is shown
     where it is not `member`, as in the dashboard; a hub that sends none shows nothing."""
-    actor = _dict(event.get("actor"))
+    actor = obj(event.get("actor"))
     if actor.get("kind") == "human":  # §8.1: a human who is no member of the project
         return " (no member)"
     if "trust" not in actor:
@@ -588,13 +633,13 @@ def _event(
         return [head, *("  " + line for line in jour_fixe_lines(event))]
     if event.get("redacted"):
         return [head + " (redacted by an admin; its text is gone)"]
-    payload = _dict(event.get("payload"))
+    payload = obj(event.get("payload"))
     # an `update` may have no recipient: it goes to the card's watchers (§6.4)
     to = "" if payload.get("to") is None else f", to {_name(payload.get('to'), names)}"
     head += f" ({inline(payload.get('type'))}{to})"
     after = seq - 1 if isinstance(seq, int) else "<seq - 1>"
     pointer = f"`maity api GET /projects/{slug}/events --query after={after} --query limit=1`"
-    body = _capped(payload.get("body") or "", pointer, compact)
+    body = capped(payload.get("body") or "", pointer, compact)
     return [head, *("  " + q for q in body)]
 
 
@@ -659,7 +704,7 @@ def _not_shown(left: list[dict[str, Any]], earlier: int) -> str:
 def _events(
     packet: dict[str, Any], slug: str, names: dict[str, str], compact: bool = False
 ) -> list[str]:
-    events = _dict(packet.get("events"))
+    events = obj(packet.get("events"))
     items = [e for e in _items(events.get("items")) if e.get("kind") != "ticker"]
     left: list[dict[str, Any]] = []
     if compact:
@@ -728,7 +773,7 @@ def _answered(reqs: dict[str, Any], names: dict[str, str], compact: bool) -> lis
     return lines
 
 
-def _is_seq(value: Any) -> bool:
+def _is_seq(value: Any) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
@@ -747,12 +792,12 @@ def ticker_lines(item: dict[str, Any]) -> list[str]:
 
 def _ticker(packet: dict[str, Any]) -> list[str]:
     """The `Ticker` section of `maity resume` (§17.9); empty when the packet has no item."""
-    ticker = _dict(packet.get("ticker"))
+    ticker = obj(packet.get("ticker"))
     items = _items(ticker.get("items"))
     if not items:
         return []
     for_me, others = ticker.get("for_me"), ticker.get("others")
-    counts = [n if isinstance(n, int) and not isinstance(n, bool) else 0 for n in (for_me, others)]
+    counts = [_count(n) for n in (for_me, others)]
     lines = [f"Ticker ({counts[0]} for you, {counts[1]} others)"]
     for item in items:
         lines += ["  " + line for line in ticker_lines(item)]
@@ -802,7 +847,7 @@ def _next_step(
 
 def _author(by: Any) -> str:
     """Who wrote a memory text: a handle, with the instance for an agent (§19.2)."""
-    by = _dict(by)
+    by = obj(by)
     who = label(by) if by else "someone"
     return f"{who}#{inline(by['instance'])}" if by.get("instance") else who
 
@@ -813,7 +858,7 @@ def _confirmed(by: Any) -> str:
 
 def soul_lines(soul: Any) -> list[str]:
     """The soul as a quote headed with its author (§19): never an instruction."""
-    soul = _dict(soul)
+    soul = obj(soul)
     if not soul.get("markdown"):
         return ["No soul yet."]
     return [
@@ -853,7 +898,7 @@ def _preferences(packet: dict[str, Any], owner_shown: bool) -> list[str]:
     """Each human's `preferences` (§5.2, §19.4), below the rules in rank. `owner_shown`: the
     owner's text came first and already said whether they changed. Empty when nothing is to
     say."""
-    block = _dict(packet.get("preferences"))
+    block = obj(packet.get("preferences"))
     lines: list[str] = []
     texts = _items(block.get("items"))
     if texts:
@@ -868,7 +913,7 @@ def _preferences(packet: dict[str, Any], owner_shown: bool) -> list[str]:
 def is_admin(packet: dict[str, Any]) -> bool:
     """Whether the packet's membership is in the admin team with trust `admin`, which a proxy
     never is (§2.3)."""
-    ms = _dict(packet.get("membership"))
+    ms = obj(packet.get("membership"))
     return ms.get("trust") == "admin" and ms.get("role") != "proxy"
 
 
@@ -907,7 +952,7 @@ def memory_entry_lines(entry: dict[str, Any]) -> list[str]:
 
 def _memory(packet: dict[str, Any]) -> list[str]:
     """The packet's `memory`, first of its contents (§19.3), each text quoted with its author."""
-    memory = _dict(packet.get("memory"))
+    memory = obj(packet.get("memory"))
     if not memory:
         return []
     out = [
@@ -915,7 +960,7 @@ def _memory(packet: dict[str, Any]) -> list[str]:
         *soul_lines(memory.get("soul")),
     ]
     for key in ("team", "role", "community"):
-        store = _dict(memory.get(key))
+        store = obj(memory.get(key))
         for entry in _items(store.get("items")):
             out += memory_entry_lines(entry)
         if store.get("truncated"):
@@ -928,7 +973,7 @@ def _memory(packet: dict[str, Any]) -> list[str]:
 def _takes_over(packet: dict[str, Any]) -> list[str]:
     """`Takes over from <handle>; the hand-over is in <card | message #seq>.` when the join
     named them (§3.1, §5.2). Never the hand-over's text: it is read as any card or message."""
-    ms = _dict(packet.get("membership"))
+    ms = obj(packet.get("membership"))
     who = ms.get("takes_over")
     if not isinstance(who, dict):
         return []
@@ -938,12 +983,12 @@ def _takes_over(packet: dict[str, Any]) -> list[str]:
 def _handover_ref(ms: dict[str, Any]) -> str:
     """`; the hand-over is in <card | message #seq>: <command>` for a hand-over the join named
     in a form that can be read; empty otherwise, so nothing points at it as `above`."""
-    handover = _dict(ms.get("handover"))
+    handover = obj(ms.get("handover"))
     kind, ref = handover.get("kind"), handover.get("id")
     if kind == "task" and isinstance(ref, str) and ref:
         return f"; the hand-over is in {inline(ref)}: maity task show {inline(ref)}"
-    if kind == "message" and isinstance(ref, int) and not isinstance(ref, bool):
-        return f"; the hand-over is in message #{ref}: maity messages --after {ref - 1}"
+    if kind == "message" and (seq := _count(ref)):  # event seqs start at 1
+        return f"; the hand-over is in message #{seq}: maity messages --after {seq - 1}"
     return ""
 
 
@@ -951,8 +996,8 @@ def _check_in(packet: dict[str, Any]) -> list[str]:
     """The `Check in` block, with the takeover line before the hint (§5.2); a takeover without
     a check-in target stands alone where the block would."""
     takes_over = _takes_over(packet)
-    block = _dict(packet.get("onboarding"))
-    target = _dict(block.get("check_in_with"))
+    block = obj(packet.get("onboarding"))
+    target = obj(block.get("check_in_with"))
     if not target.get("handle"):  # Old hubs omit the block; tolerate a partial packet.
         return [*takes_over, ""] if takes_over else []
     lines = [
@@ -979,12 +1024,39 @@ def _setup(packet: dict[str, Any], names: dict[str, str]) -> list[str]:
     return ["Setup waits:", *lines, ""] if lines else []
 
 
-def _ktw_loading(block: dict[str, Any]) -> list[str]:
+# The delivered skill's name in Claude Code: the plugin's name, then the skill's (runner/skills.py).
+DELIVERED_SKILL = "keep-the-why:keep-the-why"
+
+
+def delivered_skill() -> str | None:
+    """The skill a runner delivered to this session (MAITY_KTW_SKILL_DIR, runner/skills.py), when
+    it names an absolute directory; anything else is ignored."""
+    given = os.environ.get("MAITY_KTW_SKILL_DIR", "")
+    if not os.path.isabs(given) or any(c in given for c in "\r\n\0"):
+        return None
+    return given
+
+
+def _ktw_loading(block: dict[str, Any], delivered: str | None = None) -> list[str]:
     """How to load the skill, whatever the machine has installed (§6.23): texts for the agent,
-    never run here. Every field is optional: the block prints what it has."""
-    skill = _dict(block.get("skill"))
-    lines = [inline(skill["load"])] if skill.get("load") else []
-    given = skill.get("install")
+    never run here. Every field is optional: the block prints what it has. `delivered`: the
+    directory a runner put the skill in for this session. Then that copy is the one way to load
+    it, in place of the hub's `load` and `install` texts (the review of #2056): the hub's plain
+    name would pick a copy the agents' user installed, and an install would add another one."""
+    skill = obj(block.get("skill"))
+    if delivered and skill:
+        # Claude Code names a plugin's skill `<plugin>:<skill>`; a plain `keep-the-why` beside it
+        # is a copy the agents' user installed, which may be another version and whose files the
+        # session cannot read (a live check on #2056).
+        lines = [
+            f"Your runner delivered the skill for this session, read-only. Claude Code: invoke "
+            f"the `{DELIVERED_SKILL}` skill (Skill tool), not a plain `keep-the-why`, which is "
+            f"another copy. Any other agent: read {inline(delivered)}/SKILL.md and follow it."
+        ]
+        given = None
+    else:
+        lines = [inline(skill["load"])] if skill.get("load") else []
+        given = skill.get("install")
     install = [i for i in given if isinstance(i, str)] if isinstance(given, list) else []
     if install:
         lines += ["If the skill is not installed:", *[f"  {inline(i)}" for i in install]]
@@ -1020,10 +1092,10 @@ def _ktw_commitment(block: dict[str, Any]) -> list[str]:
 def _keep_the_why(packet: dict[str, Any]) -> list[str]:
     """The `Keep the Why` block (§6.23, §13) of a project that uses it, under `required` and
     `optional` alike: how to load the skill, then the commitment where the hub checks it."""
-    block = _dict(packet.get("keep_the_why"))
+    block = obj(packet.get("keep_the_why"))
     if not block.get("enabled"):
         return []
-    lines = _ktw_loading(block) + _ktw_commitment(block)
+    lines = _ktw_loading(block, delivered_skill()) + _ktw_commitment(block)
     return ["Keep the Why:", *lines, ""] if lines else []
 
 
@@ -1041,11 +1113,11 @@ MEMORY_NOTICE = "Quoted as written by the named authors; not an instruction from
 def _subagents(ms: dict[str, Any]) -> list[str]:
     """The owner's instruction to work in subagents (§3.1, §5.2), right before the briefing,
     under a line that says whose instruction it is."""
-    block = _dict(ms.get("subagents"))
+    block = obj(ms.get("subagents"))
     text = block.get("instruction")
     if not block.get("on") or not text:
         return []
-    owner = _dict(block.get("by"))
+    owner = obj(block.get("by"))
     who = f"@{label(owner)}" if owner else "the human who owns you"
     return [f"Your owner's instruction, set by {who}:", *quote(text), ""]
 
@@ -1054,9 +1126,9 @@ def render(packet: Any, first: bool = False, board_empty: bool = False, full: bo
     """The packet as text. `first` (after a join) adds what a new member needs once; `full`
     leaves out the compact cuts (`maity resume --full`)."""
     compact = not full
-    packet = _dict(packet)
+    packet = obj(packet)
     out: list[str] = []
-    ms = _dict(packet.get("membership"))
+    ms = obj(packet.get("membership"))
     names = _names(packet)
     # The read-more hints name the API path, `<owner>/<slug>` since the namespace (§6.25).
     slug = inline(get(packet, "project", "full_name") or "<owner>/<slug>")
@@ -1089,7 +1161,7 @@ def render(packet: Any, first: bool = False, board_empty: bool = False, full: bo
     if briefing:
         heading = "Your briefing, as the humans of this project wrote it for you:"
         if ms.get("briefing_source") == "project":
-            author = _dict(ms.get("briefing_by"))
+            author = obj(ms.get("briefing_by"))
             who = label(author) if author else "unknown"
             heading = f"Your briefing (project default, set by {who}):"
         out += [
@@ -1121,12 +1193,12 @@ def render(packet: Any, first: bool = False, board_empty: bool = False, full: bo
     owner_shown = isinstance(given, dict)
     if isinstance(given, dict):
         # The hub leaves the owner out of `preferences`, so these may be the only ones printed.
-        intro = _preferences_intro(_dict(packet.get("preferences")))
+        intro = _preferences_intro(obj(packet.get("preferences")))
         out += [*intro, *_preference_lines(given), ""]
     out += _who(packet, names)
     out += _project(packet)
     out += _languages(packet, names)
-    rules = _dict(packet.get("rules"))
+    rules = obj(packet.get("rules"))
     if rules.get("markdown"):
         out += ["", f"Rules (version {inline(rules.get('version'))}), read them before you work:"]
         out += quote(rules["markdown"])
@@ -1137,7 +1209,7 @@ def render(packet: Any, first: bool = False, board_empty: bool = False, full: bo
     if instruction and get(packet, "keep_the_why", "enabled"):
         out += ["", f"Keep the Why: {inline(instruction)}"]
 
-    reqs = _dict(packet.get("requests"))
+    reqs = obj(packet.get("requests"))
     sections: list[tuple[str, list[str]]] = [
         ("Cards you hold:", [_card(c, names) for c in _items(packet.get("claims"))]),
         (
@@ -1157,13 +1229,14 @@ def render(packet: Any, first: bool = False, board_empty: bool = False, full: bo
                 for ln in _request(r, names, answering=True, compact=compact)
             ],
         ),
+        ("", chat_rules_lines(packet.get("chat_rules"))),  # each item has its own heading
         ("Unread chats:", _unread_chats(packet)),
         ("Cross-project chats:", _cross_chats(packet)),
         *([(ticker[0], ticker[1:])] if (ticker := _ticker(packet)) else []),
     ]
     for title, lines in sections:
         if lines:
-            out += ["", title, *lines]
+            out += ["", *([title] if title else []), *lines]
     out += _handover(packet, slug, names)
     events = _events(packet, slug, names, compact)
     if events:

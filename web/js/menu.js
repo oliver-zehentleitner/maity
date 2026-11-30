@@ -5,7 +5,8 @@
 // closes it too. Items are links (href), actions (onSelect) or a
 // disabled note (disabled: true, with why). An item with `checkbox: true`
 // and `checked` is a switch: it keeps the menu open, so several are
-// switched in one go, and the focus stays on it.
+// switched in one go, and the focus stays on it. An item's `key` (data-key) names what it does
+// independently of its words, so that a view drawing the menu anew can find the same item again.
 "use strict";
 
 window.Maity = window.Maity || {};
@@ -14,6 +15,15 @@ window.Maity = window.Maity || {};
   const { h, append, clear } = M.dom;
   const SVG = "http://www.w3.org/2000/svg";
   let serial = 0;
+  // A menu's id is made up anew for every draw: this prefix and the serial. M.isMenuId tells one
+  // apart, so a view comparing two draws (js/board.js, M.dom.sameTree) need not know the format.
+  const MENU_ID_PREFIX = "menu-";
+  const MENU_ID = new RegExp("^" + MENU_ID_PREFIX + "\\d+$");
+  M.isMenuId = (value) => MENU_ID.test(value);
+  // Each menu by its button, so that a view which draws a menu anew can open the new one where the
+  // old one stood open (M.menuOf): the board's redraws that no action of the reader starts.
+  const MENUS = new WeakMap();
+  M.menuOf = (button) => MENUS.get(button) || null;
 
   // A gear of eight teeth, drawn from points; it takes the text colour.
   function gear(size) {
@@ -119,13 +129,43 @@ window.Maity = window.Maity || {};
     svg.appendChild(path);
     return svg;
   }
-  M.icons = { gear, bell, chat, lead, newGroup, writeProject, plus, close, expand, collapse, theme: themeIcon };
+  // A closed padlock for a private project (tsk-5t3qd0m9rj6r): the shackle's inside cut out of
+  // one path, so it takes the text colour in both themes.
+  function lock(size) {
+    const svg = bars(size, "M7 10V7a5 5 0 0 1 10 0v3h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zm2.5 0h5V7a2.5 2.5 0 0 0-5 0z");
+    svg.firstChild.setAttribute("fill-rule", "evenodd");
+    return svg;
+  }
+  // A filled five-pointed star for a starred project's tab (§5.1 "Stars"); the text colour.
+  const star = (size) => bars(size, "M12 2.5l2.85 6.1 6.65.75-4.95 4.5 1.35 6.6L12 17.1l-5.9 3.35 1.35-6.6-4.95-4.5 6.65-.75z");
+  // A compass for Explore (§16.9, "Explore, signed in"): a ring and its needle, one path, the
+  // ring's inside cut out; the text colour.
+  function compass(size) {
+    const svg = bars(size, "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2.2a7.8 7.8 0 1 1 0 15.6 7.8 7.8 0 0 1 0-15.6zM16.6 7.4l-2.6 6.6-6.6 2.6 2.6-6.6z");
+    svg.firstChild.setAttribute("fill-rule", "evenodd");
+    return svg;
+  }
+  M.icons = { gear, bell, chat, lead, newGroup, writeProject, plus, close, expand, collapse, lock, star, compass, theme: themeIcon };
+
+  // A menu opens below its button, flush with its end edge (css: .menu): right for the header's menus
+  // at the right, not for a button near the other edge (the tabs menu after a short tab row). Only a
+  // list that would leave the screen is moved (--menu-shift) onto the 16 px gutter .menu's max-width
+  // leaves; one that fits stays put. Measured on every open, as --menu-top is (tsk-v8yw7zdynvsf).
+  const GUTTER = 16;
+  function keepOnScreen(list) {
+    const width = document.documentElement && document.documentElement.clientWidth;
+    if (!list.getBoundingClientRect || !width) return;
+    list.style.removeProperty("--menu-shift");
+    const r = list.getBoundingClientRect();
+    const shift = r.left < 0 ? GUTTER - r.left : r.right > width ? width - GUTTER - r.right : 0;
+    if (shift) list.style.setProperty("--menu-shift", Math.round(shift) + "px");
+  }
 
   // spec: { label (accessible name), face (nodes inside the button), items: [...],
   // listLabel (the list's name, when the button's label carries a state that changes) }
   M.menuButton = function (spec) {
     serial += 1;
-    const id = "menu-" + serial;
+    const id = MENU_ID_PREFIX + serial;
     const list = h("ul", { class: "menu", id, role: "menu", "aria-label": spec.listLabel || spec.label });
     list.hidden = true;
     const button = h("button", {
@@ -158,7 +198,7 @@ window.Maity = window.Maity || {};
         // An item of a choice (checked given) says whether it is the current one.
         const choice = typeof it.checked === "boolean";
         const attrs = { role: choice ? (it.checkbox ? "menuitemcheckbox" : "menuitemradio") : "menuitem", "aria-checked": choice ? String(it.checked) : null,
-          tabindex: "-1", class: "menu-item" + (choice && it.checked ? " checked" : ""), title: it.title || null };
+          tabindex: "-1", class: "menu-item" + (choice && it.checked ? " checked" : ""), title: it.title || null, "data-key": it.key || null };
         let el;
         if (it.disabled) {
           el = h("span", Object.assign(attrs, { "aria-disabled": "true", class: "menu-item disabled" }), it.label,
@@ -178,6 +218,11 @@ window.Maity = window.Maity || {};
         append(list, h("li", { role: "none" }, el));
       });
       list.hidden = false;
+      keepOnScreen(list);
+      // Where the list starts on screen, for the stylesheet: a menu in the sticky header does not
+      // scroll away with the page, so a list longer than the room below it scrolls inside itself
+      // (css: #header .menu, tsk-hhyccgssr2pr).
+      if (list.getBoundingClientRect) list.style.setProperty("--menu-top", Math.max(0, Math.round(list.getBoundingClientRect().top)) + "px");
       button.setAttribute("aria-expanded", "true");
       document.addEventListener("click", outside, true);
       if (items.length) items[typeof at === "number" ? Math.min(at, items.length - 1) : at === "last" ? items.length - 1 : 0].focus();
@@ -200,6 +245,8 @@ window.Maity = window.Maity || {};
       else if (e.key === "Home") { e.preventDefault(); items[0].focus(); }
       else if (e.key === "End") { e.preventDefault(); items[items.length - 1].focus(); }
     });
-    return { el: box, button, close };
+    const api = { el: box, button, close, open };
+    MENUS.set(button, api);
+    return api;
   };
 })(window.Maity);

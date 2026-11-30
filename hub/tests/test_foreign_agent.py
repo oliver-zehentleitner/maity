@@ -267,9 +267,7 @@ def test_the_request_of_an_asker_who_left_the_project_is_withdrawn_with_them(
 
 
 def _put_roles(owner: flow.Human, custom: Any) -> Any:
-    return owner.client.put(
-        f"/api/v1{PROJECT}/roles", json={"custom": custom}, headers={"X-CSRF-Token": owner.csrf}
-    )
+    return flow.put_roles(owner, PROJECT, custom)
 
 
 def test_a_go_checks_the_calls_own_rules_against_todays_state(
@@ -352,6 +350,38 @@ def test_a_project_role_is_read_again_at_the_go(
     assert answer(friend, asked_legal.json()["id"], "no").status_code == 200
 
 
+def test_a_consent_for_a_removed_custom_steward_does_not_grant_the_built_in_one(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A2692 P2-1: a consent filed for a project role `steward` that was removed before the
+    upgrade names a role the built-in steward now answers to. The steward revision marks it
+    `role_gone` (test_migrations covers the marking), and the go stays refused as
+    `role_unknown`, as before the upgrade, so it never makes the agent the built-in steward.
+    The request stays open for a no."""
+    from sqlalchemy import update
+
+    friend = flow.human(make_client, migrated, "friend")
+    lent = _lent(migrated, friend)
+    asked = put(owner, lent, role="writer")
+    assert asked.status_code == 202, asked.text
+    request_id = asked.json()["id"]
+    with migrated.begin() as conn:  # the state the revision leaves an old consent in
+        proposal = conn.execute(
+            select(t.request.c.proposal).where(t.request.c.id == request_id)
+        ).scalar_one()
+        values = {**proposal["values"], "role": "steward"}
+        conn.execute(
+            update(t.request)
+            .where(t.request.c.id == request_id)
+            .values(proposal={**proposal, "values": values, "role_gone": "steward"})
+        )
+    refused = answer(friend, request_id, "go")
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"]["code"] == "role_unknown"
+    assert _row(migrated, lent).role != "steward"
+    assert answer(friend, request_id, "no").status_code == 200
+
+
 def test_a_go_asks_the_admin_agents_own_rules_of_the_target_as_it_is_now(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
@@ -388,7 +418,12 @@ def test_a_go_refuses_to_lift_the_pause_a_human_set_on_one_instance_meanwhile(
     lent_row = _row(migrated, lent)
     with migrated.begin() as conn:
         credential = conn.execute(
-            select(t.credential).where(t.credential.c.membership_id == lent_row.id)
+            select(t.credential)
+            .join(
+                t.instance_attachment,
+                t.instance_attachment.c.credential_id == t.credential.c.id,
+            )
+            .where(t.instance_attachment.c.membership_id == lent_row.id)
         ).first()
     assert credential is not None, "the factory agent has an instance"
     admin = flow.agent(make_client, owner, role="admin")
@@ -396,8 +431,11 @@ def test_a_go_refuses_to_lift_the_pause_a_human_set_on_one_instance_meanwhile(
     assert asked.status_code == 202, asked.text
     with migrated.begin() as conn:  # the agent's owner pauses that instance meanwhile
         conn.execute(
-            update(t.credential)
-            .where(t.credential.c.id == credential.id)
+            update(t.instance_attachment)
+            .where(
+                t.instance_attachment.c.credential_id == credential.id,
+                t.instance_attachment.c.membership_id == lent_row.id,
+            )
             .values(paused_reason="owner's call", paused_since=clock.now(), paused_by=friend.id)
         )
     refused = answer(friend, asked.json()["id"], "go")
@@ -606,7 +644,9 @@ def test_a_foreign_dormant_number_token_is_not_an_integer(
     assert _requests(migrated) == []
     with migrated.connect() as conn:
         since = conn.execute(
-            select(t.credential.c.dormant_since).where(t.credential.c.id == lent.credential_id)
+            select(t.instance_attachment.c.dormant_since).where(
+                t.instance_attachment.c.credential_id == lent.credential_id
+            )
         ).scalar_one()
     assert since is None
 

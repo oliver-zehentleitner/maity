@@ -1,8 +1,9 @@
 """A project's public page (docs/api.md §16.9): `GET /{owner}/{slug}` while the project's
 `public_page` is `on`.
 
-It shows the project's `name` and `full_name`, its state and the `public_about` text; the
-members, the agents, the repository and the statistics follow in the next steps. A page is not
+It shows the project's `name` and `full_name`, its state and the `public_about` text, its
+people and agents, the repository and its links, the statistics, and a snapshot of what is
+happening (Recently, who is online); its views are `public_project_views`. A page is not
 served for an archived project, for one a moderation hold stands on, or while its namespace
 owner is suspended, waiting for approval or deleted, or an organisation that is suspended or
 deleted. Whatever changes one of these calls `public_pages.touch` in its transaction.
@@ -10,7 +11,6 @@ deleted. Whatever changes one of these calls `public_pages.touch` in its transac
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Collection
 from html import escape
 from typing import Any
@@ -23,27 +23,29 @@ from maity_hub import (
     moderation,
     namespace,
     project_links,
+    public_design,
     public_pages,
     public_people,
     render,
     swarm,
 )
 from maity_hub import tables as t
+from maity_hub.chunks import chunks
 from maity_hub.config import Settings
 from maity_hub.errors import invalid
 
 KIND = "project"
-VIEWS = "project_views"  # the kind of its Board, Members and Organisation pages
+VIEWS = "project_views"  # the kind of its Board, Team, Organisation and Why pages
 ABOUT_MAX_BYTES = 4096  # 4 KiB (§16.9)
 
 
 def about_problem(value: str) -> str | None:
     """Why a `public_about` may not be stored: `too_long`, `control_character`, or the `line N`
     of the first line the landing page's Markdown rules (§16.7) refuse; None when it is fine."""
+    if landing.CONTROL.search(value):  # before the size: a lone surrogate does not encode
+        return "control_character"
     if len(value.encode()) > ABOUT_MAX_BYTES:
         return "too_long"
-    if landing.CONTROL.search(value):
-        return "control_character"
     return landing.markdown_problem(value)
 
 
@@ -57,79 +59,201 @@ def check_about(value: str | None) -> str | None:
     return value
 
 
-def _owner_served(conn: Connection, project: Any) -> bool:
-    if project.owner_org_id is not None:
-        org = conn.execute(select(t.org).where(t.org.c.id == project.owner_org_id)).first()
-        return (
-            org is not None
-            and org.deleted_at is None
-            and moderation.hold(conn, "org", org.id) is None
-        )
-    human = conn.execute(select(t.human).where(t.human.c.id == project.owner_human_id)).first()
-    return bool(
-        human is not None
-        and human.account_status == "active"
-        and human.deleted_at is None
-        and human.suspended_at is None
+# Each question below asks in IN lists of at most `chunks.CHUNK` ids: `/explore` and the
+# landing page's count judge every project with a page on the instance, which no quota bounds.
+
+
+def served_of(conn: Connection, rows: Collection[Any]) -> set[str]:
+    """The ids of `rows` that have a page now, each judged by its own `public_page`, `state`
+    and owner columns: the one rule of `served`, `served_among` and the public lists, which
+    pass the rows they read. The page is on, the project is not archived and under no
+    moderation hold, and its namespace owner is an organisation that is not deleted and under
+    no hold, or a human who is active, not deleted and not suspended. At most four statements
+    for every `chunks.CHUNK` rows, none when no row has its page on."""
+    return standing_of(
+        conn, [row for row in rows if row.public_page == "on" and row.state != "archived"]
     )
+
+
+def standing_of(conn: Connection, rows: Collection[Any]) -> set[str]:
+    """The ids of `rows` whose project and namespace owner may show anything in public, the
+    part of `served_of` that is not the page's own columns: the project under no moderation
+    hold, and its owner an organisation that is not deleted and under no hold, or a human who
+    is active, not deleted and not suspended. The badge asks it too (§6.20), which is served
+    without a page. At most four statements for every `chunks.CHUNK` rows, none for none."""
+    rows = list(rows)
+    if not rows:
+        return set()
+    held: set[str] = set()
+    for ids in chunks(row.id for row in rows):
+        held.update(moderation.holds_of(conn, "project", ids))
+    rows = [row for row in rows if row.id not in held]
+    if not rows:
+        return set()
+    org_ids = {row.owner_org_id for row in rows if row.owner_org_id is not None}
+    human_ids = {row.owner_human_id for row in rows if row.owner_org_id is None}
+    orgs: set[str] = set()
+    for ids in chunks(org_ids):
+        found = set(
+            conn.execute(
+                select(t.org.c.id).where(t.org.c.id.in_(ids), t.org.c.deleted_at.is_(None))
+            ).scalars()
+        )
+        orgs |= found - set(moderation.holds_of(conn, "org", sorted(found)))
+    humans: set[str] = set()
+    h = t.human.c
+    for ids in chunks(human_ids):
+        humans.update(
+            conn.execute(
+                select(h.id).where(
+                    h.id.in_(ids),
+                    h.account_status == "active",
+                    h.deleted_at.is_(None),
+                    h.suspended_at.is_(None),
+                )
+            ).scalars()
+        )
+    return {
+        row.id
+        for row in rows
+        if (
+            row.owner_org_id in orgs
+            if row.owner_org_id is not None
+            else row.owner_human_id in humans
+        )
+    }
 
 
 def served(conn: Connection, project: Any) -> bool:
-    """Whether the project has a page now."""
-    return bool(
-        project.public_page == "on"
-        and project.state != "archived"
-        and moderation.hold(conn, "project", project.id) is None
-        and _owner_served(conn, project)
-    )
+    """Whether the project has a page now. The row given is judged as it is, not read again:
+    a PATCH asks this of the project as it will be (`agent_owners.effective` under
+    `routes.projects._refuse_outside_roles`), with a `public_page` not yet written."""
+    return bool(served_of(conn, [project]))
 
 
-def team(conn: Connection, project_id: str) -> tuple[list[Any], list[Any]]:
-    """Who the page names (§16.9): every human member and every agent, by handle, whatever
-    their profile says; an open project never only counts them. Active memberships only, in
-    the order of the handles. A person or agent profile under a hold of moderation (§16.8), a
-    suspended owner's agent and an isolated agent (§6.28) are neither named nor counted."""
-    m = t.membership.c
-    people = conn.execute(
-        select(t.human)
-        .join(t.membership, m.human_id == t.human.c.id)
-        .where(m.project_id == project_id, m.active.is_(True))
-        .order_by(t.human.c.handle)
-    ).all()
-    humans = [h for h in people if public_people.served(conn, h)]
-    agents = conn.execute(
-        select(t.agent_profile)
-        .join(t.membership, m.agent_id == t.agent_profile.c.id)
-        .where(m.project_id == project_id, m.active.is_(True), m.isolated_since.is_(None))
-        .order_by(t.agent_profile.c.handle)
-    ).all()
-    owners = (
-        {
-            h.id: h
-            for h in conn.execute(
-                select(t.human).where(t.human.c.id.in_({a.owner_id for a in agents}))
+def served_among(conn: Connection, project_ids: Collection[str]) -> set[str]:
+    """Of `project_ids`, those that have a page now: `served` for many projects at once, as
+    stored (the starred tabs on every `GET /me`, §5.1). It reads their rows, one statement for
+    every `chunks.CHUNK` ids, and judges them by `served_of`. An id that names no project is simply
+    not among them."""
+    p = t.project.c
+    rows: list[Any] = []
+    for ids in chunks(project_ids):
+        rows.extend(
+            conn.execute(
+                select(p.id, p.public_page, p.state, p.owner_org_id, p.owner_human_id).where(
+                    p.id.in_(ids), p.public_page == "on", p.state != "archived"
+                )
             )
-        }
-        if agents
-        else {}
+        )
+    return served_of(conn, rows)
+
+
+def public_for_outsiders(conn: Connection, project_ids: Collection[str]) -> set[str]:
+    """Of `project_ids`, those public for a reader who is no member: `served_among`, and none
+    at all while the instance serves no public pages (`MAITY_PUBLIC_PAGES` off, §16.9). Fail
+    closed, as ruled for the stars (hub/context/persistence.md c0e833f1). `served`,
+    `served_of` and `served_among` themselves do not ask: most of their callers render pages,
+    which happens only while pages are served, and the others (`agent_owners.effective`,
+    `landing_stats`) keep their own rules."""
+    if not public_pages.serving():
+        return set()
+    return served_among(conn, project_ids)
+
+
+def team(
+    conn: Connection, project_id: str, who: dict[int, Any] | None = None
+) -> tuple[list[Any], list[Any]]:
+    """Who the page names (§16.9): the shown members of `public_members.members`, humans and
+    agents each in handle order. Active memberships only; a person or agent profile under a
+    hold of moderation (§16.8), a suspended owner's agent and an isolated agent (§6.28) are
+    neither named nor counted. Hidden members (a hold, an account not served) stay in
+    `members` unnamed; `team` drops them. `who` is that read, when the caller has it already
+    (`render_project`): `team` names exactly its shown members, even when a membership changed
+    since (a member removed, an agent isolated), so that who is named comes from one shared
+    membership selection. That is all the shared read fixes, not a snapshot of the whole page:
+    the profile order (`_in_handle_order`), the roles (`team_details`), the pictures, who is
+    online and the statistics are later reads, each at the time it runs. The handle order is
+    the database's `ORDER BY handle`, as before `team` was built from `members`: PostgreSQL
+    compares by its locale, Python by code point, and the two disagree on a hyphen
+    (hub/context/public-pages.md)."""
+    from maity_hub import public_members
+
+    if who is None:
+        who = public_members.members(conn, project_id)
+    shown = [p for p in who.values() if p.shown]
+    humans = _in_handle_order(conn, [p for p in shown if p.human], human=True)
+    agents = _in_handle_order(conn, [p for p in shown if not p.human], human=False)
+    return humans, agents
+
+
+def _in_handle_order(conn: Connection, persons: list[Any], *, human: bool) -> list[Any]:
+    """`persons` in the order the database gives their handles (`ORDER BY handle`, the order
+    `team` had before it was built from `members`), so that no stored page and no page digest
+    changes. The order is read for these principals only, not for the project's memberships
+    again: who is named is decided by `persons` alone, and a membership that changed since
+    they were read can neither drop one nor fail the read. Every one of `persons` comes back
+    exactly once, the persons of one principal together in their order in `persons`. Those
+    whose profile row is gone meanwhile have no handle to order by and follow the others,
+    grouped by principal: the principals in the order each first appears in `persons`, each
+    group's persons in their order there, not the whole of `persons` in its order (missing
+    principals A and B, `persons` A1, B1, A2: A1, A2, B1)."""
+    if not persons:
+        return []
+    table = t.human if human else t.agent_profile
+    of: dict[str, list[Any]] = {}
+    for p in persons:
+        of.setdefault(p.principal, []).append(p)
+    ordered = conn.execute(
+        select(table.c.id).where(table.c.id.in_(list(of))).order_by(table.c.handle)
+    ).scalars()
+    found: list[Any] = []
+    for principal in ordered:
+        found.extend(of.pop(principal, []))
+    for rest in of.values():
+        found.extend(rest)
+    return found
+
+
+def member_pictures(
+    conn: Connection, humans: list[tuple[str, bool]], agents: list[str]
+) -> dict[str, str | None]:
+    """The picture of each member as their own page shows it (§16.9), by human or agent id:
+    a person's (`humans`, each with their `public_profile`) only while their profile is on,
+    `None` otherwise; an agent's always. The one rule of every page whose `data` names members
+    with a picture: the project page and its Team and Organisation tabs."""
+    from maity_hub import avatars
+
+    pictures: dict[str, str | None] = dict.fromkeys(human_id for human_id, _ in humans)
+    pictures |= avatars.public_urls(
+        conn, [*(human_id for human_id, shown in humans if shown), *agents]
     )
-    # An agent profile under a hold of moderation (§16.8) is no more named than a person's.
-    held = moderation.holds_of(conn, "profile", [a.id for a in agents])
-    shown = [
-        a for a in agents if a.id not in held and public_people.served(conn, owners[a.owner_id])
-    ]
-    return humans, shown
+    return pictures
+
+
+def team_details(
+    conn: Connection, project_id: str, agents: list[Any]
+) -> tuple[dict[str, str], dict[str, str | None]]:
+    """What the page's data adds to each one it names besides the picture (§16.9, `project`):
+    the role of the membership in this project, as the Team tab shows it, and an agent's
+    harness, as its own page shows it. The picture follows the member's own page
+    (`member_pictures`, read once by `render_project`)."""
+    from maity_hub import public_agents
+
+    m = t.membership.c
+    roles: dict[str, str] = {}
+    for human_id, agent_id, role in conn.execute(
+        select(m.human_id, m.agent_id, m.role).where(m.project_id == project_id, m.active.is_(True))
+    ).all():
+        roles[human_id or agent_id] = role
+    harnesses: dict[str, str | None] = {}
+    for a in agents:
+        found = public_agents.memberships(conn, a.principal)
+        harnesses[a.principal] = public_agents.latest_session(conn, found)[1] if found else None
+    return roles, harnesses
 
 
 STAT_DAYS = 30
-STAT_LABELS = (
-    ("cards_done", "Cards done"),
-    ("reviews_given", "Reviews given"),
-    ("prs_merged", "Pull requests merged"),
-    ("handovers", "Handovers"),
-    ("claim_to_done_median_seconds", "Median, claim to done"),
-    ("review_to_done_median_seconds", "Median, review to done"),
-)
 
 
 def agent_statistics(
@@ -154,9 +278,13 @@ def agent_statistics(
     if named is None:
         _, named = team(conn, project_id)
     people = {
-        by_agent[a.id]: {"handle": a.handle, "name": a.display_name, "display_name": a.display_name}
+        by_agent[a.principal]: {
+            "handle": a.handle,
+            "name": a.name,
+            "display_name": a.name,
+        }
         for a in named
-        if a.id in by_agent
+        if a.principal in by_agent
     }
     found = swarm.CACHE.get(conn, project_id)
     folded: dict[str, Any] = swarm.fold(
@@ -165,56 +293,33 @@ def agent_statistics(
     return {"totals": folded["totals"], "members": folded["members"]}
 
 
-def _duration(seconds: int | None) -> str:
-    if seconds is None:
-        return "-"
-    hours, rest = divmod(seconds, 3600)
-    return f"{hours} h {rest // 60} min" if hours else f"{rest // 60} min"
-
-
-def stat_labels(totals: dict[str, Any]) -> list[tuple[str, str]]:
-    """The counters a page shows: no line for merges it may not count (`swarm.fold`)."""
-    return [
-        (key, label) for key, label in STAT_LABELS if key != "prs_merged" or totals[key] is not None
-    ]
-
-
-def stat_value(key: str, value: Any) -> str:
-    if key.endswith("seconds"):
-        return _duration(value)
-    return "-" if value is None else str(value)
-
-
-def _per_day_html(series: list[dict[str, Any]]) -> str:
-    """The cards done per day as bars: inline style only, the text of each day in its title."""
-    peak = max((day["count"] for day in series), default=0) or 1
-    bars = "".join(
-        f'<span title="{escape(day["date"])}: {day["count"]}" style="display:inline-block;'
-        f"width:6px;margin-right:2px;background:currentColor;opacity:.6;"
-        f'height:{1 + 40 * day["count"] // peak}px"></span>'
-        for day in series
-    )
-    return f'<p aria-label="Cards done per day, last {STAT_DAYS} days">{bars}</p>'
-
-
-def _statistics_html(stats: dict[str, Any]) -> str:
-    totals = stats["totals"]
-    labels = stat_labels(totals)
-    items = "".join(
-        f"<li>{escape(label)}: {escape(stat_value(key, totals[key]))}</li>" for key, label in labels
-    )
-    html = f"<h2>The agents, last {STAT_DAYS} days</h2><ul>{items}</ul>"
-    html += f"<h3>Cards done per day</h3>{_per_day_html(totals['cards_done_per_day'])}"
-    if stats["members"]:
-        head = "".join(f"<th>{escape(label)}</th>" for _, label in labels)
-        body = "".join(
-            f"<tr><td>{escape(row['display_name'])} ({escape(row['handle'])})</td>"
-            + "".join(f"<td>{escape(stat_value(key, row[key]))}</td>" for key, _ in labels)
-            + "</tr>"
-            for row in stats["members"]
+def pages_with_picture(conn: Connection, owner_id: str) -> list[tuple[str, str]]:
+    """The project pages that show a member's picture (§16.9, `project`, `team` and
+    `organisation`): the page and the views (its Team and Organisation tabs) of each public
+    project where the person or the agent is an active member, in its team and in `online`."""
+    m = t.membership.c
+    ids = conn.execute(
+        select(t.project.c.id)
+        .join(t.membership, m.project_id == t.project.c.id)
+        .where(
+            t.project.c.public_page == "on",
+            m.active.is_(True),
+            (m.human_id == owner_id) | (m.agent_id == owner_id),
         )
-        html += f"<h3>Per agent</h3><table><tr><th>Agent</th>{head}</tr>{body}</table>"
-    return html
+        .distinct()
+        .order_by(t.project.c.id)
+    ).scalars()
+    return [(kind, project_id) for project_id in ids for kind in (KIND, VIEWS)]
+
+
+def _theirs(membership: Any, human_id: str) -> tuple[Any, ...]:
+    """The active memberships of a person, as conditions on `membership` (the table or an alias
+    of it): their own, and those of the agents whose profile they own."""
+    agents = select(t.agent_profile.c.id).where(t.agent_profile.c.owner_id == human_id)
+    return (
+        membership.c.active.is_(True),
+        (membership.c.human_id == human_id) | membership.c.agent_id.in_(agents),
+    )
 
 
 def pages_of_member(conn: Connection, human_id: str) -> list[tuple[str, str]]:
@@ -226,132 +331,63 @@ def pages_of_member(conn: Connection, human_id: str) -> list[tuple[str, str]]:
     from maity_hub import public_cards
 
     m = t.membership.c
-    agents = select(t.agent_profile.c.id).where(t.agent_profile.c.owner_id == human_id)
-    theirs = (
-        m.active.is_(True),
-        (m.human_id == human_id) | m.agent_id.in_(agents),
-    )
     ids = conn.execute(
         select(t.project.c.id)
         .join(t.membership, m.project_id == t.project.c.id)
-        .where(t.project.c.public_page == "on", *theirs)
+        .where(t.project.c.public_page == "on", *_theirs(t.membership, human_id))
         .distinct()
         .order_by(t.project.c.id)
     ).scalars()
-    held = (
-        select(t.card.c.id)
-        .join(t.membership, m.id == t.card.c.claim_holder)
-        .join(t.project, t.project.c.id == t.card.c.project_id)
-        .where(t.project.c.public_page == "on", *theirs)
+    # Mine first, as the former query did: the active memberships in a project with a page,
+    # frozen with their project ids. The editor's projects are those ids, not a second
+    # selection that would re-check active, owner or public_page. Holder and author then
+    # run as a SELECT of the person's active memberships (any project), re-evaluated in
+    # each statement as the former joins were, for cards of a project with a page.
+    mine_rows = conn.execute(
+        select(m.id, m.project_id)
+        .join(t.project, t.project.c.id == m.project_id)
+        .where(t.project.c.public_page == "on", *_theirs(t.membership, human_id))
+    ).all()
+    mine = {row.id for row in mine_rows}
+    by_them: set[str] = set()
+    for part in chunks(row.project_id for row in mine_rows):
+        by_them |= public_cards.edited_by(conn, mine, (t.card.c.project_id.in_(part),))
+    public = select(t.project.c.id).where(t.project.c.public_page == "on")
+    holding = select(m.id).where(*_theirs(t.membership, human_id))
+    cards = sorted(
+        public_cards.held_or_noted_by(conn, holding, (t.card.c.project_id.in_(public),)) | by_them
     )
-    noted = (
-        select(t.card_note.c.card_id)
-        .join(t.membership, m.id == t.card_note.c.author)
-        .join(t.card, t.card.c.id == t.card_note.c.card_id)
-        .join(t.project, t.project.c.id == t.card.c.project_id)
-        .where(t.project.c.public_page == "on", *theirs)
-    )
-    # The latest editor of a note is named on the page too; `edited` keeps their membership in
-    # JSON, so the few edited notes of the person's projects are matched here.
-    mine = set(
-        conn.execute(
-            select(m.id)
-            .join(t.project, t.project.c.id == m.project_id)
-            .where(t.project.c.public_page == "on", *theirs)
-        ).scalars()
-    )
-    edited = conn.execute(
-        select(t.card_note.c.card_id, t.card_note.c.edited)
-        .join(t.card, t.card.c.id == t.card_note.c.card_id)
-        .where(
-            t.card_note.c.edited.is_not(None),
-            t.card.c.project_id.in_(select(m.project_id).where(m.id.in_(mine))),
-        )
-    )
-    by_them = {row.card_id for row in edited if row.edited["by"] in mine}
-    cards = sorted(set(conn.execute(held).scalars()) | set(conn.execute(noted).scalars()) | by_them)
     return [(kind, project_id) for project_id in ids for kind in (KIND, VIEWS)] + [
         (public_cards.KIND, card) for card in cards
     ]
 
 
 def render_project(conn: Connection, hub: Settings, project_id: str) -> list[public_pages.Page]:
+    """The project's page: its `data` first, then the HTML in the dashboard's design as a pure
+    function of it (`public_design.page`), so the two cannot show different things."""
     project = conn.execute(select(t.project).where(t.project.c.id == project_id)).first()
     if project is None or not served(conn, project):
         return []
     full = namespace.full_name(conn, project)
-    about = (
-        f'<div class="about">{render.markdown(project.public_about, ugc=True)}</div>'
-        if project.public_about
-        else ""
-    )
     # The repository only while the forge's last answer said it is public (§16.9).
     shown_url = project.repository_url if project.repository_public is True else None
-    repository = ""
-    if shown_url and landing.safe_target(shown_url):
-        link = (
-            f'<a href="{escape(shown_url, quote=True)}" rel="nofollow ugc">{escape(shown_url)}</a>'
-        )
-        repository = f"<p>{link}</p>"
     # The project's own links (§6.11): one into the repository's path only while it is public.
     shown_links = project_links.public(
         project.links, project.repository_url, project.repository_public
     )
-    links_html = "".join(
-        f'<p><a href="{escape(u, quote=True)}" rel="nofollow ugc">{escape(u)}</a></p>'
-        for u in shown_links
-        if landing.safe_target(u)
-    )
-    humans, agents = team(conn, project.id)
-    people = "".join(
-        f'<li><a href="/{escape(h.handle, quote=True)}">{escape(h.display_name)}</a></li>'
-        for h in humans
-    )
-    bots = "".join(f"<li>{escape(a.display_name)} ({escape(a.handle)})</li>" for a in agents)
-    team_html = (f"<h2>People</h2><ul>{people}</ul>" if people else "") + (
-        f"<h2>Agents</h2><ul>{bots}</ul>" if bots else ""
-    )
-    statistics = agent_statistics(conn, project.id, agents)
-    statistics_html = _statistics_html(statistics)
-    from maity_hub import public_snapshot
+    from maity_hub import public_members, public_snapshot
 
+    # The members are read once for the page: who the Members figure counts and who `team`
+    # names come from this one read, and the pictures and who is online take their members
+    # from it. Their own rows (avatars, presence, roles, profile order, statistics) are later
+    # reads, not one snapshot of the page.
+    who = public_members.members(conn, project.id)
+    pictures = public_members.shown_pictures(conn, who)
+    humans, agents = team(conn, project.id, who)
+    statistics = agent_statistics(conn, project.id, agents)
     entries = public_snapshot.ticker(conn, project)
-    up = public_snapshot.online(conn, project.id)
-    snapshot_html = public_snapshot.html(entries, up)
-    content = (
-        f'<p class="eyebrow">{escape(full)}</p><h1>{escape(project.name)}</h1>'
-        f'<p class="tag">{escape(project.state)}</p>{about}{repository}{links_html}'
-        f"{team_html}{snapshot_html}{statistics_html}"
-    )
-    path = f"/{full}"
-    body = render.page_document(
-        lang="en",
-        title=f"{project.name} ({full})",
-        canonical=f"{hub.public_url.rstrip('/')}{path}",
-        content=content,
-    )
-    digest = hashlib.sha256(
-        "\x00".join(
-            (
-                full,
-                project.name,
-                project.state,
-                project.public_about or "",
-                shown_url or "",
-                "\x00".join(shown_links),
-                team_html,
-                snapshot_html,
-                statistics_html,
-            )
-        ).encode()
-    )
-    owners = dict(
-        conn.execute(
-            select(t.human.c.id, t.human.c.handle).where(
-                t.human.c.id.in_({a.owner_id for a in agents})
-            )
-        ).all()
-    )
+    up = public_snapshot.online(conn, who, pictures)
+    roles, harnesses = team_details(conn, project.id, agents)
     data = {
         "name": project.name,
         "full_name": full,
@@ -360,30 +396,39 @@ def render_project(conn: Connection, hub: Settings, project_id: str) -> list[pub
         "repository_url": shown_url if shown_url and landing.safe_target(shown_url) else None,
         "links": [u for u in shown_links if landing.safe_target(u)],
         "people": [
-            {"name": h.display_name, "handle": h.handle, "page": f"/{h.handle}"} for h in humans
+            {
+                "name": h.name,
+                "handle": h.handle,
+                "page": h.address,
+                "picture": pictures.get(h.principal),
+                "role": roles.get(h.principal),
+            }
+            for h in humans
         ],
         "agents": [
             {
-                "name": a.display_name,
+                "name": a.name,
                 "handle": a.handle,
-                "page": f"/{owners[a.owner_id]}/agents/{a.handle}",
+                "page": a.address,
+                "picture": pictures.get(a.principal),
+                "role": roles.get(a.principal),
+                "harness": harnesses.get(a.principal),
             }
             for a in agents
         ],
+        # The Members figure: the Team tab's list, those it names and those it only counts.
+        "members": len(who),
         "statistics": statistics,
         "ticker": entries,
         # The snapshot's time: `data` is stored on every render, the HTML and the sitemap's
         # date only change with what the page shows.
         "online": {**up, "as_of": clock.rfc3339(clock.now())},
     }
+    path = f"/{full}"
+    content = public_design.page(KIND, data, path)
     return [
-        public_pages.Page(
-            path=path,
-            body=body,
-            inputs=digest.hexdigest(),
-            lastmod=clock.now(),
-            view="project",
-            data=data,
+        public_pages.page(
+            hub, path, f"{project.name} ({full})", content, (project.name,), KIND, data
         )
     ]
 
@@ -424,7 +469,9 @@ def touch_owned(conn: Connection, human_id: str, *, removal: bool = True) -> Non
 def touch_of_org(conn: Connection, org_id: str, *, removal: bool = True) -> None:
     """The organisation's page and those of every project it owns: it was suspended, deleted
     or renamed."""
-    public_pages.touch(conn, "organisation", org_id, removal=removal)
+    from maity_hub import public_orgs
+
+    public_pages.touch(conn, public_orgs.KIND, org_id, removal=removal)
     for project_id in conn.execute(
         select(t.project.c.id).where(
             t.project.c.owner_org_id == org_id, t.project.c.public_page == "on"
@@ -434,11 +481,29 @@ def touch_of_org(conn: Connection, org_id: str, *, removal: bool = True) -> None
 
 
 def dependents(conn: Connection, project_id: str) -> list[tuple[str, str]]:
-    """The pages that show a project: its views (Board, Members, Organisation, which follow its
+    """The pages that show a project: its views (Board, Team, Organisation, Why, which follow its
     page: served, named and shown alike), its agents' pages, and the person pages that list it
     or its agents: its human members' and the owners' of its agent members, who need not be
     members themselves (§16.9)."""
-    from maity_hub import public_agents, public_cards
+    from maity_hub import public_cards
+
+    return _dependents(conn, project_id, public_cards.of_project(conn, project_id))
+
+
+def member_dependents(
+    conn: Connection, project_id: str, principal_id: str
+) -> list[tuple[str, str]]:
+    """`dependents` for a change of one member: the same pages, but of the card pages only those
+    that name the member, as its claim holder, a note's author or its latest editor. No other
+    card page shows a member, so none other changes; a project's card pages are too many to
+    remove and render again for every member change (hub/context/public-pages.md fe966f9c)."""
+    from maity_hub import public_cards
+
+    return _dependents(conn, project_id, public_cards.naming(conn, project_id, principal_id))
+
+
+def _dependents(conn: Connection, project_id: str, cards: list[str]) -> list[tuple[str, str]]:
+    from maity_hub import public_agents, public_cards, public_orgs
 
     m = t.membership.c
     members = conn.execute(
@@ -452,38 +517,111 @@ def dependents(conn: Connection, project_id: str) -> list[tuple[str, str]]:
     ).scalar()
     return [
         (VIEWS, project_id),
-        *[(public_cards.KIND, card) for card in public_cards.of_project(conn, project_id)],
-        *([("organisation", org)] if org else []),
+        *[(public_cards.KIND, card) for card in cards],
+        *([(public_orgs.KIND, org)] if org else []),
         *public_agents.pages_of_project(conn, project_id),
-        *[("person", person) for person in people],
+        *[(public_people.KIND, person) for person in people],
+        *_shared_agent_pages(conn, project_id),
     ]
 
 
-def explore_html(conn: Connection, hub: Settings) -> str:
-    """The page of `/explore`: every project that has a page now, by name. It shows only what
-    those pages already show, and is rendered per request, behind the public cache."""
-    shown = sorted(
-        (
-            (namespace.full_name(conn, project), project.name)
-            for project in conn.execute(
-                select(t.project).where(
-                    t.project.c.public_page == "on", t.project.c.state != "archived"
-                )
-            )
-            if served(conn, project)
-        ),
+def _shared_agent_pages(conn: Connection, project_id: str) -> list[tuple[str, str]]:
+    """The other public project pages with an agent of this project: each names the agent's
+    harness, read from its latest session in any of its public projects (§16.9), so a change
+    of this one (its page, its state, a member) may change what they show."""
+    m = t.membership.c
+    other = t.membership.alias("other")
+    ids = conn.execute(
+        select(other.c.project_id)
+        .select_from(other.join(t.project, t.project.c.id == other.c.project_id))
+        .where(
+            other.c.agent_id.in_(
+                select(m.agent_id).where(m.project_id == project_id, m.agent_id.is_not(None))
+            ),
+            other.c.project_id != project_id,
+            other.c.active.is_(True),
+            t.project.c.public_page == "on",
+        )
+        .distinct()
+        .order_by(other.c.project_id)
+    ).scalars()
+    return [(KIND, other_id) for other_id in ids]
+
+
+def explore_rows(conn: Connection) -> list[tuple[str, str]]:
+    """What `/explore` and `GET /public/explore` list (§16.9): every project that has a page
+    now, as `(full_name, name)`, by its name without regard to case, then its full name. The
+    one listing of both, so the page and the dashboard's Explore cannot list different
+    projects."""
+    p = t.project.c
+    candidates = conn.execute(
+        select(p.id, p.name, p.public_page, p.state, p.owner_org_id, p.owner_human_id).where(
+            p.public_page == "on", p.state != "archived"
+        )
+    ).all()
+    public = served_of(conn, candidates)
+    names = namespace.full_names(conn, public)
+    return sorted(
+        ((names[row.id], row.name) for row in candidates if row.id in public),
         key=lambda item: (item[1].casefold(), item[0]),
     )
-    items = "".join(
-        f'<li><a href="/{escape(full, quote=True)}">{escape(name)}</a> ({escape(full)})</li>'
-        for full, name in shown
-    )
-    listed = f"<ul>{items}</ul>" if items else "<p>No project has a public page yet.</p>"
-    return render.page_document(
-        lang="en",
-        title="Public projects on Maity",
+
+
+def explore_html(
+    conn: Connection,
+    hub: Settings,
+    *,
+    setting: dict[str, Any],
+    legal: dict[str, Any],
+    stats: dict[str, Any] | None,
+    lang: str | None,
+    accept_language: str | None,
+) -> str:
+    """The page of `/explore`: every project that has a page now, by name, as cards in the
+    frame of §16.7.5 (`setting`, `legal`, `stats` and `accept_language` are the frame's). It
+    shows only what those pages already show, and is rendered per request, behind the public
+    cache."""
+    shown = explore_rows(conn)
+
+    def monogram_of(full: str, name: str) -> str:
+        return public_design.monogram(name, full.rsplit("/", 1)[-1])
+
+    def page(lang: str, words: dict[str, str]) -> tuple[str, str]:
+        # As the approved mockup draws it (tsk-tp97v64vpy5z): the landing's dark hero, then the
+        # projects as cards. No count is shown, so no figure can be 0.
+        # Projects have no picture, so the tile shows the first letter of the name in the
+        # accent colour, else that of the slug (the approved mockup, README point 8).
+        cards = "".join(
+            f'<li><a class="xcard" href="/{escape(full, quote=True)}">'
+            f'<span class="pmark" aria-hidden="true">{escape(monogram_of(full, name))}</span>'
+            f"<b>{escape(name)}</b><small>{escape(full)}</small>"
+            f'<span class="go">{escape(words["open"])} <span aria-hidden="true">→</span></span>'
+            "</a></li>"
+            for full, name in shown
+        )
+        listed = (
+            f'<ul class="xgrid">{cards}</ul>'
+            if cards
+            else f'<p class="empty-note">{escape(words["none"])}</p>'
+        )
+        content = (
+            '<section class="hero dz xhero"><div class="wrap">'
+            f'<p class="eyebrow">{escape(words["kicker"])}</p>'
+            f'<h1>{escape(words["heading"])}</h1><p class="sub">{escape(words["sub"])}</p>'
+            "</div></section>"
+            f'<section class="sec"><div class="wrap">{listed}</div></section>'
+        )
+        return words["title"], content
+
+    return render.framed_document(
+        section="explore",
+        page=page,
         canonical=f"{hub.public_url.rstrip('/')}/explore",
-        content=f"<h1>Public projects</h1>{listed}",
+        setting=setting,
+        legal=legal,
+        stats=stats,
+        lang=lang,
+        accept_language=accept_language,
     )
 
 

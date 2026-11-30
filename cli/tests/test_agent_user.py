@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -101,7 +103,10 @@ def test_tmux_runs_as_the_agents_user(tmp_path: Path, fake_sudo: Path) -> None:
                         "/usr/bin:/bin", home / "logs", run=run,
                         as_user=AsUser("maity-agent"))  # fmt: skip
     backend.start("maity_maity_agent-3", tmp_path, ["stub"], {}, "plc-0003", 1)
-    assert calls[0][:7] == ["sudo", "-n", "-u", "maity-agent", "--", "env", "-i"]
+    # The sessions' shell is probed as the agents' user first (A2352), then the server starts.
+    assert calls[0][:7] == ["sudo", "-n", "-u", "maity-agent", "--", "sh", "-c"]
+    new = next(call for call in calls if "new-session" in call)
+    assert new[:7] == ["sudo", "-n", "-u", "maity-agent", "--", "env", "-i"]
     assert all(call[:5] == ["sudo", "-n", "-u", "maity-agent", "--"] for call in calls)
     assert (home / "tmux.conf").read_text().startswith("set -g update-environment")
     assert "maity-agent -- sh -c mkdir -p" in fake_sudo.read_text()
@@ -254,14 +259,83 @@ def test_logs_are_read_as_the_agents_user(
         == 0
     )
     assert capsysbinary.readouterr().out == b"hello\n"
-    assert "tail -c +1 --" in fake_sudo.read_text()
+    assert "-m maity.runner.limitread --under" in fake_sudo.read_text()  # never `tail`
 
 
 def test_a_log_is_read_from_where_the_last_read_stopped(tmp_path: Path, fake_sudo: Path) -> None:
+    from maity.runner import limitread
+
+    skip_unless_maity_is_installed()  # through sudo, `python -I -m maity.runner.limitread`
     log = tmp_path / "plc.log"
     log.write_bytes(b"one\ntwo\n")
     for as_user in (AsUser(), AsUser("maity-agent")):
-        assert as_user.read(log, 4) == b"two\n" and as_user.read(log, 8) == b""
+        assert as_user.read(log, 4, limit=100, under=tmp_path) == b"two\n"
+        assert as_user.read(log, 8, limit=100, under=tmp_path) == b""
+        assert as_user.read(log, 0, limit=3, under=tmp_path) == b"one"  # at most the limit
+        with pytest.raises(limitread.Behind):  # the log was cut since: the reader starts over
+            as_user.read(log, 9, limit=100, under=tmp_path)
+
+
+@pytest.mark.parametrize("kind", ["fifo", "endless", "sparse"])
+def test_a_clone_file_is_read_safely_through_sudo(
+    tmp_path: Path, fake_sudo: Path, kind: str
+) -> None:
+    """On the agents' side, by the runner's own module: no link followed, no wait on a FIFO,
+    a regular file only, never more than the limit."""
+    from test_supervisor import plant, within
+
+    from maity.runner import workspace
+
+    skip_unless_maity_is_installed()
+    (tmp_path / ".git").mkdir()
+    plant(tmp_path / ".git" / "config", kind)
+    as_user = AsUser("maity-agent")
+    assert within(30, workspace.origin, tmp_path, as_user) is None
+    with pytest.raises(OSError):
+        within(30, lambda: as_user.read_whole(tmp_path / ".git" / "config", 1024, under=tmp_path))
+    assert "-m maity.runner.limitread --under" in fake_sudo.read_text()
+
+
+def test_a_directory_swapped_for_a_link_is_never_read_through(
+    tmp_path: Path, fake_sudo: Path
+) -> None:
+    """Both readers, here and through sudo, walk down from the clone without following a
+    link: a `.git` swapped for a link to a directory outside it is refused, not read."""
+    from maity.runner import workspace
+
+    skip_unless_maity_is_installed()
+    clone, outside = tmp_path / "clone", tmp_path / "outside"
+    (clone / ".git").mkdir(parents=True)
+    (clone / ".git" / "config").write_text(
+        '[remote "origin"]\n\turl = https://example.invalid/in\n'
+    )
+    outside.mkdir()
+    (outside / "config").write_text('[remote "origin"]\n\turl = https://example.invalid/out\n')
+    for as_user in (AsUser(), AsUser("maity-agent")):
+        assert workspace.origin(clone, as_user) == "https://example.invalid/in"
+    (clone / ".git").rename(tmp_path / "moved")
+    (clone / ".git").symlink_to(outside)
+    for as_user in (AsUser(), AsUser("maity-agent")):
+        assert workspace.origin(clone, as_user) is None
+        with pytest.raises(OSError):
+            as_user.read_whole(clone / ".git" / "config", 1024, under=clone)
+    assert "-m maity.runner.limitread --under" in fake_sudo.read_text()
+
+
+def test_a_read_through_sudo_that_does_not_end_is_cut_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_sudo: Path
+) -> None:
+    """Whatever holds the read on the agents' side, it ends within READ_TIMEOUT as an
+    OSError, which every caller handles, never as an exception that escapes them."""
+    from maity.runner import asuser, workspace
+
+    (fake_sudo.parent / "sbin" / "sudo").write_text("#!/bin/sh\nexec sleep 30\n")
+    monkeypatch.setattr(asuser, "READ_TIMEOUT", 0.5)
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "config").write_text('[remote "origin"]\n\turl = x\n')
+    with pytest.raises(OSError, match="did not end in time"):
+        AsUser("maity-agent").read(tmp_path / ".git" / "config", limit=100, under=tmp_path)
+    assert workspace.origin(tmp_path, AsUser("maity-agent")) is None
 
 
 def test_the_agents_commands_never_read_the_runners_terminal(
@@ -300,8 +374,9 @@ def test_the_clone_as_the_agents_user_never_prompts_for_a_login(
     cfg = load(tmp_path, monkeypatch)
     assert cfg.local is not None
     place = workspace.locate(cfg.local.workspaces, "maity", "agent-3")
-    workspace.prepare(cfg, place, "https://github.com/oliver-zehentleitner/maity", "agt-3",
-                      "plc-0003", None, Recorder("maity-agent"))  # fmt: skip
+    with pytest.raises(workspace.Refused):  # the recorder clones nothing: no plain clone
+        workspace.prepare(cfg, place, "https://github.com/oliver-zehentleitner/maity", "agt-3",
+                          "plc-0003", None, Recorder("maity-agent"))  # fmt: skip
     clone = next(env for argv, env in calls if "clone" in argv)
     assert clone is not None and all(clone.get(k) == v for k, v in proc.NO_PROMPT.items())
 
@@ -310,9 +385,18 @@ def test_the_attach_hint_goes_through_sudo() -> None:
     socket = Path("/home/maity-agent/.maity-runner/tmux.sock")
     assert tmux.attach_hint(socket, "maity_maity_agent-3", AsUser("maity-agent")) == (
         "sudo -u maity-agent tmux -S /home/maity-agent/.maity-runner/tmux.sock attach -t "
-        "maity_maity_agent-3"
+        "'=maity_maity_agent-3'"
     )
     assert tmux.attach_hint(socket, "maity_x_y", AsUser()).startswith("tmux -S ")
+
+
+def test_the_attach_hint_quotes_the_exact_target_for_zsh() -> None:
+    # zsh expands a bare word that starts with `=` (`=maity_x_y` to the path of a command
+    # `maity_x_y`), which `shlex.quote` leaves bare.
+    socket = Path("/srv/runner/tmux.sock")
+    hint = tmux.attach_hint(socket, "maity_x_y", AsUser())
+    assert hint.endswith(" -t '=maity_x_y'")
+    assert shlex.split(hint) == tmux.attach_words(socket, "maity_x_y", AsUser())
 
 
 def test_harnesses_are_probed_as_the_agents_user(tmp_path: Path, fake_sudo: Path) -> None:
@@ -344,7 +428,7 @@ def test_the_deny_lists_come_from_the_agents_side(
     assert agent_home / ".claude" in ctx.private and agent_home / ".ssh" in ctx.private
     assert cfg.local.agent_files.resolve() in ctx.private
     assert sibling.resolve() in ctx.private
-    assert "-path */.git/maity" in fake_sudo.read_text()  # listed as maity-agent
+    assert "-mindepth 2 -maxdepth 2 -print0" in fake_sudo.read_text()  # listed as maity-agent
 
 
 def test_a_partial_clone_listing_refuses_the_start(
@@ -371,8 +455,8 @@ def test_a_partial_clone_listing_refuses_the_start(
 def test_the_sandbox_tools_are_found_as_the_agents_user(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_sudo: Path
 ) -> None:
-    """Claude Code's sandbox only on Linux (bubblewrap and socat); elsewhere, macOS among
-    them, it is off whatever the agents' PATH holds."""
+    """Claude Code's sandbox needs bubblewrap and socat on Linux, Seatbelt's sandbox-exec on
+    macOS, each on the agents' PATH; elsewhere it is off whatever that PATH holds."""
     import sys
 
     agent_bin = tmp_path / "agent-home" / ".local" / "bin"
@@ -389,7 +473,12 @@ def test_the_sandbox_tools_are_found_as_the_agents_user(
     codex = config.Harness("codex", ("supervised",), "supervised", binary="codex")
     assert capabilities.sandbox_available(codex, path, as_user)  # `codex sandbox -- true`
     assert "command -v" in fake_sudo.read_text()
-    monkeypatch.setattr(sys, "platform", "darwin")  # macOS: off, bwrap and socat or not
+    monkeypatch.setattr(sys, "platform", "darwin")  # macOS: Seatbelt, not bwrap and socat
+    assert not capabilities.sandbox_available(claude, path, as_user)
+    (agent_bin / "sandbox-exec").write_text("#!/bin/sh\nexit 0\n")
+    (agent_bin / "sandbox-exec").chmod(0o755)
+    assert capabilities.sandbox_available(claude, path, as_user)
+    monkeypatch.setattr(sys, "platform", "win32")  # no OS sandbox for Claude Code
     assert not capabilities.sandbox_available(claude, path, as_user)
 
 
@@ -458,3 +547,150 @@ def test_the_agents_user_records_it_through_sudo(
         str(ctx.clone.resolve()): {KEY: True}
     }
     assert not (Path.home() / ".claude.json").exists()  # never the runner's own
+
+
+def test_the_device_and_inode_of_a_path_read_the_same_through_sudo(
+    tmp_path: Path, fake_sudo: Path
+) -> None:
+    """The runner records `.git`'s device and inode at a start (adapters.launch); the agents'
+    side may be closed to the runner, so they are read there with `stat`, a link not
+    followed."""
+    real = tmp_path / "dot-git"
+    real.mkdir()
+    link = tmp_path / "link"
+    link.symlink_to(real, target_is_directory=True)
+    for path in (real, link):
+        found = os.lstat(path)
+        expected = (found.st_dev, found.st_ino)
+        assert AsUser("maity-agent").dev_inode(path) == AsUser().dev_inode(path) == expected
+    assert "stat -c %d %i --" in fake_sudo.read_text()
+    with pytest.raises(OSError, match="device and inode"):
+        AsUser("maity-agent").dev_inode(tmp_path / "missing")
+
+
+# A `find` that answers GNU's own options as BSD, macOS and busybox do: refused. `-mindepth`
+# and `-maxdepth` only where a test allows them (`entries`; every one of those finds has them).
+STRICT_FIND = (
+    "#!/bin/sh\n"
+    'for a; do case "$a" in -printf|-fprintf{depth}) '
+    'echo "find: unknown predicate $a" >&2; exit 1;; esac; done\n'
+    'exec {find} "$@"\n'
+)
+
+
+def _userland(bin_dir: Path, userland: str, *, depth: bool) -> None:
+    """`find` (and for busybox `printf`) in `bin_dir`, ahead of the system's on PATH."""
+    if userland == "busybox":
+        busybox = shutil.which("busybox")
+        if busybox is None:
+            pytest.skip("no busybox on this host")
+        for tool in ("find", "printf"):
+            (bin_dir / tool).write_text(f'#!/bin/sh\nexec {busybox} {tool} "$@"\n')
+            (bin_dir / tool).chmod(0o755)
+        return
+    find = shutil.which("find", path="/usr/bin:/bin")
+    assert find is not None
+    refused = "" if depth else "|-mindepth|-maxdepth"
+    (bin_dir / "find").write_text(STRICT_FIND.format(find=find, depth=refused))
+    (bin_dir / "find").chmod(0o755)
+
+
+def _odd_tree(root: Path) -> None:
+    (root / "a" / "b").mkdir(parents=True)
+    (root / "a" / "b" / "full").write_text("x" * 100)
+    (root / "a" / "empty").write_bytes(b"")
+    (root / "with space").write_text("y")
+    (root / "new\nline").write_text("z")
+    (root / "100% %s").write_bytes(b"")  # printf formats nothing from an operand
+    (root / "back\\0slash").write_text("w")
+    (root / "link").symlink_to(root / "missing")
+    (root / "linked-dir").symlink_to(root / "a", target_is_directory=True)
+    os.mkfifo(root / "fifo")
+
+
+@pytest.mark.parametrize("userland", ["refuses-gnu-options", "busybox"])
+def test_the_agents_side_lists_a_tree_with_posix_find_options_only(
+    tmp_path: Path, fake_sudo: Path, userland: str
+) -> None:
+    """tsk-1xv8fjfzbh93: the listing through sudo (and over ssh, the same argv) used GNU's
+    `find -printf`, which BSD, macOS and busybox refuse, so every start there failed as no
+    plain clone. With a `find` that refuses `-printf` and `-mindepth`, and with busybox's,
+    it lists what the runner's own walk lists: kinds alike, a link never followed, and a
+    file's size known as empty or not."""
+    _userland(fake_sudo.parent / "sbin", userland, depth=False)
+    root = tmp_path / "tree"
+    root.mkdir()
+    _odd_tree(root)
+    here = sorted((where, kind, min(size, 1) if kind == "f" else 0)
+                  for where, kind, size in AsUser().tree(root))  # fmt: skip
+    there = sorted(AsUser("maity-agent").tree(root))
+    assert there == here
+    assert ("a/b/full", "f", 1) in there and ("a/empty", "f", 0) in there
+    assert ("linked-dir", "l", 0) in there and ("fifo", "?", 0) in there
+    assert not any(where.startswith("linked-dir/") for where, _, _ in there)
+
+
+@pytest.mark.parametrize("userland", ["refuses-gnu-options", "busybox"])
+def test_the_agents_side_lists_one_level_without_gnu_printf(
+    tmp_path: Path, fake_sudo: Path, userland: str
+) -> None:
+    """`entries` (gc's scratch listing) used `-printf` too; it keeps `-mindepth` and
+    `-maxdepth`, which GNU, BSD, macOS and busybox all have."""
+    _userland(fake_sudo.parent / "sbin", userland, depth=True)
+    root = tmp_path / "tree"
+    root.mkdir()
+    _odd_tree(root)
+    for depth in (1, 2):
+        assert sorted(AsUser("maity-agent").entries(root, depth)) == sorted(
+            AsUser().entries(root, depth)
+        )
+
+
+def test_a_tree_through_sudo_stops_after_one_entry_more_than_the_cap(
+    tmp_path: Path, fake_sudo: Path
+) -> None:
+    """The runner stops reading and ends the listing once one entry more than the cap has
+    come: a walk that would go on (here one that never ends) is not waited for."""
+    find = fake_sudo.parent / "sbin" / "find"
+    find.write_text(
+        "#!/bin/sh\n"
+        'printf "d 0 %s\\0" "$1"\n'
+        'i=0; while [ $i -lt 10 ]; do printf "f 0 %s/e$i\\0" "$1"; i=$((i+1)); done\n'
+        "exec sleep 30\n"
+    )
+    find.chmod(0o755)
+    found = AsUser("maity-agent").tree(tmp_path, limit=3)
+    assert [where for where, _, _ in found] == ["e0", "e1", "e2", "e3"]
+
+
+def test_a_tree_through_sudo_that_cannot_be_listed_is_an_error(
+    tmp_path: Path, fake_sudo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unlisted, a directory would look empty: a failed walk raises, a stuck one too."""
+    from maity.runner import asuser
+
+    with pytest.raises(OSError, match="cannot list"):
+        AsUser("maity-agent").tree(tmp_path / "missing")
+    (fake_sudo.parent / "sbin" / "find").write_text("#!/bin/sh\nexec sleep 30\n")
+    (fake_sudo.parent / "sbin" / "find").chmod(0o755)
+    monkeypatch.setattr(asuser, "TIMEOUT", 0.5)
+    with pytest.raises(OSError, match="did not end in time"):
+        AsUser("maity-agent").tree(tmp_path)
+
+
+def test_a_git_dir_with_too_many_entries_is_refused_through_sudo(
+    tmp_path: Path, fake_sudo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """clonecheck's cap holds on the agents' side too: one entry more than TREE_MAX is all
+    that is listed, and the clone is refused."""
+    from maity import clonecheck
+
+    monkeypatch.setattr(clonecheck, "TREE_MAX", 20)
+    dot_git = tmp_path / "clone" / ".git"
+    (dot_git / "objects" / "aa").mkdir(parents=True)
+    for i in range(60):
+        (dot_git / "objects" / "aa" / f"{i:038x}").write_bytes(b"")
+    assert len(AsUser("maity-agent").tree(dot_git)) == 21
+    assert "more than 20 entries" in str(
+        clonecheck.not_inspectable(tmp_path / "clone", AsUser("maity-agent"))
+    )

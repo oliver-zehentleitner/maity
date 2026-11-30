@@ -29,6 +29,8 @@ window.Maity = window.Maity || {};
     const fields = err.code === "invalid" && err.details && err.details.fields;
     if (fields && fields.body === "too_many_mentions") return { message: M.t("projectmessage.refused.too_many_mentions", { members: 10, mentions: 50 }) };
     if (err.code === "rate_limited") return { message: M.t("projectmessage.refused.rate_limited") };
+    // An isolated agent is listed in To and is a member, but takes no message (§6.2).
+    if (fields && fields.to === "isolated") return { message: M.t("projectmessage.refused.isolated") };
     if (fields && fields.to) return { message: M.t("projectmessage.refused.to") };
     return err;
   }
@@ -58,6 +60,7 @@ window.Maity = window.Maity || {};
     const send = h("button", { type: "submit" }, M.t("projectmessage.send"));
     // Files go with the message (§8.7): a message with files may have no text.
     const files = M.attachments ? M.attachments.picker(ctx, "message") : null;
+    if (files) files.pasteInto(body);
     const result = h("div", { class: "message-result", "aria-live": "polite" });
 
     const form = h("form", {

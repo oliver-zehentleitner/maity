@@ -14,6 +14,9 @@ window.Maity = window.Maity || {};
     not_a_participant: () => M.tOwn("error.reason.not_a_participant"),
     observer: () => M.tOwn("error.reason.observer"),
     owner_only: () => M.tOwn("error.reason.owner_only"),
+    // §2.3 "Own approvals": a move to done of outsiders' work short of its own approvals, with
+    // how many it needs (the plural form follows it: the approvals are what it counts) and has.
+    own_approvals: (d) => M.tOwn("error.reason.own_approvals", { count: d.needed, counted: d.counted }),
     password_paused: () => M.tOwn("error.reason.password_paused"),
     registration_closed: () => M.tOwn("error.reason.registration_closed"),
     // The second factor (§2.8): said as what is missing, never as missing rights.
@@ -36,6 +39,7 @@ window.Maity = window.Maity || {};
     assign_only: () => M.tOwn("error.assign_only"),
     attachment_quota: () => M.tOwn("error.attachment_quota"),
     attachments_not_configured: () => M.tOwn("error.attachments_not_configured"),
+    claim_limit: () => M.tOwn("error.claim_limit"),
     code_invalid: () => M.tOwn("error.code_invalid"),
     conflict: () => M.tOwn("error.conflict"),
     conversation_closed: () => M.tOwn("error.conversation_closed"),
@@ -85,14 +89,17 @@ window.Maity = window.Maity || {};
     pickup_not_allowed: () => M.tOwn("error.pickup_not_allowed"),
     pickup_used: () => M.tOwn("error.pickup_used"),
     placement_exists: () => M.tOwn("error.placement_exists"),
+    placement_flapping: () => M.tOwn("error.placement_flapping"),
     placement_quota: () => M.tOwn("error.placement_quota"),
     probe_not_configured: () => M.tOwn("error.probe_not_configured"),
     probe_unavailable: () => M.tOwn("error.probe_unavailable"),
     profile_in_use: () => M.tOwn("error.profile_in_use"),
     project_closed: () => M.tOwn("error.project_closed"),
+    project_quota: () => M.tOwn("error.project_quota"),
     rate_limited: () => M.tOwn("error.rate_limited"),
     release_in_flight: () => M.tOwn("error.release_in_flight"),
     release_not_ready: () => M.tOwn("error.release_not_ready"),
+    replace_open: () => M.tOwn("error.replace_open"),
     repository_not_offered: () => M.tOwn("error.repository_not_offered"),
     request_claimed: () => M.tOwn("error.request_claimed"),
     request_not_open: () => M.tOwn("error.request_not_open"),
@@ -117,12 +124,13 @@ window.Maity = window.Maity || {};
     unauthenticated: () => M.tOwn("error.unauthenticated"),
     upload_expired: () => M.tOwn("error.upload_expired"),
     version_exists: () => M.tOwn("error.version_exists"),
+    watch_limit: () => M.tOwn("error.watch_limit"),
     webhook_signature: () => M.tOwn("error.webhook_signature"),
   };
 
   M.errorWords = (code, details, message) => {
     const reason = details && details.reason;
-    const said = (Object.hasOwn(REASONS, reason || "") && REASONS[reason]())
+    const said = (Object.hasOwn(REASONS, reason || "") && REASONS[reason](details))
       // A refusal whose reason has no words yet keeps the reason, in brackets, rather than
       // the bare "no rights".
       || (code === "forbidden" && reason && M.tOwn("error.forbidden.reason", { reason }))

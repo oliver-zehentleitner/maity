@@ -18,9 +18,10 @@ from itertools import islice
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import Connection, String, and_, cast, func, or_, select
+from sqlalchemy import Connection, String, and_, case, cast, func, insert, or_, select, update
+from sqlalchemy.exc import IntegrityError
 
-from maity_hub import chat_meat_proxy, events, group_chats
+from maity_hub import chat_gate, chat_meat_proxy, events, group_chats, outside_chat
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.views import principal_ids, ts
@@ -62,6 +63,15 @@ def preview(row: Any, sender: str | None) -> dict[str, Any] | None:
         "sent_at": ts(row.at),
         "redacted": bool(row.redacted),
     }
+
+
+def _sender(senders: dict[int, str], row: Any) -> str | None:
+    """Who wrote a list preview's message: a member, or an owner outside the project, who
+    writes with no membership (`actor_human_id`, §9.1)."""
+    if row is None:
+        return None
+    found: str | None = senders.get(row.actor_membership) or row.actor_human_id
+    return found
 
 
 def _chunks(items: Sequence[Any]) -> Iterable[Sequence[Any]]:
@@ -112,7 +122,9 @@ def _counts(conn: Connection, mines: dict[str, Any], seen: dict[Key, int]) -> di
                 or_(
                     *(
                         and_(
-                            _after(k, seen[k], mines), t.event.c.actor_membership != mines[k[0]].id
+                            _after(k, seen[k], mines),
+                            # An owner outside writes with no membership (§9.1).
+                            outside_chat.others_messages(mines[k[0]].id, mines[k[0]].principal_id),
                         )
                         for k in batch
                     )
@@ -143,6 +155,33 @@ def _marks(conn: Connection, mines: dict[str, Any], chats: Iterable[Key]) -> dic
     ):
         found[reader[reader_id], chat] = int(last or 0)
     return found
+
+
+def move_read_mark(conn: Connection, reader: int, conversation_id: str, seq: int) -> None:
+    """Move a reader's read mark in a conversation up to `seq`, never back; made where
+    absent. Reading the chat and marking its bell item read both move it here."""
+    mark = (
+        t.conversation_read.c.reader == reader,
+        t.conversation_read.c.conversation_id == conversation_id,
+    )
+    forward = (
+        update(t.conversation_read)
+        .where(*mark, t.conversation_read.c.last_seq < seq)
+        .values(last_seq=seq)
+    )
+    if conn.execute(forward).rowcount:
+        return
+    if conn.execute(select(t.conversation_read.c.last_seq).where(*mark)).first() is not None:
+        return  # already at or past `seq`
+    try:
+        with conn.begin_nested():
+            conn.execute(
+                insert(t.conversation_read).values(
+                    reader=reader, conversation_id=conversation_id, last_seq=seq
+                )
+            )
+    except IntegrityError:  # another tab made it first: move theirs forward, never back
+        conn.execute(forward)
 
 
 def memberships(conn: Connection, human_id: str) -> list[Membership]:
@@ -211,7 +250,7 @@ def _direct_chats(
             )
         ).all()
     )
-    humans = {
+    humans: dict[Key, Any] = {
         (row.project_id, row.human_id): row
         for row in conn.execute(
             select(t.membership).where(
@@ -221,6 +260,11 @@ def _direct_chats(
             )
         )
     }
+    # An agent with trust `outside` has its chat with its owner, member or not (§9.1): its
+    # human party is then an `OwnerParty`, which names no membership.
+    for (p, a), row in agents.items():
+        if (p, owners.get(a)) not in humans and outside_chat.is_outside(row):
+            humans[p, owners[a]] = outside_chat.OwnerParty(owners[a])
     chats = [(p, a) for p, a in pairs if (p, a) in agents and (p, owners.get(a)) in humans]
     return chats, {k: agents[k] for k in chats}, {k: humans[k[0], owners[k[1]]] for k in chats}
 
@@ -235,7 +279,9 @@ def direct_entries(
     chats, agents, humans = _direct_chats(conn, by_project, owned)
     if not chats:
         return []
-    people = group_chats.people(conn, {agents[k].id for k in chats} | {humans[k].id for k in chats})
+    people = group_chats.people(
+        conn, {agents[k].id for k in chats} | {humans[k].id for k in chats} - {None}
+    )
     lasts = _latest(conn, dict.fromkeys(chats, 0), by_project)
     senders = principal_ids(conn, (row.actor_membership for row in lasts.values()))
     unread = _direct_unread(conn, by_project, caller, chats)
@@ -244,19 +290,24 @@ def direct_entries(
         project_id, agent_id = key
         agent, human = agents[key], humans[key]
         last = lasts.get(key)
+        owner = (
+            outside_chat.person(conn, human.human_id)
+            if outside_chat.owner_party(human)
+            else people[human.id]
+        )
         entries.append(
             {
                 "id": agent_id,
                 "kind": "direct",
                 "agent_id": agent_id,
                 "title": None,
-                "participants": [short(people[human.id]), short(people[agent.id])],
+                "participants": [short(owner), short(people[agent.id])],
                 "access": "party",
                 "closed_at": None,
                 "last_message_at": ts(last.at) if last is not None else None,
                 "unread": unread.get(key, 0),
                 "mentions_unread": 0,
-                "last_message": preview(last, senders.get(last.actor_membership) if last else None),
+                "last_message": preview(last, _sender(senders, last)),
                 "_activity": last.at if last is not None else agent.joined_at,
                 "_project": project_id,
             }
@@ -272,10 +323,17 @@ def direct_entries(
 def agent_cursor(conn: Connection, caller: Any, membership_id: int) -> int:
     """How far an agent has read its events: its session's cursor; through a bridge, whose
     session is the bridge's, the furthest of the served agent's own sessions, ended ones too,
-    since a new session takes the cursor over (§2.3)."""
-    a = t.agent_session.c
+    since a new session takes the cursor over (§2.3). The cursor is the session's position
+    (`agent_session_project`) in the project of `membership_id`; a session that is not in it
+    (the caller's other membership, §6.17) has its one position read, as before."""
+    a = t.agent_session_project.c
     if caller.bridge is None:
-        found = conn.execute(select(a.acknowledged_seq).where(a.id == caller.session_id))
+        found = conn.execute(
+            select(a.acknowledged_seq)
+            .where(a.session_id == caller.session_id)
+            .order_by(case((a.membership_id == membership_id, 0), else_=1), a.membership_id)
+            .limit(1)
+        )
     else:
         found = conn.execute(
             select(func.max(a.acknowledged_seq)).where(a.membership_id == membership_id)
@@ -290,6 +348,8 @@ def _direct_unread(
     human's chat mark, or the agent's event cursor."""
     if caller.kind == "human":
         marks = _marks(conn, mines, chats)
+        # An agent of theirs with trust `outside`: the mark on its membership (§9.1).
+        marks |= outside_chat.owner_marks(conn, caller.human_id, list(mines))
         seen = {k: marks.get(k, 0) for k in chats}
     else:  # the agent's side is its event cursor
         cursor = agent_cursor(conn, caller, next(iter(mines.values())).id) if mines else 0
@@ -362,7 +422,12 @@ def group_entries(conn: Connection, mines: Sequence[Any], observed: bool) -> lis
         return []
     stays: dict[str, list[Any]] = defaultdict(list)
     for row in conn.execute(
-        select(t.conversation_participant, t.membership.c.agent_id, t.membership.c.human_id)
+        select(
+            *chat_gate.stay_columns(),
+            t.membership.c.agent_id,
+            t.membership.c.human_id,
+            t.membership.c.trust,  # read by `group_chats.observers_of`
+        )
         .join(t.membership, t.membership.c.id == t.conversation_participant.c.membership_id)
         .where(
             t.conversation_participant.c.conversation_id.in_({c for _, c in pairs}),
@@ -454,8 +519,8 @@ def _access(
     for key in sorted(pairs):
         mine, current = mines[key[0]], stays[key[1]]
         keeper = keepers.get(key[1])
-        if any(s.membership_id == mine.id for s in current):
-            found[key] = "participant"
+        if any(s.membership_id == mine.id and not s.waiting for s in current):
+            found[key] = "participant"  # a waiting agent does not see the chat (§9.6)
         elif keeper is not None:  # an owner's round: only its `circle_owner` reads along
             if mine.kind == "human" and mine.principal_id == keeper:
                 found[key] = "observer"

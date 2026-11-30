@@ -208,7 +208,9 @@ def test_the_global_name_resolves_and_a_shared_short_handle_is_refused(
             "length": 19,
         },
     ]
-    assert f"member:{theirs}" in long["audience"] and f"member:{mine.id}" in long["audience"]
+    # The other owner's agent is held for this notice until its owner says yes (§9.6).
+    assert f"held:{theirs}" in long["audience"] and f"member:{mine.id}" in long["audience"]
+    assert long["payload"]["held"] == [theirs]
     # A global name that is no member, and a human's handle, which has no long form.
     other = say(writer, to=owner.id, body="@nobody/agent-b @maintainer/maintainer @maintainer")
     [human] = other.json()["payload"]["mentions"]
@@ -257,9 +259,12 @@ def test_ambiguity_is_judged_among_whom_a_text_may_name(
     theirs = second_owners_agent(migrated, "anna", "agent-b")
     with migrated.connect() as conn:
         project_id = conn.execute(select(t.project.c.id)).scalar_one()
-        found = mentions.resolve(conn, project_id, "@agent-b", "body", among={theirs})
+        found = mentions.resolve(conn, project_id, "@agent-b", "body", reader=None, among={theirs})
         assert [m["member_id"] for m in found] == [theirs]
-        assert mentions.resolve(conn, project_id, "@agent-b", "body", among={owner.id}) == []
+        assert (
+            mentions.resolve(conn, project_id, "@agent-b", "body", reader=None, among={owner.id})
+            == []
+        )
     del mine
 
 

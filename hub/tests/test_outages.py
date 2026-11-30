@@ -9,7 +9,7 @@ from sqlalchemy import Engine
 
 from tests import flow
 from tests.conftest import ClientFactory
-from tests.test_placements import REPOSITORY, Setup, events_of, placed, report
+from tests.test_placements import REPOSITORY, Setup, allow_instances, events_of, placed, report
 from tests.test_runner_stream import attach, hello
 from tests.test_runners import paired
 
@@ -24,6 +24,7 @@ def setup(make_client: ClientFactory, migrated: Engine) -> Setup:
     client = make_client()
     assert hello(client, runner).status_code == 200
     agent = flow.agent(make_client, owner, role="member")
+    allow_instances(migrated, agent.id, 2)  # the joined clone and a placement's (§15.5)
     return Setup(owner, runner, client, agent, migrated)
 
 
@@ -52,6 +53,47 @@ def test_a_failure_files_one_notice_to_the_profiles_owner(setup: Setup) -> None:
     # The same outage again, or another failing reason, files nothing.
     report(setup, body, 3, state="failed", reason="crash_loop")
     assert len(notices(setup)) == 1
+
+
+@pytest.mark.parametrize("log_case", ["present", "empty", "absent"])
+def test_refused_clone_notice_points_the_owner_to_the_restricted_runner_log(
+    setup: Setup,
+    log_case: str,
+) -> None:
+    body = placed(setup)
+    at = "2026-10-22T13:00:00Z"
+    line = f"{body['id']}: workspace_in_use: its .git/config sets core.worktree"
+    finding: dict[str, Any] = {
+        "cause": "unknown",
+        "seen_at": at,
+        "signals": {
+            "process": "gone",
+            "exit_code": None,
+            "below": "unknown",
+            "pane_match": [],
+            "login": "unknown",
+            "pickup_code": None,
+        },
+    }
+    if log_case != "absent":
+        finding["log"] = [{"at": at, "line": line}] if log_case == "present" else []
+    result = report(
+        setup,
+        body,
+        1,
+        state="failed",
+        reason="workspace_in_use",
+        detail="not_a_plain_clone",
+        finding=finding,
+    )
+    assert result.status_code == 200, result.text
+    assert result.json()["reported"]["finding"] == finding
+    [notice] = notices(setup)
+    ending = "restarts 0."
+    if log_case == "present":
+        ending += " See the Runner log in Managed agents for the clone check's reason."
+    assert notice["summary"].endswith(ending)
+    assert "core.worktree" not in notice["summary"]
 
 
 def test_its_events_reach_the_owner_only_and_no_project_route_shows_it(setup: Setup) -> None:

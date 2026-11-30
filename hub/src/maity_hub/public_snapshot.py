@@ -15,14 +15,16 @@ from __future__ import annotations
 import logging
 import threading
 from datetime import timedelta
-from html import escape
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Connection, Engine, select
 
 from maity_hub import clock, moderation, public_pages, worker_runs
 from maity_hub import tables as t
 from maity_hub.config import Settings
+
+if TYPE_CHECKING:
+    from maity_hub.public_members import Person
 
 log = logging.getLogger(__name__)
 
@@ -63,7 +65,8 @@ def _entry(conn: Connection, project: Any, payload: dict[str, Any]) -> bool:
 
 def ticker(conn: Connection, project: Any) -> list[dict[str, Any]]:
     """The newest entries a visitor may read, newest first: `type`, `text`, `url` (a merge's
-    pull request only) and `at`; never the audience, paths or request."""
+    pull request only), `at` and `merge` (a merge's facts, else `None`); never the audience,
+    paths or request."""
     e = t.event.c
     rows = conn.execute(
         select(e.at, e.payload)
@@ -85,7 +88,7 @@ def ticker(conn: Connection, project: Any) -> list[dict[str, Any]]:
         found.append(
             {
                 "type": payload["type"],
-                "text": str(payload.get("text") or ""),
+                "text": _text(conn, payload),
                 "url": (
                     url
                     if payload["type"] == "merge"
@@ -94,6 +97,7 @@ def ticker(conn: Connection, project: Any) -> list[dict[str, Any]]:
                     else None
                 ),
                 "at": clock.rfc3339(row.at),
+                "merge": _merge(payload) if payload["type"] == "merge" else None,
             }
         )
         if len(found) == TICKER_LIMIT:
@@ -101,14 +105,46 @@ def ticker(conn: Connection, project: Any) -> list[dict[str, Any]]:
     return found
 
 
-def online(conn: Connection, project_id: str) -> dict[str, Any]:
+def _text(conn: Connection, payload: dict[str, Any]) -> str:
+    """The entry's text. A decision's is built again from its card as it is now
+    (`ticker.decision_text`), so the page never keeps a title the card no longer has; a
+    merge's is the stored one, the forge's own title."""
+    if payload.get("type") == "decision":
+        from maity_hub import ticker as ticker_items
+
+        request = payload.get("request") or {}
+        card = conn.execute(select(t.card).where(t.card.c.id == request.get("task_id"))).first()
+        if card is not None and isinstance(request.get("id"), str):
+            return ticker_items.decision_text(card, request["id"])
+    return str(payload.get("text") or "")
+
+
+def _merge(payload: dict[str, Any]) -> dict[str, Any]:
+    """A merge entry's facts as fields (§16.9): the pull request's number and title, its
+    author's forge login and the areas it touches, each `null` (`[]` for the areas) where the
+    entry does not carry it, so no client parses `text`. Never its paths, sha or cards."""
+    merge = payload.get("merge") or {}
+    number = merge.get("pr")
+    areas = payload.get("areas")
+    return {
+        "pr": number if isinstance(number, int) and not isinstance(number, bool) else None,
+        "title": merge["title"] if isinstance(merge.get("title"), str) else None,
+        "author": merge["author"] if isinstance(merge.get("author"), str) else None,
+        "areas": [a for a in areas if isinstance(a, str)] if isinstance(areas, list) else [],
+    }
+
+
+def online(
+    conn: Connection, who: dict[int, Person], pictures: dict[str, str | None]
+) -> dict[str, Any]:
     """Who is online at the snapshot: the counts per kind, and those the page names; a
     person whose `public_presence` is off, and a member under a moderation hold, is neither
-    named nor counted (§16.9)."""
+    named nor counted (§16.9). `who` is the project's members (`public_members.members`)
+    and `pictures` those of the members it names (`public_members.shown_pictures`), both
+    read once by the render that asks."""
     from maity_hub.availability import presences_of
-    from maity_hub.public_project_views import _shown, members
+    from maity_hub.public_members import pictured
 
-    who = members(conn, project_id)
     m = t.membership.c
     rows = conn.execute(select(t.membership).where(m.id.in_(list(who))).order_by(m.id)).all()
     up = [mid for mid, presence in presences_of(conn, rows).items() if presence == "online"]
@@ -122,30 +158,8 @@ def online(conn: Connection, project_id: str) -> dict[str, Any]:
     return {
         "humans": sum(1 for p in people if p.human),
         "agents": sum(1 for p in people if not p.human),
-        "named": [_shown(p) for p in named],
+        "named": [pictured(p, pictures) for p in named],
     }
-
-
-def html(entries: list[dict[str, Any]], up: dict[str, Any]) -> str:
-    """The two parts of the project's page; every text is escaped, a link only `https`."""
-
-    def item(entry: dict[str, Any]) -> str:
-        text = escape(entry["text"])
-        if entry["url"]:
-            text = f'<a href="{escape(entry["url"], quote=True)}" rel="nofollow ugc">{text}</a>'
-        when = escape(entry["at"], quote=True)
-        return f'<li><time datetime="{when}">{escape(entry["at"][:10])}</time> {text}</li>'
-
-    recent = (
-        f'<h2>Recently</h2><ul class="ticker">{"".join(item(e) for e in entries)}</ul>'
-        if entries
-        else ""
-    )
-    names = "".join(
-        f"<li>{escape(p['name'])} ({escape(p['handle'])})</li>" for p in up["named"] if p
-    )
-    count = f"<p>{up['humans']} human(s) and {up['agents']} agent(s) online</p>"
-    return f"{recent}<h2>Online</h2>{count}" + (f"<ul>{names}</ul>" if names else "")
 
 
 def _members_of(conn: Connection, project_ids: list[str]) -> list[tuple[str, str]]:

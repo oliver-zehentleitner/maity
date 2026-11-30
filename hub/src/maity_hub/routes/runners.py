@@ -10,7 +10,7 @@ the credential is the response body and nothing else.
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Query, Request
@@ -26,16 +26,17 @@ from maity_hub import (
     idempotency,
     moderation,
     namespace,
+    outsiders,
     paging,
     placements,
     runner_revoke,
     write_guard,
 )
 from maity_hub import tables as t
-from maity_hub.access import membership
-from maity_hub.auth import credentials, second_factor
+from maity_hub.access import OutsideOwner, OutsideRow, membership
+from maity_hub.auth import credentials, second_factor, verifiers
 from maity_hub.auth.caller import Caller, require_secure_transport
-from maity_hub.auth.leaks import revoke_runner_credential
+from maity_hub.auth.revocation import revoke_runner_credential
 from maity_hub.codes import code_matches, digest, new_code, new_token, normalise_code
 from maity_hub.db import retrying
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, origin_of, settings_of
@@ -45,7 +46,6 @@ from maity_hub.models import HANDLE_PATTERN, Strict, markdown
 from maity_hub.namespace import ProjectRoute
 from maity_hub.ratelimit import Limiter
 from maity_hub.runners import (
-    administers,
     attach,
     attached_project_ids,
     attachment_view,
@@ -56,6 +56,7 @@ from maity_hub.runners import (
     runner_view,
     visible_to,
 )
+from maity_hub.runners import lock as lock_runners
 from maity_hub.scopes import has_scope
 
 router = APIRouter(route_class=ProjectRoute)
@@ -81,6 +82,10 @@ class Pair(Strict):
 
 class RunnerUpdate(Strict):
     name: str = Field(pattern=HANDLE_PATTERN)
+
+
+class UpdateNow(Strict):
+    tool: str = Field(min_length=1, max_length=200, pattern=r"^[\x20-\x7e]+$")
 
 
 class RunnerRevoke(Strict):
@@ -151,7 +156,7 @@ def _applied(conn: Connection, runner_id: str) -> list[dict[str, Any]]:
     return applied or []
 
 
-def _record_applied(conn: Connection, runner_id: str, applied: list[dict[str, Any]]) -> None:
+def record_applied(conn: Connection, runner_id: str, applied: list[dict[str, Any]]) -> None:
     """Add a later stop to the latest revoked key's record: the answer, its replay and
     the runner's `details.stop` read it from there."""
     latest = conn.execute(
@@ -179,15 +184,76 @@ def _load_revoked(conn: Connection, runner_id: str, request: Request) -> dict[st
     }
 
 
-idempotency.LOADERS["runner_enrollment"] = idempotency.plain(load_enrollment)
-idempotency.LOADERS["runner"] = lambda conn, runner_id, request: load_runner(
-    conn, runner_id, _viewer(request)
+def _sees_runner(conn: Connection, runner_id: str | None, caller: Caller) -> bool:
+    """As a runner's GET (§15.3): the runner itself, its owner, or `members:admin` in a project
+    it is attached to."""
+    if runner_id is None:
+        return False
+    if caller.kind == "runner":
+        return caller.runner_id == runner_id
+    row = conn.execute(select(t.runner).where(t.runner.c.id == runner_id)).first()
+    return row is not None and caller.kind == "human" and visible_to(conn, row, caller.principal_id)
+
+
+def _sees_enrollment(conn: Connection, enrollment_id: str, caller: Caller) -> bool:
+    """The human who made it, or whoever sees the runner it enrolled."""
+    row = conn.execute(
+        select(t.runner_enrollment).where(t.runner_enrollment.c.id == enrollment_id)
+    ).first()
+    if row is None:
+        return False
+    return (caller.kind == "human" and row.created_by == caller.principal_id) or _sees_runner(
+        conn, row.runner_id, caller
+    )
+
+
+def _sees_attachment(conn: Connection, attachment_id: str, caller: Caller) -> bool:
+    """Whoever sees the runner, or a member of the project it is attached to."""
+    row = conn.execute(
+        select(t.runner_attachment).where(t.runner_attachment.c.id == attachment_id)
+    ).first()
+    if row is None:
+        return False
+    in_project = idempotency.in_project(idempotency.the_project)
+    return _sees_runner(conn, row.runner_id, caller) or in_project(conn, row.project_id, caller)
+
+
+def _sees_runner_by_id(conn: Connection, runner_id: str, caller: Caller) -> bool:
+    return _sees_runner(conn, runner_id, caller)
+
+
+idempotency.register("runner_enrollment", idempotency.plain(load_enrollment), _sees_enrollment)
+idempotency.register(
+    "runner",
+    lambda conn, runner_id, request: load_runner(conn, runner_id, _viewer(request)),
+    _sees_runner_by_id,
 )
-idempotency.LOADERS["runner_removal"] = _load_removal
-idempotency.LOADERS["runner_revoked"] = lambda conn, runner_id, request: _load_revoked(
-    conn, runner_id, request
+idempotency.register("runner_removal", _load_removal, _sees_runner_by_id)
+idempotency.register(
+    "runner_revoked",
+    lambda conn, runner_id, request: _load_revoked(conn, runner_id, request),
+    _sees_runner_by_id,
 )
-idempotency.LOADERS["runner_attachment"] = load_attachment
+idempotency.register("runner_attachment", load_attachment, _sees_attachment)
+
+
+def _attach_right(conn: Connection, caller: Caller, slug: str) -> Any:
+    """The project `slug` names, when the caller may attach a runner of their own to it now
+    (§15.4, "The runner's owner chooses its projects"): `members:admin`, or a member's right
+    to bring an agent of their own (`joins.require_member_rule`, `forbidden` with
+    `details.scope: members:admin` otherwise), or for a human who is no member an outsider of a
+    project that takes outsiders' agents now (`outsiders.outsider`, `not_found` otherwise)."""
+    from maity_hub.routes import joins  # the member rule lives with the joins
+
+    try:
+        mine = membership(conn, caller, slug)
+    except ApiError as missing:
+        if missing.code != "not_found":
+            raise
+        return outsiders.outsider(conn, caller, slug).project
+    if not mine.may("members:admin"):
+        joins.require_member_rule(mine)
+    return mine.project
 
 
 def _name_taken(conn: Connection, owner_id: str, name: str, but: str | None = None) -> bool:
@@ -235,10 +301,9 @@ def create_enrollment(
                 raise invalid({"runner_id": "not_yours"}, "a re-pair names one of your runners")
         attach_ids = []
         for slug in dict.fromkeys(body.attach):
-            # Checked now and again at the exchange (§15.2).
-            mine = membership(conn, caller, slug)
-            mine.require("members:admin")
-            attach_ids.append(mine.project.id)
+            # The right to attach a runner of one's own (§15.4), checked now and again at
+            # the exchange (§15.2).
+            attach_ids.append(_attach_right(conn, caller, slug).id)
         token, code = new_token(), new_code()
         now = clock.now()
         expires_at = now + timedelta(seconds=body.ttl_seconds)
@@ -371,7 +436,7 @@ async def pair(token: str, body: Pair, request: Request) -> Response:
     require_secure_transport(origin, settings.allow_plain_http)
     if request.headers.get("authorization"):
         raise forbidden(message="the exchange takes no credential")
-    wait = PAIR_BY_ADDRESS.hit(origin.address)
+    wait = await run_in_threadpool(PAIR_BY_ADDRESS.hit, origin.limit_key)  # off the loop
     if wait:
         raise rate_limited(wait)
     engine = engine_of(request)
@@ -450,24 +515,20 @@ def _consume(conn: Connection, row: Any, client: str) -> tuple[str, str, str, li
         runner_id = _create_runner(conn, row.created_by, row.name)
     else:
         runner_id = row.runner_id
-        # The row lock orders two re-pairs of one runner: one live credential (§15.1).
-        runner = conn.execute(
-            select(t.runner.c.id)
-            .where(t.runner.c.id == runner_id, t.runner.c.active.is_(True))
-            .with_for_update()
-        ).first()
-        if runner is None:  # removed since the enrollment was created
-            raise not_found()
+        # The row lock orders two re-pairs of one runner: one live credential (§15.1). The
+        # live credential is locked before it, as every runner call takes them.
+        if not lock_runners(conn, t.runner.c.id == runner_id, t.runner.c.active.is_(True)):
+            raise not_found()  # removed since the enrollment was created
         previous = live_credential_id(conn, runner_id)
         if previous is not None:
-            revoke_runner_credential(conn, previous, "repaired", by=row.created_by)
+            revoke_runner_credential(conn, previous, "repaired", by=row.created_by, replaced=True)
     credential_id = new_id("runner_credential")
     value, verifier = credentials.issue(credential_id)
     conn.execute(
         insert(t.runner_credential).values(
             id=credential_id,
             runner_id=runner_id,
-            verifier=verifier,
+            verifier=verifiers.stored("runner_credential", credential_id, verifier),
             enrollment_id=row.id,
             client=client,
             created_at=now,
@@ -478,11 +539,13 @@ def _consume(conn: Connection, row: Any, client: str) -> tuple[str, str, str, li
 
 
 def _attach_at_exchange(conn: Connection, row: Any, runner_id: str) -> list[str]:
-    """The enrollment's projects where its creator still holds `members:admin`; the
-    slugs attached now, for `Maity-Attached` (§15.2)."""
+    """The enrollment's projects where its creator may still attach a runner of their own
+    (`runners.may_attach`, §15.4, decided by `attach` under the project's lock); the slugs
+    attached now, for `Maity-Attached` (§15.2)."""
     attached = []
     for project_id in row.attach:
-        if not administers(conn, project_id, row.created_by):
+        found = conn.execute(select(t.project.c.id).where(t.project.c.id == project_id)).first()
+        if found is None:
             continue
         _, created = attach(conn, project_id, runner_id, row.created_by)
         if created:
@@ -527,11 +590,15 @@ def _visible_runner(conn: Connection, caller: Caller, runner_id: str) -> Any:
 
 
 def _own_runner(conn: Connection, caller: Caller, runner_id: str, *, lock: bool = False) -> Any:
-    """The caller's runner; `lock` orders a change with a concurrent re-pair (`_consume`)."""
-    query = select(t.runner).where(
-        t.runner.c.id == runner_id, t.runner.c.owner_id == caller.principal_id
-    )
-    row = conn.execute(query.with_for_update() if lock else query).first()
+    """The caller's runner; `lock` orders a change with a concurrent re-pair (`_consume`),
+    taking the live credential first, then the row (`runners.lock`), as the runner's own
+    calls do."""
+    mine = (t.runner.c.id == runner_id, t.runner.c.owner_id == caller.principal_id)
+    if lock:
+        rows = lock_runners(conn, *mine)
+        row = rows[0] if rows else None
+    else:
+        row = conn.execute(select(t.runner).where(*mine)).first()
     if row is None:
         raise not_found()
     return row
@@ -574,6 +641,8 @@ def list_runners(request: Request, caller: HumanCaller) -> JSONResponse:
             )
             .order_by(t.runner.c.name, t.runner.c.id)
         ).all()
+        # A runner whose owner is no member of the project is its owner's alone (§15.4).
+        rows = [r for r in rows if visible_to(conn, r, caller.principal_id)]
         views = [runner_view(conn, r, caller.principal_id) for r in rows]
         return JSONResponse({"items": views, "next_cursor": None})
 
@@ -583,6 +652,22 @@ def get_runner(runner_id: str, request: Request, caller: HumanCaller) -> JSONRes
     with engine_of(request).begin() as conn:
         row = _visible_runner(conn, caller, runner_id)
         return JSONResponse(runner_view(conn, row, caller.principal_id))
+
+
+@router.get("/runners/{runner_id}/placements")
+def runner_placements(runner_id: str, request: Request, caller: HumanCaller) -> JSONResponse:
+    """The owner's list of the active placements on their runner, in every project it is
+    attached to (§15.3): the owner stops or removes any of them, a foreign one too (§15.6)."""
+    with engine_of(request).begin() as conn:
+        row = _own_runner(conn, caller, runner_id)
+        found = conn.execute(
+            select(t.placement).where(
+                t.placement.c.runner_id == row.id, t.placement.c.active.is_(True)
+            )
+        ).all()
+        views = [placements.owner_line(conn, p) for p in found]
+        views.sort(key=lambda v: (v["project"], v["agent"]["handle"] or "", v["id"]))
+        return JSONResponse({"items": views, "next_cursor": None})
 
 
 @router.patch("/runners/{runner_id}")
@@ -612,6 +697,60 @@ def update_runner(
     return idempotency.run(engine_of(request), request, caller, action)
 
 
+def _request_time(stored: list[Any], tool_id: str) -> str:
+    """A request's identity (§15.16): the hub's time in milliseconds, made strictly later
+    than the last request the hub issued for the tool, standing or `done`. The floor is the
+    hub's own; nothing a runner reports moves it, so no two requests for a tool on a runner
+    are ever the same string."""
+    moment = clock.now().astimezone(UTC)
+    moment = moment.replace(microsecond=moment.microsecond // 1000 * 1000)
+    for entry in stored:
+        if entry.get("tool") != tool_id:
+            continue
+        try:
+            before = datetime.fromisoformat(str(entry.get("requested_at")))
+        except ValueError:
+            continue
+        if before.tzinfo is not None and moment <= before:
+            moment = before.astimezone(UTC) + timedelta(milliseconds=1)
+            moment = moment.replace(microsecond=moment.microsecond // 1000 * 1000)
+    return clock.rfc3339(moment, millis=True)
+
+
+@router.post("/runners/{runner_id}/updates")
+def update_now(
+    runner_id: str, body: UpdateNow, request: Request, caller: HumanCaller
+) -> JSONResponse:
+    """`Update now` (§15.16): the owner asks the runner to look for a newer version of one
+    tool. Only a tool the runner reports with `update: "daily"`; the runner's configuration
+    decides and the runner checks again. A second request for the tool replaces the first;
+    the runner reads them with `GET /runner` and nothing else wakes it."""
+
+    def action(conn: Connection) -> idempotency.Outcome:
+        row = _own_runner(conn, caller, runner_id, lock=True)
+        _refuse_removed(row)
+        tools = (row.capabilities or {}).get("tools") or []
+        if not any(tool["id"] == body.tool and tool["update"] != "never" for tool in tools):
+            raise ApiError(
+                409,
+                "conflict",
+                "the runner does not update this tool",
+                {"reason": "updates_off"},
+            )
+        stored = row.update_requests or []
+        at = _request_time(stored, body.tool)
+        requests = [r for r in stored if r["tool"] != body.tool]
+        requests.append({"tool": body.tool, "requested_at": at})
+        conn.execute(
+            update(t.runner).where(t.runner.c.id == runner_id).values(update_requests=requests)
+        )
+        return idempotency.Outcome(
+            202, "runner", runner_id, load_runner(conn, runner_id, caller.principal_id)
+        )
+
+    return idempotency.run(engine_of(request), request, caller, action)
+
+
 @router.post("/runners/{runner_id}/revoke")
 def revoke_runner(
     runner_id: str, request: Request, caller: HumanCaller, body: RunnerRevoke | None = None
@@ -634,7 +773,6 @@ def revoke_runner(
                 by=caller.principal_id,
             )
             revoke_runner_credential(conn, live, reason, by=caller.principal_id, applied=applied)
-            placements.runner_credential_gone(conn, runner_id, caller.principal_id)
         elif agents == "stop":
             # A key revoked already (by a `keep`, or for a leak): the owner's stop still
             # stops its agents, added to what that revocation applied (§15.3).
@@ -646,7 +784,7 @@ def revoke_runner(
                 removing=False,
                 by=caller.principal_id,
             )
-            _record_applied(conn, runner_id, applied)
+            record_applied(conn, runner_id, applied)
         return idempotency.Outcome(
             200, "runner_revoked", runner_id, _load_revoked(conn, runner_id, request)
         )
@@ -691,7 +829,7 @@ def remove(conn: Connection, runner_id: str, *, agents: str, instance_rule: str,
     else:
         # A key revoked already (under `keep`, or for a leak): what the removal applied is
         # added to that key's record, as for a later revoke's stop (§15.3).
-        _record_applied(conn, runner_id, applied)
+        record_applied(conn, runner_id, applied)
     for project_id in attached_project_ids(conn, runner_id):
         detach(conn, project_id, runner_id, by)
     # An open re-pair would bring the removed runner back.
@@ -717,10 +855,18 @@ def remove(conn: Connection, runner_id: str, *, agents: str, instance_rule: str,
 @router.get("/projects/{owner}/{slug}/runners")
 def list_project_runners(slug: str, request: Request, caller: AnyCaller) -> JSONResponse:
     with engine_of(request).begin() as conn:
-        mine = membership(conn, caller, slug)
-        # Agents only to propose placements (§15.4); every other agent is refused.
-        mine.require("project:read" if mine.kind == "human" else "agents:propose")
-        rows = conn.execute(
+        try:
+            mine: Any = membership(conn, caller, slug)
+        except ApiError as missing:
+            if missing.code != "not_found":
+                raise
+            # An outsider while the project takes outsiders' agents: their own runners (§15.4).
+            mine = outsiders.outsider(conn, caller, slug)
+        outsider = isinstance(mine, outsiders.Outsider)
+        if not outsider:
+            # Agents only to propose placements (§15.4); every other agent is refused.
+            mine.require("project:read" if mine.kind == "human" else "agents:propose")
+        query = (
             select(t.runner_attachment)
             .join(t.runner, t.runner.c.id == t.runner_attachment.c.runner_id)
             .where(
@@ -728,8 +874,11 @@ def list_project_runners(slug: str, request: Request, caller: AnyCaller) -> JSON
                 t.runner_attachment.c.active.is_(True),
             )
             .order_by(t.runner.c.name, t.runner.c.id)
-        ).all()
-        admin = mine.may("members:admin") or mine.may("agents:propose")
+        )
+        if outsider:
+            query = query.where(t.runner.c.owner_id == mine.principal_id)
+        rows = conn.execute(query).all()
+        admin = mine.may("members:admin") or mine.may("agents:propose") or outsider
         items = [attachment_view(conn, r, mine.principal_id, capabilities=admin) for r in rows]
         return JSONResponse({"items": items, "next_cursor": None})
 
@@ -737,8 +886,9 @@ def list_project_runners(slug: str, request: Request, caller: AnyCaller) -> JSON
 @router.post("/projects/{owner}/{slug}/runners")
 def attach_runner(slug: str, body: AttachIn, request: Request, caller: HumanCaller) -> JSONResponse:
     def action(conn: Connection) -> idempotency.Outcome:
-        mine = membership(conn, caller, slug)
-        mine.require("members:admin")
+        # The runner's owner attaches it with the right to place an agent of their own here
+        # (§15.4, "The runner's owner chooses its projects"), a member or an outsider.
+        project = _attach_right(conn, caller, slug)
         # Locked like removal, so a runner removed meanwhile is not attached again.
         owned = conn.execute(
             select(t.runner.c.id)
@@ -751,7 +901,13 @@ def attach_runner(slug: str, body: AttachIn, request: Request, caller: HumanCall
         ).first()
         if owned is None:
             raise invalid({"runner_id": "not_yours"}, "attach one of your own runners")
-        row, created = attach(conn, mine.project.id, body.runner_id, caller.principal_id)
+        row, created = attach(conn, project.id, body.runner_id, caller.principal_id)
+        if row is None:
+            # The right was lost between the check above and the project's lock (an opt-out,
+            # the project no longer public, a member's right withdrawn): asked again under
+            # the lock, it answers as it would have before; nothing is attached (§15.4).
+            _attach_right(conn, caller, slug)
+            raise not_found()
         view = attachment_view(conn, row, caller.principal_id)
         if not created:
             raise ApiError(
@@ -765,15 +921,28 @@ def attach_runner(slug: str, body: AttachIn, request: Request, caller: HumanCall
 @router.delete("/projects/{owner}/{slug}/runners/{runner_id}")
 def detach_runner(slug: str, runner_id: str, request: Request, caller: HumanCaller) -> JSONResponse:
     def action(conn: Connection) -> idempotency.Outcome:
-        mine = membership(conn, caller, slug)
         owner = conn.execute(select(t.runner.c.owner_id).where(t.runner.c.id == runner_id)).scalar()
+        try:
+            mine: Any = membership(conn, caller, slug)
+        except ApiError as missing:
+            # The runner's owner who is no member detaches their own runner, whatever the
+            # opt-in says (§15.4); anyone else who is none is `not_found`, as before.
+            project = namespace.resolve(conn, slug)
+            if missing.code != "not_found" or owner != caller.principal_id or project is None:
+                raise
+            # A repeat after the detach still answers 200 as it is (below), so no live tie to
+            # the project is asked for: a runner never attached there is `not_found` below.
+            mine = OutsideOwner(project, caller.principal_id, OutsideRow(caller.principal_id))
         if owner != caller.principal_id:
             mine.require("members:admin")
+        actor = (
+            caller.actor(mine.id)
+            if mine.id != -1
+            else events.Actor(membership_id=None, human_id=caller.human_id, via=caller.via)
+        )
         row = detach(conn, mine.project.id, runner_id, caller.principal_id)
         if row is not None:  # its placements here close the uniform way (§15.5)
-            placements.detached(
-                conn, mine.project.id, runner_id, caller.actor(mine.id), caller.principal_id
-            )
+            placements.detached(conn, mine.project.id, runner_id, actor, caller.principal_id)
         if row is None:  # detached already: answered as it is
             row = conn.execute(
                 select(t.runner_attachment)

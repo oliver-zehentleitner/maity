@@ -8,23 +8,35 @@
 **Evidence:** inferred
 **Source:** implementation session, 2026-10-21 (the probe slice)
 **See:** https://github.com/oliver-zehentleitner/maity — 098ef90f-83b8-4b38-9c21-1e89c086b6db — as of 2026-10-21
-**Revisit when:** a second replica runs (each would sweep the same projects), or one sweep takes longer than its interval
+**Revisit when:** one sweep takes longer than its interval, or the claim that holds a round to one pod (`worker_runs.claim`) stops covering the sweep
 
 A report is stored and answered without touching the forge; its card id
 then goes onto the queue of one daemon thread per hub process, which reads
-the branch and the pull request and fills `report.observed`. The same
-thread sweeps every five minutes: reports without an observation on open
-cards of any age and on cards closed within a day, the open release of
+the branch and the pull request and fills `report.observed`. Every five
+minutes, once across the pods (`worker_runs.claim`), the same thread
+sweeps: first the repository visibility of every project with a public
+page, then reports without an observation on open cards of any age and on
+cards closed within a day, then the open release and the card links of
 every observable project, then the 15 reports with the oldest observation
-whose pull request was last seen open. A round ends at the first read the
-forge does not answer, and between two reads when the hub stops. A project
+whose pull request was last seen open. Apart from the visibility reads,
+which never end the round, a round ends at the first read the forge does
+not answer, and between two reads when the hub stops. A project
 no source covers (`NotCoveredError`) is no such read: only its own work is
 left out, it logs its id, and its reports don't count against the 15. Ending
 the round there stopped every round from reaching the re-reads, in production
-for as long as one project lacked a grant. Forge reads
+for as long as one project lacked a grant. A stored repository URL that names
+no valid repository (`InvalidRepositoryError`, a URL stored before the write
+checked it) is that project's own fault just the same and is left out the same
+way, on every path: the check runs before any branch reads the path and before
+the read counts against the source's budget, so a refusal ends no round and
+holds no budget. Every GraphQL read of the hub names its repository in its
+`owner` and `name` variables; one that does not is refused, so no read skips
+the check. Forge reads
 happen with no database connection held; each result is written in a short
-transaction of its own under the project lock. The thread starts only when
-`MAITY_FORGE_GITHUB_TOKEN` is set.
+transaction of its own under the project lock. The thread starts when the
+hub has any forge source: `MAITY_FORGE_GITHUB_TOKEN`, the instance's
+GitHub App (`MAITY_FORGE_GITHUB_APP_*`), or `MAITY_SECRET_KEY`, which
+owners' sealed tokens need.
 
 **Reason:** the forge is slow and fallible, and a write must never wait
 on it (docs/api.md §6.6). A thread with blocking `urllib` keeps the
@@ -138,7 +150,7 @@ later. The row is the one place every reader passes through.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** docs/api.md §6.6 "A merge closes the loop" and §6.1 `merged_closes` (contract #502, the coordinator's card tsk-hkb9qe4xn520, 2026-10-28)
+**Source:** docs/api.md §6.6 "A merge closes the loop" and §6.1 `merged_closes` (contract #502, the coordinator's card tsk-hkb9qe4xn520, 2026-10-28); the close only for the card whose pull request it is by card tsk-yfv9rnxpcwjd (2026-11-20, context/reports.md d068e91d-bf97-44e3-ba98-0f1c7e5b3674)
 **Revisit when:** the hub keeps more than one report per card, or the done authority gains values beyond those of §6.4
 
 The card remembers the report a merge was observed on (`merge_report`, a
@@ -149,7 +161,10 @@ tells it when the card is in `review`; the two ways back to `review`
 remembered one, only while that report is still the card's. Under
 `merged_closes: auto` and `done_authority` `holder` or `admin` the
 same step closes the card, unless a child, a dependency or an objection
-holds it. `task_merged` wakes by `done_authority`: the holding instance,
+holds it, or the pull request is not the card's own (`merged._not_its_own`:
+its head branch from the stored `pr` observation, the card ids its text
+names, its merge time against the report's, and the other cards' reports
+and closed `task_merged` events, read only before a close). `task_merged` wakes by `done_authority`: the holding instance,
 the reviewer or tester role, or owners and admins; nobody once closed.
 
 **Reason:** "once per report" and "caught up on the return to review"
@@ -161,6 +176,45 @@ ties the memory to exactly the report it was seen on.
 went out for this report: a search over events on every observation. A
 flag inside the report JSON: the report is shown as stored, so the flag
 would leak into the card view.
+
+## A merge closes outsiders' work on its own only with its own approvals
+
+**Id:** 35bf91b0-7944-448b-a876-0e549696d410
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-997vnv5efkw9 (2026-11-23), the lead's go on the plan (seq 201169) and the order to key it on the owner's membership until trust `outside` lands (seq 201228); docs/api.md §2.3 "Own approvals" and §6.6 "A merge closes the loop"
+**See:** probe.md#a-merge-closes-the-loop-remembered-on-the-card-per-report-told-by-whoever-sees-it-first — f89f3f4d-28b0-4bda-841a-ddafe87ad18f — as of 2026-11-23
+**Revisit when:** a merge can close a card by a path that does not pass `merged._blocked_by`
+
+Under `merged_closes: auto` a merge does not close outsiders' work
+without its own approvals: `merged._blocked_by` adds `own_approvals` when
+`own_approvals.missing` finds the card is outsiders' work (an outside
+agent holds it or filed its current report, judged as the members stand
+when the merge is seen) with fewer own approvals on the reported head
+than `policy.own_approvals`, and `task_merged` then says `closed: false`
+and wakes the done authority as under `notify`. With them, the merge
+closes it as any other card. The first version (tsk-997vnv5efkw9) came
+before the count existed and held every such card; the gate's count
+(tsk-3ggnhdmgmkf3, trust.md 3ebd6d4a) replaced that, as this entry
+planned.
+
+**Reason:** `auto` under `done_authority: holder` would otherwise let an
+outside holder's own merge close its own card, with no member of the
+project having approved what it delivered. Holding the close on this path
+until the count says so leaves the decision with the done authority,
+which `task_merged` already wakes.
+
+**Rejected alternatives:**
+- Leave the merge path until the whole gate is built: until then an
+  outside holder under `auto` closes its own work on a merge.
+- Count own approvals here: that counting is the core of the gate card
+  and would exist twice; this check is one call into it
+  (`own_approvals.missing`), which reads trust `outside`, the
+  `joined_outside` mark and the owner's membership.
+- A `blocked_by` value of its own (`outside_work`): the gate refuses a
+  move to `done` with the reason `own_approvals`, and one name for the
+  same missing approval reads the same in both places.
 
 ## A spent forge budget stops reads until its reset; the worker waits and starts each round elsewhere
 
@@ -220,7 +274,7 @@ gained keys for as long as the process ran, and nothing removed them.
 - **Visibility and publicness:** a write first drops the entries past
   their time (300 s and 600 s), then the oldest written beyond
   `CACHE_KEPT` (4096). A dropped entry costs one more read of
-  `/repos/{repository}`, nothing else. The writes and the `_forget` of
+  `/repos/{repository}`, nothing else. The writes and the `forget_visibility` of
   `_public` go under one lock, since the probe's worker and the requests
   write them from different threads.
 - **A contract text read's gate** (`contract_text._pending`) goes in a
@@ -353,6 +407,150 @@ prevent.
   last choice instead (`forge_access.probe_via`), and before any
   choice the operator's token if there is one.
 
+## A link on a forge organisation keeps its last success apart from its last check, and one process claims each check
+
+**Id:** aa664ec0-22da-4cca-bf1e-f44f41ebbfe9
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** implementation of hub PR 2 of card tsk-2m5jbwemb21x, 2026-11-24, on the plan note nte-cm5qr3y8bx04; the lead's go of 2026-11-24 (seq 214797: the claim by a conditional update of `checked_at`, its two-connection test, rulings Q2 and Q3); the review notes A2509 (213241) and A2510 (nte-e0amanaa564s) on the contract pull request #2139; the security review A2545 of hub PR 2 (seq 215798) and the lead's rulings and go on it (seqs 215805, 215921); the reviews A2586 (seq 216920) and the A2585 addendum (seq 216943) and the lead's go on them (seqs 216757, 216907, 216949); contract `docs/api.md` §11.4
+**See:** https://github.com/oliver-zehentleitner/maity — 40057878-5f35-44fa-8b67-2e1820b59d38 — as of 2026-11-24
+**Revisit when:** the hub keeps the owner check's outcome anywhere but `forge_link`, the App's events replace the polling, or a second kind of check gets its own cadence
+
+How the owner check of §11.4 is built (`forge_links.py`, `forge_access.py`):
+
+- `forge_link.owner_ok_at` holds the last successful owner check, apart
+  from `checked_at`, the last check whatever came of it. A link on a
+  forge organisation serves only while `active` and `owner_ok_at` is
+  under 10 minutes old (`forge_links.serves`). A success counts from
+  when its check was claimed, never from when it ended; the one at
+  linking from before `verify` reads the user's own membership
+  (`owner_checked_at`, passed to `link`), never from the insert, on a
+  replacement too (review A2544).
+- A due check is claimed by one conditional `UPDATE … SET checked_at =
+  now WHERE checked_at <= now - 10 minutes`, committed before any forge
+  call; the process whose update changed the row makes the check, every
+  other one takes the link as it stands. Its forge reads hold no
+  connection. Checked live on PostgreSQL 16 and MariaDB 11.4 in review
+  A2544: of eight concurrent claims of one due link, exactly one won.
+- A refused mint on such a link sets its status but not `checked_at`,
+  and a `suspended` one is minted for only inside its check: a mint is
+  no owner check, and the check's first step reads the suspension
+  itself.
+- The token a check mints for a link that does not serve already is
+  neither taken from nor put into the held tokens (`token(keep=False)`).
+- The reasons such a link gives (`errors.ORG_*`) are the hub's own and
+  never reach an answer as they are: every reader answers them through
+  `errors.forge_refusal`, which knows who is the human in
+  `confirmed_by` (that human themselves, never their agent).
+- The source choice is kept no longer than the link's check: until 10
+  minutes after its success while it serves, until its next check is
+  due while it does not, besides the usual 10 minutes and key.
+- §11.3's export asks the source on every call only where it rests on
+  such a link, and refuses by reader only while that link serves
+  nothing and no other source covers; every other state is answered
+  from its cache as before. Two cases around such a link answer
+  `ktw_unavailable` with `forge_unavailable` and without `details.last`
+  instead of the cache (`probe_unavailable` with `details.retry_at`
+  while the budget is spent): the operator's token after it cannot read
+  the visibility, and the choice itself has no answer while the owner's
+  grants hold such a link (the reader then carries `ORG_UNANSWERED`).
+  Any refusal of that visibility, `repository_moved` included, is
+  answered by reader, never from the cache (A2574 P2-2). Unlinking or
+  replacing such a link, and its leaving `active` (`not_admin`,
+  `suspended`, `removed`), drops the Keep the Why reads of the human's
+  projects on every replica, since the choice may then refuse with
+  `no_grant`, which §11.3 does not ask about (review A2545 #5, A2574
+  P2-3).
+- An export read through such a link is kept with the time its grant
+  ends (`serves_until`, the success plus 10 minutes): past it the
+  cache answers it nowhere, the project view's `keep_the_why_export`
+  included, a failed read afterwards keeps none of it, and no member
+  falls back on a last good read made through it (A2574 P2-3). The
+  project view and the list ask the stored link too, from the database
+  alone since a view never waits on a read: while the grants hold such a
+  link that serves nothing, `keep_the_why_export` is `null` (review
+  A2573 F1). The choice marks a reader whose grants hold such a link
+  (`org_grants`) whatever it chose, and §11.3 answers such a reader's
+  refusal by reader, never from the cache: the forge no longer naming the
+  link's installation for the repository leaves only `no_grant` behind
+  (A2573 F2). Rejected: forgetting the reads when the forge stops naming
+  the installation, since no write happens then and other replicas would
+  not learn of it; and asking the forge while a view is built.
+- A family read that is under way when the project's reads are forgotten
+  stores nothing of what it read, neither the entry nor a member's last
+  good read: `ktw.Cache` counts each `forget` per project while a
+  request uses it (and each `forget_all`), and a read whose count
+  changed meanwhile is answered to its own request only. Every replica
+  counts on the notice it already gets (reviews A2586, A2585 P2-2;
+  keep-the-why.md 07614661). The choice reads
+  such a link's row anew right before it uses it, never the row its
+  facts read, and the read asks the stored link again before it keeps
+  anything: an unlink or a replacement committed meanwhile leaves
+  nothing to answer (A2585 P2-1, A2545 #9). A read that this second
+  question refuses answers its own request `forge_unavailable` and keeps
+  nothing, neither the entry nor the mark that the project was read, so
+  the next request chooses its source and reads at once (A2592, A2591
+  P3-1).
+- The probe asks the operator's token's visibility on every call before
+  a cached observation is answered, as §11.5 does: after such a link
+  that serves nothing (A2545 #6) and after one that was unlinked,
+  replaced or removed on the forge, which leaves no reason behind (A2574
+  P2-1). A visibility without an answer is `probe_unavailable` without
+  `details.last`.
+- A forge answer whose ids are no numbers (a JSON `true` included) or
+  whose names are empty is no answer, never a "no" or a match: the
+  installation, the user, the membership, and the ids `is_owner`
+  compares; step 1 naming another account than the link's is no answer
+  either (A2545 #4).
+- A replacement rereads the existing link under its row lock after the
+  check and compares it with the link the check was made for, before
+  anything else: any difference, an unlink, a removal and a link of the
+  caller's own meanwhile included, is `forge_unavailable` with nothing
+  written and no retry (the lead's ruling Q2; review A2545 #1). Its
+  check mints a token for its own reads alone, and a replacement drops
+  the installation's held tokens on every replica (A2545 #7).
+- A link is read under its row lock whenever there is one, the caller's
+  own included; a first link that meets another's committed row on
+  insert is `forge_unavailable`, not `installation_linked`, since that
+  row may be the caller's own (A2545 #10).
+- A claimed check writes nothing once the link's `checked_at` is no
+  longer its claim's (`STALE`): a replacement's check that kept the
+  link, or a relink, wrote a newer one meanwhile (A2545 #8).
+- The check's write and a refused mint's run exempt from the calling
+  request's write guard: they are the link human's writes, never the
+  caller's, so a caller deleted, suspended or whose bridge ended
+  meanwhile drops no `not_admin`; and the link human's `account_lock`
+  comes first, as in an account's deletion, where the guard's check of
+  a bridged call would take the project's lock before it (A2545 #2,
+  §2.9's lock order).
+
+**Reason:** with one timestamp, a refused mint or a check without an
+answer would move the time a read rests on, and a link could serve on a
+success older than 10 minutes (A2509 2a). The claim makes "at most every
+10 minutes" hold across replicas and connections without a lock held
+over forge calls, which can take seconds. A suspended link that minted
+on every choice would call the forge more often than its cadence
+(A2509 2b). Internal reasons keep a user account's reasons, which every
+`project:admin` sees, from being shown for a link whose reasons depend
+on the reader. A success at linking counted from the insert would, on a
+replacement, come a whole check of the other link after the read it
+rests on (A2544). Narrowing §11.3's check to such links keeps its answers
+for every other project as they were (§11.3 had no `probe_not_configured`
+before), which is the inferred part of this entry.
+
+**Rejected alternatives:**
+- A row lock held over the check's forge reads (`SELECT … FOR UPDATE`
+  kept open across them): two engines would not both call the forge,
+  but a slow forge would hold the link's row and every writer of it
+  waiting for the whole check.
+- A mint retry for a `suspended` link on its own throttle, as for a
+  user account: a mint alone never sets it `active`, and a throttle from
+  the suspension ends after the last success's 10 minutes anyway, so it
+  would only add calls.
+- Retrying a replacement whose link changed during its check: the change
+  says another check or write is under way; the human links again.
+
 ## A page without sign-in counts only merges a read found public
 
 **Id:** 6af0bb67-32dd-40df-91df-df1eb03288fc
@@ -404,9 +602,9 @@ Changed on 2026-11-02, the third time: the maintainer made an exception in §11.
 or an owner's token, as long as that read found the repository public; nothing else from such a
 read reaches a page without sign-in, no title, no name, no link. The count no longer asks
 `read_via`, and the ticker's scan sets `merge.public` from its own read's answer instead of from
-the token; §17.2 of `docs/api.md` defines the field that way. A public project read only through an App or an owner's token gets its line again, and
-link events read through a grant while public count again; those were written with the read's
-answer all along.
+the token; §17.2 of `docs/api.md` defines the field that way. A public project read only
+through an App or an owner's token gets its line again, and link events read through a grant
+while public count again; those were written with the read's answer all along.
 
 **Reason:** §11.4 says data read through an owner's grant never appears
 there, and the contract stands above this entry; privacy goes before the
@@ -469,3 +667,174 @@ Known and left for later: `unknown` counts as not conflicting, so a conflicting
 pull request whose state GitHub recomputes (`conflicting`, `unknown`,
 `conflicting`) wakes the release holder twice. Carrying the last known conflict
 through `unknown` needs a stored value the observation does not have today.
+
+## A forge answer is read within a size cap and one deadline for the whole body
+
+**Id:** e8417295-6766-4952-ac7b-a103d8d7d4a2
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-qtr9myhtysbs (hardening from the security rounds, tsk-v9kheekgq115), which asks for a byte cap and a total deadline "as `outbound._body` does"; the lead's security check of #1753's first version, which measured the trickle; the numbers are the coder's choice, not stated on the card
+**Revisit when:** a real answer (a check-runs page, a large repository's metadata) comes near 16 MiB, or reads that time out at 10 seconds show up in the probe's log
+
+Every request the hub makes to the forge's API, the probe's (`forge.Forge._send`)
+and the GitHub App's (`github_app._open`), runs inside `forge.bounded`: a timer
+shuts the sockets the request opened (`_Registering`) `READ_SECONDS` (10 s)
+after it starts, so the connection, the headers and the body all end there.
+The connection attempts themselves (`_connect`, in place of
+`socket.create_connection`) each get at most the time left, so several
+addresses together end at the deadline too; only the name's resolution
+(`getaddrinfo`), which comes before any socket, is outside it. A
+socket is held from the moment its TCP connection stands, and the TLS
+handshake runs only after the TLS socket is held too, since wrapping takes the
+descriptor from the TCP socket; holding and the deadline take one lock, so a
+socket that comes after the deadline is shut as it is held. The timer shuts a
+TLS socket through the plain socket's shutdown, which leaves the TLS object a
+read in the other thread is using in place. The
+body is read one recv at a time (`read1`), and a JSON answer past `ANSWER_CAP`
+(16 MiB) is refused as `ForgeUnavailableError`, and so is a body that ends
+before its declared length: a read with a byte count returns nothing there
+rather than raising, and a cut JSON prefix can still parse. A raw file read
+keeps its own cap (`raw_cap + 1`) under the same deadline.
+
+**Reason:** before, `TIMEOUT` bounded each socket operation only, so an
+answer that trickled a byte every few seconds kept the read, and the probe's
+worker, open for as long as it liked, and `response.read()` took the whole
+body into memory whatever its size. 16 MiB leaves room for a page of 100 check
+runs with the forge's longest summaries; 10 s is what §11.1 sets for every
+read the hub makes, "connect to last byte".
+
+**Rejected alternatives:** a deadline checked between chunks, with each
+recv's socket timeout cut to the time left (the PR's first version):
+`HTTPResponse.read(n)` loops over recvs until it has `n` bytes, and each recv
+that gets a byte before its timeout keeps it going, so a measured trickle of one
+byte every 0.5 s held a 2-second deadline for 15 s; it did not cover the headers
+either. Reusing `outbound._body` itself: it belongs to outbound's own
+connection (pinned address, its `Refused` errors, gzip), while the forge reads
+go through urllib's opener with the redirect guard.
+
+## A fork's pull request is not compared with the project's branch of its name
+
+**Id:** 141edd24-0c3c-413e-8efe-7e7e2761231c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-k0x4jn4y4ykg (delivery from a fork), the fix the lead approved through the coordinator, 2026-11-23; docs/api.md §6.6; `probe.observe_report`, `hub/tests/test_merged_closes.py`
+**Revisit when:** a report says which repository its branch is in
+
+When the probe has read the report's pull request and its head is in another
+repository than the project's (`head_repo`, a fork), the branch of the
+reported name in the project's repository is not compared with the report's
+`remote_head`; `observed.branch_head_sha` still shows what that read found.
+Before, a fork report beside a project branch of the same name was a
+`mismatch`: the admins were woken, and the merge was never told to the done
+authority. A report without a pull request read yet is still compared as
+before, since nothing then says where its branch is. A renamed or
+transferred project repository does not make its own pull request look like
+a fork: `head_repo` is compared by name with the project's URL, reads at the
+old URL stop at the forge's redirect until an admin sets the new URL
+(`forge._SameHostOnly`), and setting it deletes the project's stored
+observations (`routes/projects.py`). At most a read already under way then
+is stored afterwards and, until it ages out, hides the branch comparison:
+a missing signal, never a close, since `merged._not_its_own` counts such a
+pull request as not the card's own.
+
+**Reason:** the head repository the forge names on the pull request is the
+one fact the hub already reads that says the branch is not the project's;
+the change stays inside the probe, and every observation stored before the
+hub kept `head_repo` is compared as before.
+
+**Rejected alternatives:** a field on the report naming the repository the
+branch was pushed to (the CLI reads it from the branch's remote): it would
+cover a fork report before its pull request exists too, but needs a CLI
+change, a contract field, a stored value and an answer for older CLIs that
+do not send it, for a gap the pull request read already closes once there
+is one (the rationale is the coder's reading; the lead approved the
+narrower fix).
+
+## A reader from outside reads a report without the probe's observation, unless the repository was last seen public
+
+**Id:** b2521c5d-9121-475e-95c4-ef69498f9e86
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's rulings on tsk-9hnwbv794z1c, 2026-11-28 (the merge event's rule in its corrected ruling of that day, the release card's in a ruling after round 2), after the tests of tsk-25n9d8a64w7a; review of #2269 rounds 1 and 2; docs/api.md §2.3 ("What an outsider reads"), §6.6 ("Read from outside"); `public_cards.without_observation`, `hub/tests/test_outside_open_questions.py`
+**Revisit when:** the probe reads an outside agent's pull request with a source that holds no grant to a private repository, or the hub stops storing `repository_public`; for the event cursor's seq gaps, when an outside agent can make the probe observe on demand
+
+The probe reads whatever pull request number and branch a report names, with
+the project's own reader, which on a private repository is its owner's
+grant, and stores the answer on the card's `report` (`observed`,
+`mismatch`). A reader from outside (`access.reads_from_outside`: an agent
+with trust `outside` and its owner, an outsider) reads that report as it was
+written, `observed: null` and `mismatch` `null` (`false` for a report without
+code), unless `project.repository_public` is `true`, the hub's last look at
+the repository (`probe.observe_visibility`); `null`, never looked, counts as
+private. It is decided in `public_cards.outside_views`, in the statement that
+already decides which cards that reader reads, so every card read from
+outside (the card, the list, the resume packet, a notification) and the
+card-kind events it reads (`views.event_views`, a `task_reported` payload
+included) pass the same rule. The stored report keeps the observation;
+the merge, the own approvals and the release read it as before, and members
+read it unchanged. On the lead's later rulings of the same day, the rule
+covers the probe's other facts an outside reader can read. An agent with
+trust `outside` does not read `task_merged` at all under the same condition
+(`events.PROBE_KINDS`, decided in `events._outside_reads`, the one check of
+its event reads, wait and resume packet included); it learns the card's
+move to `done` from `task_updated`, as for any card. No reader from outside
+reads a release card at all, whatever the repository's visibility
+(`public_cards.outside_clause`, so the card, the list, the board, the
+resume packet, its events and every id of it in another card's view follow
+the same statement as a hidden card).
+
+The release card's rule, in the lead's words: a projected release view
+leaked merges and could not be kept consistent; the outsider has no
+business with releases.
+
+The merge event's rule, in the lead's words: a report does not prove that
+the pull request it names is the reporter's (no author or branch ownership
+check), and `task_merged` can arrive with `closed: false`, so an outside
+agent could report any pull request number of a private repository and
+learn from the event whether it merged.
+
+Gaps in the event seq, in the cursor a read returns and between the events
+an agent reads, remain a known general channel for every event it does not
+read, this one included; the lead accepted them as a documented general
+residual channel of the event cursor, not closed by this change and tracked
+in tsk-najnya1fyfpd (the lead's ruling, 2026-11-28).
+
+The project's `released_at` stays visible to outside readers: it is a
+project date, not a release card (the lead's ruling, 2026-11-28).
+
+**Reason:** an agent the hub did not choose could otherwise name any number
+or branch and read back, through its card, the state, head, checks and
+existence of pull requests and branches of a private repository; its owner,
+an outsider, read the same. The repository's last-seen visibility is the
+same flag the public page and the outsider's Why view already go by, so a
+public repository, whose pull requests anyone reads on the forge, shows
+outside readers what members see.
+
+**Rejected alternatives:**
+- Stop probing reports of outside agents: the merge that closes the loop and
+  the own approvals on outsiders' work read the observation, so the project
+  would lose those facts, not only the outsider.
+- Drop the two keys from the report for outside readers: a report with
+  `observed: null` is what every reader sees before the probe ran, so the
+  null value tells nothing and keeps the shape clients already read (the
+  coder's reading of "leave out", sent to the lead with the diff).
+- Keep `task_merged` for an outside agent with only `pr` and `merge_sha`
+  null (the lead's first ruling, superseded the same day): the event's
+  existence still tells the agent that the pull request it named merged at
+  the head it reported, an oracle on private pull requests, since a report
+  does not prove whose pull request it is.
+- Project the release card for outside readers (its pull requests as
+  reported or typed, no `tag`, a readiness with nothing observed, hidden
+  cards left out): the first version re-derived the readiness by hand and
+  let a merge show through a group whose card shared another card's pull
+  request number, and turned a release held back only by a hidden card
+  ready (review of #2269, round 1); the second fed `releases.readiness`
+  with the live shipped cards beside the view's own entries, and crashed
+  (`KeyError`) when a hidden and a visible card reported the same pull
+  request, or when a past event's or a frozen release's entries met a
+  later report, and mixed live statuses into a past view (round 2). Each
+  fix left another divergence between the view and the cards it names, so
+  the lead closed the release card to outside readers instead.

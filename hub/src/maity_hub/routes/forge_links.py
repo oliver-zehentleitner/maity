@@ -14,11 +14,12 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pydantic import Field
+from sqlalchemy import Engine
 
-from maity_hub import forge, forge_links, forge_tokens, wakeups
+from maity_hub import events, forge, forge_links, forge_tokens, wakeups
 from maity_hub.auth import second_factor
 from maity_hub.auth.caller import Caller
-from maity_hub.deps import AnyCaller, engine_of, settings_of
+from maity_hub.deps import AnyCaller, ForgeSetupCaller, engine_of, settings_of
 from maity_hub.errors import ApiError, forbidden, humans_only, not_found
 from maity_hub.github_app import GitHubApp
 from maity_hub.models import Strict
@@ -58,16 +59,17 @@ def start_link(request: Request, caller: AnyCaller) -> JSONResponse:
 @router.get("/forge/github/setup")
 def setup(
     request: Request,
-    caller: AnyCaller,
+    caller: ForgeSetupCaller,  # no presence, lease or read count (§11.4)
     installation_id: int = Query(ge=1, le=2**53),
     code: str = Query(min_length=1, max_length=512),
     # Checked in the flow below: a missing or malformed state is `link_state` like any
     # other, not a 400 before the reasons apply (§11.4).
     state: str | None = None,
 ) -> Response:
-    """The forge sends the browser back here: every outcome is a 303 to the dashboard's
-    forge settings, `?error=<reason>` when the link failed, never a code, state or token
-    in the URL. A client that asks for JSON gets the reasons as 403 or 409 instead."""
+    """The forge sends the browser back here: the route's outcomes are a 303 to the
+    dashboard's forge settings, `?error=<reason>` when the link failed, never a code, state
+    or token in the URL. A client that asks for JSON gets the link, or the reasons as 403,
+    409 or 503, instead. The refusals before the route runs are as for any call (§11.4)."""
     human_id, session = _human(caller)
     wants_json = "application/json" in request.headers.get("accept", "")
     app = settings_of(request).github_app
@@ -80,8 +82,8 @@ def setup(
         with engine.begin() as conn:
             forge_links.take_state(conn, state, human_id, session)
         found = forge_links.verify(app, installation_id, code)
-        with engine.begin() as conn:
-            link_id = forge_links.link(conn, human_id, found)
+        link_id = _link(engine, app, human_id, found)
+        with engine.connect() as conn:
             row = forge_links.row(conn, link_id)
     except forge_links.LinkError as error:
         if wants_json:
@@ -94,6 +96,26 @@ def setup(
     if wants_json:
         return JSONResponse(forge_links.view(row, [], row.status))
     return _back(request, {})
+
+
+def _link(engine: Engine, app: GitHubApp, human_id: str, found: dict[str, Any]) -> str:
+    """Link the verified installation; the link's id. An installation on a forge organisation
+    linked to another owner is replaced only after that link's owner check, made at once and
+    with no connection held (§11.4): a success is written as its last check and refuses the new
+    link with `installation_linked`; no definite answer, or a link that changed meanwhile, is
+    `forge_unavailable` with nothing written."""
+    try:
+        with events.transaction(engine) as conn:  # its forgets run again after the commit
+            return forge_links.link(conn, human_id, found, app=app)
+    except forge_links.ReplaceCheck as asked:
+        existing = asked.existing
+    check = forge_links.owner_check(app, existing, replacing=True)
+    with events.transaction(engine) as conn:
+        try:
+            return forge_links.link(conn, human_id, found, (existing, check), app)
+        except forge_links.Kept:
+            pass  # committed: the check counts as the existing link's last check and success
+    raise forge_links.LinkError("installation_linked")
 
 
 def _refusal(reason: str) -> ApiError:
@@ -119,13 +141,18 @@ def list_links(request: Request, caller: AnyCaller) -> JSONResponse:
     engine = engine_of(request)
     with engine.connect() as conn:
         rows = forge_links.rows(conn, human_id)
-    with engine.connect() as conn:
         token = forge_tokens.view(conn, human_id)
     links: list[dict[str, Any]] = []
     for row in rows:
+        if app is not None:
+            # A link on a forge organisation is checked first when its check is due (§11.4);
+            # the list is read only while the link serves (`shown`).
+            row = forge_links.refresh(engine, app, row)
+            if row is None:
+                continue  # unlinked meanwhile
         repositories, found = forge_links.shown(app, row)
         if app is not None and found is not None and found != row.status:
-            with engine.begin() as conn:
+            with events.transaction(engine) as conn:
                 forge_links.set_status(conn, row.id, found)
                 if found != "active":
                     wakeups.forget_token_everywhere(conn, app, row.installation_id)
@@ -142,7 +169,7 @@ def list_links(request: Request, caller: AnyCaller) -> JSONResponse:
 @router.delete("/me/forge/github/links/{link_id}")
 def delete_link(link_id: str, request: Request, caller: AnyCaller) -> Response:
     human_id, _ = _human(caller)
-    with engine_of(request).begin() as conn:
+    with events.transaction(engine_of(request)) as conn:  # forgets again after the commit
         if not forge_links.unlink(conn, settings_of(request).github_app, human_id, link_id):
             raise not_found()
     return Response(status_code=204)

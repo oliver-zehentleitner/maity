@@ -28,8 +28,10 @@ the system and sshd.
 2. **root on the server**, any directory:
    `git clone https://github.com/oliver-zehentleitner/maity /root/maity && cd /root/maity && git checkout <sha>`
    (`<sha>`: the commit the ops agent names; the scripts are read at that commit, not at whatever `main` is later).
-3. **root, `/root/maity/deploy/runner`:** `./bootstrap-server.sh`. It ends with `ok:` or with a `FAIL:` line (stop and
-   report that line).
+3. **root, `/root/maity/deploy/runner`:** `./bootstrap-server.sh`. On success it prints an `ok:` line, then a `next:` line that points at step 4: do
+   step 3b first. Anything else is a
+   stop: one or more `FAIL:` lines from its self-test, an error message from an earlier check (for example
+   `unexpected Docker key fingerprint`), or the output of a failed command. Stop and report the last lines.
 3b. **root, any directory (right after the bootstrap, before any runner exists):** switch off password login (for every user, root included). A timer
    undoes the change after three minutes unless you stop it, so a mistake cannot lock you out. One command, so that the drop-in is never written
    without the timer (`ssh` is Ubuntu's unit name):
@@ -42,7 +44,8 @@ the system and sshd.
    (`00-` sorts before the provider's `50-cloud-init.conf`, and the first value of an option wins; the last command shows it on the machine.)
 4. **root, `/root`:** `curl -fsSLO <tarball-url> && echo "<sha256>  $(basename <tarball-url>)" | sha256sum -c`. It must
    print `OK`.
-5. **root, `/root/maity/deploy/runner`:** `RUNNER_TOKEN=<token> RUNNER_TARBALL=/root/<tarball-name> INSTANCES=<type> [RUNNER_NAME_PREFIX=<name>] ./install-services.sh`
+5. **root, `/root/maity/deploy/runner`:** `RUNNER_TARBALL=/root/<tarball-name> INSTANCES=<type> [RUNNER_NAME_PREFIX=<name>] ./install-services.sh`,
+   which asks for the registration token without echoing it
    (`<type>`: `maria` on the first server), then `RUNNER_DIR=/opt/actions-runner-<type> SERVICE=maity-runner@<type> ./install-python.sh`.
    A second machine for a type that already has a runner (more concurrent jobs of that type) uses the same label but needs its own name, because the name must be unique in the repository: `RUNNER_NAME_PREFIX=maity-srv2` registers `maity-srv2-<type>`. Before that, the registrations of the old workstation runners with the default names must be gone.
 6. **root, same directory:** `./dedicated-profile.sh <type>`. It refuses on a machine that is not exactly 8 cores and 16 GB, and prints the

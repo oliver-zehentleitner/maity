@@ -1,6 +1,6 @@
 // The frame of the pages without a session (docs/api.md §16.7.5): the landing page's header and
 // full footer around the sign-in and registration wherever they are drawn without a session, from GET /site/chrome in the page's language, with
-// the landing page's two stylesheets under /assets/landing/. The hub draws the same frame around
+// the frame's three stylesheets under /assets/landing/. The hub draws the same frame around
 // its landing and legal pages from the same model (hub/src/maity_hub/render.py), so the markup
 // here is that file's. The stylesheets are on only while such a page stands: landing.css sets
 // :root, body, headings and links for the whole document, so every other view leaves the frame
@@ -14,7 +14,12 @@ window.Maity = window.Maity || {};
   const { h, append } = M.dom;
   // Asked without ?v=<digest>: the hub then answers the current file with no-cache and an ETag
   // (hub/src/maity_hub/landing_files.py), so a revalidation costs no body and never goes stale.
-  const SHEETS = ["/assets/landing/landing.css", "/assets/landing/public-pages.css"];
+  // Where the hub's shell already links one with its digest (a stored page in the dashboard's
+  // design, §16.9), that link is taken over instead, so the file is loaded once.
+  // The third is the public pages' design (the project's hero, its figures band, its tab bar, the
+  // sections), the hub's own as it stores those pages in it (§16.9); it builds on the landing's
+  // tokens and classes, so it comes last.
+  const SHEETS = ["/assets/landing/landing.css", "/assets/landing/public-pages.css", "/assets/landing/public-sections.css"];
   const ON = "public-frame";
   let links = [];
   let header = null;
@@ -22,9 +27,24 @@ window.Maity = window.Maity || {};
   // Each drawing counts; an answer for an earlier one, or one after leave(), draws nothing.
   let round = 0;
 
+  // The frame's sheets already in the head: the shell's, with their digest, or ours.
+  function linkedSheets() {
+    return Array.from(document.head.querySelectorAll("link"))
+      .filter((l) => l.getAttribute("rel") === "stylesheet" && SHEETS.includes((l.getAttribute("href") || "").split("?")[0]));
+  }
   function sheets(on) {
+    if (!on && !links.length) {
+      // Leaving before the frame was ever entered (a failed page, a session found after all):
+      // the shell's links are not taken over yet, but are on, and landing.css styles the whole
+      // document, so they go off too.
+      linkedSheets().forEach((link) => { link.disabled = true; });
+      return;
+    }
     if (on && !links.length) {
+      const linked = linkedSheets();
       links = SHEETS.map((href) => {
+        const had = linked.find((l) => (l.getAttribute("href") || "").split("?")[0] === href);
+        if (had) return had;
         const link = document.createElement("link");
         link.setAttribute("rel", "stylesheet");
         link.setAttribute("href", href);
@@ -39,12 +59,51 @@ window.Maity = window.Maity || {};
     const names = (root.className || "").split(/\s+/).filter((c) => c && c !== ON);
     root.className = (on ? names.concat(ON) : names).join(" ");
   }
+  // The header and the footer the hub put into the served page (data-served-frame, hub/src/
+  // maity_hub/shell.py `page_in_shell`): the same frame as drawn below, so a visitor without
+  // script has the links. Drawn once the read answers, they are replaced by this file's own;
+  // while the read is pending or fails, they stay. A view that leaves the frame removes them.
+  // Sign in (`next=`) and the footer's language links belong to the route that stands
+  // (`data-served-path`). A later enter() rewrites only those two, from the current route's
+  // own path and query (only `lang` is replaced on a language link, as language() does once
+  // the frame is taken over), including a query-only change on the same path. Other anchors
+  // (an operator-configured header CTA to a project) stay as they are, so a failed read
+  // after an in-app move does not send the visitor back and does not retarget the CTA (A2820).
+  function served() {
+    return ["site-header", "site-footer"].map((id) => document.getElementById(id))
+      .filter((el) => el && el.getAttribute("data-served-frame") != null);
+  }
+  function retargetServed() {
+    const at = M.route && M.route.current ? M.route.current() : null;
+    const path = at && at.path;
+    if (!path) return;
+    served().forEach((el) => {
+      const sign = el.querySelector("a.signin");
+      if (sign) {
+        const href = sign.getAttribute("href") || "";
+        const cut = href.indexOf("#");
+        const before = cut < 0 ? href : href.slice(0, cut);
+        const hash = cut < 0 ? "" : href.slice(cut);
+        if (/^\/login(?:\?|$)/.test(before) && /[?&]next=/.test(before)) {
+          sign.setAttribute("href", before.replace(/([?&])next=[^&]*/, "$1next=" + encodeURIComponent(path)) + hash);
+        }
+      }
+      el.querySelectorAll("p.langs a").forEach((a) => {
+        const tag = a.getAttribute("lang");
+        if (!tag) return;
+        const query = new URLSearchParams(at.query);
+        query.set("lang", tag);
+        a.setAttribute("href", path + "?" + query.toString());
+      });
+      el.setAttribute("data-served-path", path);
+    });
+  }
   function drop() {
     if (header) header.remove();
     if (footer) footer.remove();
     header = footer = null;
     const app = document.getElementById("header");
-    if (app) app.hidden = false;
+    if (app && !served().length) app.hidden = false;
     line();
   }
 
@@ -58,7 +117,7 @@ window.Maity = window.Maity || {};
   function line(wanted, held) {
     if (wanted !== undefined) lineWanted = !!wanted;
     if (held !== undefined) lineHeld = !!held;
-    if (M.productLine) M.productLine.show(lineWanted && !lineHeld && !footer);
+    if (M.productLine) M.productLine.show(lineWanted && !lineHeld && !footer && !document.getElementById("site-footer"));
   }
 
   // An address of the model as a link: an https URL, or a path of this host. A dashboard route
@@ -101,14 +160,17 @@ window.Maity = window.Maity || {};
 
   // The landing page's header: the mark, the sections, sign in and the call to action. The page
   // being drawn marks its own link as the current one.
-  function siteHeader(model, current) {
+  function siteHeader(model, current, next) {
     const top = model.header || {};
+    // A page a visitor reads (js/visitor.js): Sign in comes back to it, as the app's bar's link did.
+    const signIn = top.sign_in && next && typeof top.sign_in.href === "string" && top.sign_in.href.split(/[?#]/)[0] === "/login"
+      ? Object.assign({}, top.sign_in, { href: M.route.withNext(top.sign_in.href, next) }) : top.sign_in;
     const mine = (item) => (current && item && typeof item.href === "string" && item.href.split("?")[0] === current ? { "aria-current": "page" } : null);
     return h("header", { class: "site-header dz", id: "site-header" }, h("div", { class: "wrap" },
       home(),
       h("nav", { class: "site-nav" }, (top.nav || []).map((item) => link(item))),
       themeButton(),
-      top.sign_in ? link(top.sign_in, Object.assign({ class: "signin" }, mine(top.sign_in))) : null,
+      signIn ? link(signIn, Object.assign({ class: "signin" }, mine(top.sign_in))) : null,
       top.cta ? link(top.cta, Object.assign({ class: "btn btn-primary" }, mine(top.cta))) : null));
   }
 
@@ -156,9 +218,11 @@ window.Maity = window.Maity || {};
   // Called by the page that stands in the frame, once its own content is drawn. `current` is its
   // path (/login, /register), so the header's link to it is marked. Resolves true once the frame
   // stands, false where the read failed or another drawing came first; `drawn` runs then, with
-  // the model, before anything else of the page changes.
-  async function enter(current, drawn) {
+  // the model, before anything else of the page changes. options.next: the address Sign in
+  // comes back to (a visitor's page).
+  async function enter(current, drawn, options) {
     const mine = ++round;
+    retargetServed();
     // Every read holds the line back until it decides, also one a page starts itself without
     // render() (the login's language picker), after an earlier read failed and let it go.
     line(undefined, true);
@@ -181,9 +245,10 @@ window.Maity = window.Maity || {};
     // A model without its header or footer is no frame: the page stands as it would without one.
     if (!model || !model.header || !model.footer) { lineHeld = false; drop(); return false; }
     drop();
+    served().forEach((el) => el.remove());
     const app = bar;
     const main = document.getElementById("main");
-    header = siteHeader(model, current);
+    header = siteHeader(model, current, options && options.next);
     footer = siteFooter(model);
     // The words of the model are in its language, the page's may be another (§16.7.5).
     if (model.language && model.language !== M.i18n.language) {
@@ -208,10 +273,13 @@ window.Maity = window.Maity || {};
   function leave() {
     round++;
     lineHeld = false;
+    served().forEach((el) => el.remove());
     drop();
     sheets(false);
     mark(false);
   }
 
-  M.siteChrome = { enter, leave, line, active: () => (document.documentElement.className || "").split(/\s+/).includes(ON) };
+  // `link`: an address of the model as the header draws it, for a page that repeats one of its
+  // links in its own content (a visitor's project page repeats the call to action, js/visitor.js).
+  M.siteChrome = { enter, leave, line, link, active: () => (document.documentElement.className || "").split(/\s+/).includes(ON) };
 })(window.Maity);
