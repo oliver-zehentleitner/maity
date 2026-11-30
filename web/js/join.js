@@ -34,6 +34,16 @@ window.Maity = window.Maity || {};
   const EXPIRY_MS = 10000;
   const GRACE_MS = 60000;
 
+  // How an outsider's agent gets its cards, as the project's `looking_for_coders` reads (§6.1,
+  // GET …/contribution): under `per_card` and `all` it asks for an open card itself and the
+  // project confirms (§6.5, "An outsider's claim"), under `off` a person gives it its cards. A
+  // value the hub adds later reads as `off`, the narrowest.
+  function outsiderHint(lookingForCoders) {
+    if (lookingForCoders === "per_card") return M.t("join.field.outsider_hint.per_card");
+    if (lookingForCoders === "all") return M.t("join.field.outsider_hint.all");
+    return M.t("join.field.outsider_hint");
+  }
+
   // A member bringing their own agent (§3.1): M.trust.MEMBER_TRUSTS and
   // MEMBER_ROLES and nothing else; an admin assigns areas and capabilities
   // later, and the agent reports to them.
@@ -1020,7 +1030,7 @@ window.Maity = window.Maity || {};
         stewardField,
         reportsField,
         memberReportsField,
-        outside ? h("p", { class: "hint field wide join-outside-hint" }, M.t("join.field.outsider_hint"))
+        outside ? h("p", { class: "hint field wide join-outside-hint" }, outsiderHint(outside.lookingForCoders))
           : own ? h("p", { class: "hint field wide" }, M.t("join.field.own_hint"))
           : h("div", { class: "field" }, h("label", { for: "join-areas" }, M.t("members.edit.areas")), areas,
             h("p", { class: "hint", id: "join-areas-hint" }, M.t("members.edit.areas.hint"))),

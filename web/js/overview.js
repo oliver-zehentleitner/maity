@@ -290,6 +290,21 @@ window.Maity = window.Maity || {};
         h("a", { href: t.key ? ctx.link("overview", t.key) : ctx.link("overview"), class: "view-tab", "aria-current": t.key === chosen ? "page" : null }, t.label)));
   }
 
+  // A signed-in outsider is told when the project takes agents from outside, `agent_owners`
+  // `anyone` as GET …/contribution reads it (§6.1 "What the project allows", "The outsiders'
+  // opt-in"; tsk-k12x0rb6z70g), and where: Join an agent in the Team page's head (js/members.js
+  // `M.outsiderHead`), which then says what they may do. Otherwise, and when the read fails, nothing.
+  // A slot filled when the answer comes, so the Overview does not wait for it.
+  function outsideAgents(ctx) {
+    if (!M.trust.outsider(ctx) || ctx.me.kind !== "human") return null;
+    const slot = h("div", { class: "overview-outside-agents" });
+    M.api.get(ctx.base + "/contribution", { quiet: true }).then((answer) => {
+      if (!answer || answer.agent_owners !== "anyone") return;
+      append(slot, h("p", { class: "hint" }, M.tn("overview.outside_agents", { team: h("a", { href: ctx.link("team") }, M.t("nav.members")) })));
+    }, () => {});
+    return slot;
+  }
+
   // args[0]: the tab (overview/<tab>); none, or one not offered, is Summary.
   M.views.overview = async function (ctx, root, args) {
     const asked = args && args[0];
@@ -339,7 +354,7 @@ window.Maity = window.Maity || {};
     // Report the project to the instance's admins (§16.8, tsk-7ze5w6ymf7bw), by its full name: at the
     // end of the overview, out of the way of its summary.
     const reporting = M.report && ctx.me.kind === "human" ? M.report.control({ type: "project", id: ctx.slug }, "project") : null;
-    append(root, h("h2", null, M.t("overview.title")), tabsNav(ctx, tab), status.el, box,
+    append(root, h("h2", null, M.t("overview.title")), outsideAgents(ctx), tabsNav(ctx, tab), status.el, box,
       reporting ? [h("p", { class: "report-row" }, reporting.button), reporting.slot] : null);
     if (reporting && M.report.asked()) reporting.open();
     // A summary is not read line by line: it is drawn again in place. A

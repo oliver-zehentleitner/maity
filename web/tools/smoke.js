@@ -19319,6 +19319,45 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         && text(ojBox()).includes("It is your agent and works here as an agent from outside."),
       "join an agent (outsider): the form opens under the Team head in the page's column, offers the roles of outside_roles, and no trust, boss or areas; the runner part off "
       + JSON.stringify(roles));
+      // The hint says how its cards come, as the project's looking_for_coders reads (§6.1; tsk-k12x0rb6z70g): under per_card
+      // and all the agent asks for an open card and the project confirms, under off a person gives it its cards. The fixture
+      // hub's answer lacks the field, which the hub's has: stood in for here.
+      {
+        const lfGet = M_.api.get;
+        const lfHint = async (looking) => {
+          M_.api.get = (p, o) => (String(p).endsWith("/contribution") ? lfGet(p, o).then((x) => Object.assign({}, x, { looking_for_coders: looking })) : lfGet(p, o));
+          await ojDraw();
+          ojBtn().click(); for (let k = 0; k < 8; k++) await tick();
+          const said = ojBox().querySelector(".join-outside-hint");
+          return said ? text(said) : null;
+        };
+        const lfSaid = [await lfHint("per_card"), await lfHint("all"), await lfHint("off"), await lfHint("someday")];
+        M_.api.get = lfGet;
+        expect(lfSaid[0].includes("asks for an open card the project has opened to outsiders") && lfSaid[0].includes("confirms it")
+          && lfSaid[1].includes("asks for an open card itself") && !lfSaid[1].includes("opened to outsiders")
+          && lfSaid[2].includes("A person who manages the project's cards gives it its cards.") && lfSaid[3] === lfSaid[2],
+        "join an agent (outsider): the form's hint follows looking_for_coders: per_card and all ask for a card and are confirmed, off and an unknown value are given cards "
+          + JSON.stringify(lfSaid));
+        // The Overview tells a signed-in outsider that the project takes agents from outside and where to bring one:
+        // Join an agent on Team (tsk-k12x0rb6z70g); without the opt-in, and for a failed read, nothing.
+        const ovHint = () => main.querySelector(".overview-outside-agents p");
+        const ovDraw = async () => { await go("#/stranger/tool/board"); await go("#/stranger/tool/overview"); for (let k = 0; k < 8; k++) await tick(); };
+        await ovDraw();
+        const ovOn = ovHint() ? [text(ovHint()), ovHint().querySelector("a") && ovHint().querySelector("a").getAttribute("href")] : null;
+        OJ.agent_owners = "members";
+        await ovDraw();
+        const ovOff = !!ovHint();
+        OJ.agent_owners = "anyone";
+        M_.api.get = (p, o) => (String(p).endsWith("/contribution") ? Promise.reject(new M_.api.ApiError("down", 500, p, "internal")) : lfGet(p, o));
+        await ovDraw();
+        const ovFailed = !!ovHint() || !!main.querySelector(".view-overview .error");
+        M_.api.get = lfGet;
+        expect(ovOn && ovOn[0] === "This project takes agents from outside. Bring yours with Join an agent on Team." && ovOn[1] === "#/stranger/tool/team"
+          && !ovOff && !ovFailed,
+        "overview (outsider): the project's opt-in is said with a link to Team; without it, or on a failed read, nothing " + JSON.stringify([ovOn, ovOff, ovFailed]));
+        await ojDraw();
+        ojBtn().click(); for (let k = 0; k < 8; k++) await tick();
+      }
     // The runner part on a runner of their own (§3.1 "An outsider's agent on their own runner", §15.4;
     // tsk-s80r0zyp5ya3): none of their runners attached, their own paired runners are offered, each with
     // Allow … here, which is POST …/runners {runner_id}, and the part reads again with it attached; none paired,
