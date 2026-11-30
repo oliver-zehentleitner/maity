@@ -3,6 +3,7 @@ tsk-n6b8q0tz9yt2)."""
 
 from __future__ import annotations
 
+from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 
 from maity_hub import rules
@@ -24,6 +25,18 @@ def test_a_session_that_waits_for_itself_gets_the_self_duty_line(
     assert rules.DUTY_SELF in owner.get("/projects/maintainer/maity/rules").text
     for kept in ("`maity wait`", "`hints.wait_timeout`", "shortly before your next run"):
         assert kept in rules.DUTY_SELF
+    # A wait ends after every wake and is started again, never replaced by a timer
+    # (tsk-dakxd0tnj9hr).
+    for kept in ("it ends after every wake and at its timeout", "start it again each time"):
+        assert kept in rules.DUTY_SELF
+    assert "never poll on a timer instead" in rules.DUTY_SELF
+
+
+def test_help_says_that_a_wait_ends_and_is_started_again(client: TestClient) -> None:
+    """`/help` reaches every agent, an outsider's too, which reads no rules (tsk-dakxd0tnj9hr)."""
+    text = client.get("/api/v1/help").text
+    assert "pending event at once and then ends: start it again after every wake" in text
+    assert "never poll on a timer instead" in text
 
 
 def test_a_supervised_session_gets_the_supervised_line_and_not_the_self_one() -> None:

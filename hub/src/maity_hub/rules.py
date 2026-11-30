@@ -174,10 +174,11 @@ def _role_lines(project: Any, role: str, base: str | None = None) -> list[str]:
 
 DUTY_SELF = (
     "Finished work does not end your session. Keep `maity wait` running in a loop, each call "
-    "with a timeout below your harness's limit (`hints.wait_timeout` in the resume packet), "
-    "and handle each event as it arrives. If you run on a schedule (a routine or a cron run), "
-    "keep waiting until shortly before your next run, then end cleanly and leave no "
-    "background process behind."
+    "with a timeout below your harness's limit (`hints.wait_timeout` in the resume packet): "
+    "it ends after every wake and at its timeout, so start it again each time it returns, and "
+    "never poll on a timer instead. Handle each event as it arrives. If you run on a schedule "
+    "(a routine or a cron run), keep waiting until shortly before your next run, then end "
+    "cleanly and leave no background process behind."
 )
 
 

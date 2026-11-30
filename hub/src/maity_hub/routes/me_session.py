@@ -708,7 +708,12 @@ def _packet(
         ),
         **(
             {"onboarding": check_in}
-            if not outside and (check_in := onboarding.hint(conn, project, mine.row))
+            if not outside
+            and (
+                check_in := onboarding.hint(
+                    conn, project, mine.row, supervised=body.supervisor is not None
+                )
+            )
             else {}
         ),
         "session": session,
