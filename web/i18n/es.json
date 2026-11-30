@@ -1793,6 +1793,8 @@
   "invite.no_registration": "Este hub no crea cuentas nuevas: inicia sesión con una cuenta que tengas, o pide a {who} otra forma de entrar.",
   "invite.none": "Ninguna invitación en los últimos 30 días.",
   "invite.not_created": "No se creó: {reason}",
+  "invite.not_in_good_standing": "El inicio de sesión de esta sesión aún no está confirmado, así que no acepta ninguna invitación. Termina de iniciar sesión: confirma esta sesión en {sessions} desde un dispositivo en el que ya habías iniciado sesión, o vuelve a iniciar sesión con tu contraseña.",
+  "invite.not_in_good_standing.sessions": "tus sesiones",
   "invite.not_joined": "No te uniste: {reason}",
   "invite.not_revoked": "No se revocó: {reason}",
   "invite.not_you": "¿No eres tú? Cerrar sesión",

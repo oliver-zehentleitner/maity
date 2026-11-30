@@ -1821,6 +1821,8 @@ window.MAITY_I18N["pt"] = {
   "invite.no_registration": "Este hub não cria novas contas: entre com uma conta que você já tenha, ou peça a {who} outra forma de entrar.",
   "invite.none": "Nenhum convite nos últimos 30 dias.",
   "invite.not_created": "Não criado: {reason}",
+  "invite.not_in_good_standing": "O acesso desta sessão ainda não está confirmado, por isso ela não aceita convites. Conclua o acesso: confirme esta sessão em {sessions} a partir de um dispositivo em que você já tinha entrado, ou entre de novo com sua senha.",
+  "invite.not_in_good_standing.sessions": "suas sessões",
   "invite.not_joined": "Não ingressou: {reason}",
   "invite.not_revoked": "Não revogado: {reason}",
   "invite.not_you": "Não é você? Sair",

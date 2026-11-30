@@ -16140,6 +16140,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "Not joined: this invitation is for another address (invitation_address_mismatch)", "Not joined: the request does not validate (already_member)",
     "Not joined: the person who invited you can no longer give this role (invitation_void)", "Not joined: the project is closed (project_closed)",
     "Not joined: your account waits for approval (account_pending)"]), "invite: each refusal said in the hub's words with its reason " + JSON.stringify(ivSaid));
+  // A session not in good standing (§2.6.5, §3.4): the way to finish signing in, the sessions one click away.
+  await go("#/invite/standing-xxxxxxxxxxxx9"); for (let k = 0; k < 6; k++) await tick();
+  ivArticle().querySelectorAll("button").find((b) => text(b).startsWith("Join ")).click(); for (let k = 0; k < 4; k++) await tick();
+  const ivStanding = ivArticle().querySelector(".send-status");
+  expect(text(ivStanding).startsWith("Not joined: This session's sign-in is not confirmed yet") && text(ivStanding).includes("or sign in again with your password.")
+    && ivStanding.querySelectorAll("a").some((a) => a.getAttribute("href") === "#/account/security/sessions" && text(a) === "your sessions"),
+  "invite: a session not in good standing is told how to finish signing in " + text(ivStanding));
   // The tab's presence (§18.4) starts after /me and stops on a sign-out and an ended session (js/app.js);
   // js/presence.js decides whether to send (fixture mode never does), so the calls are watched here.
   const pzStart = win.Maity.presence.start, pzStop = win.Maity.presence.stop, pzCalls = [];

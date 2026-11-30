@@ -1793,6 +1793,8 @@
   "invite.no_registration": "Deze hub maakt geen nieuwe accounts aan: log in met een account dat je hebt, of vraag {who} om een andere toegang.",
   "invite.none": "Geen uitnodigingen in de laatste 30 dagen.",
   "invite.not_created": "Niet aangemaakt: {reason}",
+  "invite.not_in_good_standing": "Het inloggen van deze sessie is nog niet bevestigd, dus ze accepteert geen uitnodiging. Rond het inloggen af: bevestig deze sessie bij {sessions} vanaf een apparaat waarop je al eerder was ingelogd, of log opnieuw in met je wachtwoord.",
+  "invite.not_in_good_standing.sessions": "je sessies",
   "invite.not_joined": "Niet deelgenomen: {reason}",
   "invite.not_revoked": "Niet ingetrokken: {reason}",
   "invite.not_you": "Ben jij het niet? Uitloggen",

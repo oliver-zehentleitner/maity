@@ -6823,6 +6823,14 @@
     "en": "bb3af839c1c8d031",
     "text": "1fc4ae69ca5cb1c2"
   },
+  "invite.not_in_good_standing": {
+    "en": "3fa46ea6bc50d5ce",
+    "text": "aa26fcf6680ab7c4"
+  },
+  "invite.not_in_good_standing.sessions": {
+    "en": "df3f663a4e1d8229",
+    "text": "4cfd3c28ff8b4279"
+  },
   "invite.not_joined": {
     "en": "38a1895da2326e17",
     "text": "7cb83dfd5c0ab8da"
