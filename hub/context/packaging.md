@@ -630,6 +630,42 @@ version to name, and the package path stays untested).
 - An API token stored as a repository secret: a long-lived credential;
   trusted publishing needs none.
 
+## The hub's build backend is pinned exactly in `[build-system]`, as the CLI's
+
+**Id:** afbc9bc4-712e-4d6e-bf22-1a97ddb98c97
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** clean-up card tsk-kgkh3gz3mkfz (audit tsk-hgnbapyw7hnh, area 15, item A15-9; the exact pin decided by the team lead, 2026-11-30, over the card's open question whether the floor was on purpose); `hub/pyproject.toml`, `hub/requirements/build.in`, `hub/Makefile` (`lock-check`), `tools/lock_check.py`
+**Revisit when:** the hub changes its build backend, the sdist stops being uploaded, or PyPI's trusted publishing starts attesting how the files were built
+**See:** packaging.md#the-hub-is-published-to-pypi-as-maity-hub-from-the-same-v-tag-as-the-image-built-from-a-hashed-lock — 843b8d35-45c7-4b91-827f-7109f470ca54 — as of 2026-11-30
+**See:** https://github.com/oliver-zehentleitner/maity — a8dd1473-5aff-4f32-a3fe-89c0498a208d — as of 2026-11-30
+**See:** https://github.com/oliver-zehentleitner/maity — e52a6fdf-3d3f-4ab9-b166-e1a117b7df5e — as of 2026-11-30
+
+`[build-system]` in `hub/pyproject.toml` requires `hatchling==1.32.4`, the version
+`requirements/build.txt` locks, and `requirements/build.in` pins the same line.
+`make lock-check` fails when the two differ (`tools/lock_check.py pins`). Until
+2026-11-30 both said `hatchling>=1.25`, while the CLI's `[build-system]` already
+named its locked setuptools exactly and its lock-check compared the pins.
+
+**Reason:** the release is built without isolation from the hashed release lock,
+but a build from the sdist (pip on a platform without the wheel, a packager, a
+plain `python -m build`) runs in an isolated environment and takes whatever
+`[build-system]` allows. With only a floor that was the newest hatchling of the
+day, not the one the release and its rebuild check were made with. Pinned, the
+sdist names the tested backend; the hash is still not checked there, which no
+`[build-system]` line can do. No entry or README text gave a reason for the floor
+beyond calling it the hub's choice.
+
+**Rejected alternatives:**
+- Keeping the floor and recording why: no reason was found, and the CLI already
+  had the exact pin for the same sdist case.
+- Pinning only `[build-system]` and leaving `build.in` a floor: `make lock-upgrade`
+  would move `build.txt` away from the pin, and nothing would compare them.
+
+**Consequence:** a hatchling bump changes `build.in` and `[build-system]` together,
+then `make lock`; a `lock-upgrade` alone no longer moves hatchling.
+
 ## Every deploy of maity.team is a release: a version bump as the last merge, then the maintainer's `v*` tag
 
 **Id:** 1555765c-85df-41a5-9929-2ee3479ce1fc
