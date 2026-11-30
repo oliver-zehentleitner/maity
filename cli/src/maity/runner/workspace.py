@@ -521,8 +521,14 @@ def _printable(text: str) -> str:
     return "".join(ch if ch.isprintable() else "?" for ch in text)
 
 
-def _named(names: list[str], limit: int = 20) -> str:
-    """The entries for the log: names only, printable, at most `limit` of them."""
+def listed(names: list[str], limit: int = 20) -> str:
+    """Names for one log line: printable, each cut to 100 characters, at most `limit` of them
+    and a count of the rest."""
     shown = [_printable(n)[:100] for n in names[:limit]]
     more = f" and {len(names) - limit} more" if len(names) > limit else ""
-    return "the workspace folder holds " + ", ".join(shown) + more + f" besides {REPO}"
+    return ", ".join(shown) + more
+
+
+def _named(names: list[str], limit: int = 20) -> str:
+    """The entries for the log: names only, printable, at most `limit` of them."""
+    return "the workspace folder holds " + listed(names, limit) + f" besides {REPO}"

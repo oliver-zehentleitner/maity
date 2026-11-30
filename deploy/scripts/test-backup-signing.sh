@@ -61,7 +61,10 @@ run() { # name, signing key file or none, [public key for maity-backup-key]; set
   [ "$rc" != 0 ] || ( PATH="$work/bin:$PATH" sh -ec "$(cat "$W/dump.sh")" ) > "$W/dump.out" 2>&1 || rc=dump
   cat "$W/init.out" "$W/dump.out" > "$W/out" 2>/dev/null
 }
-written() { ls "$W/backups" | grep -E '^maity-[0-9]{8}T[0-9]{6}Z\.(dump|attachments\.tar)\.gpg$' ; }
+entries() { # the names in $W/backups, sorted as ls lists them (dot-files left out)
+  local p; for p in "$W"/backups/*; do { [ -e "$p" ] || [ -L "$p" ]; } && printf '%s\n' "${p##*/}"; done; return 0
+}
+written() { entries | grep -E '^maity-[0-9]{8}T[0-9]{6}Z\.(dump|attachments\.tar)\.gpg$' ; }
 verify() { # file: verifies against the signing key's public half in a fresh home, prints the signer's fingerprint and the signed name
   local h; h=$(gh "v-$(basename "$W")"); gpg --batch --quiet --homedir "$h" --import "$work/signing.pub" 2>/dev/null
   gpg --batch --homedir "$h" --status-fd 1 --verify "$1.sig" "$1" 2>/dev/null \
@@ -73,7 +76,7 @@ run unsigned none
 if [ "$rc" != 0 ]; then fail "unsigned: the Job failed ($rc)" "$W/out"
 else
   [ "$(written | wc -l)" = 2 ] && echo "ok   unsigned: dump and tar written" || fail "unsigned: not both files written" "$W/out"
-  ls "$W/backups" | grep -q '^maity-2[1-9].*\.sig$' && fail "unsigned: a signature was written" || echo "ok   unsigned: no signature"
+  entries | grep -q '^maity-2[1-9].*\.sig$' && fail "unsigned: a signature was written" || echo "ok   unsigned: no signature"
   grep -q "warning: the backups are not signed" "$W/out" && echo "ok   unsigned: the log warns" || fail "unsigned: no warning" "$W/out"
   head -1 "$W/init.out" | grep -q "^warning: no signing key" && echo "ok   unsigned: the Job says so first thing" || fail "unsigned: no warning at the start" "$W/init.out"
   grep -q "^dump ok: .*(encrypted, unsigned;" "$W/out" && echo "ok   unsigned: the dump ok line says unsigned" || fail "unsigned: dump ok line" "$W/out"
@@ -91,7 +94,7 @@ else
   grep -q "^dump ok: .*(encrypted, signed by $signer;" "$W/out" && echo "ok   signed: the dump ok line names the fingerprint" || fail "signed: dump ok line" "$W/out"
   grep -q "warning" "$W/out" && fail "signed: a warning although signed" "$W/out" || echo "ok   signed: no warning"
   [ -e "$W/backups/maity-20000101T000000Z.dump.gpg.sig" ] && fail "signed: the orphaned signature is still there" || echo "ok   signed: an orphaned signature is removed"
-  ls "$W/backups" | grep -q '\.part$' && fail "signed: a .part is left" || echo "ok   signed: no .part left"
+  entries | grep -q '\.part$' && fail "signed: a .part is left" || echo "ok   signed: no .part left"
   # a changed byte in the encrypted file no longer verifies
   f=$(written | head -1); printf 'x' >> "$W/backups/$f"
   [ "$(verify "$W/backups/$f")" = " " ] && echo "ok   signed: a changed file does not verify" || fail "signed: a changed file verifies"
@@ -189,10 +192,10 @@ for kind in dump attachments.tar; do
   b=db-block; [ "$kind" = dump ] || b=att-block
   cp "$(ls "$work"/run-unsigned/backups/maity-2*Z.$kind.gpg | head -1)" "$W/backups/maity-29991229T000000Z.$kind.gpg"
   restore "$kind-unsigned" $b "maity-29991229T000000Z.$kind.gpg" stops
-  FPR= restore "$kind-unsigned-no-fingerprint" $b "maity-29991229T000000Z.$kind.gpg" stops
+  FPR='' restore "$kind-unsigned-no-fingerprint" $b "maity-29991229T000000Z.$kind.gpg" stops
   grep -q "MAITY_RESTORE_UNSIGNED=1 to restore an unsigned backup" "$work/r-$kind-unsigned-no-fingerprint/out" \
     && echo "ok   restore/$kind-unsigned-no-fingerprint: names the switch" || fail "restore/$kind-unsigned-no-fingerprint: no switch named" "$work/r-$kind-unsigned-no-fingerprint/out"
-  FPR= UNSIGNED=1 restore "$kind-unsigned-emergency" $b "maity-29991229T000000Z.$kind.gpg" restores
+  FPR='' UNSIGNED=1 restore "$kind-unsigned-emergency" $b "maity-29991229T000000Z.$kind.gpg" restores
   grep -q "WITHOUT checking its signature" "$work/r-$kind-unsigned-emergency/out" && echo "ok   restore/$kind-unsigned-emergency: says so" \
     || fail "restore/$kind-unsigned-emergency: no line" "$work/r-$kind-unsigned-emergency/out"
 done

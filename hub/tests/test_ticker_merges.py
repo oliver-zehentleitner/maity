@@ -717,6 +717,47 @@ def test_a_merge_that_ages_past_the_hour_during_the_forge_read_is_not_delivered(
         assert ticker.merge_scan(conn, pid).scanned_until == start
 
 
+def test_a_merge_read_again_in_a_later_round_is_not_delivered_again(
+    owner: flow.Human, github: FakeGitHub, migrated: Engine
+) -> None:
+    """A comment on a merged pull request moves its `updated_at` past the scan cursor,
+    so the next round reads it again, this time named by a webhook delivery, still
+    inside the hour: the first item stands alone under `merge:51` (§17.7), and the
+    forge is not asked for its files again."""
+    enable(owner)
+    pid = project_id(migrated)
+    with migrated.connect() as conn:
+        switched = ticker.merges_since(conn, pid)
+    moment = switched.replace(microsecond=0) + timedelta(minutes=10)
+    clock.set_source(lambda: moment)
+    at = clock.rfc3339(moment - timedelta(minutes=5))
+    pull = {
+        "number": 51,
+        "title": "PR 51",
+        "html_url": "https://github.com/acme/maity/pull/51",
+        "merged_at": at,
+        "updated_at": at,
+        "merge_commit_sha": MERGE_SHA,
+        "base": {"ref": "main", "sha": BASE_SHA, "repo": {"private": False}},
+        "head": {"ref": "agent-b/x"},
+        "user": {"login": "agent-b"},
+    }
+    closed(github, 1, [pull])
+    github.answers["/repos/acme/maity/pulls/51/files?per_page=100&page=1"] = [
+        {"filename": "hub/a.py", "patch": ""}
+    ]
+    assert probe.announce_merges(migrated, READER, pid) == 1
+    later = moment + timedelta(minutes=20)
+    clock.set_source(lambda: later)
+    closed(github, 1, [{**pull, "updated_at": clock.rfc3339(later - timedelta(minutes=1))}])
+    github.calls.clear()
+    assert probe.announce_merges(migrated, READER, pid, "d-2", 51) == 0
+    assert any("page=1" in call for call in github.calls), "the round read it again"
+    assert not any("/pulls/51/files" in call for call in github.calls)
+    assert [i["payload"]["merge"]["pr"] for i in items(owner)] == [51]
+    assert items(owner)[0]["payload"]["origin"]["delivery"] is None
+
+
 def test_a_merge_names_the_holding_instance_of_a_member_held_only_as_holder(
     owner: flow.Human, make_client: ClientFactory, github: FakeGitHub, migrated: Engine
 ) -> None:

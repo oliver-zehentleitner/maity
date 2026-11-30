@@ -132,9 +132,10 @@ URL, head, title). Exit 1 means it refused, with the reason; exit 2 means it cou
 git, gh or reading GitHub's answer failed), and it never ends in 0 then.
 Owner, repository and host are origin's, read only from
 `[user@]host:owner/repo`, `ssh://`, `https://` or `http://` with exactly
-owner/repo after the host, or the loopback proxy's `/git/owner/repo`;
-any other origin URL (a query, a fragment, other path segments, `.` or
-`..`) is refused before GitHub is called. Opening a
+owner/repo after the host, or, on the loopback, only the proxy's
+`/git/owner/repo`; any other origin URL (a query, a fragment, other path
+segments, `.` or `..`) is refused before GitHub is called, and the refusal
+prints it without its user and password part. Opening a
 pull request for a cloud session is no longer the lead's job: open your
 own and send the lead its number.
 

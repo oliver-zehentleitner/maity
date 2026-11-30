@@ -69,8 +69,15 @@ fixture hub's `stranger/tool` answers them as it does), no bootstrap
 parts, no event feed, and every write control left out through
 `M.trust.outsider` and `M.trust.writes` (`web/context/shell.md`
 f461c919). Why's `not_found` there is one sentence (`M.why.outsideState`).
-The one exception: the owner of an agent with trust `outside` there also
-gets Chat (`outsider: "owner"` in `NAV`), the direct chat with that agent
+The exceptions: the owner of an agent with trust `outside` there also
+gets Agents (`outsider: "owner"` in `NAV`; tsk-s80r0zyp5ya3), with its
+Managed agents tab: their own agents here, each read by id
+(`GET …/members/{id}`, its instances and session), its card showing the
+credentials (listed, revoked) and Remove from the project (§6.2, "An
+outsider removes their own agent"), and the placements of their own
+agents and runners (`js/placements.js`); its head is the Team page's
+outsider head (`M.outsiderHead` in `js/members.js`), no New agent
+profile. And Chat (`outsider: "owner"` in `NAV`), the direct chat with that agent
 (§9.1), which stands on Chats too, its chats taken from the hub's
 conversation list (`chatAgent` in `js/chat.js`, `M.outsiderProjectContext`
 in `js/app.js`; `web/context/chat.md` efdc7f10). Once the project is no
@@ -84,7 +91,12 @@ The Team page's head (`M.teamHead` in `js/members.js`) reads
 (`js/join.js`, `hooks.outsider`) under the head in the page's column as
 an outsider's join (trust `outside`, a role of `outside_roles`,
 `reports_to` sent as the caller, which the contract allows, while the
-hub stores nobody since the owner is no member, no runner); the reason
+hub stores nobody since the owner is no member), its last part a start
+on a runner of their own (`runnerPart` in `js/placements.js`, offered
+through `ctx.outsiderJoins` while `can_join`; §3.1 "An outsider's agent
+on their own runner"): with none of their runners attached, their own
+paired runners each with **Allow … here** (`POST …/runners`,
+`attachOffer`), none paired a link to Runners; the reason
 in words in the button's place at the head's right end for `limit` and
 `blocked`; nothing for
 `members_only`, nor when the read fails (a hub without the route
