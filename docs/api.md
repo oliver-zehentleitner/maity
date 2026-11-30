@@ -9078,10 +9078,12 @@ do"), and `members:admin` in a project gives no right to it.
 }
 ```
 
-`status_before_block` is the status a `blocked` card had when its
-request blocked it, the one its answer restores (§7): `in_progress`
-or `review`; `null` on a card that is not `blocked`. Only the hub
-writes it. A client reads it to know whether the merged `blocked→done`
+`status_before_block` is the status a `blocked` card returns to when
+its request is answered (§7), as it stands now: `in_progress` or
+`review`; `null` on a card that is not `blocked`. It starts as the
+status the card had when the request blocked it, and a report filed
+while the card is blocked sets it to `review` (§6.6), since the answer
+then restores the review. Only the hub writes it. A client reads it to know whether the merged `blocked→done`
 below is open to the done authority: only from `review`.
 
 `claim_requests` lists the claim request

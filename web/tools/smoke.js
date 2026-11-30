@@ -15489,6 +15489,16 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // §6.6: the fixture closes a card blocked from review whose merge is observed, as the hub does,
   // and refuses one blocked from in_progress; the close clears the block.
   {
+    // The card read carries the field as the fixtures ship it, before any test edits a card:
+    // the blocked example with its restore target, every other card null, on detail and list.
+    const mbRead = await win.Maity.api.get("/projects/maintainer/maity/tasks/tsk-0004");
+    const mbOther = await win.Maity.api.get("/projects/maintainer/maity/tasks/tsk-0006");
+    const mbList = await win.Maity.api.get("/projects/maintainer/maity/tasks?status=all&limit=200");
+    const mbItems = (mbList && mbList.items) || [];
+    expect(mbRead.status_before_block === "in_progress" && mbOther.status_before_block === null
+      && mbItems.length > 0 && mbItems.every((c) => (c.status === "blocked" ? c.status_before_block === "in_progress" : c.status_before_block === null)),
+      "board: the fixture card read carries status_before_block, the blocked card's restore target and null elsewhere "
+        + JSON.stringify([mbRead.status_before_block, mbOther.status_before_block, mbItems.filter((c) => !("status_before_block" in c)).map((c) => c.id)]));
     const mbFx = win.Maity.api.fixturesLive();
     const mbKey = Object.keys(mbFx).find((k) => k.endsWith("maity/tasks.json"));
     const mbCard = mbFx[mbKey].items.find((c) => c.id === "tsk-0006");
