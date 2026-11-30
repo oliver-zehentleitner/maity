@@ -2243,6 +2243,7 @@ window.MAITY_I18N["en"] = {
   "join.runner.no_line": "A start on a runner makes no line.",
   "join.runner.no_replace": "On a runner the start makes another instance; replacing one that way is not built yet.",
   "join.runner.own_agents": "On your runner you start only an agent of yours that is not in this project yet; the others join by a line.",
+  "join.runner.own_agents_outside": "On your runner you start an agent of yours that is not in this project yet, or your agent already here from outside; the others join by a line.",
   "join.seat.join": "Join",
   "join.seat.label": "Open seat: {name}",
   "join.seat.open": "open seat",

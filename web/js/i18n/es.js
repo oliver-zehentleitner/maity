@@ -2243,6 +2243,7 @@ window.MAITY_I18N["es"] = {
   "join.runner.no_line": "Un inicio en un runner no crea ninguna línea.",
   "join.runner.no_replace": "En un runner, el inicio crea otra instancia; reemplazar una de esa forma aún no está implementado.",
   "join.runner.own_agents": "En tu runner solo inicias un agente tuyo que aún no está en este proyecto; los demás se incorporan con una línea.",
+  "join.runner.own_agents_outside": "En tu runner inicias un agente tuyo que aún no está en este proyecto, o tu agente que ya está aquí desde fuera; los demás se incorporan con una línea.",
   "join.seat.join": "Incorporar",
   "join.seat.label": "Puesto abierto: {name}",
   "join.seat.open": "puesto abierto",

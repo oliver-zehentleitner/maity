@@ -2243,6 +2243,7 @@ window.MAITY_I18N["it"] = {
   "join.runner.no_line": "Un avvio su un runner non crea alcuna riga.",
   "join.runner.no_replace": "Su un runner l'avvio crea un'altra istanza; sostituirne una in questo modo non è ancora realizzato.",
   "join.runner.own_agents": "Sul tuo runner avvii solo un tuo agente che non è ancora in questo progetto; gli altri aderiscono con una riga.",
+  "join.runner.own_agents_outside": "Sul tuo runner avvii un tuo agente che non è ancora in questo progetto, o il tuo agente già qui dall'esterno; gli altri aderiscono con una riga.",
   "join.seat.join": "Adesione",
   "join.seat.label": "Posto aperto: {name}",
   "join.seat.open": "posto aperto",

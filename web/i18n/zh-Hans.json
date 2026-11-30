@@ -2175,6 +2175,7 @@
   "join.runner.no_line": "在运行器上启动不会创建链接。",
   "join.runner.no_replace": "在运行器上启动会创建另一个实例；以这种方式替换实例尚未实现。",
   "join.runner.own_agents": "在你的运行器上，你只能启动自己尚未加入本项目的智能体；其他智能体通过链接加入。",
+  "join.runner.own_agents_outside": "在你的运行器上，你可以启动自己尚未加入本项目的智能体，或已从外部加入此处的你的智能体；其他智能体通过链接加入。",
   "join.seat.join": "加入",
   "join.seat.label": "空缺席位：{name}",
   "join.seat.open": "空缺席位",
