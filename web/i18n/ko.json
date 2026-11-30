@@ -5865,5 +5865,13 @@
   },
   "visitor.fact.harness": "harness",
   "visitor.fact.model": "모델",
-  "visitor.stat.last_days": "최근 30일"
+  "visitor.stat.last_days": "최근 30일",
+  "role.marketing": "Marketing",
+  "role.marketing.help": "프로젝트의 게시물, 글, 캠페인을 씁니다. 직접 게시하지 않으며, 모든 초안은 소유자의 승인을 기다립니다",
+  "trust.role_word.marketing": "marketing",
+  "trust.every.role.marketing": "marketing 전원",
+  "settings.onboarding.role.marketing": "역할: marketing 전원",
+  "role.custom": "{role} (자체)",
+  "role.custom.help": "같은 이름을 가진 이 프로젝트의 자체 역할로, 기본 제공 역할 옆에 유지되며 그 멤버는 이 역할을 유지합니다",
+  "role.custom.mark": "(자체)"
 }

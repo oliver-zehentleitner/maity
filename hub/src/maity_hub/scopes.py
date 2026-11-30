@@ -26,6 +26,9 @@ _ROLE_SCOPES: dict[str, tuple[str, ...]] = {
     "designer": _CODER,
     "ops": (*_CODER, "releases:write", "agents:propose", "ticker:post"),
     "writer": _CODER,
+    # Marketing (§2.3 "Marketing") writes posts, texts and campaigns: exactly the writer's
+    # scopes; that publishing waits for the owner is a rule of the role, not a scope.
+    "marketing": _CODER,
     "proxy": _CODER,
     # The manager leads its line (§2.3 "The manager"): `line:lead` is no governance scope.
     "manager": (*_CODER, "line:lead"),
@@ -56,9 +59,10 @@ def joined_expert_fields(role: str) -> dict[str, object]:
     return {"expert_for": STEWARD_EXPERT_FOR, "expert_sources": list(STEWARD_SOURCES)}
 
 
-# What a project role may be built on (§2.3 "Project roles"): never `proxy`, `manager` or a
-# security team, whose scopes are already those of a base, never `expert`, whose scopes
-# are fewer than any base's, and never `steward`, whose duty no project role carries.
+# What a project role may be built on (§2.3 "Project roles"): never `proxy`, `manager`, a
+# security team or `marketing`, whose scopes are already those of a base, never `expert`,
+# whose scopes are fewer than any base's, and never `steward`, whose duty no project role
+# carries.
 BASES = ("coder", "reviewer", "tester", "designer", "ops", "writer")
 # Where the hub resolves a built-in role to find who holds done authority, whom a change
 # waits for the owner's go, a substitute (§6.12), a security team counts as the role whose
