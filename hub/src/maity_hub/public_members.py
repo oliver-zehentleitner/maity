@@ -16,6 +16,7 @@ from sqlalchemy import Connection, select
 
 from maity_hub import moderation, public_people
 from maity_hub import tables as t
+from maity_hub.scopes import ROLES
 
 
 class Person:
@@ -34,6 +35,9 @@ class Person:
         self.address = address  # the member's own page: a person's, or the agent's under its owner
         self.id = row.id
         self.role = row.role
+        # A project's own role that kept the name of a built-in role (§2.3 "Marketing"): the one
+        # fact a page needs to label it "marketing (custom)"; its base is not shown.
+        self.role_custom = row.role in ROLES and row.role_base != row.role
         self.trust = row.trust
         self.reports_to = row.reports_to
         self.handle = handle
