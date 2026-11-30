@@ -852,6 +852,9 @@ window.Maity = window.Maity || {};
       countLine, status.el, addProfile.slot, joining ? joining.slot : null, panelSlot, note, cards, seatsBox, earlierBox);
     try {
       items = await ownRead(items);
+      // The join panel reads ctx.members, as after reload(): an outsider's rows read by id carry
+      // their instances (review A2925).
+      M.withMembers(ctx, items);
       await readProfiles();
     } catch (err) {
       unread = err;

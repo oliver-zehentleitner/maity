@@ -157,8 +157,9 @@ window.Maity = window.Maity || {};
     const agentWhy = h("p", { class: "hint join-agent-runner", id: "join-agent-runner" }, M.t("join.runner.own_agents"));
     agentWhy.hidden = true;
     // An outsider's agent already here is placed again by its id, as a new instance (§15.6, the
-    // ruling of 2026-11-29 Q5; tsk-s80r0zyp5ya3): every profile of theirs is offered.
-    const runnerTakes = (id) => !!id && (!memberOf(id) || !!hooks.outsider);
+    // ruling of 2026-11-29 Q5; tsk-s80r0zyp5ya3), when it has trust `outside`: their member or
+    // guest agent kept here is not theirs to place (review A2925).
+    const runnerTakes = (id) => !!id && (!memberOf(id) || (!!hooks.outsider && memberOf(id).trust === "outside"));
     const markAdmitting = () => {
       const limited = admitting && !hooks.outsider;
       Array.from(agentSelect.querySelectorAll("option")).forEach((o) => { o.disabled = admitting && !runnerTakes(o.getAttribute("value")); });
@@ -219,7 +220,7 @@ window.Maity = window.Maity || {};
     // member bringing their own agent one of theirs not in the project yet (tsk-at3gnzqd8svy),
     // and so for an outsider on a runner of their own (§3.1 "An outsider's agent on their own
     // runner", tsk-s80r0zyp5ya3; offered while their joins are open, `startOffered`).
-    const viaRunner = M.placements ? M.placements.runnerPart(ctx, { changed: () => showAgent(), member: own }) : null;
+    const viaRunner = M.placements ? M.placements.runnerPart(ctx, { changed: () => showAgent(), member: own, outsider: !!outside }) : null;
     // The handle a start's clone defaults to: the chosen profile's, or the new one's typed.
     const followRunner = () => {
       if (!viaRunner) return;
@@ -717,7 +718,8 @@ window.Maity = window.Maity || {};
         // submission's to touch (review of #1919).
         if (mine !== submission) return;
         const say = () => {
-          const limit = own ? memberRefusal(err) : null;
+          // An outsider's in their words first, as the join's (review A2925).
+          const limit = (outside && outsiderRefusal(err)) || (own ? memberRefusal(err) : null);
           if (limit) status.fail(M.t("placements.new.failed"), limit);
           else viaRunner.refuse(status, err);
           // The boss changed just before stays changed: said plainly, not undone. One that waits
@@ -744,8 +746,10 @@ window.Maity = window.Maity || {};
       // form opened meanwhile, at its next opening, not under the fields being typed.
       if (panel.hidden) viaRunner.reread();
       append(clear(listStatus.el), h("span", { class: "ok" }, M.t("placements.new.done",
-        { name: made.agent.display_name || made.agent.handle, runner: made.runner.name })), " ",
-      h("a", { href: ctx.link("placements") }, M.t("placements.title")),
+        { name: made.agent.display_name || made.agent.handle, runner: made.runner.name })),
+      // Managed agents only where it is offered: an outsider's tab comes with an agent of theirs
+      // here from outside, which a first profile placed now is not yet (review A2925).
+      outside && !M.ownsOutsideAgent(ctx) ? null : [" ", h("a", { href: ctx.link("placements") }, M.t("placements.title"))],
       bossSaid ? [" ", h("span", { class: "join-reports-said" }, bossSaid)] : null);
       listStatus.el.className = "send-status";
       if (hooks.started) await hooks.started(made);

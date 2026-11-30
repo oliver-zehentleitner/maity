@@ -518,6 +518,11 @@ window.Maity = window.Maity || {};
     // A member bringing their own agent, as the join form has it (js/join.js): its callers set it
     // only without members:admin (M.bringing, or the Agents page's !M.trust.governs).
     const own = !!hooks.member;
+    // An outsider (hooks.outsider, js/join.js): a profile of theirs not in the project yet, or
+    // their agent here with trust `outside`, placed again by its id as another instance within
+    // its limit (§3.1, §15.6, the ruling of 2026-11-29 Q5; review A2925). Their member or guest
+    // agent kept here is not theirs to place.
+    const outsider = !!hooks.outsider;
     const words = M.runnerWords;
     const id = (x) => "placement-new-" + x;
     const field = (key, label, control, hint) => h("div", { class: "field" },
@@ -768,12 +773,15 @@ window.Maity = window.Maity || {};
     // first join's fields (the join form offers only the caller's own profiles, GET /agents).
     // A member without members:admin: only that profile of their own; an agent already here, or
     // a new profile, needs members:admin.
+    const listsInstances = (m) => m.instances !== null && (!outsider || Array.isArray(m.instances));
     function blocked() {
-      if (own) return chosen.id && !chosen.member ? null : M.t("placements.new.own_only");
-      // A member that lists no instances (null: the join line's member by the hub's word) gives
-      // nothing to count: the hub's instance_quota answers, as the join's quota line leaves it
-      // unsaid. The hub's member view of an agent always carries the list (views.py).
-      if (!chosen.id || !chosen.member || chosen.member.instances === null) return null;
+      if (outsider && (!chosen.id || (chosen.member && chosen.member.trust !== "outside"))) return M.t("placements.new.own_only");
+      if (own && !outsider) return chosen.id && !chosen.member ? null : M.t("placements.new.own_only");
+      // A member that lists no instances (null: the join line's member by the hub's word; none at
+      // all for an outsider: the member list gives them an outsider's keys, no instances, review
+      // A2925) gives nothing to count: the hub's instance_quota answers, as the join's quota line
+      // leaves it unsaid. The hub's member view of an agent always carries the list (views.py).
+      if (!chosen.id || !chosen.member || !listsInstances(chosen.member)) return null;
       const n = instancesOf(chosen.member);
       if (n.count + n.adding > n.max) return M.t("placements.new.instance_full", { name: chosen.member.display_name || chosen.member.handle, active: String(n.count), max: String(n.max) });
       return null;
@@ -782,7 +790,7 @@ window.Maity = window.Maity || {};
     // start that takes up a credential adds no instance, so nothing is said.
     function anotherText() {
       // Not before the placements are read: where the others run is not known until then.
-      if (!fields || !chosen.member || chosen.member.instances === null || blocked()) return null;
+      if (!fields || !chosen.member || !listsInstances(chosen.member) || blocked()) return null;
       const n = instancesOf(chosen.member);
       if (!n.count || n.carried) return null;
       const where = n.where.length ? M.t("placements.new.instance_where", { runners: M.fmt.list(n.where) }) : M.t("placements.new.instance_where_none");
