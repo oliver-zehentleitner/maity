@@ -154,6 +154,18 @@ def isolate_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _umask() -> Iterator[None]:
+    """No test runs under the shell's umask: under umask 000 the directories a test makes are
+    writable by anyone, a parent the state checks refuse (review A2918). A test of the umask
+    sets its own; the shell's is back after each test."""
+    before = os.umask(0o022)
+    try:
+        yield
+    finally:
+        os.umask(before)
+
+
+@pytest.fixture(autouse=True)
 def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """No test sees the developer's git config, the shell's git or proxy variables, a
     MAITY_STATE_DIR or a placement from the shell, and none writes into the developer's home:

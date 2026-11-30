@@ -86,8 +86,9 @@ def resolve_state_dir(cwd: Path | None = None) -> Path:
     home into one identity.
     """
     override = os.environ.get(STATE_DIR_ENV)
-    if override:
-        return Path(override).expanduser().resolve()
+    if override:  # the last part stays as named: a link there is refused, never followed
+        named = Path(override).expanduser()
+        return named.resolve() if named.name in ("", "..") else named.parent.resolve() / named.name
     from maity import clonecheck  # imports onboarding, which imports this module
 
     try:
@@ -229,8 +230,26 @@ def _ensure_dir(path: Path) -> None:
     if path.is_symlink() or path.is_dir():  # a link, even a dangling one, is refused there
         check_private(path)
         return
-    path.mkdir(mode=0o700, parents=True)
+    _make_parents(path)
+    path.mkdir(mode=0o700)
     make_private(path)  # mkdir's mode is masked by the umask; this is not
+
+
+def _make_parents(path: Path) -> None:
+    """Create the missing directories above `path` with mode 0755, which no umask makes
+    writable by group or others. `mkdir(parents=True)` creates them 0777 minus the umask:
+    under umask 000 writable by anyone, a parent `check_private` then refuses. Existing
+    directories are left as they are."""
+    missing: list[Path] = []
+    parent = path.parent
+    while parent != parent.parent and not os.path.lexists(parent):
+        missing.append(parent)
+        parent = parent.parent
+    for directory in reversed(missing):
+        try:
+            directory.mkdir(mode=0o755)
+        except FileExistsError:  # another process made it in the meantime
+            pass
 
 
 def _atomic_write(path: Path, data: str, private_dir: bool = True) -> None:
@@ -352,7 +371,8 @@ def prepare_for_join(path: Path) -> str | None:
     if path.is_symlink():  # never followed (tsk-ax5wn8f3mjfs), dangling or not
         raise StateError(_link(path, "give this agent a directory of its own"))
     if not path.exists():
-        path.mkdir(mode=0o700, parents=True)
+        _make_parents(path)
+        path.mkdir(mode=0o700)
         make_private(path)
     was = tighten_for_join(path)
     check_private(path, revoke="give this agent a directory of its own")
@@ -366,7 +386,8 @@ def rescue_credential(value: Secret) -> Path:
     private directory under the home, so a spent join is never lost (the code works once)."""
     try:
         root = _state_home() / "maity"
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _make_parents(root)
+        root.mkdir(mode=0o700, exist_ok=True)
         rescue = Path(tempfile.mkdtemp(prefix="rescued-", dir=root))  # mkdtemp: 0700
     except OSError:  # the home itself may be what refused: the system's temp directory
         rescue = Path(tempfile.mkdtemp(prefix="maity-rescued-"))
@@ -450,8 +471,18 @@ def write_credential(state_dir: Path, value: Secret) -> Path:
     return path
 
 
+def _refuse_links(*paths: Path) -> None:
+    """Refuse each of `paths` that is a link, dangling or not, before a missing file is taken
+    for absence: `is_file()` follows a link, and calls a dangling one missing
+    (tsk-ax5wn8f3mjfs)."""
+    for path in paths:
+        if path.is_symlink():
+            raise StateError(_link(path, REVOKE_SESSION))
+
+
 def read_credential(state_dir: Path) -> Secret:
     path = credential_path(state_dir)
+    _refuse_links(state_dir, path)
     if not path.is_file():
         raise StateError(f"no session credential in {state_dir}; run `maity join` first")
     check_private(state_dir)
@@ -543,8 +574,10 @@ def _private_fd(fd: int, what: str, directory: bool) -> int:
 
 def load_state(state_dir: Path, name: str = STATE_FILE) -> dict[str, Any]:
     path = state_dir / name
+    _refuse_links(state_dir, path)
     if not path.is_file():
         return {}
+    check_private(state_dir)
     check_private(path)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))

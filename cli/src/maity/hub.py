@@ -472,14 +472,17 @@ def get_text(url: str, timeout: float = 30.0) -> str:
 def _charset(headers: Message, where: str) -> str:
     """The text encoding an answer's Content-Type names, utf-8 when it names none. One Python
     does not know is refused with an error, not a LookupError out of `decode`
-    (tsk-ax5wn8f3mjfs)."""
+    (tsk-ax5wn8f3mjfs), and so is a codec Python knows that is no text encoding (base64,
+    rot13, zlib: `bytes.decode` refuses those with a LookupError too)."""
     charset = headers.get_content_charset() or "utf-8"
     try:
-        codecs.lookup(charset)
+        known = getattr(codecs.lookup(charset), "_is_text_encoding", True)
     except LookupError:
+        known = False
+    if not known:
         raise HubError(
             f"the answer from {where} names an unknown charset ({onboarding.inline(charset)})"
-        ) from None
+        )
     return charset
 
 

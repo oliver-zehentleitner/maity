@@ -259,6 +259,111 @@ def test_an_empty_linked_state_directory_is_not_tightened_through_the_link(
 
 
 @posix
+@pytest.mark.parametrize("target", ["private", "open-empty", "dangling"])
+def test_a_linked_state_dir_named_in_the_environment_reaches_every_check_as_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    """Review A2918: `resolve_state_dir` keeps the last part of MAITY_STATE_DIR as named, so a
+    link there is refused by every reader and writer: one to a private directory with a
+    session, one to an empty 0755 directory (not tightened through it), a dangling one (its
+    target not created)."""
+    real = tmp_path / "real"
+    if target == "private":
+        state.write_credential(real, state.Secret("tok"))
+        state.save_state(real, {"a": 1})
+    elif target == "open-empty":
+        real.mkdir()
+        real.chmod(0o755)
+    linked = tmp_path / "linked"
+    linked.symlink_to(real)
+    monkeypatch.setenv(state.STATE_DIR_ENV, str(linked))
+    directory = state.resolve_state_dir()
+    assert directory == tmp_path.resolve() / "linked"
+    assert directory.is_symlink()
+    calls = (
+        lambda: state.read_credential(directory),
+        lambda: state.load_state(directory),
+        lambda: state.write_credential(directory, state.Secret("tok2")),
+        lambda: state.save_state(directory, {"b": 2}),
+        lambda: state.prepare_for_join(directory),
+    )
+    for call in calls:
+        with pytest.raises(state.StateError, match="is a symbolic link"):
+            call()
+    assert state.tighten_for_join(directory) is None
+    if target == "private":
+        assert state.read_credential(real).reveal() == "tok"
+        assert state.load_state(real) == {"a": 1}
+    elif target == "open-empty":
+        assert mode(real) == 0o755
+        assert list(real.iterdir()) == []
+    else:
+        assert not os.path.lexists(real)
+
+
+@posix
+@pytest.mark.parametrize("which", ["credential", "state"])
+def test_a_dangling_link_as_a_state_file_is_refused_not_taken_for_absence(
+    tmp_path: Path, which: str
+) -> None:
+    """Review A2918: `is_file()` follows a link and calls a dangling one missing; the link is
+    refused before that, not read as no session or as an empty state."""
+    directory = tmp_path / "s"
+    state._ensure_dir(directory)
+    name = {"credential": state.CREDENTIAL_FILE, "state": state.STATE_FILE}[which]
+    (directory / name).symlink_to(tmp_path / "nowhere")
+    with pytest.raises(state.StateError, match="is a symbolic link"):
+        if which == "credential":
+            state.read_credential(directory)
+        else:
+            state.load_state(directory)
+
+
+@posix
+def test_loading_state_checks_the_state_dir_and_its_parent(tmp_path: Path) -> None:
+    """Review A2918: `load_state` checks the directory as `read_credential` does: a loose one,
+    and one in a parent anyone can write without a sticky bit, are refused."""
+    parent = tmp_path / "open"
+    parent.mkdir()
+    directory = parent / "s"
+    state.save_state(directory, {"a": 1})
+    directory.chmod(0o755)
+    with pytest.raises(state.StateError, match="mode 0755"):
+        state.load_state(directory)
+    directory.chmod(0o700)
+    parent.chmod(0o777)
+    try:
+        with pytest.raises(state.StateError, match="written by anyone"):
+            state.load_state(directory)
+    finally:
+        parent.chmod(0o700)
+    assert state.load_state(directory) == {"a": 1}
+
+
+@posix
+def test_directories_created_above_the_state_dir_are_not_writable_by_others_under_umask_000(
+    tmp_path: Path,
+) -> None:
+    """Review A2917: `mkdir(parents=True)` makes the missing parents 0777 minus the umask,
+    under umask 000 a parent the checks refuse; they are made 0755, the state directory 0700,
+    and a directory that was there already keeps its mode."""
+    there = tmp_path / "there"
+    there.mkdir()
+    there.chmod(0o775)
+    directory = there / "a" / "b" / "s"
+    before = os.umask(0)
+    try:
+        state.write_credential(directory, state.Secret("tok"))
+        assert state.read_credential(directory).reveal() == "tok"
+    finally:
+        os.umask(before)
+    assert mode(there / "a") == 0o755
+    assert mode(there / "a" / "b") == 0o755
+    assert mode(directory) == 0o700
+    assert mode(there) == 0o775
+
+
+@posix
 @pytest.mark.parametrize("sticky", [False, True])
 def test_a_parent_anyone_can_write_is_refused_unless_it_is_sticky(
     tmp_path: Path, sticky: bool

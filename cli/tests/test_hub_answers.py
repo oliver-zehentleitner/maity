@@ -67,13 +67,19 @@ def test_the_pairing_exchange_drops_an_attached_name_or_id_of_another_shape(
 
 @pytest.mark.parametrize(
     ("charset", "body"),
-    [("latin-1", "caf\xe9".encode("latin-1")), (None, "caf\xe9".encode()), ("x-nope", b"x")],
+    [
+        ("latin-1", "caf\xe9".encode("latin-1")),
+        (None, "caf\xe9".encode()),
+        ("x-nope", b"x"),
+        ("base64", b"eA=="),
+        ("rot13", b"x"),
+    ],
 )
 def test_an_answer_s_charset_is_used_and_an_unknown_one_is_refused_with_an_error(
     charset: str | None, body: bytes
 ) -> None:
-    """A charset Python does not know is a HubError, not a LookupError out of the decode;
-    none named is utf-8."""
+    """A charset Python does not know is a HubError, not a LookupError out of the decode, and
+    so is a codec it knows that is no text encoding (base64, rot13); none named is utf-8."""
 
     class Answer:
         headers = email.message.Message()
@@ -82,8 +88,8 @@ def test_an_answer_s_charset_is_used_and_an_unknown_one_is_refused_with_an_error
             return body
 
     Answer.headers["Content-Type"] = "text/plain" + (f"; charset={charset}" if charset else "")
-    if charset == "x-nope":
-        with pytest.raises(hub.HubError, match=r"names an unknown charset \(x-nope\)"):
+    if charset in ("x-nope", "base64", "rot13"):
+        with pytest.raises(hub.HubError, match=rf"names an unknown charset \({charset}\)"):
             hub._json_or_text(Answer())
         return
     assert hub._json_or_text(Answer()).body == "caf\xe9"

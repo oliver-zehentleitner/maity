@@ -168,13 +168,18 @@ someone else.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** tsk-ax5wn8f3mjfs item 4, 2026-11-30; the lead's ruling on the rule (messages 245810, 245813); `cli/src/maity/state.py` `check_private`, `_check_parent`
+**Source:** tsk-ax5wn8f3mjfs item 4, 2026-11-30; the lead's ruling on the rule (messages 245810, 245813); reviews A2917 and A2918 of #2291; `cli/src/maity/state.py` `check_private`, `_check_parent`, `_refuse_links`, `resolve_state_dir`
 **See:** credentials.md#another-users-file-is-refused-without-a-fix-command-with-the-way-out-and-who-else-reaches-it — 0109805c-bb4d-4e2b-8c74-5e391ad1a4c7 — as of 2026-11-30
 **Revisit when:** a supported setup keeps a state directory under a parent the rule refuses; the parent check is asked to cover every ancestor
 
 On POSIX, `check_private` reads the state directory and each state file
 with `lstat`: a link, dangling or not, is refused, and a join neither
-creates nor tightens anything through one. The directory the checked path
+creates nor tightens anything through one. A link is refused before a
+missing file is taken for absence (`is_file()` follows a link and calls a
+dangling one missing), `load_state` checks the state directory as
+`read_credential` does, and `resolve_state_dir` keeps the last part of
+`MAITY_STATE_DIR` as named, so a link there reaches the checks as a link.
+The directory the checked path
 is in, taken as it is after any link above it is resolved, is refused when
 anyone can write it and it has no sticky bit, and when its group can write
 it and another user owns it. A sticky directory passes both.
@@ -192,6 +197,19 @@ an entry's owner, for group members as for others.
 - Checking every ancestor up to `/`: root-owned group-writable system
   directories would refuse setups that work today; the card asks for the
   state directory's own checks.
+- Checking every ancestor up to the home directory: the standard paths
+  lie under the home (`~/.local/state/maity`) or in the clone's `.git`, so
+  the parent check already covers the directory a rename there would use.
+- Reading through file descriptors throughout, as `read_placed` does for a
+  runner's clone: a descriptor walk for every state read is a larger
+  change than the card. The risk left is a writable ancestor together with
+  a race between the check and the read by path, which the standard paths
+  do not have.
+
+**Considered, left for the lead:** accepting a sticky parent only when root
+or this user owns it (suggested in review A2917). Not done: the rule above is
+the lead's ruling, and a sticky directory already keeps others from renaming
+the state directory's entry.
 
 ## The runner does not run on Windows, by decision
 
