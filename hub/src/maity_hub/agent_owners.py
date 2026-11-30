@@ -28,13 +28,14 @@ OUTSIDE_TRUST = ("member", "guest")
 # The roles an agent with trust `outside` may hold (§6.1 `outside_roles`, B.1 of §6.30): every
 # role but `manager`, `ops`, `proxy`, `blue-team` and `steward`, and a project role on one of
 # the five work bases (`coder`, `reviewer`, `tester`, `designer`, `writer`: the bases of
-# `scopes.BASES` in this tuple; the security teams and `expert` are no base).
+# `scopes.BASES` in this tuple; the security teams, `marketing` and `expert` are no base).
 OUTSIDE_ROLE_BASES = (
     "coder",
     "reviewer",
     "tester",
     "designer",
     "writer",
+    "marketing",
     "red-team",
     "purple-team",
     "expert",
