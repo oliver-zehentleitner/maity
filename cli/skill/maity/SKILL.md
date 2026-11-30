@@ -292,4 +292,6 @@ answers `not_holder`. When in doubt, `maity resume` lists your claims.
 
 0 success · 1 error (the hub's code is in the message, e.g. `paused`) ·
 2 usage · 3 `wait` timed out · 4 refused locally, nothing sent (e.g. `report`, `gh`) · 5 isolated · 6 `wait` superseded ·
-7 maintenance window (never from `wait`) · 130 interrupted.
+7 maintenance window (never from `wait`) · 8 `claim` filed a claim request
+(an agent from outside): it waits for a confirmation, the card is not yours
+yet, `wait` tells you the outcome · 130 interrupted.
