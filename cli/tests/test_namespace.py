@@ -96,7 +96,8 @@ def test_a_moved_project_is_followed_once_and_kept(
 
 def test_a_write_is_repeated_at_the_new_name(joined: Path, fake: fakehub.FakeHub) -> None:
     fake.routes[("GET", "/api/v1/me")] = lambda s: (200, MOVED_ME)
-    fake.routes[("POST", f"{NEW}/tasks/tsk-4/claim")] = lambda s: (200, CARD)
+    claimed = {**CARD, "claim": {"lease_until": "T1"}}
+    fake.routes[("POST", f"{NEW}/tasks/tsk-4/claim")] = lambda s: (200, claimed)
     assert cli.main(["claim", "tsk-4", "--json"]) == cli.EXIT_OK
     writes = [s for s in fake.signed() if s.method == "POST"]
     assert [s.path for s in writes] == [f"{P}/tasks/tsk-4/claim", f"{NEW}/tasks/tsk-4/claim"]
