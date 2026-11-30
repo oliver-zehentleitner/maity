@@ -1,7 +1,7 @@
 // Shell: sign-in, project switcher, header with project state and the
 // owner's absence, navigation, the router on paths (js/route.js, §16.11).
 // Each view is a function
-// (ctx, root, args) registered in Maity.views; see views.md in context/
+// (ctx, root, args) registered in Maity.views; see inbox.md in context/
 // for the order.
 //
 // Routes:
@@ -22,7 +22,7 @@ window.Maity = window.Maity || {};
   // the chat reads its own messages.
   // outsider: the view is one of those a signed-in human who is no member of a public project
   // reads there (docs/api.md §2.3; the owner, 2026-11-19: no separate view for outsiders, the
-  // member views with what they may not do left out; web/context/views.md f461c919). Each such
+  // member views with what they may not do left out; web/context/shell.md f461c919). Each such
   // route is switched on here alone, Why's included (its reads open to an outsider only while
   // the repository is public, #2078); every other route is not found for an outsider.
   const NAV = [
@@ -70,7 +70,7 @@ window.Maity = window.Maity || {};
     { route: "jour-fixe", view: "jourFixe", get label() { return M.t("nav.jour_fixe"); } },
     // The project's own settings, its last tab (the maintainer's request,
     // 2026-10-25); a save stays here.
-    // One view in sub-tabs (§16.11, web/context/views.md): the project's for its admins,
+    // One view in sub-tabs (§16.11, web/context/settings.md): the project's for its admins,
     // one's own at settings/mine for every human member.
     { route: "settings", get label() { return M.t("nav.settings"); }, when: (ctx) => ctx.canAdmin || ctx.me.kind === "human" },
   ];
@@ -179,7 +179,7 @@ window.Maity = window.Maity || {};
     if (parts[0] === "new") return { scope: "new" };
     // Signed in, /explore is the Explore tab (§16.9, "Explore, signed in"); signed out the hub's page.
     if (parts[0] === "explore" && !parts[1]) return { scope: "explore" };
-    // /account/orgs[/<handle>]: organisations (§6.26), under the account (views.md).
+    // /account/orgs[/<handle>]: organisations (§6.26), under the account (organisations.md).
     if (parts[0] === "account" && parts[1] === "orgs") return { scope: "orgs", args: parts.slice(2) };
     // /settings/forge: the account's Forge access (§11.4, §16.11), where the hub's setup redirect lands.
     if (parts[0] === "settings" && parts[1] === "forge" && !parts[2]) return { scope: "account", args: ["forge"] };
@@ -805,7 +805,7 @@ window.Maity = window.Maity || {};
   }
 
   // The project's settings in sub-tabs, each at an address of its own (tsk-chtvqs62cd10,
-  // web/context/views.md): General at settings itself, the others at settings/<tab>. Mine is
+  // web/context/settings.md): General at settings itself, the others at settings/<tab>. Mine is
   // one's own (js/notify-settings.js) and takes the owner's absence here.
   const SETTINGS_TABS = [
     ["general", () => M.t("settings.tab.general")],
@@ -813,7 +813,7 @@ window.Maity = window.Maity || {};
     ["work", () => M.t("settings.tab.work")],
     ["moderation", () => M.t("settings.tab.moderation")],
     // The project's runners (js/project-runners.js), at settings/runners since tsk-ert2k23kr5m4;
-    // /<owner>/<slug>/runners is gone without a redirect (web/context/views.md).
+    // /<owner>/<slug>/runners is gone without a redirect (web/context/runners.md).
     ["runners", () => M.t("settings.tab.runners")],
     ["mine", () => M.t("settings.tab.mine")],
   ];
@@ -967,7 +967,7 @@ window.Maity = window.Maity || {};
       }
     };
 
-    // The settings' forms share one reading column (web/context/views.md).
+    // The settings' forms share one reading column (web/context/shell.md).
     const panel = h("div", { class: "panel form-column", id: "project-panel" });
     sections.forEach((s) => append(panel, s.build(ctx, save)));
     append(panel, status.el);
@@ -2589,7 +2589,7 @@ window.Maity = window.Maity || {};
   }
 
   // A public project's member views for a signed-in human who is no member of it (§2.3; the
-  // owner, 2026-11-19; web/context/views.md f461c919): the project and its members, read through
+  // owner, 2026-11-19; web/context/shell.md f461c919): the project and its members, read through
   // the member routes the hub opens to an outsider, and nothing else; no event feed (`…/events`
   // is a member's), so no head is read and the views offer no reload on events. No trust, no
   // role: every control keyed on a right is left out, and the views leave out what a membership
@@ -3389,7 +3389,7 @@ window.Maity = window.Maity || {};
     // `section`: a view whose tab stands for another (`current`) keeps its own name here.
     else if (known) viewName = (item && (item.section || item.current)) || where.route;
     // The account's tabs (Organisations among them) and a project's Settings (Project and Mine)
-    // are forms: one reading column (web/context/views.md).
+    // are forms: one reading column (web/context/shell.md).
     const root = h("section", { class: "view view-" + viewName + (["account", "orgs", "settings"].includes(viewName) ? " form-column" : "") });
     const bannerReads = startBannerReads(ctx, countsRead);
     // The inbox reads its list after the page's own counts read answered, so that watch's count

@@ -93,8 +93,9 @@ def cover_order(conn: Connection, project: Any, row: Any) -> list[Any]:
     for member in order:
         if (
             member.trust == "guest"
-            # An outsider's agent takes no card it is not handed by a human (§6.5, "Until the
-            # claim request is built"; §6.12 `substitutes`): it never covers.
+            # An outsider's agent takes no card but its own confirmed claim or a human's hand
+            # (§6.5, "Only a human, or a confirmation, puts an outsider to work"; §6.12
+            # `substitutes`): it never covers.
             or outsiders.handed_only_by_a_human(member)
             # An expert takes no cards, and a steward is no cover's substitute (§2.3).
             or member.role in ("proxy", "expert", "steward")
