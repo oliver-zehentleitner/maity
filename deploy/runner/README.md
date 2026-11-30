@@ -12,8 +12,8 @@ runner of its own type: `hub-sqlite` for `[self-hosted, maity-hub-sqlite]`, `hub
 `maity-hub-pg`, and both MariaDB jobs of `hub-mariadb.yml` (`hub-mariadb` and `hub-mariadb-11-8`)
 for `maity-hub-maria`.
 
-- **One runner service per job type**, so the three jobs of a push run side by side, and two
-  pushes queue only per type. A pool of identical runners would let two Postgres jobs run at
+- **One runner service per job type**, so `hub-sqlite` and `hub-postgresql` of a push run side
+  by side (`hub-mariadb` starts only after `ci-ok`, below), and two pushes queue only per type. A pool of identical runners would let two Postgres jobs run at
   once, both binding the host port 5432 for their service container (`ports: 127.0.0.1:5432`).
 - Each service sets `PYTEST_ARGS=-n 2` in its unit: two workers per job, six on the machine's
   eight cores. Hosted runners keep `-n auto`.

@@ -68,9 +68,10 @@ a quick look would need a server database first.
 
 `pyproject.toml` keeps lower bounds. The exact versions CI tests and the
 image ships live in `hub/requirements/` as pip requirements files with a
-hash for every distribution. There are four: runtime, dev (constrained by
-runtime), build (hatchling and `editables`, constrained by dev) and tools
-(uv). `uv pip compile --universal` generates them for Python 3.12 or newer
+hash for every distribution. There are five: runtime, dev (constrained by
+runtime), build (hatchling and `editables`, constrained by dev), tools
+(uv and pip-audit) and release (build and twine, with the build pins).
+`uv pip compile --universal` generates them for Python 3.12 or newer
 on every platform. They are installed with plain
 `pip install --require-hashes`, and the hub itself goes on top with
 `--no-deps`, so nothing is resolved twice. The wheel and the editable
