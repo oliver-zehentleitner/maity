@@ -54,6 +54,7 @@ FAMILIES = (
     "organisations",
     "overview",
     "people",
+    "public-pages",
     "runners",
     "settings",
     "shell",

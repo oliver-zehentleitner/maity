@@ -101,7 +101,7 @@ class Map(unittest.TestCase):
     def test_zero_context_hunk_uses_the_old_line_number(self) -> None:
         entries = vcm.load()
         spans = vcm.source_spans(entries, vcm.source_order())
-        hunk = "@@ -567 +567 @@\n-place.\n+one place.\n"
+        hunk = "@@ -717 +717 @@\n-place.\n+one place.\n"
         rows = vcm.match_hunk(hunk, entries, spans)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0][0], "561b77f6-2a12-4352-aa50-36a8aa773fbe")
@@ -112,7 +112,7 @@ class Map(unittest.TestCase):
         hunk = (
             f"**Id:** {NEW}\n"
             "\n"
-            "## The inbox is the first screen; board, agents, organisation and chat follow in that order\n"
+            "## The inbox is the first screen; the other tabs follow in the navigation's order\n"
         )
         rows = vcm.match_hunk(hunk, entries)
         self.assertEqual(rows[0][0], NEW)

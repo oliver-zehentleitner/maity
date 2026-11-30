@@ -45,7 +45,6 @@ TITLES = {
     "members": "Members",
     "memory": "Memory",
     "messages": "Messages",
-    "misc": "Miscellaneous",
     "organisations": "Organisations",
     "overview": "Overview",
     "people": "People",

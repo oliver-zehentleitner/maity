@@ -4,9 +4,9 @@ Standard library only, so CI runs them without installing anything:
     python3 -m unittest discover -s tools -p 'test_*.py'
 
 The pre-split inputs are checked in under tools/fixtures/split_views_context/.
-They are the blobs of web/context/views.md (d07a9d27) and web/context/index.md
-(6ee826ec) at 126b030c58b0586c66abc931ddc36865ed9ec9f4, the merge-base this
-split was built from. The changelog job checks out with the default depth
+They are the blobs of web/context/views.md (b68cc85f) and web/context/index.md
+(d874c1e9) at a3ad00a8f0d15c9abeb25d602ef90646e8e8ca92, the main commit this
+split was last regenerated from. The changelog job checks out with the default depth
 of 1, so that commit is not in the clone: git cannot read the object, and
 git show of it exits 128 reporting the path as missing. The copies stay
 under tools/, which --check already skips. A views.md outside that skip is
@@ -28,8 +28,8 @@ import split_views_context as split
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "split_views_context"
 # git blob ids of the two files named in the module docstring.
 BLOBS = {
-    "views.md": "d07a9d27f36c07961005621922779bde533b22a8",
-    "index.md": "6ee826ecbe2e608febecba475d269710161a9283",
+    "views.md": "b68cc85f15e2ac0ef516643cfae1cb19a85803de",
+    "index.md": "d874c1e959a795b3e9fcc57f9147afcebfeae581",
 }
 
 
