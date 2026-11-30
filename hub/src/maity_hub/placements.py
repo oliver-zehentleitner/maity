@@ -30,7 +30,12 @@ from maity_hub.errors import ApiError, invalid
 from maity_hub.events import Actor
 from maity_hub.ids import new_id
 from maity_hub.policy import CLOSED_STATES
-from maity_hub.runners import attached_project_ids, human_actor, live_credential_id
+from maity_hub.runners import (
+    attached_project_ids,
+    human_actor,
+    live_credential_id,
+    repository_for,
+)
 from maity_hub.runners import audience as runner_audience
 from maity_hub.views import principal_id, ts
 
@@ -449,7 +454,7 @@ def without_log(finding: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 def reads_logs(
-    conn: Connection, placement: Any, *, principal_id: str, trust: str, bridged: bool
+    conn: Connection, placement: Any, *, principal_id: str, trust: str | None, bridged: bool
 ) -> bool:
     """Whether a caller reads a finding's `log` (§15.5, §15.7): the runner's owner, the agent
     profile's owner, and the project's members with trust `owner` or `admin`; never through a
@@ -590,10 +595,16 @@ def for_runner(
     if sessions is None or placement.id not in sessions:
         sessions = runner_sessions(conn, [placement])
     project = conn.execute(
-        select(t.project.c.repository_url, t.project.c.keep_the_why).where(
-            t.project.c.id == placement.project_id
-        )
+        select(
+            t.project.c.id,
+            t.project.c.repository_url,
+            t.project.c.repository_public,
+            t.project.c.keep_the_why,
+        ).where(t.project.c.id == placement.project_id)
     ).one()
+    runner_owner = conn.execute(
+        select(t.runner.c.owner_id).where(t.runner.c.id == placement.runner_id)
+    ).scalar()
     agent_id, handle = _agent_ref(conn, placement)
     found: dict[str, Any] = {
         "id": placement.id,
@@ -619,7 +630,8 @@ def for_runner(
         "workspace": {
             "clone": placement.clone,
             "branch": placement.branch,
-            "repository": project.repository_url,
+            # Withheld from an outsider's runner while not found public (§15.8, ruling Q1).
+            "repository": repository_for(conn, project, runner_owner),
         },
         "rejoin": placement.rejoin,
         "fresh_session": fresh_session(placement),
@@ -1296,7 +1308,7 @@ def runner_removed(conn: Connection, runner_id: str, by: str) -> list[str]:
 
 
 def detached(
-    conn: Connection, project_id: str, runner_id: str, actor: Actor | None, by: str
+    conn: Connection, project_id: str, runner_id: str, actor: Actor | None, by: str | None
 ) -> None:
     for placement in active_rows(
         conn, t.placement.c.project_id == project_id, t.placement.c.runner_id == runner_id
