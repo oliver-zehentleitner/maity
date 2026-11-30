@@ -29,6 +29,7 @@ from maity_hub import (
     public_pages,
     public_people,
     public_projects,
+    render,
 )
 from maity_hub import tables as t
 from maity_hub.config import Settings
@@ -287,7 +288,11 @@ def _five_lists(hub: Settings, org_id: str, owner_id: str, bot: str) -> dict[str
     def explore(conn: Any) -> str:
         frame, terms = landing.stored(conn), legal.public(legal.stored(conn))
         return public_projects.explore_html(
-            conn, hub, setting=frame, legal=terms, stats=None, lang="en", accept_language=None
+            conn,
+            hub,
+            inputs=render.FrameInputs(frame, terms, None),
+            lang="en",
+            accept_language=None,
         )
 
     return {

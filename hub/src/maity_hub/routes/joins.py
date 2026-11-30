@@ -46,9 +46,6 @@ from maity_hub import (
     invitations,
     join_line,
     join_revocation,
-    landing,
-    landing_stats,
-    legal,
     limits,
     line,
     mentions,
@@ -1454,14 +1451,11 @@ def _html(markdown: str, title_text: str, dashboard: str = "/") -> str:
 def _framed(engine: Any, request: Request, markdown: str, title_text: str) -> str:
     """The public host's page in the frame of §16.7.5 (`render.join_document`)."""
     with engine.begin() as conn:
-        setting = landing.stored(conn)
         return render.join_document(
             title=title_text,
             content=_HTML.render(markdown),
             note=_note("/"),
-            setting=setting,
-            legal=legal.public(legal.stored(conn)),
-            stats=landing_stats.for_frame(conn, setting),
+            inputs=render.frame_inputs(conn),
             accept_language=request.headers.get("accept-language"),
         )
 

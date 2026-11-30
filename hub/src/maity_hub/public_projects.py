@@ -580,14 +580,12 @@ def explore_html(
     conn: Connection,
     hub: Settings,
     *,
-    setting: dict[str, Any],
-    legal: dict[str, Any],
-    stats: dict[str, Any] | None,
+    inputs: render.FrameInputs,
     lang: str | None,
     accept_language: str | None,
 ) -> str:
     """The page of `/explore`: every project that has a page now, by name, as cards in the
-    frame of §16.7.5 (`setting`, `legal`, `stats` and `accept_language` are the frame's). It
+    frame of §16.7.5 (`inputs` and `accept_language` are the frame's). It
     shows only what those pages already show, and is rendered per request, behind the public
     cache."""
     shown = explore_rows(conn)
@@ -626,9 +624,7 @@ def explore_html(
         section="explore",
         page=page,
         canonical=f"{hub.public_url.rstrip('/')}/explore",
-        setting=setting,
-        legal=legal,
-        stats=stats,
+        inputs=inputs,
         lang=lang,
         accept_language=accept_language,
     )
