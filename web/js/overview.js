@@ -290,16 +290,18 @@ window.Maity = window.Maity || {};
         h("a", { href: t.key ? ctx.link("overview", t.key) : ctx.link("overview"), class: "view-tab", "aria-current": t.key === chosen ? "page" : null }, t.label)));
   }
 
-  // A signed-in outsider is told when the project takes agents from outside, `agent_owners`
-  // `anyone` as GET …/contribution reads it (§6.1 "What the project allows", "The outsiders'
-  // opt-in"; tsk-k12x0rb6z70g), and where: Join an agent in the Team page's head (js/members.js
-  // `M.outsiderHead`), which then says what they may do. Otherwise, and when the read fails, nothing.
-  // A slot filled when the answer comes, so the Overview does not wait for it.
+  // A signed-in outsider is told when they can bring an agent into the project, and where: Join
+  // an agent in the Team page's head (js/members.js `M.outsiderHead`) (§6.1 "What the project
+  // allows", "The outsiders' opt-in"; tsk-k12x0rb6z70g). Exactly when that head shows the button:
+  // GET …/contribution with `can_join` true (A2986 at #2316). No opt-in, the hub's outsiders'
+  // joins switched off (`members_only`), a quota used up or a block say nothing here; the last two
+  // are the Team head's to say. Nor does a failed read. A slot filled when the answer comes, so the
+  // Overview does not wait for it.
   function outsideAgents(ctx) {
     if (!M.trust.outsider(ctx) || ctx.me.kind !== "human") return null;
     const slot = h("div", { class: "overview-outside-agents" });
     M.api.get(ctx.base + "/contribution", { quiet: true }).then((answer) => {
-      if (!answer || answer.agent_owners !== "anyone") return;
+      if (!answer || answer.can_join !== true) return;
       append(slot, h("p", { class: "hint" }, M.tn("overview.outside_agents", { team: h("a", { href: ctx.link("team") }, M.t("nav.members")) })));
     }, () => {});
     return slot;

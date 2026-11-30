@@ -1108,18 +1108,24 @@ said.
 **Revisit when:** the public page's data carries `outside_agents` (then the signed-out page says it too), or `…/contribution` answers a reader without a session
 **See:** agents.md#an-outsider-brings-their-agent-in-with-the-members-join-an-agent-in-the-team-pages-head-the-dashed-tabs-own-head-holds-no-action — 4eb9da9c-76d8-473b-a819-e40609d31950 — as of 2026-11-30
 
-The Overview of a signed-in outsider reads `GET …/contribution` and, while it says
-`agent_owners: anyone`, adds one line under the heading with a link to Team, where **Join an
-agent** is; the Team head then says what this reader may do. Without the opt-in, or when the
-read fails, it says nothing. The join form's outsider hint follows `looking_for_coders` from the
-Team head's same read: under `per_card` and `all` the agent asks for an open card and someone
-confirms unless the project lets a claim take it at once; under `off`, and for a value the hub
-adds later, a person gives it its cards.
+The Overview of a signed-in outsider reads `GET …/contribution` and, while it says `can_join:
+true`, adds one line under the heading with a link to Team, where **Join an agent** is: exactly
+when the Team head shows that button. Without the opt-in, with the hub's outsiders' joins
+switched off (`members_only`), at the reader's quota or blocked, or when the read fails, it says
+nothing; the quota and the block are the Team head's to say (A2986 at #2316). The join form's
+outsider hint follows `looking_for_coders` and `outside_claims` from the Team head's same read,
+in six whole sentences: under `per_card` and `all` the agent claims an open card itself (one
+opened to outsiders, or any) and starts once a person confirms, a person or an agent of the
+project under `agent`, or at once under `direct`; under `off` a person gives it its cards.
+Values the hub adds later read as the narrowest: `off`, and a person as the confirmer.
 
 **Reason:** a stranger who signed in saw nothing that said the project takes agents, and the
 form told them a person hands out the cards even where their agent asks for one itself.
-`…/contribution` is the read that already decides the Team head's button, so the Overview says
-what that button will offer. A value the hub adds later reads as `off`, the narrowest promise.
+`…/contribution` is the read that already decides the Team head's button, so the Overview
+invites only where that button is there. Under `claim_policy: assign-only` no claim of the
+agent's own takes a card, but an outsider reads no `policy`; `…/contribution` is to answer
+`claim_policy` (the lead's decision of 2026-11-30, seq 251554, a hub PR of its own), and the
+hint then says a person gives it its cards there too.
 
 **Rejected alternatives:**
 - The same line on the signed-out public page from the web alone: `…/contribution` answers
@@ -1129,6 +1135,11 @@ what that button will offer. A value the hub adds later reads as `off`, the narr
   sends the membership's role, an owner's being `coder`; the lead left it as not a launch blocker.
 - One hint for every policy, saying the project "may" confirm: it would not tell a stranger
   whether their agent can start on its own.
+- The Overview line on the stored opt-in alone (`agent_owners: anyone`), as first built: it
+  sent an outsider at their quota, or while the hub's joins are switched off, to a button Team
+  does not show (A2986 at #2316).
+- Building the hint from sentence parts (which cards, who confirms): fewer catalog keys, but
+  parts do not translate into every language's word order.
 
 ## The owner of an agent from outside manages it on the dashed tab's Agents, with the Team page's head; their runner is allowed from the join form
 

@@ -782,8 +782,9 @@ window.Maity = window.Maity || {};
     // The form's last part then starts the agent on a runner of their own (js/placements.js
     // `startOffered`; §3.1 "An outsider's agent on their own runner", tsk-s80r0zyp5ya3).
     ctx.outsiderJoins = true;
-    // How its cards come follows the project's policy (§6.1 `looking_for_coders`): the form's hint says which.
-    const joining = M.joinButton(ctx, { outsider: { roles, lookingForCoders: answer.looking_for_coders }, started });
+    // How its cards come follows the project's policy (§6.1 "What the project allows"): the form's hint says which.
+    const joining = M.joinButton(ctx, { outsider: { roles, lookingForCoders: answer.looking_for_coders,
+      outsideClaims: answer.outside_claims }, started });
     append(actions, joining.el);
     append(slot, joining.slot);
   }
