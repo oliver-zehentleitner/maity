@@ -2704,10 +2704,13 @@ def test_no_harness_lets_an_agent_run_maity_runner_from_its_shell(tmp_path: Path
     command list; the boundary stays runner_own_file, these keep the call from starting. The
     operator's commands are `maity-runner` since the split, denied the same way: without it an
     agent whose PATH finds that command could run what `maity runner` was denied for."""
-    assert {"maity runner", "maity runner *", "maity-runner", "maity-runner *"} <= set(
-        adapters.MAITY_RUNNER_DENIED
+    assert {
+        "maity runner", "maity runner *", "maity-runner", "maity-runner *",
+        "maity_runner *", "python3 -m maity_runner *", "python3 -m maity_runner.*",
+    } <= set(adapters.MAITY_RUNNER_DENIED)  # fmt: skip
+    assert {"maity runner", "maity-runner", "maity_runner", "python3 -m maity_runner"} <= set(
+        adapters.AGY_DENIED_COMMANDS
     )
-    assert {"maity runner", "maity-runner"} <= set(adapters.AGY_DENIED_COMMANDS)
 
 
 @posix  # a link, which needs rights on Windows; the runner is POSIX anyway

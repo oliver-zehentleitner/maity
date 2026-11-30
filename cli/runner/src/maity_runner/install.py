@@ -664,7 +664,13 @@ def cmd_install(args: argparse.Namespace, host: Host | None = None) -> int:
     else:
         _say(f"ok     user {USER}")
     _dirs(host, user)
-    _write(host, CONFIG, starter_config(base), args.force)
+    if presplit:
+        # The upgrade of an install from before the split touches only the unit: the
+        # configuration stays exactly as it is, its bytes, mode, owner and inode (A2981), even
+        # where it is install's own starter file with a mode someone changed.
+        _say(f"kept   {CONFIG} (the upgrade from before the split leaves it as it is)")
+    else:
+        _write(host, CONFIG, starter_config(base), args.force)
     if host.run(_as_runner(host, ["--version"])) != 0:
         raise Refused(
             f"{USER} cannot run {host.runner()[0]}: install maity-runner where every user can "

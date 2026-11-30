@@ -292,6 +292,8 @@ def test_claude_code_grant(tmp_path: Path) -> None:
     assert "Bash(git -c *)" in deny and "Bash(git * --no-index*)" in deny
     assert "Bash(maity runner)" in deny and "Bash(maity runner *)" in deny  # S201/S202
     assert "Bash(maity-runner)" in deny and "Bash(maity-runner *)" in deny  # its own package
+    for module in ("maity_runner *", "python3 -m maity_runner *", "python3 -I -m maity_runner.*"):
+        assert f"Bash({module})" in deny, module  # and its module (A2981)
     assert f"Edit(/{ws}/**)" in allow and f"Read(/{ws}/**)" in allow
     assert allow[-1].startswith("Write(//")  # absolute paths take the double slash
     assert f"Read(/{ws}/.git/maity/**)" in deny
@@ -419,6 +421,16 @@ _GIT_DENIES = (
     "-c *", "--config-env*", "--exec-path*", "* --no-index*", "* --upload-pack*",
     "* --receive-pack*", "* --exec=*", "*.git/maity*", "worktree", "worktree *",
 )  # fmt: skip
+# The runner's commands, its package's command and its module, written out here (A2981): the
+# generated policy is compared with this list, not with the constant it is made from.
+RUNNER_RULES = (
+    "maity runner", "maity runner *", "maity-runner", "maity-runner *",
+    "maity_runner", "maity_runner *",
+    "python -m maity_runner", "python -m maity_runner *", "python -m maity_runner.*",
+    "python -I -m maity_runner", "python -I -m maity_runner *", "python -I -m maity_runner.*",
+    "python3 -m maity_runner", "python3 -m maity_runner *", "python3 -m maity_runner.*",
+    "python3 -I -m maity_runner", "python3 -I -m maity_runner *", "python3 -I -m maity_runner.*",
+)  # fmt: skip
 
 
 def test_the_claude_code_rules_are_exactly_the_expected_list(tmp_path: Path) -> None:
@@ -443,8 +455,7 @@ def test_the_claude_code_rules_are_exactly_the_expected_list(tmp_path: Path) -> 
         f"Edit(/{ws}/.git/objects/info/alternates)",
         f"Edit(/{ws}/.git/maity/**)", f"Read(/{ws}/.git/maity/**)",
         *(f"Bash(git {rule})" for rule in _GIT_DENIES),
-        "Bash(gh)", "Bash(gh *)", "Bash(maity runner)", "Bash(maity runner *)",
-        "Bash(maity-runner)", "Bash(maity-runner *)",
+        "Bash(gh)", "Bash(gh *)", *(f"Bash({rule})" for rule in RUNNER_RULES),
         *(f"Bash(git -C {ws} {rule})" for rule in _GIT_DENIES),
         "EnterWorktree",
     ]  # fmt: skip
@@ -1437,6 +1448,8 @@ def test_opencode_launch(tmp_path: Path) -> None:
     # Denies last: the last match wins. `maity` only as one plain call, as for Claude Code.
     assert list(rules["bash"])[-len(maity) - len(denied) :] == [*denied, *maity]
     assert all(rules["bash"][rule] == "deny" for rule in maity)
+    # The runner's commands and module in the generated policy itself (A2981).
+    assert all(rules["bash"][rule] == "deny" for rule in RUNNER_RULES)
     assert {"maity *>*", "maity *|*", "maity *;*", "maity *&*", "maity *$*", "maity *<*",
             "maity *`*", "maity *\n*"} == set(maity)  # fmt: skip
     assert rules["read"] == {"*": "allow", f"{ctx.clone}/.git/maity/*": "deny"}

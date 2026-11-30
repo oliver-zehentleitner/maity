@@ -129,8 +129,20 @@ PULL_REQUEST_PROMPT = (
 # in-session commands (the loop, the pane's log, the hook) are started by the runner or by the
 # harness itself, never through an agent's command tool (runner_own_file is the boundary). The
 # operator's commands are `maity-runner` since the runner is its own package, denied the same
-# way: an agent whose PATH finds it (the single layout's ~/.local/bin) must not run it either.
-MAITY_RUNNER_DENIED = ("maity runner", "maity runner *", "maity-runner", "maity-runner *")
+# way: an agent whose PATH finds it (the single layout's ~/.local/bin) must not run it either,
+# and neither its module (`python3 -m maity_runner …`, `maity_runner.cli`), the spelling the
+# plain-call hook refuses too (plaincall._is_maity_runner). These rules match a command's
+# start; the hook reads the whole line.
+RUNNER_MODULE_STARTS = tuple(
+    f"{python}{isolated} -m maity_runner"
+    for python in ("python", "python3")
+    for isolated in ("", " -I")
+)
+MAITY_RUNNER_DENIED = (
+    "maity runner", "maity runner *", "maity-runner", "maity-runner *",
+    "maity_runner", "maity_runner *",
+    *(rule for start in RUNNER_MODULE_STARTS for rule in (start, start + " *", start + ".*")),
+)  # fmt: skip
 
 # A placed Claude Code session makes no git worktree in its clone: while one exists maity runs
 # no git there (clonecheck, "Worktrees are"), so `maity report` and `maity gh` fail, and the
@@ -1304,9 +1316,11 @@ AGY_MAITY_PROMPT = (
 # rest of `~/.gemini` stays readable to agy's own sandbox, which keeps its scratch there.
 AGY_LOGIN = Path(".gemini") / "antigravity-cli" / "antigravity-oauth-token"
 # What agy's command rules match by prefix: GIT_DENIED without its globs, gh, and the runner's
-# commands, `maity runner` and `maity-runner`.
+# commands, `maity runner` and `maity-runner`, and the runner's module (`maity_runner`, by its
+# name and through `python3 -m`, which a prefix also matches for `maity_runner.cli`).
 AGY_DENIED_COMMANDS = (
     "git -c", "git --config-env", "git --exec-path", "gh", "maity runner", "maity-runner",
+    "maity_runner", *RUNNER_MODULE_STARTS,
 )  # fmt: skip
 
 

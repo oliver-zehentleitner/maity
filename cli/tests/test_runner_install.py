@@ -1025,6 +1025,29 @@ def test_install_rewrites_its_own_unit_from_before_the_split(
     assert "systemctl daemon-reload" in host.commands()
 
 
+def test_the_upgrade_from_before_the_split_never_writes_the_configuration(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A2981: install's own starter configuration with a mode the operator narrowed (0640) is
+    left exactly as it is by the unit's upgrade: its bytes, mode and inode. The writer of a fresh
+    install would have replaced it with a 0644 file of the same bytes."""
+    from maity.hub import hub_base
+
+    host, unit = _installed_presplit(tmp_path, PRESPLIT_SHIPPED)
+    config_path = host.path(install.CONFIG)
+    config_path.write_text(install.starter_config(hub_base(args().url)))
+    config_path.chmod(0o640)
+    before = config_path.stat()
+    capsys.readouterr()
+    assert install.cmd_install(args(code=None), host) == 0
+    after = config_path.stat()
+    assert config_path.read_text() == install.starter_config(hub_base(args().url))
+    assert (after.st_ino, stat.S_IMODE(after.st_mode)) == (before.st_ino, 0o640)
+    assert after.st_mtime_ns == before.st_mtime_ns
+    assert host.path(install.UNIT_PATH).read_text() == unit
+    assert f"kept   {install.CONFIG}" in capsys.readouterr().err
+
+
 def test_a_presplit_unit_edited_by_hand_is_refused_before_any_change(
     tmp_path: Path,
 ) -> None:

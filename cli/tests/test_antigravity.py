@@ -194,6 +194,10 @@ def test_the_settings_profile(tmp_path: Path) -> None:
                 "command(git -c)", "command(git --config-env)", "command(git --exec-path)",
                 "command(gh)", "command(maity runner)",  # S201/S202: not from an agent's shell
                 "command(maity-runner)",  # the same commands, since the runner's own package
+                # and its module, by name and through python (A2981)
+                "command(maity_runner)", "command(python -m maity_runner)",
+                "command(python -I -m maity_runner)", "command(python3 -m maity_runner)",
+                "command(python3 -I -m maity_runner)",
             ],
         },
     }  # fmt: skip

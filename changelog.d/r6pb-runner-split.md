@@ -19,5 +19,6 @@
 ### Security
 
 - cli: a placed agent's command rules (Claude Code, opencode, agy) and the plain-call hook
-  refuse `maity-runner` as they refuse `maity runner`, so the operator's commands stay out of
+  refuse `maity-runner` and its module (`maity_runner`, `python3 -m maity_runner`) as they
+  refuse `maity runner`, so the operator's commands stay out of
   an agent's command tool under their new name.
