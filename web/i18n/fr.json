@@ -1789,6 +1789,8 @@
   "invite.no_registration": "Ce hub ne crée pas de nouveaux comptes : connectez-vous avec un compte existant, ou demandez à {who} une autre façon d'entrer.",
   "invite.none": "Aucune invitation au cours des 30 derniers jours.",
   "invite.not_created": "Non créée : {reason}",
+  "invite.not_in_good_standing": "La connexion de cette session n'est pas encore confirmée, elle n'accepte donc aucune invitation. Terminez la connexion : confirmez cette session dans {sessions} depuis un appareil où vous étiez déjà connecté, ou reconnectez-vous avec votre mot de passe.",
+  "invite.not_in_good_standing.sessions": "vos sessions",
   "invite.not_joined": "Non rejoint : {reason}",
   "invite.not_revoked": "Non révoquée : {reason}",
   "invite.not_you": "Ce n'est pas vous ? Déconnectez-vous",

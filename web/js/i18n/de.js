@@ -1817,6 +1817,8 @@ window.MAITY_I18N["de"] = {
   "invite.no_registration": "Dieser Hub legt keine neuen Konten an: Melde dich mit einem Konto an, das du hast, oder frag {who} nach einem anderen Weg hinein.",
   "invite.none": "Keine Einladungen in den letzten 30 Tagen.",
   "invite.not_created": "Nicht erstellt: {reason}",
+  "invite.not_in_good_standing": "Die Anmeldung dieser Sitzung ist noch nicht bestätigt, darum nimmt sie keine Einladung an. Schließe die Anmeldung ab: Bestätige diese Sitzung unter {sessions} von einem Gerät, auf dem du schon vorher angemeldet warst, oder melde dich erneut mit deinem Passwort an.",
+  "invite.not_in_good_standing.sessions": "deine Sitzungen",
   "invite.not_joined": "Nicht beigetreten: {reason}",
   "invite.not_revoked": "Nicht widerrufen: {reason}",
   "invite.not_you": "Nicht du? Abmelden",

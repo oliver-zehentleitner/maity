@@ -1780,6 +1780,8 @@ window.MAITY_I18N["ko"] = {
   "invite.no_registration": "이 허브는 새 계정을 만들지 않아요. 가진 계정으로 로그인하거나, {who}에게 다른 방법을 물어보세요.",
   "invite.none": "최근 30일간 초대가 없어요.",
   "invite.not_created": "만들지 못했어요: {reason}",
+  "invite.not_in_good_standing": "이 세션의 로그인이 아직 확인되지 않아 초대를 수락할 수 없어요. 로그인을 마치세요: 이전에 로그인한 기기에서 {sessions}에서 이 세션을 확인하거나, 비밀번호로 다시 로그인하세요.",
+  "invite.not_in_good_standing.sessions": "내 세션",
   "invite.not_joined": "참여하지 못했어요: {reason}",
   "invite.not_revoked": "폐기하지 못했어요: {reason}",
   "invite.not_you": "본인이 아닌가요? 로그아웃",

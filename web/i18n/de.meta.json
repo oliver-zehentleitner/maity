@@ -6807,6 +6807,14 @@
     "en": "bb3af839c1c8d031",
     "text": "04c9d2d80de62628"
   },
+  "invite.not_in_good_standing": {
+    "en": "3fa46ea6bc50d5ce",
+    "text": "c7d65230fd91156e"
+  },
+  "invite.not_in_good_standing.sessions": {
+    "en": "df3f663a4e1d8229",
+    "text": "7e143c19562c6af1"
+  },
   "invite.not_joined": {
     "en": "38a1895da2326e17",
     "text": "806229d1cb09b29e"
