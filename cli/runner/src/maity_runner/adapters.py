@@ -27,8 +27,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import __version__, clonecheck, ghpr, proc
-from . import capabilities, config, scratch, skillop, skills, stub, trust
+from maity import __version__, clonecheck, ghpr, proc
+from maity.runner import skillop, trust
+
+from . import capabilities, config, scratch, skills, stub
 from .asuser import AsUser
 from .workspace import SCRATCH, TMP_SCRATCH_HARNESSES
 
@@ -477,8 +479,9 @@ def pg_launch(ctx: Context, launched: Launch, beside: bool = True) -> Launch:
     root = ctx.pg_pass.parent.parent
     # This interpreter's module, never `maity runner …`: an agent's `maity` runs outside its
     # sandbox, so pgenv is no `maity` subcommand (the review of #2032). An ssh host, whose
-    # interpreter the runner does not know, gets no test cluster (above).
-    argv = [sys.executable, "-I", "-m", "maity.runner.pgenv", str(root), str(ctx.pg_pass),
+    # interpreter the runner does not know, gets no test cluster (above). The runner's own
+    # package, not `maity`'s: an agent's `maity` does not carry it.
+    argv = [sys.executable, "-I", "-m", "maity_runner.pgenv", str(root), str(ctx.pg_pass),
             str(pg), "--", *launched.argv]  # fmt: skip
     return Launch(argv, launched.env, launched.resumed)
 

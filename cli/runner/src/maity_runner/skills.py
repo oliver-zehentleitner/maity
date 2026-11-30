@@ -30,8 +30,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
 
-from .. import proc, state
-from . import skillop
+from maity import proc, state
+from maity.runner import skillop
 from .asuser import AsUser
 
 # The skill's names and bounds, one set for the runner's copy and the agents' (skillop).

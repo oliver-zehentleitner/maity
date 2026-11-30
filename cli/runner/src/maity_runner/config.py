@@ -18,7 +18,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..hub import HubError, hub_base
+from maity.hub import HubError, hub_base
+from maity.runner.restart import Restart as Restart
 
 DEFAULT_PATH = Path("~/.config/maity-runner/runner.toml")
 # The configuration `maity runner install` writes (install.CONFIG): named when the default is
@@ -85,16 +86,6 @@ class ConfigError(Exception):
     def __init__(self, problems: list[str]) -> None:
         super().__init__("; ".join(problems))
         self.problems = problems
-
-
-@dataclass(frozen=True)
-class Restart:
-    initial: int = 10
-    factor: float = 2.0
-    max: int = 300
-    crash_window: int = 1800
-    crash_cap: int = 5
-    quick_exit: int = 60
 
 
 @dataclass(frozen=True)
@@ -882,7 +873,7 @@ def _harness(name: str, table: _Reader, problems: list[str]) -> Harness:
     env_file = table.get("env_file", str, None)
     install = table.get("install", bool, False)
     update = table.get("update", str, "never", check=_one_of("daily", "never"))
-    from maity.runner.capabilities import CHECKED
+    from maity_runner.capabilities import CHECKED
 
     if name in CHECKED and not isinstance(table.data.get("track", ""), str):
         # A Boolean, number, list or table names the choices too, not only "expected a string".
@@ -897,8 +888,8 @@ def _harness(name: str, table: _Reader, problems: list[str]) -> Harness:
         if "track" in table.data:
             problems.append(f"{where}.track: only a harness with a sandbox-checked version has one")
     if install or update != "never":
-        from maity.runner import installers  # noqa: F401  (fills tools.INSTALLERS)
-        from maity.runner.tools import INSTALLERS
+        from maity_runner import installers  # noqa: F401  (fills tools.INSTALLERS)
+        from maity_runner.tools import INSTALLERS
 
         if name not in INSTALLERS:
             problems.append(

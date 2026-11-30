@@ -20,7 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .. import proc, state
+from maity import proc, state
+
 from . import asuser, config, tools
 from .asuser import RUNNER, AsUser
 

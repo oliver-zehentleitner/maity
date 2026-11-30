@@ -25,7 +25,7 @@ import os
 import sys
 from collections.abc import Sequence
 
-from . import scratchop
+from maity.runner import scratchop
 
 PASSWORD = "MAITY_PG_PASSWORD"  # noqa: S105 - the variable's name, not a password
 PG_DIR = "MAITY_PG_DIR"
