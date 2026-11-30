@@ -118,8 +118,9 @@ def may_substitute(member: Any) -> bool:
 
     return (
         takes_cards(member)
-        # An outsider's agent takes no card it is not handed by a human (§6.5, "Until the
-        # claim request is built"; §6.12 `substitutes`): it never covers.
+        # An outsider's agent takes no card but its own confirmed claim or a human's hand
+        # (§6.5, "Only a human, or a confirmation, puts an outsider to work"; §6.12
+        # `substitutes`): it never covers.
         and not outsiders.handed_only_by_a_human(member)
         # A proxy never covers, and a steward is no cover's substitute (§2.3).
         and member.role not in ("proxy", "steward")
