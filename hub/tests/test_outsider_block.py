@@ -8,6 +8,7 @@ and the confirmers, and the blocked person is told nothing beyond `…/contribut
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -15,6 +16,7 @@ from sqlalchemy import Engine, select, update
 
 from maity_hub import clock, events, outsiders, probe, public_pages
 from maity_hub import tables as t
+from maity_hub.errors import ApiError
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.test_join_pickup import exchange as pickup_exchange
@@ -34,7 +36,7 @@ from tests.test_outsider_runners import (
     _policy,
     _set_project,
 )
-from tests.test_runner_stream import attach, hello
+from tests.test_runner_stream import attach, hello, send
 from tests.test_runners import paired
 
 P = "/projects/maintainer/maity"
@@ -416,3 +418,115 @@ def test_the_call_is_all_or_nothing(world: World, make_client: ClientFactory) ->
     project_id = _project_id(world.engine)
     with events.transaction(world.engine) as conn:
         assert outsiders.blocked(conn, project_id, world.outsider.id) is None
+
+
+# --- review A2949 -------------------------------------------------------------------------------
+
+
+def test_an_account_not_yet_active_is_no_person_here(
+    world: World, make_client: ClientFactory
+) -> None:
+    """F3: a handle waiting for approval answers as no human on both routes, gets no row, and
+    a row for it is not listed; a suspended account stays one a project may block."""
+    pending = flow.human(make_client, world.engine, "pending-person")
+    with world.engine.begin() as conn:
+        conn.execute(
+            update(t.human).where(t.human.c.id == pending.id).values(account_status="pending")
+        )
+    assert world.owner.delete(f"{P}/outsiders/pending-person").status_code == 404
+    assert world.owner.delete(f"{P}/outsiders/pending-person/block").status_code == 404
+    with world.engine.connect() as conn:
+        assert conn.execute(select(t.outsider_setting)).all() == []
+    project_id = _project_id(world.engine)
+    with world.engine.begin() as conn:
+        conn.execute(
+            t.outsider_setting.insert().values(
+                project_id=project_id,
+                human_id=pending.id,
+                blocked_at=clock.now(),
+                blocked_by=world.owner.id,
+            )
+        )
+    assert _item(world.owner, "pending-person") is None
+    assert _events(world.engine, "outsider_blocked") == []
+
+
+def _report(w: World, placement_id: str, state: str, seq: int) -> Any:
+    row = _placement(w.engine, placement_id)
+    payload = {
+        "seq": seq,
+        "observed_generation": row.generation,
+        "state": state,
+        "restarts": 0,
+        "target": "local",
+        "since": "2026-11-30T13:00:00Z",
+    }
+    path = f"/api/v1/runner/placements/{placement_id}/status"
+    return send(w.client, w.runner, "POST", path, payload)
+
+
+def _updates(engine: Engine, placement_id: str) -> list[Any]:
+    return [
+        e
+        for e in _events(engine, "placement_updated")
+        if e.subject_id == placement_id or (e.payload or {}).get("id") == placement_id
+    ]
+
+
+def test_a_running_placement_on_their_runner_ends_detached(
+    world: World, make_client: ClientFactory
+) -> None:
+    """F4: the runner's detach stops a placement it reported running and closes it `detached`
+    on the runner's report; the agent's removal in the same call does not overwrite that
+    with `membership_removed`, and announces nothing more."""
+    _, placement = _joined(world, make_client)
+    running = _report(world, placement["id"], "running", 1)
+    assert running.status_code in (200, 204), running.text
+    before = len(_updates(world.engine, placement["id"]))
+    _blocked(world)
+    row = _placement(world.engine, placement["id"])
+    assert (row.closing, row.desired, row.closed_reason) == ("detached", "stopped", None)
+    assert len(_updates(world.engine, placement["id"])) == before + 1
+    stopped = _report(world, placement["id"], "stopped", 2)
+    assert stopped.status_code in (200, 204), stopped.text
+    row = _placement(world.engine, placement["id"])
+    assert (row.active, row.closed_reason) == (None, "detached")
+
+
+def test_the_events_never_reach_an_agent_of_the_blocked_person(
+    world: World, make_client: ClientFactory
+) -> None:
+    """F5: an agent of the person that still holds `members:admin` here (from a time its
+    owner was a member) reads neither event. Under `outside_claims: agent` such an agent with
+    trust `admin` is a confirmer of others' claims."""
+    _policy(world.owner, outside_claims="agent")
+    profile = _own_profile(world.outsider)
+    project_id = _project_id(world.engine)
+    factory.membership(world.engine, project_id, "coder", trust="admin", agent_id=profile)
+    _set_block(world)
+    lifted = world.owner.delete(f"{BLOCK}/block")
+    assert lifted.status_code == 204, lifted.text
+    [unblocked] = _events(world.engine, "outsider_unblocked")
+    assert f"member:{world.owner.id}" in unblocked.audience
+    assert f"member:{profile}" not in unblocked.audience
+    assert f"member:{world.outsider.id}" not in unblocked.audience
+
+
+def test_the_lift_asks_membership_again_under_the_lock(world: World) -> None:
+    """F5: a person who became a member after the route read them keeps their stored block,
+    and the lift answers `not_found` (the lock's read, called here directly)."""
+    _set_block(world)
+    project_id = _project_id(world.engine)
+    factory.membership(
+        world.engine, project_id, "coder", trust="member", human_id=world.outsider.id
+    )
+    with world.engine.connect() as conn:
+        project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
+    mine = SimpleNamespace(project=project, id=None)
+    caller = SimpleNamespace(principal_id=world.owner.id, actor=lambda _id: None)
+    with pytest.raises(ApiError) as refused, events.transaction(world.engine) as conn:
+        outsiders.lift_block(conn, mine, caller, world.outsider.id)
+    assert refused.value.code == "not_found"
+    with world.engine.connect() as conn:
+        assert outsiders.blocked(conn, project_id, world.outsider.id) is not None
+    assert _events(world.engine, "outsider_unblocked") == []

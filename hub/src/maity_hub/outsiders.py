@@ -206,7 +206,8 @@ def listing(conn: Connection, project: Any) -> list[dict[str, Any]]:
     items = []
     for human_id in people:
         human = humans.get(human_id)
-        if human is None or human.deleted_at is not None:
+        # Only an active account (a suspended one included), as `person` names one (F3).
+        if human is None or human.deleted_at is not None or human.account_status != "active":
             continue
         mine = sorted((a for a in owned.values() if a.owner_id == human_id), key=lambda a: a.handle)
         claims = [
@@ -410,22 +411,32 @@ def person(conn: Connection, project_id: str, handle: str) -> str:
     human_id = handles.human_id_of(conn, handle)
     if human_id is None:
         raise not_found()
-    row = conn.execute(select(t.human.c.deleted_at).where(t.human.c.id == human_id)).first()
-    if row is None or row.deleted_at is not None:
+    h = t.human.c
+    # A suspended account stays one a project may block; a deleted one and an account not yet
+    # active (waiting for approval) answer as no human, as chat_access names a side (review
+    # A2949, F3): a pending handle is neither confirmed nor listed.
+    row = conn.execute(select(h.deleted_at, h.account_status).where(h.id == human_id)).first()
+    if row is None or row.deleted_at is not None or row.account_status != "active":
         raise not_found()
     if agent_owners.owner_is_member(conn, project_id, human_id):
         raise not_found()
     return human_id
 
 
-def _audience(conn: Connection, project: Any) -> list[str]:
-    """Who reads `outsider_blocked` and `outsider_unblocked`: whoever reads `GET …/outsiders`
-    now, the holders of `members:admin` and the confirmers of an outsider's claim (§6.5);
-    never the blocked person, who is no member, nor an agent of theirs."""
+def _audience(conn: Connection, project: Any, human_id: str) -> list[str]:
+    """Who reads `outsider_blocked` and `outsider_unblocked` about `human_id`: whoever reads
+    `GET …/outsiders` now, the holders of `members:admin` and the confirmers of an outsider's
+    claim (§6.5); never that person nor an agent of theirs, also one that still holds such a
+    right from a time its owner was a member (§6.2; review A2949, F5)."""
     from maity_hub import claim_requests
     from maity_hub.scopes import has_scope
 
     m = t.membership.c
+    theirs = set(
+        conn.execute(
+            select(t.agent_profile.c.id).where(t.agent_profile.c.owner_id == human_id)
+        ).scalars()
+    )
     rows = conn.execute(
         select(m.id, m.agent_id, m.human_id, m.trust, m.role_base).where(
             m.project_id == project.id, m.active.is_(True)
@@ -436,8 +447,11 @@ def _audience(conn: Connection, project: Any) -> list[str]:
         for r in rows
         if has_scope(r.trust, r.role_base, "agent" if r.agent_id else "human", "members:admin")
     ]
-    confirmers = claim_requests.confirmers(conn, project, None)
-    found = sorted([*admins, *confirmers], key=lambda r: r.id)
+    confirmers = claim_requests.confirmers(conn, project, human_id)
+    found = sorted(
+        (r for r in [*admins, *confirmers] if r.human_id != human_id and r.agent_id not in theirs),
+        key=lambda r: r.id,
+    )
     return list(dict.fromkeys(claim_requests.tokens(conn, found)))
 
 
@@ -469,12 +483,13 @@ def remove_and_block(conn: Connection, mine: Any, caller: Any, human_id: str) ->
         .order_by(m.id)
     ).all()
     # The checks of removing each one (§2.3, "The owner's rights"), before anything changes.
-    # Trust `owner` is a human's alone, so no agent meets them today.
-    for row in agents:
-        if row.trust == "owner" and mine.trust != "owner":
-            raise member_routes.owner_only("only an owner removes an owner")
-        if row.trust == "owner" and member_routes._owners(conn, project.id) <= 1:
-            raise invalid({"member": "last_owner"}, "the last owner cannot be removed")
+    # Trust `owner` is a human's alone, so no agent meets them today. The last-owner check
+    # counts the whole batch: the call may not leave the project with no owner (F6a).
+    removed_owners = sum(1 for row in agents if row.trust == "owner")
+    if removed_owners and mine.trust != "owner":
+        raise member_routes.owner_only("only an owner removes an owner")
+    if removed_owners and member_routes._owners(conn, project.id) - removed_owners < 1:
+        raise invalid({"member": "last_owner"}, "the last owner cannot be removed")
     change = member_routes.change_of(mine, caller)
     runners.close_outsider(conn, project.id, human_id, None)
     for row in agents:
@@ -518,7 +533,7 @@ def remove_and_block(conn: Connection, mine: Any, caller: Any, human_id: str) ->
         conn,
         project.id,
         "outsider_blocked",
-        _audience(conn, project),
+        _audience(conn, project, human_id),
         {
             "person": {"handle": _handle(conn, human_id)},
             "by": caller.principal_id,
@@ -532,6 +547,10 @@ def lift_block(conn: Connection, mine: Any, caller: Any, human_id: str) -> None:
     """`DELETE …/outsiders/{handle}/block` (§3.1): the block lifted, nothing restored; a block
     that is not set changes nothing and is not announced."""
     project = events.lock_project(conn, mine.project.id)
+    # Again under the lock, as the block does: a person who became a member meanwhile keeps
+    # their stored block and is `not_found` here (review A2949, F5).
+    if agent_owners.owner_is_member(conn, project.id, human_id):
+        raise not_found()
     s = t.outsider_setting.c
     lifted = conn.execute(
         update(t.outsider_setting)
@@ -544,7 +563,7 @@ def lift_block(conn: Connection, mine: Any, caller: Any, human_id: str) -> None:
         conn,
         project.id,
         "outsider_unblocked",
-        _audience(conn, project),
+        _audience(conn, project, human_id),
         {"person": {"handle": _handle(conn, human_id)}, "by": caller.principal_id},
         actor=caller.actor(mine.id),
     )

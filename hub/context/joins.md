@@ -1071,6 +1071,10 @@ closes the attachments of their runners made while they were no member
 (`runners.close_outsider`, the opt-out's sweep narrowed to one owner, so their placements end
 `detached`), revokes their open joins, closes their placements that made no membership yet,
 and sets the block, all in one transaction under the project's lock, every check made first.
+The runners are detached before the agents are removed, and a placement the detach left
+closing `detached` is not closed again as `membership_removed` by the removal, so it ends
+the uniform way (review A2949, F4). Only an active account is a person here, a suspended one
+included; one waiting for approval answers as no human and is not listed (F3).
 The block is a row of `outsider_setting`, keyed by (project, human), with `blocked_at` and
 `blocked_by`. A lift clears those two and keeps the row. The row has an `agents_max` column,
 always null for now. `outsiders.blocked` is the one read: the join, the exchange and the

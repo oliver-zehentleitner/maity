@@ -22925,8 +22925,9 @@ moments comes later: only an attachment made while its owner was no
 member of the project closes. A block of the outsider (§3.1, "The
 outsiders of a project"; tsk-7npvfxs9fmgn) closes that person's such
 attachments the same way, and only theirs, whether or not the project
-still takes outsiders' agents; while the block stands their runner is
-attached to the project by nothing (`POST …/runners` is `forbidden`
+still takes outsiders' agents; while the block stands nothing attaches
+their runner to the project anew (an attachment made while they were a
+member stays, as above; `POST …/runners` is `forbidden`
 with `details.reason: blocked`, an enrollment's `attach` leaves the
 project out). An instance admin's suspension of the owner's account
 (§16.8) revokes every credential of their agents and of their runners

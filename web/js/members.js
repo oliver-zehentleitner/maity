@@ -1174,6 +1174,7 @@ window.Maity = window.Maity || {};
       box.checked = mineOnly;
       box.addEventListener("change", () => {
         mineOnly = box.checked;
+        blockedOnly = false; // Only my agents shows members again, never the blocked list under it.
         try { if (mineOnly) window.localStorage.setItem(mineKey, "1"); else window.localStorage.removeItem(mineKey); } catch (err) { /* this browser keeps nothing */ }
         redraw("mine");
       });

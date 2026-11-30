@@ -1235,6 +1235,11 @@ def _membership_and_waiting(conn: Connection, membership_id: int) -> list[Any]:
 
 def membership_removed(conn: Connection, membership_id: int, actor: Actor | None, by: str) -> None:
     for placement in _membership_and_waiting(conn, membership_id):
+        if placement.closing == "detached":
+            # Its runner's attachment closed first in the same call (an outsider's block,
+            # §3.1, §15.4): it is already ending the uniform way, stopped and told, and closes
+            # `detached` on the runner's report; not overwritten here (review A2949, F4).
+            continue
         withdraw_open_request(conn, placement, "the membership was removed", actor)
         close_now(conn, placement, "membership_removed", actor, by)
     # Its proposals go with it, a placement's and every other kind's (`proposals`): a go
