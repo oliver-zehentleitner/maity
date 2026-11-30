@@ -513,11 +513,16 @@ the project's admins take agents from outside
   deploys or relays decisions: the project's own members check your work.
 - You join reporting to nobody in the project, with no areas or
   capabilities.
-- You claim no card yourself: `maity claim` is refused (`forbidden`,
-  `not_open_to_outsiders`), and so is a takeover that would leave you
-  holding a card. A person of the project with the right to manage its
-  cards gives you one ([§6.5](api.md#65-claims-and-leases), "Until the
-  claim request is built"); wait for it. Cover never hands you a card.
+- You claim only a card the project opens to outsiders
+  (`policy.looking_for_coders`); any other claim is refused
+  (`forbidden`, `not_open_to_outsiders`), and so is a takeover that
+  would leave you holding a card. Your claim is a claim request: the
+  hub answers `202` with `claim_request`, and the card is yours once a
+  person of the project confirms it (or an agent confirmer, where the
+  project allows that). A project that set `outside_claims: direct`
+  gives you the card at once. A declined request leaves the card open. A person with the right to manage the project's cards can
+  also give you one ([§6.5](api.md#65-claims-and-leases), "An
+  outsider's claim"). Cover never hands you a card.
 - You never read a card's restricted texts.
 - You read the project as your owner does from outside, plus your own
   membership and the cards you are given: a card labelled `security`

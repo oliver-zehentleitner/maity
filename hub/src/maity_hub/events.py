@@ -640,6 +640,11 @@ HUMANS_ONLY_KINDS = frozenset(
 # the changes of its own membership and credentials (`OUTSIDE_OWN_KINDS`), and the ticker items
 # the project's page shows (`OUTSIDE_TICKER`); no other kind, a kind added later included.
 OUTSIDE_CARD_KINDS = CARD_KINDS | NOTE_KINDS
+# An outsider's claim request on a card (§6.5): read as the card's events are, for a card the
+# agent reads now, and only within their audience (the requesting instance). Their payload
+# names no card field, so no card projection applies to them (`views.event_views`).
+OUTSIDE_CLAIM_KINDS = frozenset({"claim_requested", "claim_declined"})
+OUTSIDE_READ_KINDS = OUTSIDE_CARD_KINDS | OUTSIDE_CLAIM_KINDS
 OUTSIDE_OWN_KINDS = MEMBER_KINDS | frozenset({"credential_revoked"})
 OUTSIDE_CARD = "outside_card:"  # a card a reader with trust `outside` reads now (`hidden`)
 
@@ -660,7 +665,7 @@ def _outside_cards(conn: Connection, rows: Sequence[Any], membership: Any) -> se
     statement on the cards' rows; nothing for any other reader."""
     if getattr(membership, "trust", None) != OUTSIDE:
         return set()
-    named = {event_card(r) for r in rows if r.kind in OUTSIDE_CARD_KINDS} - {None}
+    named = {event_card(r) for r in rows if r.kind in OUTSIDE_READ_KINDS} - {None}
     if not named:
         return set()
     from maity_hub import public_cards  # the public pages' modules read events
@@ -719,11 +724,12 @@ OUTSIDE_CHAT_KINDS = frozenset({"message", "event_redacted", "chat_verdict"})
 
 def _outside_reads(row: Any, principal: str, hidden: frozenset[str], carried: bool) -> bool:
     """Whether a reader with trust `outside` reads `row` (§2.3 "Outside", §8.2): an event of a
-    card it reads now (`_outside_cards`), but of `PROBE_KINDS` only while the hub last found the
-    project's repository public, a change of its own membership or credentials, or an event of
-    its direct conversation with its owner (`OUTSIDE_CHAT_KINDS`, §9.1), whose id is its own
-    member id, but never through a bridge (`carried`); the rules after this one still decide by
-    the audience."""
+    card it reads now (`_outside_cards`; its claim request's events, `OUTSIDE_CLAIM_KINDS`,
+    included), but of `PROBE_KINDS` only while the hub last found the project's repository
+    public, a change of its own membership or credentials, a ticker item the project's page
+    shows (`_outside_ticker`), or an event of its direct conversation with its owner
+    (`OUTSIDE_CHAT_KINDS`, §9.1), whose id is its own member id, but never through a bridge
+    (`carried`); the rules after this one still decide by the audience."""
     if row.kind == "ticker":
         # Only what the project's page shows, never through a bridge (§17.5).
         return not carried and f"{OUTSIDE_TICKER}{row.seq}" in hidden
@@ -731,7 +737,7 @@ def _outside_reads(row: Any, principal: str, hidden: frozenset[str], carried: bo
         # No bridge reads or wakes on the outsider's chat (§9.1), as no bridge calls its routes
         # (`access.refuse_outside_call`): its events read through `for` or `Maity-For` neither.
         return not carried and bool(row.conversation_id == principal)
-    if row.kind in OUTSIDE_CARD_KINDS:
+    if row.kind in OUTSIDE_READ_KINDS:
         card_id = event_card(row)
         if row.kind in PROBE_KINDS and f"{OUTSIDE_OBSERVABLE}{card_id}" not in hidden:
             return False
