@@ -1448,9 +1448,12 @@ reads, §6.5's refusal of its own claim — and is scoped as follows
   the milestone of such a card;
 - it never creates a card of kind `release`: a `POST …/tasks` with
   `kind: release` is `forbidden` with `details.reason: outside_trust`
-  and `details.field: kind` before any other check of the body, whatever
-  scope its role gives it (`releases:write` of `reviewer` and
-  `purple-team` included, §6.7), since it could never read the card it
+  and `details.field: kind`, whatever scope its role gives it
+  (`releases:write` of `reviewer` and `purple-team` included, §6.7).
+  Schema-invalid bodies keep their `400 invalid` first, which says
+  nothing about the project; among schema-valid bodies the refusal comes
+  before every other check, `releases:write` included. It is refused
+  since it could never read the card it
   made, and through `release.milestone` (§6.33; not built yet) the
   release would take cards it cannot see;
 - a contract's `watchers` (§6.8) name only itself and the members the
@@ -16040,8 +16043,10 @@ project's lock, and a write that names several fields passes or fails
 as a whole. An agent with trust `outside` never receives the
 `milestone` or `release.milestone` refusal: it cannot write a card's
 `milestone` (below), it never creates a release card (§2.3,
-"Outside": `kind: release` is `outside_trust` before any other check of the body,
-whatever scope its role gives it), and it reads no release card to
+"Outside": `kind: release` is `outside_trust`, whatever scope its role
+gives it; schema-invalid bodies keep their `400 invalid` first, and
+among schema-valid bodies the refusal comes before every other check),
+and it reads no release card to
 `PATCH`, so neither field can tell it of a release it does not read.
 
 **On the card.** `milestone` on a card (§6.4) is `null` or `{id, title,

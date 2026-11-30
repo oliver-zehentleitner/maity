@@ -385,13 +385,9 @@ def _releases(team: Team) -> set[str]:
     return {card["id"] for card in listed.json()["items"] if card["kind"] == "release"}
 
 
-def test_it_creates_no_release_card_whatever_its_role_holds(
-    team: Team, make_client: ClientFactory, switch: str
-) -> None:
-    """`kind: release` is `forbidden` `outside_trust` with `field: kind` before any other check
-    of the body, whatever scope its role gives it (§2.3 "What it writes", §6.7). No join gives
-    an outsider's agent a role with `releases:write` today (`policy.OUTSIDE_BASES`), so its
-    row is given `reviewer` here, as a later `outside_roles` would."""
+def _make_reviewer(team: Team) -> None:
+    """No join gives an outsider's agent a role with `releases:write` today
+    (`policy.OUTSIDE_BASES`), so its row is given `reviewer`, as a later `outside_roles` would."""
     with team.engine.begin() as conn:
         conn.execute(
             update(t.membership)
@@ -399,6 +395,15 @@ def test_it_creates_no_release_card_whatever_its_role_holds(
             .values(role="reviewer", role_base="reviewer")
         )
     assert scopes.has_scope("outside", "reviewer", "agent", "releases:write")
+
+
+def test_it_creates_no_release_card_whatever_its_role_holds(
+    team: Team, make_client: ClientFactory, switch: str
+) -> None:
+    """`kind: release` is `forbidden` `outside_trust` with `field: kind` before every other
+    check of a schema-valid body, whatever scope its role gives it (§2.3 "What it writes",
+    §6.7)."""
+    _make_reviewer(team)
     refusal = {"reason": "outside_trust", "field": "kind"}
     release = {"kind": "release", "title": "9.9.9", "release": {"version": "9.9.9"}}
     for body in (
@@ -432,6 +437,27 @@ def test_an_outsiders_coder_is_refused_the_release_card_as_a_reviewer_is(
     theirs = team.member.post(f"{P}/tasks", body)  # a member's coder: the scope it lacks
     assert theirs.status_code == 403, theirs.text
     assert theirs.json()["error"]["details"] == {"scope": "releases:write"}
+
+
+def test_a_schema_invalid_release_body_keeps_its_400_before_the_refusal(
+    team: Team, make_client: ClientFactory, switch: str
+) -> None:
+    """Schema-invalid bodies keep their 400 `invalid` first, as for the `open_to_outsiders` and
+    `assigned_to` refusals: the 400 for a malformed body says nothing about the project. A
+    member's agent of the same role gets the same answer, so the outsider learns nothing."""
+    _make_reviewer(team)
+    reviewer = flow.agent(make_client, team.owner, role="reviewer")
+    release = {"kind": "release", "release": {"version": "9.9.9"}}
+    for body, fields in (
+        (release, {"title": "missing"}),  # no title
+        ({**release, "title": 9}, {"title": "string_type"}),  # strict: no number for a string
+    ):
+        for who in (team.agent, reviewer):
+            answer = who.post(f"{P}/tasks", body)
+            assert answer.status_code == 400, answer.text
+            error = answer.json()["error"]
+            assert (error["code"], error["details"]) == ("invalid", {"fields": fields}), answer.text
+    assert _releases(team) == set()
 
 
 def test_its_takeover_is_refused_before_the_receiver_is_looked_up(team: Team, switch: str) -> None:

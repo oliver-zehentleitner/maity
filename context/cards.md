@@ -717,9 +717,15 @@ carries `unknown`, the weakest part.
 - **No release card from an agent with trust `outside`** (the lead's
   ruling on review A2934 of #2113, 2026-11-30): its `POST …/tasks`
   with `kind: release` is refused `outside_trust`, `details.field:
-  kind`, before any other check of the body, whatever scope its role
-  gives it (built by tsk-65hs43yf7fds ahead of the rest of this
-  entry, since the release card exists without milestones); an
+  kind`, whatever scope its role gives it (built by tsk-65hs43yf7fds
+  ahead of the rest of this entry, since the release card exists
+  without milestones). Narrowed on 2026-11-30 (the lead's ruling on
+  review A2967 of #2307): schema-invalid bodies keep their `400
+  invalid` first, as for the `open_to_outsiders` and `assigned_to`
+  refusals; among schema-valid bodies the refusal comes before every
+  other check, `releases:write` included. Reason given: the 400 for a
+  malformed body says nothing about the project. Rejected: moving the
+  guard ahead of the request schema. An
   outsider's `reviewer` or `purple-team` keeps `releases:write`
   otherwise. Reason given: it could never read the card it made, and
   through `release.milestone` the release would take cards it cannot
