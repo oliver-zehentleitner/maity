@@ -63,7 +63,7 @@ that answers 404 leaves the page as it was, with no bell. Any other
 failure is said in the notice and stops nothing.
 
 The read a page starts when it is drawn (the boot's head, or a
-switch's, views.md) does not hold that page up (tsk-hyfqc0sp2bvc). It
+switch's, shell.md) does not hold that page up (tsk-hyfqc0sp2bvc). It
 runs beside the page's own reads. The page draws with the counts read
 so far, or /me's open requests before the first read. The header (the
 switcher, Chat, the bell, the tabs) follows when it answers, and the
