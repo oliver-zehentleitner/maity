@@ -228,6 +228,7 @@ np_check() { # name, what, test command (in $S)
   if ( cd "$work/np-$name" && eval "$*" ); then echo "ok   np/$name: $what"; else echo "FAIL np/$name: $what"; failures=$((failures + 1)); fi
 }
 canon() { python3 -c 'import json, sys; print(json.dumps(json.loads(sys.argv[1]), sort_keys=True))' "$1"; }
+# shellcheck disable=SC2034 # read by the np_check tests below, which np_check runs through eval
 want_rules=$(canon "$rules")
 # close: the rules kept, the policy empty, then the hub started
 np_run close close-block none "$rules" none ok

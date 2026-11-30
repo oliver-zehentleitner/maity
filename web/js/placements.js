@@ -476,11 +476,54 @@ window.Maity = window.Maity || {};
   // leaves it out where the runner names none (web/context/views.md, the opencode model entry).
   const MODEL_NAMED = new Set(["opencode"]);
 
+  // An outsider's own runners, none attached here (§15.4 "The runner's owner chooses its
+  // projects", tsk-s80r0zyp5ya3): each live one with Attach here, which attaches it and reads
+  // the part again (`again`); none paired, the way to pair one on Runners.
+  async function attachOffer(ctx, again) {
+    let own;
+    try {
+      own = (await M.api.getAll("/runners")).items.filter((r) => r.owner_id === ctx.me.id && r.credential_state === "active" && !r.removed_at);
+    } catch (err) {
+      return h("p", { class: "send-status failed" }, M.t("placements.new.runners_failed", { reason: err.message }));
+    }
+    if (!own.length) {
+      return h("p", { class: "hint placement-new-none" },
+        M.tn("placements.attach.none", { link: h("a", { href: "/runners" }, M.t("placements.attach.none_link")) }));
+    }
+    const status = M.statusLine();
+    return h("div", { class: "placement-attach" },
+      h("p", { class: "hint" }, M.t("placements.attach.intro")),
+      h("ul", { class: "placement-attach-list" }, own.map((r) => h("li", { "data-runner": r.id }, r.name, " ",
+        h("button", {
+          type: "button",
+          class: "small placement-attach-button",
+          onclick: async (e) => {
+            e.target.disabled = true;
+            status.busy(M.t("placements.attach.busy"));
+            try {
+              await M.api.post(ctx.base + "/runners", { runner_id: r.id });
+            } catch (err) {
+              e.target.disabled = false;
+              status.fail(M.t("placements.attach.failed"), err);
+              return;
+            }
+            status.done();
+            again();
+          },
+        }, M.t("placements.attach.button", { name: r.name }))))),
+      status.el);
+  }
+
   function runnerPart(ctx, hooks) {
     if (!M.placements.startOffered(ctx)) return null;
     // A member bringing their own agent, as the join form has it (js/join.js): its callers set it
     // only without members:admin (M.bringing, or the Agents page's !M.trust.governs).
     const own = !!hooks.member;
+    // An outsider (hooks.outsider, js/join.js): a profile of theirs not in the project yet, or
+    // their agent here with trust `outside`, placed again by its id as another instance within
+    // its limit (§3.1, §15.6, the ruling of 2026-11-29 Q5; review A2925). Their member or guest
+    // agent kept here is not theirs to place.
+    const outsider = !!hooks.outsider;
     const words = M.runnerWords;
     const id = (x) => "placement-new-" + x;
     const field = (key, label, control, hint) => h("div", { class: "field" },
@@ -606,15 +649,22 @@ window.Maity = window.Maity || {};
       fields = null;
       const say = (node) => { if (mine === round) append(clear(box), node); };
       const repo = ctx.project && ctx.project.repository && ctx.project.repository.url;
+      // An outsider reads no repository URL (§2.3): the hub decides whether it is public
+      // (`repository_not_public`) and offered (`repository_not_offered`) when the start is sent.
+      const outsider = M.trust.outsider(ctx);
       // A project without a repository: the hub refuses every placement, so nothing is read.
-      if (!repo) { say(h("p", { class: "hint placement-new-none" }, M.t("placements.new.no_repository"))); return; }
+      if (!repo && !outsider) { say(h("p", { class: "hint placement-new-none" }, M.t("placements.new.no_repository"))); return; }
       say(h("p", { class: "muted", role: "status" }, M.t("placements.new.reading")));
       let runners;
       let placements;
       try {
         // With the closed ones too (§15.6 closed=true): a clone a closed placement still holds on a
         // runner is one the hub will not give a start of another member (cloneFor).
-        const [attached, listed] = await Promise.all([M.api.getAll(ctx.base + "/runners"), M.api.getAll(ctx.base + "/placements?closed=true")]);
+        // An outsider with no runner attached and no agent here yet reads no placements (§2.3,
+        // the hub's not_found): none of theirs to count.
+        const listing = M.api.getAll(ctx.base + "/placements?closed=true");
+        const [attached, listed] = await Promise.all([M.api.getAll(ctx.base + "/runners"),
+          outsider ? listing.catch((err) => (err && err.status === 404 ? { items: [] } : Promise.reject(err))) : listing]);
         if (mine !== round) return;
         runners = attached.items.filter((a) => a.runner.owner_id === ctx.me.id && a.runner.credential_state === "active" && !a.runner.removed_at);
         placements = listed.items;
@@ -630,6 +680,12 @@ window.Maity = window.Maity || {};
         say(h("p", { class: "send-status failed" }, M.t("placements.new.runners_failed", { reason: err.message })));
         return;
       }
+      if (!runners.length && outsider) {
+        // An outsider attaches a runner of their own here (§15.4, tsk-s80r0zyp5ya3): no Runners
+        // tab of the project is theirs, so their own paired runners are offered in place.
+        say(await attachOffer(ctx, load));
+        return;
+      }
       if (!runners.length) {
         // The project's Runners tab and attaching a runner are members:admin's (app.js, §15.4):
         // a member is told to ask an admin, with no link to a tab they cannot open.
@@ -638,8 +694,8 @@ window.Maity = window.Maity || {};
           : M.t("placements.new.none_member")));
         return;
       }
-      const name = repositoryName(repo);
-      runners = runners.filter((a) => ((a.runner.capabilities || {}).repositories || []).some((p) => typeof p === "string" && fnmatch(name, p)));
+      const name = repo ? repositoryName(repo) : null;
+      if (name) runners = runners.filter((a) => ((a.runner.capabilities || {}).repositories || []).some((p) => typeof p === "string" && fnmatch(name, p)));
       if (!runners.length) {
         say(h("p", { class: "hint placement-new-none" }, M.tn("placements.new.no_runner_offers", { repository: h("code", null, name) })));
         return;
@@ -718,12 +774,15 @@ window.Maity = window.Maity || {};
     // first join's fields (the join form offers only the caller's own profiles, GET /agents).
     // A member without members:admin: only that profile of their own; an agent already here, or
     // a new profile, needs members:admin.
+    const listsInstances = (m) => m.instances !== null && (!outsider || Array.isArray(m.instances));
     function blocked() {
-      if (own) return chosen.id && !chosen.member ? null : M.t("placements.new.own_only");
-      // A member that lists no instances (null: the join line's member by the hub's word) gives
-      // nothing to count: the hub's instance_quota answers, as the join's quota line leaves it
-      // unsaid. The hub's member view of an agent always carries the list (views.py).
-      if (!chosen.id || !chosen.member || chosen.member.instances === null) return null;
+      if (outsider && (!chosen.id || (chosen.member && chosen.member.trust !== "outside"))) return M.t("placements.new.own_only");
+      if (own && !outsider) return chosen.id && !chosen.member ? null : M.t("placements.new.own_only");
+      // A member that lists no instances (null: the join line's member by the hub's word; none at
+      // all for an outsider: the member list gives them an outsider's keys, no instances, review
+      // A2925) gives nothing to count: the hub's instance_quota answers, as the join's quota line
+      // leaves it unsaid. The hub's member view of an agent always carries the list (views.py).
+      if (!chosen.id || !chosen.member || !listsInstances(chosen.member)) return null;
       const n = instancesOf(chosen.member);
       if (n.count + n.adding > n.max) return M.t("placements.new.instance_full", { name: chosen.member.display_name || chosen.member.handle, active: String(n.count), max: String(n.max) });
       return null;
@@ -732,7 +791,7 @@ window.Maity = window.Maity || {};
     // start that takes up a credential adds no instance, so nothing is said.
     function anotherText() {
       // Not before the placements are read: where the others run is not known until then.
-      if (!fields || !chosen.member || chosen.member.instances === null || blocked()) return null;
+      if (!fields || !chosen.member || !listsInstances(chosen.member) || blocked()) return null;
       const n = instancesOf(chosen.member);
       if (!n.count || n.carried) return null;
       const where = n.where.length ? M.t("placements.new.instance_where", { runners: M.fmt.list(n.where) }) : M.t("placements.new.instance_where_none");
@@ -824,6 +883,10 @@ window.Maity = window.Maity || {};
   const reread = (box) => (sections.has(box) ? sections.get(box)() : Promise.resolve());
   // A human with members:admin, or a member who brings agents of their own here (§3.1, §15.6;
   // M.bringing in js/page-head.js: trust member, the policy's member_agents not off).
-  const startOffered = (ctx) => ctx.me.kind === "human" && (!!ctx.canAdmin || (!!M.bringing && M.bringing(ctx).memberAdds));
+  // An outsider while the project takes outsiders' agents (`ctx.outsiderJoins`, set by
+  // js/members.js `outsiderJoin` from …/contribution): on a runner of their own (§3.1 "An outsider's
+  // agent on their own runner", §15.4; tsk-s80r0zyp5ya3).
+  const startOffered = (ctx) => ctx.me.kind === "human" && (!!ctx.canAdmin || (!!M.bringing && M.bringing(ctx).memberAdds)
+    || (M.trust.outsider(ctx) && ctx.outsiderJoins === true));
   M.placements = { section, runnerPart, startOffered, reread, fnmatch };
 })(window.Maity);

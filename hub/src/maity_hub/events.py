@@ -23,6 +23,7 @@ from collections.abc import (
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from functools import partial
+from types import SimpleNamespace
 from typing import Any, cast
 
 import anyio
@@ -1235,6 +1236,7 @@ def wakes(
     dormant: bool = False,
     carried: bool = False,
     watched: frozenset[int] = frozenset(),
+    outside: bool = False,
 ) -> bool:
     """§8.2 wake-relevant: addressed to the reader by audience (or a conversation naming
     it), and not caused by the reader's own membership. Seeing everything as an owner or
@@ -1254,7 +1256,11 @@ def wakes(
     not wake it.
 
     `watched`: the events the reader's private watcher list holds it on (`watched_seqs`), which
-    wake it as its `member:` token would (§6.4)."""
+    wake it as its `member:` token would (§6.4).
+
+    `outside`: the reader is an agent `own_approvals.outside_agent` counts as outside, which a
+    `task_merged` never wakes as the done authority through a role (§2.3); the caller asks,
+    since this filter reads no database."""
     if row.kind in NON_WAKING or _isolated(membership) or held_for(row, principal):
         return False
     if row.kind == "member_updated" and (row.payload or {}).get("changed") == ["language"]:
@@ -1291,7 +1297,7 @@ def wakes(
         chosen = (row.wakes or {}).get(principal)
         return chosen is None or instance is None or instance in chosen
     if row.kind == "task_merged":
-        return _merge_wakes(row, membership, principal, instance)
+        return _merge_wakes(row, membership, principal, instance, outside)
     if row.kind == "member_not_listening":
         # The start wakes the member the agent reports to, so it can re-route, and of a
         # team only the instances its wake rule chose; the end and the copies to the
@@ -1397,10 +1403,13 @@ _DONE_ROLES = {
 }
 
 
-def _merge_wakes(row: Any, membership: Any, principal: str, instance: str | None) -> bool:
+def _merge_wakes(
+    row: Any, membership: Any, principal: str, instance: str | None, outside: bool = False
+) -> bool:
     """§6.6: `task_merged` wakes the done authority only, and nobody once the hub closed
     the card itself; within it, a team's wake rule (`row.wakes`) still picks the
-    instances, and the holding instance named directly stays exact."""
+    instances, and the holding instance named directly stays exact. An outside agent is
+    no done authority through a role (§2.3, `cards.has_done_authority`), only as holder."""
     payload = row.payload or {}
     if payload.get("closed"):
         return False
@@ -1413,13 +1422,29 @@ def _merge_wakes(row: Any, membership: Any, principal: str, instance: str | None
     elif authority == "admin":
         allowed = in_admin_team(membership.trust, membership.role)
     else:  # a guest holds none of its role's scopes (§2.3); a security team counts as its base
-        allowed = membership.trust != "guest" and counts_as(
-            membership.role_base
-        ) in _DONE_ROLES.get(str(authority), ())
+        allowed = (
+            not outside
+            and membership.trust != "guest"
+            and counts_as(membership.role_base) in _DONE_ROLES.get(str(authority), ())
+        )
     if not allowed:
         return False
     chosen = (row.wakes or {}).get(principal)
     return chosen is None or instance is None or instance in chosen
+
+
+def merge_reader_outside(
+    conn: Connection, project_id: str, membership: Any, rows: Sequence[Any]
+) -> bool:
+    """`wakes(outside=…)` for these rows: asked of `own_approvals.outside_agent` only when an
+    agent reads a `task_merged`, so every other read costs no query (§2.3)."""
+    if membership.agent_id is None or not any(r.kind == "task_merged" for r in rows):
+        return False
+    from maity_hub import own_approvals  # own_approvals reaches events through cards
+
+    return own_approvals.outside_agent(
+        conn, SimpleNamespace(id=project_id), str(membership.agent_id)
+    )
 
 
 def _group_chat(row: Any) -> bool:
@@ -1456,11 +1481,21 @@ def read_waking(
     # The notice of a removed ticker item is read like the item, and woken by never (§17.5).
     notices = hidden_redactions(conn, [r for r in rows if r.kind == "event_redacted"])
     watched = watched_seqs(conn, rows, membership)
+    outside = merge_reader_outside(conn, project_id, membership, rows)
     found = [
         r
         for r in rows
         if wakes(
-            r, membership, principal, instance, credential_id, supervised, dormant, carried, watched
+            r,
+            membership,
+            principal,
+            instance,
+            credential_id,
+            supervised,
+            dormant,
+            carried,
+            watched,
+            outside,
         )
         and not (r.kind == "event_redacted" and f"notice:{r.subject_id}" in notices)
     ][:limit]
