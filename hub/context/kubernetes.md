@@ -295,7 +295,8 @@ that of the mail settings and cannot be repaired by setting the variable again.
 
 **Id:** 6ee41376-fc55-4bfc-b3a3-e6bf4b9fca53
 **Type:** constraint
-**Status:** open
+**Status:** superseded
+**Superseded by:** de1172f1-2737-467d-a313-b7149af33879
 **Evidence:** confirmed
 **Source:** review A2634 at main 8293f48f (deploy/helm/maity-hub/README.md, `config.dashboard`); the leads kept the chart as it is for launch
 **See:** packaging.md#the-wheel-carries-the-dashboard — df58484e-1f02-4949-bd3c-3d32456fb57a — as of 2026-11-05
@@ -305,6 +306,9 @@ that of the mail settings and cannot be repaired by setting the variable again.
 then serves the dashboard its wheel carries (`maity_hub/web`). The switch was written when the image's `/app/web` was the only
 dashboard; since the wheel carries one too, it no longer switches the dashboard off. The chart README and `values.yaml` say so.
 Pointing `MAITY_WEB_DIR` at a missing path is no way around it: an explicitly set one that is no directory stops the hub at start.
+
+Superseded on 2026-11-29 by de1172f1-2737-467d-a313-b7149af33879: the hub reads `MAITY_WEB_DIR` set and empty as
+"no dashboard", so `config.dashboard: false` serves the API alone, as the chart README and `values.yaml` now say.
 
 
 ## Attachments on the k3s setup: a volume the chart mounts, and a tar in the same backup run

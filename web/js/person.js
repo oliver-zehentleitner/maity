@@ -32,11 +32,13 @@ window.Maity = window.Maity || {};
   // null when it sent none. rel="me nofollow" as on the public page.
   function links(website, social) {
     const items = [];
-    if (typeof website === "string" && /^https:\/\//.test(website)) items.push(h("li", null, linkTo(website)));
+    // Through safeUrl first: a refused address is text, never a link and never a throw from h()
+    // (tsk-t232a5ttpeer); no website, no item.
+    if (typeof website === "string" && website) items.push(h("li", null, M.dom.safeUrl(website) ? linkTo(website) : website));
     NETWORKS.forEach(([key, label]) => {
       const value = social && social[key];
       if (typeof value !== "string" || !value) return;
-      items.push(h("li", null, label() + ": ", /^https:\/\//.test(value) ? linkTo(value) : value));
+      items.push(h("li", null, label() + ": ", M.dom.safeUrl(value) ? linkTo(value) : value));
     });
     return items.length ? h("ul", { class: "person-links" }, items) : null;
   }

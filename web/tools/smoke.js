@@ -405,6 +405,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(main.querySelectorAll(".project-label .project-mark").length === 8, "logo: every #/all entry carries its project's mark");
   expect(!gets.includes("/projects"), "logo: with logos on /me's projects, no extra read of the project views");
   const refuses = (src) => { try { win.Maity.dom.h("img", { src }); return false; } catch (e) { return true; } };
+  // A backslash is no part of a link (tsk-rrvff1qjdr2k): a browser reads it as "/", so the link would go to another
+  // host than it reads; the hub's website check and KtW refuse it too.
+  const safeUrl = win.Maity.dom.safeUrl;
+  expect(safeUrl("https://bank.example/a") === "https://bank.example/a" && safeUrl("https://evil.example\\.bank.example/") === null
+    && safeUrl("https://evil.example\\@bank.example/") === null && safeUrl("https://bank.example/a\\b") === null
+    && safeUrl("https://bank.example/?q=\\") === null,
+    "dom: safeUrl refuses a backslash anywhere in a URL");
   expect(refuses("https://evil.example/x.png") && refuses("blob:https://evil.example/x") && refuses("//evil.example/x.png")
     && refuses("/api/v1/projects/../logo?v=1") && !refuses("fixtures/maity/logo.png") && !refuses("/api/v1/projects/maintainer/maity/logo?v=%22f1%22"),
     "dom: an image is a local file or the hub's own image, never another origin, not even https");
@@ -478,9 +485,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(header).includes("Build") && text(header).includes("Fixtures") && header.querySelectorAll("button").some((b) => (b.getAttribute("aria-label") || "").startsWith("Your profile: ")), "project header: state, fixtures label, sign out");
   expect(chip("Maity").getAttribute("aria-current") === "page", "switcher marks the current project");
   const sRow = header.querySelector(".switcher-row");
-  expect(sRow && sRow.childNodes.length === 3 && sRow.childNodes[0].className === "switcher" && sRow.childNodes[1].className === "tabs-menu-box"
-    && sRow.childNodes[2].className === "explore-link" && (sRow.childNodes[2].getAttribute("href") || "").replace(/^#/, "") === "/explore" && text(sRow.childNodes[2]) === "Explore",
-    "header: the tabs menu at the projects' right, then the link to Explore at the row's end (tsk-r6bk2py3ezwg)");
+  expect(sRow && sRow.childNodes.length === 2 && sRow.childNodes[0].className === "switcher" && sRow.childNodes[1].className === "tabs-menu-box",
+    "header: the tabs menu at the projects' right ends the row, no Explore link beside it (tsk-hfxadm6w4s6p)");
   // The project's tabs and, at their right, its links and state share one row (tsk-dradpje67ak1).
   const vRow = header.querySelector(".views-row");
   expect(vRow && vRow.childNodes.length === 2 && vRow.childNodes[0].tagName === "NAV" && vRow.childNodes[0].className === "views"
@@ -684,6 +690,26 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const tmTop = tmList.style["--menu-top"];
       delete tmList.getBoundingClientRect;
       expect(!tmList.hidden && tmTop === "137px", "tabs: an opened header menu tells the stylesheet where it starts, so a long list scrolls inside it " + JSON.stringify(tmTop));
+    }
+    // A list that would leave the screen is moved back onto the 16 px gutter when it opens; one that
+    // fits is not moved, even within 16 px of an edge (tsk-v8yw7zdynvsf: the tabs menu after a lone
+    // All projects tab ran off the left edge; A2846: a fitting list near an edge kept its anchor).
+    {
+      const tmList = header.querySelector(".tabs-menu-box").querySelector("ul");
+      const shiftAt = async (left, right) => {
+        tmList.getBoundingClientRect = () => ({ top: 90, bottom: 320, left, right });
+        if (!tmList.hidden) { tabsButton().click(); await tick(); }
+        tabsButton().click(); await tick();
+        return tmList.style["--menu-shift"];
+      };
+      document.documentElement.clientWidth = 1280;
+      const shifts = [await shiftAt(-30, 162), await shiftAt(100, 292), await shiftAt(1200, 1392), await shiftAt(16, 208),
+        await shiftAt(4, 196), await shiftAt(1080, 1272), await shiftAt(0, 192), await shiftAt(1088, 1280),
+        await shiftAt(-1, 191), await shiftAt(1089, 1281)];
+      delete document.documentElement.clientWidth;
+      delete tmList.getBoundingClientRect;
+      expect(JSON.stringify(shifts) === JSON.stringify(["46px", undefined, "-128px", undefined, undefined, undefined, undefined, undefined, "17px", "-17px"]),
+        "tabs: a menu that would leave the screen is moved onto its gutter when it opens, one that fits stays, even near an edge " + JSON.stringify(shifts));
     }
     // The inbox filter to open tabs, kept per viewer.
     const pfTabs = byId("inbox-project");
@@ -1314,6 +1340,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   try { await win.Maity.api.get("/projects/maity/tasks"); } catch (err) { nsOld = err; }
   expect(nsOld && nsOld.status === 410 && nsOld.code === "project_path_outdated", "namespace: the fixture hub refuses an old project path with 410");
   expect(win.Maity.api.projectPath("ma int/ma ity") === "ma%20int/ma%20ity", "namespace: a full name's path keeps its one slash, each part encoded");
+  // A route's project segments never leave the project's path (tsk-t232a5ttpeer): "." and ".." and an encoded slash are
+  // not found, nothing read under the API base; projectPath refuses such a name outright.
+  const rsAsked = [], rsGet = win.Maity.api.get;
+  win.Maity.api.get = (p, o) => { rsAsked.push(p); return rsGet(p, o); };
+  const rsFound = [];
+  for (const at of ["/maintainer/%2E%2E/board", "/maintainer/./board", "/maintainer/a%2Fb/board", "/observe/maintainer/%2e%2e/cnv-0301", "/chats/maintainer/%2E%2E/cnv-0301"]) {
+    rsAsked.length = 0;
+    await go("#" + at); for (let k = 0; k < 4; k++) await tick();
+    if (!text(main).includes("Page not found") || rsAsked.some((p) => /^\/projects(\/|$|\?)/.test(p) && !/^\/projects\/[^/]+\/[^/]+(\/|$|\?)/.test(p)) || rsAsked.some((p) => p.includes("/../") || p.endsWith("/..") || p.includes("/a/b/"))) rsFound.push([at, rsAsked.slice()]);
+  }
+  win.Maity.api.get = rsGet;
+  expect(!rsFound.length, "route: a project segment of . or .. or with an encoded slash is not found, no API path built from it " + JSON.stringify(rsFound));
+  const ppRefuses = (full) => { try { win.Maity.api.projectPath(full); return false; } catch (e) { return true; } };
+  expect(ppRefuses("maintainer/..") && ppRefuses("../maity") && ppRefuses("maintainer/.") && ppRefuses("a/b/c") && ppRefuses("maity") && ppRefuses("maintainer/")
+    && !ppRefuses("maintainer/maity"), "namespace: projectPath refuses a name that is not two plain segments");
   // Outside its project a card or request id carries the project (§6.25, tsk-cns4d1d7ht4j); inside it stands alone.
   const nsIdText = (at) => win.Maity.dom.h("p", null, win.Maity.ids.link("see tsk-0123456789ab and agt-0123456789ab", at)).querySelectorAll("a").map((a) => a.textContent + "=" + a.getAttribute("href")).join(" ");
   expect(nsIdText({ slug: "maintainer/maity", outside: true }) === "maintainer/maity/tsk-0123456789ab=#/maintainer/maity/tasks/tsk-0123456789ab agt-0123456789ab=#/maintainer/maity/team/agt-0123456789ab"
@@ -8168,6 +8209,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const pickedChanged = await picked.i18n.frame("en");
     expect(picked.i18n.language === "ko" && pickedChanged === false, "visitor language: a pick on the page holds against the frame");
     expect(picked.i18n.explicit() === "ko", "visitor language: a pick that holds against the frame is the person's choice for the account");
+    // The catalog's script is named only after a language of the list (tsk-rrvff1qjdr2k): a raw tag loads nothing,
+    // a close one (de-AT) loads its catalog's script.
+    const scripts = [];
+    const loader = visitor({ languages: ["en-US"], answer: frame(hubPage(TEN, "en", ["en-US"])) });
+    loader.page.MAITY_I18N = { en: {} };
+    loader.page.document.createElement = () => ({});
+    loader.page.document.head = { appendChild: (el) => { scripts.push(el.src); el.onerror(); } };
+    vm.runInContext(fs.readFileSync(path.join(WEB, "js/i18n.js"), "utf8"), vm.createContext(loader.page), { filename: "js/i18n.js" });
+    const loaderI18n = loader.page.Maity.i18n;
+    await loaderI18n.choose("../../evil");
+    await loaderI18n.choose("x/../de");
+    const rawLoaded = scripts.slice();
+    await loaderI18n.choose("de-AT");
+    expect(rawLoaded.length === 0 && scripts.length === 1 && /\/i18n\/de\.js$/.test(scripts[0]) && loaderI18n.language === "en",
+      "language: choose loads a script only for a known language, de-AT as de, a raw tag never " + JSON.stringify(scripts));
     // The frame's own read draws the page again once where it differs, never where it agrees.
     const drawn = visitor({ languages: ["de"], answer: () => new Promise(() => {}) });
     drawn.i18n.frameWait = 20;
@@ -8608,6 +8664,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     .el.querySelectorAll(".card-links li").map((li) => text(li));
   expect(JSON.stringify(cpLinks) === JSON.stringify(["Pull request acme/widget#7: Add the API (merged)", "Issue acme/widget#8", "The spec"]),
     "card panel: the links in words, a pull request with its observed title and state " + JSON.stringify(cpLinks));
+  // A link with a hidden character goes through safeUrl first: its words as text, the panel drawn (tsk-t232a5ttpeer).
+  let cpHidden = null;
+  try {
+    cpHidden = win.Maity.cardPanel.render({ base: "/projects/maintainer/maity", slug: "maity", project: { state: "archived" }, link: () => "#" },
+      { id: "tsk-0001", title: "Links", links: [{ kind: "url", url: "https://exa\u200bmple.com/spec", label: "Hidden" },
+        { kind: "url", url: "https://example.com/a\\b", label: "Backslash" }, { kind: "url", url: "https://example.com/ok", label: "Fine" }] },
+      win.Maity.dom.h("article"), () => {}).el.querySelectorAll(".card-links li");
+  } catch (e) { cpHidden = String(e); }
+  expect(Array.isArray(cpHidden) && JSON.stringify(cpHidden.map((li) => text(li))) === JSON.stringify(["Hidden", "Backslash", "Fine"])
+    && !cpHidden[0].querySelector("a") && !cpHidden[1].querySelector("a") && cpHidden[2].querySelector("a").getAttribute("href") === "https://example.com/ok",
+    "card panel: a link with a hidden character or a backslash is text, the panel still drawn " + (Array.isArray(cpHidden) ? cpHidden.length : cpHidden));
   expect((await picksOn(byId("card-note-body"), "@agent-a")).includes("@agent-a"), "mentions: a note offers the members");
   byId("card-note-body").value = ""; byId("card-note-body").dispatch("input");
   byId("card-note-body").value = "  "; cpPanel().querySelector("form.card-note-form").dispatch("submit"); await tick();
@@ -18573,23 +18640,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(JSON.stringify(t2.related) === "[]" && held === "not_found",
         "fixture hub: a held card is not_found to an outsider and no card they read names it " + JSON.stringify([t2.related, held]));
     }
-    // The slot in the tab's head for the outsider's own actions ("Add your agent", its own card):
-    // there, empty, in the project's head group; no control in it yet.
+    // The outsider's Join an agent is the Team page's head's, as a member's (tsk-62ymtm5q4evk): the
+    // tab's own head holds no slot or button of its own for it, on any view.
     {
-      const slot = byId("outsider-actions");
-      expect(slot && slot.getAttribute("data-slot") === "outsider-add-agent" && !slot.childNodes.length
-        && header.querySelector(".project-state").querySelector(".outsider-actions") === slot,
-        "outsider: the tab's head has the empty #outsider-actions slot in its project group");
-      // Another module fills the slot through M.outsiderActions(ctx, slot); app.js only calls it.
-      const calls = [];
-      const otActions = M_.outsiderActions;
-      M_.outsiderActions = (c, s) => calls.push([c, s, s.childNodes.length]);
       await go("#/stranger/tool/overview"); for (let k = 0; k < 6; k++) await tick();
-      const now = byId("outsider-actions");
-      expect(calls.length >= 1 && calls.every(([c, s, n]) => c.outsider === true && c.slug === "stranger/tool" && n === 0 && s.getAttribute("data-slot") === "outsider-add-agent")
-        && calls[calls.length - 1][1] === now,
-        "outsider: each header drawn for an outsider calls M.outsiderActions(ctx, slot) with the empty slot it drew " + calls.length);
-      M_.outsiderActions = otActions;
+      expect(!byId("outsider-actions") && !header.querySelector(".outsider-actions") && !header.querySelector(".outsider-add-agent")
+        && !btn(header, "Join my agent") && !btn(header, "Join an agent") && M_.outsiderActions === undefined,
+        "outsider: the tab's head has no outsider slot and no join button; M.outsiderActions is gone");
     }
     // A card's panel: its notes and history read, no Watch, no Add a note; Report stays.
     await go("#/stranger/tool/tasks/tsk-t001"); for (let k = 0; k < 8; k++) await tick();
@@ -18790,9 +18847,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       await go("#/chats/stranger/tool/agt-tool-mine"); for (let k = 0; k < 8; k++) await tick();
       const ocPrivRow = main.querySelectorAll("a.conv").find((a) => (a.getAttribute("href") || "").endsWith("/chats/stranger/tool/agt-tool-mine"));
       const ocPrivPane = main.querySelector("section.chat-pane");
-      M_.api.get = ocPrivGet; M_.api.getAll = ocPrivAll;
       expect(ocPrivRow && ocPrivPane && text(ocPrivPane).includes("Hello from Helper") && byId("chat-text") && !ocPrivPane.querySelector(".meat-chat"),
         "outside chat: with the project no longer public, Chats still lists and opens the chat from its item " + JSON.stringify([!!ocPrivRow, ocPrivPane && text(ocPrivPane).slice(0, 80)]));
+      // The dashed tab's own chat page opens it the same way, its Chat tab offered; the project's other views stay not
+      // found, nothing of the chat's item kept for them (tsk-ckz2acstt3gz).
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/stranger/tool/chat/agt-tool-mine"); for (let k = 0; k < 8; k++) await tick();
+      const ocPrivTab = main.querySelector("section.chat-pane");
+      const ocPrivTabs = otShown().map((x) => x[0]);
+      const ocPrivTabOk = !!ocPrivTab && text(ocPrivTab).includes("Hello from Helper") && !!byId("chat-text") && ocPrivTabs.includes("Chat") && !main.querySelector(".page-failed");
+      await go("#/stranger/tool/overview"); for (let k = 0; k < 8; k++) await tick();
+      const ocPrivOverview = !!main.querySelector(".page-failed");
+      M_.api.get = ocPrivGet; M_.api.getAll = ocPrivAll;
+      expect(ocPrivTabOk && ocPrivOverview,
+        "outside chat: with the project no longer public, the dashed tab's chat page still opens the chat from its item, the Overview is not found "
+        + JSON.stringify([ocPrivTabs, ocPrivTab && text(ocPrivTab).slice(0, 80), ocPrivOverview]));
       M_.api.getAll = ocMeAll;
       // Their agent there as a member (not from outside): the hub lists them no such chat, so no Chat tab and no chat.
       ocTrust = "member"; ocListed = false;
@@ -18894,24 +18963,29 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         "outsider: every read under the project's routes is one an outsider reads (a boot's /bootstrap not counted), nothing is written there, no public page is read "
         + JSON.stringify([reads.filter((p) => !OT_READS.test(p)), otWrites, viAsked.slice(otPublicFrom)]));
     }
-    // "Add your agent" (tsk-pgcm6wvyxxj4; docs/api.md §6.1 "What the project allows" and "The outsiders' opt-in",
-    // §3.1 "An outsider's agent"; js/outsider-actions.js): GET …/contribution decides what the head's slot shows,
-    // and the button opens the one join form (js/join.js) as an outsider's join. The fixture hub answers as H1
+    // An outsider's Join an agent (tsk-pgcm6wvyxxj4, tsk-62ymtm5q4evk; docs/api.md §6.1 "What the project allows"
+    // and "The outsiders' opt-in", §3.1 "An outsider's agent"; js/members.js `M.teamHead`): on the Team page's head,
+    // as a member's, GET …/contribution deciding; the button is the member's (M.joinButton) and opens the one join
+    // form (js/join.js) as an outsider's join, in the page's column under the head. The fixture hub answers as H1
     // contracts it (`fixtureOutsideJoins`).
     {
       const OJ = M_.api.fixtureOutsideJoins;
       const fx = M_.api.fixturesLive();
-      const ojSlot = () => byId("outsider-actions");
-      const ojBox = () => header.querySelector(".outsider-join");
-      const ojDraw = async () => { await go("#/stranger/tool/board"); await go("#/stranger/tool/overview"); for (let k = 0; k < 8; k++) await tick(); };
+      const ojHead = () => main.querySelector(".page-head");
+      const ojActions = () => ojHead().querySelector(".page-head-actions");
+      const ojNote = () => ojHead().querySelector(".outsider-reason");
+      const ojBox = () => main.querySelector(".outsider-join-slot");
+      const ojBtn = () => btn(ojActions(), "Join an agent");
+      const ojPanel = () => ojBox().querySelector(".join-panel");
+      const ojDraw = async () => { await go("#/stranger/tool/board"); await go("#/stranger/tool/team"); for (let k = 0; k < 8; k++) await tick(); };
       const ojSaid = () => text(ojBox().querySelector("form.join-form .send-status"));
       const ojAsked = viAll.length;
       // No opt-in (`agent_owners` unset, which opens no join whatever the hub's JOINS_ON): `members_only`, nothing shown.
       await ojDraw();
       const answer = await M_.api.get("/projects/stranger/tool/contribution");
-      expect(ojSlot() && !ojSlot().childNodes.length && !ojBox() && viAll.slice(ojAsked).includes("/projects/stranger/tool/contribution")
+      expect(ojHead() && !ojActions().childNodes.length && !text(ojNote()) && !ojPanel() && viAll.slice(ojAsked).includes("/projects/stranger/tool/contribution")
         && JSON.stringify(answer) === JSON.stringify({ agent_owners: null, outside_roles: ["coder", "writer"], open_cards: 0, agents_max: 3, can_join: false, reason: "members_only" }),
-      "add your agent: without the opt-in the hub says members_only and the slot stays empty, no words, no error " + JSON.stringify(answer));
+      "join an agent (outsider): without the opt-in the hub says members_only and the Team head has no button, no words, no error " + JSON.stringify(answer));
       expect(await M_.api.get("/projects/stranger/tool/joins").then(() => "read", (err) => err.code) === "not_found",
         "fixture hub: without the opt-in an outsider's joins routes are not_found");
       // A hub without the route (H1 not deployed): its 404 draws nothing and says nothing.
@@ -18919,40 +18993,43 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       M_.api.get = (p, o) => (String(p).endsWith("/contribution") ? Promise.reject(new M_.api.ApiError("No fixture", 404, p, "not_found")) : ojGet(p, o));
       OJ.agent_owners = "anyone";
       await ojDraw();
-      expect(ojSlot() && !ojSlot().childNodes.length && !ojBox() && !header.querySelector(".failed") && !header.querySelector(".error"),
-        "add your agent: a 404 on …/contribution leaves the slot empty and says nothing");
+      expect(ojHead() && !ojActions().childNodes.length && !text(ojNote()) && !ojPanel() && !main.querySelector(".failed") && !main.querySelector(".error"),
+        "join an agent (outsider): a 404 on …/contribution leaves the Team head without a button and says nothing");
       M_.api.get = ojGet;
-      // The quota used (`limit`), and a blocked outsider (`blocked`): the reason in words, no button.
+      // The quota used (`limit`), and a blocked outsider (`blocked`): the reason in words beside the heading, no button.
       OJ.agents_max = 1;
       await ojDraw();
-      expect(text(ojSlot()) === "You have as many agents here as the project allows (1)." && !btn(ojSlot(), "Add your agent") && !ojBox(),
-        "add your agent: at the quota the slot says so in words, with no button " + text(ojSlot()));
+      expect(text(ojNote()) === "You have as many agents here as the project allows (1)." && !ojBtn() && !ojPanel(),
+        "join an agent (outsider): at the quota the Team head says so in words, with no button " + text(ojNote()));
       OJ.agents_max = null; OJ.blocked = true;
       await ojDraw();
-      expect(text(ojSlot()) === "The project's admins do not let you add agents here." && !btn(ojSlot(), "Add your agent"),
-        "add your agent: a blocked outsider is told in words, with no button " + text(ojSlot()));
-      // can_join: the button opens the join form as an outsider's, roles from outside_roles, no trust, boss or runner to choose.
+      expect(text(ojNote()) === "The project's admins do not let you add agents here." && !ojBtn(),
+        "join an agent (outsider): a blocked outsider is told in words, with no button " + text(ojNote()));
+      // can_join: the member's Join an agent in the Team head, the tab's own head holding none.
       OJ.blocked = false;
       await ojDraw();
-      expect(btn(ojSlot(), "Add your agent") && text(ojSlot()) === "Add your agent", "add your agent: can_join draws the button alone " + text(ojSlot()));
+      expect(ojBtn() && ojBtn().getAttribute("class").includes("join-open") && text(ojActions()) === "Join an agent" && !text(ojNote())
+        && !btn(header, "Join an agent") && !btn(header, "Add your agent"),
+      "join an agent (outsider): can_join draws the member's button alone at the Team head's right end " + text(ojActions()));
       // The opt-in closed after the head drew the button: the form's first read (GET …/joins) is
       // not_found, said as the opt-in gone, never a bare "Not found" (A2249 P2-2).
       OJ.agent_owners = "members";
-      btn(ojSlot(), "Add your agent").click(); for (let k = 0; k < 8; k++) await tick();
+      ojBtn().click(); for (let k = 0; k < 8; k++) await tick();
       {
         const said = ojBox() ? text(ojBox()) : "";
         expect(said.includes("This project does not take agents from outside, or no longer does.") && !said.includes("Not found") && !ojBox().querySelector("form.join-form"),
-          "add your agent: the opt-in closed before the click is said in words, no bare Not found " + said);
+          "join an agent (outsider): the opt-in closed before the click is said in words, no bare Not found " + said);
       }
       OJ.agent_owners = "anyone";
       await ojDraw();
-      btn(ojSlot(), "Add your agent").click(); for (let k = 0; k < 8; k++) await tick();
+      ojBtn().click(); for (let k = 0; k < 8; k++) await tick();
       const roles = byId("join-role") ? byId("join-role").querySelectorAll("option").map((o) => o.getAttribute("value")) : [];
-      expect(ojBox() && ojBox().querySelector(".join-panel") && !ojBox().querySelector(".join-panel").hidden && byId("join-title") && text(byId("join-title")) === "Add your agent"
+      // The form opens in the page's column, right under the Team head, as a member's (member-team-join): not in the header.
+      expect(ojPanel() && !ojPanel().hidden && byId("join-title") && text(byId("join-title")) === "Join my agent"
+        && ojBox().parentNode === ojHead().parentNode && !header.querySelector(".join-panel")
         && JSON.stringify(roles) === '["coder","writer"]' && !byId("join-trust") && !byId("join-reports") && !byId("join-areas") && !byId("placement-new-clone")
-        && text(ojBox()).includes("It is your agent and works here as an agent from outside.")
-        && btn(ojSlot(), "Add your agent").getAttribute("aria-controls") === ojBox().getAttribute("id") && !!ojBox().getAttribute("id"),
-      "add your agent: the form offers the roles of outside_roles, and no trust, boss, areas or runner " + JSON.stringify(roles));
+        && text(ojBox()).includes("It is your agent and works here as an agent from outside."),
+      "join an agent (outsider): the form opens under the Team head in the page's column, offers the roles of outside_roles, and no trust, boss, areas or runner " + JSON.stringify(roles));
       const ojSent = [];
       const ojPost = M_.api.post;
       M_.api.post = (p, b) => { if (p === "/projects/stranger/tool/joins") ojSent.push(b); return ojPost(p, b); };
@@ -19000,7 +19077,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
           expert_for: null, expert_sources: [], joined_at: "2026-11-20T09:00:00Z", isolated: null,
           instances: [{ id: "q1aa", label: "q1aa", presence: "online", last_seen_at: "2026-11-20T09:00:00Z", revoked_at: null }] });
         btn(ojBox(), M_.t("join.cancel")).click(); await tick();
-        btn(ojSlot(), "Add your agent").click(); for (let k = 0; k < 8; k++) await tick();
+        ojBtn().click(); for (let k = 0; k < 8; k++) await tick();
         byId("join-agent").value = mine.id; byId("join-agent").dispatch("change");
         await ojSubmit();
         const said = ojSaid();
@@ -19031,7 +19108,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       OJ.items.length = 0;
       fx["agents.json"].items = fx["agents.json"].items.filter((a) => a.handle !== "outbot");
       await ojDraw();
-      expect(ojSlot() && !ojSlot().childNodes.length && !ojBox(), "add your agent: the opt-in withdrawn, the next head draws the slot empty again");
+      expect(ojHead() && !ojActions().childNodes.length && !ojPanel(), "join an agent (outsider): the opt-in withdrawn, the next Team head draws no button again");
     }
     // An outsider's agent given a card by a human with tasks:admin (§6.5 "Until the claim request is built",
     // req-yzt08c2qgx6g; js/board-edit.js assignControl): Claim for @… on an open card nobody holds (a claim with
@@ -19178,19 +19255,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       "outsider: unstarred again, the tab is this session's own with its empty star");
     otPatches.length = 0;
     // A member, beside the dashed tab: their own project's views keep every control, its tab is solid
-    // and carries no star, and the head has no outsider slot.
-    const memberCalls = [];
-    const otActionsKept = M_.outsiderActions;
-    M_.outsiderActions = (c, s) => memberCalls.push(s);
+    // and carries no star.
     await go("#/maintainer/maity/board"); for (let k = 0; k < 6; k++) await tick();
-    M_.outsiderActions = otActionsKept;
-    expect(!memberCalls.length, "member: a member's header never calls M.outsiderActions " + memberCalls.length);
     {
       const own = otLinks().find((a) => a.getAttribute("data-project") === MA);
       expect(own && own.getAttribute("aria-current") === "page" && !own.classList.contains("outsider") && own.parentNode === otNav() && !own.querySelector(".tab-star")
-        && btn(main, "New card") && !byId("outsider-actions") && otTab("stranger/tool") && !otTab("stranger/tool").getAttribute("aria-current")
+        && btn(main, "New card") && otTab("stranger/tool") && !otTab("stranger/tool").getAttribute("aria-current")
         && JSON.stringify(otShown().map((v) => v[0])) !== JSON.stringify(["Overview", "Board", "Team", "Why"]),
-        "member: their project's tab is solid and current with no star, its Board keeps New card, its views are a member's, no outsider slot");
+        "member: their project's tab is solid and current with no star, its Board keeps New card, its views are a member's");
     }
     // A move to All projects keeps it for the session; a fresh browser session has none.
     await go("#/all"); for (let k = 0; k < 3; k++) await tick();
@@ -19294,7 +19366,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await otFreshMenu();
     otItems().find((i) => i.textContent === "stranger/toolnot a member").click(); await tick();
     // Explore inside the dashboard (tsk-r6bk2py3ezwg; docs/api.md §16.9, "Explore, signed in"; web/context/views.md):
-    // the row's Explore link and the tabs menu's Explore open a tab of its own for the browser session at /explore,
+    // the tabs menu's Explore opens a tab of its own for the browser session at /explore (the row has no Explore link
+    // of its own, tsk-hfxadm6w4s6p),
     // without a project's views, its list GET /public/explore's; a project one is no member of opens from it as the
     // dashed tab, whose star sends PATCH /me with the id its view read; a member's opens as its own tab; the × closes it.
     {
@@ -19308,20 +19381,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       viPages["/public/explore"] = { projects: exAnswer.projects.filter((p) => p.full_name !== "maintainer/maity").concat({ name: "Maity", full_name: "maintainer/maity" }) };
       const exTab = () => otNav().querySelector("a.explore-tab");
       const exClose = () => otNav().querySelector("button.tab-close");
-      const exLink = () => header.querySelector(".switcher-row").querySelectorAll("a").find((a) => a.classList.contains("explore-link")) || null;
       const exCard = (full) => main.querySelectorAll("a.explore-card").find((a) => a.getAttribute("data-full-name") === full) || null;
       const exHref = (a) => (a.getAttribute("href") || "").replace(/^#/, "");
       const exPath = () => M_.route.current().path;
-      // Signed in, nothing open yet: the link at the row's end, no Explore tab.
+      // Signed in, nothing open yet: no Explore tab, and no Explore link in the row; the tabs menu has Explore.
       await go("#/all"); for (let k = 0; k < 3; k++) await tick();
-      expect(exLink() && exHref(exLink()) === "/explore" && !exTab() && !ssStore[EXPLORE], "explore: the row's Explore link stands there, no Explore tab before it is opened");
+      expect(!exTab() && !ssStore[EXPLORE] && !header.querySelector(".switcher-row").querySelectorAll("a").some((a) => exHref(a) === "/explore"),
+        "explore: no Explore tab before it is opened, and no Explore link in the tab row (tsk-hfxadm6w4s6p)");
+      await otFreshMenu();
+      const exMenuItem = otItems().find((i) => i.textContent === "Explore");
+      expect(exMenuItem && exHref(exMenuItem) === "/explore", "explore: the tabs menu's Explore links to /explore");
+      otButton().click(); await tick();
       const exFrom = viAll.length;
-      await go("#" + exHref(exLink())); for (let k = 0; k < 6; k++) await tick();
+      await go("#" + exHref(exMenuItem)); for (let k = 0; k < 6; k++) await tick();
       expect(exPath() === "/explore" && main.querySelector("section.view-explore") && exTab() && exTab().getAttribute("aria-current") === "page"
         && otLinks()[otLinks().length - 1] === exTab() && !exTab().getAttribute("data-project") && !exTab().attrs.draggable && !header.querySelector("nav.views")
         && text(header.querySelector(".bar .project")) === "Explore" && ssStore[EXPLORE] === "1" && /^Explore · Maity/.test(plainTitle())
         && viAll.slice(exFrom).includes("/public/explore"),
-        "explore: the link opens the Explore tab at /explore, last in the row, current, kept for the session, with no project views, its list read from GET /public/explore "
+        "explore: the tabs menu's Explore opens the Explore tab at /explore, last in the row, current, kept for the session, with no project views, its list read from GET /public/explore "
         + JSON.stringify([exPath(), ssStore[EXPLORE], plainTitle()]));
       const exTool = exCard("stranger/tool");
       expect(exTool && exHref(exTool) === "/stranger/tool/overview" && text(exTool).includes("Tool") && !exTool.querySelector(".explore-mark")
@@ -19365,10 +19442,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       }
       // The × beside the tab, away from it: the tab goes for the session, nothing is sent, the page stays.
       otPatches.length = 0;
-      let focusedExploreLink = false;
-      exLink().focus = () => { focusedExploreLink = true; };
+      let focusedTabsMenu = false;
+      otButton().focus = () => { focusedTabsMenu = true; };
       exClose().click(); for (let k = 0; k < 3; k++) await tick();
-      expect(focusedExploreLink, "explore: closing its tab elsewhere focuses the Explore link");
+      expect(focusedTabsMenu, "explore: closing its tab elsewhere focuses the tabs menu, where Explore opens again");
       expect(!exTab() && !(EXPLORE in ssStore) && exPath() === "/maintainer/maity/inbox" && !otPatches.length && otSaid() === "Explore is no longer a tab",
         "explore: its × closes the tab elsewhere, nothing sent, the page stays, and says so");
       // The menu's Explore opens it again; its × on its own page leads to All projects.
@@ -19837,6 +19914,44 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(text(main).includes("This page does not exist, or you cannot see it.") && !main.querySelector(".person-name") && pvAsked.length === pvBefore
       && win.location.hash === "#/" + at + "/agents",
       "person: signed in, /" + at + "/agents is the dashboard's not found, from no read, at the same address " + JSON.stringify([pvAsked.slice(pvBefore), win.location.hash]));
+  }
+  {
+    // A website or a network's link with a hidden character is text, and the view still draws (tsk-t232a5ttpeer).
+    const pvHidden = win.Maity.api.get;
+    win.Maity.api.get = (p) => (p === "/people/wolfgang" ? pvHidden(p).then((x) => Object.assign({}, x,
+      { website: "https://exa\u202emple.org", social: Object.assign({}, x.social, { github: "https://github.com/wolf\u200bgang" }) })) : pvHidden(p));
+    await go("#/wolfgang"); for (let k = 0; k < 4; k++) await tick();
+    win.Maity.api.get = pvHidden;
+    expect(pvView() && pvName() === "Wolfgang" && !main.querySelector(".page-failed")
+      && JSON.stringify(pvLinks().map((a) => a.getAttribute("href"))) === JSON.stringify(["https://mastodon.social/@wolfgang"])
+      && text(pvView().querySelector("ul.person-links")).includes("GitHub: https://github.com/wolf\u200bgang")
+      && text(pvView().querySelector("ul.person-links li")) === "https://exa\u202emple.org",
+      "person: a website or a link with a hidden character is shown as text, the view drawn " + JSON.stringify(pvLinks().map((a) => a.getAttribute("href"))));
+  }
+  {
+    // A website alone: refused (a backslash, a hidden character) it is its text, never a link; none, nothing (tsk-t232a5ttpeer).
+    const pvOnly = win.Maity.api.get;
+    const pvItems = () => (pvView().querySelector("ul.person-links") || { querySelectorAll: () => [] }).querySelectorAll("li").map(text);
+    const pvWith = async (website, social) => {
+      win.Maity.api.get = (p) => (p === "/people/wolfgang" ? pvOnly(p).then((x) => Object.assign({}, x, { website, social })) : pvOnly(p));
+      await go("#/wolfgang"); for (let k = 0; k < 4; k++) await tick();
+      win.Maity.api.get = pvOnly;
+    };
+    for (const refused of ["https://exa\\mple.org", "https://example.org/\u0007a", "https://exa\u00admple.org"]) {
+      await pvWith(refused, null);
+      expect(pvView() && pvName() === "Wolfgang" && !main.querySelector(".page-failed") && JSON.stringify(pvItems()) === JSON.stringify([refused])
+        && pvLinks().length === 0,
+        "person: a refused website alone is shown as its text, no link " + JSON.stringify([refused, pvItems(), pvLinks().length]));
+    }
+    for (const none of [null, ""]) {
+      await pvWith(none, null);
+      expect(pvView() && pvName() === "Wolfgang" && !pvView().querySelector("ul.person-links"),
+        "person: no website and no networks, no list " + JSON.stringify(none));
+      await pvWith(none, { github: "https://github.com/wolfgang" });
+      expect(JSON.stringify(pvItems()) === JSON.stringify(["GitHub: github.com/wolfgang"])
+        && JSON.stringify(pvLinks().map((a) => a.getAttribute("href"))) === JSON.stringify(["https://github.com/wolfgang"]),
+        "person: no website, no website item beside the networks " + JSON.stringify([none, pvItems()]));
+    }
   }
   await go("#/wolf"); for (let k = 0; k < 4; k++) await tick();
   expect(win.location.hash === "#/wolfgang" && pvName() === "Wolfgang", "person: an alias goes to the current handle");

@@ -991,6 +991,7 @@ def main() -> int:
                     paths_views(run, browser)
                     notification_sessions_layout(run, browser)
                     account_tabs_layout(run, browser)
+                    tabs_menu_edge_layout(run, browser)
                     jour_fixe_settings_layout(run, browser)
                     form_column_layout(run, browser)
                     switch_busy_layout(run, browser)
@@ -4269,10 +4270,7 @@ def chat_phone_head(run: Run, browser) -> None:
                     assert menu[2] <= width, f"{where}: tabs menu past the window {menu}"
                     if phone:
                         assert tabs.evaluate("(el) => el.scrollWidth > el.clientWidth"), f"{where}: the tabs do not overflow, nothing tested"
-                        # The Explore link holds the row's right end (views.md dd8eaa01); the menu stays just before it.
-                        link = page.locator(".switcher-row > a.explore-link").evaluate(box)
-                        assert menu[2] <= link[0], f"{where}: the tabs menu does not end before the Explore link {menu} {link}"
-                        assert width - 24 <= link[2] <= width, f"{where}: the Explore link is not at the row's right end {link}"
+                        assert menu[2] >= width - 24, f"{where}: the tabs menu is not at the row's right end {menu}"
                     # Tab from the heading reaches the button next, past the heading's own links, wherever it is drawn.
                     heading.focus()
                     for _ in range(4):
@@ -5845,67 +5843,78 @@ CONTRIBUTION = "{base}/api/v1/projects/owner/e2e-alpha/contribution"
 
 
 def outsider_add_agent_case(run: Run, page: Page, answer) -> None:
-    """Add your agent, as this hub has it (docs/api.md §6.1 "What the project allows", §3.1 "An
-    outsider's agent"; tsk-pgcm6wvyxxj4): the hub's outsiders' joins are on
-    (`outsiders.JOINS_ON = True`, the owner's decision of 2026-11-25), and e2e-alpha's admins
-    stored `agent_owners: anyone` (agent_owners_step), so `GET …/contribution` answers REPORTER,
-    who holds no agent there, `200` with `can_join: true, reason: null`, and the head's slot holds
-    the button alone: no reason in words, no join form until it is clicked, no console error
-    (watch_page). The join form itself, the reasons `members_only`, `limit` and `blocked` and
-    Claim for are the smoke test's, against the fixture hub. The head with the button at 1280 and
-    390 px in both schemes; then a reason put in the slot by hand in the button's place, wrapping
-    inside its block at 620, 390 and 1590 px."""
-    run.step("outsider: Add your agent is the head's one action where the admins opted in (can_join)")
+    """An outsider's Join an agent, as this hub has it (docs/api.md §6.1 "What the project
+    allows", §3.1 "An outsider's agent"; tsk-pgcm6wvyxxj4, tsk-62ymtm5q4evk): the hub's outsiders'
+    joins are on (`outsiders.JOINS_ON = True`, the owner's decision of 2026-11-25), and
+    e2e-alpha's admins stored `agent_owners: anyone` (agent_owners_step), so `GET …/contribution`
+    answers REPORTER, who holds no agent there, `200` with `can_join: true, reason: null`, and the
+    Team page's head holds the member's Join an agent alone at its right end: no reason in words,
+    no join form until it is clicked, no console error (watch_page). Clicked, the one join form
+    opens under the head in the page's column, as a member's (the maintainer's screenshots of
+    2026-11-29), and closes again. The form's choices, the reasons `members_only`, `limit` and
+    `blocked` and Claim for are the smoke test's, against the fixture hub. The head, and the form
+    open, at 1280 and 390 px in both schemes; then the longest reason put beside the heading by
+    hand in the button's place, no wider than the window at 620, 390 and 1590 px."""
+    run.step("outsider: Join an agent is the Team head's one action where the admins opted in (can_join)")
     assert answer.status == 200, f"GET …/contribution answered {answer.status}: {answer.text()}"
     body = answer.json()
     assert body.get("can_join") is True and body.get("reason") is None, body
-    slot = page.locator("header .project-state #outsider-actions")
-    button = slot.get_by_role("button", name="Add your agent", exact=True)
+    expect(page.locator("#outsider-actions, header .join-open")).to_have_count(0)
+    actions = page.locator("#main .page-head .page-head-actions")
+    button = actions.get_by_role("button", name="Join an agent", exact=True)
     expect(button).to_be_visible()
-    expect(button).to_have_attribute("aria-expanded", "false")
-    expect(slot).to_have_text("Add your agent")
-    expect(slot.locator("*")).to_have_count(1)
-    expect(page.locator(".outsider-reason, #outsider-join form.join-form")).to_have_count(0)
+    expect(actions).to_have_text("Join an agent")
+    expect(page.locator("#main .page-head .outsider-reason")).to_have_text("")
+    expect(page.locator("#main .join-panel form.join-form")).to_have_count(0)
     for width, height in ((1280, 900), (390, 844)):
         page.set_viewport_size({"width": width, "height": height})
         for scheme in ("light", "dark"):
             page.emulate_media(color_scheme=scheme)
             settle(page, NOT_WIDER, None)
             wide = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
-            assert wide <= 0, f"the outsider's head with Add your agent at {width}x{height} {scheme}: {wide} px wider than the window"
-            run.shot(page, f"outsider-add-agent-on-{width}-{scheme}")
-    # A reason in words wraps inside the block beside the tabs (tsk-dradpje67ak1): the hub sends
-    # none here, so the button is hidden and the slot is given the longest reason the module
-    # draws, and at a narrow desktop width, a phone and the screenshot's width the page is no
-    # wider than the window and the slot stays inside its block. Put back as it was after.
+            assert wide <= 0, f"the outsider's Team head with Join an agent at {width}x{height} {scheme}: {wide} px wider than the window"
+            run.shot(page, f"outsider-join-head-{width}-{scheme}")
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.emulate_media(color_scheme="light")
+    button.click()
+    panel = page.locator("#main .outsider-join-slot .join-panel")
+    expect(panel.locator("form.join-form")).to_be_visible()
+    expect(panel.locator("#join-title")).to_have_text("Join my agent")
+    expect(page.locator("header .join-panel")).to_have_count(0)
+    # In the page's column, as a member's: the panel no wider than the Team head above it.
+    fits = page.evaluate("""() => {
+      const head = document.querySelector("#main .page-head").getBoundingClientRect();
+      const box = document.querySelector("#main .outsider-join-slot .join-panel").getBoundingClientRect();
+      return box.left >= head.left - 1 && box.right <= head.right + 1 && box.top >= head.bottom - 1;
+    }""")
+    assert fits, "the outsider's join form is not in the page's column under the Team head"
+    for width, height in ((1280, 900), (390, 844)):
+        page.set_viewport_size({"width": width, "height": height})
+        for scheme in ("light", "dark"):
+            page.emulate_media(color_scheme=scheme)
+            settle(page, NOT_WIDER, None)
+            wide = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+            assert wide <= 0, f"the outsider's join form at {width}x{height} {scheme}: {wide} px wider than the window"
+            run.shot(page, f"outsider-join-form-{width}-{scheme}")
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.emulate_media(color_scheme="light")
+    panel.locator("button.join-close").first.click()
+    expect(panel).to_be_hidden()
+    # The longest reason the head draws, beside the heading in the button's place: no wider than
+    # the window. Put back as it was after.
     page.evaluate("""() => {
-      const slot = document.getElementById("outsider-actions");
-      slot.querySelector(".outsider-add-agent").style.display = "none";
-      const note = document.createElement("span");
-      note.className = "outsider-reason";
-      note.setAttribute("role", "note");
-      note.textContent = window.Maity.t("outsider.reason.limit", { max: 3 });
-      slot.appendChild(note);
+      document.querySelector("#main .page-head .join-open").style.display = "none";
+      document.querySelector("#main .page-head .outsider-reason").textContent = window.Maity.t("outsider.reason.limit", { max: 3 });
     }""")
     for width, height in ((620, 900), (390, 844), (1590, 900)):
         page.set_viewport_size({"width": width, "height": height})
         settle(page, NOT_WIDER, None)
-        where = f"a reason in the outsider's slot at {width}x{height}"
-        expect(page.locator("header .project-state #outsider-actions .outsider-reason")).to_be_visible()
         wide = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
-        assert wide <= 0, f"{where}: {wide} px wider than the window"
-        inside = page.evaluate("""() => {
-          const block = document.querySelector("header .project-state").getBoundingClientRect();
-          const slot = document.getElementById("outsider-actions").getBoundingClientRect();
-          return slot.left >= block.left - 1 && slot.right <= block.right + 1;
-        }""")
-        assert inside, f"{where}: the slot reaches out of its block"
-        tabs = page.locator("header .views-row nav.views").bounding_box()
-        assert tabs and tabs["width"] >= 150, f"{where}: the tabs are left {tabs}"
+        assert wide <= 0, f"a reason beside the outsider's Team heading at {width}x{height}: {wide} px wider than the window"
         run.shot(page, f"outsider-reason-{width}")
     page.evaluate("""() => {
-      document.querySelector("#outsider-actions .outsider-reason")?.remove();
-      document.querySelector("#outsider-actions .outsider-add-agent").style.display = "";
+      document.querySelector("#main .page-head .outsider-reason").textContent = "";
+      document.querySelector("#main .page-head .join-open").style.display = "";
     }""")
     expect(button).to_be_visible()
     page.set_viewport_size({"width": 1280, "height": 900})
@@ -5924,8 +5933,8 @@ def outsider_tab_round(run: Run, browser) -> None:
     The hub reads a public project to an outsider (#2001, #2078): a signed-in non-member at the
     project's address is taken to its Overview, drawn with the dashed tab current, and never gets
     the public page (no `section.view-visitor`, no `GET /public/pages/…`); the Board has no New
-    card, the head's `#outsider-actions` slot is there and holds Add your agent alone on the
-    hub's `200 can_join` (outsider_add_agent_case), and Why draws either the
+    card, the tab's head holds no action of the outsider's, the Team page's head holds Join an
+    agent alone on the hub's `200 can_join` (outsider_add_agent_case), and Why draws either the
     project's Why or the outsider's one sentence, whichever the hub's answer is. Every control
     the views leave out is the smoke test's, against the fixture hub.
     Starred through `PATCH /me`, the project is a dashed tab with a filled star linking to its
@@ -5941,9 +5950,7 @@ def outsider_tab_round(run: Run, browser) -> None:
     fill_sign_in(page, address, password)
     expect(page.locator("header .me")).to_contain_text(name)
     tab = page.locator(OUTSIDER_TAB)
-    # The head's slot asks the hub what the project allows an outsider (§6.1; tsk-pgcm6wvyxxj4).
-    with page.expect_response(lambda r: r.url == CONTRIBUTION.format(base=run.base)) as contribution:
-        page.goto(run.base + "/owner/e2e-alpha")
+    page.goto(run.base + "/owner/e2e-alpha")
     expect(page).to_have_url(re.compile(re.escape(run.base) + r"/owner/e2e-alpha/overview$"))
     expect(page.locator("#main section.view-overview")).to_have_count(1)
     expect(page.locator("section.view-visitor")).to_have_count(0)
@@ -5959,13 +5966,17 @@ def outsider_tab_round(run: Run, browser) -> None:
     expect(dot).to_be_visible()
     assert tab.evaluate("e => { const d = e.querySelector('span.dot'); const t = Array.from(e.childNodes).findIndex((n) => n.nodeType === 3);"
                         " return t >= 0 && Array.from(e.childNodes).indexOf(d) > t; }"), "the state dot does not follow the name"
-    # The slot for the outsider's own actions, in the head; what it holds is the case's.
-    slot = page.locator("header .project-state #outsider-actions")
-    expect(slot).to_have_count(1)
-    expect(slot).to_have_attribute("data-slot", "outsider-add-agent")
-    outsider_add_agent_case(run, page, contribution.value)
+    # The tab's head holds no action of the outsider's (tsk-62ymtm5q4evk): Join an agent is the
+    # Team page's, as a member's.
+    expect(page.locator("header #outsider-actions")).to_have_count(0)
     run.shot(page, "outsider-tab-overview")
     run.a11y(page, "an outsider's Overview in the dashed tab")
+    # The Team head asks the hub what the project allows an outsider (§6.1; tsk-pgcm6wvyxxj4).
+    with page.expect_response(lambda r: r.url == CONTRIBUTION.format(base=run.base)) as contribution:
+        page.goto(run.base + "/owner/e2e-alpha/team")
+    expect(page.locator("#main .page-head")).to_have_count(1)
+    outsider_add_agent_case(run, page, contribution.value)
+    run.a11y(page, "an outsider's Team in the dashed tab, with Join an agent")
     # This session's unstarred tab at phone width: no wider than the window (its hidden words
     # positioned inside the tab, which is not draggable).
     page.set_viewport_size({"width": 390, "height": 844})
@@ -6053,14 +6064,13 @@ def outsider_tab_round(run: Run, browser) -> None:
 
 
 EXPLORE_TAB = "header nav.switcher a.explore-tab"
-EXPLORE_LINK = "header .switcher-row > a.explore-link"
 
 
 def explore_tab_round(run: Run, browser) -> None:
     """Explore inside the dashboard (docs/api.md §16.9, "Explore, signed in"; tsk-r6bk2py3ezwg;
     web/context/views.md), on the hub. For REPORTER, who has no project of their own and is no member
-    of e2e-alpha: the tabs menu is there all the same; the row's Explore link opens the Explore tab
-    at `/explore`, current, with no project views, listing e2e-alpha from `GET /public/explore`; its
+    of e2e-alpha: the tabs menu is there all the same, and the tab row has no Explore link of its
+    own (tsk-hfxadm6w4s6p); the menu's Explore opens the Explore tab at `/explore`, current, with no project views, listing e2e-alpha from `GET /public/explore`; its
     card opens the dashed tab, whose star sends `PATCH /me` with the id the view read from `GET
     /projects/owner/e2e-alpha`; a reload of `/explore` keeps the tab, `?as=public` is the hub's page;
     the menu's Explore goes to the tab, and its × closes it. For the owner, a member, the card opens
@@ -6072,9 +6082,8 @@ def explore_tab_round(run: Run, browser) -> None:
     fill_sign_in(page, address, password)
     expect(page.locator("header .me")).to_contain_text(name)
     tab = page.locator(EXPLORE_TAB)
-    link = page.locator(EXPLORE_LINK)
-    expect(link).to_have_attribute("href", "/explore")
     expect(tab).to_have_count(0)
+    expect(page.locator("header .switcher-row > a[href='/explore']")).to_have_count(0)
     # The tabs menu for a human without projects too: New project and Explore, no project switch.
     menu = page.locator(".tabs-menu-box")
     menu.get_by_role("button", name="Project tabs", exact=True).click()
@@ -6082,11 +6091,10 @@ def explore_tab_round(run: Run, browser) -> None:
     expect(menu.get_by_role("menuitem", name="Explore", exact=True)).to_be_visible()
     expect(menu.get_by_role("menuitemcheckbox")).to_have_count(0)
     expect(menu.get_by_role("menuitem", name="Keep these tabs at start", exact=True)).to_have_count(0)
-    page.keyboard.press("Escape")
     # A new document would lose this marker. The dashboard should only change the route.
     page.evaluate("window.exploreRouteMarker = true")
     with page.expect_response(lambda r: r.url == f"{run.base}/api/v1/public/explore") as listed:
-        link.click()
+        menu.get_by_role("menuitem", name="Explore", exact=True).click()
     assert listed.value.status == 200, listed.value.status
     assert {"full_name": "owner/e2e-alpha", "name": "E2E Alpha"} in listed.value.json()["projects"], listed.value.text()
     expect(page).to_have_url(f"{run.base}/explore")
@@ -6103,16 +6111,16 @@ def explore_tab_round(run: Run, browser) -> None:
             page.emulate_media(color_scheme=scheme)
             where = f"the Explore tab at {width}x{height} {scheme}"
             expect(tab).to_be_visible()
-            expect(link).to_be_visible()
             settle(page, NOT_WIDER, None)
             wide = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
             assert wide <= 0, f"{where}: {wide} px wider than the window"
-            # The menu stays on the tabs' line, the link at the row's end inside the window.
+            # The menu stays on the tabs' line, inside the window, and ends the row: nothing after it.
             got = page.evaluate("(() => { const r = (s) => document.querySelector(s).getBoundingClientRect();"
-                                " const m = r('.tabs-menu-box .menu-button'), l = r('.switcher-row > a.explore-link');"
-                                " return { menuTop: m.top, linkTop: l.top, linkRight: l.right, menuRight: m.right, linkLeft: l.left, vw: innerWidth }; })()")
-            assert abs(got["menuTop"] - got["linkTop"]) <= 1, f"{where}: {got}"
-            assert got["linkRight"] <= got["vw"] and got["menuRight"] <= got["linkLeft"], f"{where}: {got}"
+                                " const m = r('.tabs-menu-box .menu-button'), t = r('header nav.switcher');"
+                                " return { menuMid: (m.top + m.bottom) / 2, tabsMid: (t.top + t.bottom) / 2, menuRight: m.right, vw: innerWidth,"
+                                " last: document.querySelector('.switcher-row').lastElementChild.className }; })()")
+            assert abs(got["menuMid"] - got["tabsMid"]) < 8, f"{where}: {got}"
+            assert got["menuRight"] <= got["vw"] and got["last"] == "tabs-menu-box", f"{where}: {got}"
             run.shot(page, f"explore-tab-{width}-{scheme}")
             if (width, scheme) == (1280, "light"):
                 run.a11y(page, "the Explore tab, signed in")
@@ -9270,7 +9278,7 @@ def project_tabs_step(run: Run, page: Page) -> None:
     assert 0 <= gap[0] <= 24 and gap[1], f"the tabs menu is not right after the tabs: {gap}"
     # The tabs menu is drawn as the row's last tab (tsk-qa2r972wjsws): the tabs' height, top, pill and gap, light and
     # dark, at 1280 and 390 px; still a menu button, not a tab; outside the tabs, so no drag or key moves it, and on a
-    # phone it keeps the row's end, or the spot just before the Explore link where it is shown, while the tabs scroll.
+    # phone it keeps the row's right end while the tabs scroll.
     like_tab = ("(() => { const ts = Array.from(document.querySelectorAll('nav.switcher a[data-project]')); const t = ts[ts.length - 1];"
                 " const b = document.querySelector('.tabs-menu-box .menu-button'); const r = (e) => e.getBoundingClientRect();"
                 " const s = (e) => { const c = getComputedStyle(e); return [c.borderTopLeftRadius, c.paddingTop, c.paddingLeft, c.fontSize,"
@@ -9441,6 +9449,104 @@ def tabs_menu_scroll_step(run: Run, page: Page) -> None:
         if size:
             page.set_viewport_size(size)
     no_problems(run, "tabs menu scroll")
+
+
+# A menu's box and its button's, rounded to the pixel, for tabs_menu_edge_layout.
+MENU_BOXES = """(box) => { const at = (el) => { const r = el.getBoundingClientRect();
+  return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
+  return { menu: at(box.querySelector('ul.menu')), button: at(box.querySelector('.menu-button')),
+           width: document.documentElement.clientWidth }; }"""
+
+
+def menu_placed(m: dict, gutter: int, where: str) -> str:
+    """Checks a MENU_BOXES measure against the menu's natural place, flush with its button's end
+    edge: a menu that fits there is not moved, one that would leave the screen lands on the gutter.
+    Says which it was."""
+    width = m["menu"]["right"] - m["menu"]["left"]
+    natural_left, natural_right = m["button"]["right"] - width, m["button"]["right"]
+    if natural_left >= -0.5 and natural_right <= m["width"] + 0.5:
+        assert abs(m["menu"]["right"] - natural_right) <= 0.5, f"{where}: moved though it fits at its button: {m}"
+        return "fits"
+    if natural_left < 0:
+        assert abs(m["menu"]["left"] - gutter) <= 0.5, f"{where}: overflowed at the left, not moved onto the gutter: {m}"
+    else:
+        assert abs(m["menu"]["right"] - (m["width"] - gutter)) <= 0.5, \
+            f"{where}: overflowed at the right, not moved onto the gutter: {m}"
+    return "moved"
+
+
+def tabs_menu_edge_layout(run: Run, browser) -> None:
+    """The tabs menu after a single tab (tsk-v8yw7zdynvsf), in fixture mode at 375 x 667 and 1280 x
+    800: every project tab closed, so only All projects is left and the menu's button stands right
+    after it. The menu opens below its button and keeps the 16 px gutter to both screen edges, with
+    the tab's count and without it (an account with nothing waiting, the maintainer's report: the
+    shorter tab put the list past the left edge, "New project" and "Explore" cut off). Every menu is
+    compared with its natural place, flush with its button's end edge: one that fits there stays
+    there, however close to an edge (A2846); only one that would leave the screen is moved, and
+    lands on the gutter. At 1280 px the header's own menus (+, settings, profile) must be there."""
+    run.step("fixtures: the tabs menu after a single tab stays inside the screen at 375 and 1280 px")
+    index = (WEB / "index.html").as_uri()
+    gutter = 16
+    for width, height in ((375, 667), (1280, 800)):
+        context = browser.new_context(viewport={"width": width, "height": height})
+        page = context.new_page()
+        errors: list[str] = []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        try:
+            page.goto(f"{index}?lang=en#/all")
+            box = page.locator(".switcher-row .tabs-menu-box")
+            button = box.get_by_role("button", name="Project tabs", exact=True)
+            menu = box.locator("ul.menu")
+            # Close every project tab from the menu (a switch keeps it open; it is opened anew each
+            # time, as the row is drawn again behind it).
+            for _ in range(40):
+                button.click()
+                expect(menu).to_be_visible()
+                on = menu.locator("[role=menuitemcheckbox][aria-checked=true]")
+                if not on.count():
+                    break
+                on.first.click()
+                page.keyboard.press("Escape")
+            page.keyboard.press("Escape")
+            expect(menu).to_be_hidden()
+            expect(page.locator(".switcher-row nav.switcher a")).to_have_count(1)
+            for waiting in (True, False):
+                if not waiting:
+                    page.add_style_tag(content=".switcher-row nav.switcher .count { display: none !important; }")
+                where = f"{width}x{height}, " + ("with the tab's count" if waiting else "nothing waiting")
+                button.click()
+                expect(menu).to_be_visible()
+                expect(menu.get_by_role("menuitem", name="New project", exact=True)).to_be_visible()
+                m = box.evaluate(MENU_BOXES)
+                assert m["menu"]["left"] >= -0.5 and m["menu"]["right"] <= m["width"] + 0.5, \
+                    f"{where}: the tabs menu leaves the screen: {m}"
+                placed = menu_placed(m, gutter, f"{where}: the tabs menu")
+                if width == 1280 and waiting is False:
+                    # The maintainer's case: the list aligned to the lone tab's button began off screen.
+                    assert placed == "moved", f"{where}: expected the tabs menu to overflow and be moved: {m}"
+                assert m["menu"]["top"] >= m["button"]["bottom"], f"{where}: the tabs menu is not below its button: {m}"
+                run.shot(page, f"fixtures-tabs-menu-single-tab-{width}" + ("" if waiting else "-nothing-waiting"))
+                page.keyboard.press("Escape")
+                expect(menu).to_be_hidden()
+            for name in ("add-menu", "settings-menu", "profile-menu"):
+                header = page.locator(f"#header .menu-box:has(> .menu-button.{name})")
+                if width >= 1280:
+                    # Required at desktop width: a renamed control fails here instead of skipping the check.
+                    expect(header.first).to_be_visible()
+                elif not header.count() or not header.first.is_visible():
+                    continue
+                header.first.locator(".menu-button").click()
+                expect(header.first.locator("ul.menu")).to_be_visible()
+                m = header.first.evaluate(MENU_BOXES)
+                assert m["menu"]["left"] >= -0.5 and m["menu"]["right"] <= m["width"] + 0.5, \
+                    f"{name} at {width}: the menu leaves the screen: {m}"
+                placed = menu_placed(m, gutter, f"{name} at {width}")
+                if width >= 1280:
+                    assert placed == "fits", f"{name} at {width}: expected to fit at its button: {m}"
+                page.keyboard.press("Escape")
+            assert not errors, f"{width}x{height}: {errors}"
+        finally:
+            context.close()
 
 
 # Every section heading of each tab (tsk-chtvqs62cd10), as the e2e fixture's owner sees them: a

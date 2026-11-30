@@ -122,7 +122,8 @@ window.Maity = window.Maity || {};
 
   function linkItem(l) {
     const url = l.kind === "url" ? l.url : l.forge_url;
-    const safe = typeof url === "string" && /^https:\/\//.test(url);
+    // Through safeUrl first: one refused URL (a hidden character) is text, never a throw from h().
+    const safe = M.dom.safeUrl(url) !== null;
     const words = l.kind === "url" ? (l.label || url) : forgeWords(l, url);
     return h("li", null, safe ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, words) : h("span", null, words));
   }
