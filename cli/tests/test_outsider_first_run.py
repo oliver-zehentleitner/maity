@@ -116,6 +116,28 @@ def test_outside_a_clone_a_link_is_no_joined_identity(outside: Path, tmp_path: P
     assert str(elsewhere) not in str(info.value) and "agent-z" not in str(info.value)
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0,
+    reason="POSIX modes; root reads any directory",
+)
+def test_outside_a_clone_an_unreadable_entry_is_left_out(outside: Path) -> None:
+    """A directory under the state home this user may not read is no identity of the hint,
+    and the refusal stays the one outside a clone, not a bare Permission denied (A2980)."""
+    joined = _identity(state.identity_dir("hub.example", "agent-b"))
+    locked = _identity(outside, "locked")
+    deeper = _identity(outside, "other.example", "agent-c")
+    os.chmod(locked, 0)
+    os.chmod(deeper.parent, 0)
+    try:
+        with pytest.raises(state.NotInClone) as info:
+            state.resolve_state_dir()
+        assert f"its identity is in {joined}" in str(info.value)
+        assert state.other_hub_hosts("elsewhere.example") == ["hub.example"]
+    finally:
+        os.chmod(locked, 0o700)
+        os.chmod(deeper.parent, 0o700)
+
+
 def test_join_outside_a_clone_ends_with_the_export_line_and_the_hint_works(
     outside: Path,
     fake: fakehub.FakeHub,

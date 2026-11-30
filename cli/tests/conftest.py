@@ -177,6 +177,8 @@ def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("MAITY_STATE_DIR", raising=False)
     # Nor the shell's state home: the refusal outside a clone lists the identities there.
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+    # Its Windows counterpart, in the test's home (review A2980 of #2313).
+    monkeypatch.setenv("LOCALAPPDATA", str(home / "AppData" / "Local"))
     # Nor a placement of the shell's: a test that wants one sets it (`placed`).
     monkeypatch.delenv("MAITY_PLACEMENT", raising=False)
     monkeypatch.delenv("MAITY_GIT_PRIVATE", raising=False)

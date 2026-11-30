@@ -264,24 +264,21 @@ def other_hub_hosts(hub_host: str) -> list[str]:
     `<host>/<handle>`, as a join derives it, or directly below as `join` recommends, where its
     `state.json` names the hub. An identity elsewhere isn't seen from here."""
     root = _state_home() / "maity"
-    if not root.is_dir():
-        return []
     hosts: set[str] = set()
-    for entry in root.iterdir():
-        if not entry.is_dir():
-            continue
+    for entry in _subdirs(root):
         if _holds_credential(entry):
             hosts.add(host_dir(_hub_host_of(entry)))
-        elif any(_holds_credential(identity) for identity in entry.iterdir() if identity.is_dir()):
+        elif any(_holds_credential(identity) for identity in _subdirs(entry)):
             hosts.add(entry.name)
     return sorted(hosts - {host_dir(hub_host), ""})
 
 
 def _holds_credential(state_dir: Path) -> bool:
-    """`has_credential` for a hint: a linked identity is no joined one here, not an error."""
+    """`has_credential` for a hint: a linked identity is no joined one here, and one it may not
+    read is left out, not an error (review A2980 of #2313)."""
     try:
         return has_credential(state_dir)
-    except StateError:
+    except (StateError, OSError):
         return False
 
 
