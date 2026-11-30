@@ -1790,6 +1790,8 @@
   "invite.no_registration": "This hub does not create new accounts: sign in with an account you have, or ask {who} for another way in.",
   "invite.none": "No invitations in the last 30 days.",
   "invite.not_created": "Not created: {reason}",
+  "invite.not_in_good_standing": "This session's sign-in is not confirmed yet, so it accepts no invitation. Finish signing in: confirm this session in {sessions} from a device you signed in on earlier, or sign in again with your password.",
+  "invite.not_in_good_standing.sessions": "your sessions",
   "invite.not_joined": "Not joined: {reason}",
   "invite.not_revoked": "Not revoked: {reason}",
   "invite.not_you": "Not you? Sign out",
