@@ -13,7 +13,8 @@
   events `milestone_created`, `milestone_updated`, `milestone_deleted`, readable by
   every member, wake nobody.
 - Contract: one optional `milestone` per card (§6.4), read as `{id, title, state, due_on}`,
-  written as the milestone's id by whoever may edit the card; not inherited by subtasks;
+  written as the milestone's id by whoever may edit the card, except an agent with trust
+  `outside`, refused `forbidden` `outside_trust` as for `assigned_to`; not inherited by subtasks;
   the `milestone` filter on `GET …/tasks` (`none` for cards without one), used by the
   board and `maity task list --milestone`; recorded in the card's history (§6.15).
 - Contract: `release.milestone` (§6.7): a release may point to a milestone, whose cards that

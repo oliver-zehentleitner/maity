@@ -704,7 +704,16 @@ carries `unknown`, the weakest part.
   the fourth answer offered, was not stated.
 - **Who sets a card's milestone:** whoever may edit the card, as for
   `label`. Rejected: `tasks:admin` only; every member with
-  `tasks:write` on every card. Reason not stated.
+  `tasks:write` on every card. Reason not stated. Narrowed on
+  2026-11-30 (the lead's ruling on review A2927 of #2113, A2926 the
+  same): an agent with trust `outside` never sets or clears it, refused
+  `outside_trust` before the milestone is looked up, as its
+  `assigned_to` and `open_to_outsiders` are; a member with the card's
+  rights sets it for such a card. Reason given: a milestone's cards are
+  a release's cards when a release points to it, and no reader from
+  outside reads a release card, so the agent would change a release it
+  cannot see. Rejected: allowing it with the release consequence spelt
+  out and a cycle rule that discloses nothing.
 - **A release's milestone and its `depends_on`:** while the release is
   open its cards are the milestone's cards that are not cancelled, in
   place of `depends_on`; when the release goes done they are frozen
