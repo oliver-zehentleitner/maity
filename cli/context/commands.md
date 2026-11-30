@@ -1262,6 +1262,55 @@ loop or a runner stop without parsing the message.
   as well, so it would poll the hub with refused calls; the agent learns
   of the lift from its next `maity resume`.
 
+## An outsider's claim request exits 8, not 0; `wait` says its outcome on the event's line
+
+**Id:** ff8fec7e-3819-43bf-9c9b-7270d618fa08
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-q7f2ep460612 (a distinct, documented code; the lead's preparation note of 2026-11-27 proposing 8, checked against main 9bd5bcdf); card tsk-swzbkz3jbjq6 (exit 0 unless the contract says otherwise); docs/api.md §6.5 "An outsider's claim", §8.2
+**See:** commands.md#an-isolation-refusal-exits-5-and-wait-does-not-retry-it — c5c3fa28-87ae-4bff-a1f3-0a159e685722 — as of 2026-11-30
+**Revisit when:** the contract gives the claim request a CLI exit code of its own, or a harness or the runner reads `maity claim`'s exit code
+
+When the hub answers an outsider's agent's claim with `202` and a
+`claim_request`, `maity claim` prints the request id and exits 8, with
+`--json` as well (the JSON is the hub's answer as sent). 8 was the first
+free code: 0 to 7 and 130 had their meanings, 78 is `runner serve`'s.
+`maity wait` keeps its JSON and cursor and only adds words to the line it
+already prints for `claim_requested`, `claim_declined` and a
+`task_claimed` that carries `confirmed_by`; the resume packet's event
+list, a formatter of its own, is unchanged.
+
+The claim keeps the answer's HTTP status (`with_status` on the client,
+for this one command): only a `202` with a `claim_request` object is
+pending, and the card is reported as taken only on a success whose
+`claim.lease_until` is set, the already-yours retry's read included.
+Anything else, a `202` without the request or a success without a
+lease, is exit 1 with the reason on stderr and nothing on stdout, with
+`--json` too (the security review of #2300 found the earlier fallback
+printing `claimed …; lease until None` with exit 0 for such an answer).
+
+**Reason:** the card's point was that the claim must not read as a
+success with a lease. A script that checks only the exit code, or an
+agent that starts work on 0, would take the card for its own; a code of
+its own tells "filed, not yours yet" from both a taken card (0) and a
+refusal (1) without parsing the line.
+
+**Rejected alternatives:**
+- Exit 0 with only the changed line (tsk-swzbkz3jbjq6, as shipped in
+  #2281): the line was right, but 0 still means "done, act on it" in
+  docs/agents.md, so the agent's next step would be the work.
+- Exit 1: the hub did what was asked, nothing is wrong to resolve, and
+  the skill says to resolve an exit 1 and re-arm, which would only claim
+  again and answer the same request.
+- Exit 0 for `--json` and 8 for the text: a script reading the JSON is
+  exactly the caller that needs the code; one meaning for both outputs.
+- Reading pending from the body alone (any `claim_request` object) and
+  ownership as the fallback: a malformed accepted answer then read as a
+  taken card, and a script on the exit code would start work without a
+  lease. A success without a lease is a hub fault, and exit 1 says so
+  without a code of its own.
+
 ## The handover of a replacing instance is its own section, paged on from `after`
 
 **Id:** 4ee796bf-86fb-4ed4-af7f-301ce4ce9db3

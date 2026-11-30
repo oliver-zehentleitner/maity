@@ -667,11 +667,14 @@ class Client:
         raw: bytes | None = None,
         content_type: str | None = None,
         text: bool = False,
+        with_status: bool = False,
     ) -> Any:
         """Send one request; return the decoded JSON body. `path` is relative to /api/v1.
         `raw` sends those bytes as the body, as `content_type` (an image upload), instead of
         `body` as JSON; they are signed the same way. `text` takes an answer that is not JSON
-        (a route that answers Markdown) as a `Text` instead of refusing it."""
+        (a route that answers Markdown) as a `Text` instead of refusing it. `with_status`
+        returns `(status, body)` for a caller whose meaning depends on the success status (a
+        claim's `202`, docs/api.md §6.5)."""
         method = method.upper()
         if not path.startswith("/"):
             raise HubError(f"path must start with '/': {path!r}")
@@ -708,6 +711,8 @@ class Client:
             headers["Idempotency-Key"] = uuid.uuid4().hex
         url = f"{self.base}{full_path}" + (f"?{query_string}" if query_string else "")
         send = data if body is not None or raw is not None else None
+        read = _json_or_text if text else _json
+        handle = (lambda response: (response.status, read(response))) if with_status else read
         try:
             return self._send(
                 method,
@@ -718,7 +723,7 @@ class Client:
                 send,
                 headers,
                 timeout,
-                _json_or_text if text else _json,
+                handle,
             )
         except ValueError as exc:
             raise HubError(f"{method} {full_path}: the hub answered with invalid JSON") from exc
