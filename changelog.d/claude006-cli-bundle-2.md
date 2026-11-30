@@ -53,5 +53,5 @@
   (tsk-9466cn6bnbgz).
 - cli: the CLI tests no longer read the Codex home of whoever runs them (`CODEX_HOME`); new tests
   for a failed `pr edit`, `hub_for`, a Codex tag with a trailing newline, a failed look on the way
-  to the scratch, the live resend after a reconnect, and the scratchop import check run without
-  `site` (tsk-9466cn6bnbgz).
+  to the scratch, the live resend after a reconnect, a supervised OpenCode placement starting in
+  its clone, and the scratchop import check run without `site` (tsk-9466cn6bnbgz).
