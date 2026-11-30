@@ -45,6 +45,8 @@ FAKE_GH = textwrap.dedent(
     prs = json.loads((here / "prs.json").read_text())
     repo = (here / "repo.txt").read_text().strip()
     args = sys.argv[1:]
+    with open(here / "argv.txt", "a") as seen:
+        seen.write(" ".join(args) + "\\n")
     if args[:1] != ["api"]:
         sys.exit(3)
     args = args[1:]
@@ -509,6 +511,23 @@ class OverlapTest(unittest.TestCase):
                 self.assertIn(
                     f"cannot read an owner and a repository from origin's URL {url}", got.stderr
                 )
+
+    def test_a_credential_in_origins_url_reaches_neither_gh_nor_a_message(self) -> None:
+        """gh gets origin's host, owner and repository, never the URL, so a token in it is not in
+        gh's argv and the process list; a refusal prints the URL without it (tsk-wtypyywf2vv1)."""
+        prs = self.scenario()
+        self.set_origin("https://user:tok3n@github.com/acme/widgets.git")
+        got = self.run_check([prs[0]], "en")
+        self.assertEqual(got.returncode, 1, got.stderr)
+        self.assertEqual(got.stdout.splitlines(), ["#7 [a.txt]: CONFLICT in a.txt"])
+        argv = (self.bin / "argv.txt").read_text()
+        self.assertIn("repos/acme/widgets/pulls", argv)
+        self.assertNotIn("tok3n", argv)
+        self.set_origin("https://user:tok3n@github.com/extra/acme/widgets")
+        got = self.run_check([prs[0]], "en")
+        self.assertEqual(got.returncode, 2, got.stdout)
+        self.assertIn("origin's URL https://github.com/extra/acme/widgets", got.stderr)
+        self.assertNotIn("tok3n", got.stdout + got.stderr)
 
     def test_the_list_comes_from_origins_host(self) -> None:
         """gh is asked origin's host, whatever GH_HOST says: another server with an empty list of
