@@ -70,17 +70,28 @@ def test_an_outsiders_claim_says_a_request_was_filed_and_who_confirms(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The `202` of an outsider's claim (docs/api.md §6.5): a claim request, no card, no
-    lease; the line says so and who decides, never `lease until None`."""
+    lease; the line says so and who decides, never `lease until None`, and the command exits
+    8 (tsk-q7f2ep460612), with --json as well, the JSON as the hub sent it."""
     waiting = {"id": "clr-7k2m", "member_id": "agt-x", "instance": "a1", "requested_at": "T0"}
     card = {"id": "tsk-0004", "status": "open", "claim": None, "claim_request": waiting}
     answer(fake, "POST", f"{TASK}/claim", card, status=202)
-    assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_OK
+    assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_PENDING == 8
     out = capsys.readouterr().out
-    assert out.startswith("claim request clr-7k2m filed for tsk-0004; the card is not yours yet")
+    assert out.startswith(
+        "claim request clr-7k2m filed for tsk-0004; it waits for a confirmation, and the card "
+        "is not yours yet"
+    )
     assert "a person of the project confirms or declines it" in out
-    assert "lease" not in out
-    assert cli.main(["claim", "tsk-0004", "--json"]) == cli.EXIT_OK
+    assert "lease" not in out and "claimed" not in out
+    assert cli.main(["claim", "tsk-0004", "--json"]) == cli.EXIT_PENDING
     assert json.loads(capsys.readouterr().out) == card
+
+
+def test_the_exit_codes_stay_distinct() -> None:
+    """Exit 8 is the pending claim request's alone: no other code of the CLI means it."""
+    codes = [v for k, v in vars(cli).items() if k.startswith("EXIT_")]
+    assert len(codes) == len(set(codes))
+    assert cli.EXIT_PENDING == 8
 
 
 def test_claim_sends_the_reason(joined: Path, fake: fakehub.FakeHub) -> None:

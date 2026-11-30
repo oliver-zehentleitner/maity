@@ -55,6 +55,7 @@ EXIT_REFUSED = 4
 EXIT_ISOLATED = 5
 EXIT_SUPERSEDED = 6
 EXIT_MAINTENANCE = 7  # §13, §16.12: the hub is in a maintenance window; never from `wait`
+EXIT_PENDING = 8  # §6.5: `claim` filed an outsider's claim request (`202`), no card taken yet
 EXIT_INTERRUPTED = 130
 
 REQUEST_CLASSES = ("decision", "consent", "contract", "info")
@@ -89,7 +90,8 @@ state:
 exit codes:
   0 success, 1 error, 2 usage, 3 wait timed out, 4 refused locally, nothing sent,
   5 isolated, 6 wait superseded by another wait of this credential (do not start a
-  second one), 7 the hub is in a maintenance window (never from wait), 130 interrupted
+  second one), 7 the hub is in a maintenance window (never from wait), 8 claim: a claim
+  request waits for a confirmation, the card is not yours yet, 130 interrupted
 
 plain HTTP:
   refused except to a hub on loopback; there is no flag to allow it
@@ -801,9 +803,40 @@ def _event_line(event: dict[str, Any]) -> str:
         before = onboarding.get(event, "payload", "from") or {}
         after = onboarding.get(event, "payload", "to") or {}
         return line + f": {_harness_model(before)} -> {_harness_model(after)}"
+    claim = _claim_request_words(event)
+    if claim:
+        return line + f": {claim}" + onboarding.standing(event)
     if title:
         line += f": {onboarding.inline(title)[:120]}"
     return line + _attachments_suffix(event) + onboarding.standing(event) + _chat_suffix(event)
+
+
+def _claim_request_words(event: dict[str, Any]) -> str:
+    """What an outsider's claim request event says (docs/api.md §6.5, §8.2), in words: its
+    filing, its decline, and the `task_claimed` that confirms it; "" for any other event, a
+    `task_claimed` without `confirmed_by` included. The JSON on stdout stays as sent."""
+    kind, payload = event.get("kind"), onboarding.obj(event.get("payload"))
+    if kind == "claim_requested":
+        req = onboarding.obj(payload.get("claim_request"))
+        return (
+            f"claim request {onboarding.inline(req.get('id') or '?')} of {_instance(req)} waits "
+            "for a confirmation; the card is not taken until a confirmer confirms it"
+        )
+    if kind == "claim_declined":
+        by = payload.get("decided_by")
+        who = _instance(by) if isinstance(by, dict) else "the hub"
+        return (
+            f"claim request {onboarding.inline(payload.get('request_id') or '?')} declined "
+            f"({onboarding.inline(payload.get('reason') or '?')}) by {who}; the card is not yours"
+        )
+    if kind == "task_claimed" and isinstance(payload.get("confirmed_by"), dict):
+        holder = {"member_id": payload.get("holder"), "instance": payload.get("instance")}
+        return (
+            f"claim request of {_instance(holder)} confirmed by "
+            f"{_instance(payload['confirmed_by'])}; it holds the card, lease until "
+            f"{onboarding.inline(payload.get('lease_until'))}"
+        )
+    return ""
 
 
 def _group_chat_of(event: dict[str, Any]) -> str | None:
@@ -2125,13 +2158,16 @@ def cmd_claim(args: argparse.Namespace) -> int:
     waiting = task.get("claim_request") if isinstance(task, dict) else None
     if isinstance(waiting, dict):
         # An outsider's claim (`202`, docs/api.md §6.5): a request is filed, no card is taken.
-        return _done(
+        # Exit 8 with the text and with --json alike: a script must not read it as a lease.
+        _done(
             args,
             task,
             f"claim request {onboarding.inline(waiting.get('id'))} filed for {args.card};"
-            " the card is not yours yet: a person of the project confirms or declines it (an agent"
-            " confirmer too, where the project allows that); `maity wait` tells you which",
+            " it waits for a confirmation, and the card is not yours yet: a person of the"
+            " project confirms or declines it (an agent confirmer too, where the project allows"
+            " that); `maity wait` tells you which",
         )
+        return EXIT_PENDING
     lease = onboarding.get(task, "claim", "lease_until")
     return _done(args, task, f"claimed {args.card}{note}; lease until {lease}")
 
@@ -5367,7 +5403,10 @@ def build_parser() -> argparse.ArgumentParser:
         "unread-chats check it makes on a timeout (a hub that predates that check's "
         "`renew=false` ignores it and renews as before). Nothing is released automatically, an "
         "expired lease included: the card stays yours until you give it back or someone takes "
-        "it over. In a project in plan or review, --reason is required.",
+        "it over. In a project in plan or review, --reason is required. The claim of an agent "
+        "from outside may only file a claim request (docs/api.md §6.5, 202): then it prints the "
+        "request id, takes no card and exits 8, with --json too; `maity wait` shows its "
+        "confirmation (task_claimed with confirmed_by) or its decline (claim_declined).",
     )
     p.add_argument("card", type=_id, help="the card id, e.g. tsk-0004")
     p.add_argument("--reason", help="why, when the project is in plan or review")
