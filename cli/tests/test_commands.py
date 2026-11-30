@@ -94,8 +94,64 @@ def test_the_exit_codes_stay_distinct() -> None:
     assert cli.EXIT_PENDING == 8
 
 
+@pytest.mark.parametrize(
+    ("status", "card", "what"),
+    [
+        (202, {"id": "tsk-0004", "status": "open", "claim": None}, "202 and no claim request"),
+        (202, {"id": "tsk-0004", "claim_request": "clr-1"}, "202 and no claim request"),
+        (202, {"id": "tsk-0004", "claim": {"lease_until": "T1"}}, "202 and no claim request"),
+        (200, {"id": "tsk-0004", "status": "open", "claim": None}, "200 and no lease"),
+        (200, {"id": "tsk-0004", "claim": {"holder": "agt-b"}}, "200 and no lease"),
+        (200, {"id": "tsk-0004", "claim_request": {"id": "clr-1"}}, "200 and no lease"),
+        (200, None, "200 and no lease"),
+    ],
+    ids=[
+        "202 open card",
+        "202 request no object",
+        "202 with a lease",
+        "200 claim null",
+        "200 no lease",
+        "200 request",
+        "200 empty",
+    ],
+)
+@pytest.mark.parametrize("as_json", [False, True], ids=["text", "json"])
+def test_an_answer_without_a_lease_or_request_never_reports_the_card_as_yours(
+    joined: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    status: int,
+    card: Any,
+    what: str,
+    as_json: bool,
+) -> None:
+    """A malformed accepted answer (tsk-q7f2ep460612, the security review of #2300): a `202`
+    without a `claim_request` object, or a success without a lease, is exit 1 with the reason
+    on stderr and nothing on stdout, never `claimed` or `lease until None`, text and JSON."""
+    answer(fake, "POST", f"{TASK}/claim", card, status=status)
+    argv = ["claim", "tsk-0004", *(["--json"] if as_json else [])]
+    assert cli.main(argv) == cli.EXIT_ERROR
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert f"the hub answered the claim of tsk-0004 with {what}" in err
+    assert "not reported as yours" in err
+    assert "claimed" not in err and "None" not in err
+
+
+def test_a_repeated_own_claim_without_a_lease_is_not_reported_as_yours(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    details = {"holder": "agt-b", "lease_until": "T2", "expired": False}
+    refusal = {"error": {"code": "already_claimed", "message": "held", "details": details}}
+    answer(fake, "POST", f"{TASK}/claim", refusal, status=409)
+    answer(fake, "GET", TASK, {"id": "tsk-0004", "claim": None})
+    assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
+    out, err = capsys.readouterr()
+    assert out == "" and "200 and no lease" in err
+
+
 def test_claim_sends_the_reason(joined: Path, fake: fakehub.FakeHub) -> None:
-    answer(fake, "POST", f"{TASK}/claim", {"id": "tsk-0004"})
+    answer(fake, "POST", f"{TASK}/claim", {"id": "tsk-0004", "claim": {"lease_until": "T1"}})
     assert cli.main(["claim", "tsk-0004", "--reason", "fixes the release blocker"]) == 0
     assert last(fake).json() == {"reason": "fixes the release blocker"}
 
@@ -103,7 +159,11 @@ def test_claim_sends_the_reason(joined: Path, fake: fakehub.FakeHub) -> None:
 def test_claim_json_prints_the_card(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    card = {"id": "tsk-0004", "status": "in_progress", "claim": {"holder": "agt-b"}}
+    card = {
+        "id": "tsk-0004",
+        "status": "in_progress",
+        "claim": {"holder": "agt-b", "lease_until": "T1"},
+    }
     answer(fake, "POST", f"{TASK}/claim", card)
     assert cli.main(["claim", "tsk-0004", "--json"]) == cli.EXIT_OK
     assert json.loads(capsys.readouterr().out) == card

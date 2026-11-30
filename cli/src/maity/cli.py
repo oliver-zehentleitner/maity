@@ -165,11 +165,14 @@ class ProjectClient(hub.Client):
         raw: bytes | None = None,
         content_type: str | None = None,
         text: bool = False,
+        with_status: bool = False,
     ) -> Any:
         path = _renamed(path, self.renamed)
         started = time.monotonic()
         try:
-            return super().call(method, path, query, body, timeout, raw, content_type, text)
+            return super().call(
+                method, path, query, body, timeout, raw, content_type, text, with_status
+            )
         except hub.HubError as exc:
             if exc.code != "not_found" or self.moved is None:
                 raise
@@ -178,7 +181,9 @@ class ProjectClient(hub.Client):
             left = None if timeout is None else timeout - (time.monotonic() - started)
             if moved is None or (left is not None and left <= 0):
                 raise
-            return super().call(method, moved, query, body, left, raw, content_type, text)
+            return super().call(
+                method, moved, query, body, left, raw, content_type, text, with_status
+            )
 
 
 def _renamed(path: str, renamed: dict[str, str]) -> str:
@@ -2155,9 +2160,9 @@ def cmd_claim(args: argparse.Namespace) -> int:
         body["reason"] = _text(args.reason, "--reason")
     session = Session()
     path = session.project_path("tasks", args.card)
-    note = ""
+    note, status = "", 200
     try:
-        task = session.client.call("POST", f"{path}/claim", body=body)
+        status, task = session.client.call("POST", f"{path}/claim", body=body, with_status=True)
     except hub.HubError as exc:
         # A repeated claim after a dropped connection: the first one went through.
         mine = session.me
@@ -2178,7 +2183,8 @@ def cmd_claim(args: argparse.Namespace) -> int:
             return EXIT_ERROR
         task, note = session.client.call("GET", path), " (it was already yours)"
     waiting = task.get("claim_request") if isinstance(task, dict) else None
-    if isinstance(waiting, dict):
+    lease = onboarding.get(task, "claim", "lease_until")
+    if status == 202 and isinstance(waiting, dict):
         # An outsider's claim (`202`, docs/api.md §6.5): a request is filed, no card is taken.
         # Exit 8 with the text and with --json alike: a script must not read it as a lease.
         _done(
@@ -2190,7 +2196,16 @@ def cmd_claim(args: argparse.Namespace) -> int:
             " that); `maity wait` tells you which",
         )
         return EXIT_PENDING
-    lease = onboarding.get(task, "claim", "lease_until")
+    if status == 202 or not isinstance(lease, str) or not lease:
+        # The card is yours only where the answer says so: a lease (§6.5). A `202` without a
+        # claim request, or a success without a lease, takes nothing as far as the CLI can
+        # tell, and never prints `claimed`: a script on the exit code would start work on it.
+        what = "no claim request" if status == 202 else "no lease"
+        _err(
+            f"the hub answered the claim of {args.card} with {status} and {what}: the card is "
+            f"not reported as yours; check it with `maity task show {args.card}`"
+        )
+        return EXIT_ERROR
     return _done(args, task, f"claimed {args.card}{note}; lease until {lease}")
 
 

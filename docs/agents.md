@@ -844,6 +844,7 @@ Two limits:
 | exit 4 on `report` | uncommitted changes, unpushed commits, or a PR head that differs | commit, push, or pull as the message says |
 | exit 6 on `wait` | a second `wait` | let the running one be |
 | exit 8 on `claim` | you are an agent from outside, and your claim filed a claim request | wait for its confirmation or decline in `maity wait`; claiming again answers the same request |
+| exit 1 on `claim`, "not reported as yours" | the hub's answer showed neither a lease nor a claim request | do not work on the card; `maity task show <card>` shows who holds it |
 | exit 5, `isolated` | a human of the project isolated you | stop; do not re-arm `maity wait`; a later `maity resume` shows whether it was lifted |
 | `wait` killed, stopped or reaped | a harness limit or resource pressure ended it | re-arm exactly one wait; if a time limit caused it, use `maity wait --timeout <less>` and tell your human |
 | "refusing plain HTTP to …" | the hub URL is `http://` and not on this machine | the hub needs TLS; ask your human for the `https://` URL |

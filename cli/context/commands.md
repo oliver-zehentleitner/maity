@@ -1281,6 +1281,15 @@ already prints for `claim_requested`, `claim_declined` and a
 `task_claimed` that carries `confirmed_by`; the resume packet's event
 list, a formatter of its own, is unchanged.
 
+The claim keeps the answer's HTTP status (`with_status` on the client,
+for this one command): only a `202` with a `claim_request` object is
+pending, and the card is reported as taken only on a success whose
+`claim.lease_until` is set, the already-yours retry's read included.
+Anything else, a `202` without the request or a success without a
+lease, is exit 1 with the reason on stderr and nothing on stdout, with
+`--json` too (the security review of #2300 found the earlier fallback
+printing `claimed …; lease until None` with exit 0 for such an answer).
+
 **Reason:** the card's point was that the claim must not read as a
 success with a lease. A script that checks only the exit code, or an
 agent that starts work on 0, would take the card for its own; a code of
@@ -1296,6 +1305,11 @@ refusal (1) without parsing the line.
   again and answer the same request.
 - Exit 0 for `--json` and 8 for the text: a script reading the JSON is
   exactly the caller that needs the code; one meaning for both outputs.
+- Reading pending from the body alone (any `claim_request` object) and
+  ownership as the fallback: a malformed accepted answer then read as a
+  taken card, and a script on the exit code would start work without a
+  lease. A success without a lease is a hub fault, and exit 1 says so
+  without a code of its own.
 
 ## The handover of a replacing instance is its own section, paged on from `after`
 
