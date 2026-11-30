@@ -147,6 +147,20 @@ window.Maity = window.Maity || {};
   }
   M.icons = { gear, bell, chat, lead, newGroup, writeProject, plus, close, expand, collapse, lock, star, compass, theme: themeIcon };
 
+  // A menu opens below its button, flush with its end edge (css: .menu): right for the header's menus
+  // at the right, not for a button near the other edge (the tabs menu after a short tab row). Only a
+  // list that would leave the screen is moved (--menu-shift) onto the 16 px gutter .menu's max-width
+  // leaves; one that fits stays put. Measured on every open, as --menu-top is (tsk-v8yw7zdynvsf).
+  const GUTTER = 16;
+  function keepOnScreen(list) {
+    const width = document.documentElement && document.documentElement.clientWidth;
+    if (!list.getBoundingClientRect || !width) return;
+    list.style.removeProperty("--menu-shift");
+    const r = list.getBoundingClientRect();
+    const shift = r.left < 0 ? GUTTER - r.left : r.right > width ? width - GUTTER - r.right : 0;
+    if (shift) list.style.setProperty("--menu-shift", Math.round(shift) + "px");
+  }
+
   // spec: { label (accessible name), face (nodes inside the button), items: [...],
   // listLabel (the list's name, when the button's label carries a state that changes) }
   M.menuButton = function (spec) {
@@ -204,6 +218,7 @@ window.Maity = window.Maity || {};
         append(list, h("li", { role: "none" }, el));
       });
       list.hidden = false;
+      keepOnScreen(list);
       // Where the list starts on screen, for the stylesheet: a menu in the sticky header does not
       // scroll away with the page, so a list longer than the room below it scrolls inside itself
       // (css: #header .menu, tsk-hhyccgssr2pr).
