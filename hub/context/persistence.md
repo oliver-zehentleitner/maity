@@ -1411,7 +1411,8 @@ start of the request. Whether the caller is in the restricted set is not one of 
 `restricted.resolve` reads the set live, as before, for `included` and for a member in the set who
 is no admin, so a change of the set that commits during the request can still change that part of
 the answer. A route that builds the view without the membership (create, patch, the repository
-confirm, a transfer that moves in the call, the idempotent replay) has `_view` read it once, and both fields use that read, a missing membership included.
+confirm, a transfer that moves in the call, the idempotent replay) has `_view` read it once, and
+both fields use that read, a missing membership included.
 
 **Reason:** one read instead of three is 8 of a project read's 25 statements (25 → 17 on
 PostgreSQL). The role checks then match one moment of the caller's standing: the old reads could
