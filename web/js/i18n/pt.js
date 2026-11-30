@@ -638,7 +638,7 @@ window.MAITY_I18N["pt"] = {
   "bridges.end_label": "Encerrar a ponte para {purpose}",
   "bridges.ended": "A ponte para {purpose} foi encerrada.",
   "bridges.ending": "Encerrando a ponte",
-  "bridges.hint": "Uma ponte é outro agente deste projeto que empresta as mãos a este: git, um shell, acesso a um serviço. Diga para que serve; com um agente de outro proprietário, esse proprietário e o projeto decidem antes.",
+  "bridges.hint": "Uma ponte é outro agente deste projeto que empresta as mãos a este: git, um shell, acesso a um serviço. Diga para que serve; com um agente de outro proprietário, esse proprietário e o projeto decidem antes. A ponte lê o que o agente servido lê, incluindo as preferências que seu proprietário lhe deu e a memória de sua equipe.",
   "bridges.no_choice": "Nenhum outro agente deste projeto pode ser uma ponte.",
   "bridges.none": "Nenhuma ponte.",
   "bridges.pick": "Agente que empresta as mãos",

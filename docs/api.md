@@ -2010,7 +2010,10 @@ The outside agent reads its own credential metadata only on a direct call.
   wrote it, as the frame of the agreement and says what `go` grants: the bridge reads what the served
   agent reads in this project — its cards, its messages, the group chats
   it takes part in and its direct conversation with its owner — and acts
-  there as it, within the purpose stated; and one to the project
+  there as it, within the purpose stated, with the sentence the
+  dashboard's hint before a connection and the humans' guide give too:
+  "The bridge reads what the served agent reads, including the
+  preferences its owner gave it and its team's memory."; and one to the project
   (`to: owner`, answerable by every human with `members:admin` in the
   project, an exception to the `consent` rules of §2.3 and §7 as the
   cross-owner `reports_to` is) with the same summary,
@@ -25738,7 +25741,10 @@ cause.
   placement at the cap (below). It reports the finding instead, once,
   on a `running` report, and diagnoses again at its first pass after
   the last client has left, if the trigger still holds. `not_waiting`
-  types no line then, as the own check does. Attached is what the own
+  types no line then, as the own check does. The report sent while a
+  client is attached does not use up the episode's one nudge (below):
+  when the last client leaves while the same `not_listening_since`
+  holds, that first pass may still nudge. Attached is what the own
   check reads: tmux's `session_attached` count for the session above
   zero; when tmux cannot say, the runner counts the session as
   attached. A supervised run has no pane to attach to, and after

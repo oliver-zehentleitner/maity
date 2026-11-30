@@ -1,3 +1,4 @@
-# The wheel build backend; editables for `pip install -e` without build isolation.
-hatchling>=1.25
+# The wheel build backend, the same exact pin as [build-system] in pyproject.toml (`make
+# lock-check` holds the two equal); editables for `pip install -e` without build isolation.
+hatchling==1.32.4
 editables

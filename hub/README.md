@@ -472,8 +472,9 @@ migrations, the schema checks and the notification tests run on MariaDB
 
 ### Dependencies
 
-`pyproject.toml` states what the hub needs (lower bounds). What CI tests
-and the image ships is pinned, with hashes, in `requirements/`:
+`pyproject.toml` states what the hub needs (lower bounds; only the build
+backend, hatchling, is pinned exactly). What CI tests and the image ships
+is pinned, with hashes, in `requirements/`:
 
 | File | Holds | Used by |
 |---|---|---|
@@ -500,11 +501,14 @@ The locking needs uv, in the pinned version:
 To bump: run `make lock-upgrade`, commit the five `.txt` files, and let CI
 prove the new set on SQLite, PostgreSQL, MariaDB, the wheel and the image
 in the pull request. `make lock-upgrade PACKAGE=<name>` bumps one package
-only. `build.in` and `tools.in` pin hatchling's floor, uv and pip-audit
-exactly: to move those, change the line there first, then run `make lock` (for uv, run it
-once more with the new uv, `make lock UV=<new uv>`, and `make lock-check`
-with it, since CI checks with the uv the file pins). A bump is its own pull
-request.
+only. `build.in` and `tools.in` pin hatchling, uv and pip-audit
+exactly, and `pyproject.toml`'s `[build-system]` names the same exact
+hatchling (`make lock-check` fails when the two differ), so a build from
+the sdist uses the backend the release was built with. To move those,
+change the line there first (hatchling in both files), then run `make lock`
+(for uv, run it once more with the new uv, `make lock UV=<new uv>`, and
+`make lock-check` with it, since CI checks with the uv the file pins). A
+bump is its own pull request.
 
 **Advisories.** The `audit` workflow (`.github/workflows/audit.yml`) runs
 pip-audit against all five files on every push to main, every pull request

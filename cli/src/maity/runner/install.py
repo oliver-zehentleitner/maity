@@ -124,9 +124,9 @@ def _as_runner(host: Host, argv: Sequence[str]) -> list[str]:
     return ["runuser", "-u", USER, "--", "env", f"HOME={HOME}", *host.maity(), *argv]
 
 
-def _toml_str(text: str) -> str:
+def toml_str(text: str) -> str:
     """A TOML basic string. Not `json.dumps`: it writes a character outside the BMP as a
-    surrogate pair, which TOML refuses."""
+    surrogate pair, which TOML refuses. `runner pair`'s starter configuration takes it too."""
     out = []
     for ch in text:
         if ch in ('"', "\\"):
@@ -146,11 +146,11 @@ def starter_config(url: str) -> str:
         f"# {CHECK_AS_RUNNER}\n"
         "# (every default: the same with --explain).\n"
         "[hub]\n"
-        f"url = {_toml_str(url)}\n"
-        f"state_dir = {_toml_str(str(STATE_DIR))}\n"
+        f"url = {toml_str(url)}\n"
+        f"state_dir = {toml_str(str(STATE_DIR))}\n"
         "\n"
         "[backend.local]\n"
-        f"workspaces = {_toml_str(str(WORKSPACES))}\n"
+        f"workspaces = {toml_str(str(WORKSPACES))}\n"
     )
 
 
