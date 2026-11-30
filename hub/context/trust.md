@@ -427,7 +427,7 @@ range looks none up. This runs only on a move to `done` of outsiders' work.
 **Evidence:** confirmed
 **Source:** card tsk-nvsxwd4tzzg9 (2026-11-24) and the lead's ruling on it (seq 209840): `review`, not `open`; the claim stays and the own approvals decide again; a trust-based rule. docs/api.md §2.3 "Own approvals", §6.4, §6.6. It replaces, for the way back from `done`, the claim's check and the release to `open` of the lead's decisions of 2026-11-18 recorded in the root context (members.md, dab6ae4a-3f6b-4431-8945-80e5956a38a8)
 **See:** trust.md#own-approvals-are-counted-at-each-move-to-done-in-one-module-from-the-review-results-and-signatures-on-the-card — 3ebd6d4a-8923-4899-becc-84476a1c6b7a — as of 2026-11-24
-**Revisit when:** a done authority is resolved for a role somewhere other than `cards.has_done_authority`, as `task_merged` still does: its role tokens reach an outside agent (docs/api.md §2.3 "not built yet", tsk-4bfgr4q6zz3x)
+**Revisit when:** a done authority is resolved for a role somewhere other than `cards.has_done_authority` and the `task_merged` wake (`events._merge_wakes`), or one of the two stops asking `own_approvals.outside_agent`
 
 A report with a new head on a `done` card of outsiders' work, while its
 pull request is open, sets `status: review` and clears `closed_at` in the
@@ -451,6 +451,16 @@ became outside, counts nothing. All three ask `own_approvals.outside_agent`,
 the one definition the gate uses too, so every way it counts an agent as
 outside applies here; the holder's authority under `holder` is untouched
 (it passes the gate of 3ebd6d4a).
+
+Changed on 2026-11-30 (tsk-4bfgr4q6zz3x): the `task_merged` wake asks the
+same function. The wake filter reads no database, so its readers
+(`events.read_waking` and the not-listening check) ask
+`own_approvals.outside_agent` once per read, only when an agent reads a
+`task_merged`, and pass the answer in (`events.merge_reader_outside`); an
+outside agent then gets no wake through a role, as the done authority.
+Asked at the read, like the gate, not frozen into the event's audience
+when it is written: an agent that becomes outside afterwards is no
+longer woken either. It may still read the event its role token reaches.
 
 **Reason:** the lead's ruling: with the claim kept, the card is where it
 was before its last close, and the own approvals decide again on the new
