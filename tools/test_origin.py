@@ -32,10 +32,16 @@ READ = {
     "http://127.255.255.255:9/git/acme/widget": "github.com acme widget",
     "http://LocalHost:9/git/acme/widget": "github.com acme widget",
     "http://[::1]:9/git/acme/widget": "github.com acme widget",
+    # A port is one to five digits from 1 to 65535.
+    "https://ghe.example.com:1/acme/widget": "ghe.example.com acme widget",
+    "https://ghe.example.com:65535/acme/widget": "ghe.example.com acme widget",
+    "ssh://git@ghe.example.com:022/acme/widget": "ghe.example.com acme widget",
+    "http://[::1]:65535/git/acme/widget": "github.com acme widget",
 }
 
 OWNER = "cannot read an owner and a repository from origin's URL"
 HOST = "cannot read a host from origin's URL"
+PORT = "cannot read a port from origin's URL"
 REFUSED = {
     "": OWNER,
     "widget": OWNER,
@@ -74,6 +80,19 @@ REFUSED = {
     "https://1.2.3/acme/widget": HOST,
     "https://[fe80::1]/acme/widget": HOST,
     "https://-bad.example/acme/widget": HOST,
+    # A malformed port: a typo is no valid origin (tsk-hq56zjtmx55j).
+    "https://ghe.example.com:84a3/acme/widget": PORT,
+    "https://ghe.example.com:https/acme/widget": PORT,
+    "https://ghe.example.com:/acme/widget": PORT,
+    "https://ghe.example.com:65536/acme/widget": PORT,
+    "https://ghe.example.com:0/acme/widget": PORT,
+    "https://ghe.example.com:123456/acme/widget": PORT,
+    "https://ghe.example.com:8443x/acme/widget": PORT,
+    "ssh://ghe.example.com:22-/acme/widget": PORT,
+    "http://[::1]:9x/git/acme/widget": PORT,
+    "http://[::1]:/git/acme/widget": PORT,
+    "http://[::1]:99999/git/acme/widget": PORT,
+    "http://[::1]]:9/git/acme/widget": OWNER,
 }
 
 

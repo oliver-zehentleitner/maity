@@ -22,7 +22,9 @@
 # `file://`, another scheme), a query, a fragment, more or fewer path segments, or "." and ".." as
 # a name, is refused. Loopback is the literal `localhost`, `[::1]` or 127.a.b.c: a name such as
 # 127.example.com is a server of its own. A host of digits and dots is an IPv4 address with four
-# parts of at most 255 each, or refused (127.999.999.999 is neither loopback nor a server).
+# parts of at most 255 each, or refused (127.999.999.999 is neither loopback nor a server). A
+# port, after a host or a bracketed `[addr]`, is one to five digits from 1 to 65535, or refused
+# (`host:`, `host:84a3`, `host:65536`): a typo in the port is no valid origin.
 
 origin_read() {
   local url
@@ -42,6 +44,11 @@ _origin_ipv4() {
     ((10#$part <= 255)) || return 1
   done
   return 0
+}
+
+# Whether $1 is a port: one to five digits, from 1 to 65535.
+_origin_port() {
+  [[ $1 =~ ^[0-9]{1,5}$ ]] && ((10#$1 >= 1 && 10#$1 <= 65535))
 }
 
 # $1 with the ASCII letters A-Z in lower case, in bash alone: ${1,,} needs bash 4, which macOS's
@@ -92,15 +99,28 @@ origin_parse() {
     origin_error=$unreadable
     return 1
   fi
+  local port="" has_port=""
   case $authority in
     \[*\]) host=$authority ;;
-    \[*\]:*) host=${authority%%]*}] ;;
+    \[*\]:*)
+      host=${authority%%]*}]
+      [[ ${authority#"$host"} == :* ]] || {
+        origin_error=$unreadable
+        return 1
+      }
+      port=${authority#"$host":} has_port=1
+      ;;
     *:*:*)
       origin_error=$unreadable
       return 1
       ;;
-    *) host=${authority%%:*} ;;
+    *:*) host=${authority%%:*} port=${authority#*:} has_port=1 ;;
+    *) host=$authority ;;
   esac
+  if [[ -n $has_port ]] && ! _origin_port "$port"; then
+    origin_error="cannot read a port from origin's URL $shown"
+    return 1
+  fi
   host=$(origin_lower "$host")
   path=${path%/}
   path=${path%.git}

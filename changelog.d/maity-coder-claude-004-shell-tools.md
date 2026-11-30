@@ -10,7 +10,9 @@
   one parser, `tools/lib/origin.sh`, on pr.sh's strict rules: overlap.sh and coverage.sh now
   refuse an origin URL with more path segments than owner/repo instead of reading its last two,
   and a host such as `127.999.999.999` is no longer taken for the loopback. On a loopback host
-  only the proxy's `/git/owner/repo` is read, as the docs say.
+  only the proxy's `/git/owner/repo` is read, as the docs say. A port must be 1 to 65535 in
+  digits; an origin URL with any other text after the host's colon (`host:84a3`, `host:`) is
+  refused.
 
 ### Fixed
 
