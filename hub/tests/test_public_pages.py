@@ -130,9 +130,17 @@ def test_a_page_in_the_dashboards_design_stands_in_main_as_the_dashboard_draws_i
 
 def only_the_frames_script(html: str) -> bool:
     """The page loads the landing page's script and no other (req-q34v0gr2rbw2)."""
-    return re.findall(r"<script[^>]*>", html) == [
+    return re.findall(r"<script[^>]*>", html, re.IGNORECASE) == [
         f'<script src="{landing_files.url("landing.js")}" defer>'
     ]
+
+
+def test_only_the_frames_script_sees_a_script_tag_in_any_case() -> None:
+    """HTML tag names know no case: a <SCRIPT> beside the frame's own is another script."""
+    own = f'<script src="{landing_files.url("landing.js")}" defer></script>'
+    assert only_the_frames_script(own)
+    for other in ("<SCRIPT>alert(1)</SCRIPT>", '<Script src="/x.js">', "<script>x()</script>"):
+        assert not only_the_frames_script(own + other), other
 
 
 def controls(html: str) -> tuple[str, str, list[str]]:
