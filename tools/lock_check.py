@@ -16,7 +16,8 @@ the ones it is given: a hash edited by hand would pass, this way every hash is f
 `pins` holds a build backend to one exact version: PYPROJECT's [build-system] requires, IN_FILE
 and, with --extra, the extra must each have exactly one entry for NAME (compared as PEP 503
 names), an unconditional exact pin `NAME==VERSION` (no wildcard, marker, extras or second
-specifier; in IN_FILE a trailing `# comment` is allowed), and the pins must be the same, so a
+specifier; in IN_FILE a trailing `# comment` is allowed), [build-system] requires may list
+nothing else, and the pins must be the same, so a
 build from the sdist uses the backend the release was built with. Exit 1 naming what is wrong.
 
 Standard library only, Python 3.11 or newer (tomllib).
@@ -108,16 +109,25 @@ def pins(name: str, pyproject: str, in_file: str, extra: str | None) -> int:
         meta = tomllib.load(handle)
     with open(in_file, encoding="utf-8") as handle:
         in_text = handle.read()
-    backend = entries(name, meta["build-system"]["requires"])
+    requires = meta["build-system"]["requires"]
+    backend = entries(name, requires)
     pinned = entries(name, in_requirements(in_text))
     sources = [("[build-system] requires", backend), (in_file, pinned)]
     if extra is not None:
         listed = entries(name, meta["project"]["optional-dependencies"][extra])
         sources.append((f"the {extra} extra", listed))
+    # [build-system] holds the backend alone: anything else there an isolated build from the
+    # sdist would resolve freely, outside the pins of IN_FILE.
+    wrong = []
+    others = [r.strip() for r in requires if r.strip() not in backend]
+    if others:
+        wrong.append(
+            f"lock-check: [build-system] requires lists {others} besides {name};"
+            " it holds only the pinned backend"
+        )
     # Each source names the backend once, as name==VERSION and nothing else: a wildcard, a marker,
     # extras or a second specifier would let an isolated build from the sdist pick another
     # backend than the hashed release build.
-    wrong = []
     for where, found in sources:
         if len(found) != 1:
             wrong.append(f"lock-check: {where} has {len(found)} entries for {name} {found}, not one")

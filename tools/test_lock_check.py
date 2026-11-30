@@ -266,6 +266,16 @@ class PinsTest(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertIn("build.in has 2 entries for hatchling", done.stderr)
 
+    def test_another_build_requirement_fails(self) -> None:
+        """[build-system] holds only the backend; editables there would resolve unpinned."""
+        done = self.pins('"hatchling==1.32.4", "editables"', "hatchling==1.32.4")
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(
+            done.stderr.strip(),
+            "lock-check: [build-system] requires lists ['editables'] besides hatchling;"
+            " it holds only the pinned backend",
+        )
+
     def test_a_second_specifier_fails(self) -> None:
         done = self.pins('"hatchling==1.32.4,<2"', "hatchling==1.32.4,<2")
         self.assertEqual(done.returncode, 1)
