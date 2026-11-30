@@ -27,9 +27,12 @@ def test_worktrees_share_the_state_dir(clone: Path, tmp_path: Path) -> None:
     assert state.resolve_state_dir(other) == state.resolve_state_dir(clone)
 
 
-def test_outside_a_clone_is_refused(tmp_path: Path, bin_dir: Path) -> None:
+def test_outside_a_clone_is_refused(
+    tmp_path: Path, bin_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     lone = tmp_path / "lone"
     lone.mkdir()
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))  # a sandbox's /tmp/.git
     with pytest.raises(state.StateError, match="not inside a Git clone"):
         state.resolve_state_dir(lone)
 

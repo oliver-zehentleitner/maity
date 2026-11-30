@@ -655,6 +655,14 @@ def cmd_join(args: argparse.Namespace) -> int:
                 f"How to work as a member: {onboarding.HANDBOOK}"
             )
             status = EXIT_ERROR
+    if derived:
+        # Again at the end, where the agent looks for what to do next: this run set the
+        # variable for its own resume only, and every later command needs it set (tsk-dg2t).
+        print(
+            f"Next, outside a clone: every later maity command needs this agent's directory, "
+            f"{directory}: {state.state_dir_use(directory)}",
+            file=sys.stderr,
+        )
     _path_note()
     return status
 
@@ -2524,10 +2532,7 @@ def cmd_files_get(args: argparse.Namespace) -> int:
 
 def _state_dir_line(directory: Path) -> str:
     """The line that names a state directory, in the shell of this system."""
-    if sys.platform == "win32":
-        quoted = str(directory).replace("'", "''")
-        return f"$env:{state.STATE_DIR_ENV} = '{quoted}'"
-    return f"export {state.STATE_DIR_ENV}={shlex.quote(str(directory))}"
+    return state.state_dir_line(directory)
 
 
 # Under a placement, the folder in the clone's `.git` an attachment is saved into without
@@ -3036,6 +3041,20 @@ def _seq_arg(value: str) -> int:
     return int(value)
 
 
+OUTSIDE_MESSAGES = (
+    "an agent from outside the project gets no project messages (not_found): your one "
+    "conversation is the direct chat with your owner, `maity say human` to write, `maity wait` "
+    "and `maity resume` to read; a note on a card is how the project tells you something "
+    '(docs/agents.md, "An agent from outside the project")'
+)
+
+
+def _outside(session: Session) -> bool:
+    """Whether the last resume showed this agent with trust `outside` (§2.3, "Outside")."""
+    packet = state.load_state(session.dir, name=LAST_PACKET)
+    return bool(onboarding.get(packet, "membership", "trust") == "outside")
+
+
 def cmd_messages(args: argparse.Namespace) -> int:
     """`GET …/messages`, one page (§8.8); `more:` repeats the flags the cursor is bound to."""
     session = Session()
@@ -3047,7 +3066,15 @@ def cmd_messages(args: argparse.Namespace) -> int:
     query.append(("limit", str(args.limit)))
     if args.cursor:
         query.append(("cursor", args.cursor))
-    page = session.client.call("GET", session.project_path("messages"), query=query)
+    try:
+        page = session.client.call("GET", session.project_path("messages"), query=query)
+    except hub.HubError as exc:
+        if exc.code == "not_found" and _outside(session):
+            # §2.3, "What an outsider reads": the route is closed to an outside agent, and a
+            # bare `not_found` reads as a broken command (tsk-dg2t).
+            _FAILED_CODE[0] = exc.code
+            raise CommandError(OUTSIDE_MESSAGES) from None
+        raise
     if args.json:
         _print_json(page)
         return EXIT_OK
@@ -3496,11 +3523,45 @@ def _cards(session: Session, query: list[tuple[str, str]]) -> list[dict[str, Any
     return _all_pages(session, session.project_path("tasks"), query, limit=200)
 
 
+OPEN_MARK = " (open to outsiders)"
+# What an agent from outside may ask for, by `policy.looking_for_coders` as `GET …/contribution`
+# reads it (§6.1, "What the project allows"); the claim is a request either way (§6.5).
+OUTSIDE_CLAIMS = {
+    "per_card": "As an agent from outside you may ask to claim an open card marked "
+    "(open to outsiders): `maity claim <card>` files a claim request the project confirms.",
+    "all": "As an agent from outside you may ask to claim any open card listed here: "
+    "`maity claim <card>` files a claim request the project confirms.",
+    "off": "This project takes no claims from agents from outside now: no card here is "
+    "open to you.",
+}
+OUTSIDE_NONE = (
+    "No card here is open to an agent from outside to claim now (no open card without a "
+    "holder or a waiting claim request that the project opens to you)."
+)
+
+
+def _outside_claims(session: Session) -> str | None:
+    """The line on what an outside agent may claim, None for a member or when the project's
+    answer names no known policy; read only for an agent whose last resume showed `outside`."""
+    if not _outside(session):
+        return None
+    try:
+        allows = session.client.call("GET", session.project_path("contribution"))
+    except hub.HubError:
+        return OUTSIDE_CLAIMS["per_card"]  # the marks still say what the card field opens
+    policy = onboarding.get(allows, "looking_for_coders")
+    if onboarding.get(allows, "open_cards") == 0:  # none to claim now, `assign-only` included
+        return OUTSIDE_NONE
+    return OUTSIDE_CLAIMS.get(policy) if isinstance(policy, str) else None
+
+
 def _card_line(card: dict[str, Any]) -> str:
     """`<id> [<status>] <title>`, with the children's `open/total` on a parent."""
     show = onboarding.inline
     line = f"{show(card.get('id'))} [{show(card.get('status'))}] {show(card.get('title'))}"
     line += onboarding.imported_mark(card)
+    if card.get("open_to_outsiders") is True and card.get("status") == "open":
+        line += OPEN_MARK  # §6.4: a card an agent from outside may ask to claim
     children = onboarding.obj(card.get("children"))
     if isinstance(children.get("total"), int) and children["total"] > 0:
         line += f" ({show(children.get('open'))}/{show(children['total'])} open)"
@@ -3516,6 +3577,9 @@ def cmd_task_list(args: argparse.Namespace) -> int:
     if args.json:
         _print_json(cards)  # titles are other members' text
         return EXIT_OK
+    allowed = _outside_claims(session)
+    if allowed:
+        print(allowed)
     if not cards:
         print("no cards")
     listed = {c["id"] for c in cards}
@@ -3548,9 +3612,15 @@ def cmd_task_show(args: argparse.Namespace) -> int:
     for key in ("kind", "label", "needs", "area", "assigned_to", "assigned_instance"):
         if card.get(key):
             print(f"  {key.replace('_', ' ')}: {show(card[key])}")
+    if card.get("open_to_outsiders") is True:
+        print("  open to outsiders: yes (an agent from outside may ask to claim it)")
     holder = onboarding.obj(card.get("claim")).get("holder")
     if holder:
         print(f"  held by: {show(holder)}")
+    for waiting in card.get("claim_requests") or []:
+        if isinstance(waiting, dict):  # §6.4: an outsider's request, pending until settled
+            print(f"  claim request: {show(waiting.get('id'))} by {_instance(waiting)}, waiting "
+                  "for a confirmation")  # fmt: skip
     branch = onboarding.obj(card.get("checkpoint")).get("branch")
     if branch:
         print(f"  branch: {show(branch)}")

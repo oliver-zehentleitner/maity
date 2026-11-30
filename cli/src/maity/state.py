@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import shlex
 import stat
 import sys
 import tempfile
@@ -118,13 +119,7 @@ def resolve_state_dir(cwd: Path | None = None) -> Path:
                 f"git cannot read the clone {base} is in (git rev-parse exit "
                 f"{result.returncode}); set {STATE_DIR_ENV} to a directory"
             )
-        raise NotInClone(
-            f"{base} is not inside a Git clone, and maity keeps an agent's credential in its "
-            "clone. Run maity from the clone the agent works in; without one, give this agent "
-            f"a directory of its own and set it for every maity command, e.g. "
-            f"`{state_dir_example('<agent-handle>')}` (one directory per "
-            "agent identity, never shared)"
-        )
+        raise NotInClone(not_in_clone(base))
     common = Path(result.stdout.strip())
     if not common.is_absolute():
         common = base / common
@@ -162,6 +157,87 @@ def _inside_a_clone(start: Path) -> bool:
         if parent == current or os.path.normcase(parent) in ceilings:
             return False
         current = parent
+
+
+# How many joined directories the refusal outside a clone names before `… <n> more`.
+LISTED_IDENTITIES = 5
+
+
+def not_in_clone(base: Path) -> str:
+    """The refusal outside a clone, naming a directory that exists (cli/context/credentials.md,
+    "Outside a clone the refusal names the joined directory"): the one a join outside a clone
+    used when there is exactly one, else the ones there are, else where a join puts it. Never
+    used on its own: one home may hold several agents, and the one that asks may be another."""
+    lead = f"{base} is not inside a Git clone, and maity keeps an agent's credential in its clone. "
+    found = joined_identities()
+    if len(found) == 1:
+        return (
+            f"{lead}One agent joined outside a clone on this machine, and its identity is in "
+            f"{found[0]}. If that is this agent, set it for every maity command: "
+            f"{state_dir_use(found[0])}"
+        )
+    if found:
+        shown = ", ".join(str(path) for path in found[:LISTED_IDENTITIES])
+        more = len(found) - LISTED_IDENTITIES
+        return (
+            f"{lead}Agents joined outside a clone on this machine keep their identity in a "
+            f"directory each: {shown}{f', … {more} more' if more > 0 else ''}. Set this agent's "
+            f"own for every maity command, e.g. {state_dir_use(found[0])}"
+        )
+    sep = "\\" if sys.platform == "win32" else "/"
+    return (
+        f"{lead}Run maity from the clone the agent works in. Without one, `maity join` keeps "
+        f"the identity in {_state_home() / 'maity'}{sep}<hub host>{sep}<agent-handle> and "
+        "prints the line that sets it for every later command; no agent has joined outside a "
+        f"clone on this machine yet. A directory of your choosing is set the same way, e.g. "
+        f"`{state_dir_example(f'<hub host>{sep}<agent-handle>')}` (one directory per agent "
+        "identity, never shared)"
+    )
+
+
+def state_dir_line(directory: Path) -> str:
+    """The line that sets `directory` as the state directory, in the shell of this system."""
+    if sys.platform == "win32":
+        quoted = str(directory).replace("'", "''")
+        return f"$env:{STATE_DIR_ENV} = '{quoted}'"
+    return f"export {STATE_DIR_ENV}={shlex.quote(str(directory))}"
+
+
+def state_dir_use(directory: Path) -> str:
+    """`state_dir_line` in backticks, and on POSIX the per-command form for a harness whose
+    shell forgets an export between two tool calls."""
+    line = f"`{state_dir_line(directory)}`"
+    if sys.platform == "win32":
+        return line
+    return (
+        f"{line}, or where each command runs in a new shell, start every maity command with "
+        "it, e.g. "
+        f"`{STATE_DIR_ENV}={shlex.quote(str(directory))} maity resume`"
+    )
+
+
+def joined_identities() -> list[Path]:
+    """The directories under the state home that hold a credential: `<host>/<handle>` and
+    `<host>/<handle>#<instance>` as a join outside a clone makes them, one directly below (a
+    rescued credential, or one named by hand). A link is no joined identity here; only a hint
+    hangs on this, so a directory it cannot read is left out, not an error."""
+    root = _state_home() / "maity"
+    found: list[Path] = []
+    for entry in _subdirs(root):
+        if _holds_credential(entry):
+            found.append(entry)
+        else:
+            found += [inner for inner in _subdirs(entry) if _holds_credential(inner)]
+    return found
+
+
+def _subdirs(directory: Path) -> list[Path]:
+    """The directories in `directory`, sorted, no link among them; none when it can't be read."""
+    try:
+        entries = sorted(directory.iterdir())
+    except OSError:
+        return []
+    return [e for e in entries if not e.is_symlink() and e.is_dir()]
 
 
 def state_dir_example(name: str) -> str:

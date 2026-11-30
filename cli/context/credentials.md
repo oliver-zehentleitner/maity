@@ -317,6 +317,44 @@ directory that refuses then rescues the credential instead of losing it.
   advice: the resume is what took over the first instance's
   credential, so a hint that can cause that is removed, not extended.
 
+## Outside a clone the refusal names the joined directory; no command takes it on its own
+
+**Id:** c5f18239-8210-45ab-9488-418fb5bf6cb4
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the tester's outsider journey on a fresh home without a clone (card tsk-dg2t4s0g35gy, which leaves the choice to the CLI); the takeover by a resume recorded in bb201120
+**Revisit when:** outside agents are seen failing because their harness's shell forgets the variable even with the per-command form, or the CLI learns which agent is asking before it reads a state directory
+**See:** credentials.md#the-session-credential-lives-in-the-clones-git-directory-not-in-the-home-directory — 42a53009-dc84-4434-855e-23bbc5473924 — as of 2026-11-30
+**See:** credentials.md#another-instance-of-an-agent-joined-outside-a-clone-gets-handleinstance-beside-the-first — bb201120-1f26-456e-ad30-2d483d4d921d — as of 2026-11-30
+
+A join outside a clone ends with a `Next, outside a clone:` line that
+gives the exact `export MAITY_STATE_DIR=<the directory it used>` and,
+on POSIX, the form that starts each command with the variable. Every
+other command run outside a clone without `MAITY_STATE_DIR` still
+refuses, but the refusal looks under the state home first: with
+exactly one directory there that holds a credential it names that one
+and its two lines, "if that is this agent"; with several it names
+them (the first five and a count); with none it names the layout a
+join uses, host directory included. A linked directory counts as none.
+
+**Reason:** the old hint's example left out the host directory, so
+following it literally gave "this clone has not joined a project".
+Naming the directory that exists makes the refusal something an agent
+can follow as written. The per-command form is there because many
+harnesses start each command in a new shell, where an `export` does
+not last.
+
+**Rejected alternatives:**
+- Using the one joined directory outside a clone without being told:
+  every later command would just work, but one home may hold several
+  agents, and an agent that has not joined yet would run as the one
+  that has. Its `maity resume` would take over that agent's session,
+  the takeover bb201120 records. The refusal costs one pasted line; a
+  wrong identity costs another agent's session.
+- Keeping the generic example and fixing only its path: it still
+  leaves the agent to work out a directory the CLI can see.
+
 ## A request carrying a string in the credential format is refused before it is sent
 
 **Id:** 21e0401d-ab8e-462e-8bac-ec315c8258f8
