@@ -2283,7 +2283,10 @@ package's own `make lock` (the hub's `_lock`) in the mirror and compares each lo
 Makefile keeps its `LOCK` line, so the uv flags and the Python version stay per package: 3.12 for the hub
 and web (the hub's oldest; the e2e lock goes into the hub's environment) and 3.11 for the CLI and the
 tools (their oldest). `lock_check.py pins` holds a build backend to one exact version across
-`[build-system]`, the `.in` file and, for the CLI, the dev extra. Until 2026-11-30 each Makefile had its
+`[build-system]`, the `.in` file and, for the CLI, the dev extra: each needs exactly one
+unconditional exact pin `name==VERSION` (no wildcard, marker, extras or second specifier; a
+trailing comment in the `.in` file is fine), since equal lists alone let `==1.*` in both pass
+while an isolated sdist build picks a later backend. Until 2026-11-30 each Makefile had its
 own copy of the copy, strip, compile and diff steps, and the CLI's pin check was an inline `python3 -c`.
 A change to the script alone runs only ci.yml's `changelog` job, which always runs: its tests
 (`tools/test_lock_check.py`) and the tools' lock check; `hub-lock`, `cli` and `web-e2e` run it when their

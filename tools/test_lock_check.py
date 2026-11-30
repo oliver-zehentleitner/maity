@@ -1,6 +1,7 @@
 """tools/lock_check.py: the one lock-check recipe of hub/, cli/, web/ and tools/. A lock that
 follows its inputs passes; a stale pin, a hash edited by hand or a failing compile fails; a backend
-pin that differs between [build-system], the .in file and the extra fails. uv is a stand-in here
+pin that differs between [build-system], the .in file and the extra fails, as does a source that
+lacks one unconditional exact pin of the backend. uv is a stand-in here
 that compiles the way uv does for these tests: hashes it is given are kept, the rest are made."""
 
 from __future__ import annotations
@@ -199,7 +200,76 @@ class PinsTest(unittest.TestCase):
     def test_a_floor_is_no_pin(self) -> None:
         done = self.pins('"hatchling>=1.25"', "hatchling>=1.25")
         self.assertEqual(done.returncode, 1)
-        self.assertIn("build.in pins []", done.stderr)
+        self.assertIn("build.in has 'hatchling>=1.25', not an exact pin", done.stderr)
+
+    def test_a_trailing_comment_in_the_in_file_passes(self) -> None:
+        done = self.pins('"hatchling==1.32.4"', "hatchling==1.32.4  # the release's backend")
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_a_wildcard_in_both_files_fails(self) -> None:
+        """==1.* in both would let an isolated build pick a later 1.x than the release."""
+        done = self.pins('"hatchling==1.*"', "hatchling==1.*")
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(
+            done.stderr.strip().splitlines(),
+            [
+                "lock-check: [build-system] requires has 'hatchling==1.*', not an exact pin"
+                " hatchling==VERSION (no wildcard, marker, extras or second specifier)",
+                "lock-check: build.in has 'hatchling==1.*', not an exact pin"
+                " hatchling==VERSION (no wildcard, marker, extras or second specifier)",
+            ],
+        )
+
+    def test_no_pin_in_either_file_fails(self) -> None:
+        done = self.pins("", "")
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(
+            done.stderr.strip().splitlines(),
+            [
+                "lock-check: [build-system] requires has 0 entries for hatchling [], not one",
+                "lock-check: build.in has 0 entries for hatchling [], not one",
+            ],
+        )
+
+    def test_a_marker_after_the_pin_in_the_in_file_fails(self) -> None:
+        done = self.pins('"hatchling==1.32.4"', "hatchling==1.32.4 ; python_version>='3'")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(
+            "build.in has \"hatchling==1.32.4 ; python_version>='3'\", not an exact pin",
+            done.stderr,
+        )
+
+    def test_a_marker_after_the_pin_in_pyproject_fails(self) -> None:
+        marked = "hatchling==1.32.4;python_version>='3'"
+        done = self.pins(f'"{marked}"', marked)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(f"[build-system] requires has {marked!r}, not an exact pin", done.stderr)
+        done = self.pins('"hatchling==1.32.4"', "hatchling==1.32.4", extra=f'"{marked}"')
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(f"the dev extra has {marked!r}, not an exact pin", done.stderr)
+
+    def test_two_entries_in_one_source_fail(self) -> None:
+        done = self.pins(
+            '"hatchling==1.32.4", "hatchling==1.32.4"', "hatchling==1.32.4\nhatchling==1.32.4"
+        )
+        self.assertEqual(done.returncode, 1)
+        self.assertIn(
+            "[build-system] requires has 2 entries for hatchling"
+            " ['hatchling==1.32.4', 'hatchling==1.32.4'], not one",
+            done.stderr,
+        )
+        self.assertIn("build.in has 2 entries for hatchling", done.stderr)
+
+    def test_an_entry_is_found_by_its_normalized_name(self) -> None:
+        """Hatchling and hatchling are one project, so a second spelling is a second entry."""
+        done = self.pins('"hatchling==1.32.4"', "hatchling==1.32.4\nHatchling==1.32.3")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("build.in has 2 entries for hatchling", done.stderr)
+
+    def test_a_second_specifier_fails(self) -> None:
+        done = self.pins('"hatchling==1.32.4,<2"', "hatchling==1.32.4,<2")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("build.in has 'hatchling==1.32.4,<2', not an exact pin", done.stderr)
 
     def test_the_extra_must_pin_the_same(self) -> None:
         done = self.pins('"hatchling==1.32.4"', "hatchling==1.32.4", extra='"hatchling==1.32.3"')

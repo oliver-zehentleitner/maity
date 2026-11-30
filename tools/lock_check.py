@@ -13,10 +13,11 @@ the package's own `make lock` (or the hub's `_lock`), so the check compiles exac
 writes, with each Makefile's uv flags and Python version. The hashes are dropped because uv keeps
 the ones it is given: a hash edited by hand would pass, this way every hash is fetched again.
 
-`pins` holds a build backend to one exact version: PYPROJECT's [build-system] requires, the
-`NAME==...` lines of IN_FILE and, with --extra, the extra's entries that start with NAME must be
-the same list, so a build from the sdist uses the backend the release was built with. Exit 1 with
-the three lists otherwise.
+`pins` holds a build backend to one exact version: PYPROJECT's [build-system] requires, IN_FILE
+and, with --extra, the extra must each have exactly one entry for NAME (compared as PEP 503
+names), an unconditional exact pin `NAME==VERSION` (no wildcard, marker, extras or second
+specifier; in IN_FILE a trailing `# comment` is allowed), and the pins must be the same, so a
+build from the sdist uses the backend the release was built with. Exit 1 naming what is wrong.
 
 Standard library only, Python 3.11 or newer (tomllib).
 """
@@ -35,6 +36,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 HASH_LINE = re.compile(rb"^ *--hash=")
 CONTINUATION = re.compile(rb" \\$")
+REQUIREMENT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+EXACT_PIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*==[0-9][0-9A-Za-z.!+_-]*\Z")
+COMMENT = re.compile(r"(?:^|\s)#.*")
 
 
 def strip_hashes(data: bytes) -> bytes:
@@ -78,12 +82,53 @@ def locks(copies: list[str], lock_files: list[str], command: list[str]) -> int:
     return 0
 
 
+def normalized(name: str) -> str:
+    """A project name as PEP 503 compares it: case and runs of `-`, `_` and `.` do not count."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def entries(name: str, requirements: list[str]) -> list[str]:
+    """The requirements that name the project `name`, stripped of surrounding blanks."""
+    found = []
+    for text in requirements:
+        head = REQUIREMENT_NAME.match(text.strip())
+        if head and normalized(head.group(0)) == normalized(name):
+            found.append(text.strip())
+    return found
+
+
+def in_requirements(text: str) -> list[str]:
+    """The requirement lines of a .in file, without blank lines and `#` comments; as in pip, a
+    comment starts at a `#` at the start of the line or after a blank."""
+    return [kept for line in text.splitlines() if (kept := COMMENT.sub("", line).strip())]
+
+
 def pins(name: str, pyproject: str, in_file: str, extra: str | None) -> int:
     with open(pyproject, "rb") as handle:
         meta = tomllib.load(handle)
-    backend = meta["build-system"]["requires"]
     with open(in_file, encoding="utf-8") as handle:
-        pinned = re.findall(rf"^({re.escape(name)}==\S+)", handle.read(), re.M)
+        in_text = handle.read()
+    backend = entries(name, meta["build-system"]["requires"])
+    pinned = entries(name, in_requirements(in_text))
+    sources = [("[build-system] requires", backend), (in_file, pinned)]
+    if extra is not None:
+        listed = entries(name, meta["project"]["optional-dependencies"][extra])
+        sources.append((f"the {extra} extra", listed))
+    # Each source names the backend once, as name==VERSION and nothing else: a wildcard, a marker,
+    # extras or a second specifier would let an isolated build from the sdist pick another
+    # backend than the hashed release build.
+    wrong = []
+    for where, found in sources:
+        if len(found) != 1:
+            wrong.append(f"lock-check: {where} has {len(found)} entries for {name} {found}, not one")
+        elif not EXACT_PIN.match(found[0]):
+            wrong.append(
+                f"lock-check: {where} has {found[0]!r}, not an exact pin {name}==VERSION"
+                " (no wildcard, marker, extras or second specifier)"
+            )
+    if wrong:
+        print("\n".join(wrong), file=sys.stderr)
+        return 1
     if extra is None:
         if backend == pinned:
             return 0
@@ -92,7 +137,6 @@ def pins(name: str, pyproject: str, in_file: str, extra: str | None) -> int:
             file=sys.stderr,
         )
         return 1
-    listed = [d for d in meta["project"]["optional-dependencies"][extra] if d.startswith(name)]
     if backend == pinned == listed:
         return 0
     print(
