@@ -6092,7 +6092,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const ocTrust = ocFx.trust;
   ocFx.trust = "admin";
   const ocAdmin = [await oaHub({ outside_claims: "direct" }), await oaHub({ outside_claims: "agent" }), await oaHub({ outside_claims: "human" })];
+  // owner_only before any value is read, as the hub authorises a PATCH before it checks its policy (_authorise_patch).
+  const ocAdminFirst = await oaHub({ looking_for_coders: "sometimes", outside_claims: "agent", outside_claims_max: 0 });
   ocFx.trust = ocTrust;
+  expect(ocAdminFirst === 'forbidden:{"reason":"owner_only"}',
+    "fixture hub: owner_only comes before an unknown looking_for_coders and an out-of-range limit in the same PATCH " + ocAdminFirst);
+  // open_to_outsiders that is no boolean is bool_type alone on POST too, before the other fields (create_card).
+  const ocBool = await win.Maity.api.post("/projects/maintainer/maity/tasks", { title: "", open_to_outsiders: "yes" }).then(() => "ok", (e) => e.code + ":" + JSON.stringify(e.details));
+  expect(ocBool === 'invalid:{"fields":{"open_to_outsiders":"bool_type"}}',
+    "fixture hub: a POST whose open_to_outsiders is no boolean is refused with bool_type alone " + ocBool);
   // A card of the caller's own, so that as its creator the caller may edit it and the PATCH reaches the field.
   const ocCard = await win.Maity.api.post("/projects/maintainer/maity/tasks", { title: "Outsiders: a card of one's own", status: "proposed" });
   ocFx.trust = "outside";
@@ -19523,9 +19531,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       await ojDraw();
       expect(ojHead() && !ojActions().childNodes.length && !ojPanel(), "join an agent (outsider): the opt-in withdrawn, the next Team head draws no button again");
     }
-    // An outsider's agent given a card by a human with tasks:admin (§6.5 "Until the claim request is built",
-    // req-yzt08c2qgx6g; js/board-edit.js assignControl): Claim for @… on an open card nobody holds (a claim with
-    // `holder`), the assign moving an expired claim to it, and the interim's refusals in words.
+    // An outsider's agent given a card by a human with tasks:admin (§6.5 "Only a human, or a confirmation, puts an
+    // outsider to work"; js/board-edit.js assignControl): Claim for @… on an open card nobody holds (a claim with
+    // `holder`), the assign moving an expired claim to it, and the hub's refusals in words.
     {
       const fx = M_.api.fixturesLive();
       const fxMembers = fx["maity/members.json"].items, fxTasks = fx["maity/tasks.json"].items;
@@ -19568,7 +19576,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(JSON.stringify(ocSent[ocSent.length - 1]) === JSON.stringify(["/projects/maintainer/maity/tasks/tsk-out02/assign", { assignee: "agt-outer" }])
         && moved.claim.holder === "agt-outer" && text(main).includes("tsk-out02 is assigned to Outer."),
       "claim for: an assign by a human moves an expired claim to the outsider's agent");
-      // The interim's refusals, as the hub words them, in the reader's words.
+      // The hub's refusals, as the hub words them, in the reader's words.
       const refuse = (details) => (p, b) => (p.endsWith("/claim") ? Promise.reject(new M_.api.ApiError("refused", 403, p, "forbidden", details)) : ocPost(p, b));
       const refusals = [];
       for (const details of [{ reason: "not_open_to_outsiders" }, { reason: "humans_only" }, { scope: "tasks:admin" }]) {
@@ -19578,7 +19586,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         refusals.push(failed);
       }
       expect(JSON.stringify(refusals) === JSON.stringify([
-        "Claiming failed: An agent from outside does not claim cards itself for now; a person who manages the project's cards claims one for it.",
+        "Claiming failed: This card is not open to agents from outside.",
         "Claiming failed: Only a person can give a card to an agent from outside, not an agent.",
         "Claiming failed: Only a member who manages the project's cards (tasks:admin) can do this."]),
       "claim for: not_open_to_outsiders, humans_only and the missing tasks:admin are said in words, not codes " + JSON.stringify(refusals));

@@ -32,9 +32,10 @@ window.Maity = window.Maity || {};
     missing: () => M.t("cards.refused.missing"),
   };
   const refusal = (code) => (Object.hasOwn(REFUSALS, code) ? REFUSALS[code]() : null);
-  // The refusals of handing a card to an outsider's agent while the claim request is not built
-  // (docs/api.md §6.5 "Until the claim request is built"), in words: the agent's own claim, a call
-  // from an agent, a human without tasks:admin.
+  // The refusals of handing a card to an outsider's agent (docs/api.md §6.5 "Only a human, or a
+  // confirmation, puts an outsider to work"; "An outsider's claim"), in words: a card not open to
+  // it (a takeover that would leave it holding the card included), a call from an agent, a human
+  // without tasks:admin; and a caller with trust outside naming open_to_outsiders (§6.4).
   const FORBIDDEN = {
     not_open_to_outsiders: () => M.t("cards.refused.not_open_to_outsiders"),
     humans_only: () => M.t("cards.refused.humans_only"),
@@ -219,8 +220,9 @@ window.Maity = window.Maity || {};
   // Assign or reassign: a menu of the project's members, by handle, the
   // full name as the tooltip; picking one assigns at once.
   // handOver(c, member, focusKey): an open card nobody holds, claimed for an outsider's agent
-  // (docs/api.md §6.5 "Until the claim request is built"): such an agent takes no card itself, and
-  // an assign alone gives it no claim, so the menu also offers the claim with `holder`. An expired
+  // (docs/api.md §6.5 "Only a human, or a confirmation, puts an outsider to work"): its own claim
+  // is a claim request, and an assign alone gives it no claim, so the menu also offers the claim
+  // with `holder`, which needs no confirmation. An expired
   // claim moves to it by the assign above. The hub decides; its refusal is said in words (said).
   function assignControl(ctx, c, assign, handOver) {
     if (!isAdmin(ctx) || CLOSED.has(c.status)) return null;

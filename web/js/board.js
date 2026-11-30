@@ -974,7 +974,7 @@ window.Maity = window.Maity || {};
         : null));
     const assign = (c, who, focusKey) => write({ busy: M.t("board.assign.busy"), failed: M.t("board.assign.failed") }, M.t("board.assign.done", { id: c.id, name: ctx.nameOf(who) }),
       () => M.api.post(cardPath(c) + "/assign", { assignee: who }), focusKey);
-    // An open card claimed for an outsider's agent (§6.5 "Until the claim request is built",
+    // An open card claimed for an outsider's agent (§6.5 "Only a human, or a confirmation, puts an outsider to work",
     // js/board-edit.js assignControl): its one active instance named where the member list shows
     // one, else the member, which the agent's distribution resolves (§6.5).
     const handOver = (c, m, focusKey) => {
