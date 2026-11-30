@@ -153,6 +153,13 @@ window.Maity = window.Maity || {};
     const parts = M.route.current().path.split("/").filter(Boolean).map(segmentOf);
     if (!parts.length) return { scope: null };
     if (neverAPage(parts)) return { scope: "never" };
+    // A project's two segments as decoded: never "." or "..", never one with a slash in it (%2F), so a
+    // crafted address cannot point the API base at another hub path (tsk-t232a5ttpeer). Only these:
+    // below Why a segment may be a whole URL (js/ktw-host.js, `at/<uuid>/<canonical>`).
+    const projectShaped = (owner, slug) => [owner, slug].every((p) => p !== "." && p !== ".." && !p.includes("/"));
+    if (parts[0] === "observe" && parts[2] && !projectShaped(parts[1], parts[2])) return { scope: "never" };
+    if (parts[0] === "chats" && parts[3] && !projectShaped(parts[1], parts[2])) return { scope: "never" };
+    if (parts[1] && !OWN_WORDS.includes(parts[0]) && !projectShaped(parts[0], parts[1])) return { scope: "never" };
     // Signed out as much as signed in: an invitation (§3.4) and registration (§2.7).
     if (parts[0] === "invite" && parts[1]) return { scope: "invite", token: parts[1] };
     // /invite alone: the person invitations of one's projects (§16.11, js/invitations.js).
@@ -1770,15 +1777,9 @@ window.Maity = window.Maity || {};
     M.tabs.setExplore(ctx, false);
     if (ctx.scope === "explore") { M.route.go("/all"); return; }
     renderSwitcher(ctx);
-    document.getElementById("header").querySelector("a.explore-link")?.focus();
+    // The focus goes to the tabs menu, where Explore is opened again.
+    document.getElementById("header").querySelector(".tabs-menu-box")?.querySelector("button")?.focus();
     tabsSaid(M.t("tabs.closed", { name: M.t("tabs.explore") }));
-  }
-  // The way to Explore at the right end of the tab row, after the tabs menu: it opens the Explore
-  // tab, or goes to it where it is open (the drawing at /explore opens it). Humans only, as the tabs.
-  function exploreLink(ctx) {
-    if (!M.tabs.managed(ctx)) return null;
-    return h("a", { href: "/explore", class: "explore-link", title: M.t("tabs.explore_title") },
-      M.icons.compass(16), h("span", { class: "explore-link-words" }, M.t("tabs.explore")));
   }
   // The Explore tab's page: the projects `/explore` lists, from GET /public/explore, the same answer
   // for everyone (§16.9). A member's project links to its inbox, its own tab; any other to its
@@ -2360,8 +2361,7 @@ window.Maity = window.Maity || {};
       // The projects and their tabs menu.
       h("div", { class: "switcher-row" },
         switcher(ctx),
-        tabsMenu(ctx),
-        exploreLink(ctx)),
+        tabsMenu(ctx)),
       ctx.scope === "project" && ctx.project.state_note ? h("p", { class: "state-note" }, ctx.project.state_note) : null,
       // The time is in the block below; what holds meanwhile, here.
       absence

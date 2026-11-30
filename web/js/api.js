@@ -173,7 +173,13 @@ window.Maity = window.Maity || {};
 
   // A project's path from its full name (§6.25): `<owner>/<slug>`, each
   // part encoded, the slash between them kept.
-  const projectPath = (full) => String(full).split("/").map(encodeURIComponent).join("/");
+  // Two segments, neither empty, "." nor "..": a crafted name never points the API base at
+  // another hub path (tsk-t232a5ttpeer); parseRoute refuses such an address before this.
+  const projectPath = (full) => {
+    const parts = String(full).split("/");
+    if (parts.length !== 2 || parts.some((p) => !p || p === "." || p === "..")) throw new TypeError("projectPath: not a project's full name");
+    return parts.map(encodeURIComponent).join("/");
+  };
   // Fixture mode keeps a project in fixtures/<slug>/; its full name is the
   // project view's, else its owner's handle as the fixtures name it.
   const FIXTURE_OWNERS = { guestlab: "guest" };

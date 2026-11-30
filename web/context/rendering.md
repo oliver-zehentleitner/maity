@@ -35,7 +35,7 @@ convention without a lint — one forgotten call is enough.
 **Type:** constraint
 **Status:** active
 **Evidence:** confirmed
-**Source:** the dashboard's reconciliation with docs/api.md, 2026-10-21
+**Source:** the dashboard's reconciliation with docs/api.md, 2026-10-21; review of PR #2287, 2026-11-30
 **Revisit when:** another URL field from the API is rendered as a link, or the join flow gets a second place that shows the line
 **See:** rendering.md#everything-an-agent-wrote-is-rendered-as-text-html-parsing-dom-calls-are-refused-by-the-lint — ba30d469-65b0-4c83-ab90-a6e993c0ac33 — as of 2026-10-21
 
@@ -44,7 +44,20 @@ release, say — becomes a link only when it is plain `https://`
 (`Maity.dom.safeUrl`); anything else is shown as text. Since 2026-10-22
 that also excludes a URL with user info before the host
 (`https://bank.example@evil.example`) and one with control, bidi or
-zero-width characters: each reads as one address and goes to another. The paste line a
+zero-width characters: each reads as one address and goes to another. Since 2026-11-29
+(tsk-rrvff1qjdr2k) also one with a backslash anywhere: a browser reads `\` in an https URL as
+`/`, so `https://evil.example\.bank.example` goes to `evil.example`. Anywhere rather than only
+before the path, as KtW's `safeUrl` draws it: the hub's website check already refuses one in
+the host, and a backslash in a path is no address anyone writes on purpose. The hidden set is
+every control and format character (Unicode Cc, Cf) by category, as the hub's plain-text rule
+refuses them in a link (§1.7.1), and a card's link and a person's website and networks go
+through `safeUrl` before `h()`, so one refused value is text instead of a throw that leaves
+the view undrawn (tsk-t232a5ttpeer). On a person's view that holds for the website too: a
+refused non-empty website stands as its text, no anchor and no `href`, as the networks beside
+it do; a missing or empty one is no item (since 2026-11-30, the review of PR #2287). Leaving a
+refused website out, as the public page (`visitor.js`) does and as this view first did, lost:
+the change's changelog and its smoke test promised the website as text. Still no link: the
+security rule above is unchanged. The public page was not changed with it. The paste line a
 join returns, with its single-use code, is kept in the join view's own
 variables only: it is not stored in the page's storage, not put into the
 URL, not logged, and leaving the view drops it.
