@@ -746,7 +746,16 @@ def test_a_document_that_cannot_be_read_or_decoded_is_an_answer_not_a_traceback(
     assert list(home.iterdir()) == []
 
 
-@pytest.mark.parametrize("text", ["not json", '{"files": 3}', '{"source": "x"}'])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "not json",
+        '{"files": 3}',
+        '{"source": "x"}',
+        '{"files": ["plugin/SKILL.md"]}',  # a list, not the object of names
+        '{"files": {"": "0"}}',  # an empty name
+    ],
+)
 def test_a_runner_manifest_tampered_since_the_check_is_a_mismatch_when_packaged(
     tmp_path: Path, text: str
 ) -> None:

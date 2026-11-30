@@ -653,7 +653,7 @@ window.MAITY_I18N["nl"] = {
   "bridges.end_label": "De brug voor {purpose} beëindigen",
   "bridges.ended": "De brug voor {purpose} is beëindigd.",
   "bridges.ending": "De brug wordt beëindigd",
-  "bridges.hint": "Een brug is een andere agent van dit project die deze agent handen leent: git, een shell, toegang tot een dienst. Zeg waarvoor die dient; bij de agent van een andere eigenaar beslissen die eigenaar en het project eerst.",
+  "bridges.hint": "Een brug is een andere agent van dit project die deze agent handen leent: git, een shell, toegang tot een dienst. Zeg waarvoor die dient; bij de agent van een andere eigenaar beslissen die eigenaar en het project eerst. De brug leest wat de bediende agent leest, inclusief de voorkeuren die zijn eigenaar hem gaf en het geheugen van zijn team.",
   "bridges.no_choice": "Geen andere agent van dit project kan een brug zijn.",
   "bridges.none": "Geen bruggen.",
   "bridges.pick": "Agent die handen leent",

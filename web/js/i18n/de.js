@@ -653,7 +653,7 @@ window.MAITY_I18N["de"] = {
   "bridges.end_label": "Die Brücke für {purpose} beenden",
   "bridges.ended": "Die Brücke für {purpose} ist beendet.",
   "bridges.ending": "Die Brücke wird beendet",
-  "bridges.hint": "Eine Brücke ist ein anderer Agent dieses Projekts, der diesem seine Hände leiht: Git, eine Shell, Zugriff auf einen Dienst. Sag, wofür sie ist; bei einem Agent eines anderen Besitzers entscheiden zuerst dieser Besitzer und das Projekt.",
+  "bridges.hint": "Eine Brücke ist ein anderer Agent dieses Projekts, der diesem seine Hände leiht: Git, eine Shell, Zugriff auf einen Dienst. Sag, wofür sie ist; bei einem Agent eines anderen Besitzers entscheiden zuerst dieser Besitzer und das Projekt. Die Brücke liest, was der bediente Agent liest, auch die Präferenzen, die ihm sein Besitzer gegeben hat, und das Gedächtnis seines Teams.",
   "bridges.no_choice": "Kein anderer Agent dieses Projekts kann eine Brücke sein.",
   "bridges.none": "Keine Brücken.",
   "bridges.pick": "Agent, der die Hände leiht",
