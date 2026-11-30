@@ -4989,10 +4989,12 @@ placement route answers an outsider `not_found` (§2.3), except what
 `PATCH …/placements/{id}` with `desired: stopped` alone and `DELETE
 …/placements/{id}` on the placements of their own runner.
 
-**The outsiders of a project.** Not built yet (tsk-yr3ckca01b9q): none
-of the routes below exists, and the hub keeps no outsider's own quota
-and no block; everything in this paragraph, its table and its rules is
-the contract for when it is built. What works today: a human with
+**The outsiders of a project.** Built in part: `GET` (below, "The
+read, as it is built first"; tsk-5q5emh2nm61k). `PATCH`, `DELETE` and
+the block are not built yet (tsk-yr3ckca01b9q), and the hub keeps no
+outsider's own quota and no block; everything else in this paragraph,
+its table and its rules is the contract for when it is built. What
+works today besides the read: a human with
 `members:admin` removes an outsider's agent as any agent member, one
 membership at a time, with `DELETE …/members/{id}` (§6.2); and setting
 `policy.agent_owners` to `members` (§6.1) isolates every agent whose

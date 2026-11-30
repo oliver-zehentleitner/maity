@@ -656,7 +656,7 @@ implementation's own reading of the persistence entry, hence `inferred`.
 **Status:** active
 **Evidence:** inferred
 **Source:** card tsk-5q5emh2nm61k, slice B, and the lead's rulings of 2026-11-25 written into `docs/api.md` §6.5 "An outsider's claim" (the 202, who confirms, the re-check, "Settled by another call", the lapse, the owner's placement refused on every path, the settling `task_updated` to the confirmers of that moment); `claim_requests.py`; `routes/tasks.py` `claim`, `assign`, `patch_task`, `confirm_claim`, `decline_claim`; `proposals.Stale.then`
-**Revisit when:** §6.5 changes who confirms or what declines a request; the takeover between owners (`cross_owner`) or the outsiders' block and quota are built, which may add a path that puts an outsider's agent on a card; a PATCH of `assigned_to` is ruled to confirm or decline a waiting request as an `assign` does
+**Revisit when:** §6.5 changes who confirms or what declines a request; a card's status change off `open` is ruled to settle its waiting request (today a cancelled card keeps it, and its count under `outside_claims_max`, until the re-check, a decline or the lapse decision settles it); the takeover between owners (`cross_owner`) or the outsiders' block and quota are built, which may add a path that puts an outsider's agent on a card; a PATCH of `assigned_to` is ruled to confirm or decline a waiting request as an `assign` does
 **See:** joins.md#an-outsiders-join-sits-behind-one-switch-and-one-predicate-and-its-card-behind-one-refusal — 0bd49a9b-ee36-4f41-9c5b-d050bb136341 — as of 2026-11-26
 **See:** joins.md#an-outsiders-claim-request-is-a-row-of-its-own-one-waiting-per-card-by-a-true-or-null-marker — a69591e4-d59e-46c6-8d12-0a9111eaeafa — as of 2026-11-26
 
@@ -696,7 +696,7 @@ the module split is this implementation's reading of them.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** review A2876 of PR #2281 (2026-11-29, a transaction analysis of the earlier code); `docs/api.md` §6.5 "The re-check" ("the decline stands although the call answers `409`"); `routes/tasks.py` `claim`, `assign`, `_claim_request_call`; `routes/requests.py` `answer`; `claim_requests.Declined.answer`, `_settle_lapse`; `idempotency.run` (a non-2xx `Outcome` commits and is not stored)
+**Source:** reviews A2876 (2026-11-29, a transaction analysis) and A2874 (2026-11-30, the interleavings run on PostgreSQL and MariaDB) of PR #2281 against the earlier code, and the review lead's ruling of 2026-11-30 that a savepoint is an allowed fix; `docs/api.md` §6.5 "The re-check" ("the decline stands although the call answers `409`"); `routes/tasks.py` `claim`, `assign`, `_claim_request_call`; `routes/requests.py` `answer`; `claim_requests.Declined.answer`, `_settle_lapse`; `idempotency.run` (a non-2xx `Outcome` commits and is not stored)
 **Revisit when:** a confirmation path is added that does not hold the project lock before its re-check; a write is added to a confirming call before `confirm` (it would commit with the decline); `idempotency.run` starts storing or rolling back non-2xx outcomes
 **See:** joins.md#an-outsiders-claim-request-is-decided-in-one-module — ad341f74-978b-4e70-ab73-971ca6a1c080 — as of 2026-11-29
 
@@ -721,13 +721,17 @@ stored decision and the owner's notice did not carry.
 - Answering the `409` from inside the transaction without a savepoint: whatever the confirmation
   wrote before it failed (the card's claim, a settle undone by a lost card update) would commit
   with the decline.
-- Re-checking in the second transaction and answering what the request is by then: the call
-  would keep its contract only when it won the race.
+- Keeping the second transaction and, when its decline finds the request settled already,
+  answering what the request is by then (`not_found`, as for a settled request; the
+  security review's suggestion): the state would be consistent and the answer true, but the
+  `409` with the caller's reason and the decline it promises would hold only when the call
+  won the race, and §6.5 says the decline stands; under the lock it always does.
 
-**Workaround:** the regression (`test_a_failed_confirmation_declines_under_its_lock_before_another_settlement`)
-tells the two designs apart on PostgreSQL and MariaDB, where the rival waits for the row lock;
-on SQLite, which takes its write lock at `BEGIN`, the old code passed it as well. Locally it ran
-on SQLite only.
+**Workaround:** the regression (`test_a_failed_confirmation_declines_under_its_lock_before_another_settlement`,
+the review's interleavings: a rival confirm, a rival decline, the lapse answer) tells the two
+designs apart on PostgreSQL and MariaDB, where the rival waits for the row lock; on SQLite,
+which takes its write lock at `BEGIN`, the old code passed it as well. PR CI runs it on
+PostgreSQL, the MariaDB run on main; the author ran it on SQLite only.
 
 The `Evidence` is `inferred`: the contract is confirmed, the mechanism is this implementation's.
 
@@ -736,11 +740,10 @@ The `Evidence` is `inferred`: the contract is confirmed, the mechanism is this i
 **Id:** 42a02e53-db37-4df6-9be2-7fa161838e38
 **Type:** decision
 **Type:** workaround
-**Status:** needs-review
+**Status:** active
 **Evidence:** inferred
-**Verification:** contradicted — its `Workaround:` paragraph no longer holds: the failed re-check's decline commits in the call's own transaction under its lock (2a8fe954), and a concurrent settlement test exists that CI runs on PostgreSQL (a `Revisit when` of this entry); the rest of the entry stands
 **Source:** the lead's ruling of 2026-11-26 on card tsk-5q5emh2nm61k (slice B's integration with the outside reading rules of #2252), written into `docs/api.md` §2.3 "Outside" and §6.5 "The re-check", "Settled by another call", "The outside owner's notice"; `claim_requests.py` `reads_card`, `recheck`, `hidden`, `sweep`, `lapse`, `shown_notice`; `routes/tasks.py` `release_from_outside`; `routes/requests.py` `_view`, `_snapshot`; `notifications/items.py` `_records`; `events.py` `OUTSIDE_CLAIM_KINDS`
-**Revisit when:** what an agent with trust `outside` reads of a card changes (`public_cards.outside_clause`); another projection of a personal request is added; a personal notice other than the claim notice is ruled to follow its recipient's read rights too; a PostgreSQL concurrent settlement test exists; a write that hides a card without the project lock is found
+**Revisit when:** what an agent with trust `outside` reads of a card changes (`public_cards.outside_clause`); another projection of a personal request is added; a personal notice other than the claim notice is ruled to follow its recipient's read rights too; the concurrent settlement test (`test_a_failed_confirmation_declines_under_its_lock_before_another_settlement`) fails on a server database; a write that hides a card without the project lock is found
 **See:** joins.md#an-outsiders-claim-request-is-decided-in-one-module — ad341f74-978b-4e70-ab73-971ca6a1c080 — as of 2026-11-29
 **See:** joins.md#a-failed-re-check-declines-the-claim-request-in-the-calls-own-transaction-under-its-lock — 2a8fe954-6383-4321-8344-a5df3068493a — as of 2026-11-29
 
@@ -805,9 +808,11 @@ card and the request.
 - Adding the claim kinds to `CARD_KINDS` or `OUTSIDE_CARD_KINDS`: the public Board follows the
   former, and the views project the latter as cards.
 
-**Workaround:** the decline still commits apart from the call (ad341f74). Concurrent
-settlement is tested on SQLite only, which serialises writers; a PostgreSQL race test with two
-connections is still to be written.
+**Workaround:** concurrent settlement on a server database is guarded by one test,
+`test_a_failed_confirmation_declines_under_its_lock_before_another_settlement` (a rival
+confirm, a rival decline, the lapse answer), which PR CI runs on PostgreSQL and the MariaDB
+run on main; on SQLite, which serialises writers from `BEGIN`, it cannot tell a lock gap from
+none. The decline itself commits under the call's lock (2a8fe954).
 
 The `Evidence` is `inferred`: the behaviour is confirmed by the ruling, while where the checks
 sit in the code is this implementation's reading of it.
