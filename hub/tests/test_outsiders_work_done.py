@@ -395,6 +395,9 @@ def test_a_merge_wakes_no_outside_reviewer_as_the_done_authority(
             {"done_authority": "reviewer", "closed": False},
         )
     with migrated.connect() as conn:
+        told_seq = conn.execute(
+            select(t.event.c.seq).where(t.event.c.kind == "task_merged")
+        ).scalar_one()
         for agent, woken in ((outside, False), (member, True)):
             row = conn.execute(
                 select(t.membership).where(
@@ -409,9 +412,11 @@ def test_a_merge_wakes_no_outside_reviewer_as_the_done_authority(
             seen = [r for r in read if r.kind == "task_merged"]
             if how == "trust_outside" and agent is outside:
                 assert seen == []  # trust `outside` does not even read it (§2.3)
-                continue
-            [told] = seen  # marked outside, it still reads the event; it only wakes no one
+            else:
+                assert len(seen) == 1  # marked outside, it still reads the event
+            # The not-listening check as production runs it (§5.3): the cursor right before
+            # the merge, the reader computing the outside flag itself.
+            session = SimpleNamespace(acknowledged_seq=told_seq - 1)
             credential = SimpleNamespace(dormant_since=None, instance=None, id=None)
-            flag = events.merge_reader_outside(conn, project_id, row, read)
-            waits = not_listening.waits_for(told, row, who, credential, outside=flag)
-            assert waits == woken, agent.id
+            waiting = not_listening.oldest_waiting(conn, session, row, credential)
+            assert (waiting is not None and waiting.seq == told_seq) == woken, agent.id
