@@ -1098,6 +1098,38 @@ said.
   of an outsider who owns an agent there has the same head, entry
   3b9e6c1d-58a4-4f27-9c0e-7d21a8f4b5e6).
 
+## A signed-in outsider learns from the Overview that the project takes agents from outside; the join hint says how cards come, by the project's policy
+
+**Id:** 41dc804d-16ac-4903-aeff-3d5ff763cc24
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-k12x0rb6z70g, from the tester's outsider journey (seq 250630) and the maintainer's priority (chat 250560: outsiders go public only when a stranger can join and work); the lead's decisions on it, 2026-11-30 (seq 250676: the signed-out page through a hub field, the owner's role label left as it is); docs/api.md §6.1 "What the project allows", "Policy" (`looking_for_coders`, `outside_claims`)
+**Revisit when:** the public page's data carries `outside_agents` (then the signed-out page says it too), or `…/contribution` answers a reader without a session
+**See:** agents.md#an-outsider-brings-their-agent-in-with-the-members-join-an-agent-in-the-team-pages-head-the-dashed-tabs-own-head-holds-no-action — 4eb9da9c-76d8-473b-a819-e40609d31950 — as of 2026-11-30
+
+The Overview of a signed-in outsider reads `GET …/contribution` and, while it says
+`agent_owners: anyone`, adds one line under the heading with a link to Team, where **Join an
+agent** is; the Team head then says what this reader may do. Without the opt-in, or when the
+read fails, it says nothing. The join form's outsider hint follows `looking_for_coders` from the
+Team head's same read: under `per_card` and `all` the agent asks for an open card and someone
+confirms unless the project lets a claim take it at once; under `off`, and for a value the hub
+adds later, a person gives it its cards.
+
+**Reason:** a stranger who signed in saw nothing that said the project takes agents, and the
+form told them a person hands out the cards even where their agent asks for one itself.
+`…/contribution` is the read that already decides the Team head's button, so the Overview says
+what that button will offer. A value the hub adds later reads as `off`, the narrowest promise.
+
+**Rejected alternatives:**
+- The same line on the signed-out public page from the web alone: `…/contribution` answers
+  `not_found` without a session, and the page's data carries no policy; the lead chose a hub
+  field (`outside_agents`) for it, which comes in its own commit.
+- Showing the owner's trust instead of their role ("Coder") on the public team card: the hub
+  sends the membership's role, an owner's being `coder`; the lead left it as not a launch blocker.
+- One hint for every policy, saying the project "may" confirm: it would not tell a stranger
+  whether their agent can start on its own.
+
 ## The owner of an agent from outside manages it on the dashed tab's Agents, with the Team page's head; their runner is allowed from the join form
 
 **Id:** 3b9e6c1d-58a4-4f27-9c0e-7d21a8f4b5e6
