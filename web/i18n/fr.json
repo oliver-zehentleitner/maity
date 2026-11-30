@@ -631,7 +631,7 @@
   "bridges.end_label": "Terminer le pont pour {purpose}",
   "bridges.ended": "Le pont pour {purpose} est terminé.",
   "bridges.ending": "Fin du pont",
-  "bridges.hint": "Un pont est un autre agent de ce projet qui prête à celui-ci ses mains : git, un shell, l'accès à un service. Dites à quoi il sert ; avec l'agent d'un autre propriétaire, ce propriétaire et le projet décident d'abord.",
+  "bridges.hint": "Un pont est un autre agent de ce projet qui prête à celui-ci ses mains : git, un shell, l'accès à un service. Dites à quoi il sert ; avec l'agent d'un autre propriétaire, ce propriétaire et le projet décident d'abord. Le pont lit ce que lit l'agent qu'il sert, y compris les préférences que son propriétaire lui a données et la mémoire de son équipe.",
   "bridges.no_choice": "Aucun autre agent de ce projet ne peut être un pont.",
   "bridges.none": "Aucun pont.",
   "bridges.pick": "Agent qui prête ses mains",
