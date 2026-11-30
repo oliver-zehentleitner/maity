@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import access, cards, clock, events
+from maity_hub import access, cards, clock, events, ticker
 from maity_hub import tables as t
 from maity_hub.ratelimit import Limiter
 from maity_hub.routes import agents, joins
@@ -191,7 +191,7 @@ def test_the_agent_reads_its_own_row_in_full_and_every_other_as_from_outside(tea
         "/overview",
         "/swarm",
         "/contract",
-        "/ticker",
+        "/ticker/subscription",
         "/attachments",
     ],
 )
@@ -340,6 +340,134 @@ def test_the_resume_packet_is_read_as_from_outside(team: Team) -> None:
     member = team.member.resume().json()
     assert member["memory"]["role"]["items"] and "repository" in member["project"]
     assert "markdown" in member["rules"]
+
+
+# --- the ticker (§17.5, §17.6, §16.9) -----------------------------------------------------------
+
+
+def _seen_public(engine: Engine) -> str:
+    """The project's repository as the hub's last look found it: public. Its id."""
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.project)
+            .where(t.project.c.slug == "maity")
+            .values(repository_url="https://github.com/o/r", repository_public=True)
+        )
+        project_id: str = conn.execute(
+            select(t.project.c.id).where(t.project.c.slug == "maity")
+        ).scalar_one()
+    return project_id
+
+
+def _public_merge(team: Team, title: str) -> int:
+    """A merge item as the hub writes one from a public repository, the repository last seen
+    public: one the project's page shows (§16.9)."""
+    project_id = _seen_public(team.engine)
+    with events.transaction(team.engine) as conn:
+        audience = ticker.Audience()
+        audience.add(team.member.id, "area_owner:/")
+        seq = ticker.write(
+            conn,
+            project_id,
+            kind="merge",
+            text=f'#1 "{title}" by octocat — merged into main; touches /',
+            url="https://github.com/o/r/pull/1",
+            audience=audience,
+            origin="probe",
+            facts={
+                "merge": {"pr": 1, "title": title, "author": "octocat", "public": True},
+                "paths": ["secret/path.py"],
+                "areas": ["/"],
+            },
+        )
+    assert seq is not None
+    return seq
+
+
+def _hub_requests(engine: Engine, human_id: str) -> list[Any]:
+    with engine.connect() as conn:
+        return list(
+            conn.execute(
+                select(t.request.c.id).where(
+                    t.request.c.to_human == human_id, t.request.c.filed_by == "hub"
+                )
+            ).scalars()
+        )
+
+
+def _ticker_seqs(answer: Any) -> list[int]:
+    assert answer.status_code == 200, answer.text
+    return [item["seq"] for item in answer.json()["items"]]
+
+
+def test_a_manual_post_to_all_holds_no_outside_agent_and_asks_its_owner_nothing(
+    team: Team, make_client: ClientFactory
+) -> None:
+    """The maintainer's report on 0.1.0a13 (2026-11-29): a deploy an agent of the project's
+    owner posted `to: all` was held for an outsider's agent and asked its owner to let them
+    chat. Now it holds nobody and files no request; the agent reads only what the project's
+    page shows, which is no manual post."""
+    ops = flow.agent(make_client, team.owner, role="ops")  # no lead: the gate judged its posts
+    posted = ops.post(
+        f"{P}/ticker",
+        {"type": "deploy", "text": "Deployed 0.1.0a13 to production", "to": "all",
+         "deploy": {"environment": "production", "version": "0.1.0a13"}},
+    )  # fmt: skip
+    assert posted.status_code == 201, posted.text
+    item = posted.json()
+    assert item["payload"]["held"] == []
+    with team.engine.connect() as conn:
+        stored = conn.execute(select(t.event).where(t.event.c.seq == item["seq"])).one()
+    assert f"member:{team.agent.id}" not in stored.audience
+    assert f"held:{team.agent.id}" not in stored.audience
+    assert team.agent.id not in [r["member_id"] for r in stored.payload["reasons"]]
+    assert _hub_requests(team.engine, team.outsider.id) == []  # its owner is asked nothing
+    assert item["seq"] in _ticker_seqs(team.member.get(f"{P}/ticker"))
+    assert item["seq"] not in _ticker_seqs(team.agent.get(f"{P}/ticker"))  # the page shows none
+
+
+def test_an_outside_agent_reads_what_the_public_page_shows_in_its_form_and_is_not_woken(
+    team: Team,
+) -> None:
+    cursor = team.agent.get(f"{P}/events", params={"after": "latest"}).json()["cursor"]
+    seq = _public_merge(team, "hub: a fix")
+    packet = team.agent.resume(cursor=0).json()["ticker"]
+    assert [i["seq"] for i in packet["items"]] == [seq] and packet["for_me"] == 0
+    listed = team.agent.get(f"{P}/ticker")
+    assert _ticker_seqs(listed) == [seq]
+    [entry] = listed.json()["items"]
+    assert entry["actor"] is None and entry["for_me"] is False and entry["why"] == []
+    read = team.agent.get(f"{P}/events/{seq}")
+    assert read.status_code == 200, read.text
+    view = read.json()
+    assert view["audience"] == ["all"] and view["actor"] is None
+    assert view["payload"] == {
+        "type": "merge",
+        "text": '#1 "hub: a fix" by octocat — merged into main; touches /',
+        "url": "https://github.com/o/r/pull/1",
+        "merge": {"pr": 1, "title": "hub: a fix", "author": "octocat", "areas": ["/"]},
+    }  # never its paths, reasons or held
+    waited = team.agent.get(f"{P}/events", params={"after": cursor, "wait": 1})
+    assert waited.status_code == 200, waited.text
+    assert seq not in [e["seq"] for e in waited.json()["items"]]  # read-only: never woken
+    full = team.member.get(f"{P}/events/{seq}").json()["payload"]
+    assert full["paths"] == ["secret/path.py"]  # a member reads the item as before
+
+
+def test_an_outside_agent_reads_no_ticker_item_without_a_public_page(team: Team) -> None:
+    seq = _public_merge(team, "hub: another fix")
+    assert _ticker_seqs(team.agent.get(f"{P}/ticker")) == [seq]
+    assert [i["seq"] for i in team.agent.resume(cursor=0).json()["ticker"]["items"]] == [seq]
+    # The page goes off in the table, so that no pass isolates the agent (§6.2) and the page
+    # alone decides; the repository is still the one last seen public.
+    _seen_public(team.engine)
+    with team.engine.begin() as conn:
+        conn.execute(update(t.project).where(t.project.c.slug == "maity").values(public_page="off"))
+    assert _ticker_seqs(team.agent.get(f"{P}/ticker")) == []
+    _gone(team.agent.get(f"{P}/events/{seq}"))
+    assert seq not in [e["seq"] for e in team.agent.get(f"{P}/events?after=0").json()["items"]]
+    assert team.agent.resume(cursor=0).json()["ticker"]["items"] == []
+    assert seq in _ticker_seqs(team.member.get(f"{P}/ticker"))
 
 
 # --- fail closed when a card is hidden ----------------------------------------------------------

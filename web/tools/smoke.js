@@ -12846,7 +12846,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const agVisit = async () => { await go("#/login"); await go("#/register"); for (let k = 0; k < 6; k++) await tick(); };
     document.cookie = "maity_register_again=ada%2Bx%40example.org";
     await agVisit();
-    expect(byId("register-address").value === "ada+x@example.org" && !agCookie().includes("example.org"),
+    expect(byId("register-address").value === "ada+x@example.org" && !/(^|;\s*)maity_register_again=[^;]/.test(agCookie()),
       "register: the address Register again handed over fills the field, and its cookie is removed " + JSON.stringify([byId("register-address").value, agCookie()]));
     await agVisit();
     expect(byId("register-address").value === "", "register: a later visit in the same document starts empty");
