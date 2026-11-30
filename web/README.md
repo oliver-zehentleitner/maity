@@ -1245,8 +1245,8 @@ shows the steps for the machine (the name follows the handle rule, said
 under the field) in one of two ways the person chooses
 (docs/runners.md, "Pair a runner"). **As a service on Linux**, chosen
 first: the Debian/Ubuntu packages (and those for a project's own
-checks), `sudo pipx install --global maity`, the install line (the
-pairing's code piped into `sudo maity runner install <url> --code-file
+checks), `sudo pipx install --global maity maity-runner`, the install line (the
+pairing's code piped into `sudo maity-runner install <url> --code-file
 -`; shown once, like the pairing line), the configuration for
 `/etc/maity-runner/runner.toml`, the restart, the tool's login and the
 forge login as `maity-runner`, then `check` as that user (last: before the
@@ -1255,11 +1255,12 @@ directory that user can enter; the hints say that install
 makes the user itself (home `/var/lib/maity-runner`), starts the service
 only once `[limits]` and a harness are there, and that only installed
 tools belong in the file. **In a terminal** (the only way on macOS):
-`pipx install maity`, save the **starter configuration** generated in the
+`pipx install maity maity-runner` (the runner's package and the CLI its
+agents use), save the **starter configuration** generated in the
 browser as `~/.config/maity-runner/runner.toml`, run the pairing line
 (shown once, gone after leaving the view, and replaced by a note once it
-is used or expired, also while no runner is paired yet), then `maity
-runner check` and `maity runner serve`. Every pairing line is built by the
+is used or expired, also while no runner is paired yet), then
+`maity-runner check` and `maity-runner serve`. Every pairing line is built by the
 page from the enrollment's URL and code, both single-quoted, the code piped
 into `--code-file -`, never the hub's `pair_line` with `--code`.
 The terminal's configuration holds only the keys without a default: this
@@ -1281,7 +1282,7 @@ revocable. Each runner can be renamed, re-paired (a new line for the same
 runner; the old credential ends at the exchange), revoked, and removed;
 removing lists the agents that were still running on it, which are then
 the operator's to end on that machine: with its runner service stopped,
-`maity runner stop-all` there.
+`maity-runner stop-all` there.
 
 **Users of this hub** (the Users section of `/admin`, `docs/api.md` §16.1) lists the
 instance's humans for the instance admin, by handle: name and handle
@@ -1864,7 +1865,7 @@ key not yet translated. `make check` fails on a code of `docs/api.md` §1.3 with
 ```sh
 make check   # structure and the e2e harness's judgement of answers, Python standard library only
 make smoke   # behaviour, needs a node binary (no packages)
-make starter-configs   # the Runners view's configurations through maity runner check
+make starter-configs   # the Runners view's configurations through maity-runner check
 ```
 
 `make starter-configs` runs `tools/starter_configs.py`: the starter
@@ -1873,10 +1874,10 @@ repository URL with `.git`, one with a host in capitals), a project
 without a repository and none, each written by the page's own "copy as a
 command" into a throwaway HOME under umask 002. The file has to be
 exactly the configuration, owner-only, not overwritten by a second run,
-and loaded by `maity runner check --offline` without a word about the
+and loaded by `maity-runner check --offline` without a word about the
 file; what check says about the machine is ignored. It needs `node`,
-`bash` and `maity` from `cli/` (Python 3.11+); CI runs it in the
-`web-e2e` job, where the CLI is installed.
+`bash` and `maity-runner` from `cli/runner/` (Python 3.11+); CI runs it in the
+`web-e2e` job, where the runner is installed.
 
 `make smoke` runs `tools/smoke.js`: the page's scripts against a minimal
 DOM shim, walking every view in fixture mode and against a fake hub in
@@ -2026,7 +2027,7 @@ is the `maity` CLI in scratch git clones (`context/stack.md`). One run:
     install's `state_dir`; the page no wider than a phone), then the
     terminal's, with the starter configuration (this hub, both projects)
     and the line; the
-    line's exchange done as `maity runner pair` would (`POST
+    line's exchange done as `maity-runner pair` would (`POST
     /runners/pair/{token}`), after which the panel says the runner is
     paired and its card says offline, never connected, with the credential
     id from the exchange; rename; re-pair, whose exchange replaces the

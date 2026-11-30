@@ -333,7 +333,7 @@ def create_enrollment(
                 "runner_id": body.runner_id,
                 "pair_url": pair_url,
                 "code": code,
-                "pair_line": f"maity runner pair {pair_url} --code {code}",
+                "pair_line": f"maity-runner pair {pair_url} --code {code}",
                 "expires_at": clock.rfc3339(expires_at),
             },
         )

@@ -17328,8 +17328,8 @@
     "text": "6a9e93dbe423c0cd"
   },
   "runners.confirm.remove": {
-    "en": "105b7da1751f1618",
-    "text": "e03f91bf3eb9cc62"
+    "en": "6c96bc83ff376f8f",
+    "text": "f4e72a6d118a2202"
   },
   "runners.confirm.revoke": {
     "en": "5a75fe7c1ae5d1ce",
@@ -17496,12 +17496,12 @@
     "text": "517a7fd91934fd0a"
   },
   "runners.pair.install": {
-    "en": "9a31599a355dedb0",
-    "text": "c3c53123908349ef"
+    "en": "9a55a8eeeebbe830",
+    "text": "34f3c538017a3f50"
   },
   "runners.pair.install_hint": {
-    "en": "856cc69a8d8bc5c9",
-    "text": "bd05a3d6476f0aed"
+    "en": "6023ec241ea15273",
+    "text": "075da2325e49120d"
   },
   "runners.pair.keep_config": {
     "en": "0bdcc556c74ef77f",
@@ -17548,8 +17548,8 @@
     "text": "11597dfa45033438"
   },
   "runners.pair.service.cli_hint": {
-    "en": "dc970e624a892fa2",
-    "text": "2a793b830748f6cf"
+    "en": "0d7acb191957f6b3",
+    "text": "a67e11e0d03bf7a8"
   },
   "runners.pair.service.forge": {
     "en": "24998d235accefc7",
@@ -17580,8 +17580,8 @@
     "text": "a3869d0cbb37856a"
   },
   "runners.pair.service.packages_hint": {
-    "en": "ea4742a8995a0ea5",
-    "text": "0fa6dc98a7c36992"
+    "en": "2e2b1e830048df93",
+    "text": "9c359af1d730d90d"
   },
   "runners.pair.service.repair_line": {
     "en": "d655183882f716a9",
@@ -17596,8 +17596,8 @@
     "text": "af1033d8c77a7c07"
   },
   "runners.pair.service.save_hint": {
-    "en": "24dbc1ac7df50f40",
-    "text": "fef3eea56dc99f4a"
+    "en": "07162ca59e4ed3f0",
+    "text": "bd4cea30098f9c1c"
   },
   "runners.pair.service.start": {
     "en": "4ba1097ada4a75f4",
@@ -17648,8 +17648,8 @@
     "text": "c41658d9604800f3"
   },
   "runners.paired.offline": {
-    "en": "2c143b03dc7a0551",
-    "text": "53e3b9125c27e358"
+    "en": "ce6ec00ff8115b1c",
+    "text": "6ff510960764650c"
   },
   "runners.paired.online": {
     "en": "ffc89edae00f749d",

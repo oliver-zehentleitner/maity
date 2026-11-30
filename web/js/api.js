@@ -4135,7 +4135,7 @@ window.Maity = window.Maity || {};
         session_hint: null, logs_hint: null, active: true, closed_at: null, closed_reason: null,
         created_by: caller.id, proposed_by: null, foreign: false, created_at: at, updated_by: caller.id, updated_at: at, reported: null,
       };
-      made.logs_hint = "maity runner logs " + made.id;
+      made.logs_hint = "maity-runner logs " + made.id;
       placementsOf(m[1]).push(made);
       return made;
     }],
@@ -4186,7 +4186,7 @@ window.Maity = window.Maity || {};
       fixtures()["runner-enrollments.json"].items.push({ id, runner_id: runnerId, name, attach: body.attach || [], created_at: nowIso(),
         expires_at: expires, used_at: null, burned: false, revoked_at: null });
       const url = "https://maity.example/r/FIXTURE-" + id;
-      return { id, runner_id: runnerId, pair_url: url, code: "FIXT-URE0-RUNR", pair_line: "maity runner pair " + url + " --code FIXT-URE0-RUNR", expires_at: expires };
+      return { id, runner_id: runnerId, pair_url: url, code: "FIXT-URE0-RUNR", pair_line: "maity-runner pair " + url + " --code FIXT-URE0-RUNR", expires_at: expires };
     }],
     ["DELETE", /^\/runners\/enrollments\/([^/]+)$/, (m, body, path) => {
       const e = fixtures()["runner-enrollments.json"].items.find((x) => x.id === m[1]);
