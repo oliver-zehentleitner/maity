@@ -9813,6 +9813,16 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(main).includes("The board changed.") && text(main).includes("The project changed."), "state change added to the notice");
   btn(main, "Reload").click(); await tick(); await tick();
   expect(!text(main).includes("The board changed."), "reload clears the notice");
+  // Filing an outsider's claim request emits claim_requested alone, no task_updated (§6.5): the board and the inbox offer a reload.
+  feed = [{ seq: 10010, kind: "claim_requested", actor: { member_id: "agt-b" }, payload: { task_id: "tsk-0006" } }];
+  await fireIntervals(); await tick();
+  expect(text(main).includes("The board changed.") && btn(main, "Reload"), "claim_requested on the board offers a reload");
+  btn(main, "Reload").click(); await tick(); await tick();
+  await go("#/maintainer/maity/inbox");
+  feed = [{ seq: 10011, kind: "claim_requested", actor: { member_id: "agt-b" }, payload: { task_id: "tsk-0006" } }];
+  await fireIntervals(); await tick();
+  expect(text(main).includes("A claim request came in.") && btn(main, "Reload"), "claim_requested in the inbox offers a reload of the waiting claims");
+  await go("#/maintainer/maity/board");
   // Settings → Runners keeps the runners' change notice of their old route (tsk-ert2k23kr5m4); another Settings tab has none.
   await go("#/maintainer/maity/settings/runners"); await tick();
   feed = [{ seq: 10004, kind: "runner_attached", actor: { member_id: "agt-b" }, payload: {} }];
@@ -19630,6 +19640,221 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       // Back as before.
       fx["maity/members.json"].items = fxMembers.filter((m) => m.id !== "agt-outer");
       fx["maity/tasks.json"].items = fxTasks.filter((t) => !/^tsk-out0/.test(t.id));
+    }
+    // An outsider's claim request (docs/api.md §6.5 "An outsider's claim", tsk-t4nm0e82aafh PR 2a): the fixture
+    // hub files it (202), the card shows it to every reader, a confirmer confirms it or declines it with a reason,
+    // a refusal and the re-check's 409 are said in words, Claim for names the request's instance, and the inbox
+    // lists the waiting ones and answers the lapse's decision request.
+    {
+      const fx = M_.api.fixturesLive();
+      const fxMembers = fx["maity/members.json"].items, fxTasks = fx["maity/tasks.json"].items;
+      const mine = fx["me.json"].projects.find((p) => p.slug === "maity");
+      const policy = fx["maity/project.json"].policy;
+      const like = JSON.parse(JSON.stringify(fxMembers.find((m) => m.kind === "agent")));
+      const outAgent = (id, handle, owner, inst) => Object.assign(JSON.parse(JSON.stringify(like)), { id, handle, name: owner + "/" + handle, display_name: handle[0].toUpperCase() + handle.slice(1),
+        owner_id: "hum-" + owner, owner: { handle: owner, display_name: owner }, trust: "outside", role: "coder", reports_to: null, areas: [], capabilities: [],
+        instances: [Object.assign({}, (like.instances || [])[0] || {}, { id: inst, label: inst, revoked_at: null })] });
+      // Outer and Other are two visitors' agents; Mine is the maintainer's own agent from outside.
+      fxMembers.push(outAgent("agt-outer", "outer", "visitor", "o1x9"), outAgent("agt-other", "other", "guest2", "p2y8"), outAgent("agt-mine", "mine", "maintainer", "m3z7"));
+      const crCard = (id, extra) => Object.assign(JSON.parse(JSON.stringify(fxTasks[0])), { id, title: "Outside " + id, parent: null, related: [], depends_on: [], ships_with: [],
+        assigned_to: null, claim: null, rank: null, created_at: "2020-01-01T00:00:00Z", status: "open", label: null, needs: null, open_to_outsiders: true, claim_requests: [] }, extra);
+      for (let n = 1; n <= 9; n++) fxTasks.push(crCard("tsk-cr0" + n, n === 3 ? { open_to_outsiders: false } : {}));
+      const crTask = (id) => fxTasks.find((t) => t.id === id);
+      const said = (p) => p.then((x) => x, (err) => err.code + ":" + JSON.stringify(err.details || {}));
+      // The fixture hub, called as the outsider's agent Outer: its own claim files a request.
+      const meBefore = fx["me.json"].member, trustBefore = mine.trust;
+      const asAgent = (id, owner) => { fx["me.json"].member = Object.assign({}, meBefore, { id, kind: "agent", owner_id: owner, display_name: id.slice(4) }); mine.trust = "outside"; };
+      const back = () => { fx["me.json"].member = meBefore; mine.trust = trustBefore; };
+      const claimPath = (id) => "/projects/maintainer/maity/tasks/" + id + "/claim";
+      asAgent("agt-outer", "hum-visitor");
+      const filed = await said(M_.api.post(claimPath("tsk-cr01"), {}));
+      const again = await said(M_.api.post(claimPath("tsk-cr01"), {}));
+      const closed = await said(M_.api.post(claimPath("tsk-cr03"), {}));
+      policy.outside_claims_max = 1;
+      const capped = await said(M_.api.post(claimPath("tsk-cr02"), {}));
+      policy.outside_claims_max = null;
+      asAgent("agt-other", "hum-guest2");
+      const other = await said(M_.api.post(claimPath("tsk-cr01"), {}));
+      back();
+      const req1 = filed.claim_request || {};
+      expect(req1.member_id === "agt-outer" && /^clr-/.test(req1.id) && filed.status === "open" && filed.claim === null
+        && JSON.stringify(Object.keys(req1)) === '["id","member_id","instance","requested_at"]' && JSON.stringify(crTask("tsk-cr01").claim_requests) === JSON.stringify([req1])
+        && again.claim_request && again.claim_request.id === req1.id
+        && closed === 'forbidden:{"reason":"not_open_to_outsiders"}' && capped === 'forbidden:{"reason":"outside_claims_max","max":1}'
+        && other === 'already_claimed:{"pending":true}',
+      "fixture hub: an outsider's agent's claim files one request (202, the card stays open), the same agent's again answers it, a card not open, the limit and another agent's claim are refused "
+        + JSON.stringify([filed.claim_request, closed, capped, other]));
+      // The bell of the human confirmers leads to the card (§18.1).
+      const bell = fx["notifications.json"].items.find((x) => x.target && x.target.id === "tsk-cr01");
+      expect(bell && bell.kind === "inbox" && bell.title === "outer asks to work on: Outside tsk-cr01" && M_.notify.linkOf(bell) === "/maintainer/maity/tasks/tsk-cr01",
+        "bell: the claim_requested inbox item links to the card " + (bell ? M_.notify.linkOf(bell) : "none"));
+      // A confirmer (the maintainer, tasks:admin) on the board: the line, Confirm, and Decline with three reasons.
+      const crSent = [];
+      const crPost = M_.api.post;
+      M_.api.post = (p, b) => { if (/\/tasks\/tsk-cr0[0-9]\/(claim|claim\/confirm|claim\/decline|assign)$/.test(p)) crSent.push([p.split("/tasks/")[1], b]); return crPost(p, b); };
+      const crBoard = async () => { await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 8; k++) await tick(); };
+      const crEl = (id) => main.querySelectorAll("article.card").find((a) => a.attrs["data-card"] === id);
+      const crLine = (id) => { const p = crEl(id) && crEl(id).querySelector("p.claim-request"); return p ? text(p).trim() : ""; };
+      const crConfirm = (id) => crEl(id) && crEl(id).querySelector("button.claim-confirm");
+      const crFailed = () => main.querySelectorAll(".send-status.failed").map((e) => text(e).trim()).filter(Boolean).pop() || "";
+      const crDecline = async (id, label) => {
+        crEl(id).querySelector(".claim-decline .menu-button").click(); await tick();
+        const items = crEl(id).querySelectorAll(".claim-decline .menu-item");
+        const item = items.find((b) => text(b).trim() === label);
+        if (!item) throw new Error("no reason " + label + " in " + items.map((b) => text(b)).join("|"));
+        item.click(); for (let k = 0; k < 6; k++) await tick();
+        return items.map((b) => text(b).trim());
+      };
+      await crBoard();
+      expect(/^@outer asks to work on this card · /.test(crLine("tsk-cr01")) && !crLine("tsk-cr01").includes("waiting") && crConfirm("tsk-cr01")
+        && crConfirm("tsk-cr01").getAttribute("aria-label") === "Confirm the claim of @outer on tsk-cr01" && !crLine("tsk-cr02"),
+      "claim request: the card says who asks and since when, and a confirmer gets Confirm, named for the agent and the card " + crLine("tsk-cr01"));
+      crConfirm("tsk-cr01").click(); for (let k = 0; k < 6; k++) await tick();
+      const held = crTask("tsk-cr01");
+      expect(JSON.stringify(crSent[crSent.length - 1]) === JSON.stringify(["tsk-cr01/claim/confirm", { request_id: req1.id }])
+        && held.status === "in_progress" && held.claim.holder === "agt-outer" && held.claim.instance === req1.instance && held.claim_requests.length === 0
+        && text(main).includes("tsk-cr01 is confirmed for Outer.") && !crLine("tsk-cr01"),
+      "claim request: Confirm sends the request's id alone; the card is held by the instance that asked, and the board says so " + JSON.stringify(crSent[crSent.length - 1]));
+      // Decline, each reason sent as such (the default `declined` too).
+      const reasons = [];
+      let offered = [];
+      for (const [label, code] of [["Not a fit", "not_a_fit"], ["Declined", "declined"], ["Duplicate", "duplicate"]]) {
+        const req = M_.api.fixtureClaimSeed("maity", "tsk-cr02", "agt-outer", "o1x9");
+        await crBoard();
+        offered = await crDecline("tsk-cr02", label);
+        const sent = crSent[crSent.length - 1];
+        reasons.push(sent[0] === "tsk-cr02/claim/decline" && JSON.stringify(sent[1]) === JSON.stringify({ request_id: req.id, reason: code })
+          && crTask("tsk-cr02").claim_requests.length === 0 && crTask("tsk-cr02").status === "open" && text(main).includes("The claim of Outer on tsk-cr02 is declined.") && !crLine("tsk-cr02"));
+      }
+      expect(JSON.stringify(offered) === '["Declined","Not a fit","Duplicate"]' && reasons.every(Boolean),
+        "claim request: Decline offers three reasons, each sent with the request's id; the card stays open with nobody asking " + JSON.stringify([offered, reasons]));
+      // Who sees no buttons: a member without tasks:admin reads that it waits; on one's own agent's request the owner gets none.
+      M_.api.fixtureClaimSeed("maity", "tsk-cr02", "agt-outer", "o1x9");
+      M_.api.fixtureClaimSeed("maity", "tsk-cr04", "agt-mine", "m3z7");
+      mine.trust = "member";
+      await crBoard();
+      const plain = [crLine("tsk-cr02"), !!crConfirm("tsk-cr02"), !!(crEl("tsk-cr02") && crEl("tsk-cr02").querySelector(".claim-decline"))];
+      mine.trust = trustBefore;
+      await crBoard();
+      const own = [crLine("tsk-cr04"), !!crConfirm("tsk-cr04")];
+      expect(/^@outer asks to work on this card · .* · waiting for a confirmation$/.test(plain[0]) && !plain[1] && !plain[2]
+        && /^@mine asks to work on this card · .* · waiting for a confirmation$/.test(own[0]) && !own[1],
+      "claim request: a member who confirms nothing, and the owner of the asking agent, see the line without Confirm or Decline " + JSON.stringify([plain, own]));
+      // The hub's refusals, in words: not_a_confirmer (the reviewer's P3), objection_open, paused.
+      const crRefusals = [];
+      for (const [status, code, details] of [[403, "forbidden", { reason: "not_a_confirmer" }], [403, "forbidden", { reason: "objection_open" }], [409, "paused", { paused: { by: "owner" } }]]) {
+        M_.api.post = (p, b) => (p.endsWith("/claim/confirm") ? Promise.reject(new M_.api.ApiError("refused in English", status, p, code, details)) : crPost(p, b));
+        await crBoard();
+        crConfirm("tsk-cr02").click(); for (let k = 0; k < 6; k++) await tick();
+        crRefusals.push(crFailed());
+      }
+      M_.api.post = crPost;
+      const fixtureOwn = await said(M_.api.post("/projects/maintainer/maity/tasks/tsk-cr04/claim/confirm", { request_id: crTask("tsk-cr04").claim_requests[0].id }));
+      expect(JSON.stringify(crRefusals) === JSON.stringify([
+        "Not confirmed: You cannot confirm this claim: you own that agent, or you are not one of those who confirm claims here.",
+        "Not confirmed: The card is under an objection: nothing on it moves until the objection is settled.",
+        "Not confirmed: The agent or its instance is paused, or its owner's account is suspended."])
+        && fixtureOwn === 'forbidden:{"reason":"not_a_confirmer"}' && crTask("tsk-cr02").claim_requests.length === 1,
+      "claim request: not_a_confirmer, objection_open and paused are said in words, never the hub's English; the request stays; the fixture hub refuses the owner " + JSON.stringify([crRefusals, fixtureOwn]));
+      // The re-check: the card no longer open to outsiders, so the 409 declined the request; the board reads again.
+      M_.api.post = (p, b) => { if (/\/tasks\/tsk-cr0[0-9]\//.test(p)) crSent.push([p.split("/tasks/")[1], b]); return crPost(p, b); };
+      await crBoard();
+      crTask("tsk-cr02").open_to_outsiders = false;
+      crConfirm("tsk-cr02").click(); for (let k = 0; k < 8; k++) await tick();
+      const rechecked = [crFailed(), crLine("tsk-cr02"), crTask("tsk-cr02").claim_requests.length, crTask("tsk-cr02").status];
+      crTask("tsk-cr02").open_to_outsiders = true;
+      // Settled behind the board's back: a confirm answers not_found, said as settled meanwhile, the board read again.
+      M_.api.fixtureClaimSeed("maity", "tsk-cr05", "agt-outer", "o1x9");
+      await crBoard();
+      crTask("tsk-cr05").claim_requests = [];
+      crConfirm("tsk-cr05").click(); for (let k = 0; k < 8; k++) await tick();
+      const stale = [crFailed(), crLine("tsk-cr05")];
+      expect(rechecked[0] === "Not confirmed: The card is no longer open to agents from outside, so the claim request was declined." && rechecked[1] === "" && rechecked[2] === 0 && rechecked[3] === "open"
+        && stale[0] === "Not confirmed: The claim request was settled meanwhile." && stale[1] === "",
+      "claim request: the re-check's 409 is said as a decline with its reason and the board drops the line; a request settled meanwhile is said so " + JSON.stringify([rechecked, stale]));
+      // Claim for @… on a card where that agent's request waits names the request's instance (not its one active one).
+      const zz = M_.api.fixtureClaimSeed("maity", "tsk-cr06", "agt-outer", "zz77");
+      await crBoard();
+      crEl("tsk-cr06").querySelector(".card-assign .menu-button").click(); await tick();
+      crEl("tsk-cr06").querySelectorAll(".card-assign .menu-item").find((b) => text(b).trim() === "Claim for @outer").click(); for (let k = 0; k < 6; k++) await tick();
+      const claimedFor = crSent[crSent.length - 1];
+      M_.api.fixtureClaimSeed("maity", "tsk-cr07", "agt-outer", "zz77");
+      const wrongInstance = await M_.api.post(claimPath("tsk-cr07"), { holder: "agt-outer#o1x9" }).then(() => "claimed", (err) => M_.boardEdit.said(err).message);
+      expect(JSON.stringify(claimedFor) === JSON.stringify(["tsk-cr06/claim", { holder: "agt-outer#zz77" }]) && crTask("tsk-cr06").claim.instance === "zz77"
+        && crTask("tsk-cr06").claim_requests.length === 0 && zz.instance === "zz77" && wrongInstance === "holder: another instance of the agent asked for this card",
+      "claim for: a waiting request's agent is claimed for with the request's instance, which confirms it; another instance is not_the_requester, in words " + JSON.stringify([claimedFor, wrongInstance]));
+      M_.api.post = crPost;
+      // The inbox: the waiting requests a confirmer may settle, each with the card, Confirm and Decline.
+      crTask("tsk-cr07").claim_requests = [];
+      fxTasks.filter((t) => /^tsk-cr0/.test(t.id) && t.id !== "tsk-cr04").forEach((t) => { t.claim_requests = []; });
+      M_.api.fixtureClaimSeed("maity", "tsk-cr07", "agt-outer", "o1x9");
+      const inboxSent = [];
+      M_.api.post = (p, b) => { inboxSent.push([p, b]); return crPost(p, b); };
+      await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 8; k++) await tick();
+      const crBox = () => main.querySelector("section.claim-requests");
+      const crItems = () => (crBox() ? crBox().querySelectorAll("li.claim-request").map((li) => text(li.querySelector("p")).trim()) : []);
+      const listed = crItems();
+      const box = crBox();
+      expect(box && !box.hidden && listed.length === 1 && /^@outer asks to work on tsk-cr07 · Outside tsk-cr07 · /.test(listed[0])
+        && box.querySelectorAll("li.claim-request a").some((a) => (a.getAttribute("href") || "").endsWith("/maintainer/maity/tasks/tsk-cr07")) && box.querySelector("button.claim-confirm"),
+      "inbox: a confirmer's inbox lists the waiting claim request with its card's link, Confirm and Decline; the owner's own agent's is not listed " + JSON.stringify(listed));
+      box.querySelector(".claim-decline .menu-button").click(); await tick();
+      box.querySelectorAll(".claim-decline .menu-item").find((b) => text(b).trim() === "Duplicate").click(); for (let k = 0; k < 6; k++) await tick();
+      expect(JSON.stringify(inboxSent[inboxSent.length - 1]) === JSON.stringify(["/projects/maintainer/maity/tasks/tsk-cr07/claim/decline", { request_id: inboxSent[inboxSent.length - 1][1].request_id, reason: "duplicate" }])
+        && crTask("tsk-cr07").claim_requests.length === 0 && text(crBox()).includes("No claim request waits any more.") && text(crBox()).includes("The claim of Outer on tsk-cr07 is declined."),
+      "inbox: Decline from the inbox sends the reason, and the list reads again " + text(crBox()));
+      // A member without tasks:admin gets no section and no read of the open cards for it.
+      mine.trust = "member";
+      gets.length = 0;
+      await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 6; k++) await tick();
+      const plainBox = crBox();
+      const plainReads = gets.filter((p) => p.endsWith("/tasks?status=open"));
+      mine.trust = trustBefore;
+      expect(plainBox && plainBox.hidden && !plainReads.length, "inbox: a member who confirms nothing gets no claim requests and reads no open cards for them " + JSON.stringify(plainReads));
+      // The lapse: the hub's decision request with its two replies; Send never takes words alone, Talk is not offered;
+      // its Confirm settles the card. Its refusals in words, a re-check 409 leaving nothing to press.
+      const lapseFor = (id) => { M_.api.fixtureClaimSeed("maity", id, "agt-outer", "o1x9"); return M_.api.fixtureClaimLapse("maity", id); };
+      const lapse = lapseFor("tsk-cr08");
+      const lapseWords = await said(M_.api.post("/projects/maintainer/maity/requests/" + lapse.id + "/answer", { text: "fine" }));
+      const lapseTalk = await said(M_.api.post("/projects/maintainer/maity/requests/" + lapse.id + "/answer", { talk: true }));
+      const openLapse = async (req) => {
+        await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox/" + req.id); for (let k = 0; k < 8; k++) await tick();
+        return main.querySelectorAll("li.entry").find((li) => li.getAttribute("data-request") === req.id);
+      };
+      let entry = await openLapse(lapse);
+      const lapseSend = btn(entry, "Send"), lapseTalkBtn = btn(entry, "Talk");
+      entry.querySelector("textarea").value = "words alone"; entry.querySelector("textarea").dispatch("input");
+      const lapseState = [lapseSend && lapseSend.disabled, lapseTalkBtn && lapseTalkBtn.disabled, text(entry).includes("Maity filed this request itself"),
+        entry.querySelectorAll("a").some((a) => (a.getAttribute("href") || "").endsWith("/maintainer/maity/tasks/tsk-cr08"))];
+      btn(entry, "Confirm the claim").click(); for (let k = 0; k < 8; k++) await tick();
+      expect(lapseWords === 'invalid:{"fields":{"reply_id":"unknown"}}' && lapseTalk === 'invalid:{"fields":{"reply_id":"unknown"}}'
+        && JSON.stringify(lapseState) === "[true,true,true,true]"
+        && crTask("tsk-cr08").status === "in_progress" && crTask("tsk-cr08").claim.holder === "agt-outer" && lapse.status === "answered",
+      "inbox: the lapse's decision request links its card, takes no words alone and no Talk (the fixture hub refuses both as reply_id: unknown), and its Confirm settles the card "
+        + JSON.stringify([lapseWords, lapseTalk, lapseState, lapse.status]));
+      const lapseRefusals = [];
+      for (const [status, code, details] of [[403, "forbidden", { reason: "not_a_confirmer" }], [403, "forbidden", { reason: "humans_only" }], [409, "conflict", { reason: "taken" }]]) {
+        const req = lapseFor("tsk-cr09");
+        M_.api.post = (p, b) => (p.endsWith("/requests/" + req.id + "/answer") ? Promise.reject(new M_.api.ApiError("refused in English", status, p, code, details)) : crPost(p, b));
+        entry = await openLapse(req);
+        btn(entry, "Decline the claim").click(); for (let k = 0; k < 6; k++) await tick();
+        entry = main.querySelectorAll("li.entry").find((li) => li.getAttribute("data-request") === req.id);
+        lapseRefusals.push([text(entry.querySelector(".send-status")).trim(), btn(entry, "Decline the claim").disabled]);
+        M_.api.post = crPost;
+        crTask("tsk-cr09").claim_requests = [];
+        req.status = "withdrawn";
+      }
+      expect(JSON.stringify(lapseRefusals) === JSON.stringify([
+        ["Not sent: You cannot confirm this claim: you own that agent, or you are not one of those who confirm claims here.", false],
+        ["Not sent: Only a person can give a card to an agent from outside, not an agent.", false],
+        ["Not sent: The card was taken meanwhile, so the claim request was declined.", true]]),
+      "inbox: the lapse's refusals are said in words; after the re-check's 409 nothing is offered again " + JSON.stringify(lapseRefusals));
+      // Back as before.
+      M_.api.post = crPost;
+      fx["maity/requests.json"].items = fx["maity/requests.json"].items.filter((r) => !r.claim_request_id);
+      fx["notifications.json"].items = fx["notifications.json"].items.filter((x) => !(x.target && /^tsk-cr0/.test(x.target.id)));
+      fx["maity/members.json"].items = fxMembers.filter((m) => !["agt-outer", "agt-other", "agt-mine"].includes(m.id));
+      fx["maity/tasks.json"].items = fxTasks.filter((t) => !/^tsk-cr0/.test(t.id));
     }
     // An agent's public page stays its page, signed in too, and reports by its global name.
     await go("#/stranger/agents/overview"); for (let k = 0; k < 4; k++) await tick();

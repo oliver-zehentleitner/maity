@@ -102,6 +102,16 @@ window.Maity = window.Maity || {};
   function claimLine(ctx, c) {
     const claim = c.claim;
     const dot = (kind) => h("span", { class: "claim-dot " + kind, "aria-hidden": "true" });
+    // An outsider's agent asks to work on it (§6.5 "The claim request"): every reader of the card
+    // sees who asks and since when; who may confirm gets the buttons under it (claimActions), the
+    // others read that it waits.
+    const req = M.boardEdit.pendingRequest(c);
+    if (req) {
+      return h("p", { class: "claim claim-request", "data-request": req.id }, dot("requested"),
+        M.tn("board.claim_request.asks", { who: h("strong", { title: ctx.nameOf(req.member_id) }, M.dom.memberRef(ctx, req.member_id, { text: "handle" })) }),
+        " · " + formatAgo(req.requested_at),
+        M.boardEdit.confirms(ctx, req) ? null : " · " + M.t("board.claim_request.waits"));
+    }
     if (!claim) {
       return h("p", { class: "claim unclaimed" }, dot("none"), c.assigned_to ? M.t("board.claim.assigned_unclaimed") : M.t("board.claim.unclaimed"));
     }
@@ -611,6 +621,7 @@ window.Maity = window.Maity || {};
     const E = M.boardEdit;
     // An outsider (docs/api.md §2.3) moves, assigns and places no card: no row of controls, no drag.
     const writes = manage && M.trust.writes(ctx);
+    const waiting = E.pendingRequest(c);
     const controls = writes ? actions(E.moveControl(ctx, c, manage.move), E.assignControl(ctx, c, manage.assign, manage.handOver),
       E.orderControl(ctx, c, manage.columnOf, manage.place)) : null;
     // Movable to another column, or within its own by tasks:admin.
@@ -643,6 +654,8 @@ window.Maity = window.Maity || {};
       h("h3", null, inPanel ? M.ids.link(c.title, M.ids.where(ctx))
         : h("a", { class: "card-open", href: ctx.link("tasks", c.id), onclick: manage && manage.remember ? () => manage.remember(c.id) : null }, c.title)),
       claimLine(ctx, c),
+      // Confirm and Decline of a waiting claim request, on the board as in the panel (§6.5).
+      writes && waiting ? E.claimRequestControl(ctx, c, waiting, handleOf(ctx, waiting.member_id), manage.confirmClaim, manage.declineClaim) : null,
       approvals(ctx, c),
       // In the panel the row of controls comes right under the claim (the
       // designer's pass part 2): on a phone it was far down.
@@ -976,13 +989,28 @@ window.Maity = window.Maity || {};
       () => M.api.post(cardPath(c) + "/assign", { assignee: who }), focusKey);
     // An open card claimed for an outsider's agent (§6.5 "Only a human, or a confirmation, puts an outsider to work",
     // js/board-edit.js assignControl): its one active instance named where the member list shows
-    // one, else the member, which the agent's distribution resolves (§6.5).
+    // one, else the member, which the agent's distribution resolves (§6.5). Where a request of that
+    // agent waits, the claim confirms it and names the request's instance: another instance of the
+    // agent is `holder: not_the_requester` (§6.5 "Settled by another call").
     const handOver = (c, m, focusKey) => {
       const active = (m.instances || []).filter((i) => !i.revoked_at);
-      const holder = active.length === 1 ? m.id + "#" + active[0].id : m.id;
+      const req = E.pendingRequest(c);
+      const holder = req && req.member_id === m.id ? m.id + "#" + req.instance : active.length === 1 ? m.id + "#" + active[0].id : m.id;
       return write({ busy: M.t("board.claim_for.busy"), failed: M.t("board.claim_for.failed") }, M.t("board.claim_for.done", { id: c.id, name: ctx.nameOf(m.id) }),
-        () => M.api.post(cardPath(c) + "/claim", { holder }), focusKey);
+        () => M.api.post(cardPath(c) + "/claim", { holder }), focusKey, (err) => { const words = E.claimDeclined(err); return words ? () => words : null; });
     };
+    // An outsider's claim request (§6.5 "The confirmation and the decline"): its id alone to
+    // confirm, its id and the reason to decline, `declined` sent as well. A 409 of the re-check
+    // declined the request although the call failed, and a not_found was settled meanwhile: the
+    // board is read again and the reason said (js/board-edit.js claimSettled), never "not saved"
+    // over a request that is gone.
+    const claimStale = (err) => { const words = E.claimSettled(err); return words ? () => words : null; };
+    const confirmClaim = (c, req, focusKey) => write({ busy: M.t("board.claim_request.confirm_busy"), failed: M.t("board.claim_request.confirm_failed") },
+      M.t("board.claim_request.confirmed", { id: c.id, name: ctx.nameOf(req.member_id) }),
+      () => M.api.post(cardPath(c) + "/claim/confirm", { request_id: req.id }), focusKey, claimStale);
+    const declineClaim = (c, req, reason, focusKey) => write({ busy: M.t("board.claim_request.decline_busy"), failed: M.t("board.claim_request.decline_failed") },
+      M.t("board.claim_request.declined", { id: c.id, name: ctx.nameOf(req.member_id) }),
+      () => M.api.post(cardPath(c) + "/claim/decline", { request_id: req.id, reason }), focusKey, claimStale);
 
     // Dragging: the columns the card may go to are marked, the others refused.
     // A browser fires drop only where dragover allowed it, so a card let go
@@ -1049,7 +1077,7 @@ window.Maity = window.Maity || {};
       [panelCard, byId[updated.id], items.find((t) => t.id === updated.id), boardItems.find((t) => t.id === updated.id)]
         .forEach((t) => { if (t && t !== updated && t.id === updated.id) Object.assign(t, updated); });
     };
-    const manage = { move, assign, handOver, place, columnOf, drag, remember, keep, reload: (key) => reload(key, true) };
+    const manage = { move, assign, handOver, confirmClaim, declineClaim, place, columnOf, drag, remember, keep, reload: (key) => reload(key, true) };
 
     function column(s, label, cards) {
       const may = () => dragging && E.targets(ctx, dragging).includes(s);

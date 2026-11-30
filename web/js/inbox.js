@@ -462,9 +462,14 @@ window.Maity = window.Maity || {};
       body.querySelectorAll("button, textarea, input").forEach((el) => { el.disabled = true; });
       status.busy(M.t("inbox.sending"));
       onAnswer(req, payload, verb, stepSlot).catch((err) => {
+        // The lapse request's answer runs the confirmation (§6.5): its re-check's 409 declined the
+        // claim request and withdrew this one, so nothing is offered again; its refusals in words.
+        const declined = req.claim_request_id && M.boardEdit.claimDeclined(err);
+        if (declined) { status.fail(M.t("inbox.not_sent"), { message: declined }); return; }
         body.querySelectorAll("button, textarea, input").forEach((el) => { el.disabled = false; });
         if (settle) settle();
-        if (err.code === "cancelled") status.done();
+        if (req.claim_request_id && err.code !== "cancelled") status.fail(M.t("inbox.not_sent"), M.boardEdit.said(err));
+        else if (err.code === "cancelled") status.done();
         // A go on an invitation from a session not in good standing (§3.4, §6.26): how to finish signing in.
         else if (!(M.acceptStanding && M.acceptStanding(status, M.t("inbox.not_sent"), err))) status.fail(M.t("inbox.not_sent"), err);
       });
@@ -508,7 +513,8 @@ window.Maity = window.Maity || {};
     // No (a consent's proposal or placement, §15.6): the request view does not say which consent
     // carries one, so no consent, action or takeover gets the words alone; it stays, disabled,
     // and says why (web/context/inbox.md).
-    const wordsAlone = req.class !== "consent" && !req.action && !req.placement && !req.takeover_id;
+    // The lapse request of an outsider's claim request (§6.5 "The lapse") takes one of its two replies.
+    const wordsAlone = req.class !== "consent" && !req.action && !req.placement && !req.takeover_id && !req.claim_request_id;
     const sendWords = () => {
       const value = text.value.trim();
       if (!wordsAlone) return;
@@ -611,6 +617,54 @@ window.Maity = window.Maity || {};
         h("a", { href: ctx.link("chat", agent.id) }, M.t("inbox.chat_with", { name: agent.display_name }))));
     }
     return body;
+  }
+
+  // The claim requests of outsiders' agents that wait for this human (docs/api.md §6.5 "Who
+  // confirms"). They are no requests of §7 and in no count; what the hub gives of them is the
+  // card's `claim_requests` (§6.4), so the project's open cards are read for it. Listed for whom
+  // the board offers Confirm and Decline (js/board-edit.js confirms), each with both and a link
+  // to its card; the section stays hidden while none waits. Inside a project only: across
+  // projects it would read every project's open cards.
+  function waitingClaims(ctx) {
+    const E = M.boardEdit;
+    const list = h("ul", { class: "claim-request-list" });
+    const status = M.statusLine();
+    // The heading takes the focus after an answer: the buttons pressed are gone with their entry.
+    const title = h("h3", { id: "inbox-claims-title", tabindex: "-1" }, M.t("inbox.claims.title"));
+    const box = h("section", { class: "claim-requests", "aria-labelledby": "inbox-claims-title", hidden: true }, title, list, status.el);
+    if (ctx.scope !== "project" || !E.confirms(ctx, { member_id: null })) return { el: box, read: () => Promise.resolve() };
+    const path = (c) => ctx.base + "/tasks/" + encodeURIComponent(c.id) + "/claim/";
+    const who = (id) => { const m = (ctx.memberById || {})[id]; return m && m.handle ? "@" + M.dom.handleOf(ctx, m) : ctx.nameOf(id); };
+    async function read() {
+      const waiting = (await M.api.getAll(ctx.base + "/tasks?status=open")).items
+        .map((c) => [c, E.pendingRequest(c)]).filter(([, req]) => req && E.confirms(ctx, req));
+      clear(list);
+      if (waiting.length) box.hidden = false;
+      if (!waiting.length && !box.hidden) append(list, h("li", { class: "empty" }, M.t("inbox.claims.none")));
+      waiting.forEach(([c, req]) => append(list, h("li", { class: "claim-request", "data-card": c.id },
+        h("p", null, M.tn("inbox.claims.asks", { who: h("strong", null, M.dom.memberRef(ctx, req.member_id, { text: "handle" })),
+          card: h("a", { href: ctx.link("tasks", c.id) }, c.id + " · " + c.title) }), " · " + formatAgo(req.requested_at)),
+        E.claimRequestControl(ctx, c, req, who(req.member_id), confirm, decline))));
+    }
+    // As on the board (js/board.js write): a 409 of the re-check or a not_found settled the
+    // request meanwhile, so the list is read again and the reason said.
+    async function write(words, done, call) {
+      status.busy(words.busy);
+      let failed = null;
+      try { await call(); } catch (err) { failed = err; }
+      const gone = failed && E.claimSettled(failed);
+      if (failed && !gone) { status.fail(words.failed, E.said(failed)); return; }
+      try { await read(); } catch (err) { status.fail(words.failed, err); return; }
+      if (gone) status.fail(words.failed, { message: gone });
+      else { status.done(); append(status.el, h("span", { class: "ok" }, done)); }
+      title.focus();
+    }
+    const name = (req) => ctx.nameOf(req.member_id);
+    const confirm = (c, req) => write({ busy: M.t("board.claim_request.confirm_busy"), failed: M.t("board.claim_request.confirm_failed") },
+      M.t("board.claim_request.confirmed", { id: c.id, name: name(req) }), () => M.api.post(path(c) + "confirm", { request_id: req.id }));
+    const decline = (c, req, reason) => write({ busy: M.t("board.claim_request.decline_busy"), failed: M.t("board.claim_request.decline_failed") },
+      M.t("board.claim_request.declined", { id: c.id, name: name(req) }), () => M.api.post(path(c) + "decline", { request_id: req.id, reason }));
+    return { el: box, read: () => read().catch((err) => { box.hidden = false; status.fail(M.t("inbox.claims.failed"), err); }) };
   }
 
   // A personal request as GET /requests/{id} has it: a proposal with its
@@ -921,6 +975,9 @@ window.Maity = window.Maity || {};
     // The project's banner (docs/api.md §11.2) heads its landing page.
     const banner = ctx.scope === "project" && M.api.imageUrl(ctx.slug, "banner", ctx.project.banner);
     if (banner) append(root, h("img", { class: "project-banner", src: banner, alt: "" }));
+    // Above the requests: the claim requests waiting for this human, read after the list is drawn.
+    const claims = waitingClaims(ctx);
+    claims.read();
     append(root,
       h("div", { class: "toolbar" },
         h("h2", null, ctx.scope === "all" ? M.t("inbox.title.all") : M.t("inbox.title")),
@@ -930,6 +987,7 @@ window.Maity = window.Maity || {};
           h("label", { class: "check", for: "inbox-group" }, groupBox, " " + M.t("inbox.group"))] : null),
       listStatus.el,
       wanted && !wantedReq ? h("p", { class: "muted wanted-note", role: "status" }, M.t("inbox.not_here", { id: wanted })) : null,
+      claims.el,
       list);
     draw();
     if (wantedReq) {

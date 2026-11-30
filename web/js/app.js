@@ -26,16 +26,19 @@ window.Maity = window.Maity || {};
   // route is switched on here alone, Why's included (its reads open to an outsider only while
   // the repository is public, #2078); every other route is not found for an outsider.
   const NAV = [
-    { route: "inbox", get label() { return M.t("nav.inbox"); } },
+    // A claim request filed by an outsider's agent (§6.5) is no request of §7 and moves no count:
+    // its event offers the reload of the inbox's waiting claims.
+    { route: "inbox", get label() { return M.t("nav.inbox"); }, watch: /^claim_requested$/, get changed() { return M.t("nav.inbox.changed"); } },
     // Redrawn in place on task_*, request_*, probe_observed and member_* (js/overview.js).
     { route: "overview", get label() { return M.t("nav.overview"); }, outsider: true },
-    { route: "board", get label() { return M.t("nav.board"); }, outsider: true, watch: /^task_/, get changed() { return M.t("nav.board.changed"); } },
+    // Filing an outsider's claim request emits claim_requested alone, no task_updated (§6.5, §8.2).
+    { route: "board", get label() { return M.t("nav.board"); }, outsider: true, watch: /^(task_|claim_requested$)/, get changed() { return M.t("nav.board.changed"); } },
     // The whole contract (js/contract.js, §6.8): opened from the overview's
     // Contract row and a contract card's section; its tab is the overview's.
     { route: "contract", get label() { return M.t("nav.contract"); }, tab: false, current: "overview" },
     // One card (/<owner>/<slug>/tasks/<id>, an id's link, js/ids.js): the board
     // with that card marked; its tab is the board's.
-    { route: "tasks", view: "board", get label() { return M.t("nav.board"); }, tab: false, current: "board", outsider: true, watch: /^task_/, get changed() { return M.t("nav.board.changed"); } },
+    { route: "tasks", view: "board", get label() { return M.t("nav.board"); }, tab: false, current: "board", outsider: true, watch: /^(task_|claim_requested$)/, get changed() { return M.t("nav.board.changed"); } },
     { route: "team", view: "members", get label() { return M.t("nav.members"); }, outsider: true, watch: /^(member_|session_|credential_)/, get changed() { return M.t("nav.members.changed"); } },
     // The Team page's Organisation tab (js/org.js); its tab in the row is Members'.
     { route: "organisation", get label() { return M.t("nav.organisation"); }, tab: false, current: "team" },

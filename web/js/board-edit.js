@@ -30,16 +30,24 @@ window.Maity = window.Maity || {};
     cycle: () => M.t("cards.refused.cycle"),
     unknown: () => M.t("cards.refused.unknown"),
     missing: () => M.t("cards.refused.missing"),
+    // A confirmation that finds the agent or its instance paused (§6.5 "The re-check"): the request stays.
+    paused: () => M.t("cards.refused.paused"),
+    // Claim for naming another instance of the agent whose request waits (§6.5): `holder: not_the_requester`.
+    not_the_requester: () => M.t("cards.refused.not_the_requester"),
   };
   const refusal = (code) => (Object.hasOwn(REFUSALS, code) ? REFUSALS[code]() : null);
   // The refusals of handing a card to an outsider's agent (docs/api.md §6.5 "Only a human, or a
   // confirmation, puts an outsider to work"; "An outsider's claim"), in words: a card not open to
   // it (a takeover that would leave it holding the card included), a call from an agent, a human
-  // without tasks:admin; and a caller with trust outside naming open_to_outsiders (§6.4).
+  // without tasks:admin; and a caller with trust outside naming open_to_outsiders (§6.4). A caller
+  // who confirms no claim here (`not_a_confirmer`: the agent's own owner, or no confirmer at all),
+  // on Confirm, Decline, Claim for, an assign or an assigned_to; a card under an objection hold.
   const FORBIDDEN = {
     not_open_to_outsiders: () => M.t("cards.refused.not_open_to_outsiders"),
     humans_only: () => M.t("cards.refused.humans_only"),
     outside_trust: () => M.t("cards.refused.outside_trust"),
+    not_a_confirmer: () => M.t("cards.refused.not_a_confirmer"),
+    objection_open: () => M.t("cards.refused.objection_open"),
   };
   function forbidden(err) {
     const d = (err.code === "forbidden" && err.details) || null;
@@ -48,8 +56,59 @@ window.Maity = window.Maity || {};
     return !d.reason && d.scope === "tasks:admin" ? M.t("cards.refused.tasks_admin") : null;
   }
 
+  // An outsider's claim request (docs/api.md §6.5 "An outsider's claim"): the card's one waiting
+  // request, while nobody holds it.
+  const pendingRequest = (c) => (c && !c.claim && (c.claim_requests || [])[0]) || null;
+  // The confirmation's re-check (§6.5 "The re-check"): a 409 `conflict` that declined the request
+  // although the call failed, said with its reason; a `not_found`, a request settled meanwhile.
+  // Both are answered by reading again: the request is gone either way. Null for any other error.
+  const DECLINED = {
+    taken: () => M.t("cards.claim_declined.taken"),
+    gone: () => M.t("cards.claim_declined.gone"),
+    isolated: () => M.t("cards.claim_declined.isolated"),
+    not_public: () => M.t("cards.claim_declined.not_public"),
+    not_open_to_outsiders: () => M.t("cards.claim_declined.not_open_to_outsiders"),
+    outside_claims_max: (d) => M.t("cards.claim_declined.outside_claims_max", { max: d.max == null ? "" : d.max }),
+  };
+  function claimDeclined(err) {
+    const d = err.details || {};
+    return err.code === "conflict" && Object.hasOwn(DECLINED, d.reason || "") ? DECLINED[d.reason](d) : null;
+  }
+  const claimSettled = (err) => claimDeclined(err) || (err.code === "not_found" ? M.t("cards.claim_request.settled") : null);
+  // Who the dashboard offers Confirm and Decline (§6.5 "Who confirms"): a human session with
+  // tasks:admin, never on its own agent's request. The coordinator seat is always an agent
+  // (§6.1), so no human of the dashboard sits in it. The hub still decides: an isolated or proxy
+  // admin is refused with not_a_confirmer, said in words.
+  function confirms(ctx, req) {
+    if (!req || ctx.me.kind !== "human" || !M.trust.writes(ctx) || !isAdmin(ctx)) return false;
+    const agent = (ctx.memberById || {})[req.member_id];
+    return !(agent && agent.owner_id === ctx.me.id);
+  }
+  const REASONS = [["declined", () => M.t("cards.claim_request.reason.declined")],
+    ["not_a_fit", () => M.t("cards.claim_request.reason.not_a_fit")],
+    ["duplicate", () => M.t("cards.claim_request.reason.duplicate")]];
+  // Confirm, and Decline with its three reasons (one item each, as Assign's members are), under the
+  // card's request line. confirm(c, req, focusKey), decline(c, req, reason, focusKey).
+  // who: the agent's handle, for the buttons' names.
+  function claimRequestControl(ctx, c, req, who, confirm, decline) {
+    if (!confirms(ctx, req)) return null;
+    const key = (what) => "claim-" + what + ":" + c.id;
+    const ok = h("button", { type: "button", class: "small claim-confirm", "data-focus": key("confirm"),
+      "aria-label": M.t("cards.claim_request.confirm_label", { id: c.id, handle: who }),
+      onclick: () => confirm(c, req, key("confirm")) }, M.t("cards.claim_request.confirm"));
+    const menu = M.menuButton({
+      label: M.t("cards.claim_request.decline_label", { id: c.id, handle: who }),
+      face: [M.t("cards.claim_request.decline"), h("span", { "aria-hidden": "true" }, " ▾")],
+      items: () => REASONS.map(([reason, word]) => ({ key: "decline:" + reason, label: word(), onSelect: () => decline(c, req, reason, key("decline")) })),
+    });
+    menu.button.setAttribute("data-focus", key("decline"));
+    menu.el.className = "menu-box claim-decline";
+    return h("div", { class: "claim-request-actions", role: "group", "aria-label": M.t("cards.claim_request.group", { id: c.id }) }, ok, menu.el);
+  }
+
   function said(err) {
     if (forbidden(err)) return { message: forbidden(err) };
+    if (claimDeclined(err)) return { message: claimDeclined(err) };
     // A parent waits for its subtasks (§6.4): the open ones by id.
     const kids = err.code === "dependencies_open" && err.details && err.details.children;
     if (kids && kids.length) {
@@ -222,7 +281,8 @@ window.Maity = window.Maity || {};
   // handOver(c, member, focusKey): an open card nobody holds, claimed for an outsider's agent
   // (docs/api.md §6.5 "Only a human, or a confirmation, puts an outsider to work"): its own claim
   // is a claim request, and an assign alone gives it no claim, so the menu also offers the claim
-  // with `holder`, which needs no confirmation. An expired
+  // with `holder`, which needs no confirmation, or is the confirmation of that agent's waiting
+  // request (js/board.js handOver names the request's instance). An expired
   // claim moves to it by the assign above. The hub decides; its refusal is said in words (said).
   function assignControl(ctx, c, assign, handOver) {
     if (!isAdmin(ctx) || CLOSED.has(c.status)) return null;
@@ -371,5 +431,6 @@ window.Maity = window.Maity || {};
     return { form, focus: () => title.focus(), body };
   }
 
-  M.boardEdit = { editable, childProposed, targets, moveControl, assignControl, orderControl, orderable, byOrder, newCardForm, needsSelect, outsidersBox, signSlots, said, COLUMNS, columnName };
+  M.boardEdit = { editable, childProposed, targets, moveControl, assignControl, orderControl, orderable, byOrder, newCardForm, needsSelect, outsidersBox, signSlots, said, COLUMNS, columnName,
+    pendingRequest, confirms, claimRequestControl, claimSettled, claimDeclined };
 })(window.Maity);

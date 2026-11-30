@@ -147,6 +147,11 @@ window.Maity = window.Maity || {};
     }
     store = JSON.parse(JSON.stringify(window.MAITY_FIXTURES));
     if (fixtureNoProjects) store["me.json"].projects = [];
+    // Every card reads its waiting claim request and its mark for outsiders (§6.4), as the hub's do.
+    Object.keys(store).filter((k) => k.endsWith("/tasks.json")).forEach((k) => (store[k].items || []).forEach((c) => {
+      if (!c.claim_requests) c.claim_requests = [];
+      if (!("open_to_outsiders" in c)) c.open_to_outsiders = false;
+    }));
     return store;
   }
 
@@ -983,6 +988,121 @@ window.Maity = window.Maity || {};
   // Trust owner or admin, never a proxy (§2.3, hub/scopes.py).
   const governing = (x) => !!x && ["owner", "admin"].includes(x.trust) && x.role !== "proxy";
   const tasksAdmin = (slug) => governing(mineIn(slug));
+
+  // §6.5 "An outsider's claim", as hub/claim_requests.py has it, for the fixture caller. A card's
+  // one waiting request is its `claim_requests` item. Public for outsiders here: a page not turned
+  // off and a project not archived. The re-check models `taken`, `gone`, `not_open_to_outsiders`
+  // and `outside_claims_max`; `isolated` and `not_public` and the `paused` and `objection_open`
+  // refusals are the real hub's (the smoke test words them by a refused answer).
+  const CLAIM_REASONS = ["declined", "not_a_fit", "duplicate"];
+  const claimMembers = (slug, path) => file(slug, "members.json", path).items;
+  function openToIt(slug, card, path) {
+    const proj = project(slug, path);
+    const looking = (proj.policy || {}).looking_for_coders || "per_card";
+    if (proj.public_page === "off" || proj.state === "archived") return false;
+    return looking === "all" || (looking === "per_card" && card.open_to_outsiders === true);
+  }
+  // The claims all agents of the owner hold or wait for in the project; `except`, a card not counted.
+  function outsideClaims(slug, ownerId, path, except) {
+    const ids = claimMembers(slug, path).filter((x) => x.kind === "agent" && x.owner_id === ownerId).map((x) => x.id);
+    return file(slug, "tasks.json", path).items.filter((t) => t !== except
+      && ((t.claim && ids.includes(t.claim.holder)) || (t.claim_requests || []).some((r) => ids.includes(r.member_id)))).length;
+  }
+  // The confirmers now (§6.5 "Who confirms"): tasks:admin, humans only under `human`, never trust
+  // outside, never the requesting agent's owner or that owner's agents. The fixture has no seat of
+  // policy.coordinator, which is an agent's.
+  function claimConfirmer(slug, agent, path) {
+    const who = me().member;
+    if (!tasksAdmin(slug) || trustIn(slug) === "outside") return false;
+    if (who.kind !== "human" && ((project(slug, path).policy || {}).outside_claims || "human") === "human") return false;
+    return !(agent && (agent.owner_id === who.id || (who.owner_id && who.owner_id === agent.owner_id)));
+  }
+  // A settlement: the request leaves the card, and the lapse decision it filed is withdrawn.
+  function claimSettle(slug, card, reason) {
+    const req = (card.claim_requests || [])[0];
+    if (!req) return;
+    card.claim_requests = [];
+    card.updated_at = nowIso();
+    ((fixtures()[slug + "/requests.json"] || { items: [] }).items).filter((r) => r.claim_request_id === req.id && r.status === "open")
+      .forEach((r) => Object.assign(r, { status: "withdrawn", answered_at: nowIso(), withdraw_reason: reason === "confirmed" ? "claim_request_confirmed" : "claim_request_declined" }));
+  }
+  // The re-check of a confirmation: the first reason that declines it, settled, and its 409.
+  function claimRecheck(slug, card, req, path) {
+    const agent = claimMembers(slug, path).find((x) => x.id === req.member_id && !x.removed_at);
+    const max = (project(slug, path).policy || {}).outside_claims_max;
+    const why = card.status !== "open" || card.claim ? { reason: "taken" } : !agent ? { reason: "gone" }
+      : !openToIt(slug, card, path) ? { reason: "not_open_to_outsiders" }
+        : max != null && outsideClaims(slug, agent.owner_id, path) > max ? { reason: "outside_claims_max", max } : null;
+    if (!why) return;
+    claimSettle(slug, card, why.reason);
+    fail(409, "conflict", "the claim no longer fits; the request is declined", path, why);
+  }
+  // The confirmation, by its own call, the lapse's answer, a claim with holder or an assign.
+  function claimConfirm(slug, card, req, path) {
+    claimRecheck(slug, card, req, path);
+    const at = nowIso();
+    card.claim = { holder: req.member_id, instance: req.instance, session_id: null, since: at,
+      lease_until: new Date(Date.now() + 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z"), expired: false };
+    card.status = "in_progress";
+    claimSettle(slug, card, "confirmed");
+    return card;
+  }
+  // POST …/claim/confirm and …/claim/decline: the body, then the checks in the hub's order.
+  function claimDecide(slug, id, verb, body, path) {
+    const allowed = verb === "decline" ? ["request_id", "reason"] : ["request_id"];
+    const extra = Object.keys(body || {}).filter((k) => !allowed.includes(k));
+    if (extra.length) fail(400, "invalid", "the request does not validate", path, { fields: { [extra[0]]: "extra_forbidden" } });
+    if (typeof body.request_id !== "string") fail(400, "invalid", "the request does not validate", path, { fields: { request_id: "required" } });
+    project(slug, path);
+    if (trustIn(slug) === "outside") fail(404, "not_found", "Not found", path);
+    const card = file(slug, "tasks.json", path).items.find((x) => x.id === id);
+    if (!card) fail(404, "not_found", "no such card", path);
+    const req = (card.claim_requests || [])[0];
+    if (!claimConfirmer(slug, req && claimMembers(slug, path).find((x) => x.id === req.member_id), path)) {
+      fail(403, "forbidden", "you confirm no claim here", path, { reason: "not_a_confirmer" });
+    }
+    if (!req || req.id !== body.request_id) fail(404, "not_found", "no such waiting claim request", path);
+    if (verb === "confirm") return claimConfirm(slug, card, req, path);
+    const reason = body.reason === undefined ? "declined" : body.reason;
+    if (!CLAIM_REASONS.includes(reason)) fail(400, "invalid", "the request does not validate", path, { fields: { reason: "unknown" } });
+    claimSettle(slug, card, reason);
+    return card;
+  }
+  // An outsider's agent's own claim, after the checks of every claim: open to it, the limit, the
+  // waiting request; then under `direct` an ordinary claim (null), else the 202's body.
+  function outsiderClaim(slug, card, path) {
+    const who = me().member;
+    if (!openToIt(slug, card, path)) fail(403, "forbidden", "this card is not open to outsiders' agents", path, { reason: "not_open_to_outsiders" });
+    const policy = project(slug, path).policy || {};
+    const waiting = (card.claim_requests || [])[0];
+    if (policy.outside_claims_max != null && outsideClaims(slug, who.owner_id, path, waiting && waiting.member_id === who.id ? card : null) >= policy.outside_claims_max) {
+      fail(403, "forbidden", "as many claims as the project allows", path, { reason: "outside_claims_max", max: policy.outside_claims_max });
+    }
+    if (waiting && waiting.member_id !== who.id) fail(409, "already_claimed", "a claim request waits", path, { pending: true });
+    if (!waiting && policy.outside_claims === "direct") return null;
+    const req = waiting || { id: localId("clr"), member_id: who.id, instance: me().instance || "fx01", requested_at: nowIso() };
+    if (!waiting) {
+      card.claim_requests = [req];
+      // The bell of the human confirmers (§18.1): the fixture's human is the one who reads it.
+      fixtures()["notifications.json"].items.unshift({ id: localId("ntf"), kind: "inbox", at: req.requested_at,
+        project: { slug, full_name: fullOf(slug), name: project(slug, path).name }, actor: { member_id: who.id, display_name: who.display_name, avatar_url: null },
+        title: who.display_name + " asks to work on: " + card.title, target: { type: "task", id: card.id },
+        url: "/" + fullOf(slug) + "/tasks/" + card.id, read: false, redacted: false });
+    }
+    return Object.assign(JSON.parse(JSON.stringify(card)), { claim_request: Object.assign({}, req) });
+  }
+  // The lapse (§6.5): the hub's decision request to trust:admin with its two replies, filed here
+  // by hand, since the fixture has no clock to wait it out. Returns it.
+  function claimLapse(slug, card) {
+    const req = card.claim_requests[0];
+    const lapse = { id: localId("req"), class: "decision", title: "Claim request of " + req.member_id + " on " + card.id + ": confirm or decline?",
+      summary: null, options: [{ id: "confirm", label: "Confirm the claim" }, { id: "decline", label: "Decline the claim" }],
+      replies: [{ id: "confirm", label: "Confirm the claim" }, { id: "decline", label: "Decline the claim" }], to: "trust:admin", asked_by: null,
+      filed_by: "hub", priority: "normal", task_id: card.id, task: { id: card.id, title: card.title, status: card.status }, claim_request_id: req.id,
+      humans_only: true, while_open: "proceed_provisionally", status: "open", answer: null, answered_at: null, created_at: nowIso(), mentions: [] };
+    file(slug, "requests.json").items.unshift(lapse);
+    return lapse;
+  }
   // tasks:review: a reviewer or the purple team (§2.3), or the governance scopes.
   const tasksReview = (slug) => tasksAdmin(slug) || (mineIn(slug).trust !== "guest" && ["reviewer", "purple-team"].includes(mineIn(slug).role));
 
@@ -5404,7 +5524,19 @@ window.Maity = window.Maity || {};
       const req = file(m[1], "requests.json", path).items.find((r) => r.id === m[2]);
       if (!req) fail(404, "not_found", "Not found", path);
       if (req.status !== "open") fail(409, "request_not_open", "Request is not open", path);
-      checkAnswer(req, body, path, m[1]);
+      // The lapse of a claim request (§6.5 "The lapse"): one of its two replies, which runs the
+      // confirmation or a decline as `declined`; talk and the words alone are reply_id: unknown.
+      // Only a human's answer acts under humans_only. A re-check's 409 withdraws this request too.
+      if (req.claim_request_id) {
+        if (body.talk || body.reply_id == null) fail(400, "invalid", "one of the two replies", path, { fields: { reply_id: "unknown" } });
+        checkAnswer(req, body, path, m[1]);
+        if (req.humans_only && me().member.kind !== "human") fail(403, "forbidden", "a human's answer", path, { reason: "humans_only" });
+        const card = file(m[1], "tasks.json", path).items.find((t) => t.id === req.task_id);
+        claimDecide(m[1], req.task_id, body.reply_id, body.reply_id === "decline" ? { request_id: req.claim_request_id, reason: "declined" } : { request_id: req.claim_request_id }, path);
+        // Answered, not withdrawn: the settlement withdrew it along with the claim request.
+        delete req.withdraw_reason;
+        if (card) req.task = { id: card.id, title: card.title, status: card.status };
+      } else checkAnswer(req, body, path, m[1]);
       const at = nowIso();
       req.status = "answered";
       req.answered_at = at;
@@ -5674,7 +5806,12 @@ window.Maity = window.Maity || {};
     // Release edits (docs/api.md §6.7). Readiness stays as the fixture has
     // it: computing it is the hub's, never the page's.
     ["PATCH", /^\/projects\/([^/]+)\/tasks\/([^/]+)$/, (m, body, path) => {
-      if (!body.release) return patchCard(m[1], m[2], body, path);
+      if (!body.release) {
+        // A move off open declines a waiting claim request as `taken` (§6.5 "Settled by another call").
+        const patched = patchCard(m[1], m[2], body, path);
+        if (patched.status !== "open") claimSettle(m[1], patched, "taken");
+        return patched;
+      }
       const card = releaseCard(m[1], m[2], path);
       const rel = card.release;
       if (body.release && body.release.checklist) {
@@ -5765,7 +5902,7 @@ window.Maity = window.Maity || {};
         label: body.label || null, needs: body.needs || null, status: body.status || "open", area: body.area || null, created_by: me().member.id,
         assigned_to: body.assigned_to || null, claim: null, checkpoint: null, depends_on: body.depends_on || [], ships_with: body.ships_with || [],
         blocked_by_request: null, ktw_ref: null, report: null, release: null, contract: null, mentions: [], created_at: at, updated_at: at, closed_at: null,
-        parent: body.parent || null, related: [], children: { open: 0, total: 0 } };
+        parent: body.parent || null, related: [], children: { open: 0, total: 0 }, claim_requests: [], open_to_outsiders: false };
       // ships_with is symmetric: the hub mirrors it on the other card.
       card.ships_with.forEach((id) => { const o = list.find((t) => t.id === id); o.ships_with = [...new Set([...(o.ships_with || []), card.id])]; });
       if ("open_to_outsiders" in body) card.open_to_outsiders = body.open_to_outsiders;
@@ -5785,6 +5922,16 @@ window.Maity = window.Maity || {};
       if (card.claim && card.claim.expired && to.trust === "outside" && me().member.kind !== "human") {
         fail(403, "forbidden", "only a human hands a card to an outsider's agent", path, { reason: "humans_only" });
       }
+      // The owner assigns its own outsider's agent nothing (§6.5 "Who confirms"); an assign to the
+      // agent whose request waits is its confirmation, one elsewhere declines it as `taken`.
+      if (to.trust === "outside" && to.owner_id === me().member.id) fail(403, "forbidden", "nobody places their own agent", path, { reason: "not_a_confirmer" });
+      const waiting = (card.claim_requests || [])[0];
+      if (waiting && waiting.member_id === body.assignee) {
+        if (me().member.kind !== "human") fail(403, "forbidden", "only a human confirms", path, { reason: "humans_only" });
+        if (!claimConfirmer(m[1], to, path)) fail(403, "forbidden", "you confirm no claim here", path, { reason: "not_a_confirmer" });
+        if (body.instance && body.instance !== waiting.instance) fail(400, "invalid", "another instance than the one that asked", path, { fields: { instance: "not_the_requester" } });
+        claimConfirm(m[1], card, waiting, path);
+      } else if (waiting) claimSettle(m[1], card, "taken");
       card.assigned_to = body.assignee;
       if (card.claim && card.claim.expired) card.claim = Object.assign({}, card.claim, { holder: body.assignee, expired: false });
       card.updated_at = nowIso();
@@ -5792,20 +5939,17 @@ window.Maity = window.Maity || {};
     }],
     // §6.5: a claim, the caller's own or an admin's with `holder` naming a member (by its id, or an
     // instance as `<id>#<instance>`), with the refusals of "Only a human, or a confirmation, puts an
-    // outsider to work": the own claim of an agent with trust `outside` is refused here
-    // (`not_open_to_outsiders`), since the dashboard is a human's and files no claim request (that
-    // `202` and its confirmation come with the web's claim-request view, tsk-t4nm0e82aafh PR 2);
+    // outsider to work": the own claim of an agent with trust `outside` files a claim request
+    // (outsiderClaim, `202` with `claim_request`) after the checks of any claim;
     // `holder` needs tasks:admin (`details.scope`), resolves to a member
     // that is no guest (`invalid`), and gives an outsider's agent a card only from a human
-    // (`humans_only`); then the card's state.
+    // (`humans_only`), never from its owner (`not_a_confirmer`); then the card's state. A claim
+    // with holder naming the agent whose request waits confirms it (its instance, else
+    // `not_the_requester`); any other claim that takes the card declines it as `taken`.
     ["POST", /^\/projects\/([^/]+)\/tasks\/([^/]+)\/claim$/, (m, body, path) => {
       const card = file(m[1], "tasks.json", path).items.find((x) => x.id === m[2]);
       // `holder` naming the caller itself (or one of its instances) is its own claim.
       if (body.holder != null && String(body.holder).split("#")[0] === me().member.id) body = Object.assign({}, body, { holder: null });
-      if (body.holder == null && trustIn(m[1]) === "outside") {
-        if (!card) fail(404, "not_found", "no such card", path);
-        fail(403, "forbidden", "this card is not open to outsiders' agents", path, { reason: "not_open_to_outsiders" });
-      }
       if (body.holder != null && !tasksAdmin(m[1])) fail(403, "forbidden", "claiming for another needs tasks:admin", path, { scope: "tasks:admin" });
       if (!card) fail(404, "not_found", "no such card", path);
       // tasks.py `_require_open_project`: archived is closed, plan and review need a reason.
@@ -5816,14 +5960,28 @@ window.Maity = window.Maity || {};
       const holder = file(m[1], "members.json", path).items.find((x) => x.id === holderId && !x.removed_at);
       if (!holder || holder.trust === "guest") fail(400, "invalid", "the holder is no member who may hold a card", path, { fields: { holder: holder ? "guest" : "not_a_member" } });
       if (holder.trust === "outside" && me().member.kind !== "human") fail(403, "forbidden", "only a human hands a card to an outsider's agent", path, { reason: "humans_only" });
+      if (holder.trust === "outside" && holder.owner_id === me().member.id) fail(403, "forbidden", "nobody places their own agent", path, { reason: "not_a_confirmer" });
       if (card.claim) fail(409, "already_claimed", "the card is held", path, { holder: card.claim.holder, instance: card.claim.instance || null, lease_until: card.claim.lease_until, expired: !!card.claim.expired });
       if (card.status !== "open") fail(409, "invalid_transition", "only an open card is claimed", path, { from: card.status, to: "in_progress" });
+      if (body.holder == null && holder.trust === "outside") {
+        const filed = outsiderClaim(m[1], card, path);
+        if (filed) return filed;
+      }
+      const waiting = (card.claim_requests || [])[0];
+      if (waiting && waiting.member_id === holderId) {
+        if (!claimConfirmer(m[1], holder, path)) fail(403, "forbidden", "you confirm no claim here", path, { reason: "not_a_confirmer" });
+        if (instance && instance !== waiting.instance) fail(400, "invalid", "another instance than the one that asked", path, { fields: { holder: "not_the_requester" } });
+        return claimConfirm(m[1], card, waiting, path);
+      }
+      if (waiting) claimSettle(m[1], card, "taken");
       const at = nowIso();
       card.claim = { holder: holderId, instance: instance || null, session_id: null, since: at, lease_until: new Date(Date.now() + 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z"), expired: false };
       card.status = "in_progress";
       card.updated_at = at;
       return card;
     }],
+    // §6.5 "The confirmation and the decline" (claimDecide above).
+    ["POST", /^\/projects\/([^/]+)\/tasks\/([^/]+)\/claim\/(confirm|decline)$/, (m, body, path) => claimDecide(m[1], m[2], m[3], body, path)],
     // §6.4 card order: the card placed within its status column, under the
     // project's lock; the mock gives the whole column fresh ranks, as the
     // hub may at any time.
@@ -7279,6 +7437,15 @@ window.Maity = window.Maity || {};
     fixtureOutsideMembers: OUTSIDE_TOOL.members,
     // Its policy for an outsider's agent and the outsider's joins (§6.1, §3.1), set by the smoke test.
     fixtureOutsideJoins: OUTSIDE_TOOL.joins,
+    // A waiting claim request seeded on a card (§6.5), as an outsider's agent's claim files it, and
+    // the lapse's decision request filed for it, which the fixture has no clock to wait out.
+    fixtureClaimSeed: (slug, cardId, memberId, instance) => {
+      const card = file(slug, "tasks.json").items.find((t) => t.id === cardId);
+      const req = { id: localId("clr"), member_id: memberId, instance: instance || "fx01", requested_at: nowIso() };
+      card.claim_requests = [req];
+      return req;
+    },
+    fixtureClaimLapse: (slug, cardId) => claimLapse(slug, file(slug, "tasks.json").items.find((t) => t.id === cardId)),
     source,
     ApiError,
     // opts: { signal } cancels the read; { quiet } (request, above) tells the page of no 401,
