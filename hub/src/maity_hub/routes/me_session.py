@@ -862,8 +862,8 @@ def _from_outside(conn: Connection, packet: dict[str, Any], mine: Membership) ->
     reads (`events.readable_by`). Its claims and assignments are the cards it reads
     (`task_views`); the project's block `OUTSIDE_PROJECT_KEYS`; the members the public page
     names, by `OUTSIDE_PEER_KEYS`, and their areas; its direct conversation with its owner
-    (§9.1); no setup card, request, ticker item, group chat or other member's preferences
-    text, which it does not read."""
+    (§9.1); the ticker items the project's page shows (§17.5); no setup card, request, group
+    chat or other member's preferences text, which it does not read."""
     shown = _principals(conn, outside_shown(conn, mine.project.id))
     project = packet["project"]
     preferences_block = packet["preferences"]
@@ -888,7 +888,8 @@ def _from_outside(conn: Connection, packet: dict[str, Any], mine: Membership) ->
         "to_answer": [],
         "truncated": False,
     }
-    packet["ticker"] = {"items": [], "for_me": 0, "others": 0, "truncated": False}
+    # Its `ticker` stays as `ticker.packet` read it: the items the project's page shows, through
+    # `events.readable_by`, none for it (§17.5, §16.9).
     # Its direct conversation with its owner alone (§9.1): no group chat, also one it was put
     # in, as `conversation_packet` builds it for such an agent.
     packet["conversations"] = [c for c in packet["conversations"] if c["kind"] == "direct"]
