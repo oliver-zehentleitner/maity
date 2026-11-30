@@ -24823,7 +24823,7 @@ each is written so that either answer fits.
 | 4 — the five harnesses without an allowlist | `harnesses[].id`, `confinement` (§15.3): the hub accepts what a runner advertises |
 | 5 — default modes | `harnesses[].default_mode` (§15.3) |
 | 6 — what revoking a runner's key does to its agents | settled: `on_runner_revoke` (§15.3, §6.1, §16), the maintainer's decision of 2026-10-22 |
-| 7 — the CLI's minimum Python version | `maity runner …` (§13) |
+| 7 — the CLI's minimum Python version | `maity-runner …` (§13) |
 | 8 — a CLI login for humans | `maity placement …` (§13) is signed with an agent credential; humans use the dashboard |
 
 ### 15.13 Local mode

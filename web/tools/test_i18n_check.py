@@ -115,7 +115,7 @@ for text, before in [
     ("Notification", '("x" in y) && ('),
     ("badge ok", "const OK_BADGE = "),
     ("XXXX-XXXX-XXXX", 'placeholder: '),
-    ("pipx install maity maity-runner", ""),
+    ("pipx install maity-runner && pipx install maity", ""),
     (" must be a function", 'throw new TypeError("h(): " + key + '),
     ("Notification", 'if (!('),
     (" · Maity", 'title = M.t("x") + '),

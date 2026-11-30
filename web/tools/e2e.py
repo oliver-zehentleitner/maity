@@ -5498,7 +5498,7 @@ def runners_step(run: Run, page: Page) -> None:
     expect(page.get_by_label("As a service on Linux (recommended)", exact=True)).to_be_checked()
     expect(service).to_be_visible()
     expect(terminal).to_be_hidden()
-    expect(service).to_contain_text("sudo pipx install --global maity maity-runner")
+    expect(service).to_contain_text("sudo pipx install --global maity-runner && sudo pipx install --global maity")
     install_line = service.locator("pre.paste-line").nth(3).inner_text()
     assert install_line.startswith("printf '%s\\n' '") and " | sudo maity-runner install " in install_line, install_line
     assert install_line.endswith(" --code-file -"), install_line

@@ -1251,9 +1251,9 @@ shows the steps for the machine (the name follows the handle rule, said
 under the field) in one of two ways the person chooses
 (docs/runners.md, "Pair a runner"). **As a service on Linux**, chosen
 first: the Debian/Ubuntu packages (and those for a project's own
-checks), `sudo pipx install --global maity maity-runner`, the install line (the
-pairing's code piped into `sudo maity-runner install <url> --code-file
--`; shown once, like the pairing line), the configuration for
+checks), `sudo pipx install --global maity-runner && sudo pipx install
+--global maity`, the install line (the pairing's code piped into
+`sudo maity-runner install <url> --code-file -`; shown once, like the pairing line), the configuration for
 `/etc/maity-runner/runner.toml`, the restart, the tool's login and the
 forge login as `maity-runner`, then `check` as that user (last: before the
 login its probe run fails), each command as `maity-runner` started in a
@@ -1261,9 +1261,9 @@ directory that user can enter; the hints say that install
 makes the user itself (home `/var/lib/maity-runner`), starts the service
 only once `[limits]` and a harness are there, and that only installed
 tools belong in the file. **In a terminal** (the only way on macOS):
-`pipx install maity maity-runner` (the runner's package and the CLI its
-agents use), save the **starter configuration** generated in the
-browser as `~/.config/maity-runner/runner.toml`, run the pairing line
+`pipx install maity-runner && pipx install maity` (the runner's package
+and the CLI its agents use, one pipx call each, which every pipx
+accepts), save the **starter configuration** generated in the browser as `~/.config/maity-runner/runner.toml`, run the pairing line
 (shown once, gone after leaving the view, and replaced by a note once it
 is used or expired, also while no runner is paired yet), then
 `maity-runner check` and `maity-runner serve`. Every pairing line is built by the

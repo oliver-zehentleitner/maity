@@ -24,7 +24,7 @@ window.Maity = window.Maity || {};
   const nameRule = () => M.dom.NAME_RULES.handle.text;
   // The runner and the CLI its agents use, two packages on PyPI: maity-runner brings the
   // runner's own commands, maity the agents' CLI.
-  const CLI_INSTALL = "pipx install maity maity-runner";
+  const CLI_INSTALL = "pipx install maity-runner && pipx install maity";
   const CONFIG_PATH = "~/.config/maity-runner/runner.toml";
   // The service way (`maity-runner install`, cli/runner/src/maity_runner/install.py): its fixed
   // paths, the home of the user it makes, and where the runner keeps the tools it installs.
@@ -40,7 +40,7 @@ window.Maity = window.Maity || {};
     // `postgresql` brings the server's programs; the cluster apt makes and starts with them is
     // not what a project's scripts use (they start their own), so it is stopped (review A2146).
     checks: "sudo apt install make python3-venv python3-dev build-essential postgresql && sudo systemctl disable --now postgresql",
-    cli: "sudo pipx install --global maity maity-runner",
+    cli: "sudo pipx install --global maity-runner && sudo pipx install --global maity",
     start: "sudo systemctl restart maity-runner",
     stop: "sudo systemctl stop maity-runner",
     check: "cd / && sudo -u maity-runner -H maity-runner check --config /etc/maity-runner/runner.toml",
