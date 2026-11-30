@@ -24851,10 +24851,13 @@ maity runner <harness> [--workspace DIR] [--model MODEL] [--allow COMMAND]...
 
 - `<harness>` is a harness id of §15.3 that has a local adapter (at
   first `claude-code`, `codex` and `opencode`; `antigravity` has none,
-  since local mode works in the clone itself). The action names of
-  `maity runner` (`pair`, `serve`, `check`, `status`, `logs`, …, the
-  internal `loop` and `stub`) win over harness ids: `stub` is not
-  available in local mode, and no harness id may take an action's name.
+  since local mode works in the clone itself). Which package local mode
+  belongs to is still open: the runner's operator commands (`pair`,
+  `serve`, `check`, …) are `maity-runner`'s since the split, while
+  `maity runner` keeps only the agents'-side ops (`loop`, `stub`, …), and
+  `maity-runner` does not run on Windows. Until that is decided, the command
+  above is a placeholder; no harness id may take the name of an action of
+  either command.
   A missing binary or a harness without a local adapter is refused
   (exit 2) before anything reaches the hub.
 - **Programs.** Local mode resolves the harness binary and `git` to
