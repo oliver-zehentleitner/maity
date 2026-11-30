@@ -412,7 +412,8 @@ field every time — a stale form would overwrite a change made meanwhile.
 
 **Id:** abe93ad2-1a75-4abc-a5d0-70e074d17335
 **Type:** decision
-**Status:** active
+**Status:** superseded
+**Superseded by:** fcc59a72-46a0-4741-9d6f-abada05edab6
 **Evidence:** confirmed
 **Source:** the maintainer's chat feedback relayed by the coordinator, 2026-10-22; the dashboard's implementation, 2026-10-22
 **Revisit when:** the hub gives a conversation a read marker of its own (then the line comes from it), or group chats need another grouping
@@ -428,6 +429,12 @@ the human has scrolled up, with the count of what arrived meanwhile;
 someone else's message never moves the view, and the button hands the
 focus to the composer when it goes. An unread count that cannot be read
 draws no line and is said.
+
+Superseded 2026-10-27 in how the history is read: a chat opens on its
+newest page in two requests and reads older pages on scroll-up
+(fcc59a72), not to its end in pages of 200. The day separators, a
+sender's run grouped, the "New messages" line and the button back to the
+newest are kept there as set here.
 
 **Reason:** the hub marks a conversation read when its messages are
 returned (docs/api.md §9), so the unread count has to be read from the
@@ -549,10 +556,12 @@ page already has.
 **Evidence:** inferred
 **Source:** the group-chat contract (docs/api.md §9.2, §9.3, §8.5; PR #153) and the coordinator's card for the dashboard's part (tsk-b2dv60tsexjf), 2026-10-22; the dashboard's implementation, 2026-10-22
 **Revisit when:** the hub sends live events to an owner who reads along, a chat gets more than twelve people, or the list needs filters by kind
-**See:** views.md#the-chats-history-days-apart-a-senders-run-grouped-and-the-line-before-what-was-unread-when-it-opened — abe93ad2-1a75-4abc-a5d0-70e074d17335 — as of 2026-10-22
+**See:** views.md#a-chat-opens-on-its-newest-page-in-two-requests-older-pages-on-scroll-up — fcc59a72-46a0-4741-9d6f-abada05edab6 — as of 2026-11-30
 
 Group chats are in the same list as the direct chats, newest first, and
-open in the same right-hand pane. A new one is made in that pane
+open in the same right-hand pane. (Since the pins the list follows the
+hub's order of §9.3, four bands: pinned with unread, quietly pinned,
+unpinned with unread, the rest; `web/js/chat.js`, `web/js/chats.js`.) A new one is made in that pane
 (`/<owner>/<slug>/chat/new`), so Back and the URL work as for any chat. The
 kind of a chat comes from the hub's list, never from the shape of its
 id. The open chat names its people and everyone who reads along. It
@@ -1864,9 +1873,9 @@ human adds members. The one chosen (`?project=`, as Members' Invite user
 links it) shows the invitation form and its list. The other projects
 show their lists without a form. Members has two blue buttons at the top,
 Invite user and Join agent; its own invitation form is gone (since 2026-11-12 in the Team page's
-shared head, Join as the Join an agent menu: 79438329). The project
-view `runners` keeps its route and its Settings tab mark, but has no tab:
-the project's Settings links it (since 2026-11-20 a tab of Settings, and the route is gone: 1245c407). `/invite` reads the projects one after
+shared head, Join as the Join an agent button: 79438329, 6a3baa58). The project's
+runners have no project tab: since 2026-11-20 they are a tab of Settings and the old
+`runners` route is gone (1245c407). `/invite` reads the projects one after
 the other and draws again when another project is chosen. A counter
 drops an older pass still reading, as `renderSeq` does in the router;
 without it, two passes append their lists twice.
@@ -2565,7 +2574,7 @@ line, because a display at the fields only would swallow it (merge of
 **Status:** active
 **Evidence:** confirmed
 **Source:** the designer's pass part 3 on #371 (tsk-w2xnkrwf147m), 2026-10-27: the admin page was one scroll of about 5,000 px (Statistics, Users, Mail settings, Landing page, Instance information); docs/api.md §18.2 (a `registration_pending` item links to Admin → Registration; until 2026-11-04 a `report_open` item to the report in Admin → Reports, since then a report's request in the inbox, §16.8) and the review of #778, 2026-10-31
-**Revisit when:** a section other than Registration and Reports needs a link of its own, or the area grows past one row of buttons
+**Revisit when:** a section other than Registration, Reports, Maintenance and Pages needs a link of its own, or the area grows past one row of buttons
 
 `/admin` reads every section as before, then shows one: a row of
 buttons at the top names them (`aria-pressed` on the shown one), and the
@@ -2578,7 +2587,12 @@ address: `/admin/registration`, and `/admin/reports/<id>`, which opens
 that report as well (the target of a report's request, entry
 f50ed8ee-5948-43c8-817a-d1b008bf1f5a). The page is the same, opened on that section; the
 section is found by the hub path it reads, not by its label, which is
-translated.
+translated. Two more sections got an address later, each because
+something leads into it (`web/js/app.js`): `/admin/maintenance`, where the
+full page of a running maintenance window leads (`docs/api.md` §16.12), and
+`/admin/pages` with `/landing`, `/legal`, `/sign-in`, `/sign-up` or `/site`
+for one part of the Pages tab (tsk-fct4awzw3k30). Every other section
+still has none.
 
 **Reason:** the admin comes for one thing at a time; five long sections
 under each other hid all but the first below the fold.
@@ -2673,7 +2687,7 @@ field to keep right.
 **See:** views.md#a-handle-fields-hint-is-a-sentence-of-fixed-words-with-no-handle-or-address-filled-in — e9c2136d-efa9-4222-b013-6042a56ec86c — as of 2026-11-10
 **Revisit when:** the hub lets one invitation name both a handle and an address, or gives an invitation by handle a link
 
-The Members → invite form (`js/invite.js` `membersPanel`) has a **Handle** field before the
+The invite form on `/invite` (`js/invite.js` `invitationsPanel`; until 2026-11-12 on Members) has a **Handle** field before the
 **Email address** field, the handle explained under it as for an organisation's invitation
 (`M.handles.explain("person")`). With a handle typed, the address field and **Link via <join host>**
 are disabled and not sent: the hub refuses a handle with an address (`with_address`), and an
@@ -2790,6 +2804,11 @@ Older pages come near the top or with **Show earlier messages**, the
 reader's place kept by the height drawn in front. At the newest, more
 than 300 drawn are cut to 100 and read again on scroll-up. Reading
 along from outside, the 30-second re-read takes the newest page only.
+What abe93ad2 set for the drawing stays: a separator per day, a
+sender's messages within five minutes grouped, the "New messages" line
+before what was unread when the chat opened (the unread count read from
+the conversation list first), and the button back to the newest with
+the count of what arrived meanwhile.
 
 **Reason:** a request whose cost grows with history slows every opening
 of a long chat and, multiplied by readers, loads the hub; two requests
@@ -3397,6 +3416,10 @@ runner's; a list everybody reads is no place for either. In the row
 Agents stands right after Members, and Jour fixe between Why and
 Settings: Inbox, Overview, Board, Members, Agents, Chat, Messages,
 Ticker, Why, Memory, Jour fixe, Settings (an agent sees no Agents tab).
+Since 2026-11-11 the placements are no longer under Agents' list: they
+are its tab **Managed agents** at `…/placements` (8426bc5b, 79438329),
+and since 2026-11-12 the join panel opens from **Join an agent** in the
+page head that Agents, Team and `/agents` share (6a3baa58).
 
 **Reason:** Members is where one sees who is in the project and talks
 to them; managing one's own agents is a different job, the same one as
