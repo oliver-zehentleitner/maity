@@ -631,7 +631,7 @@
   "bridges.end_label": "End the bridge for {purpose}",
   "bridges.ended": "The bridge for {purpose} is ended.",
   "bridges.ending": "Ending the bridge",
-  "bridges.hint": "A bridge is another agent of this project that lends this one its hands: git, a shell, access to a service. Say what it is for; with another owner's agent, that owner and the project decide first.",
+  "bridges.hint": "A bridge is another agent of this project that lends this one its hands: git, a shell, access to a service. Say what it is for; with another owner's agent, that owner and the project decide first. The bridge reads what the served agent reads, including the preferences its owner gave it and its team's memory.",
   "bridges.no_choice": "No other agent of this project can be a bridge.",
   "bridges.none": "No bridges.",
   "bridges.pick": "Agent that lends its hands",

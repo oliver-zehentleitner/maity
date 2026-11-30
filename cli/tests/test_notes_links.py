@@ -39,6 +39,23 @@ def test_note_list_asks_for_open_notes_by_default_and_shows_them_cleaned(
     assert "\x1b" not in out  # a note's text is shown, never executed by the terminal
 
 
+def test_a_command_that_prints_others_text_says_once_what_it_is(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """tsk-ax5wn8f3mjfs item 3: the data note on stderr, once, after the command succeeded;
+    a command that prints no one else's text (note add) says nothing of it."""
+    fake.routes[("GET", f"{BASE}/notes")] = lambda s: (200, {"items": [NOTE]})
+    assert cli.main(["note", "list", "tsk-0004"]) == cli.EXIT_OK
+    err = capsys.readouterr().err
+    assert err.count(cli.OTHERS_TEXT_NOTE) == 1
+    fake.routes[("POST", f"{BASE}/notes")] = lambda s: (201, NOTE)
+    assert cli.main(["note", "add", "tsk-0004", "x"]) == cli.EXIT_OK
+    assert cli.OTHERS_TEXT_NOTE not in capsys.readouterr().err
+    fake.routes[("GET", f"{BASE}/notes")] = lambda s: (404, {"error": {"code": "not_found"}})
+    assert cli.main(["note", "list", "tsk-0004"]) != cli.EXIT_OK
+    assert cli.OTHERS_TEXT_NOTE not in capsys.readouterr().err
+
+
 def test_note_list_all(joined: Path, fake: fakehub.FakeHub) -> None:
     fake.routes[("GET", f"{BASE}/notes")] = lambda s: (200, {"items": []})
     assert cli.main(["note", "list", "tsk-0004", "--all"]) == cli.EXIT_OK

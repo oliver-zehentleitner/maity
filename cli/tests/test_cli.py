@@ -16,7 +16,7 @@ import fakehub
 import pytest
 from conftest import assert_private, fake_gh, fake_maity, git, posix
 
-from maity import cli, hub, pointer, proc, state
+from maity import cli, clonecheck, hub, pointer, proc, state
 
 COMMANDS = ("join", "resume", "wait", "report", "ask", "api", "help")
 
@@ -999,6 +999,26 @@ def test_the_refusal_shows_both_origins_alike(
     assert "--hub names https://[::2], another origin" in capsys.readouterr().err
     assert _state_bytes(joined) == before
     assert fake.seen == []  # nothing sent
+
+
+def test_hub_for_takes_the_stored_hub_refuses_a_placement_without_one_else_the_given(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`hub_for`'s three branches, on their own (review A2142 of #2121): a stored hub wins
+    when `--hub` has its origin and refuses another origin; a placement whose state names no
+    hub is refused; otherwise the given URL's base."""
+    stored = "https://hub.example:8443"
+    assert cli.hub_for(stored, "https://hub.example:8443/j/abc") == stored
+    with pytest.raises(cli.LocalRefusal, match="another origin"):
+        cli.hub_for(stored, "https://other.example")
+    monkeypatch.setenv(clonecheck.PLACEMENT_ENV, "plc-0003")
+    with pytest.raises(cli.LocalRefusal) as refused:
+        cli.hub_for(None, "https://hub.example/j/abc")
+    assert str(refused.value) == cli.PLACED_NO_HUB
+    monkeypatch.delenv(clonecheck.PLACEMENT_ENV)
+    assert cli.hub_for(None, "https://hub.example/j/abc") == hub.hub_base(
+        "https://hub.example/j/abc"
+    )
 
 
 @pytest.mark.parametrize(

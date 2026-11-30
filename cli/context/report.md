@@ -341,7 +341,8 @@ already checks or refuses), the pull request counts as the card's only if the ca
 its title, its body (where gh read one; the probe's answer has none) or the branch's name.
 Otherwise a terminal is asked `[y/N]`, and only "y" or "yes" sends; without a terminal the report is
 refused (exit 4) and the message names the way out, `--yes`. `--yes` confirms only this guess: it
-never overrides a refusal over another pull request the card links or a head that does not match.
+never overrides a refusal over another pull request the card links, another pull request the
+card's last report names that is still open, or a head that does not match.
 
 No contract change: a report fixes nothing on the card for good. The pull request lives in the
 card's latest `report` (§6.6), a newer report from the right branch or one with `--no-code`

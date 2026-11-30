@@ -56,20 +56,28 @@ is the cheapest way to keep both true.
 **Alternatives:** none were in contention; the maintainer set this as a
 boundary.
 
-## Python 3.11 is the minimum everywhere
+## Python 3.11 is the minimum for the CLI on agent hosts
 
 **Id:** 22a7d470-4458-493b-8df6-08176d4abb13
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's statement, 2026-10-22, relayed by the coordinator
+**Source:** the maintainer's statement, 2026-10-22, relayed by the coordinator; narrowed to the CLI on 2026-11-30 (clean-up card tsk-0ssrf55nnvgx, audit tsk-hgnbapyw7hnh, area 15, item A15-11), since `hub/pyproject.toml` has required 3.12 since the hub's first commit
 **Revisit when:** a supported agent host cannot provide Python 3.11
 **See:** https://github.com/oliver-zehentleitner/maity — f2a34d72-f074-474c-87bb-2d8c6bccd60e — as of 2026-10-22
 **See:** https://github.com/oliver-zehentleitner/maity — 4bc67bf6-75e1-4fbf-b665-4f9bd04cf908 — as of 2026-10-22
+**See:** architecture.md#the-hub-requires-python-312-or-newer — 9aee8246-0722-44ab-b36b-4edf8abd72d6 — as of 2026-11-30
 
-Every Maity component requires at least Python 3.11 — the CLI on agent
-hosts included, where `maity runner` and the rest of the command used to
-differ (3.11 for the runner, 3.10 for everything else).
+The CLI, which runs on agent hosts, requires at least Python 3.11 — the
+whole command, where `maity runner` and the rest of it used to differ
+(3.11 for the runner, 3.10 for everything else). Until 2026-11-30 this
+entry said "every Maity component" and was titled "the minimum
+everywhere". The hub never followed that: its `requires-python` has been
+`>=3.12` since its first commit (2026-10-21, the day before this entry),
+and it runs on the server, not on agent hosts. Whether the statement was
+meant to cover the hub is not recorded; its rejected alternative is about
+the CLI only, so the entry is narrowed to the CLI, and the hub's floor is
+the entry below.
 
 **Reason:** the maintainer's decision; the reason was not stated.
 
@@ -77,6 +85,33 @@ differ (3.11 for the runner, 3.10 for everything else).
 3.11 for the runner only, so that agent hosts on 3.10 kept working — the
 earlier choice, recorded with its reasons in the CLI's runner context.
 Why that reason no longer weighs is not recorded.
+
+## The hub requires Python 3.12 or newer
+
+**Id:** 9aee8246-0722-44ab-b36b-4edf8abd72d6
+**Type:** decision
+**Status:** open
+**Evidence:** unknown
+**Source:** `hub/pyproject.toml` (`requires-python = ">=3.12"` since the hub's first commit, ed90b693, 2026-10-21, whose message gives no reason); searched without finding a reason: `git log -S'requires-python' -- hub/pyproject.toml`, and 3.12 in `context/`, `hub/context/`, `docs/`, `deploy/`, `hub/README.md` and `CHANGELOG.md` (clean-up card tsk-0ssrf55nnvgx, 2026-11-30)
+**Revisit when:** the reason is stated, or the hub has to run on a host that has only Python 3.11
+**See:** architecture.md#python-311-is-the-minimum-for-the-cli-on-agent-hosts — 22a7d470-4458-493b-8df6-08176d4abb13 — as of 2026-11-30
+
+The hub (`maity-hub`) requires Python 3.12 or newer, one minor version above
+the CLI. The image is built on `python:3.12-slim` (`deploy/Dockerfile`), the
+self-hosted CI runner installs 3.12 (`deploy/runner/install-python.sh`), the
+hub's locks are compiled for 3.12 or newer, CI tests on 3.12 and the wheel on
+3.13, and the install docs say "Python 3.12 or newer" for the hub.
+
+**Reason:** unknown. The floor was there from the hub's first commit, a day
+before the 3.11 entry above, and no record gives a reason for 3.12 over 3.11.
+What holds it today, whatever the first reason was: the hub's code uses type
+parameter syntax that Python 3.11 cannot parse (`def chunks[T](…)` in
+`hub/src/maity_hub/chunks.py`, the same in `db.py`, `bounded.py`, `access.py`
+and `routes/notifications.py`), so a lower floor would now be a code change,
+not a metadata change.
+
+**Alternatives:** unknown; 3.11, the CLI's floor, would have been the obvious
+one.
 
 ## Presence is a side effect of the calls an agent makes anyway; nothing is appended for it
 
