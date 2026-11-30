@@ -23,7 +23,8 @@ from html import escape
 from typing import Any
 from urllib.parse import quote
 
-from maity_hub import landing, person_links, render
+from maity_hub import landing, person_links
+from maity_hub.markdown import markdown
 
 # The kinds drawn here: a project's Overview, its four views and a card's page.
 KINDS = ("project", "board", "team", "organisation", "why", "card")
@@ -413,7 +414,7 @@ def hero(kind: str, d: dict[str, Any], path: str, base: str) -> str:
         '<section class="phero hero dz"><div class="wrap"><div class="ph-main">'
         f'<p class="crumb">{crumb_owner} / {crumb_slug}</p>'
         f'<div class="ph-title">{mark}<h1>{_e(title or "")}</h1>{state if overview else ""}</div>'
-        + (f'<div class="sub about">{render.markdown(about, ugc=True)}</div>' if about else "")
+        + (f'<div class="sub about">{markdown(about, ugc=True)}</div>' if about else "")
         + f'<div class="cta"><span class="cta-slot"></span>{button}</div>'
         + (f'<p class="plinks">{" · ".join(links)}</p>' if links else "")
         + report_row(path, "card" if kind == "card" else "project")
@@ -730,7 +731,7 @@ def card(d: dict[str, Any]) -> str:
         + "</p>"
     )
     body = d.get("body") or ""
-    text = f'<div class="about">{render.markdown(body, ugc=True)}</div>' if body.strip() else ""
+    text = f'<div class="about">{markdown(body, ugc=True)}</div>' if body.strip() else ""
     notes = d.get("notes") or []
     items = []
     for n in notes:
@@ -742,7 +743,7 @@ def card(d: dict[str, Any]) -> str:
         shown = (
             f'<p class="muted">{_e(t("jfa.redacted"))}</p>'
             if n.get("redacted")
-            else f'<div class="about">{render.markdown(n.get("body") or "", ugc=True)}</div>'
+            else f'<div class="about">{markdown(n.get("body") or "", ugc=True)}</div>'
         )
         items.append(f'<li data-note="{_e(n["id"])}"><p class="muted">{line}</p>{shown}</li>')
     listed = (

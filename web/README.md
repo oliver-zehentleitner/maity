@@ -1741,7 +1741,7 @@ does:
 | Endpoint (below `/api/v1`) | Fixture |
 |---|---|
 | `GET /auth/session`, `POST /auth/login`, `POST /auth/logout` | `auth-session.json` |
-| `GET /site/chrome` | derived from the fixture's landing and legal settings, as the hub builds it (`hub/src/maity_hub/render.py`), in its English words only: `language` is `en` whatever is asked |
+| `GET /site/chrome` | derived from the fixture's landing and legal settings, as the hub builds it (`hub/src/maity_hub/frame.py`), in its English words only: `language` is `en` whatever is asked |
 | `GET /me` | `me.json`; `open_requests` and `server_time` are derived |
 | `GET /agents` | `agents.json` |
 | `GET /requests` (cross-project) | derived: the open requests of every project, each with `project` `{slug, full_name, name, state}` |

@@ -440,18 +440,15 @@ def test_a_github_link_stays_in_follow_when_open_source_has_none(
 
 
 def test_one_helper_orders_the_languages_for_every_use() -> None:
-    from maity_hub import render
+    from maity_hub.visitor_language import choose_language, ordered_languages
 
-    assert render.ordered_languages(["de", "en", "fr"], "en") == ["en", "de", "fr"]
-    assert render.ordered_languages(["fr", "de"], "en") == ["de", "fr"]  # the default not offered
-    assert render.ordered_languages({"fr": 1, "en": 2, "de": 3}, "de") == ["de", "en", "fr"]
+    assert ordered_languages(["de", "en", "fr"], "en") == ["en", "de", "fr"]
+    assert ordered_languages(["fr", "de"], "en") == ["de", "fr"]  # the default not offered
+    assert ordered_languages({"fr": 1, "en": 2, "de": 3}, "de") == ["de", "en", "fr"]
     # nothing matches: the default, and only then the first of the fixed order
-    ordered = render.ordered_languages(["de", "fr"], "en")
-    assert render.choose_language(ordered, "en", None, "ja") == "de"
-    assert (
-        render.choose_language(render.ordered_languages(["de", "en"], "en"), "en", None, "ja")
-        == "en"
-    )
+    ordered = ordered_languages(["de", "fr"], "en")
+    assert choose_language(ordered, "en", None, "ja") == "de"
+    assert choose_language(ordered_languages(["de", "en"], "en"), "en", None, "ja") == "en"
 
 
 def test_the_script_puts_the_tab_bar_before_the_two_columns(

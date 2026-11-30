@@ -73,6 +73,7 @@ from maity_hub.db import retrying
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, origin_of, settings_of
 from maity_hub.errors import ApiError, forbidden, invalid, not_found, rate_limited
 from maity_hub.events import Actor, emit, lock_project, newest_seq
+from maity_hub.frame import frame_inputs
 from maity_hub.ids import new_id
 from maity_hub.models import HANDLE_PATTERN, GitIdentity, Name, Strict, markdown, title
 from maity_hub.namespace import ProjectRoute
@@ -1455,7 +1456,7 @@ def _framed(engine: Any, request: Request, markdown: str, title_text: str) -> st
             title=title_text,
             content=_HTML.render(markdown),
             note=_note("/"),
-            inputs=render.frame_inputs(conn),
+            inputs=frame_inputs(conn),
             accept_language=request.headers.get("accept-language"),
         )
 

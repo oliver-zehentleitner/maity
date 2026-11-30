@@ -1314,7 +1314,7 @@ work they would take, not stated.
 The JSON columns are `jsonb` on PostgreSQL, native `JSON` on MySQL and text on SQLite and MariaDB, and only the text keeps the
 order in which the keys were written: `jsonb` stores an object's keys sorted (by length, then by bytes) and MySQL's `JSON` sorts them
 as well. Code that reads a JSON object back therefore never takes an order from it: what has an order is either a JSON list, or the
-keys are put in an order by a rule (`render.ordered_languages`, the default first and then alphabetical). A test that builds the
+keys are put in an order by a rule (`visitor_language.ordered_languages`, the default first and then alphabetical). A test that builds the
 dictionary in the order PostgreSQL would return finds the places that forgot; SQLite and MariaDB hide the mistake and only the
 `hub-postgresql` job shows it.
 

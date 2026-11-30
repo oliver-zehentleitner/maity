@@ -32,6 +32,7 @@ from maity_hub.config import Settings
 from maity_hub.db import xact_lock
 from maity_hub.deps import engine_of, origin_of, settings_of
 from maity_hub.errors import not_found, rate_limited
+from maity_hub.frame import Frame, chrome, frame_inputs, public_frame
 from maity_hub.landing import PUBLIC_CACHE
 from maity_hub.mail.address import take_lock
 from maity_hub.ratelimit import Limiter
@@ -168,7 +169,7 @@ def _robots(page: Any) -> dict[str, str]:
 
 
 def answer(
-    request: Request, inside_shell: Callable[[str, render.Frame | None], bytes | None] | None = None
+    request: Request, inside_shell: Callable[[str, Frame | None], bytes | None] | None = None
 ) -> Response | None:
     """The stored page of the request's path for a visitor, or None for the shell. A visitor
     is a request without a live session, or one made with `?as=public` (§16.9). Without that
@@ -293,14 +294,14 @@ def _in_frame(request: Request, body: str) -> str | None:
     with engine_of(request).begin() as conn:
         return render.stored_in_frame(
             body,
-            inputs=render.frame_inputs(conn),
+            inputs=frame_inputs(conn),
             lang=request.query_params.get("lang"),
             accept_language=request.headers.get("accept-language"),
             query=_language_query(request, extra=[("as", "public")]),
         )
 
 
-def _shell_frame(request: Request, body: str) -> tuple[str, render.Frame] | None:
+def _shell_frame(request: Request, body: str) -> tuple[str, Frame] | None:
     """The landing page's header and footer for a stored page that comes inside the app shell
     (tsk-d0ktrdakakhp): from the frame's inputs as they are now and in the visitor's language
     (`?lang`, else the reader's), as `_in_frame` makes them for `?as=public`, so the shell's
@@ -322,8 +323,8 @@ def _shell_frame(request: Request, body: str) -> tuple[str, render.Frame] | None
     if tagged is None:
         return None
     with engine_of(request).begin() as conn:
-        inputs = render.frame_inputs(conn)
-    model = render.chrome(
+        inputs = frame_inputs(conn)
+    model = chrome(
         inputs.setting,
         inputs.legal,
         lang=request.query_params.get("lang"),
@@ -341,7 +342,7 @@ def _shell_frame(request: Request, body: str) -> tuple[str, render.Frame] | None
     # The theme switch stands in the header, without landing.js (the shell has its own
     # script), visible and disabled, so a visitor without script still has the layout slot
     # and no focusable control that does nothing.
-    frame = render.public_frame(
+    frame = public_frame(
         model,
         unescape(tagged["lang"]),
         theme=True,

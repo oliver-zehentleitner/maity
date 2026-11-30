@@ -17,8 +17,8 @@ from sqlalchemy.exc import TimeoutError as PoolTimeout
 from maity_hub import clock, maintenance
 from maity_hub import tables as t
 from maity_hub.config import Settings
+from maity_hub.frame import FrameInputs
 from maity_hub.notifications.address import HELD_FOR
-from maity_hub.render import FrameInputs
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.statements import count_statements

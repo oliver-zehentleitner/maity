@@ -890,7 +890,7 @@ without `?v`, so the hub answers the current file with an ETag; and `html` carri
 the frame turns the sheets off, the shell's too where the frame was never entered (a failed page, a session
 found after all). The frame's header and footer
 are elements of their own beside `#header` and `#main`, built from the model as the hub's
-`render.py` builds them; the app's bar is hidden meanwhile and comes back where the read fails.
+`frame.py` builds them; the app's bar is hidden meanwhile and comes back where the read fails.
 The sign-in stands in the frame wherever it is drawn without a session: `/login`, the root after a
 sign-out, an address of the app opened without a session and without a stored public page, and
 the sign-in drawn when a session ends. While no session is known, `render()` keeps a frame that

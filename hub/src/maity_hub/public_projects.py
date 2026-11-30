@@ -33,6 +33,7 @@ from maity_hub import tables as t
 from maity_hub.chunks import chunks
 from maity_hub.config import Settings
 from maity_hub.errors import invalid
+from maity_hub.frame import FrameInputs
 
 KIND = "project"
 VIEWS = "project_views"  # the kind of its Board, Team, Organisation and Why pages
@@ -571,7 +572,7 @@ def explore_html(
     conn: Connection,
     hub: Settings,
     *,
-    inputs: render.FrameInputs,
+    inputs: FrameInputs,
     lang: str | None,
     accept_language: str | None,
 ) -> str:

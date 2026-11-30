@@ -96,11 +96,11 @@ That the addresses stay, and the `404` for the imprint's, were decided in the im
 **Revisit when:** these words need earlier versions, or variants as the landing page has
 
 The setting `auth_pages.setting` holds `default_language` and `pages`, and a `PATCH` replaces it as a
-whole. A visitor gets only the keys of the chosen language; `render.best_language` tells "no match"
+whole. A visitor gets only the keys of the chosen language; `visitor_language.best_language` tells "no match"
 from a match, so a page without text in `default_language` answers it with `texts: {}` and not with
 another language, which is where `choose_language` differs for the landing page.
 
-A rendered page carries its language into the sign-in and sign-up links (`render._carry_language`):
+A rendered page carries its language into the sign-in and sign-up links (`frame._carry_language`):
 only a relative `href="/login…"` or `href="/register…"` gets `lang`, after its query and before its
 fragment, unless it already names one. A link written as the hub's absolute address, or as
 `/login/` with a slash, is left as written: a known limit, not a choice against it.
@@ -148,7 +148,8 @@ puts a section without a required field in front of the renderer.
 **Revisit when:** a legal page needs a script, or public pages (§16.9) arrive and `profiles`, `explore` and `activity` get something to show. The "no script, no image, one `<style>`" of the landing page held until landing V3 stage 1 (2026-10-30), which gave it the hub's own files, see the entry on its files below; that of the legal pages until their frame (2026-11-02), see the entry on their stylesheets below.
 **See:** landing.md#the-legal-pages-load-the-landing-pages-stylesheets-and-fonts-and-still-carry-no-script — dde46a41-8792-4201-9623-3900652815d7 — as of 2026-11-02
 
-`render.py` turns a page into one HTML string: a fixed header, the enabled sections in order,
+`render.py` turns a page into one HTML string (the sections, header and footer drawn by `frame.py` and
+the Markdown by `markdown.py` since render.py was split, tsk-chrdtzp67af0): a fixed header, the enabled sections in order,
 a fixed footer, a style that follows `prefers-color-scheme` (for the landing page the hub's own
 stylesheet, below; for the legal pages one inline `<style>` element until 2026-11-02, since then the
 landing page's stylesheets, below), and the
@@ -190,7 +191,7 @@ value, since a row written by an older version or by hand is still shown to the 
 **Type:** constraint
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-qzvb0c0abm3a (hardening asked for by the maintainer, 2026-11-04: every pattern and parser on member text has bounded work per input); the limits 8, 2048, 20 and 35 agreed by the lead on the card's plan (2026-11-04), 1024 and the link's opening spaces from the card's first review (2026-11-04); `render.py` (`_INLINE`, `_heading`, `QUOTE_DEPTH`, `accept_parts`), `contract_text.py` (`_atx`), `ktw.py` (`_setting`, `_child`), `notifications/mailer.py` (`_schemes`) and `auth/sessions.py` (`_safari`), the last two replaced in PR 5 of the card (2026-11-04)
+**Source:** card tsk-qzvb0c0abm3a (hardening asked for by the maintainer, 2026-11-04: every pattern and parser on member text has bounded work per input); the limits 8, 2048, 20 and 35 agreed by the lead on the card's plan (2026-11-04), 1024 and the link's opening spaces from the card's first review (2026-11-04); `markdown.py` (`_INLINE`, `_heading`, `QUOTE_DEPTH`) and `visitor_language.py` (`accept_parts`), both in `render.py` until its split (tsk-chrdtzp67af0), `contract_text.py` (`_atx`), `ktw.py` (`_setting`, `_child`), `notifications/mailer.py` (`_schemes`) and `auth/sessions.py` (`_safari`), the last two replaced in PR 5 of the card (2026-11-04)
 **Revisit when:** the renderer gets a construct with a pattern of its own, a member text may grow beyond its current limit (a card's 16 KiB, a note's 4 KiB), or the hub gains a way to stop a render that runs too long
 
 The renderer above runs on members' words too: the text of a public project, a card's body and its
@@ -517,7 +518,7 @@ not publish.
 **See:** persistence.md#nothing-is-derived-from-the-order-of-the-keys-of-a-json-object-read-back-from-the-database — 04ed9b8c-ce31-4c97-a761-3c4278cf9039 — as of 2026-10-31
 **Revisit when:** an operator wants to say in what order the languages are offered (the setting would then need a list, not only the `pages` object)
 
-`render.ordered_languages(pages, default)` is the one place that puts the languages of a setting in order: the default language first,
+`visitor_language.ordered_languages(pages, default)` is the one place that puts the languages of a setting in order: the default language first,
 the others alphabetically. The language bar of the footer, the `hreflang` links, the page a missing language falls back to and the
 choice among the offered languages when nothing matches (`choose_language`, last resort) all take it, so they are the same on every
 database.
