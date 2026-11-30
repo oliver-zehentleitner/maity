@@ -827,6 +827,12 @@ window.Maity = window.Maity || {};
       scopes: ["project:read", "tasks:write", "requests:ask", "events:post"],
     },
     {
+      name: "marketing",
+      description: "writes posts, texts and campaigns for the project: social posts, blog and newsletter texts, campaign plans and their copy; answers the requests addressed to `role:marketing` (§7). Publishing waits for the owner's release: it prepares, the owner publishes or says go (below)",
+      guide: "You write the project's posts, texts and campaigns: social posts, blog and newsletter texts, campaign plans and their copy, true to what the project does, and the requests addressed to marketing. You publish nothing yourself: each draft goes to the owner, who publishes it or says go.",
+      scopes: ["project:read", "tasks:write", "requests:ask", "events:post"],
+    },
+    {
       name: "ops",
       description: "merges and deploys: proposes placements and runner changes, prepares releases, posts deploys to the ticker",
       guide: "You run the deployment: merge and deploy as the policy says, propose placements and runner changes, and post deploys to the ticker.",
@@ -1196,10 +1202,10 @@ window.Maity = window.Maity || {};
   // member or guest, to those trusts and the work roles; capabilities, admin,
   // owner, proxy and manager stay a human's.
   const AGENT_TRUSTS = ["member", "guest"];
-  const AGENT_ROLES = ["coder", "reviewer", "tester", "designer", "ops", "writer", "red-team", "blue-team", "purple-team", "expert", "steward"];
+  const AGENT_ROLES = ["coder", "reviewer", "tester", "designer", "ops", "writer", "marketing", "red-team", "blue-team", "purple-team", "expert", "steward"];
   // Every built-in role (§2.3), as the hub's one list; and what a member may
   // give an agent of their own (§3.1: not ops, not proxy).
-  const HUB_ROLES = ["coder", "reviewer", "tester", "designer", "writer", "ops", "proxy", "manager", "red-team", "blue-team", "purple-team", "expert", "steward"];
+  const HUB_ROLES = ["coder", "reviewer", "tester", "designer", "writer", "marketing", "ops", "proxy", "manager", "red-team", "blue-team", "purple-team", "expert", "steward"];
   const MEMBER_ROLES = HUB_ROLES.filter((r) => r !== "ops" && r !== "proxy");
   // The roles that carry expert_for and expert_sources (§6.2): a change between them keeps the
   // fields. The fixture makes no membership from a join, so the steward's filled fields at its
@@ -1212,6 +1218,12 @@ window.Maity = window.Maity || {};
     const own = (project(slug, path).roles || []).find((r) => r.name === role);
     return own ? own.base : null;
   }
+  // Whether member `x` holds the project role `name`, as project_roles.custom_of classifies it:
+  // for a name that is no built-in role, every member of that name; for a name a built-in role
+  // took (§2.3 "Marketing"), only a member whose base is present and is not that role. An absent
+  // base is the built-in role, as the hub reads `base in (None, role)`.
+  const holdsProjectRole = (x, name) => x.role === name
+    && (!HUB_ROLES.includes(name) || (x.role_base != null && x.role_base !== name));
   // §2.3 "The expert" (routes/members.py): the role expert waits until the member holds no
   // card and is assigned no open one; the fixture has no takeovers or covers to add.
   function holdsCards(slug, target, body, path) {
@@ -1257,7 +1269,9 @@ window.Maity = window.Maity || {};
     return to && consentRequest(slug, who, to, "Change " + target.handle + " in " + project(slug, "").name, summary);
   }
   // A security team counts as its base here (§2.3): purple team as reviewer, red team as tester.
-  const guarded = (slug, target) => ["reviewer", "tester", "purple-team", "red-team"].includes(target.role)
+  // The member's base decides, as `target.role_base in SENSITIVE_ROLES` does in the hub: a project
+  // role on reviewer or tester is guarded too, a kept `marketing` on one among them (§2.3 "Marketing").
+  const guarded = (slug, target) => ["reviewer", "tester", "purple-team", "red-team"].includes(target.role_base || target.role)
     || [].concat((project(slug, "").policy || {}).contract_arbiter || []).some((a) => a === target.id || a === target.handle);
   // A member's avatar as §6.10 keeps it: one per account or profile, so
   // every object that names the member carries the same avatar_url.
@@ -2682,7 +2696,7 @@ window.Maity = window.Maity || {};
   // a project"): the fixture hub has no store for every call, only this one, so a
   // retry of leaving replays the stored 200 after the caller is no member.
   const memberDeleteReplay = new Map();
-  const OUTSIDE_STAY = ["coder", "designer", "writer", "expert"];  // never blue-team (B.1 of §6.30)
+  const OUTSIDE_STAY = ["coder", "designer", "writer", "marketing", "expert"];  // never blue-team (B.1 of §6.30)
   // `members` or `anyone`, as the hub reads an unset value (§6.1): `anyone` while the
   // page is served, `members` otherwise. The fixture has no moderation hold to add.
   function ownersMode(p) {
@@ -4655,7 +4669,7 @@ window.Maity = window.Maity || {};
         if ("agent_owners" in body.policy && !["members", "anyone"].includes(body.policy.agent_owners)) {
           fail(400, "invalid", "unknown agent_owners value", path, { fields: { "policy.agent_owners": "unknown" } });
         }
-        if ("outside_roles" in body.policy && !(body.policy.outside_roles || []).every((r) => ["coder", "designer", "writer", "expert"].includes(r))) {
+        if ("outside_roles" in body.policy && !(body.policy.outside_roles || []).every((r) => ["coder", "designer", "writer", "marketing", "expert"].includes(r))) {
           fail(400, "invalid", "a role an outsider may not hold", path, { fields: { outside_roles: "role_not_allowed" } });
         }
         if ("max_placements" in body.policy && !(Number.isInteger(body.policy.max_placements) && body.policy.max_placements >= 0 && body.policy.max_placements <= 1000)) {
@@ -6025,9 +6039,9 @@ window.Maity = window.Maity || {};
           if ((fixtureAs ? who.member.trust : trustIn(m[1])) !== "member" || pol.member_agents === "off" || !within) {
             fail(403, "forbidden", "only whoever may let the agent join", path, { reason: "join_rule" });
           }
-          // A project role counts by its base, as project_roles.base_of resolves it (§2.3).
-          const custom = (project(m[1], path).roles || []).find((r) => r.name === body.role);
-          const base = custom ? custom.base : HUB_ROLES.includes(body.role) ? body.role : null;
+          // A project role counts by its base, as project_roles.base_of resolves it (§2.3): a
+          // built-in name is the built-in role, also where a project role kept it ("Marketing").
+          const base = roleBaseIn(m[1], body.role, path);
           // In the hub's order (routes/members.py): a known role beyond the member rule first, then a
           // role the project does not have; the two exclude each other, so only the order is matched.
           if (base !== null && !MEMBER_ROLES.includes(base)) {
@@ -6058,9 +6072,11 @@ window.Maity = window.Maity || {};
           fail(409, "namespace_owner", "the project's namespace owner stays an owner", path, { projects: [fullOf(m[1])] });
         }
       }
-      // A project role is taken wherever a role is (§2.3), its base kept beside it.
-      const projectRole = (project(m[1], path).roles || []).find((r) => r.name === body.role) || null;
-      if ("role" in body && !HUB_ROLES.includes(body.role) && !projectRole) errors.role = "unknown";
+      // A project role is taken wherever a role is (§2.3), its base kept beside it. The base is
+      // project_roles.base_of's: a built-in name is the built-in role, also where a project role
+      // kept that name (§2.3 "Marketing").
+      const newBase = "role" in body ? roleBaseIn(m[1], body.role, path) : null;
+      if ("role" in body && newBase === null) errors.role = "unknown";
       if (!errors.trust && !errors.role && ("trust" in body || "role" in body) && newRole === "proxy" && newTrust !== "admin") errors.role = "proxy_needs_admin";
       if (who.member.kind === "human" && trustIn(m[1]) !== "owner" && ("trust" in body || "role" in body)
         && ((["owner", "admin"].includes(newTrust) && newTrust !== target.trust) || (newRole === "proxy" && target.role !== "proxy") || (target.trust === "owner" && newTrust !== "owner"))) {
@@ -6088,7 +6104,10 @@ window.Maity = window.Maity || {};
       if (Object.keys(errors).length) fail(400, "invalid", "invalid fields", path, { fields: errors });
       if ("role" in body) holdsCards(m[1], target, body, path);
       if (guarded(m[1], target)) {
-        const consent = ("role" in body && body.role !== target.role) || ("trust" in body && body.trust !== target.trust)
+        // A role change is one of the name or the base (admin_agents.needs_consent): the move of a
+        // kept project role's member to the built-in role of that name changes only the base.
+        const roleMoves = "role" in body && (body.role !== target.role || newBase !== (target.role_base || target.role));
+        const consent = roleMoves || ("trust" in body && body.trust !== target.trust)
           ? consentFor(m[1], who.member, "Change " + target.handle + " to " + [newTrust, newRole].join(" · "))
           : body.paused ? consentFor(m[1], who.member, "Pause " + target.handle) : null;
         if (consent) return consent;
@@ -6103,8 +6122,7 @@ window.Maity = window.Maity || {};
         // the two keeps them (§6.2 "An expert's fields").
         if (!EXPERT_FIELD_ROLES.includes(body.role)) Object.assign(target, { expert_for: null, expert_sources: [] });
         target.role = body.role;
-        if (projectRole) target.role_base = projectRole.base;
-        else delete target.role_base;
+        target.role_base = newBase;
       }
       if ("reports_to" in body) target.reports_to = body.reports_to;
       if (applies("areas")) target.areas = [...new Set(body.areas)];
@@ -6251,6 +6269,10 @@ window.Maity = window.Maity || {};
       const reserved = ["owner", "admin", "member", "outside", "guest", "team", "all", "proxy", "lead", "null", "none"];
       const fields = {};
       const seen = new Set();
+      // A project role that kept the name of a built-in role added after it stays; a new one
+      // with that name is reserved (§2.3 "Marketing").
+      const keptNames = (project(m[1], path).roles || []).map((x) => x.name);
+      const builtin = (name) => BUILTIN_ROLES.some((x) => x.name === name);
       raw.forEach((r, i) => {
         const at = "custom[" + i + "]";
         if (r === null || typeof r !== "object" || Array.isArray(r)) { fields[at] = "not_an_object"; return; }
@@ -6259,7 +6281,7 @@ window.Maity = window.Maity || {};
           else if (!["name", "base", "description"].includes(key)) fields[at + "." + key] = "unknown_field";
         });
         if (typeof r.name !== "string" || !/^[a-z][a-z0-9-]{1,23}$/.test(r.name)) fields[at + ".name"] = "format";
-        else if (BUILTIN_ROLES.some((x) => x.name === r.name) || reserved.includes(r.name)) fields[at + ".name"] = "reserved";
+        else if ((builtin(r.name) && !keptNames.includes(r.name)) || reserved.includes(r.name)) fields[at + ".name"] = "reserved";
         else if (seen.has(r.name)) fields[at + ".name"] = "duplicate";
         else seen.add(r.name);
         if (!bases.includes(r.base)) fields[at + ".base"] = "unknown";
@@ -6270,7 +6292,7 @@ window.Maity = window.Maity || {};
       if (Object.keys(fields).length) fail(400, "invalid", "invalid roles", path, { fields });
       const outside = (project(m[1], path).policy || {}).outside_roles || ["coder"];
       raw.forEach((r, i) => {
-        if (outside.includes(r.name) && !["coder", "designer", "writer", "expert"].includes(r.base)) {
+        if (outside.includes(r.name) && !builtin(r.name) && !["coder", "designer", "writer", "expert"].includes(r.base)) {
           fail(400, "invalid", "the role " + r.name + " is in policy.outside_roles", path, { fields: { ["custom[" + i + "].base"]: "outside_roles" } });
         }
       });
@@ -6284,15 +6306,29 @@ window.Maity = window.Maity || {};
       if (same) return { custom: old.map((r) => ({ ...r })), version };
       if (given !== version) fail(409, "conflict", "the roles changed since you read them; read them and decide again", path, { current_version: version, base_version: given });
       const members = file(m[1], "members.json", path).items;
+      // A project role that kept a built-in role's name is not checked against the list above,
+      // whose name means the built-in role (§2.3 "Marketing"); its own holders held to
+      // outside_roles are (project_roles.held_outside): trust outside, or an agent whose owner is
+      // no member. Before anything is written, as in the hub.
+      const heldOutside = (name) => members.some((x) => holdsProjectRole(x, name) && !x.removed_at
+        && (x.trust === "outside" || (x.kind === "agent" && !members.some((h) => h.kind === "human" && h.id === x.owner_id && !h.removed_at))));
+      raw.forEach((r, i) => {
+        const stored = old.find((x) => x.name === r.name);
+        if (builtin(r.name) && stored && stored.base !== r.base && !["coder", "designer", "writer"].includes(r.base) && heldOutside(r.name)) {
+          fail(400, "invalid", "an agent held to policy.outside_roles holds the role " + r.name, path, { fields: { ["custom[" + i + "].base"]: "outside_roles" } });
+        }
+      });
       old.filter((r) => !raw.some((x) => x.name === r.name)).forEach((r) => {
-        const uses = [members.some((x) => x.role === r.name) ? "membership" : null, outside.includes(r.name) ? "outside_roles" : null].filter(Boolean);
+        // Only the kept project role's own members name it, never the built-in role's (§2.3).
+        const uses = [members.some((x) => holdsProjectRole(x, r.name)) ? "membership" : null,
+          outside.includes(r.name) && !builtin(r.name) ? "outside_roles" : null].filter(Boolean);
         if (uses.length) fail(409, "conflict", "the role " + r.name + " is still in use", path, { reason: "role_in_use", role: r.name, uses });
       });
       const next = raw.map((r) => {
         const before = old.find((x) => x.name === r.name) || {};
         return { name: r.name, base: r.base, description: r.description || "", guide: before.guide || "", guide_by: before.guide_by || null };
       });
-      next.forEach((r) => members.filter((x) => x.role === r.name).forEach((x) => { x.role_base = r.base; }));
+      next.forEach((r) => members.filter((x) => holdsProjectRole(x, r.name)).forEach((x) => { x.role_base = r.base; }));
       proj.roles = next;
       proj.roles_version = version + 1;
       return { custom: next.map((r) => ({ ...r })), version: version + 1 };

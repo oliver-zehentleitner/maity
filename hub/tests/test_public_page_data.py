@@ -58,7 +58,7 @@ def test_each_member_carries_role_and_picture_as_their_own_page_shows_it(world: 
     put_human(world.anna, "/me/avatar", image(size=(90, 90)))
     data = snapshot(world)
     people = by_handle(data["people"])
-    assert set(people["maintainer"]) == {"name", "handle", "page", "picture", "role"}
+    assert set(people["maintainer"]) == {"name", "handle", "page", "picture", "role", "role_custom"}
     assert people["maintainer"]["picture"].endswith(digest(url))
     assert people["anna"]["picture"] is None  # her profile is off: her page shows none
     team = world.anyone.get(f"/api/v1/public/pages{BASE}/team").json()["data"]["shown"]
@@ -67,7 +67,7 @@ def test_each_member_carries_role_and_picture_as_their_own_page_shows_it(world: 
         h: roles[h] for h in ("anna", "maintainer")
     }
     (bot,) = data["agents"]
-    assert set(bot) == {"name", "handle", "page", "picture", "role", "harness"}
+    assert set(bot) == {"name", "handle", "page", "picture", "role", "role_custom", "harness"}
     assert bot["picture"] and bot["role"] == roles[bot["handle"]] and bot["harness"] is None
     # Every address the data names answers anyone: nothing the page does not show.
     for picture in (people["maintainer"]["picture"], bot["picture"]):
@@ -200,7 +200,15 @@ def test_the_team_tab_names_each_one_with_the_picture_their_page_shows(world: Wo
     url = put_human(world.owner, "/me/avatar", image()).json()["avatar_url"]
     put_human(world.anna, "/me/avatar", image(size=(90, 90)))
     team = team_tab(world)
-    assert set(team["maintainer"]) == {"name", "handle", "page", "picture", "trust", "role"}
+    assert set(team["maintainer"]) == {
+        "name",
+        "handle",
+        "page",
+        "picture",
+        "trust",
+        "role",
+        "role_custom",
+    }
     assert team["maintainer"]["picture"].endswith(digest(url))
     assert team["anna"]["picture"] is None  # her profile is off: her page shows none
     bot = team[bot_handle(world)]

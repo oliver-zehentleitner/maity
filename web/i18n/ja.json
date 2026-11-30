@@ -5833,5 +5833,13 @@
   },
   "visitor.fact.harness": "harness",
   "visitor.fact.model": "モデル",
-  "visitor.stat.last_days": "過去 30 日間"
+  "visitor.stat.last_days": "過去 30 日間",
+  "role.marketing": "Marketing",
+  "role.marketing.help": "プロジェクトの投稿、テキスト、キャンペーンを書く。自分では何も公開せず、各下書きはオーナーの承認を待つ",
+  "trust.role_word.marketing": "marketing",
+  "trust.every.role.marketing": "marketing 全員",
+  "settings.onboarding.role.marketing": "ロール: marketing 全員",
+  "role.custom": "{role} (独自)",
+  "role.custom.help": "このプロジェクト独自の同名のロール。組み込みのロールと並べて残され、そのメンバーはこのロールのまま",
+  "role.custom.mark": "(独自)"
 }

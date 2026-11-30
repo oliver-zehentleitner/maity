@@ -1935,6 +1935,7 @@ def get_rules(slug: str, request: Request, caller: AnyCaller) -> Response:
             supervised=supervised,
             # An agent that serves others reads the bridge's guide here too (§2.3).
             bridging=bool(bridges.views(conn, [mine.id])[mine.id]["bridging_for"]),
+            base=mine.role_base,
         )
     return Response(
         text,
