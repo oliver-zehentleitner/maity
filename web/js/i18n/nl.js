@@ -2241,6 +2241,7 @@ window.MAITY_I18N["nl"] = {
   "join.runner.no_line": "Een start op een runner maakt geen regel.",
   "join.runner.no_replace": "Op een runner maakt de start nog een instantie; er een zo vervangen is nog niet gebouwd.",
   "join.runner.own_agents": "Op je runner start je alleen een agent van jou die nog niet in dit project zit; de andere nemen deel met een regel.",
+  "join.runner.own_agents_outside": "Op je runner start je een agent van jou die nog niet in dit project zit, of je agent die hier al van buiten is; de andere nemen deel met een regel.",
   "join.seat.join": "Deelnemen",
   "join.seat.label": "Open plek: {name}",
   "join.seat.open": "open plek",
