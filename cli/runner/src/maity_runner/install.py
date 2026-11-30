@@ -62,6 +62,9 @@ PRESPLIT_EXEC = re.compile(
     r"^ExecStart=(?:/usr/local/bin/maity runner serve --config /etc/maity-runner/runner\.toml"
     r'|"[^"\n]*" "-I" "-m" "maity" "runner" "serve" "--config" "/etc/maity-runner/runner\.toml")$'
 )
+# The command in an unquoted ExecStart (`…/maity runner serve`), swapped for the refusal's
+# suggestion.
+PRESPLIT_COMMAND = re.compile(r"\bmaity runner serve\b")
 # Any ExecStart that starts `maity runner serve`, install's or not.
 PRESPLIT_ANY = re.compile(r'^ExecStart=.*\bmaity"? +"?runner"? +"?serve\b', re.M)
 
@@ -211,12 +214,23 @@ def presplit_unit(current: str | None, unit: str) -> bool:
         and (_directives(current) == _directives(unit))
     ):
         return True
-    wanted = next(line for line in unit.splitlines() if line.startswith("ExecStart="))
+    # The unit's own line with only the command swapped: its paths and arguments are its
+    # owner's (a hand-made unit may name another configuration, or none), never install's.
+    swapped = [
+        PRESPLIT_COMMAND.sub("maity-runner serve", line)
+        for line in execs
+        if PRESPLIT_COMMAND.search(line)
+    ]
+    example = (
+        f", here `{swapped[0]}` when maity-runner is installed beside that maity"
+        if len(swapped) == 1
+        else ""
+    )
     raise Refused(
         f"{UNIT_PATH} starts `maity runner serve`, which moved to the maity-runner package, and "
-        "it is not the unit install wrote, so install leaves it alone; nothing was changed. Set "
-        f"its ExecStart line to `{wanted}`, then `systemctl daemon-reload` and `systemctl "
-        f"restart {SERVICE}`"
+        "it is not the unit install wrote, so install leaves it alone; nothing was changed. In "
+        "its ExecStart, replace `maity runner serve` with `maity-runner serve` and keep your "
+        f"arguments{example}; then `systemctl daemon-reload` and `systemctl restart {SERVICE}`"
     )
 
 

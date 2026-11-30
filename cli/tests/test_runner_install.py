@@ -1031,13 +1031,40 @@ def test_a_presplit_unit_edited_by_hand_is_refused_before_any_change(
     host, unit = _installed_presplit(tmp_path, PRESPLIT_WRITTEN)
     edited = host.path(install.UNIT_PATH).read_text().replace("NoNewPrivileges=yes\n", "")
     host.path(install.UNIT_PATH).write_text(edited)
-    wanted = next(line for line in unit.splitlines() if line.startswith("ExecStart="))
     with pytest.raises(install.Refused, match="not the unit install wrote") as refused:
         install.cmd_install(args(code=None), host)
-    assert wanted in str(refused.value)
+    said = str(refused.value)
+    assert "replace `maity runner serve` with `maity-runner serve` and keep your arguments" in said
+    # The quoted interpreter form has no `maity runner serve` to swap: no example line, and
+    # never install's own ExecStart, whose paths are not this unit's.
+    wanted = next(line for line in unit.splitlines() if line.startswith("ExecStart="))
+    assert wanted not in said and "here `" not in said
     assert host.calls == []
     assert host.path(install.UNIT_PATH).read_text() == edited
     assert host.path(install.CONFIG).read_text() == COMPLETE + "# the operator's own\n"
+
+
+def test_a_hand_made_presplit_unit_is_refused_with_its_own_line_swapped(tmp_path: Path) -> None:
+    """A unit of the operator's own (the dry run of PR 2314: a user's pipx path, no --config,
+    another ReadWritePaths) is refused, and the line the refusal suggests is that unit's own
+    ExecStart with only the command swapped: naming install's /etc/maity-runner/runner.toml there
+    would break a service that has no such file."""
+    host, _unit = _installed_presplit(tmp_path, PRESPLIT_SHIPPED)
+    own = "ExecStart=/home/maity-runner/.local/bin/maity runner serve"
+    edited = (
+        host.path(install.UNIT_PATH)
+        .read_text()
+        .replace(PRESPLIT_SHIPPED, own)
+        .replace("ReadWritePaths=/var/lib/maity-runner ", "ReadWritePaths=/home/maity-runner ")
+    )
+    host.path(install.UNIT_PATH).write_text(edited)
+    with pytest.raises(install.Refused, match="not the unit install wrote") as refused:
+        install.cmd_install(args(code=None), host)
+    said = str(refused.value)
+    assert "here `ExecStart=/home/maity-runner/.local/bin/maity-runner serve`" in said
+    assert str(install.CONFIG) not in said
+    assert host.calls == []
+    assert host.path(install.UNIT_PATH).read_text() == edited
 
 
 def test_a_current_unit_that_differs_is_still_kept(

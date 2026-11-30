@@ -932,7 +932,8 @@ service is never left without its code:
    rewritten to start `maity-runner`, and install says `updated`;
    `/etc/maity-runner/runner.toml` is not touched, and an already paired
    runner needs no code. A unit edited by hand is left alone, and install
-   stops with the `ExecStart` line to set yourself. Without systemd, start
+   stops: replace `maity runner serve` with `maity-runner serve` in its
+   `ExecStart` yourself and keep your arguments. Without systemd, start
    `maity-runner serve` where you started `maity runner serve`.
 3. Restart the service (`sudo systemctl restart maity-runner`). The agents
    keep running; their sessions go on with what they started with.

@@ -8219,8 +8219,12 @@ check and the restart policy the loop needs moved beside them (folder.py, restar
 4, and `serve` exits 78 so a systemd unit from before the split stops instead of restarting
 every ten seconds. `maity-runner install` rewrites a unit it wrote before the split, only one
 that is install's own (one of the two old ExecStart lines, every other directive as it writes
-now), says so, and never touches `runner.toml`; a unit edited by hand is refused with the
-ExecStart line to set (the lead's condition). The command rules of every harness and the
+now), says so, and never touches `runner.toml`; a unit edited by hand is refused (the lead's
+condition), telling the operator to swap `maity runner serve` for `maity-runner serve` and keep
+their arguments, with that unit's own line swapped as the example where it can. Not install's
+own ExecStart: a hand-made unit may name no `--config` or another one, and install's
+`/etc/maity-runner/runner.toml` there would break the service (the dry run of PR 2314 on a
+hand-made unit). The command rules of every harness and the
 plain-call hook refuse `maity-runner` (and `maity_runner`, `-m maity_runner`) as they refuse
 `maity runner`, so the split opens no way to the operator's commands that was closed before.
 
