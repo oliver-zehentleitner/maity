@@ -4938,7 +4938,7 @@ def jour_fixe_settings_layout(run: Run, browser) -> None:
                     context.close()
 
 
-# The form column (web/context/views.md, tsk-0t3vdzjvm2vq), each `.form-column` on its own (one
+# The form column (web/context/shell.md, tsk-0t3vdzjvm2vq), each `.form-column` on its own (one
 # inside another is measured as its own): its parts (block boxes; lists, tables and the parts
 # that hold one aside) end at one right edge, no wider than --form-column; every field, button
 # and help text outside a list stays inside it, one that fills its box (a box's padding aside)
@@ -5822,7 +5822,7 @@ def report_pages_round(run: Run, browser) -> None:
     expect(page).to_have_url(re.compile(r"/owner/agents/e2e-agent$"))
     expect(page.get_by_role("button", name="Report this agent to the instance's admins", exact=True)).to_be_visible()
     # A project the reader is no member of never shows its public page signed in (the owner,
-    # 2026-11-19, web/context/views.md f461c919): its address goes to its Overview, a member view
+    # 2026-11-19, web/context/shell.md f461c919): its address goes to its Overview, a member view
     # read through the hub's outsider read (#2001); outsider_tab_round goes on from there.
     page.goto(run.base + "/owner/e2e-alpha")
     expect(page).to_have_url(re.compile(re.escape(run.base) + r"/owner/e2e-alpha/overview$"))
@@ -5927,7 +5927,7 @@ def outsider_add_agent_case(run: Run, page: Page, answer) -> None:
 
 def outsider_tab_round(run: Run, browser) -> None:
     """The outsider's dashed tab and a starred tab (docs/api.md §2.3, §5.1 "Stars", §6.30 Q2;
-    tsk-2fxc53xqf922; web/context/views.md f461c919), on the hub, for REPORTER, who is no member
+    tsk-2fxc53xqf922; web/context/shell.md f461c919), on the hub, for REPORTER, who is no member
     of e2e-alpha (report_pages_round made them).
 
     The hub reads a public project to an outsider (#2001, #2078): a signed-in non-member at the
@@ -6068,7 +6068,7 @@ EXPLORE_TAB = "header nav.switcher a.explore-tab"
 
 def explore_tab_round(run: Run, browser) -> None:
     """Explore inside the dashboard (docs/api.md §16.9, "Explore, signed in"; tsk-r6bk2py3ezwg;
-    web/context/views.md), on the hub. For REPORTER, who has no project of their own and is no member
+    web/context/shell.md), on the hub. For REPORTER, who has no project of their own and is no member
     of e2e-alpha: the tabs menu is there all the same, and the tab row has no Explore link of its
     own (tsk-hfxadm6w4s6p); the menu's Explore opens the Explore tab at `/explore`, current, with no project views, listing e2e-alpha from `GET /public/explore`; its
     card opens the dashed tab, whose star sends `PATCH /me` with the id the view read from `GET

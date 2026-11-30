@@ -42,7 +42,7 @@ keeps the views from each having to handle the 503 themselves.
 **Source:** the web part of card tsk-12hwmpykz2ht (docs/api.md §16.12), 2026-11-02; the quiet read's exception from pull request #2036 (tsk-zf3wd9t5gjab), merged 2026-11-20, and a review of it
 **Revisit when:** the hub pushes the window over a stream the page already holds
 **See:** maintenance.md#the-maintenance-banner-stands-above-the-header-the-full-page-is-decided-where-a-drawing-starts — 2d7a3955-c125-4911-8e23-72e996cb7631 — as of 2026-11-02
-**See:** views.md#the-notifications-head-starts-beside-bootstrap-quiet-until-the-session-is-known-a-drawing-led-on-at-once-takes-the-same-head — 19a7d2b5-22af-4a7e-8592-b4446081e9cd — as of 2026-11-21
+**See:** shell.md#the-notifications-head-starts-beside-bootstrap-quiet-until-the-session-is-known-a-drawing-led-on-at-once-takes-the-same-head — 19a7d2b5-22af-4a7e-8592-b4446081e9cd — as of 2026-11-21
 
 `js/maintenance.js` knows the window from `GET /maintenance` (at most
 once a minute, before a drawing, for visitors too), from `/me`'s
