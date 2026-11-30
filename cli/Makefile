@@ -32,7 +32,8 @@ dev:
 # `make lock` after changing requirements/release.in or the dev extra, with the uv that
 # hub/requirements/tools.txt pins. `lock-check` recompiles copies without their hashes, so every
 # hash is fetched again and compared, and checks that pyproject.toml's build backend and dev
-# extra pin the same setuptools.
+# extra pin the same setuptools (../tools/lock_check.py, the one recipe of the four lock checks).
+# Python 3.11: the oldest the CLI supports and the release build's.
 UV ?= uv
 LOCK = $(UV) pip compile --quiet --generate-hashes --universal --python-version 3.11 \
 	--custom-compile-command "make lock"
@@ -42,21 +43,11 @@ lock:
 	$(LOCK) pyproject.toml --extra dev -c ../hub/requirements/dev.txt -o requirements/dev.txt
 
 lock-check:
-	@tmp="$$(mktemp -d)" && trap 'rm -rf "$$tmp"' EXIT \
-	&& mkdir -p "$$tmp/cli/requirements" "$$tmp/hub/requirements" \
-	&& cp pyproject.toml "$$tmp/cli/" && cp requirements/release.in "$$tmp/cli/requirements/" \
-	&& cp ../hub/requirements/dev.txt "$$tmp/hub/requirements/" \
-	&& for f in release dev; do sed -e '/^ *--hash=/d' -e 's/ \\$$//' "requirements/$$f.txt" \
-		>"$$tmp/cli/requirements/$$f.txt" || exit 1; done \
-	&& (cd "$$tmp/cli" && $(LOCK) requirements/release.in -o requirements/release.txt \
-		&& $(LOCK) pyproject.toml --extra dev -c ../hub/requirements/dev.txt -o requirements/dev.txt) \
-	&& for f in release dev; do diff -u "requirements/$$f.txt" "$$tmp/cli/requirements/$$f.txt" || exit 1; done \
-	&& python3 -c 'import re, sys, tomllib; \
-		meta = tomllib.load(open("pyproject.toml", "rb")); \
-		backend = meta["build-system"]["requires"]; \
-		dev = [d for d in meta["project"]["optional-dependencies"]["dev"] if d.startswith("setuptools")]; \
-		pinned = re.findall(r"^(setuptools==\S+)", open("requirements/release.in").read(), re.M); \
-		sys.exit(0 if backend == pinned == dev else f"lock-check: [build-system] requires {backend}, the dev extra {dev}, requirements/release.in pins {pinned}")' \
+	@python3 ../tools/lock_check.py locks \
+		--copy pyproject.toml requirements/release.in ../hub/requirements/dev.txt \
+		--lock requirements/release.txt requirements/dev.txt \
+		-- $(MAKE) -s --no-print-directory -f "$(CURDIR)/Makefile" lock \
+	&& python3 ../tools/lock_check.py pins setuptools pyproject.toml requirements/release.in --extra dev \
 	&& echo "lock-check: requirements/release.txt and dev.txt match release.in, pyproject.toml and the hub's dev pins"
 
 # The sdist and wheel from the locked tools only: a fresh environment with nothing but

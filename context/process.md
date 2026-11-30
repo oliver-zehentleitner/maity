@@ -2262,6 +2262,44 @@ Python 3.11 (the CLI's oldest) with `hub/requirements/dev.txt` as constraints (`
 - Pinning the tools by version in `pyproject.toml`'s dev extra without hashes: the versions would hold, but
   not the files.
 
+## The four lock checks run one script, which recompiles with each package's own `make lock`
+
+**Id:** e52a6fdf-3d3f-4ab9-b166-e1a117b7df5e
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** clean-up card tsk-kgkh3gz3mkfz (audit tsk-hgnbapyw7hnh, area 15, item A15-6; the shared script ordered by the team lead, the Python form and the use of `make lock` are the author's); `tools/lock_check.py`, `tools/test_lock_check.py`, `hub/Makefile`, `cli/Makefile`, `web/Makefile`, `tools/Makefile`
+**Revisit when:** a lock needs a step the script does not do (a lock compiled by another tool than uv, a lock that may not be recompiled offline from its copy), or pip installs from a standard lock (`pylock.toml`) without uv
+**See:** https://github.com/oliver-zehentleitner/maity — c43481ca-facf-4f92-bac4-df5c6468cde8 — as of 2026-11-30
+
+`make lock-check` in `hub/`, `cli/`, `web/` and `tools/` calls `tools/lock_check.py locks`: it copies the
+named inputs and locks into a temporary mirror of the repository (a constraint such as
+`../hub/requirements/dev.txt` keeps its relative path), drops the hash lines of the lock copies, runs the
+package's own `make lock` (the hub's `_lock`) in the mirror and compares each lock with `diff -u`. Each
+Makefile keeps its `LOCK` line, so the uv flags and the Python version stay per package: 3.12 for the hub
+and web (the hub's oldest; the e2e lock goes into the hub's environment) and 3.11 for the CLI and the
+tools (their oldest). `lock_check.py pins` holds a build backend to one exact version across
+`[build-system]`, the `.in` file and, for the CLI, the dev extra. Until 2026-11-30 each Makefile had its
+own copy of the copy, strip, compile and diff steps, and the CLI's pin check was an inline `python3 -c`.
+A change to the script alone runs only ci.yml's `changelog` job, which always runs: its tests
+(`tools/test_lock_check.py`) and the tools' lock check; `hub-lock`, `cli` and `web-e2e` run it when their
+own parts change (open: whether the paths filter should name the script for them too).
+
+**Reason:**
+- A fix to the stripping or the compile had to be made four times, and the copies had already drifted in
+  form (the hub's ran `make _lock`, the other three repeated their `make lock` lines by hand).
+- Running `make lock` in the mirror checks exactly what `make lock` writes; a repeated compile line could
+  differ from it unseen.
+- The output is the same as before: the same uv arguments on the same input files, checked on the day
+  with a stand-in for uv, and the same diff when a lock is stale.
+
+**Rejected alternatives:**
+- A shell script taking `<lock> -- <uv args>` (the audit's proposal): one compile per lock does not fit the
+  hub's chain, where each lock is compiled against the ones recompiled before it, and it would repeat the
+  compile lines beside `make lock` again.
+- Keeping the pin check as inline Python in the CLI's Makefile and copying it to the hub's: a second copy
+  of the same check, which is what this removes.
+
 ## The overlap check before a push decides by merge-tree's exit code, and counts only the conflicts the branch adds
 
 **Id:** 53705871-3016-476f-8482-392106c6f450
