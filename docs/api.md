@@ -10077,6 +10077,14 @@ Q10, Q11):
   `holder` naming another member: `taken`;
 - any `assign` of the card to a member other than the requesting agent
   (§6.4): `taken`, whether or not a claim moves;
+- a status change that moves the card off `open` (`PATCH …/tasks/{id}`
+  to `proposed`, `cancelled` or `done`, a `tasks:admin` cancel
+  included): `taken`, `decided_by` the caller, at once in that write and
+  named in its own `task_updated`; the hub's minute worker declines a
+  request still waiting on a card that is not `open` on every pass too,
+  `decided_by` `null`, as a backstop, and files no lapse for it (the
+  lead's ruling of 2026-11-30). A card moved back to `open` gets no
+  request back;
 - the requesting agent's isolation (§6.2): `isolated`;
 - its removal (§6.2, §3.1 `DELETE …/outsiders/{handle}`), and the
   revocation, detachment or replacement of the request's instance:

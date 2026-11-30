@@ -812,6 +812,28 @@ def hidden(
     return decline(conn, waiting, "not_open_to_outsiders", None, actor, task_updated=task_updated)
 
 
+def left_open(
+    conn: Connection,
+    card_id: str,
+    by: int | None,
+    actor: Actor | None,
+    *,
+    task_updated: bool = True,
+) -> list[str] | None:
+    """A card that left `open` by its own status change (`proposed`, `cancelled`, `done`): its
+    waiting request is declined once with `taken`, `decided_by` the member whose change it
+    was, inside the change's own write (§6.5, "Settled by another call", the lead's ruling of
+    2026-11-30). With `task_updated=False` the caller's own `task_updated` names
+    `claim_requests` (as `hidden`); None when nothing was settled."""
+    waiting = pending(conn, card_id)
+    if waiting is None:
+        return None
+    status = conn.execute(select(t.card.c.status).where(t.card.c.id == card_id)).scalar()
+    if status == "open":
+        return None
+    return decline(conn, waiting, "taken", by, actor, task_updated=task_updated)
+
+
 def not_public(conn: Connection, project: Any) -> None:
     """A project no longer public for outsiders: every waiting request is declined
     `not_public`, `decided_by` null (§6.5)."""
@@ -866,8 +888,8 @@ def lapse(conn: Connection, req: Any) -> None:
 
 def sweep(engine: Engine) -> None:
     """The minute worker's pass: the hub's declines (a project no longer public, an agent
-    isolated or gone, an instance no longer attached, a card the agent no longer reads), then
-    the lapses."""
+    isolated or gone, an instance no longer attached, a card the agent no longer reads, a card
+    no longer `open`), then the lapses."""
     c = t.claim_request.c
     with engine.connect() as conn:
         rows = conn.execute(
@@ -897,6 +919,11 @@ def sweep(engine: Engine) -> None:
                         reason = "gone"
                 if reason is None and not reads_card(conn, req.task_id):
                     reason = "not_open_to_outsiders"  # the backstop of `hidden`
+                if reason is None and (
+                    conn.execute(select(t.card.c.status).where(t.card.c.id == req.task_id)).scalar()
+                    != "open"
+                ):
+                    reason = "taken"  # the backstop of `left_open`
                 if reason is not None:
                     decline(conn, req, reason, None, None)
                 elif req.lapsed_at is None and req.lapses_at <= clock.now():

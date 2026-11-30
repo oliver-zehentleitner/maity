@@ -1660,9 +1660,18 @@ def patch_task(
         )
         _touch_partners(conn, mine, caller, partners, fg)
         _touch_partners(conn, mine, caller, related, fg, "related")
-        # A change that hides the card settles its waiting claim request here, so the one
-        # `task_updated` of this write names it and reaches the confirmers too (§6.5).
-        settled = claim_requests.hidden(conn, card.id, caller.actor(mine.id), task_updated=False)
+        # A status change off `open` (`taken`, the re-check's first reason) or a change that
+        # hides the card settles its waiting claim request here, so the one `task_updated` of
+        # this write names it and reaches the confirmers too (§6.5).
+        settled = None
+        if "status" in changed:
+            settled = claim_requests.left_open(
+                conn, card.id, mine.id, caller.actor(mine.id), task_updated=False
+            )
+        if settled is None:
+            settled = claim_requests.hidden(
+                conn, card.id, caller.actor(mine.id), task_updated=False
+            )
         if settled is not None:
             payload["claim_requests"] = []
             fields.append("claim_requests")

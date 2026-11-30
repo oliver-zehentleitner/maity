@@ -497,6 +497,58 @@ def test_the_owner_creates_no_card_assigned_to_its_agent(
     assert made.json()["assigned_to"] == agent.id
 
 
+# --- a card leaving `open` by its status (the lead's ruling of 2026-11-30, 246848) ------------
+
+
+@pytest.mark.parametrize(
+    "status, by_admin", [("proposed", False), ("cancelled", False), ("cancelled", True)]
+)
+def test_a_status_change_off_open_declines_the_request_at_once(
+    agent: flow.Agent,
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    status: str,
+    by_admin: bool,
+) -> None:
+    """`open→proposed` and `open→cancelled` by the creator, and the cancel of a human with
+    `tasks:admin` who did not create the card: the waiting request is declined `taken` in the
+    `PATCH`, `decided_by` the caller, named in that `PATCH`'s own `task_updated`."""
+    card = _card(owner, "Leaves open")
+    request = _requested(agent, card)
+    who = _human(make_client, migrated, "other-admin", "admin") if by_admin else owner
+    moved = who.patch(f"{TASKS}/{card}", {"status": status})
+    assert moved.status_code == 200, moved.text
+    row = _row(migrated, request["id"])
+    assert (row.status, row.reason) == ("declined", "taken")
+    assert moved.json()["claim_requests"] == []
+    [declined] = _events(migrated, "claim_declined")
+    assert declined.payload["reason"] == "taken"
+    [filed] = _events(migrated, "claim_requested")
+    [updated] = [e for e in _events(migrated, "task_updated") if e.seq > filed.seq]
+    assert {"status", "claim_requests"} <= set(updated.payload["fields"])  # one, the PATCH's
+    [notice] = _notices(migrated)
+    assert notice.claim_notice["reason"] == "taken"
+    assert notice.claim_notice["decided_by"] == ("other-admin" if by_admin else "maintainer")
+
+
+def test_the_sweep_declines_a_request_on_a_card_no_longer_open(
+    agent: flow.Agent, owner: flow.Human, migrated: Engine
+) -> None:
+    """The backstop: a card that left `open` past the `PATCH` (a direct write here) is
+    declined `taken` by the minute worker, `decided_by` null, and files no lapse; a card
+    still `open` keeps its request."""
+    gone, kept = _card(owner, "Gone"), _card(owner, "Kept")
+    left, waits = _requested(agent, gone), _requested(agent, kept)
+    with migrated.begin() as conn:  # BYPASSES the PATCH's settlement
+        conn.execute(update(t.card).where(t.card.c.id == gone).values(status="cancelled"))
+    claim_requests.sweep(migrated)
+    row = _row(migrated, left["id"])
+    assert (row.status, row.reason, row.decided_by) == ("declined", "taken", None)
+    assert row.lapse_request_id is None
+    assert _row(migrated, waits["id"]).status == "pending"
+
+
 # --- the hub's declines and the lapse -----------------------------------------------------------
 
 

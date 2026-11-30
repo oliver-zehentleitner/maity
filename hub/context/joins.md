@@ -655,8 +655,8 @@ implementation's own reading of the persistence entry, hence `inferred`.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-5q5emh2nm61k, slice B, and the lead's rulings of 2026-11-25 written into `docs/api.md` §6.5 "An outsider's claim" (the 202, who confirms, the re-check, "Settled by another call", the lapse, the owner's placement refused on every path, the settling `task_updated` to the confirmers of that moment); `claim_requests.py`; `routes/tasks.py` `claim`, `assign`, `patch_task`, `confirm_claim`, `decline_claim`; `proposals.Stale.then`
-**Revisit when:** §6.5 changes who confirms or what declines a request; a card's status change off `open` is ruled to settle its waiting request (today a cancelled card keeps it, and its count under `outside_claims_max`, until the re-check, a decline or the lapse decision settles it); the takeover between owners (`cross_owner`) or the outsiders' block and quota are built, which may add a path that puts an outsider's agent on a card; a PATCH of `assigned_to` is ruled to confirm or decline a waiting request as an `assign` does
+**Source:** card tsk-5q5emh2nm61k, slice B, the lead's ruling of 2026-11-30 on a card leaving `open` (option b, after review A2874), and the lead's rulings of 2026-11-25 written into `docs/api.md` §6.5 "An outsider's claim" (the 202, who confirms, the re-check, "Settled by another call", the lapse, the owner's placement refused on every path, the settling `task_updated` to the confirmers of that moment); `claim_requests.py`; `routes/tasks.py` `claim`, `assign`, `patch_task`, `confirm_claim`, `decline_claim`; `proposals.Stale.then`
+**Revisit when:** §6.5 changes who confirms or what declines a request; a path moves a card off `open` other than a `PATCH` of its status or a claim (the sweep then settles it within a minute, not in that write); the takeover between owners (`cross_owner`) or the outsiders' block and quota are built, which may add a path that puts an outsider's agent on a card; a PATCH of `assigned_to` is ruled to confirm or decline a waiting request as an `assign` does
 **See:** joins.md#an-outsiders-join-sits-behind-one-switch-and-one-predicate-and-its-card-behind-one-refusal — 0bd49a9b-ee36-4f41-9c5b-d050bb136341 — as of 2026-11-26
 **See:** joins.md#an-outsiders-claim-request-is-a-row-of-its-own-one-waiting-per-card-by-a-true-or-null-marker — a69591e4-d59e-46c6-8d12-0a9111eaeafa — as of 2026-11-26
 
@@ -673,6 +673,17 @@ and a human without `tasks:admin` gives it none.
 
 How a failed re-check's decline is written is its own decision (2a8fe954, below), which
 replaced the separate transaction this entry first recorded.
+
+A card that leaves `open` by its own status change (`proposed`, `cancelled`, `done`, a
+`tasks:admin` cancel included) declines its waiting request at once with `taken`, the
+re-check's first reason, `decided_by` the caller, in the `PATCH` and named in its own
+`task_updated` (`left_open`, as `hidden` for a hide); the minute worker does the same for a
+request still waiting on a card that is not `open`, as a backstop (the lead's ruling of
+2026-11-30, on review A2874's finding). Rejected: settling it only at the re-check, the earlier
+reading of §6.5. A cancelled card then kept the request listed and its count under
+`policy.outside_claims_max`, so the owner's agents were refused on every other card, and the
+lapse filed a decision and an `expired` notice for a card nobody could take, until a person
+declined it by hand.
 
 **Reason:** the interim kept its one refusal in one place so that it could be replaced as a
 whole (0bd49a9b); the claim request is that replacement and keeps the same shape, so that the
