@@ -18518,7 +18518,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   delete main.hasAttribute;
   expect(text(header).length && !header.querySelector(".visitor-sign-in"), "visitor: signed in, the reader's own header stays, with no sign-in link");
   // The outsider's dashed tab and the starred tabs (tsk-2fxc53xqf922; docs/api.md §2.3, §5.1 "Stars", §6.30 Q2;
-  // web/context/views.md f461c919): a public project one is no member of is a dashed tab for the browser
+  // web/context/shell.md f461c919): a public project one is no member of is a dashed tab for the browser
   // session, kept in sessionStorage; a starred one is a dashed tab among one's tabs, after start_tabs. The tab
   // opens the project's member views, Overview, Board, Team and Why, with what an outsider may not do left out,
   // read from the member routes the hub opens to an outsider (#2001, #2078), which the fixture hub answers as
@@ -19247,14 +19247,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         "own runner (outsider): their agent here from outside starts again by its id, the list's row without instances blocking nothing "
         + JSON.stringify([rsMineWhy, rsMineSaid, rsSent]));
       expect(rsKeptOpt && rsKeptOpt.disabled, "own runner (outsider): their agent kept as a member is not offered for a start");
-      // Chosen all the same, it is refused before anything is sent.
-      await rsOpen();
-      await rsOn();
-      await rsChoose(rsKept.id);
-      const rsKeptSentBefore = rsSent.length;
-      await rsSubmit();
-      expect(rsSent.length === rsKeptSentBefore && ojSaid().includes(M_.t("join.runner.own_agents")),
-        "own runner (outsider): their agent kept as a member is refused at Start, nothing sent " + ojSaid());
+      // Chosen all the same, it is refused before anything is sent, in the words of what an outsider starts there
+      // (review A2931): both choices named, not the member's "only an agent not in this project yet". Once
+      // chosen after the runner is on, once chosen before it is turned on.
+      const rsKeptSaid = [];
+      for (const before of [false, true]) {
+        await rsOpen();
+        if (before) { await rsChoose(rsKept.id); await rsOn(); } else { await rsOn(); await rsChoose(rsKept.id); }
+        const sentBefore = rsSent.length;
+        await rsSubmit();
+        rsKeptSaid.push([rsSent.length === sentBefore, ojSaid()]);
+      }
+      const rsOutsideWords = "Not placed on the runner: On your runner you start an agent of yours that is not in this project yet, "
+        + "or your agent already here from outside; the others join by a line.";
+      expect(rsKeptSaid.every(([none, said]) => none && said === rsOutsideWords),
+        "own runner (outsider): their agent kept as a member is refused at Start, nothing sent, both choices said " + JSON.stringify(rsKeptSaid));
       // The hub's refusals in an outsider's words.
       const rsWords = [];
       for (const [err, want] of [[new M_.api.ApiError("Not found", 404, "/projects/stranger/tool/placements", "not_found"), M_.t("outsider.join.closed")],
@@ -19616,7 +19623,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await otRealPatch("/me", { start_tabs: null, starred: [] });
     await otFreshMenu();
     otItems().find((i) => i.textContent === "stranger/toolnot a member").click(); await tick();
-    // Explore inside the dashboard (tsk-r6bk2py3ezwg; docs/api.md §16.9, "Explore, signed in"; web/context/views.md):
+    // Explore inside the dashboard (tsk-r6bk2py3ezwg; docs/api.md §16.9, "Explore, signed in"; web/context/shell.md):
     // the tabs menu's Explore opens a tab of its own for the browser session at /explore (the row has no Explore link
     // of its own, tsk-hfxadm6w4s6p),
     // without a project's views, its list GET /public/explore's; a project one is no member of opens from it as the

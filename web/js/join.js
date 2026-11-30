@@ -155,7 +155,10 @@ window.Maity = window.Maity || {};
     // admits only a profile of their own that is not in the project yet (§15.6): the others stay
     // listed, off, with the reason; one chosen stays chosen and is refused at Start (tsk-6w4qckma672q).
     let admitting = false;
-    const agentWhy = h("p", { class: "hint join-agent-runner", id: "join-agent-runner" }, M.t("join.runner.own_agents"));
+    // What a start on the runner takes, in words: an outsider's also takes their agent here from
+    // outside (review A2931).
+    const runnerOwnWords = () => (hooks.outsider ? M.t("join.runner.own_agents_outside") : M.t("join.runner.own_agents"));
+    const agentWhy = h("p", { class: "hint join-agent-runner", id: "join-agent-runner" }, runnerOwnWords());
     agentWhy.hidden = true;
     // An outsider's agent already here is placed again by its id, as a new instance (§15.6, the
     // ruling of 2026-11-29 Q5; tsk-s80r0zyp5ya3), when it has trust `outside`: their member or
@@ -201,7 +204,7 @@ window.Maity = window.Maity || {};
     };
     handle.addEventListener("input", checkHandle);
     // A member's start on a runner takes no new profile (§15.6): the fields stay, off, with why.
-    const newWhy = h("p", { class: "hint join-new-runner", id: "join-new-runner" }, M.t("join.runner.own_agents"));
+    const newWhy = h("p", { class: "hint join-new-runner", id: "join-new-runner" }, runnerOwnWords());
     newWhy.hidden = true;
     const newFields = h("div", { class: "new-agent", hidden: true },
       h("label", { for: "join-handle" }, M.t("join.handle.label")), handle,
@@ -811,7 +814,7 @@ window.Maity = window.Maity || {};
         // A member's start on a runner of an agent it does not take (one already here, or a new
         // profile), chosen before the part was turned on: refused here with the reason.
         if (admitting && !runnerTakes(agentSelect.value)) {
-          status.fail(M.t("placements.new.failed"), { message: M.t("join.runner.own_agents") });
+          status.fail(M.t("placements.new.failed"), { message: runnerOwnWords() });
           agentSelect.focus();
           return;
         }

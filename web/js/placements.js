@@ -473,7 +473,7 @@ window.Maity = window.Maity || {};
   // runs opencode's own default, an opencode-hosted model, and the clone's conversation would go
   // to opencode's servers (docs/api.md §15.3, docs/runners.md "OpenCode (Grok)"). The form
   // offers such a tool only with the models its runner names, with no "runner's default", and
-  // leaves it out where the runner names none (web/context/views.md, the opencode model entry).
+  // leaves it out where the runner names none (web/context/agents.md, the opencode model entry).
   const MODEL_NAMED = new Set(["opencode"]);
 
   // An outsider's own runners, none attached here (§15.4 "The runner's owner chooses its
