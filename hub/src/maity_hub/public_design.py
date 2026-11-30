@@ -102,6 +102,8 @@ WORDS: dict[str, Any] = {
     "role.manager": "Manager",
     "role.designer": "Designer",
     "role.writer": "Writer",
+    "role.marketing": "Marketing",
+    "role.custom": "{role} (custom)",
     "role.ops": "Ops",
     "role.proxy": "Proxy",
     "role.expert": "Expert",
@@ -466,8 +468,13 @@ def tab_section(kind: str, title: str, note: str | None, parts: str) -> str:
     )
 
 
-def role_chip(role: Any) -> str:
-    return f'<span class="chip role">{_e(word_of("role", role))}</span>'
+def role_chip(role: Any, custom: bool = False) -> str:
+    """A role as a chip. `custom`: a project's own role that kept the name of a built-in role
+    (§2.3 "Marketing"), "marketing (custom)", never the built-in role's word."""
+    word = (
+        str(WORDS["role.custom"]).replace("{role}", str(role)) if custom else word_of("role", role)
+    )
+    return f'<span class="chip role">{_e(word)}</span>'
 
 
 def member_inner(p: dict[str, Any], kind: str, px: int, facts: str = "") -> str:
@@ -497,7 +504,7 @@ def member_card(
 
 def team_card(p: dict[str, Any], kind: str, online: bool) -> str:
     """A member of the project's team: their role in it and, for an agent, its harness."""
-    facts = role_chip(p["role"]) if p.get("role") else ""
+    facts = role_chip(p["role"], bool(p.get("role_custom"))) if p.get("role") else ""
     if kind == "ag" and p.get("harness"):
         facts += f'<span class="h">{_e(p["harness"])}</span>'
     return member_card(p, kind, facts, online)

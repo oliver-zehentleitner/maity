@@ -16963,6 +16963,18 @@
     "en": "1e02355827a87c40",
     "text": "06e01521cb1dbf70"
   },
+  "role.custom": {
+    "en": "301f53d116207feb",
+    "text": "ea6b21fc11690cd1"
+  },
+  "role.custom.help": {
+    "en": "cc895872e8001c2f",
+    "text": "e00534338be2b96a"
+  },
+  "role.custom.mark": {
+    "en": "f13d2de3757364d9",
+    "text": "ad0b9c3a6903c61f"
+  },
   "role.designer": {
     "en": "bde328c39e3fe0a9",
     "text": "bde328c39e3fe0a9"
@@ -16986,6 +16998,14 @@
   "role.manager.help": {
     "en": "78a20dd56731dc20",
     "text": "5a6be1b1cba88771"
+  },
+  "role.marketing": {
+    "en": "009835032c9e4bfd",
+    "text": "009835032c9e4bfd"
+  },
+  "role.marketing.help": {
+    "en": "5b1a2494de113ef2",
+    "text": "b6863cf960f2b579"
   },
   "role.ops": {
     "en": "c355716adbcc4be5",
@@ -18862,6 +18882,10 @@
   "settings.onboarding.role.manager": {
     "en": "5dfc60d19bec9597",
     "text": "0ef2d2df72e2b5ea"
+  },
+  "settings.onboarding.role.marketing": {
+    "en": "abc8a7a73a09a4a1",
+    "text": "e576c82eee997fc0"
   },
   "settings.onboarding.role.ops": {
     "en": "6a09cb20b8525fd1",
@@ -21027,6 +21051,10 @@
     "en": "2b7fe293fc8a7539",
     "text": "1f3f3510e1e93fc2"
   },
+  "trust.every.role.marketing": {
+    "en": "8cf384ea734b4088",
+    "text": "03579a7390e8c3fc"
+  },
   "trust.every.role.ops": {
     "en": "5a6643037aa8cd86",
     "text": "cc22059b19f8b28b"
@@ -21078,6 +21106,10 @@
   "trust.role_word.manager": {
     "en": "ae4e94930bf9413d",
     "text": "ae4e94930bf9413d"
+  },
+  "trust.role_word.marketing": {
+    "en": "5b2f9797a74764c8",
+    "text": "5b2f9797a74764c8"
   },
   "trust.role_word.ops": {
     "en": "145d8954cadc6d17",
