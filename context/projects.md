@@ -709,7 +709,7 @@ part and the member's own (`settings/mine`), since 2026-10-30 on the
 maintainer's word ("ich würde nur ein settings machen und darin zwei
 unter seiten/tabs"); a separate My settings view next to Settings was
 two entries for one question. Since 2026-11-13 the project's part is
-itself split into sub-tabs beside Mine (web/context/views.md, the
+itself split into sub-tabs beside Mine (web/context/settings.md, the
 entry bc864bf2-d64b-4947-b3d6-3d3a2e500eea). The
 first is the threshold after which the human hears of their agents that
 are not listening; the firewall for one's own agents (card
