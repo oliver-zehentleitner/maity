@@ -31,6 +31,7 @@ EVENT_KINDS = (
     "mentioned",
     "jour_fixe_skipped",
     "jour_fixe_reported",
+    "claim_requested",  # an outsider's claim request, for its human confirmers (§6.5)
 )
 NOT_MESSAGES = tuple(kind for kind in EVENT_KINDS if kind != "message")
 ADDRESSED = ("request_created", "request_forwarded")  # one item per request, the latest
@@ -649,6 +650,31 @@ def _classify(
             url=_url(where, f"{home}/jour-fixe/{payload.get('round_id')}"),
             **base,
         )
+    if row.kind == "claim_requested" and readable and f"member:{principal}" in (row.audience or []):
+        # One item for each human confirmer its audience names (§6.5, §18.1); not a request.
+        # Fails closed: listed only while the human still confirms that claim.
+        from maity_hub import claim_requests
+
+        filed = look.conn.execute(
+            select(t.claim_request.c.owner_id).where(
+                t.claim_request.c.id == (payload.get("claim_request") or {}).get("id")
+            )
+        ).first()
+        if filed is None or not claim_requests.is_confirmer(look.conn, mine, filed.owner_id):
+            return None
+        task_id = str(payload.get("task_id"))
+        card_title = look.conn.execute(
+            select(t.card.c.title).where(t.card.c.id == task_id)
+        ).scalar()
+        return Item(
+            kind="inbox",
+            title=_cut(
+                where.say("claim_asks", who=look.name(row.actor_membership), title=card_title)
+            ),
+            target={"type": "task", "id": task_id},
+            url=_url(where, f"{home}/tasks/{task_id}"),
+            **base,
+        )
     if row.kind == "mentioned" and readable and f"member:{principal}" in (row.audience or []):
         task = payload.get("task") or {}
         copied = task.get("title")
@@ -771,13 +797,19 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                 if request.asked_by
                 else inviters.get(request.asked_by_human, "Maity")
             )
+            shown_title = request.title
+            if request.claim_notice is not None:
+                # A claim request's notice: only what its recipient reads now (§6.5).
+                from maity_hub import claim_requests
+
+                shown_title = claim_requests.shown_notice(conn, request)["title"]
             items.append(
                 Item(
                     kind=_personal_kind(request),
                     at=row.at,
                     record=row.n,
                     project_id=request.project_id,
-                    title=_cut(where.say("asks_you", who=asker, title=request.title)),
+                    title=_cut(where.say("asks_you", who=asker, title=shown_title)),
                     target={"type": "request", "id": request.id},
                     url=_url(where, f"/requests/{request.id}"),
                     read=row.read_at is not None,
