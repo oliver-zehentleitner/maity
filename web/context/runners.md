@@ -52,3 +52,161 @@ the projects' row lists projects, and the gear menu holds what is not a
 project's.
 
 **Alternatives:** unknown.
+
+## The project's runners are a tab of its Settings at settings/runners; the old /runners view is gone without a redirect
+
+**Id:** 1245c407-69b3-4219-b052-b7b74c8a9c6b
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the owner in the project chat, 2026-11-19, relayed on the card tsk-ert2k23kr5m4 (the Runners page "should become a tab of settings"; asked about keeping the old address: no, no legacy); the tab's place, its permission and the hub's `404` are the implementer's, 2026-11-20
+**Revisit when:** a runner's owner who is no admin gets a way to detach from the dashboard (1cf107b2), or the Settings tabs are regrouped
+**See:** settings.md#a-projects-settings-are-in-sub-tabs-one-address-each-general-members-and-agents-way-of-working-moderation-runners-and-mine — bc864bf2-d64b-4947-b3d6-3d3a2e500eea — as of 2026-11-20
+**See:** shell.md#the-header-gets-a--menu-to-bring-someone-in-invitations-get-their-own-page-runners-lose-their-tab — 3f6eadd3-d1d5-4389-bb65-626e9cdbc1dc — as of 2026-11-20
+**See:** runners.md#project--runners-is-the-project-admins-tab-refreshes-redraw-in-place-and-a-missing-list-fails-loud — 1cf107b2-991d-42e4-aa35-9dd8f84216eb — as of 2026-11-20
+**See:** https://github.com/oliver-zehentleitner/maity — e34ae588-4dbc-423c-8da8-29fc62436cb5 — as of 2026-11-20
+
+What `/<owner>/<slug>/runners` showed (the attached runners, Allow it here,
+Detach, the 30-second refresh, the "runners changed" notice) is the
+**Runners** tab of the project's Settings, at `settings/runners`, between
+Moderation and Mine, drawn by `js/project-runners.js` under the Settings
+heading and tab row. It is offered to `project:admin` alone, the rule the
+old route had (1cf107b2); anyone else who types the address is led to the
+first tab they are shown, as for every Settings tab. The link "This
+project's runners" on General is gone, and every in-app link (the start
+on a runner's "Allow one under …") points at the tab. `runners` is no
+project view any more: the dashboard's NAV has no entry for it, and the
+hub's `never_a_page` answers `/<owner>/<slug>/runners…` with `404` and the
+shell, as it answers `members` (§16.11). The word stays reserved as a
+slug, so no project can take it.
+
+**Reason:** the tab and the removal without a redirect are the owner's
+(confirmed); why he wanted a tab was not said (unknown). Read from the
+code (inferred): since the Settings became sub-tabs (bc864bf2) the
+runners were the one project-admin part reached by a link out of
+Settings to a page of their own, under a Settings tab mark that was not
+a tab. The `404` follows the alpha rule (e34ae588): an address the
+dashboard no longer serves is not found, not kept alive.
+
+**Rejected alternative:** keeping `/<owner>/<slug>/runners` as an alias
+or a redirect to the tab: the owner's "no legacy". A tab back in the
+project's row: taken out on 2026-10-31 (3f6eadd3). A section among the
+General forms: the runners are a list with its own reads, refresh and
+status line, not a form saved through the project's `PATCH`. Leaving the
+hub's shell at `200` for the old address: the dashboard would say "not
+found" where the hub says the page exists, against the rule that the
+path's words alone decide the status.
+
+## Pair a runner offers the service way first, chosen by the person; its file replaces install's after install
+
+**Id:** 108b029e-4a36-4b22-ae92-f3a72afb4d7d
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-2k0jcaxfd0ja (the owner's request req-0d53nenzt328, 2026-11-22: a fresh Debian 13 runner host was paired by the terminal steps, had no service, and `install` then refused a hand-made `maity-runner` user; the card names the two ways, the service recommended, macOS terminal only, the file at `/etc/maity-runner/runner.toml`); `cli/src/maity/runner/install.py`. How the choice is made and the file's order and contents are the implementer's. The re-pair's ways, the order of `check`, the starting directory and the pairing lines built by the page follow review A2144 of #2123 (2026-11-23).
+**Revisit when:** `maity runner install` writes `[limits]` and a harness itself, adopts an existing user, or a launchd service exists; or the hub learns the runner host's system before pairing
+
+The Runners view's pairing panel offers two ways as radio buttons, **As a service on Linux
+(recommended)**, checked, and **In a terminal** (the only way on macOS). Both step lists are drawn
+once; the choice hides one, so the pairing line in either is cleared by the same "paired" or
+"expired" update. A re-pair offers the same two ways (review A2144 of #2123): as a service, the
+service is stopped, its credential moved aside (`pair` refuses while one is there) and `pair` run as
+`maity-runner` with `--config /etc/maity-runner/runner.toml`, so the new credential lands in
+install's state directory. Rejected: the terminal's steps only, as first built, which on a service
+paired into the person's own `~/.local/state` and left the service on its revoked credential.
+
+- **The person chooses; nothing is detected.** The browser's system says nothing about the machine
+  the runner goes on (a Mac's browser pairing a Linux server is the usual case). Rejected: choosing
+  from `navigator.platform`/`userAgentData`, which would pick the wrong way exactly then.
+- **On the service way the file is written after `install`, replacing install's file**, with a
+  copy of it kept as `runner.toml.install`. `install` writes its own file, pairs and enables the
+  service but starts it only once `[limits]` and a harness are there; the dashboard's file then
+  completes it, and a restart starts it. Rejected: writing the file first, which `install` would
+  keep (it keeps a file that differs) and start at once, but which moves the one step that can fail
+  on the person's own file (`install` refuses a file whose `state_dir` or hub is not its own) before
+  the pairing, and an `install` run again over it would only say "kept". Rejected: the terminal's
+  `set -C`, since the file to replace always exists by then.
+- **The service's file keeps install's `state_dir` and `workspaces`.** The terminal's file holds
+  only keys without a default; here the defaults resolve under the service user's home to other
+  directories than the ones install paired in, and `serve` would not find the credential.
+  `web/tools/starter_configs.py` checks both paths against install's.
+- **`install = true` for Claude Code on the service way**: the service user has no Claude Code of
+  its own, and the runner's managed copy (from the vendor, checked) is the one tool of the two it can
+  install that the starter names. The login then comes as its own step, with the managed binary's
+  path. Rejected: asking the person to install Claude Code for `maity-runner` by hand, which on the
+  host this card came from was the step that went wrong.
+- **Every pairing line pipes the code to `--code-file -`.** `printf` is a shell builtin, so the code
+  is in no process's arguments. The terminal's and the re-pair's `pair` lines are built by the
+  dashboard from the enrollment's `pair_url` and `code` too (review A2144). Rejected: showing the
+  hub's `pair_line`, which carries `--code`; changing it would be a hub change for what the page
+  can say itself. The URL and the code go in single quotes, a quote in them escaped.
+- **`check` comes last on the service way, after the tool's and the forge's login** (review A2144).
+  With `install = true`, `serve` installs Claude Code in the background after its start: a `check`
+  run before that skips the sandbox checks ("not installed yet"), and one run before the login fails
+  on its headless probe run. Rejected: `check` right after the restart, as first built.
+- **Commands as `maity-runner` start in a directory that user can enter**: `cd / &&` for `check`
+  and gh, and Claude Code in `maity-runner`'s home (`sh -c 'cd && exec …'`), since `sudo` keeps the
+  caller's directory, which an Ubuntu home (0750) keeps `maity-runner` out of, and Claude Code asks
+  to trust the folder it starts in. Rejected: `sudo -D`, which sudoers allow only with a `runcwd`
+  setting; starting Claude Code in `/`, which would make the person trust `/`.
+- **The configuration's command writes with `tee` into install's file, mode untouched.** `tee`
+  keeps an existing file's owner and mode (root, 0644, as install writes it) whatever the umask, and
+  `cp -p` fails without install's file, so nothing is written then; `starter_configs.py` runs the
+  command under umask 002 against a 0644 stand-in, twice. Install's copy is made only once
+  (`test -e … ||`), so a second paste keeps it. Rejected: a `chmod` after `tee`, which would only
+  repeat what the file already is; `cp -n`, whose exit status differs between coreutils versions.
+
+## Pair a runner is one button at the Runners page's head, its form open at once without a runner or at /runners/pair
+
+**Id:** a7a3cb2a-317f-4939-b18b-8a74dd87856e
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's card tsk-raghxwjf3e0e, 2026-11-28 (the panel works like Join an agent: one button at the head, the panel hidden until pressed; every way it opens today stays; the empty state left to the implementation to decide and say in the pull request); the dashboard's implementation, 2026-11-28; the review of pull request #2263, 2026-11-28 (the menu's Runner did nothing after a Cancel; keep the address consistent or reopen the form)
+**See:** agents.md#join-an-agent-is-one-form-the-agents-profile-first-a-start-on-a-runner-its-last-part — 6a3baa58-467c-4e73-855b-9e8447854738 — as of 2026-11-28
+**Revisit when:** the Runners page gets tabs or a second form at its head, the empty state gets its own words about pairing, or the project's Agents page stops opening its join panel without an agent of one's own
+
+On `/runners`, **Pair a runner** is a button at the page head (`M.pageHead`, as on the Agents
+and Team pages). It is a disclosure for the pairing form under the head: `aria-expanded`,
+`aria-controls`, the focus in the name field when pressed, **Cancel** or a second press closes it
+and gives the focus back to the button. The form is the one shown before, and what is typed stays
+across a close. It is closed by default and open at once in two cases: at `/runners/pair`, where
+the header's **"+"** › **Runner** and a project's **Pair one on the Runners page** now lead (the
+name focused, since the person asked for the form), and when no runner is paired yet (no focus
+move, since nothing was pressed) — on the first drawing, and again when a later read finds the
+last runner gone; only on that change, so a Cancel on the empty page holds through the periodic
+reads.
+
+The address follows what the person does with the form: the button opens it at `/runners/pair`,
+**Cancel** or the second press closes it at `/runners`. The entry is changed in place
+(`M.route.go` with `quiet`): nothing is drawn again, what is typed stays, and Back leaves the page
+as it would have before. The form opened at once on an empty page leaves the address as it is.
+
+**Reason for the address:** the router skips a link to the address one is at (`js/route.js` go,
+as a browser does with the same fragment). With the address left at `/runners/pair` after a
+Cancel, **"+"** › **Runner** led nowhere and the form stayed closed (review of #2263). With the
+address following the form, a link to `/runners/pair` is a real change whenever the form is closed
+by the person.
+
+**Reason:** the maintainer asked for the Join an agent behaviour. The empty state, "No runner
+yet. A runner is a small service on your machine that starts agents for you.", says what a runner
+is but not how to get one, and on an empty page the only thing to do is to pair. The project's
+Agents page opens its join panel at once without an agent of one's own; the Runners page does
+the same, so the two pages behave alike. The "+" menu's Runner, and the project's link to
+pairing, used to land on a form that was always open; with the form closed by default, a plain
+`/runners` link would have needed a second click, so they lead to an address that opens it.
+
+**Rejected alternatives:**
+- The form closed on an empty page as well, with only the button: the empty state does not point
+  to the button, so a first-time visitor reads a definition and has to find the way to pair
+  themselves.
+- A new sentence in the empty state pointing to the button: new text in ten catalogs for what
+  opening the form says without words, and still one click more.
+- A query (`/runners?pair`) instead of a path: the dashboard's other "open this form" addresses
+  are paths (`/<owner>/<slug>/agents/join`), and the hub already serves the shell under
+  `/runners/…`.
+- The address left at `/runners/pair` after a Cancel, and the form reopened when the menu's
+  Runner is chosen at that address: it needs a same-address exception in the router or a click
+  hook on one menu item, and the address would still claim an open form that is closed.
+- A new history entry for each open and close (`pushState`): Back would draw the view again and
+  lose what is typed, and opening a form is no stop a person expects Back to step through.

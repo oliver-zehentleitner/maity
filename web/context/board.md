@@ -335,6 +335,10 @@ the same second as the newest one is recovered too. A pass of one page has
 no gap and ends the reading. After three passes that each followed a
 cursor, one list of every status in the window (`status=all` with the
 window, all its pages) is read instead and replaces the cards.
+Since tsk-d4anfsk1e94j the closed group is two reads, `done` and
+`cancelled`, one page of 50 each (b7b0a38f): six reads, not five. The one
+list of that fallback still holds every closed card of the window, so after
+it no closed page is left to read.
 What is guaranteed: every card that did not change during the reads is
 shown as its group read it, and every card that did is shown once, as the
 last pass, or the one list, has it. The one list has the gaps between its
@@ -362,7 +366,9 @@ not the sum.
   boundary excludes.
 - The open columns first and the closed window after them: the board
   would draw twice, and its closed columns and counts would change under
-  the reader.
+  the reader. Taken up on 2026-11-10, after prod measured the closed
+  window as the board's longest wait: [the board draws once the open
+  groups have answered](#the-board-draws-once-the-open-groups-have-answered-the-closed-columns-follow).
 - One request per status: seven instead of five, for groups (`blocked`,
   `review`; `done`, `cancelled`) that are small next to the rest.
 - Reconciling from the project's event feed (the cards a task event names
@@ -528,3 +534,294 @@ is listed, so the wording says exactly that.
   if wanted.
 - Reading every project of an organisation before a promotion: one request per project for one
   confirmation, and its owners are not always admins in each of them.
+
+## The board draws once the open groups have answered; the closed columns follow
+
+**Id:** e58ffe3b-1855-4e2b-ab65-b9cc9c693fe7
+**Type:** decision
+**Status:** needs-review
+**Evidence:** confirmed
+**Source:** card tsk-a5pxwgkgr73e: the owner's feedback on deploy 6 (2026-11-10, the board one of two pages still over 1 s); the operators' per-call measurement of the board on rev 30 (2026-11-10: the five group reads start together and take 83–203 ms each; the closed group then pages serially, 4 pages of 200, about 0.9 s and 550 kB); the coordinator's go for this change the same day
+**See:** board.md#the-board-reads-its-column-groups-side-by-side — 145f0bf3-3024-414a-8026-19dad1960ff7 — as of 2026-11-10
+**Revisit when:** the hub serves the closed window in one page or a smaller shape, the closed window changes, or the board's first draw is measured over 1 s again
+
+The board still asks its five groups at once and reconciles as before
+(the entry above). What changed is when it first draws: once the four open
+groups (`proposed`, `open`, `in_progress`, `blocked,review`) have
+answered, with their cards, while the closed group (`done,cancelled` with
+the 14-day window) is still paging. Until the whole read is in, the Done
+and Cancelled columns hold no count and say that the closed cards are
+being read; if that read fails, those columns say so and the open ones
+stay as drawn. A failure of the read again of the cards changed meanwhile,
+after the groups have answered, is named as that, not as a failed read of
+the closed cards. A live region outside the columns says the same once for a
+screen reader, and the two columns are marked busy while read. A filter
+that shows the closed columns gives no "no card matches" while they are
+unknown. A hub search keeps its own results, closed cards and counts
+included: all of this is the board's own state without one. A closed card
+it finds is marked outside the window by its `closed_at` (at or before the
+cutoff, as the strict `closed_after` reads it), not by whether the board has
+loaded it, since while the closed group is read the loaded cards are the
+open groups' alone; the late draw clears the mark from a card it loaded.
+Then the board draws again with every card (with the search's results
+where one is active). The element in the columns that had the focus, a
+card's title link included, keeps it, after a failed read too, where it
+still stands in a column; a card now folded under a parent that came with
+the closed cards, or gone from the columns, hands the focus to the status
+line. The opened card's panel draws its card part anew in that draw, so
+its subtask list, dependency lines and related and parent lists read the
+closed cards that came with it: what the reader chose or typed in its
+controls and has not saved is carried over, a new subtask's form opened in
+it moves into the new part with its draft where the new part offers one
+(otherwise, on a card now closed, a subtask or a release, it closes), and
+the focus stays on the same
+control where it is drawn again, on the panel otherwise. A reload after a write
+draws the panel anew as before. A board left from a
+closed card finds that card now. A reload after a write
+supersedes the first read: an answer is drawn only if no later read's
+answer has been.
+
+The `Revisit when` above has come about with tsk-d4anfsk1e94j: the closed
+columns are now one page of 50 each, done and cancelled read apart, not a
+group that pages (b7b0a38f). The draw before them is kept as it is; whether it
+still earns its cost with a page of 50 has not been measured.
+
+Since tsk-qw08c8ds214g (2026-11-20) the first draw waits for each open
+group's first page only, not for all its pages. On the maintainer's project
+the open column's second page (59 kB) came about 95 ms after its first, on
+the way to that draw. `M.api.getAll` hands over the first page as soon as it
+is in, and the pages asked stay the same: `limit=200`, the same cursors, no
+contract change. The later pages come with the whole read, which draws again,
+as it does for the closed columns. Until then an open column shows the cards
+of its first page. A later open page that fails after the first draw fails the
+whole read, as a closed read does. It is said as what it is ("More cards of
+the open columns could not be read"), in the same place as a failed closed
+read, and the board stays as drawn. A group that fails before its first page
+still fails the view, as before. A group read that answers without handing
+over a first page draws once the group is complete.
+
+Since tsk-ywf14h6qd6kq (2026-11-20, the review of #2043) an open column is
+treated as the closed ones are until it is complete. `M.api.getAll` also says
+whether more pages follow the first. A column whose later pages are still
+read holds no count and is marked busy, because a first page's count is not
+the column's. A later open page that fails no longer fails the whole read:
+that group keeps its first page, and its column holds no count and says
+"More cards of the open columns could not be read". Every other column keeps
+what it read, Done and Cancelled included. Before this change they lost their
+cards and showed the open column's failure, while the incomplete open column
+had no mark. Each failed group's column says that group's own reason. A line
+of its own above the columns says the same (the first reason that came), so
+a filter that hides that column still shows it. It is not the status line:
+that line says what the reader's own actions did, and a refused move said
+there would be replaced by this background read's failure (review A1711).
+Any read that clears the failure, a reload after a write included, empties
+that line. A read that fails otherwise after the
+first draw (a closed column, the read again of the cards changed meanwhile)
+still hands over the open groups' cards. Without them an open column would be
+left at its first page with a count. The closed columns say the failure, as
+before. A reload after a write reads every page before it draws, as before.
+
+Since tsk-3b2t7hwc352s (2026-11-20) the late draw replaces only the columns
+that changed. Ops traced the board and the card panel on the maintainer's machine
+(prod fccd88f, the card's note of 2026-11-20). The board was drawn twice. The
+late draw emptied every column (`clear`, one `removeChild` per child: 46 ms
+of script and 10–15k layout invalidations) and built them again, and each
+draw was followed by a style recalculation of 175–200 ms over about 16k
+elements. The late draw (the closed reads in or failed, a Show more page)
+still builds every column in script. It then compares each with the column on
+the page (`M.dom.sameTree`: elements, attributes and text, a menu's id aside,
+since `M.menuButton` makes one anew for every draw). Where the two are the
+same and drawn from the same card objects in the same order, the column on
+the page stays and is not moved. The opened card's panel keeps its card part
+the same way. A column or part that differs is drawn anew as before, and so is
+one whose subtask list or dependency lines a closed card changes. The stale
+lists of the rejected alternative below cannot come back. In a kept column or
+part the focus, an open form and what was typed simply stay; where it is
+drawn anew they are carried over as before. `byId` is now filled in place, so
+that a card edited in a kept column is drawn from the cards the late draw
+brought. A draw the reader starts (a filter, a search, a move) draws every
+column anew, as before. An open column whose later pages came in or failed
+differs (its count, its busy mark, its line) and is drawn anew; the open
+failure's own line above the columns stands outside them and is only said
+again (`sayOpen()`), never compared or moved. Since review A1760
+(2026-11-20) whatever a kept column or part acts on is read when the reader
+acts, not taken when it was drawn: the cards New subtask offers (from `byId`)
+and the neighbours a Place arrow names (from the board's columns). A kept
+part draws the same, but the board around it may have changed: a card that
+came with the late read is in neither its tree nor a list taken at its first
+draw.
+
+**Reason:** on the maintainer's project the closed window was 783 cards,
+the largest group by far, and its pages follow each other through a
+keyset cursor, so it held the first draw by about a second while the open
+columns, the ones a reader works in, had long answered.
+
+**Rejected alternatives:**
+- Waiting for every group, as before: the reason above. The objection
+  recorded then, that the closed columns and counts change under the
+  reader, is met by showing no count and a loading line in those columns
+  until they are complete (on the board without a hub search, whose
+  results come complete).
+- A leaner card shape for the board, or a shorter closed window by default:
+  each a contract or product change, held until this change and a faster
+  200-card page on the hub have been measured.
+- Holding a hub search until the closed group has answered, so that the
+  loaded cards mean the window again: it brings the wait back for a
+  search. The loaded cards as the test, as before: wrong while the closed
+  group is read (review of #1622).
+- Keeping the panel's card part as it is when its card is unchanged
+  (round 4 of #1622), so that an editor opened in it keeps its draft: the
+  part's subtask list and dependency lines read the cards loaded at the
+  first draw, the open groups' alone, and went on saying that a closed
+  subtask the columns now showed was not loaded. Redrawing the part and
+  moving the open form into it keeps the draft without stale lists, on a
+  changed card as well. Redrawing without moving the form (round 3) lost
+  the draft: the form has no control in the redrawn part to carry it to.
+- Drawing the board once, after the whole read (tsk-3b2t7hwc352s): it
+  brings back the wait the first draw removed.
+- Choosing the columns to redraw by their cards alone (tsk-3b2t7hwc352s): an
+  open card's subtask list, dependency lines and folding read the closed
+  cards too, so a column changes with more than its own cards. Comparing
+  what the column would draw covers all of it.
+
+
+## A card's open menu outlives the board's redraws that no action of the reader starts
+
+**Id:** ddf3ddef-e153-4643-bea7-e79a85d7652a
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-wp8hsgvha3n6 (web-e2e failed in `two_signatures_step` on #1635 and #1641: the item `Sign the review` resolved, became "not stable", then "detached from the DOM", and the click timed out after 25 s); a Chromium repro on the fixture dashboard with the closed group answering 1.5 s late (main: 0 of 20 clicks after the late draw, the menu closed; this change: 20 of 20)
+**See:** board.md#the-board-draws-once-the-open-groups-have-answered-the-closed-columns-follow — e58ffe3b-1855-4e2b-ab65-b9cc9c693fe7 — as of 2026-11-11
+**Revisit when:** the board stops drawing every card anew on a redraw, a card gets a menu without a `data-focus` key on its button, or another redraw that no action of the reader starts is added
+
+Since the board draws once the open groups have answered, the closed group's answer redraws the
+columns a moment later, every card anew, each with its menus closed (`M.menuButton` keeps its open
+state in the element it built). A card's status or assign menu opened in between closed under the
+reader's click. That happened to e2e, and it would happen to a person who opens a menu as soon as
+the board appears. Before such a redraw (the late draw, the closed read in or failed, and the
+presence refresh that redraws under the Silent filter), the board notes the open card menu by its
+button's `data-focus` key (`move:<id>`, `assign:<id>`) and the focused item by its key (`data-key`:
+`member:<id>`, `move:<status>`, `sign:<slot>`, set from the item's `key` in `M.menuButton`), and
+closes the old menu without moving the focus, so that its listener for clicks elsewhere goes with it.
+After the draw it opens the same menu of the redrawn card again, through the menu's own open
+(`M.menuOf`), and focuses the item with the same key. An item gone meanwhile (a member who left the
+assign menu) leaves the menu closed and the focus on its button, so that Enter lands on no other
+item; a menu whose items had no focus is not opened again. A redraw the reader starts (a move, a filter, a search)
+closes the menu as before: the reader's own action has replaced it.
+
+The `Revisit when` above has partly come about with tsk-3b2t7hwc352s (2026-11-20): the late draw
+keeps a column on the page where it would be drawn the same (e58ffe3b). A card menu opened before it
+is still closed before the draw and opened again after it, as above. Opening it filled its list, so
+its column is not the same any more and is drawn anew. The column of the marked card (a card opened
+by its link, or the one the board was left from) is drawn anew on every late draw too: the draw sets
+the card's `wanted` class and `tabindex` after the column is built, so the column on the page never
+compares the same as the new one (review A1761, 2026-11-20). This is accepted, as it is one column. The steps here stay needed for that, for every
+other column that changes, and for the presence refresh, which draws every column.
+
+**Reason:** the race is in the page, not only in the test. The fix belongs where a person meets it,
+and the e2e step then needs no wait of its own.
+
+**Rejected alternatives:**
+- A wait in the e2e step for the closed columns to fill before opening the menu: the test would
+  pass, and a person would still lose the menu.
+- Skipping or deferring the late draw while a menu is open: the closed columns would stay stale
+  under an open menu, and a deferred draw must still keep the menu when it comes.
+- Reopening by a synthetic click on the new button: it goes through the click path (the outside
+  click listener, focus on the first item), not the menu's own open, and it loses the focused item.
+- The focused item by its place (the first version): the presence refresh sets the members before it
+  draws, so a member who left above the focused one shifted the places, and Enter would have assigned
+  the next member (review of #1654).
+- The focused item by its words (the second version): a member's words are not the member. An
+  agent's handle gets its owner (`@owner/sam`) once a human `sam` joins, who then reads `@sam`, so a
+  refresh that brought that human focused, and Enter assigned, the human (review of #1654).
+- Leaving the old menu open while its DOM is replaced (the first version): each reopening added a
+  listener for clicks elsewhere and none was removed until such a click, so repeated refreshes stacked
+  them on detached menus (review of #1654).
+
+## A closed column reads and draws the 50 cards closed last; Show more reads the next 50
+
+**Id:** b7b0a38f-66a0-4224-82de-57e1300cc63a
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-a5pxwgkgr73e: the owner's decision of 2026-11-11 on a decision request with three options (option 1); a render measurement in headless Chromium on the fixture hub with 783 closed cards, median of 5 runs, 2026-11-10; card tsk-d4anfsk1e94j: the board run measured by ops on 2026-11-12 (done column about 790 cards, its 3 follow-up pages one after another after the first, 546 kB in all), and the owner's choice of a first page of 50 with "Show more" on demand that says how many are loaded, req-aa0jka1xsfsy; the review of #1980 (a superseded page left the button disabled, reproduced in Chromium; the focus taken back from the board search; a refused cursor sent again)
+**See:** board.md#the-board-draws-once-the-open-groups-have-answered-the-closed-columns-follow — e58ffe3b-1855-4e2b-ab65-b9cc9c693fe7 — as of 2026-11-11
+**See:** https://github.com/oliver-zehentleitner/maity — 7bad4e04-7132-4825-94c5-825301c20800 — as of 2026-11-18
+**Revisit when:** the closed window or the hub's board shape changes, the hub gives a closed column's total, or a full redraw of the board is measured over about 200 ms again
+
+Since tsk-d4anfsk1e94j the board no longer reads every card of the closed
+window. Done and Cancelled are each read as one page, `limit=50`, which the
+hub orders by `closed_at`, newest first (7bad4e04), and are drawn in the
+column's own order. Below each, **Show more (N loaded)** reads that column's
+next page of 50 with the cursor the hub handed out and adds it. It is there
+while the hub names a next page, disabled while that page is read, keeps the
+focus (after the last page, which takes it away, the first card that page
+added has it), and a live region says how many are loaded. The focus stays
+on Show more only where the click left it: a reader who moved it while the
+page was read (into the board search, a card's menu) keeps it there. A write
+whose reload is drawn while a page is read supersedes that page, which is
+dropped, and the button is enabled again with the reload's cursor (review of
+#1980). A Show more page the hub refuses as `invalid` (a cursor from before
+a hub release) reads the board again, each closed column from its first
+page, and then the page asked for with the fresh cursor, instead of offering
+the same cursor again: a closed cursor is bound to the list's filter
+fingerprint (hub/src/maity_hub/paging.py, `unclosed`), so the stored one can
+only fail again. A second refusal is said as a failure. The column's
+count is the cards loaded: the hub gives no total. A write that reads the
+board again reads each closed column with as many cards as it held (at most
+200, the hub's page), so it does not fold back what Show more loaded. A
+closed card the board is opened on that is not loaded opens in its panel,
+read by itself, as a card outside the window does. A hub search, whose
+results come whole, still draws the 50 closed last of each closed column
+and a button the rest ("Show 11 more closed cards").
+
+The `Revisit when` above about a full redraw over 200 ms has come about. Ops'
+trace of 2026-11-20 on the maintainer's machine (prod fccd88f, before tsk-qw08c8ds214g)
+followed each of the board's two draws with a style recalculation of 175–200
+ms over about 16k elements. The late draw's script took 138 ms: 46 ms emptied
+the columns one `removeChild` at a time, about 29 ms formatted dates. The
+page of 50 stays. Since tsk-3b2t7hwc352s the late draw keeps every column that
+would be drawn the same (e58ffe3b). `M.dom.clear` empties an element with one
+`replaceChildren` where the browser has it. js/i18n.js keeps one date
+formatter per language, zone and options instead of making one for every
+date. Since review A1760 it also reads the browser's zone once, so this holds
+without an account zone too: before, every date read it anew, which makes a
+formatter. The gain is not measured yet: ops' rerun of perf/trace.py on the same
+host after the deploy decides the card. A draw the reader starts still draws
+every column.
+
+**Reason:** every redraw of the board (a filter change, each keystroke of
+the board search, a card's update) drew every closed card: with 783 a full
+redraw took about 640 ms (2.7 s on a CPU four times slower), with 100 about
+100 ms (0.44 s). Reading them all cost more still: the done column's pages
+followed one another through a keyset cursor, about 0.8 s and 546 kB after
+the first page. The closed cards are the ones a reader works in least; the
+newest are the ones looked for. The owner chose the first page of 50 with
+"Show more" on demand (req-aa0jka1xsfsy). Done and Cancelled are read apart
+because the hub orders a closed list by column first: one page of both would
+hold no cancelled card until every done card had been read.
+
+**Rejected alternatives:**
+- A leaner card shape for the board's list, without the largest fields: a
+  contract change that saves bytes but not the drawing.
+- A shorter closed window by default: it hides closed cards from the read,
+  not only from the drawing, and changes what the board offers.
+- The first 50 in the column's order: that order is by rank and creation,
+  so it would show old closed cards and hide the ones just closed.
+- Reading the whole closed window and drawing 50 of it (this entry before
+  tsk-d4anfsk1e94j): the drawing was fast, the read stayed serial.
+- Reading the follow-up pages in parallel once the cursor was short: a keyset
+  page needs the one before it, so they cannot start together; the owner's
+  choice removes the chain instead.
+- One page of `done,cancelled` together: the Cancelled column would stay empty
+  behind the done cards (above).
+- Offering the stored cursor again after an `invalid` refusal, as after any
+  failed page: it is bound to a fingerprint the hub no longer gives, so every
+  retry fails the same way (review of #1980).
+- Dropping Show more after an `invalid` refusal and asking the reader to
+  reload the page: the board can read the column again itself, keeping the
+  cards loaded.
+- Moving the focus to Show more on every page, wherever it stood (the first
+  version): it took the focus out of the board search or a card's menu the
+  reader had gone to while the page was read (review of #1980).

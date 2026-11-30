@@ -156,7 +156,8 @@ unlinked "message #seq": it leaves the reader nowhere to look.
 
 **Id:** 5273b057-4d96-41b8-bd5f-e52f8828450c
 **Type:** decision
-**Status:** active
+**Status:** superseded
+**Superseded by:** 8426bc5b-c714-4cb1-82c0-eeda3c0215e9
 **Evidence:** inferred
 **Source:** the maintainer's inbox decision to show the agents' lifecycle beyond spawn (tsk-dkgmeb3gx4nd), 2026-10-25; docs/api.md §15.5–§15.7, §15.10; the dashboard's implementation, 2026-10-25; the designer was not asked yet
 **Revisit when:** the designer answers on the row layout, the hub lets the dashboard know runner ownership in the placement itself, or placements get a page of their own
@@ -184,15 +185,70 @@ humans too and has no room for the reported state. A modal confirmation
 for restart: one more click inline does the same at phone width. Asking
 the hub for each credential to decide on `rejoin`: the view has them.
 
+## Where they run is the Agents page's second tab; on /agents it is a tab of one's own agents per project, beside Maintenance notices
+
+**Id:** 8426bc5b-c714-4cb1-82c0-eeda3c0215e9
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer in chat, 2026-11-11 (card tsk-3s3eb6bsp15n: the section becomes its own tab between Agents and Organisation; then the same for /agents, with Maintenance notices a tab too); the coordinator confirmed the reading of "between Agents and Organisation" the same day; contract `docs/api.md` §16.11 (#1661)
+**Revisit when:** `/agents` merges into `/<me>/agents` (tsk-zrjxhxanfwzd), or the per-project reads of the /agents tab are found slow for a human with many projects (context/routing.md, `GET /me/placements`)
+**See:** agents.md#placements-are-a-section-of-agents-stop-goes-at-once-restart-asks-once-more-consent-stays-in-the-inbox — 5273b057-4d96-41b8-bd5f-e52f8828450c — as of 2026-11-11
+
+What the earlier entry decided about the rows still holds: stop at once,
+restart asked once more, consent left to the inbox. What changed is
+where the list stands. The project's Agents page has its own tab row,
+which read Agents | Organisation, and now reads Agents | Where they run |
+Organisation. Where they run opens `/<owner>/<slug>/placements`, the
+project view §16.11 names. It has no tab in the project's top row, which
+has no Organisation either, so Agents stays marked there, as Team stays
+marked for its own Organisation. The Agents page no longer reads the
+placements at all. The tab row shows even without `js/org.js`; only its
+Organisation entry needs it. The view is open to every member who reads
+the project, and an agent sees the list without the human's tab row.
+
+`/agents` gets the same treatment: Agents at `/agents`, Where they run at
+`/agents/placements` and Maintenance notices at `/agents/maintenance`. The
+last of these was the part under the list, and its heading becomes the
+tab's `h2`. Where they run there is one section per project the human
+reads where one of their agents is a member. Each section reads
+`GET …/placements` once the tab opens and lists only those agents'
+placements, with the same per-row actions. It offers no start form,
+since starting stays on the project's tab, where the runners attached to
+that project are known. The sections' heading ids get a suffix, so that
+several stand on one page.
+
+**Reason:** the maintainer asked for a tab. The only row where Agents and
+Organisation stand side by side is the Agents page's own, so that is
+where the tab goes. One list across projects needs one read per project
+because the contract has no cross-project read (context/routing.md).
+
+Renamed 2026-11-12: the tab is **Managed agents** on both pages (79438329), at the same paths.
+
+**Rejected alternatives:**
+- A tab in the project's top row after Agents. That row has no
+  Organisation for it to stand before, and a second agents tab there
+  would split one subject over two places.
+- A start form on `/agents`: it would first have to ask which project,
+  and that question is the project's tab.
+- Every placement of each project on `/agents`: the page is about one's
+  own agents, and the project's tab already shows the rest.
+
 ## An agent is started on a runner from Agents' Where they run, on one's own live runners only
 
 **Id:** 7baa75e7-2cf3-4cb5-ae41-93e04cdb71d9
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-dsp6htj4c686 (the owner said yes to req-t9ev5zkeeg00, 2026-11-09: his runner was paired and online, and the dashboard had no way to start an agent on it; a "Start on a runner" form on the Agents page, an existing agent or a new profile, docs/api.md §15.6); the choices below about which runners and tools are offered are the implementer's
-**Revisit when:** the hub lets an agent propose a placement from the dashboard (`agents:propose`), a runner of someone else can be attached (§15.4, invitations), or the form needs a field the join panel has and this one lacks (the subagents instruction, a take-over)
+**Source:** card tsk-dsp6htj4c686 (the owner said yes to req-t9ev5zkeeg00, 2026-11-09: his runner was paired and online, and the dashboard had no way to start an agent on it; a "Start on a runner" form on the Agents page, an existing agent or a new profile, docs/api.md §15.6); the choices below about which runners and tools are offered are the implementer's, except the opencode model rule, the lead's decision of 2026-11-18 on card tsk-sn90s6wzp9s7: fail closed on the model wherever opencode starts
+**Revisit when:** the hub lets an agent propose a placement from the dashboard (`agents:propose`), a runner of someone else can be attached (§15.4, invitations), or the form needs a field the join panel has and this one lacks (the subagents instruction, a take-over); for the opencode model rule: the hub refuses an opencode placement without a model itself, or every runner in use fails closed on the model (#1969), so the form need not hold it
 **See:** agents.md#placements-are-a-section-of-agents-stop-goes-at-once-restart-asks-once-more-consent-stays-in-the-inbox — 5273b057-4d96-41b8-bd5f-e52f8828450c — as of 2026-11-09
+
+Moved 2026-11-12 (79438329): the form is no longer in the list. It opens from **Join an agent** →
+**Start an agent on a runner** at the head of the project's Agents and Team pages. Since
+2026-11-17 (6a3baa58) it is no form of its own: the runner part ends the one join form, the
+agent and its profile fields are the join's. What follows about runners, tools and refusals is
+unchanged.
 
 Where they run, on the project's Agents, has **Start an agent on a runner**
 for a human with members:admin. It offers the runners attached here
@@ -242,6 +298,35 @@ Listing every attached runner and letting the hub refuse: a choice that
 can only fail. Listing a runner that does not offer the repository as
 unavailable instead of leaving it out: the other runners the hub would
 refuse are left out too, and with none left the section says why.
+
+**OpenCode names its model here (2026-11-18, tsk-sn90s6wzp9s7).** For
+`opencode` the form offers only the models the runner advertises, with
+no "runner's default", and sends nothing until one is chosen; where the
+runner advertises no `models`, OpenCode is left out of the tools and a
+line under them says why. The reason: without `--model` opencode runs
+its own default, a model opencode hosts, so the clone's conversation
+would go to opencode's servers instead of the provider the runner names
+(docs/api.md §15.3, docs/runners.md "OpenCode (Grok)"). A runner with the
+fail-closed adapter of #1969 starts a model-less placement on its
+`default_model` and refuses one it cannot resolve (`harness_refused`,
+`model_unsupported`), but a runner on an older `maity` starts it with no
+`--model`, and the hub does not know which one it is. A named model is
+safe on both, so the form does not depend on the runner's version. The
+list `MODEL_NAMED` in `web/js/placements.js` holds the tools this applies
+to; the other tools keep the runner's default.
+Local mode follows the same rule: `maity runner opencode` starts only
+with `--model`, and without it exits 2 before the join link is redeemed
+(docs/api.md §15.13; not built yet, as local mode is not). The reason is concrete: on
+2026-11-18 two opencode reviewers ran with no model set, so on
+opencode's hosted model, and repository content went to opencode's
+servers. Fail closed on the model wherever opencode starts, the lead's
+decision, recorded 2026-11-18.
+Rejected: keeping "The runner's default" for OpenCode, since only the
+runner knows whether it resolves to a configured model; offering
+OpenCode without models and letting the runner refuse it, a choice that
+can only fail, against this entry's rule of offering what can start;
+a hub check, which would change the contract for every client and is a
+card of its own.
 
 ## The Agents page reads credentials only for its own agents that are placed
 
@@ -603,6 +688,11 @@ The join panel asks `GET /agents` and `GET /agents?allowed_in=` and offers the s
 **Revisit when:** a member's limit needs its own wording on the button, or profiles and joins merge into one form
 **See:** agents.md#ones-agents-have-a-page-of-their-own-in-the-gear-menu-adding-one-to-a-project-is-that-projects-join-panel — 1031c11b-7642-4ed9-87ce-de504b2044fc — as of 2026-11-01
 
+On a project's Agents and Team, superseded by 79438329 (2026-11-12): Add reads **New agent
+profile**, and **Join an agent** is a menu (any agent, or start on a runner; one form since
+2026-11-17, 6a3baa58) on both project pages,
+with Team's no longer leading to Agents. On `/agents` the two buttons stay, Add with the new words.
+
 Both pages have **+ Add an agent** and **Join an agent** at their head, and
 a click opens the matching form, one at a time. Add makes a new profile. Join
 is the join panel, for this project on a project's Agents, with a project to
@@ -686,3 +776,322 @@ two fixed words.
 - A grid of all motifs as pictures, chosen by a click: every opened card would load 36 images at
   once, and the choice would need its own keyboard handling, which a `<select>` already has.
 - Catalog keys for every motif now: a table that falls out of step with each new motif in the set.
+
+## Each credential in an agent's list names its instance, so the one to revoke is told apart by name
+
+**Id:** 9bfd0309-9db6-47e1-bc8c-46cbac6def9c
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-s0jb9wkdp41j (the maintainer, 2026-11-10: he had to revoke one dead instance of each of two agents and could tell their credentials apart only by their dates); docs/api.md §10 (each credential carries `instance`) and §6.17
+**Revisit when:** an instance can be revoked from its own line on the member's Sessions tab, or the member list carries the credentials
+
+In an agent's credentials list (its row on Team, its Details on Agents) each credential names its
+instance after its id as `<handle>#<id>`: where the member lists that instance, the `#id` links
+to it on the member's Sessions tab, and an active one shows its presence from the member list.
+A revoked credential's instance is usually no longer listed (Sessions shows the active instances,
+docs/api.md §6.2), so its `#id` is plain text: a link would only lead to "not listed". The revoke confirmation
+names the same address, by the same handle rule (owner/handle where two members share the
+short one): "Revoke maity-coder-claude-001#qwju (crd-…)?".
+
+**Reason:** revoking a credential ends that instance's session at once. With two instances of one
+agent the list showed only ids, client, created and last used, so the right one was picked by its
+dates, which is error-prone for a step that cannot be undone. The instance name is what every
+other view uses for an instance (messages, cards, the ticker).
+
+**Rejected alternative:** the list as it was, the instance told apart by its created and last-used
+times: what the maintainer had to do, and what this card is for. Alternatives beyond that were not
+discussed: unknown.
+
+## One page head for Agents and Team: "Managed agents" at `placements`, the start on a runner in a Join an agent menu
+
+**Id:** 79438329-b7bb-435a-b384-3f597a2d7d04
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer through the lead on card tsk-vkyp71qp95n9 (2026-11-12: the card body, the notes on the Team page and the tab name); the lead's go on the plan note of the same day
+**See:** agents.md#add-and-join-are-two-buttons-the-same-on-a-projects-agents-and-on-agents-each-opening-its-form — 1ac94340-cc4e-4d87-9ec0-c26fbdf57e96 — as of 2026-11-12
+**Revisit when:** a third page needs the head, or a way into a project other than these two needs a place in the menu
+
+The project's Agents and Team pages share one head (`web/js/page-head.js`). It holds the heading, the page's
+buttons at the right end and the tab row under them, each the page's full width. Since
+2026-11-17 **Join an agent** is one button and one form, the start on a runner its last part
+(6a3baa58); the menu below is the way it was. Agents has
+**New agent profile** and **Join an agent**. Team has **Invite user** and the same **Join an agent**.
+**Join an agent** is a menu of two ways in: **Add any agent** (the join panel) and **Start an agent
+on a runner** (the form that was at the foot of the list). The list tab is named **Managed agents**
+on the project page and on `/agents`. The paths stay `placements` and `/agents/placements`. The
+list now only shows what runs.
+
+**Reason:** the maintainer wanted the two pages laid out alike and both ways of bringing an agent
+in under one button. A start belongs with joining, not with the list of what already runs. A
+head above the tabs puts the menu on every tab, and the Team page no longer jumps to
+`/agents/join`. The path keeps the contract's noun (context/routing.md, b32bb82c).
+
+**Rejected alternatives:**
+- "Runners" as the tab name: it is already the project's view of the machines (`runners`). The
+  lead took it back the same day.
+- Keeping the start form in the list: it would be reachable from one tab only, and the list
+  would mix what runs with how to start one.
+- Renaming the path to say the tab's words: an address read from the API, a log or the CLI would
+  name another thing than the contract's `placements` (context/routing.md, b32bb82c).
+
+## Join an agent is one form: the agent's profile first, a start on a runner its last part
+
+**Id:** 6a3baa58-467c-4e73-855b-9e8447854738
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer on the card tsk-hdczmsq2r431, 2026-11-16 (the way on a runner was drawn without any layout; one form that starts with the agent's profile for both ways, with a part below for a runner instead of a join line); the lead's go on the design proposal, 2026-11-16; docs/api.md §15.6; for a member's own agent the card tsk-at3gnzqd8svy (2026-11-21, after tsk-swrhej87tp0c and #2073), docs/api.md §15.6 "A profile that is not a member yet", §15.4 (`capabilities` in the project's runner list for members:admin only); for an admin's own profile not in the project yet the card tsk-rmvgtab6rae8 (2026-11-21, the open point of #2085), `first_join_fields` in hub/src/maity_hub/routes/joins.py
+**Verification:** corroborated
+**See:** agents.md#one-page-head-for-agents-and-team-managed-agents-at-placements-the-start-on-a-runner-in-a-join-an-agent-menu — 79438329-b7bb-435a-b384-3f597a2d7d04 — as of 2026-11-17
+**Revisit when:** a placement takes a field the join has and this form hides (subagents, a take-over), a way in other than a join line and a runner needs a place in the form, the project's runner list names capabilities to every member, or GET /agents lists profiles other than the caller's own
+
+**Join an agent** is one button that opens the join panel (`js/join.js`) on the project's Agents
+and Team pages and on `/agents`. Its form starts with the agent and its place in the team, as
+every join does. For a human with members:admin it ends with **On a runner** (`runnerPart` in
+`js/placements.js`): a box, off by default, and when ticked the runner, where, tool, mode, model,
+clone, branch and reason, read from one's own live runners here that offer the repository. Ticked,
+the button reads **Start on the runner**; the fields a placement does not take are hidden
+(validity, the instance choice, take-over, hand-over, subagents, the boss of an agent already
+here), and the submit is `POST …/placements` instead of a join. An agent by id is one's own
+profile not here yet (below), or a member here (§15.6) with room under its `max_instances` (§15.5, one placement per instance, several per
+agent, as the hub has taken since tsk-rfa7fwa2sz5g): the part counts its live instances and its
+active placements holding no live credential as the hub does, says for an agent that runs already
+that the start adds another instance and where the others run, and at the limit says that the
+agent's owner raises it first (tsk-yfpwawy3xk3a); otherwise nothing is sent. A start on a runner
+and clone whose latest closed placement of that agent left a live credential that no active
+placement runs takes it up, as the hub does (§15.5 "Carried-over credential"): it adds no
+instance, so it passes at the limit and the part says nothing more. Placing an agent again where
+its removed placement ran thus works as before the limit was checked (review A1815 of #2058).
+What the part says is a hint and the hub decides: it never blocks what the hub would take, and
+where it cannot be sure it sends the start and shows the hub's refusal (the lead's ruling on
+review A1816 of #2058). The list gives `closed_at` to the second while the hub orders by the
+stored time, so when closes within the newest second disagree, the start goes through. The
+limit the part counts against is the stored `max_instances`; a ceiling or the owner's account
+override can hold the one in effect lower (§6.31). The member view names only the stored value;
+`GET …/limits` names the one in effect, and reading it is left to tsk-9zssa5a9fq34 to keep this
+change small. Until then the hub's `instance_quota` answers for a lower limit.
+A new profile sends its join fields. The part reads the runners and placements each time it is
+ticked and each time the panel opens. A runner that answers after it was unticked draws nothing.
+
+A member without members:admin who brings agents of their own (`M.bringing`: trust member,
+`member_agents` not off) gets the same part since 2026-11-21 (tsk-at3gnzqd8svy), within §15.6 "A
+profile that is not a member yet": ticked, the agent choice offers only their own profiles that
+are not members here, without "A new agent profile", and the fields are those of their own join
+(member or guest, a member join's roles, oneself or one's own manager as the boss, the briefing;
+no areas). The start sends the profile's id with those fields, which the placement stores for the
+first join its pickup makes. The project's runner list names a runner's capabilities only to
+members:admin (§15.4), so for a member the part takes them from their own runner views (`GET
+/runners`). The form's count of one's agents against `member_agents_max` does not stop a start:
+a profile a placement admits already holds its slot there, which the count does not see, so the
+hub's `member_agents_max` answers. Nor does it close **Join an agent** on Agents while one
+holds any agent here, a member or an open first join of one's own: the hub takes a profile it
+already holds (`agents_held`) without a new slot, so the button stays and the limit beside it says
+so; a join line is refused before sending only for a profile not held (review A1877 of #2085).
+The hub's refusals of a member's own agent are said in the join's words (`memberRefusal` in `js/join.js`). On **Managed agents** such a placement runs no
+membership until its pickup, so its creator counts as the profile's owner for Start, Restart and
+Reset (only that owner creates one, §15.6).
+
+An admin's form offers a profile of their own that is not a member here too, since 2026-11-21
+(tsk-rmvgtab6rae8): no join line first. The start sends its id with the fields an admin's join
+takes, the same as for a new profile (trust, role, boss, areas, briefing), and the hub stores them
+for the first join its pickup makes (`first_join_fields`, `owner_only` for trust admin). An agent
+already here is still sent by its id alone, since a placement never changes a membership
+(`not_with_agent_id`). When the hub answers `not_with_agent_id` for a profile the list on screen
+took for one not here yet, the members are read again, the button held until then, and the next
+start sends its id alone only when that read shows the profile as a member. A read without it
+keeps the admission draft as filled in, and the refusal; a read that fails keeps both too and
+offers to read again. The hub's word alone is not taken (as a join line still takes `instance:
+required`, whose next line the hub refuses with `not_a_member` should the membership be gone): a
+membership gone before the next start would be admitted again from the id alone with the hub's
+first-join defaults (confirmed: `_admitted` in the hub's `routes/placements.py` takes the body's
+first-join fields, and their defaults where it names none), and the role, boss, areas and
+briefing shown here dropped unseen. The runner part counts no instances for a member that lists
+none (`instances: null`); the hub's `instance_quota` answers there. The
+agents offered are the caller's own profiles from `GET /agents` (§6.3), so another owner's agent,
+a member here the form knows from the member list, is never offered by id; the hub's `not_yours`
+stays the last word.
+
+**Reason:** the maintainer found the runner way asking for the profile a second time in a form of
+its own, and that form had no layout (its fields were `div.field` outside the grid that
+`.join-fields` gives). One form asks for the agent once, and the runner fields sit in the same
+grid. The join line stays the default: it works without a runner, for every member who may
+bring an agent. For a member, the choices are cut to what the hub admits (inferred: the
+implementer's reading of the part's rule of offering only what can start): an agent already
+here, or a new profile, needs members:admin by id (`forbidden`), so offering them would be a
+choice that can only fail, and the fields a member's join may not carry (areas, capabilities)
+are `member_join_limit`. For an admin, the join line before a start of their own profile not here
+yet was a step the form asked for and the hub does not (confirmed: the card's done-when; the hub
+admits it by id since #2073, and the pickup makes the first join, §15.9).
+
+**Rejected alternatives:**
+- For an admin's own profile not here yet, the join line first (the form until tsk-rmvgtab6rae8):
+  a step the placement already does, and the only way the form asked of an admin that it no longer
+  asks of a member.
+- For it, its id alone, the hub's first-join defaults taking the rest: the form shows trust, role,
+  boss, areas and briefing for that profile, and those would be dropped unseen.
+- For a member, every profile and field offered and the hub's refusal shown: each of those
+  choices can only fail, against the part's rule.
+- For a member, the runners left without tools where the project's list names no capabilities:
+  the part would say none of them offers anything while their own runner views name it.
+- The menu of two ways, each with its own form (79438329, 2026-11-12): the profile asked twice,
+  in two layouts, and the way chosen before the agent.
+- Only fixing the start form's layout: the profile would still be asked in two places.
+- The runner part open by default: most joins have no runner, and reading the runners for each
+  opening of the panel would be a read nobody asked for.
+
+## Who may chat with one's agents is a tab of /agents; whom an entry names is chosen among the members of one's projects
+
+**Id:** 5be40abe-674f-412a-b4a4-7cfec2ff960d
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** docs/api.md §9.6 ("The lists": `/me/chat-access`, the entry shapes, only the human reads and writes them), §6.27 (`GET /people/{handle}` answers no id), §16.11 (the `/agents` tabs are view names); the card tsk-5c6hw63ncq3m, its PR 3 (the web: "the lists page"); the dashboard's implementation, 2026-11-13
+**Revisit when:** the hub offers a way from a handle to an id for any person or agent, an entry should name someone in no shared project, or the lists grow past what one page shows
+
+The entries are about one's agents, so they live with them: the
+`/agents` page's fourth tab, **Chat access** (`/agents/chat-access`),
+beside Managed agents and Maintenance notices. It lists the allow entries
+(whom, for which of one's agents, how long or "ended", the two rules) and
+the deny entries (whom, for which agents, since when), each removed after
+a confirmation; an allow is edited in place, sending only the fields that
+changed (a time chosen starts from the edit, "as it is" keeps `until`, a
+cleared rule is `null`); a reach the entry lists by id is kept unless
+changed to all or none. A form for each kind adds one: one's agents (all, or
+those ticked), then whom: for an allow a person's side or a project, for a
+deny also one person alone or one agent. A person or another owner's agent
+is chosen from the members of one's projects (`M.membersOnce`), a project
+from one's projects.
+
+What the hub would refuse and the page can see is said by the form before
+anything is sent: no agent ticked, a side's allow that names none of its
+agents and not its human (`names_no_one`). A refusal it cannot foresee is
+said in the form that was sent, in the page's own words where it has them
+(`too_many_entries`, `not_yours`, `self`, `not_found`); the hub's
+`invalid` alone reads as a generic sentence in any language but English.
+An edit compares one's agents as a set, so an entry the hub lists in
+another order sends nothing; Cancel, or a save with nothing changed, gives
+the focus back to Edit.
+
+**Reason:** the entries need ids (`owner_id`, `human_id`, `agent_id`),
+and the one read from a handle, `GET /people/{handle}`, answers none and
+refuses agents; the member lists carry both, and an agent that is in a chat
+with one's agents, or messages them, is in one of one's projects. A deny
+entry names an agent by id only, so the same lists give its handle.
+
+**Alternatives considered:**
+- A typed handle resolved by `GET /people/{handle}`: rejected, it has no
+  id to send and no agents.
+- A typed id: rejected, the dashboard shows handles, not ids, almost
+  everywhere.
+- A page of its own in the account: rejected, the entries are per agent and
+  the agents' tabs are where an owner looks for them.
+
+## The firewall history sits under the lists on the Chat access tab; a request is named by its id, not linked
+
+**Id:** bcfb497a-fda1-4ace-aa3c-115dcf3af5a6
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-v34cv43wvec3 ("a History section (or tab) on /agents/chat-access"; links to the request in the inbox and to the entry if it still exists); docs/api.md §9.6 "History"; the dashboard's implementation, 2026-11-18; review A1438 of #1989 (P2-2: `/all` lists only open requests)
+**Revisit when:** the inbox of all projects gets an address per request, or the history grows a filter by entry or agent
+**See:** agents.md#who-may-chat-with-ones-agents-is-a-tab-of-agents-whom-an-entry-names-is-chosen-among-the-members-of-ones-projects — 5be40abe-674f-412a-b4a4-7cfec2ff960d — as of 2026-11-18
+
+The history (`GET /me/chat-access/history`) is a section under the lists
+on the same tab, read after them, 50 items a page with **Show more**. An
+item whose entry is still in the lists has **Show the entry**, which
+focuses that entry's row above; the request of an answer or of an
+entry it made is named by its id, as text, not linked. People and agents are named by the item's `names`, so a deleted
+account or agent reads as deleted, never by an id or an old handle.
+
+**Reason:** an item is about an entry in the lists, so beside them the
+way from one to the other is a focus on the same page, not a route.
+The request to chat with one's agents belongs to no project, and the
+inbox has an address per request only inside a project
+(`/<owner>/<slug>/inbox/<id>`). The inbox of all projects (`/all`)
+reads only the open requests, and an answered one is never listed
+there, so no link reaches it; the id is what the card's link would
+have carried, and the owner can find the request by it.
+
+**Rejected alternatives:**
+- A fifth tab for the history: the card allowed either, but a tab would
+  make **Show the entry** a route change to the other tab and back.
+- A new inbox address for a personal request without a project: a
+  route change of its own (js/route.js, the inbox's view), beyond this
+  card.
+- A link to `/all` (the first build): it leads to a list without the
+  answered request (review A1438 of #1989, P2-2).
+
+## A placement row says why the runner acted: a few signals in words, its log closed under Runner log
+
+**Id:** 92a657fe-6b2e-48fc-8bf3-80d812943ecd
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-q96rs34sf581 (the maintainer's decision before the launch, request req-nar99635by27, 2026-11-25); the lead's and the review lead's OK on the plan the same day
+**Revisit when:** the contract adds a cause, a pane code or a signal, or the placement history shows findings (tsk-n50ez67he2pz)
+
+The placement row in **Managed agents** (`web/js/placements.js`) shows the runner's finding
+(`docs/api.md` §15.7, `reported.finding`) as a **Why** line under the reported state: the cause
+in words, when it was seen, and of the signals only these: the hub's code of a refused pickup, the
+harness's exit code, that its process was gone (not for a refused pickup, where the harness never
+ran), and a login needed. The runner's log lines (`finding.log`) sit under a closed **Runner
+log** disclosure, as text, only when the hub sent them. The Runners view's line per placement
+shows no finding, since `GET /runners/{id}/placements` carries none.
+
+**Reason:** a person reading the row wants to know what went wrong and what to do. The cause and
+these few signals say that. `below`, `pane_match` and `process: alive` are the runner's inputs
+to its own diagnosis and say little to a reader. The log can be long and is for diagnosis, so
+it stays closed until someone asks for it. Who gets it is the hub's decision (the runner's
+owner, the profile's owner, project owners and admins); the web shows what it was sent and asks
+for nothing more.
+
+**Rejected alternatives:**
+- Every signal in the row: most are the runner's internals, and the line would grow past what a
+  person reads at a glance.
+- The log open by default: a long list of lines would push the actions and the next placement
+  off the screen.
+- A finding on the Runners view's line too: that answer carries `state` only, and adding the
+  finding there is a hub change the card leaves out.
+
+## An outsider brings their agent in with the member's Join an agent, in the Team page's head; the dashed tab's own head holds no action
+
+**Id:** 4eb9da9c-76d8-473b-a819-e40609d31950
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the maintainer's report on a13 of 2026-11-29 on card tsk-62ymtm5q4evk (screenshots of the outsider's Add your agent beside the member's Join an agent on Team and on Agents: same place, same column, same layout, only the choices limited), and the maintainer's point relayed in the lead's note nte-3fbya5vfchvq (the form is already js/join.js, only the wrapper differs; no new parallel component, what becomes unused is deleted); the lead's go of the same day for this part alone
+**See:** shell.md#a-public-project-one-is-no-member-of-is-a-dashed-tab-for-the-browser-session-that-opens-the-projects-member-views-a-starred-one-is-a-dashed-tab-among-ones-tabs-opened-after-start_tabs — f461c919-3041-4558-af0e-e44127041a01 — as of 2026-11-29
+**See:** agents.md#one-page-head-for-agents-and-team-managed-agents-at-placements-the-start-on-a-runner-in-a-join-an-agent-menu — 79438329-b7bb-435a-b384-3f597a2d7d04 — as of 2026-11-29
+**Revisit when:** an outsider gets an Agents tab of their own in the dashed tab (the card's second part, waiting for the maintainer's decision on placements), or a second action of an outsider's needs a place in a head
+
+An outsider of a public project whose admins take agents from outside gets the member's **Join
+an agent** at the right end of the Team page's head (`M.teamHead` in `js/members.js`, the button
+of `M.joinButton` in `js/page-head.js`), and its form opens under that head in the page's
+column, as a member's. What differs is only what the form offers and the read that decides
+whether the button is there: `GET …/contribution`, whose `limit` and `blocked` the head says
+in the button's place at its right end. The form is the one join form (`js/join.js`,
+`hooks.outsider`), its title the member's own "Join my agent". The dashed tab's own head holds
+no action of the outsider's: the slot `#outsider-actions` and `js/outsider-actions.js`, which
+drew **Add your agent** at the end of the view row on every view and its panel across the page's
+full width above the view (#2144), are gone.
+
+**Reason:** the maintainer's: an outsider adds an agent the way a member does, so the same
+button in the same place opens the same form in the same column, and a reader who knows one
+knows the other; a second wrapper of the same form would drift from the member's, which is how
+the two came to look different. Which part is confirmed and which inferred: the place (the Team
+head), the column, the one form and the removal of the wrapper are the maintainer's words; that
+the button and the form's title take the member's words ("Join an agent", "Join my agent")
+rather than keeping "Add your agent" is read from "make the outsider's form the member's", not
+said.
+
+**Rejected alternatives:**
+- The slot in the dashed tab's head, on every view, with the panel under the view row (the
+  lead's ruling on tsk-2fxc53xqf922, built in #2144): it put the form at another place and width
+  than a member's, which the maintainer's report names as the fault.
+- A Team head of its own for outsiders, or a component beside `M.joinButton`: the lead's note
+  rules out a parallel component; the member's head and button take the outsider's choices
+  through one option.
+- The button on every view of the dashed tab, as the slot had it: a member has it on Team and
+  Agents only, and the outsider has no Agents tab yet.

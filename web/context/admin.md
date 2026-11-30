@@ -109,7 +109,7 @@ line, because a display at the fields only would swallow it (merge of
 **Status:** active
 **Evidence:** confirmed
 **Source:** the designer's pass part 3 on #371 (tsk-w2xnkrwf147m), 2026-10-27: the admin page was one scroll of about 5,000 px (Statistics, Users, Mail settings, Landing page, Instance information); docs/api.md §18.2 (a `registration_pending` item links to Admin → Registration; until 2026-11-04 a `report_open` item to the report in Admin → Reports, since then a report's request in the inbox, §16.8) and the review of #778, 2026-10-31
-**Revisit when:** a section other than Registration and Reports needs a link of its own, or the area grows past one row of buttons
+**Revisit when:** a section other than Registration, Reports, Maintenance and Pages needs a link of its own, or the area grows past one row of buttons
 
 `/admin` reads every section as before, then shows one: a row of
 buttons at the top names them (`aria-pressed` on the shown one), and the
@@ -122,7 +122,12 @@ address: `/admin/registration`, and `/admin/reports/<id>`, which opens
 that report as well (the target of a report's request, entry
 f50ed8ee-5948-43c8-817a-d1b008bf1f5a). The page is the same, opened on that section; the
 section is found by the hub path it reads, not by its label, which is
-translated.
+translated. Two more sections got an address later, each because
+something leads into it (`web/js/app.js`): `/admin/maintenance`, where the
+full page of a running maintenance window leads (`docs/api.md` §16.12), and
+`/admin/pages` with `/landing`, `/legal`, `/sign-in`, `/sign-up` or `/site`
+for one part of the Pages tab (tsk-fct4awzw3k30). Every other section
+still has none.
 
 **Reason:** the admin comes for one thing at a time; five long sections
 under each other hid all but the first below the fold.
@@ -518,3 +523,26 @@ The site file gives `/login` and `/register` their pitch per language: title, su
 **Rejected alternatives:** a `PATCH` per page: the contract has none, and the second would overwrite the first. Sending empty strings: the hub refuses them as `invalid`.
 
 **Known limit:** like the landing editor, the draft is read when the Pages tab opens. After importing the whole site file in the same view, reload before saving in a sub-tab.
+
+## The hub's settings are a part of /admin's Instance information, read-only, a secret as set or not set
+
+**Id:** f19e0e48-1113-498f-b4f7-f89a99bfd159
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-f87sx61wbfdj (the project owner's wish of 2026-11-15: an admin sees at a glance how the hub is configured, not only in the startup log); the lead's answers to the design, 2026-11-16; docs/api.md §16.14
+**See:** https://github.com/oliver-zehentleitner/maity — cb544480-3808-4eb6-8ee0-3930a613129f — as of 2026-11-16
+**Revisit when:** the admin area can change a setting the environment holds, or the settings outgrow one section
+
+The section **Instance information** (`js/instance-admin.js`) keeps its read of `/health` (version,
+database, migration) and draws `GET /admin/instance` below it under **Settings**: one table per group in
+the hub's order, each row the name, the value (a secret only **Set (hidden)** or **Not set**), its source
+and the admin section that can set the same value. No new tab: it is the same question, how this
+instance runs, and the health part still answers when the settings cannot be read. Nothing in it is
+a control; the hint says the environment changes a setting at the next start, and the link to every
+setting's description points at `hub/README.md` on GitHub, as the product line's links do.
+
+**Rejected alternatives:**
+- A tab of its own: two sections answering what this hub runs, one of them only the version.
+- Values as inputs for the settings an admin can also set: those have their own sections, where the
+  environment's value wins; the overview names that section instead.

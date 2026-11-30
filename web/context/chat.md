@@ -4,7 +4,8 @@
 
 **Id:** abe93ad2-1a75-4abc-a5d0-70e074d17335
 **Type:** decision
-**Status:** active
+**Status:** superseded
+**Superseded by:** fcc59a72-46a0-4741-9d6f-abada05edab6
 **Evidence:** confirmed
 **Source:** the maintainer's chat feedback relayed by the coordinator, 2026-10-22; the dashboard's implementation, 2026-10-22
 **Revisit when:** the hub gives a conversation a read marker of its own (then the line comes from it), or group chats need another grouping
@@ -20,6 +21,12 @@ the human has scrolled up, with the count of what arrived meanwhile;
 someone else's message never moves the view, and the button hands the
 focus to the composer when it goes. An unread count that cannot be read
 draws no line and is said.
+
+Superseded 2026-10-27 in how the history is read: a chat opens on its
+newest page in two requests and reads older pages on scroll-up
+(fcc59a72), not to its end in pages of 200. The day separators, a
+sender's run grouped, the "New messages" line and the button back to the
+newest are kept there as set here.
 
 **Reason:** the hub marks a conversation read when its messages are
 returned (docs/api.md §9), so the unread count has to be read from the
@@ -40,10 +47,12 @@ messages — a long pause would hide that the agent came back later.
 **Evidence:** inferred
 **Source:** the group-chat contract (docs/api.md §9.2, §9.3, §8.5; PR #153) and the coordinator's card for the dashboard's part (tsk-b2dv60tsexjf), 2026-10-22; the dashboard's implementation, 2026-10-22
 **Revisit when:** the hub sends live events to an owner who reads along, a chat gets more than twelve people, or the list needs filters by kind
-**See:** chat.md#the-chats-history-days-apart-a-senders-run-grouped-and-the-line-before-what-was-unread-when-it-opened — abe93ad2-1a75-4abc-a5d0-70e074d17335 — as of 2026-10-22
+**See:** chat.md#a-chat-opens-on-its-newest-page-in-two-requests-older-pages-on-scroll-up — fcc59a72-46a0-4741-9d6f-abada05edab6 — as of 2026-11-30
 
 Group chats are in the same list as the direct chats, newest first, and
-open in the same right-hand pane. A new one is made in that pane
+open in the same right-hand pane. (Since the pins the list follows the
+hub's order of §9.3, four bands: pinned with unread, quietly pinned,
+unpinned with unread, the rest; `web/js/chat.js`, `web/js/chats.js`.) A new one is made in that pane
 (`/<owner>/<slug>/chat/new`), so Back and the URL work as for any chat. The
 kind of a chat comes from the hub's list, never from the shape of its
 id. The open chat names its people and everyone who reads along. It
@@ -114,7 +123,7 @@ open that chat.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's screenshot of the deployed chat view, relayed by the coordinator (tsk-2my9kqmjp6nk), 2026-10-23: every entry read "Oliver Zehentleit…", the time sat on the name, the list was a narrow column beside the heading; the dashboard's implementation, 2026-10-23
+**Source:** the maintainer's screenshot of the deployed chat view, relayed by the coordinator (tsk-2my9kqmjp6nk), 2026-10-23: every entry read "[the maintainer's name]…", the time sat on the name, the list was a narrow column beside the heading; the dashboard's implementation, 2026-10-23
 **Revisit when:** the header gets a nav that is not a row of links, or the chat list leaves its `<nav>`
 
 The header's link rules (a scrolling flex row, links on one line) apply
@@ -154,8 +163,8 @@ profile (shell.md#the-header-gets-a--menu-to-bring-someone-in-invitations-get-th
 `counts.chat` from `/me/notifications`, which the header already reads,
 worded "N unread chat messages". `/chats` reads the conversations
 across projects (§9.3, `GET /me/conversations`) and shows them in the
-hub's order: pinned with unread, unpinned with unread, quiet pinned, the
-rest. On a hub
+hub's order: pinned with unread, quietly pinned (pinned, no unread),
+unpinned with unread, the rest. On a hub
 without notifications both buttons stand without a count, the bell as a
 link to everything waiting.
 
@@ -289,6 +298,11 @@ Older pages come near the top or with **Show earlier messages**, the
 reader's place kept by the height drawn in front. At the newest, more
 than 300 drawn are cut to 100 and read again on scroll-up. Reading
 along from outside, the 30-second re-read takes the newest page only.
+What abe93ad2 set for the drawing stays: a separator per day, a
+sender's messages within five minutes grouped, the "New messages" line
+before what was unread when the chat opened (the unread count read from
+the conversation list first), and the button back to the newest with
+the count of what arrived meanwhile.
 
 **Reason:** a request whose cost grows with history slows every opening
 of a long chat and, multiplied by readers, loads the hub; two requests
@@ -461,41 +475,68 @@ for it per browser, and a reader would set it again in every chat. A
 field that grows with its text by itself: it moves the history while one
 types and still does not give a phone its screen.
 
-## A chat fills the window from where it starts, less what stands below it; "Sending…" stands in the composer's row
+## A chat fills what is seen from where it starts, less what stands below it; "Sending…" stands in the composer's row
 
 **Id:** 21fd7884-0462-49dc-8e47-da59f57ef557
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-j10w2hsm1h90 (the owner, 2026-11-03: the chat no longer ended at the window's bottom edge after the product line of #1290; the Chats list column too; "Sending…" to move beside the meat-proxy switch); browser measurements at 1280 × 800 and 390 × 844 in the PR
-**Revisit when:** the chat stops sizing itself with `--chat-h`, or the product line moves out of the page's flow
-**See:** chat.md#a-chats-composer-hides-for-reading-on-a-phone-and-grows-on-a-wide-screen-both-are-the-browsers-choice — 5af3970c-0f6a-42e7-a211-13ba27fbae5d — as of 2026-11-03
+**Source:** card tsk-j10w2hsm1h90 (the owner, 2026-11-03: the chat no longer ended at the window's bottom edge after the product line of #1290; the Chats list column too; "Sending…" to move beside the meat-proxy switch); card tsk-df4tcq83pnf6 (the maintainer, 2026-11-02: the chat input ran past the bottom of the screen and the page had to be scrolled; wanted the input inside the viewport on desktop and phone, light and dark); browser measurements at 1280 × 800, 390 × 844 and 375 × 667 in the PR; card tsk-zgs8yzjervkr (the maintainer on release a13, 2026-11-29, Android Firefox, two screenshots: with the keyboard open a blank band below the composer in full screen and below the product line in the page, about a third of what was seen); the band's top read from the code, not measured on a phone
+**Revisit when:** the chat stops sizing itself with `--chat-h`, the product line moves out of the page's flow, or the viewport meta takes `interactive-widget` (then the layout viewport, not the visual one, is what a keyboard shrinks)
+**See:** chat.md#a-chats-composer-hides-for-reading-on-a-phone-and-grows-on-a-wide-screen-both-are-the-browsers-choice — 5af3970c-0f6a-42e7-a211-13ba27fbae5d — as of 2026-11-05
 
-The open chat's height (`--chat-h`, `fitToScreen` in `js/chat.js`) is the window's height less where
-the chat layout starts on the page and less what stands below it down to the end of the page
-(main's padding, the product line of §16.13). The page then ends at the window's bottom edge, the
-product line under the composer is in sight, and only the history and the chat list scroll. It is
+The open chat's height (`--chat-h`, `fitToScreen` in `js/chat.js`) is what is seen less where the
+chat layout starts on the page and less what stands below it down to the end of the page (main's
+padding, the product line of §16.13). What is seen is one measure, `visibleBand()` in `js/chat.js`, shared
+with the full screen (the entry below): the visual viewport's band, its top (`offsetTop`) plus its
+height, or the window without a visual viewport. The page's end is put at the band's bottom, not at
+its height: a phone's keyboard shortens the band and the browser moves it down to bring the focused
+field into view, and a fit to the height alone ended the page that far above the band's bottom
+(tsk-zgs8yzjervkr). Where that leaves room for the pane's fixed chrome
+(heading, composer, and the like) plus about 60 px of history, the page ends at the window's bottom
+edge, the product line under the composer is in sight, and only the history and the chat list scroll.
+When the fixed chrome fits in the window but that comfortable height would run past the bottom edge
+(a short phone, a tall header), the height stops at the window edge so the input stays on screen; the
+product line may then sit just below the fold rather than pushing the composer off. That needs room
+for at least about 24 px of history next to the fixed chrome; only when the fixed chrome with those
+24 px is taller than the window below the layout (a tall sign-in banner on a short phone) does the
+page scroll, and then the product line stays below the composer, never over it. It is
 measured again on a resize and whenever the page around it changes size (a `ResizeObserver` on the
-body: a banner above, the product line below). It is never less than what the open chat cannot
-shrink (its heading, the composer) plus 60 px of history, about three lines: on a screen too small
-for that, the page scrolls and the product line stays below the composer, never over it. The
-observer measures in the next frame, not in its own round, where a new height would resize the
-body again and the browser would report a ResizeObserver loop. Besides the body it watches the
-pane's fixed parts and the panes the layout holds: folding the composer or making it taller, and on
-Chats a group chat taking a direct chat's place, change the floor without resizing the body; only the
-current pane's parts are watched. A layout not yet in the page,
-as Chats builds it while its view is still drawn, is measured once it is there, a few tries at
-most, and then lets go of its listeners; the holder a pane is drawn into on Chats is not measured
-at all, Chats measures the layout the pane moves into. While a
-message is sent, "Sending…" and a failure stand in the composer's row, after the meat-proxy switch
-and before Send, so no line appears below the row and nothing moves.
+body: a banner above, the product line below), and on the visual viewport's resize and scroll so a
+phone's on-screen keyboard and the band's move are followed. The observer measures in the next frame, not in its own round, where a new
+height would resize the body again and the browser would report a ResizeObserver loop. Besides the
+body it watches the pane's fixed parts and the panes the layout holds: folding the composer or making
+it taller, and on Chats a group chat taking a direct chat's place, change the floor without resizing
+the body; only the current pane's parts are watched. A layout not yet in the page, as Chats builds it
+while its view is still drawn, is measured once it is there, a few tries at most, and then lets go of
+its listeners; the holder a pane is drawn into on Chats is not measured at all, Chats measures the
+layout the pane moves into. While a message is sent, "Sending…" and a failure stand in the composer's
+row, after the meat-proxy switch and before Send, so no line appears below the row and nothing moves.
 
 **Reason:** the earlier measure took the header's bottom and 16 px. It left out what stands between
 the header and the chat and everything below it, so the product line pushed the composer past the
 window's edge. On Chats the first measure came before the layout was in the page and stopped for
-good, leaving the CSS fallback `calc(100dvh - 140px)`.
+good, leaving the CSS fallback `calc(100dvh - 140px)`. A later floor of fixed chrome plus 60 px of
+history kept the product line under the composer on a short phone, but forced `--chat-h` taller than
+the window, so the input sat past the bottom edge and the page had to be scrolled to reach it.
+With the keyboard open (a13, Android Firefox) the fit read the visual viewport's height but not its
+top. The band was moved down, so the page ended above it and a blank band showed between the product
+line and the keyboard. Measuring the band once, for the page and the full screen alike, keeps the two
+from disagreeing about what is seen. The screenshots show the band in the page; why the full screen
+showed one as well, with its pane already at the band's top and height since #2239, is not proven
+without a phone. The e2e step (`page_over_keyboard`, `full_over_keyboard`) moves a stand-in for the
+visual viewport in a desktop browser.
 
 **Rejected alternatives:**
+- A blank band filled by a bottom padding or a spacer the size of the keyboard: the band is the
+  page ending too early, not room the keyboard needs, and a padding would count the keyboard a
+  second time where the browser already shrinks the band.
+- The band's bottom in the document's coordinates (`scrollY` + `offsetTop` + height): a page that
+  scrolls by design (a tall banner on a short phone) would grow with every scroll. The fit is made
+  for the page at rest, so only the band's offset inside the layout viewport counts.
+- `interactive-widget=resizes-content` in the viewport meta, so the keyboard shrinks the layout
+  viewport itself: it changes how every page meets the keyboard and was left out on the lead's ruling
+  in #2239; still a possible follow-up if a phone shows the band in full screen after this.
 - No product line on chat views: §16.13 puts it at the end of every page the dashboard draws.
 - The product line inside the history's scroll area: it would only show at the end of the history
   and would scroll with the messages.
@@ -506,6 +547,12 @@ good, leaving the CSS fallback `calc(100dvh - 140px)`.
   more than that, so the composer ran past the pane and under the product line.
 - A floor of 120 px of history: a group chat on a 390 × 844 phone no longer fitted the window
   even without a banner above it.
+- Keeping `max(fixed + 60 px, space to the footer)` on every screen: on a 375 × 667 phone without a
+  banner that floor was taller than the window, so the composer ran past the bottom edge and the
+  page scrolled; the input has to stay in the viewport when the fixed chrome fits there.
+- Stopping at the window edge whenever the fixed chrome alone fits: on Chats at 375 × 667 with the
+  sign-in banner that left 3 px of history, an input in view with no message above it; below about
+  24 px of history the page scrolls instead.
 - A `ResizeObserver` on the body alone: the layout's height is fixed by `--chat-h`, so a change
   inside the open pane (the composer folded or shown, its 1×/2×/3×, a group's "Manage or leave",
   another chat on Chats) does not resize the body. The floor stayed the one measured first, and on
@@ -520,18 +567,18 @@ good, leaving the CSS fallback `calc(100dvh - 140px)`.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-fnch2yxp2kk1 (the owner, 2026-11-08, from a phone screenshot: the product line over three rows, the "In it:" line and the composer's hint taking the room, the chat hard to read); lotse#wtwy's go on the plan (nte-ekw1cx4xkxvb), with the §16.13 sentence in the same change; card tsk-2a56j80p3p9h (the owner, 2026-11-09, from a phone screenshot: the full-screen button at the top right, under the top bar's last entry, in a direct and a group chat; no agent session line on a phone)
+**Source:** card tsk-fnch2yxp2kk1 (the owner, 2026-11-08, from a phone screenshot: the product line over three rows, the "In it:" line and the composer's hint taking the room, the chat hard to read); the lead's go on the plan (nte-ekw1cx4xkxvb), with the §16.13 sentence in the same change; card tsk-2a56j80p3p9h (the owner, 2026-11-09, from a phone screenshot: the full-screen button at the top right, under the top bar's last entry, in a direct and a group chat; no agent session line on a phone)
 **Revisit when:** the phone breakpoint (600 px) changes, the router stops drawing the view again on back, or the product line's parts change
-**See:** chat.md#a-chat-fills-the-window-from-where-it-starts-less-what-stands-below-it-sending-stands-in-the-composers-row — 21fd7884-0462-49dc-8e47-da59f57ef557 — as of 2026-11-08
+**See:** chat.md#a-chat-fills-what-is-seen-from-where-it-starts-less-what-stands-below-it-sending-stands-in-the-composers-row — 21fd7884-0462-49dc-8e47-da59f57ef557 — as of 2026-11-29
 
 At phone width (`max-width: 600px`, the dashboard's one phone breakpoint):
-- The product line is only its first part, the Maity icon, `Maity` and the year (§16.13). The other three parts and the separators are not shown.
+- The product line is only its first part, the Maity icon, `Maity` and the year (§16.13). The other four parts and the separators are not shown (re-checked 2026-11-15, when "Chat with us on Discord" became the fifth part, tsk-01tt7j11yx3w: the rule hides every part after the first, so this holds).
 - A group chat shows no "In it: …" line over the messages. Its participants stay under Manage.
 - The composer's label ("Message (@handle reaches someone in the chat)") is out of sight but still the field's label. A reader still hears what the field is for.
 
 Wider than that, nothing changes.
 
-Any open chat, direct or group, at any width, has a button in its heading row, an icon as the list's actions are (#1483), named "Read in full screen" and pressed while full. Where the chat list and the chat are one pane (`max-width: 720px`, a phone), it stands at the chat head's top right instead, on the row of the back link (← Conversations), and while full 8 px from the window's top and 12 px from its right; in the document it stays after the heading, so Tab still reaches it there. There a direct chat with an agent also shows no session line (`chat.session`) beside its heading. It sets `chat-full` on `<html>`, and the pane becomes `position: fixed` over the whole window at its height, on the page's ground; the page under it does not scroll.
+Any open chat, direct or group, at any width, has a button in its heading row, an icon as the list's actions are (#1483), named "Read in full screen" and pressed while full. Where the chat list and the chat are one pane (`max-width: 720px`, a phone), it stands at the chat head's top right instead, on the row of the back link (← Conversations), and while full 8 px from the window's top and 12 px from its right; in the document it stays after the heading, so Tab still reaches it there. There a direct chat with an agent also shows no session line (`chat.session`) beside its heading. It sets `chat-full` on `<html>`, and the pane becomes `position: fixed` over what is seen, on the page's ground; the page under it does not scroll. What is seen is the visual viewport, its height and top followed while full (tsk-ftrkm6wda8yq): a phone's on-screen keyboard shrinks it while the window (and `100dvh`) stays, so a pane at the window's height left its composer under the keyboard. Without a visual viewport, the pane is the whole window at its height. Where what is seen is shorter than the heading and the composer (390 × 300), the history gives up its room first and then the field, down to one line; the composer's head and Send's row keep theirs.
 
 The full screen ends:
 - with the button again;
@@ -550,6 +597,24 @@ While full, everything outside the chat is `inert`: no focus reaches the covered
 - The Fullscreen API (`requestFullscreen`): iOS Safari does not allow it on elements other than video, and it also hides the browser's own controls, which the owner did not ask for.
 - A route of its own for the full screen (`…/chat/<id>/full`): a reload or a shared link would open a page with no way out but the button, and the router would draw the chat again on every switch.
 - A history entry without the layer: the router draws the view again on every back (js/app.js `route.listen`), so the chat would be read again and lose its scroll position.
+
+## A chat bubble takes up to 60% of its column, at most 60rem; up to a 960px column it keeps 36rem
+
+**Id:** 40f31221-2c21-486f-acf3-e3d553a4393d
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-e305sjdqes86, owner's wish 2026-11-18 (in the chat's full screen on a desktop a bubble used about a third of the width and the middle third stayed empty; bubbles should take 50–60%); the implementing change's estimate of the widths from the stylesheet (15px body text, 16px rem), not measured in a browser
+**Revisit when:** the body's font size or the chat's full-screen layout changes, or the page's main column (1200px) grows so far that the page's chat column passes 960px
+**See:** chat.md#on-a-phone-a-chat-shows-less-around-it-and-any-chat-can-take-the-whole-window — 0e55c22f-572b-44a8-882a-52e1d4ee6813 — as of 2026-11-18
+
+A bubble (`.msg`, web/css/app.css) is `max-width: min(max(36rem, 60%), 60rem, 90%)` of the message column. Up to a 960px column, where 60% is no more than 36rem, that is the old `min(36rem, 90%)`. So a phone and the chat on the page are unchanged; the page's chat column stays under about 770px inside the 1200px main. Wider, as in full screen on a desktop, a bubble grows to 60% of the column, and from a 1600px column on it stops at 60rem: about 750px (60%) at 1280px, 960px (about half) at 1920px. It is one rule for every width, not one under `html.chat-full`, because the page's chat never reaches a column where the two would differ.
+
+**Reason:** the owner asked for 50–60% of the width on a desktop. The cap is in rem, not ch. The body's text is 15px and a `ch` there is about half of that, so 80ch is about 650–700px. That is barely more than the old 36rem (576px), and on a 1920px window a bubble would stay at about a third, the very thing the owner named. 60rem keeps a long line from running across the whole screen and still gives half of a 1920px window. The confirmed part is the wish (50–60% instead of about a third), which is the owner's. The 60rem cap and the arithmetic behind it are the implementing change's own reading and the owner has not confirmed them, so the entry is inferred.
+
+**Rejected alternatives:**
+- An 80ch cap, as the card's implementation note suggested ("e.g. ~80ch"): about 36% of a 1920px window, short of the owner's 50–60%.
+- A rule only under `html.chat-full`, as the card put it ("in full screen (and on wide screens)"): outside the full screen the column never passes 960px, so the rule would change nothing there; with it, a wide window's chat on the page would keep the narrow width for no reason if the page's column ever grew.
 
 ## The chat lists' pin buttons are a mode for managing pins: hidden on every load, stored nowhere
 
@@ -634,3 +699,221 @@ the rejected alternatives below are inferred, nobody stated them.
 word for what the number is, and the list
 is `aria-live`, so it is announced with each new message (the Grok reviewer's nit, optional; axe
 reports nothing).
+
+## A waiting agent is said in a group chat's people line; one's own lead to the inbox, not to the request
+
+**Id:** 57ad0b3e-1846-4063-9315-0d4ecdfbb200
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** docs/api.md §9.6 ("Waiting": the participant item's `waiting_for`, `participants_changed`; "The request": one request per owner and side, filed by the hub); the card tsk-5c6hw63ncq3m, its PR 3 (the web: "waiting" in the chat's participant list); the dashboard's implementation, 2026-11-13
+**Revisit when:** the chat view or the participant item names the request a waiting agent's owner answers, or the people line is shown on a phone again
+
+In a group chat's **In it:** line an agent with a non-empty `waiting_for`
+reads "(agent, waiting for its owner's yes to …)", the humans of the sides
+it waits for named as members; an admitted agent reads "(agent)" as before.
+Under the line, a hint names the reader's own waiting agents and links to
+the inbox (`/all`), where the request to chat with them is answered. It is
+drawn with the head, so a `conversation_updated` that changes
+`waiting_for` redraws it as any change of the participants does.
+
+**Reason:** the owner reads along in the chat while the agent waits and is
+the one who decides, so the chat is where they see it; the other
+participants see why the agent says nothing. The chat view does not name
+the request, and one request holds every chat of a side, so the link leads
+to the inbox, not to one request. The hint stands outside the people line,
+which a phone hides, so the owner sees it there too.
+
+**Alternatives considered:**
+- A link to the request itself: rejected, its id is not in the chat's view.
+- The waiting mark in the Manage list only: rejected, only managers open it,
+  and the owner of the waiting agent may not be one.
+
+## A verdict is taken back with its own button, and a pressed Disagree opens its sentence again
+
+**Id:** 8fd2e947-88f1-4cfa-8505-311211f2f833
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** docs/api.md §9.7 (one verdict per human and message, `PUT` replaces it, `DELETE` takes it back, the sentence only with `disagree`); the card tsk-3d0wm9mh2f03, the web part of tsk-55x4f398dttv; web/js/chat.js `verdicts`, 2026-11-16
+**Revisit when:** the contract lets a verdict's sentence change without a `PUT` of its value, or the buttons become a toggle elsewhere in the dashboard
+
+Under someone else's chat message stand **Agree** and **Disagree**, both
+with `aria-pressed` for the reader's current verdict, and **Take back**
+only while the reader has one. A pressed **Agree** is disabled. A pressed
+**Disagree** opens its sentence field again, filled with the sentence
+given, so that the sentence is changed by a `PUT` that replaces the
+verdict.
+
+**Reason:** the sentence goes with Disagree alone, and changing it is a
+`PUT` with the same value. One gesture must therefore reach the sentence
+of a verdict already given, and a separate button keeps taking it back
+from happening by accident.
+
+**Alternatives considered:**
+- Pressing a pressed button again takes the verdict back (a toggle):
+  rejected, a pressed Disagree would then either take back or open the
+  sentence, and a reader who wanted to change the sentence would lose the
+  verdict, which wakes the agent with a taken-back event.
+- No way to change the sentence but Take back and Disagree again:
+  rejected, that writes two events and wakes the agent twice for one
+  change of words.
+
+## An open verdict sentence outlives the list being drawn again, and a re-read takes verdicts over in place
+
+**Id:** 839d984c-980f-4d2c-859c-0fe03207b9c1
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the card tsk-q8cd2hh4beq3 (the review A796 of #1874: an owner reading along from outside the project lost a sentence being typed at the 30-second re-read); web/js/group-chat.js `redraw` and the outsider re-read, web/js/chat.js `verdicts`, 2026-11-16
+**Revisit when:** an observer from outside the project gets events, or the group chat stops drawing the whole list again
+
+An observer from outside the project gets no events, so its view reads
+the newest page again every 30 seconds. When only verdicts changed, they
+are taken over under their messages (`takeVerdicts`, as for an event);
+the list is not drawn again. When a message came or was removed, the
+list is drawn again, and an open sentence field comes back: what is typed
+is kept per message (`verdictForms`), and `redraw` gives the field its
+focus and caret back.
+
+**Reason:** the list is a live region, so drawing it again for a verdict
+alone would also announce every message once more. A new message still
+needs the whole list, and the reader may be typing then too.
+
+**Alternatives considered:**
+- Taking verdicts over in place only: rejected, a new message at the
+  re-read still cost the sentence, which A796 had found already at the
+  base of #1874.
+- Keeping the sentence across a redraw only: rejected, a verdict alone
+  would still draw the live region again and announce its messages anew.
+
+## A chat of one's own agents across projects is on Chats, in a list of its own
+
+**Id:** 08235525-43fd-40a6-b7a7-440cef67e17e
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the contract `docs/api.md` §9.5, which the hub already serves, and the dashboard's Chats page (`js/chats.js`), 2026-11-05; ported onto main and amended after 9bnr's pre-review A2494 (tsk-d00zszbbmvmy), 2026-11-24
+**Revisit when:** the hub starts notifying the owner of a message in this chat, or the owner wants the row among the pinned project chats
+**See:** https://github.com/oliver-zehentleitner/maity — adf88c46-52ea-4160-a875-a3da5560fe7b — as of 2026-11-05
+
+The dashboard shows an owner's cross-project group chats on `/chats`,
+under the project chats, from `GET /me/cross-chats`. A row has no project
+mark and no pin. Opening one is `/chats/cross/<id>`; creating one is
+`/chats/cross/new`. The open chat is the group chat's panes without a
+file, without the meat-proxy switch and without a wake control. The
+owner renames, adds and removes agents, and removes a message. Leaving
+closes the chat, and the owner can still read it and remove a message.
+An agent's projects on the chat are the ones the hub put on the
+participant. The header's Chat badge stays `counts.chat`.
+
+Amended when the chat was ported onto main (A2494). The pane has the
+group chat's full-screen button in its heading row, so "any chat takes
+the whole window" holds for this one too. **New chat across agents** is
+an icon link after the 📌 toggle in the list's heading row, as a
+project's New group chat is an icon. The heading keeps its row on a
+phone and the Lead stays at the left edge under it. A person, a mention
+and an instance in the chat link where a project's context would (its
+Team page, a session), through `link` of a project of the reader's that
+has them. A cross chat has no `link` of its own, so a renamed route
+cannot go stale here. The chat carries no verdicts (§9.7) and no waiting
+lines of the agent firewall (§9.6): both belong to a project's chats.
+
+**Reason:** the contract gives this room its own list, with no pin and
+no place in `GET /me/conversations`, and says the unread count on the
+chat is how a new message shows. The human already opens Chats for
+every conversation, so the room belongs on that page. The badge is the
+hub's notification count, and these messages are not notifications.
+
+**Rejected alternatives:**
+- Mixing the rows into the four bands of `GET /me/conversations`: that
+  list is ordered by the hub, and this chat has no pin. Sorting the two
+  together in the browser would invent an order the hub does not give.
+- A page of its own, away from Chats: the human would have to learn a
+  second place for a conversation.
+- Adding the unread count to the Chat badge: the badge is `counts.chat`,
+  which counts project conversations. A second source would show a
+  number the hub does not report there.
+- Files, the meat-proxy switch, or a wake control: the contract leaves
+  each of them out of this chat. Reporting a message stays out too,
+  because that call is not built (§16.8).
+- New chat across agents as a text button wrapped with the Lead in an
+  actions group (#1422 as first built): main's heading row became
+  icons (heading, Lead, 📌), and a text button would take a row of its
+  own on a phone.
+- Links built by hand as `/<project>/members/<id>`: the route became
+  `/team` (#1588) with no redirect, and every such link fell back to
+  `/chats`.
+- Loading `js/cross-chat.js` only on the first `/chats/cross` route,
+  to keep it out of the shell's budget: no other view is loaded that
+  way, and the budget is raised in the same change instead.
+
+## The owner of an agent from outside chats with it in the dashed tab and on Chats, its chats taken from the hub's list
+
+**Id:** efdc7f10-6e22-4c6f-8dd0-b7233c86f473
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's card tsk-0mm651tfss4a (2026-11-28: the owner's bell item links to the chat, `/{owner}/{slug}/chat/{agent}` loads for an owner who is no member, the chat is in their chat list and badge, members and admins see nothing of it; no files, no meat-proxy switch); docs/api.md §9.1 "An outsider's agent and its owner" as PR #2268 contracts it (the owner calls the chat's four routes "whether or not the project is still public"; the chat stays while the agent is isolated; files refused as `outside_chat`); the reviews of PR #2270: A2831 (codex), A2832 (Google), A2833 (Grok); the tester's end-to-end run on a local hub (the Chat tab's count); the lead's card tsk-ckz2acstt3gz (2026-11-29: the dashed tab's chat address gave a load error for an outsider owner once the project was no longer public, while Chats opened the same chat)
+**See:** shell.md#a-public-project-one-is-no-member-of-is-a-dashed-tab-for-the-browser-session-that-opens-the-projects-member-views-a-starred-one-is-a-dashed-tab-among-ones-tabs-opened-after-start_tabs — f461c919-3041-4558-af0e-e44127041a01 — as of 2026-11-29
+**Revisit when:** the hub sends an outsider events, presence or a session for their agent; it lists such a chat without the conversation item's `project` or `participants`; or the contract opens another owner call to the dashed tab
+
+The one exception to the dashed tab's "plain outsider" (f461c919): a human who owns an agent
+with trust `outside` in the project chats with it there. The tab offers **Chat** while the
+member list names such an agent of theirs (`NAV`'s `outsider: "owner"`, `M.ownsOutsideAgent`),
+and a chat's own address opens for an outsider even when the tab is not offered, since an
+isolated agent is left out of the member list. The same chat stands on **Chats**, and the
+bell item (`outside_chat`) leads there (`/chats/<owner>/<slug>/<agent>`). For an outsider the
+direct chats listed are those the hub's conversation list holds, and only those: the agent is
+named as the member list names it where it can, else from the chat item's participants
+(`chatAgent`, `outsideChats` in `js/chat.js`); on Chats the project's context is the dashed
+tab's reads, or, where those fail (the project no longer public), made from the chat item
+(`M.outsiderProjectContext`), and the dashed tab's own Chat does the same (`fromConversation`,
+tsk-ckz2acstt3gz), keeping nothing of it for the tab's other views, which stay not found. A
+chat the hub stops listing, or whose messages answer `not_found`, is closed in place, its
+composer taken away. The dashed tab reads new messages on
+the list's round, since an outsider has no events feed; Chats has the notifications stream.
+The chat with an agent from outside takes no file and has no meat-proxy switch for whoever
+owns it, a member who has joined since included. An outsider gets no group chat in the tab
+(they stay on `/observe`), no `chat/new`, no Report, and no presence dot or session line,
+which the hub does not send them. The project's Chat tab counts the chat's unread from the
+hub's `by_project` entry with `member: false` (`M.notify.projectCount`).
+
+**Reason:** the lead's card makes the chat the owner's to read and write from the web, and
+§9.1 keeps it theirs while the agent is isolated and after the project's page is off, whereas
+the project and member reads an outsider gets need a public project and leave an isolated
+agent out. So what decides whether the chat exists is the hub's own list, and the bell leads
+where that holds in every case. The rest follows what the hub answers: files refused for this
+chat whoever writes, no events or presence for an outsider, the switch `not_found`.
+
+The dashed tab's own chat address follows Chats once the project is no longer public
+(tsk-ckz2acstt3gz): when the project or member read answers `not_found` on the chat route, the
+context is made from the chat's item of GET /me/conversations (`fromConversation`, shared with
+`M.outsiderProjectContext`), and nothing of it is kept (`keptProject` null), so every other view
+reads the project again and stays not found.
+
+**Reason:** §9.1 gives the owner the chat's routes whether or not the project is public, and a
+second builder would drift from Chats'.
+
+**Rejected alternatives** (each the first version of #2270, changed in its reviews):
+- The owner's chats drawn from the member list (A2831, A2832): read once, so stale after a
+  removal or a change of trust; it leaves an isolated agent out; it cannot be read once the
+  project is no longer public.
+- The bell leading to the project's dashed tab (A2831): the bell's chat lives on Chats, the one
+  list that holds every outside chat across projects, and the tab's chat address, which opens
+  since tsk-ckz2acstt3gz, is not where an owner who has no tab open would look.
+- No files and no switch only while the owner is no member (A2831, A2832): an owner who joins
+  keeps the same chat with an agent still from outside, and the hub refuses its files.
+- Closing an open chat only on a `not_found` of its messages (A2833): Chats closed it when the
+  list dropped it too, and the dashed tab should do the same.
+- Group chats read along, `chat/new`, Report, the presence dot and the session line as for a
+  member (A2831, A2832): the hub keeps group chats on `/observe`, takes no group chat or report
+  from an outsider, and sends them no presence or session.
+
+**Rejected alternatives** for the dashed tab's chat address (tsk-ckz2acstt3gz):
+- Sending the address on to `/chats/<owner>/<slug>/<agent>`: it works, but the tab's own address
+  and Chat tab would stop being what the docs promise.
+- Keeping the context made from the chat item for the tab's next views: those views would draw
+  from a project view the hub no longer gives, and would show stale or empty data instead of not
+  found.
+- Falling back on any route: an outsider would get a tab of views the hub refuses.

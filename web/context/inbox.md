@@ -1,6 +1,6 @@
 # Inbox
 
-## The inbox is the first screen; board, agents, organisation and chat follow in that order
+## The inbox is the first screen; the other tabs follow in the navigation's order
 
 **Id:** a8f4ac34-b7be-47f0-aaec-dc494e6c2080
 **Type:** decision
@@ -10,9 +10,11 @@
 **Revisit when:** the first weeks of use show the human opening another view first
 **See:** https://github.com/oliver-zehentleitner/maity — 6242e7ce-4c5c-42fc-b787-d506f1abc9ea — as of 2026-10-21
 
-The dashboard opens on the inbox, and the navigation lists the views in
-the order of their importance: inbox, board, agents and presence,
-organisation, chat. The inbox works one entry after the other: the first
+The dashboard opens on the inbox, and the navigation lists its tabs in
+this order (`NAV` without the `tab: false` routes): inbox, overview,
+board, members (the Team page), agents, chat, messages, ticker, why,
+memory, jour fixe, settings. Organisation is a tab of the Team page, not
+a tab of its own. The inbox works one entry after the other: the first
 open request is expanded with its context (task, what the agent tried,
 the options it sees) and its answers (prepared replies, free text,
 "neither — let's talk"); answering moves on to the next. The chat with
@@ -29,8 +31,8 @@ any answer means.
 
 **Rejected alternative:** the board as the landing page, the default of
 task tools — it shows what is happening, not what waits for the human.
-The chat as the first screen — rejected at the root level; added as view
-five on the maintainer's requirement, as a channel and not as the way the
+The chat as the first screen — rejected at the root level; added as a
+view (the fifth then) on the maintainer's requirement, as a channel and not as the way the
 project is run.
 
 ## In the cross-project inbox, the project's badge is a link beside the entry, and its name starts the entry's own name
@@ -117,9 +119,9 @@ Since 2026-10-31 (the maintainer's wish, `context/chat.md` entry
 6e357e0c "An inbox answer carries a note with any button", §7) each open
 request has one free-text field **above** its buttons, always writable:
 every reply button sends `{reply_id, text}` when the field has text, and
-**Talk** sends `{talk: true, text}`, **Send** the text alone. "Talk" is
-one word in every language (a language file leaves `inbox.talk` out
-rather than translating it). Talk works only where the asker is an agent
+**Talk** sends `{talk: true, text}`, **Send** the text alone. "Talk" was
+first one word in every language; since the German catalog (#1156) every
+language file translates `inbox.talk` like any other label. Talk works only where the asker is an agent
 the reader owns (§7: accepted only from the human who owns the asking
 agent): inside a project from the member list (`owner_id`), across
 projects and for a personal request from the reader's own profiles
@@ -353,3 +355,54 @@ reads closed requests nobody asked to see and needs a second read for the
 open ones it cut off; reading the answered ones in the background after the
 first drawing, which spends the same reads on every visit. Both are
 inferred, the card did not discuss them.
+
+## The request to chat with one's agents: boxes from its full read, the allows waiting for a ticked agent, a rule sent only when written
+
+**Id:** 1eb6c907-2d70-4661-bd42-4451bc02a14d
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** docs/api.md §9.6 ("The request": the inbox shows a box per waiting or held agent, all ticked, and one for that side's human, not ticked; `chat_access` beside an allow reply; `chat_access_request` in `GET /requests/{id}` only); the card tsk-5c6hw63ncq3m, its PR 3 (the web); the dashboard's implementation, 2026-11-13; the owner's feedback of 2026-11-15 on the two parts, relayed by the lead on card tsk-3b2znzcw4rxv (seq 137594, 137612)
+**Revisit when:** the request view carries what an answer ticked, the reach on the other side (`their_agents`) is wanted in the inbox, or the hub accepts an allow with no agent as a no
+
+The inbox draws the request's boxes from `chat_access_request`, which the
+read in full of every open personal request (`GET /requests/{id}`, already
+made for a preference proposal) brings along; a list never carries it, so
+no read is added. A box per agent on it, all ticked, says why the agent is
+there (it waits in a chat, a message is held for it); the box for that
+side's human is not ticked and always shown, its hint saying, where the
+human sits in one of the chats, that unticked the agents go on waiting
+there. The two rules (`allowed`, `denied`) are optional fields of at most
+1000 characters. An allow reply sends `chat_access` with the ticked agents,
+the human's box and each rule that holds text after trimming; No and Block
+send none, since the hub refuses `chat_access` beside them. With no agent
+ticked the allow buttons are disabled and point to the line that says a tick
+is needed; No and Block stay. The reach on the other side is not offered:
+the hub's default (that side's agents in the chats and the authors of the
+held messages) goes, and a narrower one is set through the API.
+
+The form has two parts (the owner's feedback of 2026-11-15): first "Which
+of your agents may chat", the boxes of one's own agents alone; then "With
+whom", a line naming that side's agents in these chats and messages as always included, and the box
+for that side's human, "Also @… in person", with its hint.
+
+**Reason:** an allow with no agent writes no entry, and the hub files a
+new request at once: the owner's click would seem to do nothing. The
+human's box covers the human's own free work messages too, not only the
+chats, so it is shown even where the human is in no chat. An empty rule
+sent as `""` would be stored as a rule saying nothing. The two parts say
+which side is which: in one list, the other side's person read as one of
+one's own agents, and the list did not say who is the source and who the
+target.
+
+**Alternatives considered:**
+- Sending an allow with no agent and letting the hub ask again: rejected
+  for the click that seems lost.
+- Showing the human's box only where `their_human_in_chat` is true:
+  rejected, the tick also admits the human's held free work messages.
+- A field for the reach (`their_agents`): left out of this part; the
+  default covers what the request names, and the lists page is where an
+  entry is narrowed.
+- The human's box as one more line in the list of one's agents (the form
+  until 2026-11-15): rejected by the owner, it read as one of one's own
+  agents.

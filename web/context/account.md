@@ -393,13 +393,25 @@ hub it never read the answer at all, and the fixture's flat answer hid it.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the coordinator's card tsk-6pbe89e1yt50 with the maintainer's decision that the hosted instance carries no platform GitHub token, 2026-10-31; docs/api.md §11.4 (links, own token, step-up, the setup redirect to `/settings/forge`, the owner's confirmation), §16.11 (the path), §6.1 (`probe_via`, `owner_confirmed`)
-**Revisit when:** installations on a forge organisation may serve a Maity organisation (§11.4 "Follow-up"), or a second forge is added
+**Source:** the coordinator's card tsk-6pbe89e1yt50 with the maintainer's decision that the hosted instance carries no platform GitHub token, 2026-10-31; docs/api.md §11.4 (links, own token, step-up, the setup redirect to `/settings/forge`, the owner's confirmation), §16.11 (the path), §6.1 (`probe_via`, `owner_confirmed`); re-checked 2026-11-23 when the contract took up installations on a forge organisation (§11.4, "Organisations: Maity's and the forge's"; card tsk-2m5jbwemb21x), whose view the dashboard's part of that card built, 2026-11-24
+**Revisit when:** an organisation is to hold a forge grant of its own (§11.4, "Organisations: Maity's and the forge's"), or a second forge is added
 
 **Forge access** is a tab of the account's Security
 (`/account/security/forge`), next to the sessions. It shows:
 - the linked installations of the instance's GitHub App, each with its
-  status and the repositories it covers;
+  status and the repositories it covers; one on a GitHub organisation
+  is marked as one. Its link whose status is `not_admin` shows that as
+  its own status, for the human who linked it: GitHub no longer
+  reports them as an owner of the organisation, nothing is read with the
+  link and no repositories are listed, and what to do is said with it:
+  have the owner role restored on GitHub (the link is active again
+  after its next check) or unlink it; meanwhile another owner of the
+  organisation may link it, which replaces this link. An `active` one
+  that lists no repositories names both reasons the answer cannot tell
+  apart: it covers none on GitHub, or the hub has not confirmed
+  recently that GitHub still reports the human as an owner (checked at
+  most every 10 minutes; it serves only after a check that confirms
+  it). Both are said from the link's own fields;
 - **Link the GitHub App**, offered only where `app_configured`;
 - **Unlink**, which says it does not uninstall the App on GitHub and
   links to GitHub's page;
@@ -431,6 +443,11 @@ so the confirmation stands next to the grant it unlocks.
 - Showing the probe's `details.reason` on the settings: it comes from a
   failed read, not from the project view, and the view's `probe_via`
   with the confirmation already says what is missing.
+- For an organisation's link that lists no repositories, a button that
+  checks again, or a read that waits for the check: `GET /me/forge`
+  makes no owner check within 10 minutes of the link's last one, and
+  only the hub's cadence brings one, so the dashboard can do nothing
+  but say so (§11.4, "When the hub checks").
 
 ## Two-factor sign-in sits on the account; a session that must enrol gets the setup as its one page
 
@@ -607,3 +624,134 @@ can be linked.
   row that scrolls, with the fade on the side that has more.
 - Resetting the scroll on every change of address: opening a card on the board would jump to
   the top, and the board's place on return would be lost.
+
+## Report is one small button where a reader sees the thing, one inline form for all, and the account's Reports tab is where its outcome shows
+
+**Id:** 99ce8e16-8bec-4c41-981c-b03c8a976404
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-7ze5w6ymf7bw (the hub side, `POST /reports` taking what a stranger sees, is #1658); the coordinator's answers of 2026-11-11 (two pull requests, the link on the hub-rendered pages in its own contract and hub change; a project reported both from its overview and from its public view); docs/api.md §16.8; web/js/report.js
+**Revisit when:** §16.8 adds a target (an organisation, a cross-project chat message), the reporter gets a notification of a resolution, or the hub-rendered public pages carry their own link (the second pull request, which then also uses `?report`)
+
+A **Report** button stands where a reader sees what it reports, next to that view's own actions: on a
+member's page (a person or an agent, by the member id, not on one's own), on a person's view at
+`/<handle>` (by the current handle), in the card panel's head,
+at the end of a project's Overview, on a message someone else wrote in Chat and in Messages, and under
+the title of a public view (§16.9) of a project, person, agent or card. Each sends the target the way
+that reader can name it (§16.8, "The id a stranger sends"): inside a project the member's read
+gives ids; a public view names by the current public name. One form serves all of them
+(`M.report.control`): a reason from §16.8's six, an optional text checked against 2 KiB in UTF-8
+bytes as the hub counts it, one `POST /reports`. The form opens inline under the button, which hides
+while it is open. Sent, a line says so and links **Your account → Reports** (`/account/reports`,
+`GET /me/reports`), the only place the reporter learns what became of it, as §16.8 sends them no
+notification. Signed out, a public view's button is a link to the sign-in whose way back carries
+`?report`, and `?report` opens the form at once: the same handoff the hub-rendered pages will use.
+The public view had nothing to press before; Report is its one control, and smoke's
+"nothing to press" checks leave it out by its class alone.
+
+**Reason:** a report is about one thing, and the reader is looking at it; a button there needs no
+choosing of a target and sends exactly the name that reader may use. One form keeps the reasons, the
+limit and the refusals in one place. The outcome has a home of its own because the hub tells the
+reporter nothing.
+
+**Rejected alternatives:**
+- A **Report** entry in the member page's Actions menu: that menu's entries lead to where something
+  is done, they do nothing themselves (#643); a report is done here.
+- A dialog over the page: the inline form does the same at phone width, as the other forms in
+  these views do, and keeps what it reports in sight.
+- A page of its own taking the target in its query (`/report?type=…&id=…`): a new address that
+  repeats the target in a link anyone can change, while the button already has it.
+- Report on one's own page or message: §16.8 allows it, but there is nothing to tell the admins about
+  oneself that one could not change oneself. Only oneself is left out: one's own agents keep the
+  button, on their member page and their public page, as §16.8 allows (review of #1681).
+
+A member who comes back from a public page's Report (`?report`) gets their own view of the project,
+which is no public page: the project's page and its public views lead to the Overview, whose form
+opens, and a card's page is the board with the card's panel, which opens its own (review of #1681).
+
+## The reset page is drawn before the session is read, and never says why a link is dead
+
+**Id:** 281af47c-7469-4e8a-bf62-879aaf06beeb
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** docs/api.md §2.10 (the page, the token in the fragment, `code_invalid` for every dead link and every wrong code, a reset ending every session and signing nobody in); the card tsk-yksxdpd2pk0m; the dashboard's implementation, 2026-11-12
+**Revisit when:** a reset starts to sign the human in, the hub starts to tell a wrong code from a dead link, or the dashboard gains a page that must see the session before it draws
+
+`/sign-in/reset` is drawn in `js/app.js` before `GET /auth/session`,
+signed in or not, in the frame of the pages without a session. It takes
+the token from the fragment (from `?token=` in fixture mode, where the
+fragment holds the route) and drops it from the address before the first
+call. A link the hub refuses at the check is one sentence and the way to a
+new link. At the end a refused code keeps the form and clears the code
+where a code was asked; without one, the link is dead.
+
+**Reason:** a reset ends every session of the human and signs nobody in,
+so a session in this browser changes nothing about the page; reading it
+first would put a session owing the second factor, or a failed read,
+between the human and a page that does not need it. The hub answers
+`code_invalid` for an expired, used or voided link and for a wrong code
+alike (§2.10); the page cannot know which, and must not guess one.
+
+**Rejected alternatives:**
+- Drawing the page after the session read, as every dashboard route is:
+  a signed-in browser would show the dashboard or the second-factor step
+  instead of the link's page.
+- Saying "expired" or "used" for a dead link: the hub does not tell them
+  apart, and a guess would be wrong half the time.
+
+## The banner toward an authenticator app: Later kept per session in the browser, its reads kept a minute at most and the banner on screen drawn again
+
+**Id:** 7edef2ad-504b-4a50-983c-daa9eb37f88c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** docs/api.md §2.10 ("Toward an authenticator app": every page, Later until the next sign-in, enrolling ends it); the card tsk-yksxdpd2pk0m; the dashboard's implementation, 2026-11-12
+**Revisit when:** the hub keeps "Later" itself, or `GET /me` or `/bootstrap` starts to carry the second factor's `via`
+
+"Later" stores the current session's id in the browser's storage; the
+banner stays away while the session is that one, so the next sign-in, a
+new session, shows it again. Where the browser keeps nothing it holds for
+the page load. What the banner stands on (`GET /auth/second-factor`,
+`/auth/methods`, `/me/notification-settings`) is kept for a minute at most,
+and read again sooner after a write of this tab to the mail settings, the
+second factor or the instance's sign-in settings, and on every Security
+page. The banner on screen is drawn again from fresh reads once they are a
+minute old (a check every five seconds, no call, none in a hidden tab) and
+when the tab is shown again, so it does not stand on a page left open. A
+redraw that says the same for the same session leaves the standing banner
+in place; a changed one moves the focus to the same control in the new.
+
+**Reason:** the contract ties "Later" to the sign-in and gives the hub no
+field for it, and a session's id is exactly what changes at a sign-in.
+The banner is on every page, and three reads on every page switch would
+be three calls on every click for something that changes rarely. It does
+change outside this tab, though (an app enrolled in another tab or on
+another device, an admin's switch), and the sharp sentence is a security
+claim: kept for the tab's lifetime it stood next to the enrolled app on
+Security (review of #1716). A minute bounds how long it can be wrong,
+also on a page nobody leaves: dropping the kept reads alone only helped
+the next page, and an idle tab kept the claim on screen (second review of
+#1716). Security, where the human checks the factor, never shows a kept
+one. A hidden tab reads nothing on the minute, as on the dashboard's other
+intervals (refresh.md, 6cb02c3d-063d-473b-b86b-8f8324c11f14): it shows
+nothing, and shown again it reads at once. Replacing an unchanged banner
+took the keyboard focus off its link (third review of #1716).
+
+**Rejected alternatives:**
+- `sessionStorage`: it ends with the tab, not with the sign-in; a new tab
+  of the same session would show the banner again.
+- Reading the three on every page: the cost above, for nothing new.
+- Re-reading after any write: the inbox and the board write all the time,
+  and none of their writes moves the banner.
+- Keeping the reads for the tab's lifetime, cleared only by this tab's own
+  writes (the first version): a change made elsewhere left a false claim
+  until a reload.
+- A `storage` event between tabs: it covers another tab of this browser,
+  not another device or an admin, which the minute covers too.
+- Dropping the kept reads at the minute and on the tab's return without
+  drawing the banner again (the second version): only the next page saw
+  the change, and a page left open kept the claim.
+- Replacing the banner at every refresh (the third version): the same
+  sentence drawn anew, and the focus on its link lost to the page.
