@@ -15,7 +15,8 @@ set, and a call naming another placement's file, or none, gets nothing. When the
 be read (the file missing, or not one scratchop would vouch for), the command starts with
 neither variable: a cluster directory without its password would be made with trust.
 
-Only the standard library: the module runs with `-I` on the agents' side.
+Imports only the standard library and maity modules that do the same (today `scratchop`, for
+the password holder): the module runs with `-I` on the agents' side.
 """
 
 from __future__ import annotations
