@@ -1834,6 +1834,55 @@ alternative; an edit that drops the check, or a new job that checks out `inputs.
 - Changing the steps only so that the scanner stops reporting them: the steps are already safe, and the reason would
   still be unwritten.
 
+## A pull request that changes migrations, locks or race tests also gets the MariaDB suites, hosted and advisory
+
+**Id:** 273d7464-1bcc-42f3-ae9d-435ffa21d002
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-wq507j34fthg, from the jour fixe of 2026-11-09 (round jfx-6h6k3m2q5sdg), and the team lead's order for it (a path filter in the workflow, not every pull request, main's runs as they are); the placement of the run, the path rules and advisory rather than in `ci-ok` are the implementing agent's, for the lead to confirm
+**Revisit when:** MariaDB faults still reach main through files the list does not name, the run is made a required check or moved into `ci-ok`, rented runners take pull requests again, or a hub pull request changes more than 300 files often
+**See:** process.md#mariadb-checks-main-after-every-ci-run-and-every-hour-not-every-pull-request-postgresql-and-sqlite-stay-in-the-gate — 75a2382c-6a3d-450d-873e-8aade80d6e3b — as of 2026-11-30
+**See:** process.md#the-mariadb-suites-check-out-only-a-validated-commit-of-main-and-a-test-holds-every-checkout-step-to-it — c4c37421-e251-4f98-840b-4754000692d9 — as of 2026-11-30
+**See:** process.md#only-a-push-to-main-goes-to-the-rented-runner-pull-requests-stay-hosted — 2f1a3417-3e68-4241-a9b2-c113b7d2b93b — as of 2026-11-30
+
+`.github/workflows/hub-mariadb-pr.yml` runs the two suites of `hub-mariadb.yml` (11.4 in full, the 11.8 subset) on a
+`pull_request` whose diff touches its `paths` list, on the pull request's merge commit as `ci.yml` checks it. The list
+is three kinds of file: the migrations (the whole `migrations/` directory, `tables.py` and the migration, schema and
+reserved-word tests); every module under `hub/src/maity_hub/` that calls `.with_for_update(` or `xact_lock(`, and the
+deadlock retry's test; and the race tests (`hub/tests/concurrency.py`, every test file that imports it, and those named
+for a race, a lock or concurrency); plus both MariaDB workflows. `tools/test_mariadb_pr_workflow.py` holds the list
+equal to what those rules find in the tree, so a new locking module fails the tools tests until it is listed, and holds
+the run's form: `pull_request` with `paths` only, a literal `ubuntu-*` runner in every job, no `self-hosted` and no
+repository variable anywhere, no cache, the default checkout without credentials, and the services, variables,
+timeouts and commands of `hub-mariadb.yml`'s jobs. It is not in `ci.yml` and not in `ci-ok`: advisory, read before
+asking for a merge. A PostgreSQL-only lock (`pg_advisory_xact_lock` in `shared_counts.py`) is not a reason: MariaDB
+keeps those counters per process.
+
+**Reason:** the faults that only MariaDB finds (a migration it refuses, InnoDB's deadlocks and snapshots under a lock,
+a race that SQLite serialises away) sit in these files, and on main they show up an hour after the merge, as a ci-red
+issue for the next author. The suite is the slowest, so it runs only where those faults live. A file of its own keeps
+the guarantee of `hub-mariadb.yml` (every checkout a commit of main, its own test) untouched, keeps a pull request's code
+off the rented runners (only what runs on main goes there) and out of any cache main's runs read, and keeps `ci.yml`'s
+run, which `tools/ci_watch.py` and `tools/coverage.sh` wait for to complete, as long as it was. Advisory because the
+entry above took MariaDB out of the gate for its length; putting it back for a part of the pull requests is the lead's
+call, not this card's.
+
+**Rejected alternatives:**
+- A `pull_request` trigger in `hub-mariadb.yml`: its `decide` refuses any commit outside main, its suites may run on the
+  self-hosted machine, and the checkout guarantee (and the code-scanning findings dismissed on it) would have to be
+  argued again; its report job would open ci-red issues for a pull request.
+- A job in `ci.yml` behind the `changes` job: `ci-ok` would need an exception, and `ci_watch.py` and `coverage.sh`
+  wait for the whole `ci` run, so every such pull request would wait up to 90 more minutes for its green report.
+- A reusable workflow shared with `hub-mariadb.yml`: `tools/test_mariadb_workflow.py` refuses a job that calls one,
+  since it cannot see the called workflow's checkouts; the copy is held equal by the new test instead.
+- Only the central lock helpers (`db.py`, `events.py`, `write_guard.py`): a short list, but a new `with_for_update` in
+  any other module would change locks without the run; the rule-derived list is longer and cannot go stale silently.
+- Every pull request that touches `hub/`: the lead asked for a filter, not every pull request.
+
+GitHub reads at most the first 300 changed files for a `paths` filter (its documentation), so a larger pull request
+may miss the run; that is inferred from the documentation and not seen here yet.
+
 ## Before the launch the contract says what runs, and nothing is built only to fulfil it
 
 **Id:** 55dd3656-2dbe-4c9b-bca6-5b3505545b92
