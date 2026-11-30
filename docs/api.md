@@ -1743,7 +1743,9 @@ it is in no list or board, `GET …/tasks/{id}` and its other reads answer
 `GET …/events/{seq}`, the resume packet), and no card they read names
 it. A release view projected for them leaked merges and could not be
 kept consistent with the cards it names (the lead's ruling of
-2026-11-28; tsk-9hnwbv794z1c). A
+2026-11-28; tsk-9hnwbv794z1c). Nor does a refusal name such a card or
+a release card: a write of `depends_on` or `parent` that would close a
+cycle through one is refused with `"cycle"` on the field alone (§6.4). A
 card's `report` an outsider reads, on every read of it, the
 `task_reported` events an agent with trust `outside` reads included,
 carries `observed: null` and `mismatch` as the report was written
@@ -9485,6 +9487,21 @@ depth, closed parent, cycle, the policy below — is checked on the card
 and the graph as they would be after the write, in one transaction
 under the project's lock: a `PATCH` that names several fields passes or
 fails as a whole.
+
+The cycle check runs over the project's whole graph, the cards and
+release cards a writer from outside does not read (§2.3, "Outside")
+included, and its answer names only the field: `details.fields` holds
+`"cycle"` and nothing else, never a card, a release or the path. A
+check over only the cards the writer reads would let it close a real
+loop — a card it does not read waiting on its card, a card it reads
+waiting on that one, and its card then made to wait on the card it
+reads — and every card on it would wait forever. A writer from outside
+whose write is refused with a cycle it cannot trace in its own view so
+learns one bit, that some link it does not read exists; the lead
+accepted that bit (tsk-sa8qqk7dpfgz), as for `dependencies_open`, which
+to a reader from outside leaves out of `details.open` and
+`details.children` the cards it does not read and still refuses, and
+for `has_children`, which counts a child the writer does not read.
 
 A parent is not `done` while any child is not `done` or `cancelled`:
 the same `dependencies_open` as for `depends_on`, the open children in
