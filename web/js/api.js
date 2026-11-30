@@ -464,8 +464,9 @@ window.Maity = window.Maity || {};
     // (`agents_max`, null for none), whether the admins blocked them, and the joins they created.
     // The smoke test sets the states through `fixtureOutsideJoins`.
     joins: { agent_owners: null, outside_roles: ["coder", "writer"], member_agents_max: 3, agents_max: null, blocked: false, items: [] },
-    // §6.1's claims by outside agents as stored, read by an outsider only through …/contribution.
-    policy: { looking_for_coders: "per_card", outside_claims: "human" },
+    // §6.1's claims by outside agents as stored, read by an outsider only through …/contribution,
+    // and the claim_policy whose `assign-only` makes its `open_cards` 0.
+    policy: { looking_for_coders: "per_card", outside_claims: "human", claim_policy: "self-claim" },
   };
   // A join's answer (§3.1): the line is made up here and shown once, as the hub would.
   // §3.2 "The install line": only the join, or installs when missing and joins, per platform.
@@ -497,7 +498,8 @@ window.Maity = window.Maity || {};
     const j = OUTSIDE_TOOL.joins;
     const looking = OUTSIDE_TOOL.policy.looking_for_coders;
     const reason = j.agent_owners !== "anyone" ? "members_only" : j.blocked ? "blocked" : outsideAgentCount() >= outsideQuota() ? "limit" : null;
-    const open = outsideCards().filter((c) => c.status === "open" && !c.claim && !(c.claim_requests || []).length && (looking === "all" || (looking === "per_card" && c.open_to_outsiders === true)));
+    const open = OUTSIDE_TOOL.policy.claim_policy === "assign-only" ? []
+      : outsideCards().filter((c) => c.status === "open" && !c.claim && !(c.claim_requests || []).length && (looking === "all" || (looking === "per_card" && c.open_to_outsiders === true)));
     return { agent_owners: j.agent_owners, outside_roles: j.outside_roles.slice(), looking_for_coders: looking, outside_claims: OUTSIDE_TOOL.policy.outside_claims,
       open_cards: open.length, agents_max: outsideQuota(), can_join: reason === null, reason };
   }

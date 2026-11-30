@@ -19660,10 +19660,30 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(crCard("tsk-req01").querySelector(".claim.requested") && /^Claim requested by @asker#k2y8, waiting for a confirmation · /.test(line)
         && !crCard("tsk-req01").querySelector(".claim-request-actions"),
       "claim request: the board card says who asks, from which instance, and since when, with no Confirm on the board itself " + line);
-      // Open to outsiders (§6.1 per_card, the project's default): an open card nobody holds with the mark, not one without.
-      expect(crCard("tsk-req01").querySelector(".badge.card-outsiders") && text(crCard("tsk-req04").querySelector(".badge.card-outsiders")) === "Open to outsiders"
+      // Open to outsiders (§6.1 per_card, the project's default): an open card nobody holds nor asks for, with the
+      // mark; not one without it, and not the marked tsk-req01 a request waits on (open_cards counts none such).
+      expect(!crCard("tsk-req01").querySelector(".badge.card-outsiders") && text(crCard("tsk-req04").querySelector(".badge.card-outsiders")) === "Open to outsiders"
         && !crCard("tsk-req02").querySelector(".badge.card-outsiders"),
-      "claim request: an open card marked open to outsiders carries the badge, an unmarked one none");
+      "claim request: an open card marked open to outsiders carries the badge, an unmarked one and a pending one none");
+      // The project's policy (§6.1): under claim_policy assign-only and under looking_for_coders off no card is
+      // claimable by an outsider's agent, so none carries the badge; read anew from #/all (no kept project).
+      {
+        const fxPol = fx["maity/project.json"].policy;
+        const badgedHere = async () => {
+          await go("#/all"); await go("#/maintainer/maity/board"); for (let k = 0; k < 8; k++) await tick();
+          return main.querySelectorAll("article.card").filter((a) => /^tsk-req0/.test(a.attrs["data-card"]) && a.querySelector(".badge.card-outsiders")).map((a) => a.attrs["data-card"]);
+        };
+        const seenHere = {};
+        fxPol.claim_policy = "assign-only";
+        seenHere.assignOnly = await badgedHere();
+        fxPol.claim_policy = "self-claim";
+        fxPol.looking_for_coders = "off";
+        seenHere.off = await badgedHere();
+        fxPol.looking_for_coders = "per_card";
+        seenHere.perCard = await badgedHere();
+        expect(JSON.stringify(seenHere) === '{"assignOnly":[],"off":[],"perCard":["tsk-req04"]}',
+          "claim request: no badge under assign-only or off, the marked open card under per_card " + JSON.stringify(seenHere));
+      }
       // The panel: Confirm and Decline under the claim line, the decline's reasons the contract's three.
       await go("#/maintainer/maity/tasks/tsk-req01"); for (let k = 0; k < 8; k++) await tick();
       const crPanel = () => main.querySelector(".card-panel");
@@ -19697,9 +19717,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         btn(crActions(), "Confirm").click(); for (let k = 0; k < 8; k++) await tick();
         crSaid.push(main.querySelectorAll(".send-status.failed").map((e) => text(e)).find((t) => t.startsWith("Not confirmed:")) || "");
       }
+      // The same not_found while the board cannot be read again: the refusal, then the failed read in words of its
+      // own, never that the board shows the card now (review A2978).
+      M_.api.post = crRefuse("not_found", 404, {});
+      await go("#/maintainer/maity/tasks/tsk-req03"); for (let k = 0; k < 8; k++) await tick();
+      const crGet = M_.api.get;
+      M_.api.get = (p, o) => (/\/tasks\?status=/.test(p) ? Promise.reject(new M_.api.ApiError("the hub is away", 500, p, "internal", {})) : crGet(p, o));
+      btn(crActions(), "Confirm").click(); for (let k = 0; k < 8; k++) await tick();
+      M_.api.get = crGet;
+      const unreadSaid = main.querySelectorAll(".send-status.failed").map((e) => text(e)).find((t) => t.startsWith("Not confirmed:")) || "";
+      expect(unreadSaid === "Not confirmed: The hub found no such waiting request on this card: it was settled meanwhile, or the card is no longer readable to you."
+        + " The board could not be read again and may still show the old card: the hub is away",
+      "claim request: a refusal whose board read fails says the failed read apart and claims no current board " + JSON.stringify(unreadSaid));
       M_.api.post = crPost;
       expect(JSON.stringify(crSaid) === JSON.stringify([
-        "Not confirmed: This claim request no longer waits; the board now shows the card as it is.",
+        "Not confirmed: The hub found no such waiting request on this card: it was settled meanwhile, or the card is no longer readable to you.",
         "Not confirmed: The card is no longer open, or someone holds it, so the hub declined the claim.",
         "Not confirmed: The outsider's agents already hold or wait for as many cards as the project allows (2), so the hub declined the claim.",
         "Not confirmed: Only those who confirm this project's claims from outside can do this, never the owner of the agent that asks.",
@@ -19709,6 +19741,31 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       await go("#/maintainer/maity/tasks/tsk-req05"); for (let k = 0; k < 8; k++) await tick();
       expect(!crActions() && crPanel() && crPanel().querySelector(".claim.requested"), "claim request: the requesting agent's owner sees the request and no Confirm or Decline");
       const ownSaid = await M_.api.post("/projects/maintainer/maity/tasks/tsk-req05/claim/confirm", { request_id: "clr-test0005" }).then(() => "confirmed", (e) => e.details.reason);
+      // A requesting agent the member list does not know (a switch within the project keeps the list of the last
+      // drawing, which predates its join): its owner is unknown, so no Confirm or Decline, until the list, read
+      // again by the board, names it (review A2978).
+      {
+        await go("#/maintainer/maity/board"); for (let k = 0; k < 8; k++) await tick();
+        const late = JSON.parse(JSON.stringify(fxMembers.find((m) => m.id === "agt-asker")));
+        fxMembers.push(Object.assign(late, { id: "agt-late", handle: "late", name: "visitor/late", display_name: "Late" }));
+        fxTasks.push(card("tsk-req06", { claim_requests: asking(6, "agt-late") }));
+        let release = null;
+        const held = new Promise((r) => { release = r; });
+        const lateGet = M_.api.get;
+        // The page's own read of the list answers without the agent (as a list kept from before its join would),
+        // the board's read again waits until release.
+        let rosterReads = 0;
+        const stale = (answer) => Object.assign({}, answer, { items: answer.items.filter((m) => m.id !== "agt-late") });
+        M_.api.get = (p, o) => (/^\/projects\/maintainer\/maity\/members$/.test(p)
+          ? (++rosterReads === 1 ? lateGet(p, o).then(stale) : held.then(() => lateGet(p, o))) : lateGet(p, o));
+        await go("#/maintainer/maity/tasks/tsk-req06"); for (let k = 0; k < 8; k++) await tick();
+        const before = { panel: !!crPanel(), asked: !!(crPanel() && crPanel().querySelector(".claim.requested")), actions: !!crActions(), rosterReads };
+        release(); for (let k = 0; k < 8; k++) await tick();
+        M_.api.get = lateGet;
+        const after = { actions: !!crActions(), confirm: !!(crActions() && btn(crActions(), "Confirm")) };
+        expect(before.panel && before.asked && !before.actions && before.rosterReads === 2 && after.actions && after.confirm,
+          "claim request: with the asking agent unknown to the member list, no Confirm or Decline until the list read again names its owner " + JSON.stringify({ before, after }));
+      }
       // The fixture hub's checks, in the hub's order: the body, the confirmer, the request, then the reason.
       const fxSay = (p, b) => M_.api.post(p, b).then(() => "ok", (e) => e.code + ":" + JSON.stringify(e.details));
       const fxChecks = [await fxSay("/projects/maintainer/maity/tasks/tsk-req03/claim/confirm", { request_id: "clr-test0003", reason: "declined" }),
@@ -19736,9 +19793,32 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(allRows.length === 1 && allRows[0].querySelector(".project-label") && (allRows[0].querySelector("a.claim-card").getAttribute("href") || "").replace(/^#/, "") === "/maintainer/maity/tasks/tsk-req03",
         "claim request: the inbox of all projects lists it with its project's badge " + JSON.stringify(allRows.map((r) => [text(r), r.querySelector("a.claim-card") && r.querySelector("a.claim-card").getAttribute("href")]))
         + " " + text(main.querySelector(".claim-requests-box")));
+      // A card read that fails for a moment (a 500) may hide a request that still waits: no row for it, and the box
+      // says the list is incomplete; a card no longer readable or gone (404) leaves its row out without a word
+      // (review A2978). aria-busy is "false" once the reads are in.
+      {
+        const inGet = M_.api.get;
+        const failWith = (status, code) => { M_.api.get = (p, o) => (/\/tasks\/tsk-req03$/.test(p) ? Promise.reject(new M_.api.ApiError("card read failed", status, p, code, {})) : inGet(p, o)); };
+        const look = async () => {
+          await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
+          const box = main.querySelector(".claim-requests-box");
+          return { rows: main.querySelectorAll(".claim-requests li.claim-entry").length, busy: box ? box.getAttribute("aria-busy") : null,
+            said: box ? (box.querySelectorAll(".send-status.failed").map((e) => text(e))[0] || "") : null, empty: !!main.querySelector("ol.entries li.empty") };
+        };
+        failWith(500, "internal");
+        const transient = await look();
+        failWith(404, "not_found");
+        const gone = await look();
+        M_.api.get = inGet;
+        const fine = await look();
+        expect(transient.rows === 0 && transient.busy === "false" && !transient.empty
+          && transient.said === "Not every card behind the claim requests waiting for you could be read, so this list may lack some: card read failed"
+          && gone.rows === 0 && gone.said === "" && gone.busy === "false" && fine.rows === 1 && fine.said === "" && fine.busy === "false",
+        "claim request: a transient card read failure says the list is incomplete, a gone card is left out silently " + JSON.stringify({ transient, gone, fine }));
+      }
       // Back as before.
       fx["notifications.json"].items = fxN.filter((x) => x.seq !== 99901 && x.seq !== 99903);
-      fx["maity/members.json"].items = fxMembers.filter((m) => m.id !== "agt-asker" && m.id !== "agt-mine");
+      fx["maity/members.json"].items = fxMembers.filter((m) => m.id !== "agt-asker" && m.id !== "agt-mine" && m.id !== "agt-late");
       fx["maity/tasks.json"].items = fxTasks.filter((t) => !/^tsk-req0/.test(t.id));
     }
     // Open to outsiders in the dashed tab (§6.1, §6.4): an outsider reads no policy, so the board takes
@@ -19760,9 +19840,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       pol.looking_for_coders = "all";
       seen.all = await badged();
       pol.looking_for_coders = "per_card";
+      t001.open_to_outsiders = true;
+      // Not claimable now (review A2978): a request waits on it, the project is assign-only (open_cards 0), or the
+      // contribution answer is not known (a failed read): no badge.
+      t001.claim_requests = [{ id: "clr-test0099", member_id: "agt-x", instance: "p4tz", requested_at: "2026-11-26T10:00:00Z" }];
+      seen.pending = await badged();
+      delete t001.claim_requests;
+      pol.claim_policy = "assign-only";
+      seen.assignOnly = await badged();
+      pol.claim_policy = "self-claim";
+      const olGet = M_.api.get;
+      M_.api.get = (p, o) => (/\/contribution$/.test(p) ? Promise.reject(new M_.api.ApiError("contribution read failed", 500, p, "internal", {})) : olGet(p, o));
+      seen.unread = await badged();
+      M_.api.get = olGet;
+      seen.again = await badged();
       delete t001.open_to_outsiders;
-      expect(JSON.stringify(seen) === '{"unmarked":[],"marked":["tsk-t001"],"off":[],"all":["tsk-t001"]}',
-        "outsider: the board marks the open cards open to outsiders' agents as the project's looking_for_coders says " + JSON.stringify(seen));
+      expect(JSON.stringify(seen) === '{"unmarked":[],"marked":["tsk-t001"],"off":[],"all":["tsk-t001"],"pending":[],"assignOnly":[],"unread":[],"again":["tsk-t001"]}',
+        "outsider: the board marks the open cards an outsider's agent may claim now, as the contribution answer says " + JSON.stringify(seen));
     }
     // An agent's public page stays its page, signed in too, and reports by its global name.
     await go("#/stranger/agents/overview"); for (let k = 0; k < 4; k++) await tick();

@@ -1616,8 +1616,8 @@
     "text": "0b363577fff879d2"
   },
   "board.claim_request.gone": {
-    "en": "9141372ce0a46364",
-    "text": "aa21fae2a86482fb"
+    "en": "55e9888d7704a840",
+    "text": "aa198d36d703982d"
   },
   "board.claim_request.recheck.gone": {
     "en": "8b926b9a9d5e87d9",
@@ -1886,6 +1886,10 @@
   "board.place.stale": {
     "en": "b0896ff81522218d",
     "text": "dd31c8afadf0004c"
+  },
+  "board.place.stale_unread": {
+    "en": "ad8bb779629b71a7",
+    "text": "ce1b3fc46c41f7b1"
   },
   "board.place.top": {
     "en": "1fc1000a77777a7b",
@@ -2182,6 +2186,10 @@
   "board.sign.saved": {
     "en": "e3f8dfab78de4f34",
     "text": "44032f93ca5f2073"
+  },
+  "board.stale_not_refreshed": {
+    "en": "9e116b8465ca379e",
+    "text": "88499d8940044918"
   },
   "board.status.blocked": {
     "en": "7b92de7d08814ff2",
@@ -6246,6 +6254,10 @@
   "inbox.claims.hint": {
     "en": "ff754837544912da",
     "text": "b7e9a6bc9e286199"
+  },
+  "inbox.claims.incomplete": {
+    "en": "c3226fe514f6b6e8",
+    "text": "2eba8c553d7f9059"
   },
   "inbox.claims.row": {
     "en": "321e8a1750d57af6",

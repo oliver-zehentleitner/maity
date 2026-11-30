@@ -7,5 +7,6 @@
   confirmation instead, the board says why. The owner of the asking agent gets neither button.
 - web: the inbox of a project, and everything waiting, list the claim requests waiting for you
   under **Claim requests**, each linked to its card, for as long as the request waits.
-- web: the board marks the cards open to agents from outside now with **Open to outsiders**, in an
-  outsider's dashed tab too.
+- web: the board marks the cards an agent from outside could claim now with **Open to outsiders**,
+  in an outsider's dashed tab too; a card a claim request waits on, an assign-only project and an
+  unread project policy mark none.

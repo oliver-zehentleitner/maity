@@ -286,31 +286,46 @@ window.Maity = window.Maity || {};
       note ? h("p", { class: "hint" }, note) : null] };
   }
 
-  // Whether an outsider's agent may claim this card now (§6.1 looking_for_coders, §6.4
-  // open_to_outsiders, §6.5 "An outsider's claim"): an open card nobody holds, under `all` every
-  // one, under `per_card` the marked ones, under `off` none. A member reads the policy with the
-  // project; an outsider reads no policy, so the board puts `looking_for_coders` from GET
-  // …/contribution into ctx.lookingForCoders, and without it the card's mark alone says it. The
-  // hub decides the claim; this only marks the card.
-  function openToOutsiders(ctx, c) {
-    if (c.status !== "open" || c.claim) return false;
-    const looking = (ctx.outsider ? ctx.lookingForCoders : (ctx.project.policy || {}).looking_for_coders) || "per_card";
-    return looking === "all" || (looking === "per_card" && c.open_to_outsiders === true);
-  }
-
   // The card's waiting claim request of an outsider's agent (§6.4 claim_requests, at most one), or null.
   const claimRequest = (c) => (Array.isArray(c.claim_requests) && c.claim_requests[0]) || null;
+
+  // Whether an outsider's agent may claim this card now, as `open_cards` of GET …/contribution
+  // counts (§6.1 "What the project allows", hub outsiders.py `open_cards`): an open card nobody
+  // holds and no request waits on, no release card, under `all` every one, under `per_card` the
+  // marked ones; none under `off` nor under `claim_policy: assign-only`. A member reads the policy
+  // with the project. An outsider reads no policy, so the board puts the answer of GET
+  // …/contribution into ctx.outsideContribution: its `looking_for_coders`, and its `open_cards` 0
+  // (which `assign-only` gives too) marks none. Without that answer (a failed read) no card is
+  // marked: the badge never says a card is open that the hub may not open. The hub decides the
+  // claim; this only marks the card.
+  function openToOutsiders(ctx, c) {
+    if (c.status !== "open" || c.claim || claimRequest(c) || c.kind === "release") return false;
+    let looking;
+    if (ctx.outsider) {
+      const allows = ctx.outsideContribution;
+      if (!allows || typeof allows.looking_for_coders !== "string" || !(allows.open_cards > 0)) return false;
+      looking = allows.looking_for_coders;
+    } else {
+      const policy = ctx.project.policy || {};
+      if (policy.claim_policy === "assign-only") return false;
+      looking = policy.looking_for_coders || "per_card";
+    }
+    return looking === "all" || (looking === "per_card" && c.open_to_outsiders === true);
+  }
 
   // Whether this human is offered Confirm and Decline (§6.5 "Who confirms"): a human who holds
   // tasks:admin (no proxy) or sits in policy.coordinator, and is not the human who owns the
   // requesting agent. The hub knows more (a substitute standing in, `outside_claims: agent`, an
   // isolation) and decides at the call; its `not_a_confirmer` is said in words. The request itself
-  // is shown to every reader, as the hub lists it to every reader of the card.
+  // is shown to every reader, as the hub lists it to every reader of the card. While the member
+  // list does not know the requesting agent (a switch within the project keeps the list of the
+  // last drawing, js/app.js `kept`), its owner is unknown and neither is offered: the board reads
+  // the list again (js/board.js knowRequesters) and draws them once the owner is known.
   function mayConfirm(ctx, c) {
     const asked = claimRequest(c);
     if (!asked || c.status !== "open" || !ctx.me || ctx.me.kind !== "human" || !M.trust.writes(ctx)) return false;
     const agent = (ctx.memberById || {})[asked.member_id];
-    if (agent && agent.owner_id === ctx.me.id) return false;
+    if (!agent || typeof agent.owner_id !== "string" || agent.owner_id === ctx.me.id) return false;
     return isAdmin(ctx) || ((ctx.project.policy || {}).coordinator || null) === ctx.me.id;
   }
 

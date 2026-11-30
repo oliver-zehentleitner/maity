@@ -398,6 +398,17 @@ there.
 Known limit: a claim request whose item is older than the newest 50 `inbox`
 items of the project is not listed here; the bell and the card still show it.
 
+A card read that fails tells two things apart (review A2978 of #2312): a
+`not_found` or `forbidden` (the card gone, or no longer readable to this human)
+makes no row and no word, since no request waits there for them; any other
+failure (the network, a 5xx, a 429) may hide a request that still waits, so the
+rows that were read stay, the box says the list may be incomplete, and the
+list's "No open requests" is left out as it is under a row. The box
+carries `aria-busy` until its reads are in, so neither a reader nor the browser
+test takes an empty box for an answer before then. Rejected: every failed read
+as an absent row, the first version, which said "No open requests" with a
+request waiting behind one failed read.
+
 ## The request to chat with one's agents: boxes from its full read, the allows waiting for a ticked agent, a rule sent only when written
 
 **Id:** 1eb6c907-2d70-4661-bd42-4451bc02a14d
