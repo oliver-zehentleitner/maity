@@ -19247,14 +19247,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         "own runner (outsider): their agent here from outside starts again by its id, the list's row without instances blocking nothing "
         + JSON.stringify([rsMineWhy, rsMineSaid, rsSent]));
       expect(rsKeptOpt && rsKeptOpt.disabled, "own runner (outsider): their agent kept as a member is not offered for a start");
-      // Chosen all the same, it is refused before anything is sent.
-      await rsOpen();
-      await rsOn();
-      await rsChoose(rsKept.id);
-      const rsKeptSentBefore = rsSent.length;
-      await rsSubmit();
-      expect(rsSent.length === rsKeptSentBefore && ojSaid().includes(M_.t("join.runner.own_agents")),
-        "own runner (outsider): their agent kept as a member is refused at Start, nothing sent " + ojSaid());
+      // Chosen all the same, it is refused before anything is sent, in the words of what an outsider starts there
+      // (review A2931): both choices named, not the member's "only an agent not in this project yet". Once
+      // chosen after the runner is on, once chosen before it is turned on.
+      const rsKeptSaid = [];
+      for (const before of [false, true]) {
+        await rsOpen();
+        if (before) { await rsChoose(rsKept.id); await rsOn(); } else { await rsOn(); await rsChoose(rsKept.id); }
+        const sentBefore = rsSent.length;
+        await rsSubmit();
+        rsKeptSaid.push([rsSent.length === sentBefore, ojSaid()]);
+      }
+      const rsOutsideWords = "Not placed on the runner: On your runner you start an agent of yours that is not in this project yet, "
+        + "or your agent already here from outside; the others join by a line.";
+      expect(rsKeptSaid.every(([none, said]) => none && said === rsOutsideWords),
+        "own runner (outsider): their agent kept as a member is refused at Start, nothing sent, both choices said " + JSON.stringify(rsKeptSaid));
       // The hub's refusals in an outsider's words.
       const rsWords = [];
       for (const [err, want] of [[new M_.api.ApiError("Not found", 404, "/projects/stranger/tool/placements", "not_found"), M_.t("outsider.join.closed")],

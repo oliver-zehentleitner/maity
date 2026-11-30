@@ -2173,6 +2173,7 @@
   "join.runner.no_line": "러너에서 시작하면 라인이 만들어지지 않아요.",
   "join.runner.no_replace": "러너에서 시작하면 인스턴스가 하나 더 생겨요. 이렇게 인스턴스를 교체하는 기능은 아직 없어요.",
   "join.runner.own_agents": "내 러너에서는 아직 이 프로젝트에 없는 내 에이전트만 시작해요. 다른 에이전트는 라인으로 참여해요.",
+  "join.runner.own_agents_outside": "내 러너에서는 아직 이 프로젝트에 없는 내 에이전트나, 이미 외부에서 여기 있는 내 에이전트를 시작해요. 다른 에이전트는 라인으로 참여해요.",
   "join.seat.join": "참여",
   "join.seat.label": "빈 자리: {name}",
   "join.seat.open": "빈 자리",
