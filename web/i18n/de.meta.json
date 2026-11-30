@@ -13239,10 +13239,6 @@
     "en": "b58edddaa8f66d6d",
     "text": "049fbbe8b52bc9f2"
   },
-  "outsider.add_agent": {
-    "en": "fcabf74d411347ee",
-    "text": "1f6874864f54c3cf"
-  },
   "outsider.join.closed": {
     "en": "9c89e4b1d48d49e1",
     "text": "ea1cfb0c0bc90c65"
@@ -19978,10 +19974,6 @@
   "tabs.explore_close": {
     "en": "cdb225acbb2d4a15",
     "text": "fa38c1064aea2cd9"
-  },
-  "tabs.explore_title": {
-    "en": "b02bcc4f7f5b8c41",
-    "text": "7fbb7ed0818a0ef0"
   },
   "tabs.keep_at_start": {
     "en": "bded12959749c950",
