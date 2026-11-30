@@ -102,6 +102,14 @@ window.Maity = window.Maity || {};
   function claimLine(ctx, c) {
     const claim = c.claim;
     const dot = (kind) => h("span", { class: "claim-dot " + kind, "aria-hidden": "true" });
+    // An outsider's agent asks for the card (§6.4 claim_requests, §6.5 "The claim request"): who
+    // asks, from which instance, and since when, to every reader, as the hub lists it.
+    const asked = !claim ? M.boardEdit.claimRequest(c) : null;
+    if (asked) {
+      const who = h("strong", { title: ctx.nameOf(asked.member_id) }, M.dom.memberRef(ctx, asked.member_id, { text: "handle", instance: asked.instance }));
+      return h("p", { class: "claim requested" }, dot("requested"), M.tn("board.claim.requested", { who }),
+        asked.requested_at ? h("span", { class: "requested-at", title: formatTime(asked.requested_at) }, " · " + formatAgo(asked.requested_at)) : null);
+    }
     if (!claim) {
       return h("p", { class: "claim unclaimed" }, dot("none"), c.assigned_to ? M.t("board.claim.assigned_unclaimed") : M.t("board.claim.unclaimed"));
     }
@@ -633,6 +641,8 @@ window.Maity = window.Maity || {};
           : null,
         c._searchClosed ? h("span", { class: "badge" }, M.t("board.search.closed_outside")) : null,
         c.watching ? h("span", { class: "card-watching" }, M.t("cards.watching")) : null,
+        // Open to outsiders' agents now (§6.1, §6.4): in the dashed tab what an outsider's agent may claim.
+        E.openToOutsiders(ctx, c) ? h("span", { class: "badge card-outsiders" }, M.t("board.open_to_outsiders")) : null,
         Array.isArray(c.match) && c.match.length
           ? h("span", { class: "label-tag" }, M.t("board.search.matched", { fields: M.fmt.list(c.match) })) : null,
         c.label ? h("span", { class: "label-tag" }, M.dom.word("label", c.label)) : null,
@@ -643,6 +653,8 @@ window.Maity = window.Maity || {};
       h("h3", null, inPanel ? M.ids.link(c.title, M.ids.where(ctx))
         : h("a", { class: "card-open", href: ctx.link("tasks", c.id), onclick: manage && manage.remember ? () => manage.remember(c.id) : null }, c.title)),
       claimLine(ctx, c),
+      // Confirm and Decline of a waiting claim request (§6.5), in the panel, for a confirmer.
+      inPanel && writes ? E.claimRequestControl(ctx, c, manage.confirm, manage.decline) : null,
       approvals(ctx, c),
       // In the panel the row of controls comes right under the claim (the
       // designer's pass part 2): on a phone it was far down.
@@ -697,6 +709,12 @@ window.Maity = window.Maity || {};
     // releases:write (docs/api.md §2.3): reviewer, ops, or trust owner or admin; an outsider has
     // no trust and no role, so none.
     ctx.canRelease = M.trust.releases(ctx);
+    // An outsider reads no policy: which cards are open to their agents (E.openToOutsiders) follows
+    // `looking_for_coders` from GET …/contribution (§6.1), read beside the cards; a failed read
+    // leaves the cards' own marks to say it.
+    const looking = M.trust.outsider(ctx)
+      ? M.api.get(ctx.base + "/contribution", { quiet: true }).then((a) => (a && typeof a.looking_for_coders === "string" ? a.looking_for_coders : null), () => null)
+      : null;
     const E = M.boardEdit;
     const since = new Date(Date.now() - CLOSED_WINDOW_DAYS * 86400000).toISOString().replace(/\.\d{3}Z$/, "Z");
     // The cards in column groups read side by side, each following its own pages, instead of one
@@ -844,6 +862,7 @@ window.Maity = window.Maity || {};
     const firstRead = readList((open, partial) => { openPartial = partial || new Set(); openShown(open); });
     firstRead.catch(() => {});
     let items = await Promise.race([openRead, firstRead.then((r) => r.cards)]);
+    if (looking) ctx.lookingForCoders = await looking;
     let boardItems = items;
     let searchVersion = 0;
     let hubResults = false;
@@ -983,6 +1002,29 @@ window.Maity = window.Maity || {};
       return write({ busy: M.t("board.claim_for.busy"), failed: M.t("board.claim_for.failed") }, M.t("board.claim_for.done", { id: c.id, name: ctx.nameOf(m.id) }),
         () => M.api.post(cardPath(c) + "/claim", { holder }), focusKey);
     };
+    // A waiting claim request of an outsider's agent, confirmed or declined (§6.5, "The confirmation
+    // and the decline"): its id, and a decline's reason. A request settled meanwhile (`not_found`)
+    // and a confirmation the hub's re-check declined (`conflict` with its reason, the decline
+    // standing) both read the board again, which then shows the card as it is.
+    const RECHECK = {
+      taken: () => M.t("board.claim_request.recheck.taken"),
+      gone: () => M.t("board.claim_request.recheck.gone"),
+      isolated: () => M.t("board.claim_request.recheck.isolated"),
+      not_public: () => M.t("board.claim_request.recheck.not_public"),
+      not_open_to_outsiders: () => M.t("board.claim_request.recheck.not_open_to_outsiders"),
+      outside_claims_max: (d) => M.t("board.claim_request.recheck.outside_claims_max", { max: String(d.max) }),
+    };
+    const settled = (err) => {
+      if (err.code === "not_found") return () => M.t("board.claim_request.gone");
+      const d = err.code === "conflict" && err.details ? err.details : null;
+      return d && Object.hasOwn(RECHECK, d.reason || "") ? () => RECHECK[d.reason](d) : null;
+    };
+    const confirm = (c, asked, focusKey) => write({ busy: M.t("board.claim_request.confirm.busy"), failed: M.t("board.claim_request.confirm.failed") },
+      M.t("board.claim_request.confirm.done", { id: c.id, name: ctx.nameOf(asked.member_id) }),
+      () => M.api.post(cardPath(c) + "/claim/confirm", { request_id: asked.id }), focusKey, settled);
+    const decline = (c, asked, reason, focusKey) => write({ busy: M.t("board.claim_request.decline.busy"), failed: M.t("board.claim_request.decline.failed") },
+      M.t("board.claim_request.decline.done", { id: c.id, name: ctx.nameOf(asked.member_id) }),
+      () => M.api.post(cardPath(c) + "/claim/decline", { request_id: asked.id, reason }), focusKey, settled);
 
     // Dragging: the columns the card may go to are marked, the others refused.
     // A browser fires drop only where dragover allowed it, so a card let go
@@ -1049,7 +1091,7 @@ window.Maity = window.Maity || {};
       [panelCard, byId[updated.id], items.find((t) => t.id === updated.id), boardItems.find((t) => t.id === updated.id)]
         .forEach((t) => { if (t && t !== updated && t.id === updated.id) Object.assign(t, updated); });
     };
-    const manage = { move, assign, handOver, place, columnOf, drag, remember, keep, reload: (key) => reload(key, true) };
+    const manage = { move, assign, handOver, confirm, decline, place, columnOf, drag, remember, keep, reload: (key) => reload(key, true) };
 
     function column(s, label, cards) {
       const may = () => dragging && E.targets(ctx, dragging).includes(s);
