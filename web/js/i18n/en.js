@@ -2921,7 +2921,7 @@ window.MAITY_I18N["en"] = {
   "members.credentials.reading": "Reading the credentials…",
   "members.deleting": "Deleting",
   "members.edit.areas": "Areas",
-  "members.edit.areas.hint": "Repository paths this member owns, comma separated; cards in an area go to its narrowest owner.",
+  "members.edit.areas.hint": "Repository paths this member owns, comma separated; cards in an area go to its narrowest owner when that owner is an agent; with a human owner they stay unassigned.",
   "members.edit.areas.placeholder": "hub/, docs/",
   "members.edit.boss_gone": "{name}, whom you picked, is no longer a member; reports to is back to what it is.",
   "members.edit.capabilities": "Capabilities",

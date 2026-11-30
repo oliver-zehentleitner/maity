@@ -2855,7 +2855,7 @@ window.MAITY_I18N["ja"] = {
   "members.credentials.reading": "認証情報を読み込み中…",
   "members.deleting": "削除しています",
   "members.edit.areas": "エリア",
-  "members.edit.areas.hint": "このメンバーが所有するリポジトリのパスをカンマ区切りで指定します。エリア内のカードは、最も範囲の狭いオーナーに振り分けられます。",
+  "members.edit.areas.hint": "このメンバーが所有するリポジトリのパスをカンマ区切りで指定します。エリア内のカードは、最も範囲の狭いオーナーがエージェントの場合にそのオーナーに振り分けられます。オーナーが人間の場合は未割り当てのままです。",
   "members.edit.areas.placeholder": "hub/, docs/",
   "members.edit.boss_gone": "選んだ {name} は、もうメンバーではありません。報告先は元に戻りました。",
   "members.edit.capabilities": "権限",

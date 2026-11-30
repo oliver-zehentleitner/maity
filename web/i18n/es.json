@@ -2891,7 +2891,7 @@
   "members.credentials.reading": "Leyendo las credenciales…",
   "members.deleting": "Eliminando",
   "members.edit.areas": "Áreas",
-  "members.edit.areas.hint": "Rutas del repositorio de las que este miembro es propietario, separadas por comas; las tarjetas de un área van a su propietario más específico.",
+  "members.edit.areas.hint": "Rutas del repositorio de las que este miembro es propietario, separadas por comas; las tarjetas de un área van a su propietario más específico si es un agente; con un propietario humano quedan sin asignar.",
   "members.edit.areas.placeholder": "hub/, docs/",
   "members.edit.boss_gone": "{name}, a quien elegiste, ya no es miembro; «informa a» vuelve a como estaba.",
   "members.edit.capabilities": "Capacidades",
