@@ -557,14 +557,21 @@ window.Maity = window.Maity || {};
   // Managed agents, the agents a runner started.
   const agentsTabs = (ctx, chosen) => M.tabBar("agents-tabs", M.t("agents.tabs.label"),
     [["list", ctx.link("agents"), M.t("agents.tab.list")], ["placements", ctx.link("placements"), M.t("placements.title")],
-      M.org ? ["organisation", ctx.link("agents", "organisation"), M.t("team.tab.organisation")] : null], chosen);
+      M.org && !M.trust.outsider(ctx) ? ["organisation", ctx.link("agents", "organisation"), M.t("team.tab.organisation")] : null], chosen);
 
   const bringing = (ctx) => M.bringing(ctx);
+
+  // An outsider's head on this page (tsk-s80r0zyp5ya3): the Team page's own (js/members.js
+  // `M.outsiderHead`; web/context/views.md 4eb9da9c: one button, one place). No New agent
+  // profile: the profile comes from the join form, as on Team. Returns the nodes.
+  const outsiderHead = (ctx, chosen, title, titleId, started) =>
+    M.outsiderHead(ctx, { title, titleId, tabs: agentsTabs(ctx, chosen), started });
 
   // The head of the Agents page's other tabs (Managed agents, Organisation): the same buttons as
   // on the first, each opening its form or panel here; a profile made here opens the first tab's
   // join panel with it chosen, where its seat is drawn.
   function tabHead(ctx, chosen, title, started) {
+    if (M.trust.outsider(ctx)) return outsiderHead(ctx, chosen, title, null, started);
     const { memberAdds, mayAdd } = bringing(ctx);
     const add = addPart({
       made: (made) => M.route.go(ctx.link("agents", "join") + "?agent=" + encodeURIComponent(made.id)),
@@ -677,6 +684,17 @@ window.Maity = window.Maity || {};
     function here(m) {
       const memberPath = ctx.base + "/members/" + encodeURIComponent(m.id);
       const inHere = M.t("agents.project.in", { name: ctx.project.name || ctx.slug });
+      // The owner from outside (§2.3, "What an outsider reads"; tsk-s80r0zyp5ya3): what the hub
+      // gives them on their agent with trust `outside`, its credentials (listed, revoked) and its
+      // removal; its role, boss, team, rest and bridges are no calls of theirs.
+      if (outside) {
+        return h("section", { class: "agent-here", "aria-label": inHere },
+          h("h4", null, inHere),
+          // Its presence where the hub sent it (the read by id; never the list's row alone).
+          h("p", { class: "muted" }, M.trust.words(m), m.presence ? [" · ", M.presenceNodes(m, false, ctx)] : null),
+          P.credentialsPart(m),
+          m.trust === "outside" ? P.removePart(m, memberPath, false, null) : null);
+      }
       return h("section", { class: "agent-here", "aria-label": inHere },
         h("h4", null, inHere),
         h("p", { class: "muted" }, M.trust.words(m), " · ", M.presenceNodes(m, ctx.canAdmin, ctx),
@@ -694,10 +712,8 @@ window.Maity = window.Maity || {};
         P.dormantPart(m, memberPath),
         // Its bridges (§2.3): connected here by its owner.
         P.bridgesPart(m, memberPath),
-        // The pause and the removal need members:admin (§6.2); the owner from outside removes
-        // their agent with trust `outside` (§6.2, "An outsider removes their own agent").
-        ctx.canAdmin ? [P.pausePart(m, memberPath), P.removePart(m, memberPath, false, null)]
-          : outside && m.trust === "outside" ? P.removePart(m, memberPath, false, null) : null);
+        // The pause and the removal need members:admin (§6.2).
+        ctx.canAdmin ? [P.pausePart(m, memberPath), P.removePart(m, memberPath, false, null)] : null);
     }
 
     function draw() {
@@ -811,8 +827,10 @@ window.Maity = window.Maity || {};
       },
       opening: () => { if (J) J.close(false); if (joining) joining.closeAll(false); },
     });
-    append(root, M.pageHead({ title: M.t("agents.project.title"), titleId: "project-agents-heading", note: memberAdds ? limitNote : null,
-      actions: [addProfile.button, joining ? joining.el : null], tabs: agentsTabs(ctx, "list") }),
+    // An outsider's head is the Team page's (`outsiderHead`): their Join an agent, no New agent profile.
+    append(root, outside ? outsiderHead(ctx, "list", M.t("agents.project.title"), "project-agents-heading")
+      : M.pageHead({ title: M.t("agents.project.title"), titleId: "project-agents-heading", note: memberAdds ? limitNote : null,
+        actions: [addProfile.button, joining ? joining.el : null], tabs: agentsTabs(ctx, "list") }),
       h("p", { class: "hint agents-project-hint" }, (() => {
         const values = { name: ctx.project.name || ctx.slug, link: h("a", { href: "/agents" }, M.t("agents.title")) };
         return ctx.canAdmin ? M.tn("agents.project.hint_admin", values) : M.tn("agents.project.hint", values);

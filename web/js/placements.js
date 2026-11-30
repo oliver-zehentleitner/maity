@@ -875,7 +875,7 @@ window.Maity = window.Maity || {};
   // A human with members:admin, or a member who brings agents of their own here (§3.1, §15.6;
   // M.bringing in js/page-head.js: trust member, the policy's member_agents not off).
   // An outsider while the project takes outsiders' agents (`ctx.outsiderJoins`, set by
-  // js/outsider-actions.js from …/contribution): on a runner of their own (§3.1 "An outsider's
+  // js/members.js `outsiderJoin` from …/contribution): on a runner of their own (§3.1 "An outsider's
   // agent on their own runner", §15.4; tsk-s80r0zyp5ya3).
   const startOffered = (ctx) => ctx.me.kind === "human" && (!!ctx.canAdmin || (!!M.bringing && M.bringing(ctx).memberAdds)
     || (M.trust.outsider(ctx) && ctx.outsiderJoins === true));

@@ -18853,6 +18853,67 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       M_.api.get = ocGet; M_.api.getAll = ocAll; M_.api.post = ocPost;
       await go("#/all"); for (let k = 0; k < 4; k++) await tick();
     }
+    // The owner of an agent from outside manages it from the dashed tab's Agents (tsk-s80r0zyp5ya3; §2.3 "What an
+    // outsider reads", §6.2 "An outsider removes their own agent"): the tab offered beside Chat, their agent's row
+    // read by id, its card with the credentials and Remove from the project alone (no role, boss, team, rest or
+    // bridges), the head the Team page's outsider head (no New agent profile) and no Organisation tab. The hub's
+    // answers are stood in for here; without an agent from outside the tab is not offered.
+    {
+      const agGet = M_.api.get, agAll = M_.api.getAll, agDel = M_.api.del;
+      let agTrust = "outside";
+      const agRow = (m) => (m.id === "agt-tool-mine" ? Object.assign({}, m, { trust: agTrust }) : m);
+      const agList = (r) => Object.assign({}, r, { items: r.items.map(agRow) });
+      const agProfile = { id: "agt-tool-mine", kind: "agent", handle: "helper", name: "maintainer/helper", display_name: "Helper", owner_id: "hum-maintainer",
+        avatar_url: null, deleted_at: null, memberships: [] };
+      const agCreds = /^\/projects\/stranger\/tool\/members\/agt-tool-mine\/credentials/;
+      const agCredList = { items: [{ id: "crd-tool-1", instance: "q1aa", label: "q1aa", created_at: "2026-11-29T09:00:00Z", last_used_at: null, revoked_at: null }], next_cursor: null };
+      const agRead = [], agDeleted = [];
+      M_.api.get = (p, o) => {
+        if (p === "/projects/stranger/tool/members") return agGet(p, o).then(agList);
+        if (agCreds.test(p)) return Promise.resolve(agCredList);
+        if (p === "/projects/stranger/tool/members/agt-tool-mine") {
+          agRead.push(p);
+          return agGet("/projects/stranger/tool/members", o).then((r) => Object.assign({}, agRow(r.items.find((m) => m.id === "agt-tool-mine")),
+            { instances: [{ id: "q1aa", label: "q1aa", presence: "online", last_seen_at: "2026-11-30T09:00:00Z", revoked_at: null }], session: null }));
+        }
+        return agGet(p, o);
+      };
+      M_.api.getAll = (p, f) => (p === "/projects/stranger/tool/members" ? agAll(p, f).then(agList)
+        : agCreds.test(p) ? Promise.resolve(agCredList)
+        : p === "/agents" ? agAll(p, f).then((r) => Object.assign({}, r, { items: r.items.filter((a) => a.id !== agProfile.id).concat([agProfile]) }))
+        : agAll(p, f));
+      M_.api.del = (p) => { if (p !== "/projects/stranger/tool/members/agt-tool-mine") return agDel(p); agDeleted.push(p); return Promise.resolve({ id: "agt-tool-mine", removed_at: "2026-11-30T10:00:00Z" }); };
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/stranger/tool/agents"); for (let k = 0; k < 10; k++) await tick();
+      const agTabs = otShown().map((x) => x[0]);
+      const agHead = main.querySelector(".page-head");
+      const agViewTabs = main.querySelectorAll("nav.agents-tabs a").map(text);
+      const agRowEl = main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === "agt-tool-mine");
+      expect(agTabs.includes("Agents") && agTabs.includes("Chat") && agRowEl && agRead.length >= 1 && agHead && !agHead.querySelector(".page-head-actions").childNodes.length
+        && JSON.stringify(agViewTabs) === JSON.stringify([M_.t("agents.tab.list"), M_.t("placements.title")]),
+        "outside agents: the owner from outside gets the Agents tab, their agent's row read by id, the head without New agent profile, no Organisation tab "
+        + JSON.stringify([agTabs, agViewTabs, agRead.length]));
+      btn(agRowEl, "Manage").click(); for (let k = 0; k < 8; k++) await tick();
+      const agHere = main.querySelector("section.agent-here");
+      const agHereText = agHere ? text(agHere) : "";
+      expect(agHere && btn(agHere, M_.t("members.remove")) && agHere.querySelector(".member-credentials")
+        && !agHere.querySelector(".member-pause") && !agHere.querySelector("select") && !agHere.querySelector(".member-role"),
+        "outside agents: Manage opens the agent's card with its credentials and Remove from the project, no pause, boss or role " + agHereText.slice(0, 160));
+      const agConfirm = win.confirm;
+      win.confirm = () => true;
+      btn(agHere, M_.t("members.remove")).click(); for (let k = 0; k < 8; k++) await tick();
+      win.confirm = agConfirm;
+      expect(JSON.stringify(agDeleted) === '["/projects/stranger/tool/members/agt-tool-mine"]',
+        "outside agents: Remove from the project is DELETE …/members/{id} of their agent " + JSON.stringify(agDeleted));
+      // Their agent there as a member (not from outside): no Agents tab for an outsider.
+      agTrust = "member";
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/stranger/tool/team"); for (let k = 0; k < 6; k++) await tick();
+      const agTabsMember = otShown().map((x) => x[0]);
+      M_.api.get = agGet; M_.api.getAll = agAll; M_.api.del = agDel;
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      expect(!agTabsMember.includes("Agents"), "outside agents: without an agent from outside, no Agents tab for an outsider " + JSON.stringify(agTabsMember));
+    }
     await go("#/stranger/tool/team/agt-tool-mine"); for (let k = 0; k < 6; k++) await tick();
     {
       const tabs = main.querySelectorAll("a.member-tab").map(text);
@@ -19008,8 +19069,52 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(ojPanel() && !ojPanel().hidden && byId("join-title") && text(byId("join-title")) === "Join my agent"
         && ojBox().parentNode === ojHead().parentNode && !header.querySelector(".join-panel")
         && JSON.stringify(roles) === '["coder","writer"]' && !byId("join-trust") && !byId("join-reports") && !byId("join-areas") && !byId("placement-new-clone")
+        && byId("placement-new-on") && !byId("placement-new-on").checked
         && text(ojBox()).includes("It is your agent and works here as an agent from outside."),
-      "join an agent (outsider): the form opens under the Team head in the page's column, offers the roles of outside_roles, and no trust, boss, areas or runner " + JSON.stringify(roles));
+      "join an agent (outsider): the form opens under the Team head in the page's column, offers the roles of outside_roles, and no trust, boss or areas; the runner part off "
+      + JSON.stringify(roles));
+    // The runner part on a runner of their own (§3.1 "An outsider's agent on their own runner", §15.4;
+    // tsk-s80r0zyp5ya3): none of their runners attached, their own paired runners are offered, each with
+    // Allow … here, which is POST …/runners {runner_id}, and the part reads again with it attached; none paired,
+    // a link to Runners. The hub's answers are stood in for here.
+    {
+      const arAll = M_.api.getAll, arPost = M_.api.post;
+      const arRunner = { id: "run-home", name: "home-laptop", owner_id: "hum-maintainer", credential_state: "active", removed_at: null,
+        presence: "online", capabilities: { running: 0, max_agents: 2, harnesses: [{ id: "claude-code", modes: ["auto"], default_mode: "auto", models: [] }], targets: [] } };
+      const arOther = Object.assign({}, arRunner, { id: "run-other", name: "someone-else", owner_id: "hum-other" });
+      let arAttached = [], arOwn = [arRunner, arOther];
+      const arSent = [];
+      M_.api.getAll = (p, f) => (p === "/projects/stranger/tool/runners" ? Promise.resolve({ items: arAttached.map((r) => ({ runner: r })) })
+        : p === "/projects/stranger/tool/placements?closed=true" ? Promise.resolve({ items: [] })
+        : p === "/runners" ? Promise.resolve({ items: arOwn.slice() })
+        : arAll(p, f));
+      M_.api.post = (p, b) => {
+        if (p !== "/projects/stranger/tool/runners") return arPost(p, b);
+        arSent.push(b);
+        arAttached = [arRunner];
+        return Promise.resolve({ runner: arRunner, attached_at: "2026-11-30T09:00:00Z" });
+      };
+      const arOn = async (on) => { byId("placement-new-on").checked = on; byId("placement-new-on").dispatch("change"); for (let k = 0; k < 8; k++) await tick(); };
+      arOwn = [arOther];
+      await arOn(true);
+      const arNone = text(ojBox().querySelector(".join-runner-box"));
+      const arNoneLink = ojBox().querySelector(".join-runner-box a");
+      await arOn(false);
+      arOwn = [arRunner, arOther];
+      await arOn(true);
+      const arButtons = ojBox().querySelectorAll(".placement-attach-button").map(text);
+      const arNoFields = !byId("placement-new-runner");
+      ojBox().querySelector(".placement-attach-button").click(); for (let k = 0; k < 10; k++) await tick();
+      const arRunnerSel = byId("placement-new-runner");
+      await arOn(false);
+      M_.api.getAll = arAll; M_.api.post = arPost;
+      expect(arNone === "You have no paired runner yet. Pair one under Runners, then allow it here." && arNoneLink && (arNoneLink.getAttribute("href") || "").replace(/^#/, "") === "/runners",
+        "own runner (outsider): with no paired runner of their own the part links to Runners " + JSON.stringify([arNone, arNoneLink && arNoneLink.getAttribute("href")]));
+      expect(JSON.stringify(arButtons) === '["Allow home-laptop here"]' && arNoFields,
+        "own runner (outsider): none attached, only their own paired runner is offered with Allow … here, no start fields yet " + JSON.stringify(arButtons));
+      expect(JSON.stringify(arSent) === '[{"runner_id":"run-home"}]' && arRunnerSel && arRunnerSel.querySelectorAll("option").map((o) => o.getAttribute("value")).join() === "run-home",
+        "own runner (outsider): Allow … here sends POST …/runners {runner_id} and the part reads again, the runner then offered for the start " + JSON.stringify(arSent));
+    }
       const ojSent = [];
       const ojPost = M_.api.post;
       M_.api.post = (p, b) => { if (p === "/projects/stranger/tool/joins") ojSent.push(b); return ojPost(p, b); };

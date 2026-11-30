@@ -24,7 +24,8 @@ window.Maity = window.Maity || {};
   // Who may bring an agent here (§3.1, tsk-zd2ch05rk7s1): members:admin, or a human member
   // without it, who adds agents of their own while the project allows it, up to
   // member_agents_max. Both pages' Join an agent follow it. An outsider brings theirs through
-  // the dashed tab's Add your agent (js/outsider-actions.js), never this one.
+  // the same button in its outsider mode, which GET …/contribution decides (js/members.js
+  // `M.outsiderJoin`), never through this rule.
   M.bringing = (ctx) => {
     const policy = ctx.project.policy || {};
     const memberAdds = !ctx.canAdmin && !M.trust.guest(ctx) && !M.trust.outsider(ctx) && policy.member_agents !== "off";
