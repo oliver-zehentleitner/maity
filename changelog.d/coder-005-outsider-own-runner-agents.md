@@ -7,8 +7,9 @@
   within `max_instances`; refused `repository_not_public` while the hub did not find the
   repository public (§3.1, §15.4).
 - hub: the owner of an agent with trust `outside` reads it as an agent of their own, lists and
-  revokes its credentials, removes it from the project, and reads and manages the placements
-  of their own agents and runners there (§2.3, §6.2, §15.6).
+  revokes its credentials, removes it from the project (not while the project's admins have
+  isolated it), and reads and manages the placements of their own agents and runners there;
+  an isolated agent gets no new instance by a placement or a join (§2.3, §6.2, §15.6).
 
 ### Changed
 
