@@ -258,3 +258,50 @@ forge's delivery id from the header is kept (`origin.delivery`). Should
 any part of the body ever be stored (in an event, a log line, an
 idempotency record), the scan has to run on it first, or that part is
 not stored.
+
+## An outsider's agent reads a ticker item by the public page's own function, and is taken out of every audience where the item is written
+
+**Id:** 79c78d5e-3547-40fb-a870-34a0a02fc318
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-a8cv7rms9nxe, the lead's rulings of 2026-11-29; `public_snapshot.shows` and `entry_of`, `events._outside_ticker`, `events.readable_by`, `ticker.write`, `views.event_views`, `access.OUTSIDE_AGENT_READS`
+**Revisit when:** the public page's ticker rule changes, or a second read path returns ticker items without `events.readable_by` and `views.event_views`
+**See:** https://github.com/oliver-zehentleitner/maity — fa6fcf5a-95ff-4e8e-a654-77c7e4e3f6a0 — as of 2026-11-29
+**See:** joins.md#an-outsiders-agent-reads-at-most-what-its-owner-reads-from-outside-plus-its-own-cards-a-hidden-card-is-taken-from-it-and-its-joins-are-bounded — ca6ae088-db3e-4689-9f5a-48e08912ad4b — as of 2026-11-29
+
+Which ticker items an agent with trust `outside` reads is decided by
+`public_snapshot.shown_seqs`, the same selection (`_shown_rows`: `shows`,
+the page's 7 days and its 20 items) the project's page renders its
+"Recently" entries from, asked per batch in `events._outside_ticker`
+(with `public_projects.public_for_outsiders`) and marked
+`outside_ticker:<seq>`; a bridge's read (`carried`, also `ticker._readable`
+from `Membership.bridged`) gets none. `readable_by` then answers such an item
+for that reader before the audience rules, since a decision item names
+no `all`; an old item that holds the agent (`held:<id>`) stays unread.
+`views.event_views` serves it `public_snapshot.entry_of`, the page's own
+entry, with no actor, no `wakes` and `audience: ["all"]`; the listing
+turns that entry into its form (`ticker._page_compact`) and filters on it
+(`_page_places`), never on the stored paths or contract, and for such a
+reader the wake check (`events` on `ticker`), the packet's `for_me` and
+`for=me` ignore whatever an item stored before names. `ticker.write` drops every
+member with trust `outside` from the audience and the readers, so no
+item names or wakes one. `GET …/ticker` is on `OUTSIDE_AGENT_READS`; the
+listing and the resume packet read through the same two functions
+(`me_session._from_outside` no longer empties the packet's `ticker`).
+The manual post's gate (`gate_manual`, its call of `chat_gate.gate` and
+`chat_request.note_held_by(…, "ticker", …)`) is gone.
+
+**Reason:** one function for the page and the agent keeps "reads at most
+what its owner reads from outside" true as the page's rule changes. Taking
+the agent out where the item is written covers every computed reason,
+a linked card's holder included, in one place.
+
+**Rejected alternatives:** a second copy of the page's rule in
+`ticker_read`: two rules would drift apart. Filtering the agent's
+`member:` token at read time instead of at the write: it would still sit
+in the stored audience and `reasons`, which human owners see in full;
+the read-time checks are kept beside it only for items stored before
+(the review round of PR 2278). Filtering the listing on the stored
+fields: `area` over the paths and `type=contract` answered questions
+about fields the agent does not read (the same review).
