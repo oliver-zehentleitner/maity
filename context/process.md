@@ -2053,7 +2053,9 @@ whose `.who` is empty or missing shows as `unknown` in the waiting message.
   reach it ahead of the trap. Only a regular file
   (or none yet) is opened as the log: an append open of a FIFO without a reader blocks, and it
   came after the slot was taken and before the command started, so the run held its slot without
-  running.
+  running. "None yet" is checked before "a regular file" (card tsk-a8m3617j0nks): in the other
+  order a run that found no log, and a moment later the log another run had just created, wrote
+  no start line, which CI showed as an end line without its start when runs began at once.
 - The program and its first argument, not the whole command line (review A1081): the log is kept,
   and for measuring which kind of run holds a slot, `pytest -n` or `make smoke` says enough. The
   slot's `.who` file names the run the same way. 0640 rather than group-writable: every run that
