@@ -714,6 +714,19 @@ carries `unknown`, the weakest part.
   outside reads a release card, so the agent would change a release it
   cannot see. Rejected: allowing it with the release consequence spelt
   out and a cycle rule that discloses nothing.
+- **No release card from an agent with trust `outside`** (the lead's
+  ruling on review A2934 of #2113, 2026-11-30): its `POST …/tasks`
+  with `kind: release` is refused `outside_trust`, `details.field:
+  kind`, before any other check, whatever scope its role gives it; an
+  outsider's `reviewer` or `purple-team` keeps `releases:write`
+  otherwise. Reason given: it could never read the card it made, and
+  through `release.milestone` the release would take cards it cannot
+  see, the same class as the card's milestone above, reached from the
+  release side. Rejected: refusing only `release.milestone` on its
+  create, which leaves it making a release it cannot read; only
+  correcting the §6.33 sentence, which would leave the path open. A
+  cycle answer that runs through a hidden release by other edges
+  predates this contract and is card tsk-sa8qqk7dpfgz.
 - **A release's milestone and its `depends_on`:** while the release is
   open its cards are the milestone's cards that are not cancelled, in
   place of `depends_on`; when the release goes done they are frozen

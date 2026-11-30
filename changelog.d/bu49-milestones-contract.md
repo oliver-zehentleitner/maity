@@ -20,7 +20,8 @@
 - Contract: `release.milestone` (§6.7): a release may point to a milestone, whose cards that
   are not cancelled are then the release's cards in place of `depends_on`, frozen into
   `release.shipped` when the release is done; a release never carries both; the no-cycle rule of the dependency graph runs over
-  that effective set.
+  that effective set. An agent with trust `outside` creates no release card (`forbidden`,
+  `outside_trust`, `details.field: kind`), whatever scope its role gives it.
 - Contract: every card in the resume packet's `claims` and `assigned` carries its
   milestone with the due date (§5.2); `maity milestone` commands and `--milestone` on the
   task commands in the CLI mapping (§13).
