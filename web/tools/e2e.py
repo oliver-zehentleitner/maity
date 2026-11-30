@@ -991,6 +991,7 @@ def main() -> int:
                     paths_views(run, browser)
                     notification_sessions_layout(run, browser)
                     account_tabs_layout(run, browser)
+                    tabs_menu_edge_layout(run, browser)
                     jour_fixe_settings_layout(run, browser)
                     form_column_layout(run, browser)
                     switch_busy_layout(run, browser)
@@ -4938,7 +4939,7 @@ def jour_fixe_settings_layout(run: Run, browser) -> None:
                     context.close()
 
 
-# The form column (web/context/views.md, tsk-0t3vdzjvm2vq), each `.form-column` on its own (one
+# The form column (web/context/shell.md, tsk-0t3vdzjvm2vq), each `.form-column` on its own (one
 # inside another is measured as its own): its parts (block boxes; lists, tables and the parts
 # that hold one aside) end at one right edge, no wider than --form-column; every field, button
 # and help text outside a list stays inside it, one that fills its box (a box's padding aside)
@@ -5822,7 +5823,7 @@ def report_pages_round(run: Run, browser) -> None:
     expect(page).to_have_url(re.compile(r"/owner/agents/e2e-agent$"))
     expect(page.get_by_role("button", name="Report this agent to the instance's admins", exact=True)).to_be_visible()
     # A project the reader is no member of never shows its public page signed in (the owner,
-    # 2026-11-19, web/context/views.md f461c919): its address goes to its Overview, a member view
+    # 2026-11-19, web/context/shell.md f461c919): its address goes to its Overview, a member view
     # read through the hub's outsider read (#2001); outsider_tab_round goes on from there.
     page.goto(run.base + "/owner/e2e-alpha")
     expect(page).to_have_url(re.compile(re.escape(run.base) + r"/owner/e2e-alpha/overview$"))
@@ -5927,7 +5928,7 @@ def outsider_add_agent_case(run: Run, page: Page, answer) -> None:
 
 def outsider_tab_round(run: Run, browser) -> None:
     """The outsider's dashed tab and a starred tab (docs/api.md §2.3, §5.1 "Stars", §6.30 Q2;
-    tsk-2fxc53xqf922; web/context/views.md f461c919), on the hub, for REPORTER, who is no member
+    tsk-2fxc53xqf922; web/context/shell.md f461c919), on the hub, for REPORTER, who is no member
     of e2e-alpha (report_pages_round made them).
 
     The hub reads a public project to an outsider (#2001, #2078): a signed-in non-member at the
@@ -6068,7 +6069,7 @@ EXPLORE_TAB = "header nav.switcher a.explore-tab"
 
 def explore_tab_round(run: Run, browser) -> None:
     """Explore inside the dashboard (docs/api.md §16.9, "Explore, signed in"; tsk-r6bk2py3ezwg;
-    web/context/views.md), on the hub. For REPORTER, who has no project of their own and is no member
+    web/context/shell.md), on the hub. For REPORTER, who has no project of their own and is no member
     of e2e-alpha: the tabs menu is there all the same, and the tab row has no Explore link of its
     own (tsk-hfxadm6w4s6p); the menu's Explore opens the Explore tab at `/explore`, current, with no project views, listing e2e-alpha from `GET /public/explore`; its
     card opens the dashed tab, whose star sends `PATCH /me` with the id the view read from `GET
@@ -9512,6 +9513,104 @@ def tabs_menu_scroll_step(run: Run, page: Page) -> None:
         if size:
             page.set_viewport_size(size)
     no_problems(run, "tabs menu scroll")
+
+
+# A menu's box and its button's, rounded to the pixel, for tabs_menu_edge_layout.
+MENU_BOXES = """(box) => { const at = (el) => { const r = el.getBoundingClientRect();
+  return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
+  return { menu: at(box.querySelector('ul.menu')), button: at(box.querySelector('.menu-button')),
+           width: document.documentElement.clientWidth }; }"""
+
+
+def menu_placed(m: dict, gutter: int, where: str) -> str:
+    """Checks a MENU_BOXES measure against the menu's natural place, flush with its button's end
+    edge: a menu that fits there is not moved, one that would leave the screen lands on the gutter.
+    Says which it was."""
+    width = m["menu"]["right"] - m["menu"]["left"]
+    natural_left, natural_right = m["button"]["right"] - width, m["button"]["right"]
+    if natural_left >= -0.5 and natural_right <= m["width"] + 0.5:
+        assert abs(m["menu"]["right"] - natural_right) <= 0.5, f"{where}: moved though it fits at its button: {m}"
+        return "fits"
+    if natural_left < 0:
+        assert abs(m["menu"]["left"] - gutter) <= 0.5, f"{where}: overflowed at the left, not moved onto the gutter: {m}"
+    else:
+        assert abs(m["menu"]["right"] - (m["width"] - gutter)) <= 0.5, \
+            f"{where}: overflowed at the right, not moved onto the gutter: {m}"
+    return "moved"
+
+
+def tabs_menu_edge_layout(run: Run, browser) -> None:
+    """The tabs menu after a single tab (tsk-v8yw7zdynvsf), in fixture mode at 375 x 667 and 1280 x
+    800: every project tab closed, so only All projects is left and the menu's button stands right
+    after it. The menu opens below its button and keeps the 16 px gutter to both screen edges, with
+    the tab's count and without it (an account with nothing waiting, the maintainer's report: the
+    shorter tab put the list past the left edge, "New project" and "Explore" cut off). Every menu is
+    compared with its natural place, flush with its button's end edge: one that fits there stays
+    there, however close to an edge (A2846); only one that would leave the screen is moved, and
+    lands on the gutter. At 1280 px the header's own menus (+, settings, profile) must be there."""
+    run.step("fixtures: the tabs menu after a single tab stays inside the screen at 375 and 1280 px")
+    index = (WEB / "index.html").as_uri()
+    gutter = 16
+    for width, height in ((375, 667), (1280, 800)):
+        context = browser.new_context(viewport={"width": width, "height": height})
+        page = context.new_page()
+        errors: list[str] = []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        try:
+            page.goto(f"{index}?lang=en#/all")
+            box = page.locator(".switcher-row .tabs-menu-box")
+            button = box.get_by_role("button", name="Project tabs", exact=True)
+            menu = box.locator("ul.menu")
+            # Close every project tab from the menu (a switch keeps it open; it is opened anew each
+            # time, as the row is drawn again behind it).
+            for _ in range(40):
+                button.click()
+                expect(menu).to_be_visible()
+                on = menu.locator("[role=menuitemcheckbox][aria-checked=true]")
+                if not on.count():
+                    break
+                on.first.click()
+                page.keyboard.press("Escape")
+            page.keyboard.press("Escape")
+            expect(menu).to_be_hidden()
+            expect(page.locator(".switcher-row nav.switcher a")).to_have_count(1)
+            for waiting in (True, False):
+                if not waiting:
+                    page.add_style_tag(content=".switcher-row nav.switcher .count { display: none !important; }")
+                where = f"{width}x{height}, " + ("with the tab's count" if waiting else "nothing waiting")
+                button.click()
+                expect(menu).to_be_visible()
+                expect(menu.get_by_role("menuitem", name="New project", exact=True)).to_be_visible()
+                m = box.evaluate(MENU_BOXES)
+                assert m["menu"]["left"] >= -0.5 and m["menu"]["right"] <= m["width"] + 0.5, \
+                    f"{where}: the tabs menu leaves the screen: {m}"
+                placed = menu_placed(m, gutter, f"{where}: the tabs menu")
+                if width == 1280 and waiting is False:
+                    # The maintainer's case: the list aligned to the lone tab's button began off screen.
+                    assert placed == "moved", f"{where}: expected the tabs menu to overflow and be moved: {m}"
+                assert m["menu"]["top"] >= m["button"]["bottom"], f"{where}: the tabs menu is not below its button: {m}"
+                run.shot(page, f"fixtures-tabs-menu-single-tab-{width}" + ("" if waiting else "-nothing-waiting"))
+                page.keyboard.press("Escape")
+                expect(menu).to_be_hidden()
+            for name in ("add-menu", "settings-menu", "profile-menu"):
+                header = page.locator(f"#header .menu-box:has(> .menu-button.{name})")
+                if width >= 1280:
+                    # Required at desktop width: a renamed control fails here instead of skipping the check.
+                    expect(header.first).to_be_visible()
+                elif not header.count() or not header.first.is_visible():
+                    continue
+                header.first.locator(".menu-button").click()
+                expect(header.first.locator("ul.menu")).to_be_visible()
+                m = header.first.evaluate(MENU_BOXES)
+                assert m["menu"]["left"] >= -0.5 and m["menu"]["right"] <= m["width"] + 0.5, \
+                    f"{name} at {width}: the menu leaves the screen: {m}"
+                placed = menu_placed(m, gutter, f"{name} at {width}")
+                if width >= 1280:
+                    assert placed == "fits", f"{name} at {width}: expected to fit at its button: {m}"
+                page.keyboard.press("Escape")
+            assert not errors, f"{width}x{height}: {errors}"
+        finally:
+            context.close()
 
 
 # Every section heading of each tab (tsk-chtvqs62cd10), as the e2e fixture's owner sees them: a

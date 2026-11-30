@@ -183,8 +183,11 @@ them stay with the CLI and the API, and the tab offers none of them,
 not even for that agent. Since 2026-11-29 (the lead's card
 tsk-0mm651tfss4a, §9.1 of PR #2268) one exception: the owner of an agent
 with trust `outside` chats with it in the tab and on Chats (entry
-efdc7f10-6e22-4c6f-8dd0-b7233c86f473); every other owner call stays
-out. Where the Why reads answer `not_found`, Why
+efdc7f10-6e22-4c6f-8dd0-b7233c86f473); and since tsk-s80r0zyp5ya3 a
+second: that owner manages the agent on the tab's Agents, its
+credentials and its removal, and starts it on a runner of their own
+(entry 3b9e6c1d-58a4-4f27-9c0e-7d21a8f4b5e6); every other owner call
+stays out. Where the Why reads answer `not_found`, Why
 says in one sentence that the project's Why is not shown outside it,
 naming no reason, since the hub answers the same for a repository that
 is not public, for none, and for a project outside the operator's own
@@ -412,7 +415,8 @@ field every time — a stale form would overwrite a change made meanwhile.
 
 **Id:** abe93ad2-1a75-4abc-a5d0-70e074d17335
 **Type:** decision
-**Status:** active
+**Status:** superseded
+**Superseded by:** fcc59a72-46a0-4741-9d6f-abada05edab6
 **Evidence:** confirmed
 **Source:** the maintainer's chat feedback relayed by the coordinator, 2026-10-22; the dashboard's implementation, 2026-10-22
 **Revisit when:** the hub gives a conversation a read marker of its own (then the line comes from it), or group chats need another grouping
@@ -428,6 +432,12 @@ the human has scrolled up, with the count of what arrived meanwhile;
 someone else's message never moves the view, and the button hands the
 focus to the composer when it goes. An unread count that cannot be read
 draws no line and is said.
+
+Superseded 2026-10-27 in how the history is read: a chat opens on its
+newest page in two requests and reads older pages on scroll-up
+(fcc59a72), not to its end in pages of 200. The day separators, a
+sender's run grouped, the "New messages" line and the button back to the
+newest are kept there as set here.
 
 **Reason:** the hub marks a conversation read when its messages are
 returned (docs/api.md §9), so the unread count has to be read from the
@@ -549,10 +559,12 @@ page already has.
 **Evidence:** inferred
 **Source:** the group-chat contract (docs/api.md §9.2, §9.3, §8.5; PR #153) and the coordinator's card for the dashboard's part (tsk-b2dv60tsexjf), 2026-10-22; the dashboard's implementation, 2026-10-22
 **Revisit when:** the hub sends live events to an owner who reads along, a chat gets more than twelve people, or the list needs filters by kind
-**See:** views.md#the-chats-history-days-apart-a-senders-run-grouped-and-the-line-before-what-was-unread-when-it-opened — abe93ad2-1a75-4abc-a5d0-70e074d17335 — as of 2026-10-22
+**See:** views.md#a-chat-opens-on-its-newest-page-in-two-requests-older-pages-on-scroll-up — fcc59a72-46a0-4741-9d6f-abada05edab6 — as of 2026-11-30
 
 Group chats are in the same list as the direct chats, newest first, and
-open in the same right-hand pane. A new one is made in that pane
+open in the same right-hand pane. (Since the pins the list follows the
+hub's order of §9.3, four bands: pinned with unread, quietly pinned,
+unpinned with unread, the rest; `web/js/chat.js`, `web/js/chats.js`.) A new one is made in that pane
 (`/<owner>/<slug>/chat/new`), so Back and the URL work as for any chat. The
 kind of a chat comes from the hub's list, never from the shape of its
 id. The open chat names its people and everyone who reads along. It
@@ -1864,9 +1876,9 @@ human adds members. The one chosen (`?project=`, as Members' Invite user
 links it) shows the invitation form and its list. The other projects
 show their lists without a form. Members has two blue buttons at the top,
 Invite user and Join agent; its own invitation form is gone (since 2026-11-12 in the Team page's
-shared head, Join as the Join an agent menu: 79438329). The project
-view `runners` keeps its route and its Settings tab mark, but has no tab:
-the project's Settings links it (since 2026-11-20 a tab of Settings, and the route is gone: 1245c407). `/invite` reads the projects one after
+shared head, Join as the Join an agent button: 79438329, 6a3baa58). The project's
+runners have no project tab: since 2026-11-20 they are a tab of Settings and the old
+`runners` route is gone (1245c407). `/invite` reads the projects one after
 the other and draws again when another project is chosen. A counter
 drops an older pass still reading, as `renderSeq` does in the router;
 without it, two passes append their lists twice.
@@ -2565,7 +2577,7 @@ line, because a display at the fields only would swallow it (merge of
 **Status:** active
 **Evidence:** confirmed
 **Source:** the designer's pass part 3 on #371 (tsk-w2xnkrwf147m), 2026-10-27: the admin page was one scroll of about 5,000 px (Statistics, Users, Mail settings, Landing page, Instance information); docs/api.md §18.2 (a `registration_pending` item links to Admin → Registration; until 2026-11-04 a `report_open` item to the report in Admin → Reports, since then a report's request in the inbox, §16.8) and the review of #778, 2026-10-31
-**Revisit when:** a section other than Registration and Reports needs a link of its own, or the area grows past one row of buttons
+**Revisit when:** a section other than Registration, Reports, Maintenance and Pages needs a link of its own, or the area grows past one row of buttons
 
 `/admin` reads every section as before, then shows one: a row of
 buttons at the top names them (`aria-pressed` on the shown one), and the
@@ -2578,7 +2590,12 @@ address: `/admin/registration`, and `/admin/reports/<id>`, which opens
 that report as well (the target of a report's request, entry
 f50ed8ee-5948-43c8-817a-d1b008bf1f5a). The page is the same, opened on that section; the
 section is found by the hub path it reads, not by its label, which is
-translated.
+translated. Two more sections got an address later, each because
+something leads into it (`web/js/app.js`): `/admin/maintenance`, where the
+full page of a running maintenance window leads (`docs/api.md` §16.12), and
+`/admin/pages` with `/landing`, `/legal`, `/sign-in`, `/sign-up` or `/site`
+for one part of the Pages tab (tsk-fct4awzw3k30). Every other section
+still has none.
 
 **Reason:** the admin comes for one thing at a time; five long sections
 under each other hid all but the first below the fold.
@@ -2673,7 +2690,7 @@ field to keep right.
 **See:** views.md#a-handle-fields-hint-is-a-sentence-of-fixed-words-with-no-handle-or-address-filled-in — e9c2136d-efa9-4222-b013-6042a56ec86c — as of 2026-11-10
 **Revisit when:** the hub lets one invitation name both a handle and an address, or gives an invitation by handle a link
 
-The Members → invite form (`js/invite.js` `membersPanel`) has a **Handle** field before the
+The invite form on `/invite` (`js/invite.js` `invitationsPanel`; until 2026-11-12 on Members) has a **Handle** field before the
 **Email address** field, the handle explained under it as for an organisation's invitation
 (`M.handles.explain("person")`). With a handle typed, the address field and **Link via <join host>**
 are disabled and not sent: the hub refuses a handle with an address (`with_address`), and an
@@ -2790,6 +2807,11 @@ Older pages come near the top or with **Show earlier messages**, the
 reader's place kept by the height drawn in front. At the newest, more
 than 300 drawn are cut to 100 and read again on scroll-up. Reading
 along from outside, the 30-second re-read takes the newest page only.
+What abe93ad2 set for the drawing stays: a separator per day, a
+sender's messages within five minutes grouped, the "New messages" line
+before what was unread when the chat opened (the unread count read from
+the conversation list first), and the button back to the newest with
+the count of what arrived meanwhile.
 
 **Reason:** a request whose cost grows with history slows every opening
 of a long chat and, multiplied by readers, loads the hub; two requests
@@ -3397,6 +3419,10 @@ runner's; a list everybody reads is no place for either. In the row
 Agents stands right after Members, and Jour fixe between Why and
 Settings: Inbox, Overview, Board, Members, Agents, Chat, Messages,
 Ticker, Why, Memory, Jour fixe, Settings (an agent sees no Agents tab).
+Since 2026-11-11 the placements are no longer under Agents' list: they
+are its tab **Managed agents** at `…/placements` (8426bc5b, 79438329),
+and since 2026-11-12 the join panel opens from **Join an agent** in the
+page head that Agents, Team and `/agents` share (6a3baa58).
 
 **Reason:** Members is where one sees who is in the project and talks
 to them; managing one's own agents is a different job, the same one as
@@ -8325,6 +8351,53 @@ second builder would drift from Chats'.
   found.
 - Falling back on any route: an outsider would get a tab of views the hub refuses.
 
+## A menu that would leave the screen is moved back inside it by the shared menu code, measured when it opens
+
+**Id:** 4e2bedf6-81b4-4d1f-8731-87a82025e478
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the lead's card tsk-v8yw7zdynvsf on the maintainer's report of 2026-11-29 (the tabs menu cut off at the left edge); review A2846 of 2026-11-29 (fitting menus near an edge were moved); the e2e step `tabs_menu_edge_layout`, which fails on the code before
+**Revisit when:** the dashboard can rely on CSS anchor positioning with position fallbacks in every browser it supports, or a menu has to open somewhere other than below its button
+**See:** views.md#the-project-tabs-are-the-browsers-own-moved-by-dragging-by-altshiftarrow-or-from-the-tabs-menu — cd4fe2ba-aaa7-47fd-aa04-43e97207d5d6 — as of 2026-11-29
+
+Every menu behind a button (`M.menuButton`) still opens below it, flush with the button's end
+edge. When it opens, `js/menu.js` measures the list; only one that would actually leave the
+screen (its start before 0 or its end past the viewport width) is moved sideways by
+`--menu-shift`, and lands on the 16 px gutter `.menu`'s `max-width: calc(100vw - 32px)` already
+leaves. A menu that fits stays at its button, even closer than 16 px to an edge.
+
+**Reason:** the end-edge alignment only kept the header's menus on screen because they stand at
+its right. The tabs menu's button follows the last tab, so where it stands depends on how many
+tabs are open, their names, the language and the screen: on a desktop with only All projects
+and nothing waiting it stands about 160 px from the left, and a 12rem list aligned to its end
+began 30 px off screen. On a phone, and on a desktop with many tabs, the same button stands at
+the right, where the end alignment is right. No fixed alignment holds for both, so the
+position is decided when the list opens, as `--menu-top` already is, and in the shared code, so
+every menu keeps inside the screen instead of the tabs menu getting a second positioning of its
+own (the card asked for no parallel code). The overflow, not the gutter, decides whether a
+list moves, because the end-edge alignment is the menu's anchor to its button: a list that fits
+keeps it, and only one already off screen has lost it and needs a place of its own, where the
+gutter is the natural landing.
+
+**Rejected alternatives:**
+- Opening the tabs menu from the button's start edge by CSS, as the card actions' and the Chats
+  lead's menus do: right for a short row, but the phone's button and a long row's stand at the
+  right, and the list would then leave the screen there.
+- Positioning code of the tabs menu's own (`tabsMenu` in `js/app.js`): a second way to place a
+  menu beside the shared one, which the card ruled out.
+- Flipping to the start edge before clamping: with per-place CSS that already starts some menus
+  at the start edge, "the other edge" differs by place; a clamp to the gutter is one rule for
+  every menu and every reading direction, and for the tabs menu it lands on the tab row's own
+  start (the header's 16 px padding).
+- CSS anchor positioning with `position-try` fallbacks: no script, but not available in every
+  browser the dashboard is opened in (inferred; not measured for this change).
+- Keeping the 16 px gutter for every menu, moving one that fits but comes closer than that to an
+  edge (the first version of this change): a menu at the screen's edge lost its alignment with
+  its button (a button ending at 1272 px of 1280 had its list moved 8 px to the left) and the
+  tabs menu after a lone tab with its count (4 px from the left, fitting) was moved 12 px for
+  nothing; review A2846 asked to correct only actual overflow.
+
 ## An outsider brings their agent in with the member's Join an agent, in the Team page's head; the dashed tab's own head holds no action
 
 **Id:** 4eb9da9c-76d8-473b-a819-e40609d31950
@@ -8334,7 +8407,7 @@ second builder would drift from Chats'.
 **Source:** the maintainer's report on a13 of 2026-11-29 on card tsk-62ymtm5q4evk (screenshots of the outsider's Add your agent beside the member's Join an agent on Team and on Agents: same place, same column, same layout, only the choices limited), and the maintainer's point relayed in the lead's note nte-3fbya5vfchvq (the form is already js/join.js, only the wrapper differs; no new parallel component, what becomes unused is deleted); the lead's go of the same day for this part alone
 **See:** views.md#a-public-project-one-is-no-member-of-is-a-dashed-tab-for-the-browser-session-that-opens-the-projects-member-views-a-starred-one-is-a-dashed-tab-among-ones-tabs-opened-after-start_tabs — f461c919-3041-4558-af0e-e44127041a01 — as of 2026-11-29
 **See:** views.md#one-page-head-for-agents-and-team-managed-agents-at-placements-the-start-on-a-runner-in-a-join-an-agent-menu — 79438329-b7bb-435a-b384-3f597a2d7d04 — as of 2026-11-29
-**Revisit when:** an outsider gets an Agents tab of their own in the dashed tab (the card's second part, waiting for the maintainer's decision on placements), or a second action of an outsider's needs a place in a head
+**Revisit when:** a second action of an outsider's needs a place in a head (the Agents tab of an outsider who owns an agent there, which this entry waited for, came with tsk-s80r0zyp5ya3 and takes the same head, entry 3b9e6c1d-58a4-4f27-9c0e-7d21a8f4b5e6)
 
 An outsider of a public project whose admins take agents from outside gets the member's **Join
 an agent** at the right end of the Team page's head (`M.teamHead` in `js/members.js`, the button
@@ -8364,4 +8437,44 @@ said.
   rules out a parallel component; the member's head and button take the outsider's choices
   through one option.
 - The button on every view of the dashed tab, as the slot had it: a member has it on Team and
-  Agents only, and the outsider has no Agents tab yet.
+  Agents only, and the outsider had no Agents tab then (since tsk-s80r0zyp5ya3 the Agents page
+  of an outsider who owns an agent there has the same head, entry
+  3b9e6c1d-58a4-4f27-9c0e-7d21a8f4b5e6).
+
+## The owner of an agent from outside manages it on the dashed tab's Agents, with the Team page's head; their runner is allowed from the join form
+
+**Id:** 3b9e6c1d-58a4-4f27-9c0e-7d21a8f4b5e6
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-s80r0zyp5ya3 (an outsider runs their own agent on their own runner and manages it from an Agents tab); the maintainer's ruling of 2026-11-29 (req-38z73g7c8myg, option B) and the contract arbiter's of the same day (seq 243885) as docs/api.md §2.3 "What an outsider reads", §3.1 "An outsider's agent on their own runner", §6.2 "An outsider removes their own agent" and §15.4 contract them in PR #2284; the coordinator's direction for this PR (reuse the Team page's outsider head after #2276, no restored outsider-actions.js)
+**See:** views.md#an-outsider-brings-their-agent-in-with-the-members-join-an-agent-in-the-team-pages-head-the-dashed-tabs-own-head-holds-no-action — 4eb9da9c-76d8-473b-a819-e40609d31950 — as of 2026-11-30
+**See:** views.md#the-owner-of-an-agent-from-outside-chats-with-it-in-the-dashed-tab-and-on-chats-its-chats-taken-from-the-hubs-list — efdc7f10-6e22-4c6f-8dd0-b7233c86f473 — as of 2026-11-30
+**Revisit when:** the hub opens the outsider a call on their agent beyond reading it, its credentials and its removal (its role, its boss, its rest); the project's block of an outsider is built (tsk-7npvfxs9fmgn); or an outsider gets a Runners view of the project
+
+The second exception to the dashed tab's "plain outsider" (f461c919), beside the chat
+(efdc7f10): while the member list names an agent of theirs with trust `outside`, the tab offers
+**Agents** (`NAV`'s `outsider: "owner"`), with its **Managed agents** tab and no Organisation
+tab. Each such agent is read by id (`GET …/members/{id}`), since the list gives an outsider its
+allow-listed keys only, and its card holds what the hub lets the owner do from outside: the
+credentials, listed and revoked, and **Remove from the project**; no role, boss, team, rest,
+bridges or pause. The page's head is the Team page's outsider head (`M.outsiderHead` in
+`js/members.js`): the one **Join an agent** that `GET …/contribution` decides, no New agent
+profile. The join form's last part, the start on a runner, is offered to an outsider while that
+read says `can_join` (`ctx.outsiderJoins`, `startOffered` in `js/placements.js`); with none of
+their runners attached to the project, it lists their own paired runners, each with **Allow …
+here** (`POST …/runners`), and reads itself again.
+
+**Reason:** the card asks for an Agents tab, and the contract gives the owner from outside
+exactly those calls, so the tab shows those and no control the hub would refuse. One head for
+both pages follows 4eb9da9c (one button, one place, no parallel component). Allowing the runner
+from the join form puts it where the start on it is chosen, the one moment an outsider needs it;
+the project's Runners settings stay an admin's.
+
+**Rejected alternatives:**
+- Restoring `js/outsider-actions.js` for the runner part's flag: #2276 removed it as a parallel
+  wrapper; the flag is set where the Team head reads `…/contribution`.
+- The member's Agents head for an outsider, New agent profile included: a profile of their own
+  comes from the join form, as on Team, and a second head would drift from Team's.
+- A Runners tab or an attach button of its own in the dashed tab: an outsider has no Runners view
+  of the project, and an attachment serves only a start on it.

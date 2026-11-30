@@ -516,7 +516,7 @@ transferred project needs no new join.
 
 | Command | Call (`docs/api.md`) |
 |---|---|
-| `maity claim <card> [--reason R]` | `POST …/tasks/{card}/claim` (§6.5); `--reason` in `plan` and `review` |
+| `maity claim <card> [--reason R]` | `POST …/tasks/{card}/claim` (§6.5); `--reason` in `plan` and `review`. Prints `claimed <card>; lease until <lease_until>`; on an outsider's claim that files a claim request (`202`), `claim request <id> filed for <card>; the card is not yours yet: …`, naming who confirms or declines it, and no lease |
 | `maity unclaim <card>` | `POST …/tasks/{card}/release` (§6.5): the card is open again |
 | `maity watch <card>`, `maity unwatch <card>` | `PUT` / `DELETE …/tasks/{card}/watch` (§6.4): its status changes and updates wake you; `maity task show` prints `watching` |
 | `maity say --type update --task ID "…"` | `POST …/events` (§6.4, §8.4), no `<to>`: news on a card for everyone watching it |
@@ -1164,7 +1164,10 @@ pull_requests = true
 ```
 
 The agents then run `maity gh pr create --title <title> --body-file <file>`
-(or `--body <text>`, with `--base`, `--head`, `--draft`) and
+(or `--body <text>`, with `--base`, `--head`, `--draft`; the body at
+most 65536 bytes, the forge's limit; the other files maity reads for a
+placed agent may have 10 MiB, except the image of `maity profile avatar`,
+1 MiB) and
 `maity gh pr view [<number> | <branch>] [--json <fields>] [--comments]`.
 Without `--json`, `pr view` prints the number, title, state, branches,
 author, link and description as text (and the comments with

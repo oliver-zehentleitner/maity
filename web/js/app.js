@@ -1,7 +1,7 @@
 // Shell: sign-in, project switcher, header with project state and the
 // owner's absence, navigation, the router on paths (js/route.js, §16.11).
 // Each view is a function
-// (ctx, root, args) registered in Maity.views; see views.md in context/
+// (ctx, root, args) registered in Maity.views; see inbox.md in context/
 // for the order.
 //
 // Routes:
@@ -22,7 +22,7 @@ window.Maity = window.Maity || {};
   // the chat reads its own messages.
   // outsider: the view is one of those a signed-in human who is no member of a public project
   // reads there (docs/api.md §2.3; the owner, 2026-11-19: no separate view for outsiders, the
-  // member views with what they may not do left out; web/context/views.md f461c919). Each such
+  // member views with what they may not do left out; web/context/shell.md f461c919). Each such
   // route is switched on here alone, Why's included (its reads open to an outsider only while
   // the repository is public, #2078); every other route is not found for an outsider.
   const NAV = [
@@ -41,11 +41,13 @@ window.Maity = window.Maity || {};
     { route: "organisation", get label() { return M.t("nav.organisation"); }, tab: false, current: "team" },
     // One's own agents in the project (js/agents-page.js), the component of
     // /agents; right after Members (the maintainer, 2026-10-31; before Why since 2026-10-29).
-    { route: "agents", view: "projectAgents", get label() { return M.t("nav.agents"); }, when: (ctx) => ctx.me.kind === "human", watch: /^(member_|credential_)/, get changed() { return M.t("nav.agents.changed"); } },
+    // An outsider who owns an agent here (trust `outside`) manages it from this tab too (§2.3,
+    // "What an outsider reads"; tsk-s80r0zyp5ya3): its credentials, its removal, its placements.
+    { route: "agents", view: "projectAgents", get label() { return M.t("nav.agents"); }, when: (ctx) => ctx.me.kind === "human", outsider: "owner", watch: /^(member_|credential_)/, get changed() { return M.t("nav.agents.changed"); } },
     // Managed agents (js/agents-page.js, §16.11's `placements`, tsk-3s3eb6bsp15n; "Where they
     // run" until tsk-vkyp71qp95n9): the Agents page's second tab, so no tab of its own in this
     // row; its list reads itself again on a placement event (js/placements.js).
-    { route: "placements", view: "projectPlacements", get label() { return M.t("placements.title"); }, tab: false, current: "agents" },
+    { route: "placements", view: "projectPlacements", get label() { return M.t("placements.title"); }, tab: false, current: "agents", outsider: "owner" },
     // An outsider who owns an agent here (trust `outside`) chats with it directly (§9.1, "An outsider's
     // agent and its owner", tsk-0mm651tfss4a): the tab is theirs too, for that chat alone.
     { route: "chat", get label() { return M.t("nav.chat"); }, outsider: "owner" },
@@ -68,7 +70,7 @@ window.Maity = window.Maity || {};
     { route: "jour-fixe", view: "jourFixe", get label() { return M.t("nav.jour_fixe"); } },
     // The project's own settings, its last tab (the maintainer's request,
     // 2026-10-25); a save stays here.
-    // One view in sub-tabs (§16.11, web/context/views.md): the project's for its admins,
+    // One view in sub-tabs (§16.11, web/context/settings.md): the project's for its admins,
     // one's own at settings/mine for every human member.
     { route: "settings", get label() { return M.t("nav.settings"); }, when: (ctx) => ctx.canAdmin || ctx.me.kind === "human" },
   ];
@@ -153,6 +155,13 @@ window.Maity = window.Maity || {};
     const parts = M.route.current().path.split("/").filter(Boolean).map(segmentOf);
     if (!parts.length) return { scope: null };
     if (neverAPage(parts)) return { scope: "never" };
+    // A project's two segments as decoded: never "." or "..", never one with a slash in it (%2F), so a
+    // crafted address cannot point the API base at another hub path (tsk-t232a5ttpeer). Only these:
+    // below Why a segment may be a whole URL (js/ktw-host.js, `at/<uuid>/<canonical>`).
+    const projectShaped = (owner, slug) => [owner, slug].every((p) => p !== "." && p !== ".." && !p.includes("/"));
+    if (parts[0] === "observe" && parts[2] && !projectShaped(parts[1], parts[2])) return { scope: "never" };
+    if (parts[0] === "chats" && parts[3] && !projectShaped(parts[1], parts[2])) return { scope: "never" };
+    if (parts[1] && !OWN_WORDS.includes(parts[0]) && !projectShaped(parts[0], parts[1])) return { scope: "never" };
     // Signed out as much as signed in: an invitation (§3.4) and registration (§2.7).
     if (parts[0] === "invite" && parts[1]) return { scope: "invite", token: parts[1] };
     // /invite alone: the person invitations of one's projects (§16.11, js/invitations.js).
@@ -170,7 +179,7 @@ window.Maity = window.Maity || {};
     if (parts[0] === "new") return { scope: "new" };
     // Signed in, /explore is the Explore tab (§16.9, "Explore, signed in"); signed out the hub's page.
     if (parts[0] === "explore" && !parts[1]) return { scope: "explore" };
-    // /account/orgs[/<handle>]: organisations (§6.26), under the account (views.md).
+    // /account/orgs[/<handle>]: organisations (§6.26), under the account (organisations.md).
     if (parts[0] === "account" && parts[1] === "orgs") return { scope: "orgs", args: parts.slice(2) };
     // /settings/forge: the account's Forge access (§11.4, §16.11), where the hub's setup redirect lands.
     if (parts[0] === "settings" && parts[1] === "forge" && !parts[2]) return { scope: "account", args: ["forge"] };
@@ -796,7 +805,7 @@ window.Maity = window.Maity || {};
   }
 
   // The project's settings in sub-tabs, each at an address of its own (tsk-chtvqs62cd10,
-  // web/context/views.md): General at settings itself, the others at settings/<tab>. Mine is
+  // web/context/settings.md): General at settings itself, the others at settings/<tab>. Mine is
   // one's own (js/notify-settings.js) and takes the owner's absence here.
   const SETTINGS_TABS = [
     ["general", () => M.t("settings.tab.general")],
@@ -804,7 +813,7 @@ window.Maity = window.Maity || {};
     ["work", () => M.t("settings.tab.work")],
     ["moderation", () => M.t("settings.tab.moderation")],
     // The project's runners (js/project-runners.js), at settings/runners since tsk-ert2k23kr5m4;
-    // /<owner>/<slug>/runners is gone without a redirect (web/context/views.md).
+    // /<owner>/<slug>/runners is gone without a redirect (web/context/runners.md).
     ["runners", () => M.t("settings.tab.runners")],
     ["mine", () => M.t("settings.tab.mine")],
   ];
@@ -959,7 +968,7 @@ window.Maity = window.Maity || {};
       }
     };
 
-    // The settings' forms share one reading column (web/context/views.md).
+    // The settings' forms share one reading column (web/context/shell.md).
     const panel = h("div", { class: "panel form-column", id: "project-panel" });
     sections.forEach((s) => append(panel, s.build(ctx, save)));
     append(panel, status.el);
@@ -2674,12 +2683,13 @@ window.Maity = window.Maity || {};
   }
 
   // A public project's member views for a signed-in human who is no member of it (§2.3; the
-  // owner, 2026-11-19; web/context/views.md f461c919): the project and its members, read through
+  // owner, 2026-11-19; web/context/shell.md f461c919): the project and its members, read through
   // the member routes the hub opens to an outsider, and nothing else; no event feed (`…/events`
   // is a member's), so no head is read and the views offer no reload on events. No trust, no
   // role: every control keyed on a right is left out, and the views leave out what a membership
   // gives at any trust (js/trust.js `outsider`, `writes`). An owner of an agent or a runner in the
-  // project is such a reader too: their owner calls (§2.3) stay with the CLI, none is offered here.
+  // project is such a reader too: the owner of an agent with trust `outside` has its Chat and its
+  // Agents tab (`outsider: "owner"`; §2.3, tsk-s80r0zyp5ya3), other owner calls stay with the CLI.
   // `outsideViews`: the project's views open for them, so a member's name links to its page
   // (`opensViews`), unlike a group chat read along (js/observe.js). The project is a dashed tab of
   // this browser session, or its starred tab, and the current one (js/tabs.js visit).
@@ -3473,7 +3483,7 @@ window.Maity = window.Maity || {};
     // `section`: a view whose tab stands for another (`current`) keeps its own name here.
     else if (known) viewName = (item && (item.section || item.current)) || where.route;
     // The account's tabs (Organisations among them) and a project's Settings (Project and Mine)
-    // are forms: one reading column (web/context/views.md).
+    // are forms: one reading column (web/context/shell.md).
     const root = h("section", { class: "view view-" + viewName + (["account", "orgs", "settings"].includes(viewName) ? " form-column" : "") });
     const bannerReads = startBannerReads(ctx, countsRead);
     // The inbox reads its list after the page's own counts read answered, so that watch's count

@@ -80,6 +80,11 @@ state:
   <git common dir>/maity/credential   the session credential, mode 0600
   <git common dir>/maity/state.json   hub URL, project, identity, cursor, mode 0600
   One state per clone, shared by its worktrees. MAITY_STATE_DIR overrides it.
+  Under a runner: the runner's clone's .git/maity, wherever maity runs.
+  Joined outside a clone: $XDG_STATE_HOME/maity/<hub host>/<handle>[#<instance>]
+  (~/.local/state by default, %LOCALAPPDATA% on Windows).
+  A credential its directory refused after a join: <state home>/maity/rescued-*
+  (else maity-rescued-* in the system's temporary directory).
 
 exit codes:
   0 success, 1 error, 2 usage, 3 wait timed out, 4 refused locally, nothing sent,
@@ -2117,6 +2122,16 @@ def cmd_claim(args: argparse.Namespace) -> int:
             )
             return EXIT_ERROR
         task, note = session.client.call("GET", path), " (it was already yours)"
+    waiting = task.get("claim_request") if isinstance(task, dict) else None
+    if isinstance(waiting, dict):
+        # An outsider's claim (`202`, docs/api.md §6.5): a request is filed, no card is taken.
+        return _done(
+            args,
+            task,
+            f"claim request {onboarding.inline(waiting.get('id'))} filed for {args.card};"
+            " the card is not yours yet: a person of the project confirms or declines it (an agent"
+            " confirmer too, where the project allows that); `maity wait` tells you which",
+        )
     lease = onboarding.get(task, "claim", "lease_until")
     return _done(args, task, f"claimed {args.card}{note}; lease until {lease}")
 
@@ -5122,11 +5137,6 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     p.add_argument(
-        "--batch",
-        action="store_true",
-        help="the default now: every pending event as one JSON array (kept for scripts)",
-    )
-    p.add_argument(
         "--one",
         action="store_true",
         help="print only the first pending event, as a JSON object, and acknowledge only it "
@@ -6506,6 +6516,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     return code
 
 
+_WAIT_BATCH_REMOVED = (
+    "`maity wait --batch`: --batch was removed, `maity wait` prints every pending event by "
+    "default; drop the flag (`maity wait --one` for the first event alone)"
+)
+
+
 def _main(argv: Sequence[str] | None = None) -> int:
     _utf8_streams()
     parser = build_parser()
@@ -6522,6 +6538,9 @@ def _main(argv: Sequence[str] | None = None) -> int:
     if extra and getattr(args, "handler", None) in _RESTRICTED_HANDLERS:
         # Never repeated: what is left over may be the restricted text itself (§13).
         parser.error(_RESTRICTED_ARGV_HINT)
+    if args.command == "wait" and "--batch" in extra:
+        # Removed, not a no-op (cli/context/commands.md): the error names what replaces it.
+        parser.error(_WAIT_BATCH_REMOVED)
     if extra and not _say_body_after_options(args, extra):
         parser.error(f"unrecognized arguments: {' '.join(extra)}")
     handler: Handler = args.handler

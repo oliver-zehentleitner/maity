@@ -122,7 +122,8 @@ window.Maity = window.Maity || {};
 
   function linkItem(l) {
     const url = l.kind === "url" ? l.url : l.forge_url;
-    const safe = typeof url === "string" && /^https:\/\//.test(url);
+    // Through safeUrl first: one refused URL (a hidden character) is text, never a throw from h().
+    const safe = M.dom.safeUrl(url) !== null;
     const words = l.kind === "url" ? (l.label || url) : forgeWords(l, url);
     return h("li", null, safe ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, words) : h("span", null, words));
   }
@@ -484,7 +485,7 @@ window.Maity = window.Maity || {};
 
     // A watcher's news on the card (§6.4). The status changes it also brings
     // are in the history below. The hub's listing has no card filter: the
-    // newest page of updates, this card's among them (context/views.md).
+    // newest page of updates, this card's among them (context/board.md).
     async function updates() {
       const run = ++updatesRun; // a read still on its way when the watch changes draws nothing
       clear(updatesBox);

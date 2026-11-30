@@ -173,7 +173,13 @@ window.Maity = window.Maity || {};
 
   // A project's path from its full name (§6.25): `<owner>/<slug>`, each
   // part encoded, the slash between them kept.
-  const projectPath = (full) => String(full).split("/").map(encodeURIComponent).join("/");
+  // Two segments, neither empty, "." nor "..": a crafted name never points the API base at
+  // another hub path (tsk-t232a5ttpeer); parseRoute refuses such an address before this.
+  const projectPath = (full) => {
+    const parts = String(full).split("/");
+    if (parts.length !== 2 || parts.some((p) => !p || p === "." || p === "..")) throw new TypeError("projectPath: not a project's full name");
+    return parts.map(encodeURIComponent).join("/");
+  };
   // Fixture mode keeps a project in fixtures/<slug>/; its full name is the
   // project view's, else its owner's handle as the fixtures name it.
   const FIXTURE_OWNERS = { guestlab: "guest" };
@@ -2812,7 +2818,7 @@ window.Maity = window.Maity || {};
       if (!member && org.public_page !== "on" && !mine.length) fail(404, "not_found", "no such person or organisation", path);
       // The switch stands in for the hub's store here: the real hub serves no
       // organisation page yet and answers page_served false (hub/context/public-pages.md
-      // 4423561d); the fixture keeps the true branch drawn (views.md, the entry after 63efb194).
+      // 4423561d); the fixture keeps the true branch drawn (web/context/organisations.md efe947bc).
       const out = Object.assign({ kind: "organisation", handle: org.handle, display_name: org.display_name, avatar_url: member ? org.avatar_url || null : null,
         page_served: org.public_page === "on" }, listed(mine));
       // Members read each other's names, not each other's pictures (§6.10).

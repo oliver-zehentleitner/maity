@@ -405,6 +405,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(main.querySelectorAll(".project-label .project-mark").length === 8, "logo: every #/all entry carries its project's mark");
   expect(!gets.includes("/projects"), "logo: with logos on /me's projects, no extra read of the project views");
   const refuses = (src) => { try { win.Maity.dom.h("img", { src }); return false; } catch (e) { return true; } };
+  // A backslash is no part of a link (tsk-rrvff1qjdr2k): a browser reads it as "/", so the link would go to another
+  // host than it reads; the hub's website check and KtW refuse it too.
+  const safeUrl = win.Maity.dom.safeUrl;
+  expect(safeUrl("https://bank.example/a") === "https://bank.example/a" && safeUrl("https://evil.example\\.bank.example/") === null
+    && safeUrl("https://evil.example\\@bank.example/") === null && safeUrl("https://bank.example/a\\b") === null
+    && safeUrl("https://bank.example/?q=\\") === null,
+    "dom: safeUrl refuses a backslash anywhere in a URL");
   expect(refuses("https://evil.example/x.png") && refuses("blob:https://evil.example/x") && refuses("//evil.example/x.png")
     && refuses("/api/v1/projects/../logo?v=1") && !refuses("fixtures/maity/logo.png") && !refuses("/api/v1/projects/maintainer/maity/logo?v=%22f1%22"),
     "dom: an image is a local file or the hub's own image, never another origin, not even https");
@@ -683,6 +690,26 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const tmTop = tmList.style["--menu-top"];
       delete tmList.getBoundingClientRect;
       expect(!tmList.hidden && tmTop === "137px", "tabs: an opened header menu tells the stylesheet where it starts, so a long list scrolls inside it " + JSON.stringify(tmTop));
+    }
+    // A list that would leave the screen is moved back onto the 16 px gutter when it opens; one that
+    // fits is not moved, even within 16 px of an edge (tsk-v8yw7zdynvsf: the tabs menu after a lone
+    // All projects tab ran off the left edge; A2846: a fitting list near an edge kept its anchor).
+    {
+      const tmList = header.querySelector(".tabs-menu-box").querySelector("ul");
+      const shiftAt = async (left, right) => {
+        tmList.getBoundingClientRect = () => ({ top: 90, bottom: 320, left, right });
+        if (!tmList.hidden) { tabsButton().click(); await tick(); }
+        tabsButton().click(); await tick();
+        return tmList.style["--menu-shift"];
+      };
+      document.documentElement.clientWidth = 1280;
+      const shifts = [await shiftAt(-30, 162), await shiftAt(100, 292), await shiftAt(1200, 1392), await shiftAt(16, 208),
+        await shiftAt(4, 196), await shiftAt(1080, 1272), await shiftAt(0, 192), await shiftAt(1088, 1280),
+        await shiftAt(-1, 191), await shiftAt(1089, 1281)];
+      delete document.documentElement.clientWidth;
+      delete tmList.getBoundingClientRect;
+      expect(JSON.stringify(shifts) === JSON.stringify(["46px", undefined, "-128px", undefined, undefined, undefined, undefined, undefined, "17px", "-17px"]),
+        "tabs: a menu that would leave the screen is moved onto its gutter when it opens, one that fits stays, even near an edge " + JSON.stringify(shifts));
     }
     // The inbox filter to open tabs, kept per viewer.
     const pfTabs = byId("inbox-project");
@@ -1313,6 +1340,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   try { await win.Maity.api.get("/projects/maity/tasks"); } catch (err) { nsOld = err; }
   expect(nsOld && nsOld.status === 410 && nsOld.code === "project_path_outdated", "namespace: the fixture hub refuses an old project path with 410");
   expect(win.Maity.api.projectPath("ma int/ma ity") === "ma%20int/ma%20ity", "namespace: a full name's path keeps its one slash, each part encoded");
+  // A route's project segments never leave the project's path (tsk-t232a5ttpeer): "." and ".." and an encoded slash are
+  // not found, nothing read under the API base; projectPath refuses such a name outright.
+  const rsAsked = [], rsGet = win.Maity.api.get;
+  win.Maity.api.get = (p, o) => { rsAsked.push(p); return rsGet(p, o); };
+  const rsFound = [];
+  for (const at of ["/maintainer/%2E%2E/board", "/maintainer/./board", "/maintainer/a%2Fb/board", "/observe/maintainer/%2e%2e/cnv-0301", "/chats/maintainer/%2E%2E/cnv-0301"]) {
+    rsAsked.length = 0;
+    await go("#" + at); for (let k = 0; k < 4; k++) await tick();
+    if (!text(main).includes("Page not found") || rsAsked.some((p) => /^\/projects(\/|$|\?)/.test(p) && !/^\/projects\/[^/]+\/[^/]+(\/|$|\?)/.test(p)) || rsAsked.some((p) => p.includes("/../") || p.endsWith("/..") || p.includes("/a/b/"))) rsFound.push([at, rsAsked.slice()]);
+  }
+  win.Maity.api.get = rsGet;
+  expect(!rsFound.length, "route: a project segment of . or .. or with an encoded slash is not found, no API path built from it " + JSON.stringify(rsFound));
+  const ppRefuses = (full) => { try { win.Maity.api.projectPath(full); return false; } catch (e) { return true; } };
+  expect(ppRefuses("maintainer/..") && ppRefuses("../maity") && ppRefuses("maintainer/.") && ppRefuses("a/b/c") && ppRefuses("maity") && ppRefuses("maintainer/")
+    && !ppRefuses("maintainer/maity"), "namespace: projectPath refuses a name that is not two plain segments");
   // Outside its project a card or request id carries the project (§6.25, tsk-cns4d1d7ht4j); inside it stands alone.
   const nsIdText = (at) => win.Maity.dom.h("p", null, win.Maity.ids.link("see tsk-0123456789ab and agt-0123456789ab", at)).querySelectorAll("a").map((a) => a.textContent + "=" + a.getAttribute("href")).join(" ");
   expect(nsIdText({ slug: "maintainer/maity", outside: true }) === "maintainer/maity/tsk-0123456789ab=#/maintainer/maity/tasks/tsk-0123456789ab agt-0123456789ab=#/maintainer/maity/team/agt-0123456789ab"
@@ -8280,6 +8322,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const pickedChanged = await picked.i18n.frame("en");
     expect(picked.i18n.language === "ko" && pickedChanged === false, "visitor language: a pick on the page holds against the frame");
     expect(picked.i18n.explicit() === "ko", "visitor language: a pick that holds against the frame is the person's choice for the account");
+    // The catalog's script is named only after a language of the list (tsk-rrvff1qjdr2k): a raw tag loads nothing,
+    // a close one (de-AT) loads its catalog's script.
+    const scripts = [];
+    const loader = visitor({ languages: ["en-US"], answer: frame(hubPage(TEN, "en", ["en-US"])) });
+    loader.page.MAITY_I18N = { en: {} };
+    loader.page.document.createElement = () => ({});
+    loader.page.document.head = { appendChild: (el) => { scripts.push(el.src); el.onerror(); } };
+    vm.runInContext(fs.readFileSync(path.join(WEB, "js/i18n.js"), "utf8"), vm.createContext(loader.page), { filename: "js/i18n.js" });
+    const loaderI18n = loader.page.Maity.i18n;
+    await loaderI18n.choose("../../evil");
+    await loaderI18n.choose("x/../de");
+    const rawLoaded = scripts.slice();
+    await loaderI18n.choose("de-AT");
+    expect(rawLoaded.length === 0 && scripts.length === 1 && /\/i18n\/de\.js$/.test(scripts[0]) && loaderI18n.language === "en",
+      "language: choose loads a script only for a known language, de-AT as de, a raw tag never " + JSON.stringify(scripts));
     // The frame's own read draws the page again once where it differs, never where it agrees.
     const drawn = visitor({ languages: ["de"], answer: () => new Promise(() => {}) });
     drawn.i18n.frameWait = 20;
@@ -8720,6 +8777,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     .el.querySelectorAll(".card-links li").map((li) => text(li));
   expect(JSON.stringify(cpLinks) === JSON.stringify(["Pull request acme/widget#7: Add the API (merged)", "Issue acme/widget#8", "The spec"]),
     "card panel: the links in words, a pull request with its observed title and state " + JSON.stringify(cpLinks));
+  // A link with a hidden character goes through safeUrl first: its words as text, the panel drawn (tsk-t232a5ttpeer).
+  let cpHidden = null;
+  try {
+    cpHidden = win.Maity.cardPanel.render({ base: "/projects/maintainer/maity", slug: "maity", project: { state: "archived" }, link: () => "#" },
+      { id: "tsk-0001", title: "Links", links: [{ kind: "url", url: "https://exa\u200bmple.com/spec", label: "Hidden" },
+        { kind: "url", url: "https://example.com/a\\b", label: "Backslash" }, { kind: "url", url: "https://example.com/ok", label: "Fine" }] },
+      win.Maity.dom.h("article"), () => {}).el.querySelectorAll(".card-links li");
+  } catch (e) { cpHidden = String(e); }
+  expect(Array.isArray(cpHidden) && JSON.stringify(cpHidden.map((li) => text(li))) === JSON.stringify(["Hidden", "Backslash", "Fine"])
+    && !cpHidden[0].querySelector("a") && !cpHidden[1].querySelector("a") && cpHidden[2].querySelector("a").getAttribute("href") === "https://example.com/ok",
+    "card panel: a link with a hidden character or a backslash is text, the panel still drawn " + (Array.isArray(cpHidden) ? cpHidden.length : cpHidden));
   expect((await picksOn(byId("card-note-body"), "@agent-a")).includes("@agent-a"), "mentions: a note offers the members");
   byId("card-note-body").value = ""; byId("card-note-body").dispatch("input");
   byId("card-note-body").value = "  "; cpPanel().querySelector("form.card-note-form").dispatch("submit"); await tick();
@@ -12891,7 +12959,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const agVisit = async () => { await go("#/login"); await go("#/register"); for (let k = 0; k < 6; k++) await tick(); };
     document.cookie = "maity_register_again=ada%2Bx%40example.org";
     await agVisit();
-    expect(byId("register-address").value === "ada+x@example.org" && !agCookie().includes("example.org"),
+    expect(byId("register-address").value === "ada+x@example.org" && !/(^|;\s*)maity_register_again=[^;]/.test(agCookie()),
       "register: the address Register again handed over fills the field, and its cookie is removed " + JSON.stringify([byId("register-address").value, agCookie()]));
     await agVisit();
     expect(byId("register-address").value === "", "register: a later visit in the same document starts empty");
@@ -18605,7 +18673,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   delete main.hasAttribute;
   expect(text(header).length && !header.querySelector(".visitor-sign-in"), "visitor: signed in, the reader's own header stays, with no sign-in link");
   // The outsider's dashed tab and the starred tabs (tsk-2fxc53xqf922; docs/api.md §2.3, §5.1 "Stars", §6.30 Q2;
-  // web/context/views.md f461c919): a public project one is no member of is a dashed tab for the browser
+  // web/context/shell.md f461c919): a public project one is no member of is a dashed tab for the browser
   // session, kept in sessionStorage; a starred one is a dashed tab among one's tabs, after start_tabs. The tab
   // opens the project's member views, Overview, Board, Team and Why, with what an outsider may not do left out,
   // read from the member routes the hub opens to an outsider (#2001, #2078), which the fixture hub answers as
@@ -18960,6 +19028,123 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       M_.api.get = ocGet; M_.api.getAll = ocAll; M_.api.post = ocPost;
       await go("#/all"); for (let k = 0; k < 4; k++) await tick();
     }
+    // The owner of an agent from outside manages it from the dashed tab's Agents (tsk-s80r0zyp5ya3; §2.3 "What an
+    // outsider reads", §6.2 "An outsider removes their own agent"): the tab offered beside Chat, their agent's row
+    // read by id, its card with the credentials and Remove from the project alone (no role, boss, team, rest or
+    // bridges), the head the Team page's outsider head (no New agent profile) and no Organisation tab. The hub's
+    // answers are stood in for here; without an agent from outside the tab is not offered.
+    {
+      const agGet = M_.api.get, agAll = M_.api.getAll, agDel = M_.api.del;
+      let agTrust = "outside";
+      const agRow = (m) => (m.id === "agt-tool-mine" ? Object.assign({}, m, { trust: agTrust }) : m);
+      // A second agent of the same owner kept there as a member (review A2924): its row is shown and
+      // counted, but neither its credentials nor its removal are the outsider's, nor its placement's
+      // credentials.
+      const agKept = { id: "agt-tool-kept", kind: "agent", handle: "kept", display_name: "Kept", owner_id: "hum-maintainer", trust: "member",
+        presence: "offline", removed_at: null, instances: [] };
+      const agList = (r) => Object.assign({}, r, { items: r.items.filter((m) => m.id !== agKept.id).map(agRow).concat([agKept]) });
+      const agProfile = { id: "agt-tool-mine", kind: "agent", handle: "helper", name: "maintainer/helper", display_name: "Helper", owner_id: "hum-maintainer",
+        avatar_url: null, deleted_at: null, memberships: [] };
+      const agKeptProfile = Object.assign({}, agProfile, { id: agKept.id, handle: "kept", name: "maintainer/kept", display_name: "Kept" });
+      const agAnyCreds = /^\/projects\/stranger\/tool\/members\/[^/]+\/credentials/;
+      const agCredList = { items: [{ id: "crd-tool-1", instance: "q1aa", label: "q1aa", created_at: "2026-11-29T09:00:00Z", last_used_at: null, revoked_at: null }], next_cursor: null };
+      const agRead = [], agDeleted = [], agCredAsked = [];
+      const agPlaced = (id) => ({ id: "plc-" + id, project: "stranger/tool", agent: { id, handle: id, display_name: id, avatar_url: null },
+        runner: { id: "run-home", name: "home-laptop" }, target: null, harness: "claude-code", mode: "auto", model: null,
+        workspace: { clone: id, branch: null, continues_existing: false }, desired: "running", generation: 1, rejoin: false, fresh_session: false,
+        stop_grace_seconds: 120, approval: { status: "approved", request_id: null, pending_change: null }, credential_id: null, reported_current: true,
+        active: true, closed_at: null, closed_reason: null, created_by: "hum-maintainer", proposed_by: null, foreign: false,
+        created_at: "2026-11-30T08:00:00Z", updated_by: "hum-maintainer", updated_at: "2026-11-30T08:00:00Z", reported: null });
+      M_.api.get = (p, o) => {
+        if (p === "/projects/stranger/tool/members") return agGet(p, o).then(agList);
+        if (agAnyCreds.test(p)) { agCredAsked.push(p); return Promise.resolve(agCredList); }
+        if (p === "/projects/stranger/tool/members/agt-tool-mine") {
+          agRead.push(p);
+          return agGet("/projects/stranger/tool/members", o).then((r) => Object.assign({}, agRow(r.items.find((m) => m.id === "agt-tool-mine")),
+            { instances: [{ id: "q1aa", label: "q1aa", presence: "online", last_seen_at: "2026-11-30T09:00:00Z", revoked_at: null }], session: null }));
+        }
+        return agGet(p, o);
+      };
+      M_.api.getAll = (p, f) => (p === "/projects/stranger/tool/members" ? agAll(p, f).then(agList)
+        : agAnyCreds.test(p) ? (agCredAsked.push(p), Promise.resolve(agCredList))
+        : p === "/projects/stranger/tool/placements" ? Promise.resolve({ items: [agPlaced("agt-tool-mine"), agPlaced(agKept.id)] })
+        : p === "/agents" || p.startsWith("/agents?allowed_in=") ? agAll(p, f).then((r) => Object.assign({}, r, { items: r.items.filter((a) => a.id !== agProfile.id && a.id !== agKept.id)
+          .concat([agProfile, agKeptProfile]) }))
+        : agAll(p, f));
+      M_.api.del = (p) => { if (p !== "/projects/stranger/tool/members/agt-tool-mine") return agDel(p); agDeleted.push(p); return Promise.resolve({ id: "agt-tool-mine", removed_at: "2026-11-30T10:00:00Z" }); };
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/stranger/tool/agents"); for (let k = 0; k < 10; k++) await tick();
+      const agTabs = otShown().map((x) => x[0]);
+      const agHead = main.querySelector(".page-head");
+      const agViewTabs = main.querySelectorAll("nav.agents-tabs a").map(text);
+      const agRowEl = main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === "agt-tool-mine");
+      expect(agTabs.includes("Agents") && agTabs.includes("Chat") && agRowEl && agRead.length >= 1 && agHead && !agHead.querySelector(".page-head-actions").childNodes.length
+        && JSON.stringify(agViewTabs) === JSON.stringify([M_.t("agents.tab.list"), M_.t("placements.title")]),
+        "outside agents: the owner from outside gets the Agents tab, their agent's row read by id, the head without New agent profile, no Organisation tab "
+        + JSON.stringify([agTabs, agViewTabs, agRead.length]));
+      // The count is the rows shown, both of them (review A2924: the member-only predicate counted none).
+      const agCount = text(main.querySelector(".agents-count"));
+      const agKeptEl = main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === agKept.id);
+      expect(agKeptEl && agCount === M_.t("agents.count.own", { count: 2 }) + " · " + M_.t("agents.count.online", { count: 0 }),
+        "outside agents: the count names the agents shown " + JSON.stringify([agCount, !!agKeptEl]));
+      // Its agent kept there as a member: its card has neither the credentials nor Remove, and no credentials are read for it.
+      btn(agKeptEl, "Manage").click(); for (let k = 0; k < 8; k++) await tick();
+      const agKeptHere = main.querySelector("section.agent-here");
+      expect(agKeptHere && !agKeptHere.querySelector(".member-credentials") && !btn(agKeptHere, M_.t("members.remove"))
+        && !agCredAsked.some((p) => p.includes(agKept.id)),
+        "outside agents: an agent of theirs kept as a member gets no credentials panel or Remove " + JSON.stringify(agCredAsked));
+      btn(main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === agKept.id), "Manage").click();
+      for (let k = 0; k < 8; k++) await tick();
+      btn(main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === "agt-tool-mine"), "Manage").click();
+      for (let k = 0; k < 8; k++) await tick();
+      const agHere = main.querySelector("section.agent-here");
+      const agHereText = agHere ? text(agHere) : "";
+      expect(agHere && btn(agHere, M_.t("members.remove")) && agHere.querySelector(".member-credentials")
+        && !agHere.querySelector(".member-pause") && !agHere.querySelector("select") && !agHere.querySelector(".member-role"),
+        "outside agents: Manage opens the agent's card with its credentials and Remove from the project, no pause, boss or role " + agHereText.slice(0, 160));
+      const agConfirm = win.confirm;
+      win.confirm = () => true;
+      btn(agHere, M_.t("members.remove")).click(); for (let k = 0; k < 8; k++) await tick();
+      win.confirm = agConfirm;
+      expect(JSON.stringify(agDeleted) === '["/projects/stranger/tool/members/agt-tool-mine"]',
+        "outside agents: Remove from the project is DELETE …/members/{id} of their agent " + JSON.stringify(agDeleted));
+      // Managed agents: a restart's credentials are read for their agent from outside alone (review A2924).
+      agCredAsked.length = 0;
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/stranger/tool/placements"); for (let k = 0; k < 10; k++) await tick();
+      expect(agCredAsked.some((p) => p.includes("/agt-tool-mine/")) && !agCredAsked.some((p) => p.includes(agKept.id)),
+        "outside agents: the placements' credentials are read for the agent from outside only " + JSON.stringify(agCredAsked));
+      // A saved Organisation address: an outsider gets the list, not the tree (review A2924).
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/stranger/tool/agents/organisation"); for (let k = 0; k < 10; k++) await tick();
+      expect(!main.querySelector(".org-box") && !main.querySelectorAll("h3").some((x) => text(x) === M_.t("agents.fleet.title"))
+        && main.querySelectorAll("tr.agent-row").length === 2,
+        "outside agents: the Organisation address draws no Organisation for an outsider " + text(main).slice(0, 160));
+      // The rows read by id are the join panel's members (review A2925): the page's first read hands them over
+      // before any reload, and the panel's own read on opening reads their agent by id too. Opened right after
+      // the page's first draw, it offers their agent's instance from the read by id (the list's row has none).
+      {
+        const agOJ = M_.api.fixtureOutsideJoins, agOwners = agOJ.agent_owners;
+        agOJ.agent_owners = "anyone";
+        await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+        await go("#/stranger/tool/agents"); for (let k = 0; k < 10; k++) await tick();
+        const agJoinBtn = btn(main.querySelector(".page-head .page-head-actions"), "Join an agent");
+        if (agJoinBtn) { agJoinBtn.click(); for (let k = 0; k < 8; k++) await tick(); }
+        if (byId("join-agent")) { byId("join-agent").value = "agt-tool-mine"; byId("join-agent").dispatch("change"); for (let k = 0; k < 4; k++) await tick(); }
+        const agReplaces = byId("join-replaces") ? byId("join-replaces").querySelectorAll("option").map((o) => o.getAttribute("value")) : null;
+        agOJ.agent_owners = agOwners;
+        expect(agJoinBtn && JSON.stringify(agReplaces) === '["q1aa"]',
+          "outside agents: the first read by id is the join panel's members before any reload, its instance offered " + JSON.stringify([!!agJoinBtn, agReplaces]));
+      }
+      // Their agent there as a member (not from outside): no Agents tab for an outsider.
+      agTrust = "member";
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/stranger/tool/team"); for (let k = 0; k < 6; k++) await tick();
+      const agTabsMember = otShown().map((x) => x[0]);
+      M_.api.get = agGet; M_.api.getAll = agAll; M_.api.del = agDel;
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      expect(!agTabsMember.includes("Agents"), "outside agents: without an agent from outside, no Agents tab for an outsider " + JSON.stringify(agTabsMember));
+    }
     await go("#/stranger/tool/team/agt-tool-mine"); for (let k = 0; k < 6; k++) await tick();
     {
       const tabs = main.querySelectorAll("a.member-tab").map(text);
@@ -19115,8 +19300,149 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(ojPanel() && !ojPanel().hidden && byId("join-title") && text(byId("join-title")) === "Join my agent"
         && ojBox().parentNode === ojHead().parentNode && !header.querySelector(".join-panel")
         && JSON.stringify(roles) === '["coder","writer"]' && !byId("join-trust") && !byId("join-reports") && !byId("join-areas") && !byId("placement-new-clone")
+        && byId("placement-new-on") && !byId("placement-new-on").checked
         && text(ojBox()).includes("It is your agent and works here as an agent from outside."),
-      "join an agent (outsider): the form opens under the Team head in the page's column, offers the roles of outside_roles, and no trust, boss, areas or runner " + JSON.stringify(roles));
+      "join an agent (outsider): the form opens under the Team head in the page's column, offers the roles of outside_roles, and no trust, boss or areas; the runner part off "
+      + JSON.stringify(roles));
+    // The runner part on a runner of their own (§3.1 "An outsider's agent on their own runner", §15.4;
+    // tsk-s80r0zyp5ya3): none of their runners attached, their own paired runners are offered, each with
+    // Allow … here, which is POST …/runners {runner_id}, and the part reads again with it attached; none paired,
+    // a link to Runners. The hub's answers are stood in for here.
+    {
+      const arAll = M_.api.getAll, arPost = M_.api.post;
+      const arRunner = { id: "run-home", name: "home-laptop", owner_id: "hum-maintainer", credential_state: "active", removed_at: null,
+        presence: "online", capabilities: { running: 0, max_agents: 2, harnesses: [{ id: "claude-code", modes: ["auto"], default_mode: "auto", models: [] }], targets: [] } };
+      const arOther = Object.assign({}, arRunner, { id: "run-other", name: "someone-else", owner_id: "hum-other" });
+      let arAttached = [], arOwn = [arRunner, arOther];
+      const arSent = [];
+      M_.api.getAll = (p, f) => (p === "/projects/stranger/tool/runners" ? Promise.resolve({ items: arAttached.map((r) => ({ runner: r })) })
+        : p === "/projects/stranger/tool/placements?closed=true" ? Promise.resolve({ items: [] })
+        : p === "/runners" ? Promise.resolve({ items: arOwn.slice() })
+        : arAll(p, f));
+      M_.api.post = (p, b) => {
+        if (p !== "/projects/stranger/tool/runners") return arPost(p, b);
+        arSent.push(b);
+        arAttached = [arRunner];
+        return Promise.resolve({ runner: arRunner, attached_at: "2026-11-30T09:00:00Z" });
+      };
+      const arOn = async (on) => { byId("placement-new-on").checked = on; byId("placement-new-on").dispatch("change"); for (let k = 0; k < 8; k++) await tick(); };
+      arOwn = [arOther];
+      await arOn(true);
+      const arNone = text(ojBox().querySelector(".join-runner-box"));
+      const arNoneLink = ojBox().querySelector(".join-runner-box a");
+      await arOn(false);
+      arOwn = [arRunner, arOther];
+      await arOn(true);
+      const arButtons = ojBox().querySelectorAll(".placement-attach-button").map(text);
+      const arNoFields = !byId("placement-new-runner");
+      ojBox().querySelector(".placement-attach-button").click(); for (let k = 0; k < 10; k++) await tick();
+      const arRunnerSel = byId("placement-new-runner");
+      await arOn(false);
+      M_.api.getAll = arAll; M_.api.post = arPost;
+      expect(arNone === "You have no paired runner yet. Pair one under Runners, then allow it here." && arNoneLink && (arNoneLink.getAttribute("href") || "").replace(/^#/, "") === "/runners",
+        "own runner (outsider): with no paired runner of their own the part links to Runners " + JSON.stringify([arNone, arNoneLink && arNoneLink.getAttribute("href")]));
+      expect(JSON.stringify(arButtons) === '["Allow home-laptop here"]' && arNoFields,
+        "own runner (outsider): none attached, only their own paired runner is offered with Allow … here, no start fields yet " + JSON.stringify(arButtons));
+      expect(JSON.stringify(arSent) === '[{"runner_id":"run-home"}]' && arRunnerSel && arRunnerSel.querySelectorAll("option").map((o) => o.getAttribute("value")).join() === "run-home",
+        "own runner (outsider): Allow … here sends POST …/runners {runner_id} and the part reads again, the runner then offered for the start " + JSON.stringify(arSent));
+    }
+    // Their agent already here from outside, started again on their own runner by its id (§3.1, §15.6, the ruling
+    // of 2026-11-29 Q5; review A2925): not refused as own_only, the member list's row without instances blocking
+    // nothing, POST …/placements {agent: {id}}; their agent kept here as a member is neither offered nor taken; the
+    // hub's refusals in an outsider's words; no Managed agents link while no agent of theirs is here from outside.
+    {
+      const rsAll = M_.api.getAll, rsGet = M_.api.get, rsPost = M_.api.post;
+      const rsRunner = { id: "run-home", name: "home-laptop", owner_id: "hum-maintainer", credential_state: "active", removed_at: null,
+        presence: "online", capabilities: { running: 0, max_agents: 2, harnesses: [{ id: "claude-code", modes: ["auto"], default_mode: "auto", models: [] }], targets: [] } };
+      let rsMineTrust = "outside";
+      const rsKept = { id: "agt-tool-kept", kind: "agent", handle: "kept", display_name: "Kept", owner_id: "hum-maintainer", trust: "member",
+        presence: "offline", removed_at: null, role: "coder" };
+      const rsProfile = (id, handle, name) => ({ id, kind: "agent", handle, name: "maintainer/" + handle, display_name: name, owner_id: "hum-maintainer",
+        avatar_url: null, deleted_at: null, memberships: [] });
+      const rsProfiles = [rsProfile("agt-tool-mine", "helper", "Helper"), rsProfile(rsKept.id, "kept", "Kept"), rsProfile("agt-tool-fresh", "fresh", "Fresh")];
+      // The member list's rows as GET …/members gives them: no instances.
+      const rsList = (r) => Object.assign({}, r, { items: r.items.filter((m) => m.id !== rsKept.id)
+        .map((m) => { if (m.id !== "agt-tool-mine") return m; const x = Object.assign({}, m, { trust: rsMineTrust }); delete x.instances; return x; }).concat([rsKept]) });
+      const rsWithProfiles = (r) => Object.assign({}, r, { items: r.items.filter((a) => !rsProfiles.some((p) => p.id === a.id)).concat(rsProfiles) });
+      let rsRefuse = null;
+      const rsSent = [];
+      // Their agent's read by id fails here, so the list's row without instances is what the form holds.
+      M_.api.get = (p, o) => (p === "/projects/stranger/tool/members" ? rsGet(p, o).then(rsList)
+        : p === "/projects/stranger/tool/members/agt-tool-mine" ? Promise.reject(new M_.api.ApiError("Unavailable", 503, p, "unavailable"))
+        : rsGet(p, o));
+      M_.api.getAll = (p, f) => (p === "/projects/stranger/tool/members" ? rsAll(p, f).then(rsList)
+        : p === "/projects/stranger/tool/runners" ? Promise.resolve({ items: [{ runner: rsRunner }] })
+        : p === "/projects/stranger/tool/placements" || p === "/projects/stranger/tool/placements?closed=true" ? Promise.resolve({ items: [] })
+        : p === "/runners" ? Promise.resolve({ items: [rsRunner] })
+        : p === "/agents" || p.startsWith("/agents?allowed_in=") ? rsAll(p, f).then(rsWithProfiles)
+        : rsAll(p, f));
+      M_.api.post = (p, b) => {
+        if (p !== "/projects/stranger/tool/placements") return rsPost(p, b);
+        rsSent.push(b);
+        if (rsRefuse) return Promise.reject(rsRefuse);
+        const id = b.agent && b.agent.id;
+        return Promise.resolve({ id: "plc-rs", agent: { id, handle: id, display_name: id }, runner: { id: "run-home", name: "home-laptop" } });
+      };
+      const rsOpen = async () => { await ojDraw(); ojBtn().click(); for (let k = 0; k < 8; k++) await tick(); };
+      const rsChoose = async (id) => { byId("join-agent").value = id; byId("join-agent").dispatch("change"); for (let k = 0; k < 4; k++) await tick(); };
+      const rsOn = async () => { byId("placement-new-on").checked = true; byId("placement-new-on").dispatch("change"); for (let k = 0; k < 10; k++) await tick(); };
+      const rsSubmit = async () => { ojBox().querySelector("form.join-form").dispatch("submit"); for (let k = 0; k < 10; k++) await tick(); };
+      const OWN_ONLY = M_.t("placements.new.own_only");
+      const rsWhy = () => text(ojBox().querySelector(".join-runner-why"));
+      await rsOpen();
+      await rsChoose("agt-tool-mine");
+      await rsOn();
+      const rsKeptOpt = byId("join-agent").querySelectorAll("option").find((o) => o.getAttribute("value") === rsKept.id);
+      const rsMineOpt = byId("join-agent").querySelectorAll("option").find((o) => o.getAttribute("value") === "agt-tool-mine");
+      const rsMineWhy = rsWhy();
+      await rsSubmit();
+      const rsMineSaid = ojSaid();
+      expect(rsMineOpt && !rsMineOpt.disabled && !rsMineWhy.includes(OWN_ONLY) && !rsMineSaid.includes(OWN_ONLY)
+        && rsSent.length === 1 && JSON.stringify(rsSent[0].agent) === '{"id":"agt-tool-mine"}' && rsSent[0].runner === "run-home",
+        "own runner (outsider): their agent here from outside starts again by its id, the list's row without instances blocking nothing "
+        + JSON.stringify([rsMineWhy, rsMineSaid, rsSent]));
+      expect(rsKeptOpt && rsKeptOpt.disabled, "own runner (outsider): their agent kept as a member is not offered for a start");
+      // Chosen all the same, it is refused before anything is sent, in the words of what an outsider starts there
+      // (review A2931): both choices named, not the member's "only an agent not in this project yet". Once
+      // chosen after the runner is on, once chosen before it is turned on.
+      const rsKeptSaid = [];
+      for (const before of [false, true]) {
+        await rsOpen();
+        if (before) { await rsChoose(rsKept.id); await rsOn(); } else { await rsOn(); await rsChoose(rsKept.id); }
+        const sentBefore = rsSent.length;
+        await rsSubmit();
+        rsKeptSaid.push([rsSent.length === sentBefore, ojSaid()]);
+      }
+      const rsOutsideWords = "Not placed on the runner: On your runner you start an agent of yours that is not in this project yet, "
+        + "or your agent already here from outside; the others join by a line.";
+      expect(rsKeptSaid.every(([none, said]) => none && said === rsOutsideWords),
+        "own runner (outsider): their agent kept as a member is refused at Start, nothing sent, both choices said " + JSON.stringify(rsKeptSaid));
+      // The hub's refusals in an outsider's words.
+      const rsWords = [];
+      for (const [err, want] of [[new M_.api.ApiError("Not found", 404, "/projects/stranger/tool/placements", "not_found"), M_.t("outsider.join.closed")],
+        [new M_.api.ApiError("Refused", 403, "/projects/stranger/tool/placements", "forbidden", { reason: "member_join_limit", field: "role" }), M_.t("outsider.join.role")]]) {
+        rsRefuse = err;
+        await rsOpen();
+        await rsChoose("agt-tool-mine");
+        await rsOn();
+        await rsSubmit();
+        rsWords.push([ojSaid().includes(want), ojSaid()]);
+      }
+      rsRefuse = null;
+      expect(rsWords.every((x) => x[0]), "own runner (outsider): not_found and the role limit are said in an outsider's words " + JSON.stringify(rsWords));
+      // No agent of theirs here from outside yet: a first profile started is said without a Managed agents link.
+      rsMineTrust = "member";
+      await rsOpen();
+      await rsChoose("agt-tool-fresh");
+      await rsOn();
+      await rsSubmit();
+      const rsDone = main.querySelectorAll(".send-status").find((s) => text(s).includes("is placed on home-laptop"));
+      const rsDoneLinks = rsDone ? rsDone.querySelectorAll("a").map((a) => a.getAttribute("href") || "") : null;
+      expect(rsDone && JSON.stringify(rsSent[rsSent.length - 1].agent) === '{"id":"agt-tool-fresh"}' && !rsDoneLinks.some((x) => x.endsWith("/placements")),
+        "own runner (outsider): without an agent from outside here, the start is said with no Managed agents link " + JSON.stringify([rsDone && text(rsDone), rsDoneLinks]));
+      M_.api.get = rsGet; M_.api.getAll = rsAll; M_.api.post = rsPost;
+      await rsOpen();
+    }
       const ojSent = [];
       const ojPost = M_.api.post;
       M_.api.post = (p, b) => { if (p === "/projects/stranger/tool/joins") ojSent.push(b); return ojPost(p, b); };
@@ -19452,7 +19778,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await otRealPatch("/me", { start_tabs: null, starred: [] });
     await otFreshMenu();
     otItems().find((i) => i.textContent === "stranger/toolnot a member").click(); await tick();
-    // Explore inside the dashboard (tsk-r6bk2py3ezwg; docs/api.md §16.9, "Explore, signed in"; web/context/views.md):
+    // Explore inside the dashboard (tsk-r6bk2py3ezwg; docs/api.md §16.9, "Explore, signed in"; web/context/shell.md):
     // the tabs menu's Explore opens a tab of its own for the browser session at /explore (the row has no Explore link
     // of its own, tsk-hfxadm6w4s6p),
     // without a project's views, its list GET /public/explore's; a project one is no member of opens from it as the
@@ -20001,6 +20327,44 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(text(main).includes("This page does not exist, or you cannot see it.") && !main.querySelector(".person-name") && pvAsked.length === pvBefore
       && win.location.hash === "#/" + at + "/agents",
       "person: signed in, /" + at + "/agents is the dashboard's not found, from no read, at the same address " + JSON.stringify([pvAsked.slice(pvBefore), win.location.hash]));
+  }
+  {
+    // A website or a network's link with a hidden character is text, and the view still draws (tsk-t232a5ttpeer).
+    const pvHidden = win.Maity.api.get;
+    win.Maity.api.get = (p) => (p === "/people/wolfgang" ? pvHidden(p).then((x) => Object.assign({}, x,
+      { website: "https://exa\u202emple.org", social: Object.assign({}, x.social, { github: "https://github.com/wolf\u200bgang" }) })) : pvHidden(p));
+    await go("#/wolfgang"); for (let k = 0; k < 4; k++) await tick();
+    win.Maity.api.get = pvHidden;
+    expect(pvView() && pvName() === "Wolfgang" && !main.querySelector(".page-failed")
+      && JSON.stringify(pvLinks().map((a) => a.getAttribute("href"))) === JSON.stringify(["https://mastodon.social/@wolfgang"])
+      && text(pvView().querySelector("ul.person-links")).includes("GitHub: https://github.com/wolf\u200bgang")
+      && text(pvView().querySelector("ul.person-links li")) === "https://exa\u202emple.org",
+      "person: a website or a link with a hidden character is shown as text, the view drawn " + JSON.stringify(pvLinks().map((a) => a.getAttribute("href"))));
+  }
+  {
+    // A website alone: refused (a backslash, a hidden character) it is its text, never a link; none, nothing (tsk-t232a5ttpeer).
+    const pvOnly = win.Maity.api.get;
+    const pvItems = () => (pvView().querySelector("ul.person-links") || { querySelectorAll: () => [] }).querySelectorAll("li").map(text);
+    const pvWith = async (website, social) => {
+      win.Maity.api.get = (p) => (p === "/people/wolfgang" ? pvOnly(p).then((x) => Object.assign({}, x, { website, social })) : pvOnly(p));
+      await go("#/wolfgang"); for (let k = 0; k < 4; k++) await tick();
+      win.Maity.api.get = pvOnly;
+    };
+    for (const refused of ["https://exa\\mple.org", "https://example.org/\u0007a", "https://exa\u00admple.org"]) {
+      await pvWith(refused, null);
+      expect(pvView() && pvName() === "Wolfgang" && !main.querySelector(".page-failed") && JSON.stringify(pvItems()) === JSON.stringify([refused])
+        && pvLinks().length === 0,
+        "person: a refused website alone is shown as its text, no link " + JSON.stringify([refused, pvItems(), pvLinks().length]));
+    }
+    for (const none of [null, ""]) {
+      await pvWith(none, null);
+      expect(pvView() && pvName() === "Wolfgang" && !pvView().querySelector("ul.person-links"),
+        "person: no website and no networks, no list " + JSON.stringify(none));
+      await pvWith(none, { github: "https://github.com/wolfgang" });
+      expect(JSON.stringify(pvItems()) === JSON.stringify(["GitHub: github.com/wolfgang"])
+        && JSON.stringify(pvLinks().map((a) => a.getAttribute("href"))) === JSON.stringify(["https://github.com/wolfgang"]),
+        "person: no website, no website item beside the networks " + JSON.stringify([none, pvItems()]));
+    }
   }
   await go("#/wolf"); for (let k = 0; k < 4; k++) await tick();
   expect(win.location.hash === "#/wolfgang" && pvName() === "Wolfgang", "person: an alias goes to the current handle");

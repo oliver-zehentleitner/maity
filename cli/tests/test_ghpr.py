@@ -19,6 +19,7 @@ import threading
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -281,6 +282,24 @@ def test_a_body_over_the_limit_is_refused(
     (placed["clone"] / "body.md").write_bytes(b"x" * (ghpr.BODY_MAX + 1))
     err = refused(["gh", "pr", "create", "--title", "t", "--body-file", "body.md"], capsys)
     assert "over" in err and ran(placed) is None
+
+
+@runs_gh
+@walks
+def test_a_body_file_is_capped_at_65536_bytes_not_the_general_10_mib(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`maity gh`'s body file has its own cap, the forge's limit for a pull request body, far
+    below the 10 MiB of every other file maity reads for a placed agent (tsk-gd95ezf2w9ra):
+    the docs name both."""
+    assert ghpr.BODY_MAX == 65536
+    (placed["clone"] / "body.md").write_bytes(b"x" * ghpr.BODY_MAX)
+    assert cli.main(["gh", "pr", "create", "--title", "t", "--body-file", "body.md"]) == 0
+    call = ran(placed)
+    assert call is not None and len(call["stdin"]) == ghpr.BODY_MAX
+    (placed["clone"] / "body.md").write_bytes(b"x" * (ghpr.BODY_MAX + 1))
+    err = refused(["gh", "pr", "create", "--title", "t", "--body-file", "body.md"], capsys)
+    assert "over" in err
 
 
 def test_without_a_record_the_grant_is_named(
@@ -1831,7 +1850,8 @@ def test_the_session_through_the_checked_git_signs_with_that_credential(
         os.close(top)
     assert session.data["full_name"] == PROJECT
     assert session.dir == tmp_path / "clone" / ".git" / "maity"
-    assert session.client.base.startswith("https://hub.example")
+    base = urlsplit(session.client.base)
+    assert (base.scheme, base.netloc) == ("https", "hub.example")
 
 
 # --- the runner's directory for the agent (ghpr.owned_layout) --------------------------------

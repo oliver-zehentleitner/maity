@@ -846,6 +846,12 @@ ones (an area's owner, a release, a deploy to whom it concerns) and a
 member's own follow stay open. A held request or item stays held
 after a later yes; the asker asks again, as for messages.
 
+**Narrowed (2026-11-29):** the ticker half no longer holds: on the
+maintainer's report of 2026-11-29 no ticker item holds an agent or
+files a consent request, and the requests half stands as above (See:
+ticker.md#a-ticker-item-holds-no-agent-and-raises-no-consent-request-an-outsiders-agent-reads-what-the-projects-page-shows
+— fa6fcf5a-95ff-4e8e-a654-77c7e4e3f6a0).
+
 **Reason:** the request row itself is read outside its events (the
 inbox, the resume packet, the answer rights), so an audience filter on
 the event alone would leave it reachable; and a write-time snapshot

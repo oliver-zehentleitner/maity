@@ -8471,6 +8471,10 @@
     "en": "96fd5ab8e0a85d75",
     "text": "5c368c691049ee1b"
   },
+  "join.runner.own_agents_outside": {
+    "en": "68cfaa327c0b883b",
+    "text": "3aa1e693046a9943"
+  },
   "join.seat.join": {
     "en": "295ca9336dc1935b",
     "text": "023d0bd1f9559f9d"
@@ -14126,6 +14130,30 @@
   "placements.an_error": {
     "en": "a186b4c80d807bdc",
     "text": "5157de352544125d"
+  },
+  "placements.attach.busy": {
+    "en": "acd64b9a136f626f",
+    "text": "75d9862a9936e4cb"
+  },
+  "placements.attach.button": {
+    "en": "2ce36f617ac45396",
+    "text": "23e3812e8928f0db"
+  },
+  "placements.attach.failed": {
+    "en": "ce74229102b4d135",
+    "text": "7b9a5a5225c26851"
+  },
+  "placements.attach.intro": {
+    "en": "d6093b46529ca351",
+    "text": "f1d0bf7bad216877"
+  },
+  "placements.attach.none": {
+    "en": "449eaa40eafbee0d",
+    "text": "45eaf8279af880d7"
+  },
+  "placements.attach.none_link": {
+    "en": "9aa56c3dab3c6957",
+    "text": "9aa56c3dab3c6957"
   },
   "placements.cancel": {
     "en": "c0774c185060fc13",

@@ -20,11 +20,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, Response
 from markdown_it import MarkdownIt
 from pydantic import Field
-from sqlalchemy import Connection, and_, func, insert, not_, select, update
+from sqlalchemy import Connection, and_, func, insert, not_, or_, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 
@@ -382,6 +382,15 @@ def _outside_values(
     if existing is not None:
         if existing.trust != OUTSIDE:  # a membership an admin or a member's join made
             raise member_join_limit("agent")
+        if existing.isolated_since is not None:
+            # An isolation is not undone by a join for a new instance either (§6.2,
+            # "Isolation"; the contract arbiter, 2026-11-29, seq 245650).
+            raise ApiError(
+                403,
+                "forbidden",
+                "the agent is isolated in this project: a join does not undo that",
+                {"reason": "isolated"},
+            )
         # Within the same limits now (§3.1): a role the admins took off `outside_roles` since
         # the first join gets no new instance, as a first join would get no membership.
         if not agent_owners.outside_role_allowed(project, existing.role, existing.role_base):
@@ -423,10 +432,17 @@ def _refuse_open_joins(conn: Connection, project: Any, human_id: str, agent_id: 
     `OUTSIDER_OPEN_JOINS_PER_AGENT`, every kind of join counted (§3.1): `forbidden` with
     `details.reason: open_joins_max` and the quota details of §6.31 without `ceiling` and
     `raise`, scoped to the outsider (`member`) or to the agent (`agent`). Read under the
-    project's lock the caller took."""
+    project's lock the caller took. An outsider's placement on a runner of their own counts as
+    one open join until its exchange made its instance (§3.1, "An outsider's agent on their own
+    runner"), and the joins its pickups issue are that one, not more (review A2884 P2a)."""
     j = t.join_link.c
-    count = select(func.count()).select_from(t.join_link).where(j.project_id == project.id)
+    count = (
+        select(func.count())
+        .select_from(t.join_link)
+        .where(j.project_id == project.id, j.placement_id.is_(None))
+    )
     held = conn.execute(count.where(j.created_by == human_id, *_open_joins())).scalar_one()
+    held += _pending_placements(conn, project.id, t.placement.c.created_by == human_id)
     member_limit = member_agents_limit(conn, project)
     most = member_limit.limit + OUTSIDER_OPEN_JOINS_EXTRA
     if held >= most:
@@ -434,6 +450,11 @@ def _refuse_open_joins(conn: Connection, project: Any, human_id: str, agent_id: 
             most, held, member_limit.source, {"scope": "member", "member": human_id}
         )
     for_agent = conn.execute(count.where(j.agent_id == agent_id, *_open_joins())).scalar_one()
+    for_agent += _pending_placements(
+        conn,
+        project.id,
+        or_(t.placement.c.agent_id == agent_id, t.membership.c.agent_id == agent_id),
+    )
     if for_agent >= OUTSIDER_OPEN_JOINS_PER_AGENT:
         raise _open_joins_max(
             OUTSIDER_OPEN_JOINS_PER_AGENT,
@@ -441,6 +462,24 @@ def _refuse_open_joins(conn: Connection, project: Any, human_id: str, agent_id: 
             "default",
             {"scope": "agent", "agent": agent_id},
         )
+
+
+def _pending_placements(conn: Connection, project_id: str, which: Any) -> int:
+    """The project's active placements `which` selects whose exchange has not made an instance
+    yet (no `credential_id`): each one open join of §3.1, whether picked up or not."""
+    p = t.placement.c
+    return int(
+        conn.execute(
+            select(func.count())
+            .select_from(t.placement.outerjoin(t.membership, t.membership.c.id == p.membership_id))
+            .where(
+                p.project_id == project_id,
+                p.active.is_(True),
+                p.credential_id.is_(None),
+                which,
+            )
+        ).scalar_one()
+    )
 
 
 def _open_joins_max(most: int, count: int, source: str, scope: dict[str, str]) -> ApiError:
@@ -950,6 +989,11 @@ def admission_holds(conn: Connection, row: Any) -> bool:
     ).scalar()
     if owner is None or owner != row.created_by:
         return False
+    if row.trust == OUTSIDE:
+        # An outsider's placement is their agent's join (§3.1, "An outsider's agent on their
+        # own runner"): checked again as the outsider's join is at its exchange.
+        project = conn.execute(select(t.project).where(t.project.c.id == row.project_id)).one()
+        return outsiders.still_holds(conn, row, project, _active_member(conn, row)) is None
     creator = conn.execute(
         select(t.membership.c.trust, t.membership.c.role_base).where(
             t.membership.c.project_id == row.project_id,
@@ -1058,6 +1102,34 @@ def contribution(slug: str, request: Request, caller: AnyCaller) -> JSONResponse
         member = isinstance(mine, Membership)
         human = mine.principal_id if mine.kind == "human" else None
         return JSONResponse(outsiders.contribution(conn, mine.project, human, member))
+
+
+@router.get("/projects/{owner}/{slug}/outsiders")
+def list_outsiders(
+    slug: str,
+    request: Request,
+    caller: AnyCaller,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    cursor: str | None = None,
+) -> JSONResponse:
+    """The outsiders of a project, the read as built first (§3.1): for `members:admin` and
+    the confirmers of an outsider's claim (§6.5); `forbidden` for any other member,
+    `not_found` for anyone who is no member, an outsider included."""
+    from maity_hub import claim_requests, paging
+
+    with engine_of(request).begin() as conn:
+        mine = membership(conn, caller, slug)
+        if not (mine.may("members:admin") or claim_requests.is_confirmer(conn, mine, None)):
+            raise forbidden("members:admin")
+        bound = paging.scope(list="outsiders", project=mine.project.id)
+        items = outsiders.listing(conn, mine.project)
+        if cursor is not None:
+            after = paging.unafter(cursor, bound)
+            items = [i for i in items if i["person"]["handle"] > after]
+        page = items[:limit]
+        more = len(items) > limit
+        next_cursor = paging.after_cursor(page[-1]["person"]["handle"], bound) if more else None
+        return JSONResponse({"items": page, "next_cursor": next_cursor})
 
 
 @router.get("/projects/{owner}/{slug}/joins")
@@ -1834,9 +1906,9 @@ def _require_pickup_holds(conn: Connection, row: Any) -> None:
     a live credential. Otherwise it answers as every join that no longer works (§1.1)."""
     p = t.placement.c
     placement = conn.execute(
-        select(p.runner_id, p.closed_at, p.desired, p.approval_status, p.generation).where(
-            p.id == row.placement_id
-        )
+        select(
+            p.runner_id, p.closed_at, p.desired, p.approval_status, p.generation, p.new_profile
+        ).where(p.id == row.placement_id)
     ).first()
     runner = conn.execute(
         select(t.runner.c.removed_at).where(t.runner.c.id == row.runner_id)
@@ -1863,8 +1935,37 @@ def _require_pickup_holds(conn: Connection, row: Any) -> None:
         # join, or, if another way made it a member meanwhile, add an instance to that
         # membership, against the policy as it is now (§3.1, §15.9).
         or (admits(row) and not admission_holds(conn, row))
+        # An outsider's placement (§3.1, "An outsider's agent on their own runner") is
+        # exchanged as an outsider's join only, whatever the membership's trust says now: the
+        # check below then reads it again as such (review A2884 P2d).
+        or (outside_origin(placement) and row.trust != OUTSIDE)
+        # Nor while the agent is isolated: an isolation by the admins is not undone by a
+        # placement (§6.2, "Isolation"; review A2886 F1).
+        or (outside_origin(placement) and _isolated_here(conn, row))
     ):
         raise _gone("its pickup no longer holds", row)
+
+
+def _isolated_here(conn: Connection, row: Any) -> bool:
+    """Whether the join's agent holds an active membership in the join's project that the
+    project's admins (or the hub) isolated."""
+    m = t.membership.c
+    found = conn.execute(
+        select(m.id).where(
+            m.project_id == row.project_id,
+            m.agent_id == row.agent_id,
+            m.active.is_(True),
+            m.isolated_since.is_not(None),
+        )
+    ).first()
+    return found is not None
+
+
+def outside_origin(placement: Any) -> bool:
+    """Whether the placement was created under the outsider's rule (§3.1, "An outsider's
+    agent on their own runner"): its stored join fields carry trust `outside`, for a profile
+    not a member yet and for an agent with trust `outside` placed again by id (ruling Q5)."""
+    return bool((placement.new_profile or {}).get("trust") == OUTSIDE)
 
 
 def admits(row: Any) -> bool:

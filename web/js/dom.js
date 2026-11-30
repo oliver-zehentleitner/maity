@@ -113,8 +113,12 @@ window.Maity = window.Maity || {};
   // when it is plain https; anything else, javascript: included, is no link.
   // Plain https only: no whitespace, no control, bidi or zero-width
   // characters (a link that reads one way and goes another), and no user
-  // info before the host (https://bank.example@evil.example).
-  const HIDDEN = /[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/;
+  // info before the host (https://bank.example@evil.example). No backslash anywhere either:
+  // a browser reads "\" in an https URL as "/", so https://evil.example\.bank.example goes
+  // to evil.example; the hub's website check and KtW's safeUrl refuse it too.
+  // Every control and format character (Unicode Cc, Cf), as the hub's plain-text rule refuses
+  // them in a link (§1.7.1); U+2028/2029 are white space.
+  const HIDDEN = /[\p{Cc}\p{Cf}\\]/u;
   function safeUrl(url) {
     if (typeof url !== "string" || !/^https:\/\/[^\s]+$/i.test(url) || HIDDEN.test(url)) return null;
     return /^https:\/\/[^/?#]*@/i.test(url) ? null : url;

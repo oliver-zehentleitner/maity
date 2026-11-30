@@ -26,7 +26,7 @@ from maity_hub import clock, events, namespace
 from maity_hub import tables as t
 from maity_hub.auth.caller import Caller
 from maity_hub.db import retrying
-from maity_hub.errors import ApiError, invalid, not_found
+from maity_hub.errors import ERROR_HEADER, ApiError, invalid, not_found
 
 HEADER = "idempotency-key"
 RETENTION = timedelta(hours=24)
@@ -205,7 +205,7 @@ def run(
                             _store(conn, who, key, body_hash, outcome)
                     except IntegrityError:
                         raise _KeyTaken from None
-                return respond(outcome.body, outcome.status)
+                return respond(outcome.body, outcome.status, _error_headers(outcome))
         except _KeyTaken:
             # A concurrent call with the same key committed first: this one
             # rolled back entirely and replays that one.
@@ -220,6 +220,15 @@ def run(
 
 class _KeyTaken(Exception):
     pass
+
+
+def _error_headers(outcome: Outcome) -> dict[str, str] | None:
+    """An error an action answers while its transaction commits (an outsider's claim request
+    declined by a failed confirmation, §6.5) carries the header every raised error has."""
+    error = outcome.body.get("error") if outcome.status >= 400 else None
+    if not isinstance(error, dict):
+        return None
+    return {ERROR_HEADER: str(error.get("code"))}
 
 
 def replay_first(engine: Engine, request: Request, caller: Caller) -> JSONResponse | None:
