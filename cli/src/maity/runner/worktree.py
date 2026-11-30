@@ -26,7 +26,9 @@ so it removes by file operations only, and touches nothing outside this clone's 
   removed only when it actually was.
 - Every directory directly under `.claude/worktrees/` that is a real directory (opened without
   following a link) is removed, deepest first, following no link on the way down; a link there is
-  left as the link, its target never entered or removed.
+  left as the link, its target never entered or removed. The walk is the scratch removal's
+  (scratchop): a read-only directory a build tool left inside is made the owner's again before it
+  is emptied, and one that still cannot go is left and named, the rest pruned.
 
 A registered worktree pointing out of the clone is left, so a planted redirect still refuses the
 start. There is no in-session remover: a leftover is cleared when the placement next starts, which
@@ -35,12 +37,12 @@ discards any uncommitted work in it.
 
 from __future__ import annotations
 
-import contextlib
 import os
 import stat
 from pathlib import Path
 
 from .. import clonecheck
+from . import scratchop
 
 _DIRECTORY = getattr(os, "O_DIRECTORY", 0)
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
@@ -256,30 +258,28 @@ def _is_real_dir(parent_fd: int, name: str) -> bool:
 
 
 def _remove_tree(parent_fd: int, name: str) -> bool:
-    """Remove the directory `name` in `parent_fd` and everything under it, deepest first, each
-    level reached from the one above without following a link (a link is removed, never
-    entered). True only when `name` was a real directory and was removed."""
+    """Remove the directory `name` in `parent_fd` and everything under it by the scratch
+    removal's walk (scratchop, tsk-9352edeh9r09): deepest first, each level reached from the one
+    above without following a link (a link is removed, never entered), the owner's access
+    restored on each directory before it is emptied, so a read-only or unsearchable directory a
+    build tool left (a 0555 module cache, a 0000 one) does not stop it, and `name` checked
+    against the emptied directory just before it goes. True only when `name` was a real
+    directory and was removed; anything that stops it leaves it for a person (False), and the
+    prune goes on with the next."""
     try:
-        fd = os.open(name, _OPEN_DIR_NOFOLLOW, dir_fd=parent_fd)
+        fd = scratchop._open_below(parent_fd, name, None)
     except OSError:  # a link, a non-directory, or already gone: not removed
         return False
     try:
-        for _top, dirs, files, top_fd in os.fwalk(".", dir_fd=fd, topdown=False,
-                                                  follow_symlinks=False):  # fmt: skip
-            for entry in files:
-                with contextlib.suppress(FileNotFoundError):
-                    os.unlink(entry, dir_fd=top_fd)
-            for entry in dirs:
-                try:
-                    os.rmdir(entry, dir_fd=top_fd)
-                except NotADirectoryError:  # a link to a directory: the link goes
-                    os.unlink(entry, dir_fd=top_fd)
-                except FileNotFoundError:
-                    pass
-    finally:
-        os.close(fd)
-    try:
+        scratchop._widen(fd, None)
+        scratchop._empty(fd, None)
+        held = os.fstat(fd)
+        found = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        if (found.st_dev, found.st_ino) != (held.st_dev, held.st_ino):
+            return False  # replaced while it was emptied: what is there now is not touched
         os.rmdir(name, dir_fd=parent_fd)
     except OSError:
         return False
+    finally:
+        os.close(fd)
     return True

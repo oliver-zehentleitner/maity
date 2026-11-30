@@ -1285,6 +1285,37 @@ def test_a_start_prune_that_times_out_is_logged_and_the_start_goes_on(
     assert any("worktree prune skipped" in line for line in logs)
 
 
+def test_a_leftover_the_start_prune_could_not_remove_is_named_in_the_log(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """tsk-9352edeh9r09: what the prune left (one it could not remove, or one not its own) is
+    named in the runner's log beside what it removed, not only in the op's result."""
+    from maity.runner import asuser
+
+    sup, _, _, _, logs = world
+    sup.client = Pickups(PICKUP)
+    joining(monkeypatch)
+    place = new_clone(sup.cfg)
+    (place.path / ".git" / "worktrees").mkdir(parents=True)  # gates the prune block on
+
+    def prune(self: Any, repo: Path) -> dict[str, Any]:
+        return {
+            "result": "pruned",
+            "removed": [".claude/worktrees/agent-a"],
+            "left": [".claude/worktrees/agent-b", ".git/worktrees/agent-b"],
+        }
+
+    monkeypatch.setattr(asuser.AsUser, "worktree_prune", prune)
+    sup.update([placement(agent=NEW)])
+    settle(sup)
+    removed = "plc-0003: cleared leftover worktree(s): .claude/worktrees/agent-a"
+    left = (
+        "plc-0003: left worktree(s) the prune did not remove: "
+        ".claude/worktrees/agent-b, .git/worktrees/agent-b"
+    )
+    assert any(removed in line for line in logs) and any(left in line for line in logs)
+
+
 def test_start_refuses_a_foreign_clone_before_the_prune_touches_it(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -3900,8 +3931,8 @@ def test_a_stop_during_the_idle_end_is_a_stop(world: Any) -> None:
 def test_ps_lines_find_a_wait_below_the_pane_only() -> None:
     listing = (
         "  100     1 /usr/bin/claude --settings x\n"
-        "  200   100 /bin/bash -c maity wait --batch --timeout 540\n"
-        "  300   200 /home/a/.venv/bin/python /home/a/.venv/bin/maity wait --batch\n"
+        "  200   100 /bin/bash -c maity wait --timeout 540\n"
+        "  300   200 /home/a/.venv/bin/python /home/a/.venv/bin/maity wait --one\n"
         "  400     1 /usr/bin/python -m maity wait\n"  # another session's
         "  500   100 /usr/bin/grep maity-wait\n"
     )
@@ -3946,7 +3977,7 @@ def test_ps_lines_find_a_wait_below_the_pane_only() -> None:
     assert tmux.is_wait("/usr/bin/python3 -m maity wait")
     assert not tmux.is_wait("maity waiting") and not tmux.is_wait("notmaity wait")
     assert not tmux.is_wait("vim maity.wait") and not tmux.is_wait("maity resume")
-    assert tmux.is_wait("maity --for agent-b wait --batch")
+    assert tmux.is_wait("maity --for agent-b wait --one")
     assert tmux.is_wait("/v/bin/maity --for=agent-b wait")
     assert not tmux.is_wait("maity --for wait") and not tmux.is_wait("maity --for agent-b say")
 
@@ -4002,7 +4033,7 @@ def test_real_tmux_idle_reads(tmp_path: Path) -> None:
         assert backend.attached(SESSION) is False
         assert backend.activity(session) == tmux.IDLE  # a shell at its prompt
         before = backend.pane_digest(SESSION)
-        backend.type_line(SESSION, f"{fake} wait --batch")
+        backend.type_line(SESSION, f"{fake} wait --one")
         seen = settle_on(lambda: backend.activity(session), tmux.WAITING)
         assert seen == tmux.WAITING
         assert backend.pane_digest(SESSION) != before
