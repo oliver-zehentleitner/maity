@@ -559,7 +559,9 @@ def test_force_does_not_pair_over_another_hub_s_credential(tmp_path: Path) -> No
     with pytest.raises(install.Refused, match="--force does not pair over it"):
         install.cmd_install(other, host)
     assert host.calls == []
-    assert "https://hub.example.org" in host.path(install.CONFIG).read_text()
+    assert tomllib.loads(host.path(install.CONFIG).read_text())["hub"]["url"] == (
+        "https://hub.example.org"
+    )
 
 
 def test_a_url_that_is_not_utf_8_is_refused_before_any_change(tmp_path: Path) -> None:
