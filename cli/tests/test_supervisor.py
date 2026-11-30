@@ -5089,7 +5089,7 @@ def test_a_scratch_too_deep_for_a_pg_socket_is_said_in_the_log(
     settle(sup)
     ((_, argv, env),) = backend.started
     assert "MAITY_PG_DIR" not in env and "MAITY_RUN_SLOTS_DIR" in env
-    assert "maity.runner.pgenv" not in argv  # no cluster for it: started without pgenv
+    assert "maity_runner.pgenv" not in argv  # no cluster for it: started without pgenv
     assert sum("plc-0003: no MAITY_PG_DIR" in line for line in logs) == 1
 
 
