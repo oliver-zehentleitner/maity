@@ -486,3 +486,43 @@ where a merge or a review is matched to its card.
 **Reason:** a guest comments with notes and nothing else (§2.3 "Guest"); a right earned by creating a card is the right of a member, and the demotion ends it.
 
 **Rejected alternatives:** requiring `tasks:write` for every caller, `tasks:admin` included: it would take the admin expert's right to resolve and to remove a link, which the contract and a test give it on purpose; the card asked for the guest's refusal, not for that change.
+
+## A cycle is checked over the whole graph, and the refusal to a writer from outside names only the field
+
+**Id:** 0742daff-6dd1-4ce5-a01a-5b24a197098a
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-sa8qqk7dpfgz (found in review A2934 of #2113; the lead's approval of the decision, 2026-11-30); docs/api.md §6.4 (subtasks, the cycle paragraph), §2.3 ("Outside"); `cards.check_subtask_graph`, `cards.refuse_open_dependencies`; `hub/tests/test_outside_agent_reads.py`
+**Revisit when:** an outside reader may read security cards not done or release cards, or a refusal starts to carry the cards of a graph check
+**See:** board.md#parent-and-dependency-gates-are-checked-together-under-the-project-lock — bd484999-a651-42cd-88cd-a819a3ab5d8e — as of 2026-11-30
+**See:** trust.md#a-writer-with-trust-outside-names-only-itself-and-the-members-it-reads-and-all-a-role-or-a-trust-answers-as-a-hidden-member — 90da4ee5-6ee3-46b5-b2b2-91e3c921140f — as of 2026-11-30
+**See:** public-pages.md#a-signed-in-outsider-reads-a-public-project-through-a-closed-list-of-member-routes — 3f9c2d71-8a4e-4b6f-9d15-7e2a0c8b4f63 — as of 2026-11-30
+**See:** probe.md#a-reader-from-outside-reads-a-report-without-the-probes-observation-unless-the-repository-was-last-seen-public — b2521c5d-9121-475e-95c4-ef69498f9e86 — as of 2026-11-30
+
+The cycle check on a write of `depends_on` or `parent` keeps running over
+the project's whole graph, a `security` card not done, a card under a
+moderation hold and a release card included, also for a writer with trust
+`outside` that reads none of them. Its refusal is `invalid` with
+`"cycle"` on the field in `details.fields` and nothing else: no card, no
+release, no path. The hub already answered so; the contract now says it,
+and a test holds it for a cycle that runs through a card the writer does
+not read.
+
+**Reason:** the graph that commits is the whole graph, and only a check
+over it keeps every card from waiting forever. The refusal still tells
+the writer one bit: a cycle it cannot trace in its own view says that a
+link it does not read exists. The lead accepted that bit, as the hub
+already gives it in `dependencies_open` (which leaves the hidden ids out of
+`details.open` and `details.children` and still refuses) and in
+`has_children` (which counts a hidden child).
+
+**Rejected alternatives:**
+- Checking only the cards the writer reads: a hidden card H waits on A, a
+  visible card B waits on H, and the writer makes A wait on B. The
+  readable subgraph shows no loop, the write passes, and A, B and H wait
+  on each other for good, which the one-graph check of the gates exists to
+  prevent.
+- Naming the path or the cards of the loop in `details`: it hands the
+  writer the ids of cards and releases it does not read, which no read of
+  it names (§2.3).
