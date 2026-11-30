@@ -143,6 +143,33 @@ class Split(unittest.TestCase):
             ):
                 self.assertEqual(self.check(), 0)
 
+    def test_a_standalone_write_keeps_the_live_side_files(self) -> None:
+        note = "\n## A later refresh note\n\nAdded after the split.\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            live = Path(tmp) / "live"
+            shutil.copytree(LIVE_CONTEXT, live)
+            refresh = live / "refresh.md"
+            refresh.write_text(refresh.read_text(encoding="utf-8") + note, encoding="utf-8")
+            out = Path(tmp) / "out"
+            with mock.patch.object(split, "CONTEXT", live):
+                code = split.main(
+                    [
+                        "--views",
+                        str(FIXTURE / "views.md"),
+                        "--index",
+                        str(FIXTURE / "index.md"),
+                        "--write",
+                        str(out),
+                    ]
+                )
+            self.assertEqual(code, 0)
+            written = (out / "web" / "context" / "refresh.md").read_text(encoding="utf-8")
+            self.assertTrue(written.endswith(note))
+            self.assertEqual(
+                (out / "web" / "context" / "rendering.md").read_text(encoding="utf-8"),
+                (live / "rendering.md").read_text(encoding="utf-8"),
+            )
+
     def test_an_unclassified_id_fails(self) -> None:
         entries = split.parse_entries(pre_split("views.md"))
         extra = (

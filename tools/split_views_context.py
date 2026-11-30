@@ -16,8 +16,10 @@ the files the split produced: tools/fixtures/split_views_context/after/, the
 web/context files of main 3cd0bd635233e3dec65d7ef185197e3ab2c71ea5 (#1606),
 or the directory ``--against`` names. The split was a one-time migration;
 the live web/context is not compared, so a later entry or index line there
-does not fail the check. The side files refresh.md and rendering.md are read
-from that same reference, so their locators are checked, not rebuilt. It
+does not fail the check. With --check the side files refresh.md and
+rendering.md are read from that same reference, so their locators are
+checked, not rebuilt; a standalone ``--write`` reads them from the live
+web/context, so it keeps what was added there after the split. It
 prints the lossless counts and exits 1 when a byte differs, an id is missing,
 extra or repeated, or a live ``views.md`` reference remains in this tree
 outside ``changelog.d/``, the root ``CHANGELOG.md``, ``web/vendor/`` and
@@ -467,9 +469,13 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
     reference = Path(args.against) if args.against else FROZEN
+    # The historical check reads the side files from its frozen reference; a
+    # standalone write reads them from the live web/context, so a note added
+    # there after the split is kept in what it writes.
+    side_source = reference if args.check else CONTEXT
     side: dict[str, str] = {}
     for name in ("refresh.md", "rendering.md"):
-        side[name] = (reference / name).read_text(encoding="utf-8")
+        side[name] = (side_source / name).read_text(encoding="utf-8")
     try:
         produced, counts = build(
             views_text, index_text, side, load_table(), load_summaries(), extra
