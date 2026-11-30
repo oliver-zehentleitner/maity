@@ -343,9 +343,9 @@ def open_service(cfg: config.Config, runner_state: dict[str, Any]) -> Service:
             f"the credential in {cfg.state_dir} was issued by {hub.safe_url(paired)}, not by "
             f"{base}; pair again for this hub"
         )
-    if not state.has_credential(cfg.state_dir):
-        raise Fatal(f"no runner credential in {cfg.state_dir}; run `maity runner pair` first")
     try:
+        if not state.has_credential(cfg.state_dir):
+            raise Fatal(f"no runner credential in {cfg.state_dir}; run `maity runner pair` first")
         state.check_private(cfg.state_dir, REVOKE)
         state.check_private(state.credential_path(cfg.state_dir), REVOKE)
         key = sign.signing_key(state.read_credential(cfg.state_dir))

@@ -387,9 +387,7 @@ def test_a_door_page_without_the_stylesheets_carries_the_style_its_policy_allows
         lang="en",
         title="t",
         content="<h1>t</h1>",
-        setting=setting,
-        legal=served,
-        stats=None,
+        inputs=render.FrameInputs(setting, served, None),
         accept_language=None,
     )
     assert f"<style>{render.STYLE}</style>" in page and "<link" not in page

@@ -32,6 +32,7 @@ from maity_hub.config import Settings
 from maity_hub.db import xact_lock
 from maity_hub.deps import engine_of, origin_of, settings_of
 from maity_hub.errors import not_found, rate_limited
+from maity_hub.landing import PUBLIC_CACHE
 from maity_hub.mail.address import take_lock
 from maity_hub.ratelimit import Limiter
 
@@ -48,8 +49,6 @@ FRAMED_CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
     "img-src 'self'; base-uri 'none'; frame-ancestors 'none'"
 )
-CACHE = "public, max-age=60"
-READ_CACHE = "public, max-age=60"
 # The rate limit of the badge, for the static page only (§16.9, §6.20): its own budget per
 # source address, since a page is as cheap to serve as a badge.
 BY_ADDRESS = Limiter(60, 60, name="public_pages.BY_ADDRESS")
@@ -204,7 +203,7 @@ def answer(
 
     window = maintenance.window_now(engine_of(request))
     if window is not None and window["state"] == "running":
-        return maintenance.refusal_page(  # type: ignore[no-any-return]
+        return maintenance.refusal_page(
             window,
             maintenance.cached_frame(engine_of(request)),
             request.headers.get("accept-language"),
@@ -223,7 +222,7 @@ def answer(
         candidates = request.headers.get("if-none-match", "").split(",")
         # The frame's words follow `?lang` and the reader's language, so the answer varies by both.
         wrapped = {
-            "Cache-Control": CACHE,
+            "Cache-Control": PUBLIC_CACHE,
             "ETag": tag,
             "Vary": "Cookie, Accept-Language",
             **_robots(page),
@@ -241,7 +240,7 @@ def answer(
         served = maintenance.with_banner(framed, window)
         tag = etag_of(served)
         headers = {
-            "Cache-Control": CACHE,
+            "Cache-Control": PUBLIC_CACHE,
             "ETag": tag,
             "Vary": "Cookie, Accept-Language",
             "Content-Security-Policy": FRAMED_CSP,
@@ -254,7 +253,7 @@ def answer(
         served = maintenance.with_banner(page.body, window)
         tag = maintenance.etag(page.etag, window)
         headers = {
-            "Cache-Control": CACHE,
+            "Cache-Control": PUBLIC_CACHE,
             "ETag": tag,
             "Vary": "Cookie",
             "Content-Security-Policy": CSP,
@@ -291,15 +290,10 @@ def _language_query(request: Request, extra: list[tuple[str, str]] | None = None
 def _in_frame(request: Request, body: str) -> str | None:
     """The stored page in the frame of the pages without a session (§16.7.5), from the frame's
     inputs as they are now; None for a stored page of another shape, served bare."""
-    from maity_hub import landing, landing_stats, legal, render
-
     with engine_of(request).begin() as conn:
-        setting = landing.stored(conn)
         return render.stored_in_frame(
             body,
-            setting=setting,
-            legal=legal.public(legal.stored(conn)),
-            stats=landing_stats.for_frame(conn, setting),
+            inputs=render.frame_inputs(conn),
             lang=request.query_params.get("lang"),
             accept_language=request.headers.get("accept-language"),
             query=_language_query(request, extra=[("as", "public")]),
@@ -324,20 +318,18 @@ def _shell_frame(request: Request, body: str) -> tuple[str, render.Frame] | None
     script can follow it."""
     from urllib.parse import quote
 
-    from maity_hub import landing, landing_stats, legal
-
     tagged = render.STORED_LANG.search(body)
     if tagged is None:
         return None
     with engine_of(request).begin() as conn:
-        setting = landing.stored(conn)
-        model = render.chrome(
-            setting,
-            legal.public(legal.stored(conn)),
-            lang=request.query_params.get("lang"),
-            accept_language=request.headers.get("accept-language"),
-            stats=landing_stats.for_frame(conn, setting),
-        )
+        inputs = render.frame_inputs(conn)
+    model = render.chrome(
+        inputs.setting,
+        inputs.legal,
+        lang=request.query_params.get("lang"),
+        accept_language=request.headers.get("accept-language"),
+        stats=inputs.stats,
+    )
     path = request.url.path
     sign_in = model["header"]["sign_in"]
     if sign_in is not None and sign_in["href"].split("?")[0].split("#")[0] == "/login":
@@ -386,7 +378,7 @@ def read(request: Request, path: str) -> Response:
     )
     tag = etag_of(payload)
     headers = {
-        "Cache-Control": READ_CACHE,
+        "Cache-Control": PUBLIC_CACHE,
         "ETag": tag,
         "X-Content-Type-Options": "nosniff",
     }

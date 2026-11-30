@@ -92,6 +92,8 @@ class FakeTmux:
     typed: list[tuple[str, str]] = field(default_factory=list)
     answer: str | None = None  # what the harness shows on Enter; None: it does not react
     submitted: int = 0
+    # The directory each session was started in (`tmux new-session -c`), by session name.
+    cwd: dict[str, Path] = field(default_factory=dict)
 
     def sessions(self) -> dict[str, tmux.Session]:
         return dict(self.live)
@@ -120,6 +122,7 @@ class FakeTmux:
     def start(self, name: str, cwd: Path, argv: Sequence[str], env: dict[str, str],
               placement: str, generation: int) -> None:  # fmt: skip
         self.started.append((name, list(argv), env))
+        self.cwd[name] = cwd
         self.live[name] = tmux.Session(name, False, None, 4242, placement, generation)
 
     def terminate(self, session: tmux.Session) -> None:
@@ -263,6 +266,31 @@ def test_a_stub_placement_starts_and_runs(world: Any) -> None:
     hint = "tmux -S /run/maity/tmux.sock attach -t '=maity_maity_agent-3'"
     assert second["session_hint"] == hint
     assert second["target"] == "local" and second["observed_generation"] == 1
+
+
+def test_a_supervised_opencode_placement_starts_in_the_clone(tmp_path: Path) -> None:
+    """`opencode run` has no `--dir`: its loop works in the directory the session starts in,
+    which is the clone, since opencode uses no workspace folder (#2048, review A1728)."""
+    path = tmp_path / "runner.toml"
+    path.write_text(
+        CONFIG.format(root=tmp_path, max_agents=2)
+        + '\n[harness.opencode]\nmodes = ["supervised"]\nmodels = ["xai/grok"]\n'
+    )
+    (tmp_path / "st").mkdir(mode=0o700)
+    cfg = config.load(path)
+    backend, reports = FakeTmux(), Reports()
+    probes = {"opencode": capabilities.Probe("/usr/bin/opencode", "2.3.0", None)}
+    sup = supervisor.Supervisor(
+        cfg, backend, reports, lambda line: None, probes, now=Clock(), rand=lambda: 0.5  # type: ignore[arg-type]
+    )
+    place = recorded(cfg)
+    sup.update([placement(harness="opencode", model="xai/grok")])
+    settle(sup)
+    ((name, argv, _),) = backend.started
+    spec = json.loads(Path(argv[-1]).read_text())  # the loop's spec: what each run starts
+    assert spec["first"][1] == "run" and "--dir" not in spec["first"] + spec["again"]
+    assert spec["clone"] == str(place.repo) and "folder" not in spec
+    assert backend.cwd[name] == place.path == place.repo  # the clone itself
 
 
 def test_reports_only_on_change_and_seq_continues_from_the_hub(world: Any) -> None:
@@ -2137,6 +2165,12 @@ def test_a_forced_cached_advertise_keeps_the_reconnect_pending(world: Any) -> No
     clock.now += 1  # inside the throttle: only the still-pending invalidation can make this send
     sup.tick()
     assert fake.running == 0, fake.running
+    # The live resend cleared the pending reconnect: the next tick inside the throttle sends
+    # nothing (review A1290 of #1950; mutant: the live send leaving `advertised_gen` as it was).
+    sent = len(fake.patched)
+    clock.now += 1
+    sup.tick()
+    assert len(fake.patched) == sent
 
 
 # --- workspaces: clone, records, no git in an existing clone ---------------------------------

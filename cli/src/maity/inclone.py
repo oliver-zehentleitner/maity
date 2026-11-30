@@ -141,8 +141,9 @@ def _walk(
         # Each directory down to the scratch is opened from the one before without following
         # a link, as below, but only to pass through (PASS): it is checked to be a directory,
         # and nothing is read from it. A link on the way is refused all the same: with
-        # O_DIRECTORY and O_NOFOLLOW, Linux refuses it (ENOTDIR), and `_open_at` names it a
-        # link; the S_ISDIR check below catches anything else that is no directory.
+        # O_DIRECTORY and O_NOFOLLOW, Linux refuses it (ENOTDIR); the S_ISDIR check below
+        # catches anything else that is no directory. Either way the refusal names the way to
+        # the scratch as a whole ("not plain directories"), not which step was a link.
         fd = os.open(os.sep, PASS)
         try:
             for name in root.parts[1:]:
