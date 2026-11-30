@@ -2901,9 +2901,10 @@ shellcheck at `--severity=warning` with `--external-sources` over every tracked 
 `tools/test_shell_syntax.py`, among the tools' tests in the same job, runs `bash -n` on each. The
 ShellCheck is the one the runner image ships, whatever its version: the version is not pinned,
 the step prints `shellcheck --version` for the log, and it fails only when the image has no
-shellcheck. No finding is baselined: the scripts' authors already wrote for shellcheck (one
-`disable` in the tree), and the shell tools that source `tools/lib/origin.sh` name it with a
-`source=` directive so shellcheck reads the variables it sets.
+shellcheck. No finding is baselined: the scripts' authors already wrote for shellcheck (a few
+`disable` lines, each for one code with its reason), and the shell tools that source
+`tools/lib/origin.sh` name it with a `source=` directive so shellcheck reads the variables it
+sets.
 
 **Reason:** a script that does not parse, or a quoting or unset-variable mistake shellcheck
 finds, reached main unchecked while texts said CI covered it. The `changelog` job always runs and
@@ -2928,8 +2929,13 @@ ShellCheck may bring new warnings; the printed version names the cause when it d
   seconds.
 
 **Known gap:** shellcheck was not run on the scripts when the step was added (the session that
-wrote it had no ShellCheck and could not install one); the first CI run of the pull request is the
-check, and any warning it finds is fixed or baselined in that pull request.
+wrote it had no ShellCheck and could not install one); the first CI run of the pull request was
+the check. With ShellCheck 0.11.0 it found six warnings in two deploy test scripts (review A2919),
+fixed in that pull request without a baseline: `ls | grep` became a glob over the directory with
+the same sorted names, `FPR= cmd` became `FPR='' cmd`, and `want_rules` in
+`test-restore-blocks.sh` keeps a `disable=SC2034`, since the test strings that `np_check` runs
+through `eval` read it where shellcheck cannot see. The fixes were again written without a local
+ShellCheck; the next CI run is their check.
 
 ## The README's translations are held to README.md's headings by a check, and each names the commit it was translated from
 
