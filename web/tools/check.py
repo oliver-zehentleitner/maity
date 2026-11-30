@@ -18,7 +18,8 @@ What is checked:
 - html: index.html is well-formed (balanced tags, void elements, quoted
   structure), has doctype, lang, charset, viewport and title, unique ids,
   every <label for> points at an id, every local src/href exists, every
-  js/*.js file is loaded, no inline scripts, styles or event handlers.
+  js/*.js file is loaded, no inline scripts, styles or event handlers;
+  README.md's Layout tree has a line for each script, in the page's order.
 - js: "use strict"; balanced brackets outside strings, comments and
   regular expressions; none of the HTML-parsing or code-evaluating calls
   (context/rendering.md); no native append/prepend outside js/dom.js;
@@ -268,6 +269,25 @@ def check_html():
     for name in sorted(os.listdir(os.path.join(ROOT, "js"))):
         if name.endswith(".js") and "js/" + name not in loaded:
             finding(path, 1, "js/%s is not loaded" % name)
+    check_layout(p.scripts)
+
+
+def check_layout(scripts):
+    """README.md's Layout tree has one line per script of index.html, in its order."""
+    path = os.path.join(ROOT, "README.md")
+    text = read(path)
+    at = text.find("\n## Layout\n")
+    line = text.count("\n", 0, at) + 2 if at >= 0 else 1
+    tree = text[at:].split("```text\n", 1)[-1].split("```", 1)[0] if at >= 0 else ""
+    listed = re.findall(r"── (js/\S+\.js) ", tree)
+    for src in scripts:
+        if src not in listed:
+            finding(path, line, "the Layout tree has no line for %s" % src)
+    for src in listed:
+        if src not in scripts:
+            finding(path, line, "the Layout tree names %s, which index.html does not load" % src)
+    if [s for s in listed if s in scripts] != [s for s in scripts if s in listed]:
+        finding(path, line, "the Layout tree lists the scripts in another order than index.html")
 
 
 # ---- js ---------------------------------------------------------------------

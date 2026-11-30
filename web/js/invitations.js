@@ -1,6 +1,6 @@
 // The person invitations of one's projects in one place (/invite, docs/api.md
 // §16.11, §3.4): the projects where the human holds members:admin, the form
-// for the one chosen (?project=<owner>/<slug>, as Members' Invite user
+// for the one chosen (?project=<owner>/<slug>, as the Team page's Invite user
 // links it), and every chosen project's invitations as the list gives them.
 // An organisation's invitations (§6.26) are not here.
 "use strict";
@@ -39,8 +39,8 @@ window.Maity = window.Maity || {};
           continue;
         }
         const panel = p.full_name === chosen
-          ? await M.invite.membersPanel(pctx, { heading: M.t("invitations.for_project", { project: p.name || p.full_name }) })
-          : await M.invite.membersPanel(pctx, { heading: p.name || p.full_name, listOnly: true });
+          ? await M.invite.invitationsPanel(pctx, { heading: M.t("invitations.for_project", { project: p.name || p.full_name }) })
+          : await M.invite.invitationsPanel(pctx, { heading: p.name || p.full_name, listOnly: true });
         if (seq !== drawSeq) return;
         if (p.full_name === chosen) append(clear(formSlot), panel);
         else append(others, panel);

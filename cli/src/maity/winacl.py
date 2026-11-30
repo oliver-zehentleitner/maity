@@ -1,4 +1,4 @@
-"""Who can reach a file on Windows, where mode bits say nothing (context/credentials.md).
+"""Who can reach a file on Windows, where mode bits say nothing (cli/context/credentials.md).
 
 `st_mode` there reports 0666 or 0444 whatever the access list says, and `os.chmod` sets only the
 read-only flag. So the state directory gets an access list of its own, inherited by what is
