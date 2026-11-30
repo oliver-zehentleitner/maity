@@ -610,7 +610,7 @@ window.Maity = window.Maity || {};
         ? M.t("members.owner_role.areas", { areas: M.fmt.list(m.areas) }) : M.t("members.owner_role.no_areas"));
       if (!may) {
         return h("div", { class: "owner-role" },
-          h("p", { class: "muted owner-role-fixed" }, M.t("members.owner_role.fixed", { role: M.trust.roleLabel(m.role) })), areas);
+          h("p", { class: "muted owner-role-fixed" }, M.t("members.owner_role.fixed", { role: M.trust.keptCustom(m) ? M.trust.customWord(m.role) : M.trust.roleLabel(m.role) })), areas);
       }
       const pick = keyed("owner-role:" + m.id, h("select", { id }));
       // The project's own roles on a base a member join may give (§2.3), read once per view.
@@ -619,7 +619,7 @@ window.Maity = window.Maity || {};
       const fill = () => {
         const offered = M.trust.offered(ctx, M.trust.MEMBER_ROLES).concat(own.map((x) => x.name));
         if (!offered.includes(m.role)) offered.push(m.role);
-        M.trust.fillRoles(pick, offered, pick.value || m.role, m.role, own);
+        M.trust.fillRoles(pick, offered, pick.value || M.trust.currentValue(m), M.trust.currentValue(m), own, m);
       };
       const help = M.trust.roleHint(pick);
       fill();
@@ -628,7 +628,7 @@ window.Maity = window.Maity || {};
         class: "inline-form owner-role",
         onsubmit: async (e) => {
           e.preventDefault();
-          if (pick.value === m.role) { status.done(); append(status.el, h("span", null, M.t("members.owner_role.unchanged"))); return; }
+          if (pick.value === M.trust.currentValue(m)) { status.done(); append(status.el, h("span", null, M.t("members.owner_role.unchanged"))); return; }
           save.disabled = true;
           await act(M.t("members.owner_role.saving"), M.t("members.owner_role.saved", { name: m.display_name, role: M.trust.roleLabel(pick.value) }),
             () => M.api.patch(memberPath, { role: pick.value }), "owner-role:" + m.id);
@@ -909,11 +909,13 @@ window.Maity = window.Maity || {};
       // The project's own roles follow the built-in ones, on any base (§2.3).
       let own = M.trust.projectRoles(ctx, (list) => { own = list; fillRoles(); });
       const fillRoles = () => {
-        const wanted = role.value || (draft.role !== undefined ? draft.role : m.role);
+        // A kept project role's member starts on its keep choice (M.trust.currentValue).
+        const current = M.trust.currentValue(m);
+        const wanted = role.value || (draft.role !== undefined ? draft.role : current);
         const proxyOk = trust.value === "admin" && (ctx.isOwner || m.role === "proxy");
         const offered = M.trust.offered(ctx, M.trust.ROLES.filter((r) => r !== "proxy" || proxyOk)).concat(own.map((x) => x.name));
         if (m.role && m.role !== "proxy" && !offered.includes(m.role)) offered.push(m.role);
-        M.trust.fillRoles(role, offered, wanted, offered.includes(m.role) ? m.role : "coder", own);
+        M.trust.fillRoles(role, offered, wanted, offered.includes(m.role) ? current : "coder", own, m);
       };
       const roleHelp = M.trust.roleHint(role);
       fillRoles();
@@ -961,7 +963,9 @@ window.Maity = window.Maity || {};
           clearErrors();
           const body = {};
           if (trust.value !== m.trust) body.trust = trust.value;
-          if (role.value !== m.role) body.role = role.value;
+          // The keep choice of a kept project role sends nothing; the built-in role of the same
+          // name is a change and is sent (§2.3 "Marketing").
+          if (role.value !== M.trust.currentValue(m) && !M.trust.isKeptValue(role.value)) body.role = role.value;
           const boss = reports.value || null;
           if (boss !== (m.reports_to || null)) {
             if (boss && closesCircle(m, boss)) { fieldFail(reports, "reports", CYCLE()); return; }

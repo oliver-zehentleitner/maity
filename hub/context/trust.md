@@ -155,6 +155,68 @@ project at hand; the base on the row lets each of them stay a one-line read.
 - Keeping the coder fallback in `_granted` for names it does not know: it is what made a missing base
   invisible.
 
+## A project role that kept a built-in role's name is told apart by `role_base`, read wherever the hub looks a role up
+
+**Id:** 5073f174-d0b2-451e-8ae9-1aaea027e296
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** `docs/api.md` §2.3 "Marketing"; the maintainer's answer to req-bjhdq9dncfjs, 2026-11-29 (o1); card tsk-9here23dvmbf
+**Revisit when:** another built-in role is added whose name a project role may already hold, or a proposal is bound to what its role resolved to when it was filed
+**See:** trust.md#a-membership-keeps-its-roles-base-and-an-unknown-role-has-no-scopes — 25a99503-c0df-436b-a0b2-7b1d0b1a966f — as of 2026-11-29
+
+The built-in role `marketing` came after projects could name a role of their own `marketing`, and the
+maintainer chose to keep such a role with no migration. A name in any input (a join, an invitation, a
+`PATCH`, `needs`, `outside_roles`, a `role:` token) means the built-in role: `project_roles.base_of`
+answers the built-in role first, as it always did. What tells a kept project role's member from a built-in
+one's is the membership's `role_base`: the built-in role's is the role itself, the project role's is its
+base. So every place that looks a member's role up in `project.roles` takes the row's `role_base` too:
+`project_roles.custom_of(project, role, base)` answers the project role only where the base is not the
+built-in role, and `rules.generate`, `rules.rule_role`/`reviews`, `guide.of` and `guide.role_guide` take
+`base` from the three callers that hold the membership (the resume, the briefing view and the rules
+route). `GET …/roles` asks `role_guide` with the built-in role as its own base, so a kept project role's
+guide never stands in a built-in role's row. `project_roles.parse` takes the names the project already has
+(`kept`), so a `PUT` keeps the stored entry and refuses a new one as `reserved`. `uses` counts only the
+memberships whose `role_base` is not the name, and for a name that is a built-in role it stops there: every
+other use of the name (joins, invitations, `needs`, requests, placements, `check_in_with`, `substitutes`,
+role memory, `outside_roles`) is the built-in role's. `rebase` moves only memberships whose `role_base` is
+not the role itself, so a base change of the kept project role leaves the built-in role's members. The PUT's
+`outside_roles` base check skips a listed name that is a built-in role.
+
+A move between the kept project role and the built-in one changes only `role_base`, so the hub counts
+`role_base` wherever it asks whether a role changed (the review of PR 2283, codex-009 findings 1, 3 and 5):
+`admin_agents.needs_consent` compares it with `trust` and `role`, so an admin agent's move of a member on
+`reviewer` or `tester` waits for the human's go; `members.apply_patch` treats a changed `role_base` as a role
+change for the rules bump, the signatures' drop before and after, the seats and the bridges. A `go` on an
+admin agent's waiting change resolves `role` again (`admin_agents.settle`) instead of applying the stored
+`role_base`: a change filed before the upgrade stored the project role's base, and the agreed meaning of the
+name is now the built-in role; a role the project no longer has is `409 role_unknown` there, as the
+consent path answers it. `PUT …/roles` refuses a base change of the kept project role to a base
+`policy.OUTSIDE_BASES` does not hold while a member held to `outside_roles` holds it
+(`project_roles.held_outside`), since the list's check above no longer reads that name.
+
+The public pages (§16.9) carry `role_custom`, a boolean, on the members they name: the Team tab's `shown`
+and the project page's `people` and `agents` (the review A2872, codex-009 finding 3). It is the one fact
+that tells the two roles of the same name apart for a reader, so the page and the dashboard label the kept
+one "marketing (custom)". The base is never carried: a boolean says only that the role is the project's
+own, which the Settings → Roles list of a member already says; a base would tell a stranger the member's
+rights. The counted members (`others`) stay a role name and a number, the two roles together, so a hidden
+member's role reveals nothing new. The organisation tree and a person's projects list keep the name alone;
+widening them is a later card if anyone asks.
+
+**Reason:** the stored name alone cannot tell the two apart, and `role_base` is already on every row
+(entry 25a99503); passing it from the three callers is smaller than a second column or a rename.
+
+**Rejected alternatives:**
+- A migration renaming the project role (the steward's way, 20261125120000): the maintainer kept the
+  project's role as it is.
+- Looking the project role up by name alone, as before: a built-in member in such a project would read the
+  project role's rules and guide, and a base change of the project role would move the built-in members.
+- Rewriting stored joins, invitations or open proposals that name `marketing`: no migration, as decided;
+  the contract says they give the built-in role when used.
+- Comparing only `role` names for consent and role-change effects, as before: the move between the two
+  roles would skip the owner's go and leave a former reviewer's signatures standing.
+
 ## The owner's go opens a scope per call, and the proxy's listed scopes stay without it
 
 **Id:** 0f3b8a52-6c1e-4d7a-9b24-7e1c5d90a3f6

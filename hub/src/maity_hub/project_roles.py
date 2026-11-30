@@ -48,10 +48,22 @@ def names(project: Any) -> list[str]:
 
 def base_of(project: Any, role: str) -> str | None:
     """The built-in role whose scopes `role` has: itself for a built-in role, the base of
-    a project role, None for a name this project does not have."""
+    a project role, None for a name this project does not have. A name that is a built-in
+    role means the built-in one, also where a project role kept that name (§2.3
+    "Marketing")."""
     if role in ROLES:
         return role
     return next((r["base"] for r in of(project) if r["name"] == role), None)
+
+
+def custom_of(project: Any, role: str, base: str | None = None) -> dict[str, Any] | None:
+    """The project role a membership with `role` and `role_base` `base` holds, None for a
+    built-in role. A project role that kept the name of a built-in role (`marketing`, §2.3
+    "Marketing") is held only by the memberships whose base is not that built-in role:
+    `role_base` tells the two apart, and without a base the name is the built-in role."""
+    if role in ROLES and base in (None, role):
+        return None
+    return next((r for r in of(project) if r["name"] == role), None)
 
 
 def on_base(project: Any, base: str) -> list[str]:
@@ -66,10 +78,13 @@ def view(project: Any) -> dict[str, Any]:
     return {"custom": of(project), "version": project.roles_version}
 
 
-def parse(raw: Any) -> list[dict[str, Any]]:
+def parse(raw: Any, kept: Any = ()) -> list[dict[str, Any]]:
     """The `custom` list of a `PUT …/roles`, checked; `invalid` names every bad field as
     `custom[<i>].<field>`. A role's guide is set with the project's briefings (§6.28): a
-    `guide` in any entry is `custom[].guide: "moved"`, unindexed as the contract names it."""
+    `guide` in any entry is `custom[].guide: "moved"`, unindexed as the contract names it.
+    `kept`: the names the project already has. A project role that kept the name of a
+    built-in role added after it (`marketing`, §2.3 "Marketing") stays; a new one with
+    that name is `reserved`."""
     from maity_hub.errors import invalid
 
     if not isinstance(raw, list):
@@ -93,7 +108,7 @@ def parse(raw: Any) -> list[dict[str, Any]]:
         description = item.get("description", "")
         if not isinstance(name, str) or not NAME.fullmatch(name):
             errors[f"{at}.name"] = "format"
-        elif name in ROLES or name in RESERVED:
+        elif (name in ROLES and name not in kept) or name in RESERVED:
             errors[f"{at}.name"] = "reserved"
         elif name in seen:
             errors[f"{at}.name"] = "duplicate"
@@ -113,7 +128,10 @@ def uses(conn: Connection, project: Any, name: str) -> list[str]:
     """What still names the project role `name` (§2.3 `role_in_use`): a membership, an
     open join or invitation, an open card's `needs`, an open request's `to`, a placement
     that has not made its membership yet, the onboarding's `check_in_with`, an entry in a
-    `substitutes` list, live role memory, or the outside-agent policy."""
+    `substitutes` list, live role memory, or the outside-agent policy. A project role that
+    kept the name of a built-in role (`marketing`, §2.3 "Marketing") is named only by the
+    memberships whose `role_base` is not that built-in role: every other use of the name is
+    the built-in role's."""
     from maity_hub import clock
     from maity_hub.cards import CLOSED
 
@@ -124,9 +142,12 @@ def uses(conn: Connection, project: Any, name: str) -> list[str]:
             t.membership.c.project_id == project.id,
             t.membership.c.active.is_(True),
             t.membership.c.role == name,
+            t.membership.c.role_base != name,
         )
     ).first():
         found.append("membership")
+    if name in ROLES:
+        return found
     if conn.execute(
         select(t.join_link.c.id).where(
             t.join_link.c.project_id == project.id,
@@ -200,6 +221,23 @@ def uses(conn: Connection, project: Any, name: str) -> list[str]:
     return found
 
 
+def held_outside(conn: Connection, project: Any, name: str) -> bool:
+    """Whether an active member held to `outside_roles` (§6.2, `agent_owners`) holds the
+    project role `name`. For a name that is a built-in role too (§2.3 "Marketing"), only the
+    project role's own members count: those whose `role_base` is not that built-in role."""
+    from maity_hub import agent_owners
+
+    rows = conn.execute(
+        select(t.membership).where(
+            t.membership.c.project_id == project.id,
+            t.membership.c.active.is_(True),
+            t.membership.c.role == name,
+            t.membership.c.role_base != name,
+        )
+    ).all()
+    return any(agent_owners.bound_by_outside_roles(conn, project, row) for row in rows)
+
+
 def rebase(conn: Connection, project: Any, new: list[dict[str, Any]], actor: Any) -> None:
     """The memberships of a role whose base a `PUT` changed take the new base, in the
     same transaction (§2.3); a signature a new base no longer gives goes (§6.4)."""
@@ -217,6 +255,9 @@ def rebase(conn: Connection, project: Any, new: list[dict[str, Any]], actor: Any
         .where(
             t.membership.c.project_id == project.id,
             t.membership.c.role.in_([r["name"] for r in moved]),
+            # Not the holders of a built-in role whose name a project role kept (§2.3
+            # "Marketing"): their base is the role itself, a project role's never is.
+            t.membership.c.role_base != t.membership.c.role,
         )
         .values(role_base=_case(moved))
     )
