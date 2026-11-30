@@ -254,7 +254,7 @@ window.Maity = window.Maity || {};
   //   drawMore(), fillEmpty()   the view's Older control and empty line, from feed.cursor and feed.busy
   //   olderFocused(), paged(added, hadFocus)   optional: whether Older held the focus, and what an older page then does
   // A read belongs to one filter set: load(true) starts a new one, and an answer of an older one is dropped.
-  const LIVE_PAGES = 20; // how many pages one forward round reads at most; the rest waits for the next
+  const LIVE_PAGES = 20; // how many pages one forward round reads at most; the next round goes on from its cursor
   function pagedFeed(opts) {
     const { list, status, words } = opts;
     const shown = new Map();
@@ -333,6 +333,10 @@ window.Maity = window.Maity || {};
         }
         liveFrom = next ? from : null;
         liveCursor = next;
+        // A round out of pages yields, then goes on by itself for the same filter set: a quiet
+        // feed brings no second signal, and the cursor says more is there (A2972 at #2309). A
+        // reset, or a signal's round that reached the end meanwhile, makes it a no-op.
+        if (next) window.setTimeout(() => { if (mine === gen && liveCursor && list.isConnected !== false) live(); }, pagedFeed.pauseMs);
       } catch (err) {
         if (mine === gen) status.fail(words.newFailed(), err);
         return;
@@ -353,6 +357,8 @@ window.Maity = window.Maity || {};
     feed.below = (seqs) => { const at = Math.min(...seqs) - 1; feed.floor = feed.floor ? Math.min(feed.floor, at) : at; };
     return feed;
   }
+  // The pause between a round out of pages and the next, in ms; a test may shorten it.
+  pagedFeed.pauseMs = 1000;
 
   // The header lockup (web/brand/BRAND.md: 28 px, the small mark), one file
   // per theme; app.css shows the one the page's theme asks for, so a theme

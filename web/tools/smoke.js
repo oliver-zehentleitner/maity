@@ -15004,6 +15004,47 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(tkItems().length === tkShort + 3 && text(tkItems()[0]).includes("short page 2") && tkFwd.length >= 3
     && /after=\d+/.test(tkFwd[0]) && tkFwd.slice(1).every((p) => p.includes("cursor=%2B") && !p.includes("after=")),
     "ticker: short forward pages are followed by next_cursor, alone, until it is null " + JSON.stringify([tkItems().length - tkShort, tkFwd.length]));
+  // A round reads 20 pages at most; with a cursor left it goes on by itself after a pause, with no second
+  // signal: a quiet ticker brings none, and an empty events poll calls no listener (A2972 at #2309).
+  const tkPause = win.Maity.pagedFeed.pauseMs;
+  win.Maity.pagedFeed.pauseMs = 5;
+  tkFwd.length = 0;
+  const tkQuiet = tkItems().length;
+  for (let i = 0; i < 22; i++) await win.Maity.api.post("/projects/maintainer/maity/ticker", { type: "note", text: "quiet page " + i, to: ["trust:admin"] });
+  await fireIntervals();
+  for (let k = 0; k < 60 && tkItems().length < tkQuiet + 22; k++) { await tick(); await new Promise((r) => setTimeout(r, 5)); }
+  win.Maity.pagedFeed.pauseMs = tkPause;
+  expect(tkItems().length === tkQuiet + 22 && text(tkItems()[0]).includes("quiet page 21") && tkFwd.length === 22
+    && tkFwd.slice(1).every((p) => p.includes("cursor=%2B") && !p.includes("after=")),
+    "ticker: one signal, then quiet: a round out of pages goes on by itself until next_cursor is null " + JSON.stringify([tkItems().length - tkQuiet, tkFwd.length]));
+  // A filter changed, or the view left, during that pause ends the continuation: no read goes on for the old
+  // filters or for a view no longer shown. The fake DOM knows `isConnected` here only.
+  Object.defineProperty(Node_.prototype, "isConnected", { configurable: true,
+    get() { for (let n = this; n; n = n.parentNode) if (n === body) return true; return false; } });
+  win.Maity.pagedFeed.pauseMs = 200;
+  const tkSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const tkRound = async (label) => {
+    tkFwd.length = 0;
+    for (let i = 0; i < 22; i++) await win.Maity.api.post("/projects/maintainer/maity/ticker", { type: "note", text: label + " " + i, to: ["trust:admin"] });
+    await fireIntervals();
+    for (let k = 0; k < 200 && tkFwd.length < 20; k++) await tick();
+    return tkFwd.length;
+  };
+  const tkResetAt = await tkRound("reset page");
+  byId("ticker-type").value = "deploy"; byId("ticker-type").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+  await tkSleep(400); for (let k = 0; k < 4; k++) await tick();
+  const tkResetReads = tkFwd.length;
+  byId("ticker-type").value = ""; byId("ticker-type").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+  const tkLeftAt = await tkRound("left page");
+  await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
+  await tkSleep(400); for (let k = 0; k < 4; k++) await tick();
+  const tkLeftReads = tkFwd.length;
+  delete Node_.prototype.isConnected;
+  win.Maity.pagedFeed.pauseMs = tkPause;
+  expect(tkResetAt === 20 && tkResetReads === 20 && tkLeftAt === 20 && tkLeftReads === 20,
+    "ticker: a filter changed or the view left during the pause ends the continuation; no read goes on "
+    + JSON.stringify([tkResetAt, tkResetReads, tkLeftAt, tkLeftReads]));
+  await go("#/maintainer/maity/ticker"); for (let k = 0; k < 4; k++) await tick();
   win.Maity.api.get = tkGet;
   // A failed live read is said.
   win.Maity.api.get = (p) => (p.includes("/ticker?") && p.includes("after=") ? Promise.reject(new win.Maity.api.ApiError("down", 500, p, "internal", {})) : tkGet(p));

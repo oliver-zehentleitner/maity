@@ -54,8 +54,11 @@ person.
 The paging and the live read of both views are one helper,
 `M.pagedFeed` in `web/js/app.js`: the first page, older pages by the
 cursor, and on a signal the listing forward from the newest item shown,
-at most 20 pages a round, a round out of pages leaving its cursor to the
-next. Each view keeps its own items, its Older control (Messages one
+at most 20 pages a round. A round out of pages keeps its cursor and goes
+on by itself after a pause of a second; a reset of the filters, the view
+left, or a signal's round that reached the end meanwhile makes that a
+no-op (A2972 at #2309: a quiet ticker brings no second signal, so a
+round that waited for one left items unread). Each view keeps its own items, its Older control (Messages one
 button that keeps the focus, the Ticker a button redrawn and `disabled`
 while it reads) and its empty line. The forward read follows
 `next_cursor` until it is `null`. Messages sends it beside its `after=`,
@@ -75,7 +78,9 @@ both: it would change the Ticker's button from `disabled` to
 `aria-disabled` and its focus, which the card did not ask for (the lead
 kept behaviour apart from the stop rule). The helper in a file of its
 own: one more script in the shell for about a hundred lines, beside
-`statusLine`, which both views already use.
+`statusLine`, which both views already use. Reading every page in one
+round: a burst would hold the view in one unbounded loop of requests;
+rounds of 20 with a pause keep each bounded and still reach the end.
 
 
 ## The ticker's contract implementers are edited as lines of text
