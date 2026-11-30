@@ -18,3 +18,6 @@
   `refs/heads/x/refs/heads/<branch>`; `pr.sh edit` compares the head's owner and repository
   without case; a refused origin URL is printed without its user and password part; pr.sh no
   longer uses bash 4's `${var,,}`.
+- runner: the log lines naming the worktrees a placement start's prune removed or left show
+  each name printable (a newline or an escape as `?`), cut to 100 characters, at most 20 of
+  them and a count of the rest, so a name a session wrote cannot break or flood the log.

@@ -1316,6 +1316,42 @@ def test_a_leftover_the_start_prune_could_not_remove_is_named_in_the_log(
     assert any(removed in line for line in logs) and any(left in line for line in logs)
 
 
+def test_the_prune_log_names_its_leftovers_printable_and_capped(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """tsk-h4jdwqvpa2cx: the names the prune reports come from the clone, so a name with a
+    newline or an escape stays on its one log line, made printable, and a long list is cut to
+    20 names and a count of the rest, for the removed and the left line alike."""
+    from maity.runner import asuser
+
+    sup, _, _, _, logs = world
+    sup.client = Pickups(PICKUP)
+    joining(monkeypatch)
+    place = new_clone(sup.cfg)
+    (place.path / ".git" / "worktrees").mkdir(parents=True)  # gates the prune block on
+    many = [f".claude/worktrees/agent-{i}" for i in range(25)]
+
+    def prune(self: Any, repo: Path) -> dict[str, Any]:
+        return {
+            "result": "pruned",
+            "removed": many,
+            "left": [".claude/worktrees/evil\nplc-0003: forged line\x1b[2J", "x" * 300],
+        }
+
+    monkeypatch.setattr(asuser.AsUser, "worktree_prune", prune)
+    sup.update([placement(agent=NEW)])
+    settle(sup)
+    assert not any("\n" in line or "\x1b" in line for line in logs)
+    left = [line for line in logs if "the prune did not remove" in line]
+    assert len(left) == 1
+    assert ".claude/worktrees/evil?plc-0003: forged line?[2J, " + "x" * 100 in left[0]
+    assert "x" * 101 not in left[0]
+    removed = [line for line in logs if "cleared leftover worktree(s)" in line]
+    assert len(removed) == 1
+    assert removed[0].endswith(".claude/worktrees/agent-19 and 5 more")
+    assert "agent-20" not in removed[0]
+
+
 def test_start_refuses_a_foreign_clone_before_the_prune_touches_it(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

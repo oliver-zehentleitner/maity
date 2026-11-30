@@ -3965,7 +3965,7 @@ every call can run that way.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-gqk2gdxb4g73, 2026-11-19 (a Claude Code subagent's worktree-isolation leaves a git worktree at `.claude/worktrees/agent-<id>` inside the placement's clone, which registers its admin data so the clone reads as unsupported — "Worktrees are" — and refuses `maity report` and the next start before git runs; inside the harness sandbox the agent can remove neither the worktree nor `.claude/worktrees/*`, a protected path, so without help a session is stuck until a person cleans the host; a current Claude Code empties the worktree registration at session start, but a worktree a subagent makes mid-session lasts that session); the dispatcher's decision to remove rather than tolerate (option (a) over (b)), 2026-11-19; card tsk-9352edeh9r09 (audit round 3: the prune's own walk raised on a read-only directory a build tool leaves, so the supervisor logged "worktree prune skipped" and the clone stayed refused), reproduced in `tests/test_worktree.py` with 0555, 0500 and 0000 directories, 2026-11-29
+**Source:** card tsk-gqk2gdxb4g73, 2026-11-19 (a Claude Code subagent's worktree-isolation leaves a git worktree at `.claude/worktrees/agent-<id>` inside the placement's clone, which registers its admin data so the clone reads as unsupported — "Worktrees are" — and refuses `maity report` and the next start before git runs; inside the harness sandbox the agent can remove neither the worktree nor `.claude/worktrees/*`, a protected path, so without help a session is stuck until a person cleans the host; a current Claude Code empties the worktree registration at session start, but a worktree a subagent makes mid-session lasts that session); the dispatcher's decision to remove rather than tolerate (option (a) over (b)), 2026-11-19; card tsk-9352edeh9r09 (audit round 3: the prune's own walk raised on a read-only directory a build tool leaves, so the supervisor logged "worktree prune skipped" and the clone stayed refused), reproduced in `tests/test_worktree.py` with 0555, 0500 and 0000 directories, 2026-11-29; card tsk-h4jdwqvpa2cx (a follow-up of #2288: the log lines named the prune's entries raw and unbounded), asking for the workspace refusal's form of names, 2026-11-30
 **See:** runner.md#under-the-runner-maitys-own-git-runs-only-in-the-runners-clone-and-only-while-it-is-plain — b4a8030d-3b24-4b76-81cc-a84b0ca84c11 — as of 2026-11-19
 **See:** runner.md#a-placements-scratch-lives-beside-its-clone-one-per-placement-and-is-never-kept — 03fee927-492a-4983-a4cc-738d192e26f0 — as of 2026-11-29
 **Verification:** corroborated
@@ -4000,7 +4000,11 @@ read-only cache a build tool left inside a worktree (Go's module cache is
 0555) does not stop it, and the name is checked against the emptied
 directory before it goes. One that still cannot be removed is left, named in
 the prune's `left` and in the runner's log beside what was removed, and the
-rest is pruned.
+rest is pruned. Both log lines name their entries as the workspace folder
+refusal does (`workspace.listed`): each name made printable, a control
+character shown as `?`, cut to 100 characters, at most 20 names and a count
+of the rest, since the names come from directories the agent's session
+wrote and a newline in one would otherwise forge a line of the runner's log.
 
 When the clone check refuses over a worktree under `.claude/worktrees/`, the
 refusal tells the operator a restart clears it — but only when there is such
@@ -4047,6 +4051,9 @@ non-directory in that place, and anything else, is left.
   did not widen a read-only directory and raised out of the prune, the
   stuck clone the prune exists to clear; two tree removals behaved
   differently where one was already proven on the scratch.
+- A form of its own for the prune's log lines (`repr()` of each name, or a
+  new cap): the runner's log would then show agent-written names in two
+  forms; the workspace refusal's form was already there and capped.
 
 ## maity takes the clone's `.git` only as the directory the runner recorded
 
