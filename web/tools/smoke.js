@@ -405,6 +405,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(main.querySelectorAll(".project-label .project-mark").length === 8, "logo: every #/all entry carries its project's mark");
   expect(!gets.includes("/projects"), "logo: with logos on /me's projects, no extra read of the project views");
   const refuses = (src) => { try { win.Maity.dom.h("img", { src }); return false; } catch (e) { return true; } };
+  // A backslash is no part of a link (tsk-rrvff1qjdr2k): a browser reads it as "/", so the link would go to another
+  // host than it reads; the hub's website check and KtW refuse it too.
+  const safeUrl = win.Maity.dom.safeUrl;
+  expect(safeUrl("https://bank.example/a") === "https://bank.example/a" && safeUrl("https://evil.example\\.bank.example/") === null
+    && safeUrl("https://evil.example\\@bank.example/") === null && safeUrl("https://bank.example/a\\b") === null
+    && safeUrl("https://bank.example/?q=\\") === null,
+    "dom: safeUrl refuses a backslash anywhere in a URL");
   expect(refuses("https://evil.example/x.png") && refuses("blob:https://evil.example/x") && refuses("//evil.example/x.png")
     && refuses("/api/v1/projects/../logo?v=1") && !refuses("fixtures/maity/logo.png") && !refuses("/api/v1/projects/maintainer/maity/logo?v=%22f1%22"),
     "dom: an image is a local file or the hub's own image, never another origin, not even https");
@@ -683,6 +690,26 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const tmTop = tmList.style["--menu-top"];
       delete tmList.getBoundingClientRect;
       expect(!tmList.hidden && tmTop === "137px", "tabs: an opened header menu tells the stylesheet where it starts, so a long list scrolls inside it " + JSON.stringify(tmTop));
+    }
+    // A list that would leave the screen is moved back onto the 16 px gutter when it opens; one that
+    // fits is not moved, even within 16 px of an edge (tsk-v8yw7zdynvsf: the tabs menu after a lone
+    // All projects tab ran off the left edge; A2846: a fitting list near an edge kept its anchor).
+    {
+      const tmList = header.querySelector(".tabs-menu-box").querySelector("ul");
+      const shiftAt = async (left, right) => {
+        tmList.getBoundingClientRect = () => ({ top: 90, bottom: 320, left, right });
+        if (!tmList.hidden) { tabsButton().click(); await tick(); }
+        tabsButton().click(); await tick();
+        return tmList.style["--menu-shift"];
+      };
+      document.documentElement.clientWidth = 1280;
+      const shifts = [await shiftAt(-30, 162), await shiftAt(100, 292), await shiftAt(1200, 1392), await shiftAt(16, 208),
+        await shiftAt(4, 196), await shiftAt(1080, 1272), await shiftAt(0, 192), await shiftAt(1088, 1280),
+        await shiftAt(-1, 191), await shiftAt(1089, 1281)];
+      delete document.documentElement.clientWidth;
+      delete tmList.getBoundingClientRect;
+      expect(JSON.stringify(shifts) === JSON.stringify(["46px", undefined, "-128px", undefined, undefined, undefined, undefined, undefined, "17px", "-17px"]),
+        "tabs: a menu that would leave the screen is moved onto its gutter when it opens, one that fits stays, even near an edge " + JSON.stringify(shifts));
     }
     // The inbox filter to open tabs, kept per viewer.
     const pfTabs = byId("inbox-project");
@@ -1313,6 +1340,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   try { await win.Maity.api.get("/projects/maity/tasks"); } catch (err) { nsOld = err; }
   expect(nsOld && nsOld.status === 410 && nsOld.code === "project_path_outdated", "namespace: the fixture hub refuses an old project path with 410");
   expect(win.Maity.api.projectPath("ma int/ma ity") === "ma%20int/ma%20ity", "namespace: a full name's path keeps its one slash, each part encoded");
+  // A route's project segments never leave the project's path (tsk-t232a5ttpeer): "." and ".." and an encoded slash are
+  // not found, nothing read under the API base; projectPath refuses such a name outright.
+  const rsAsked = [], rsGet = win.Maity.api.get;
+  win.Maity.api.get = (p, o) => { rsAsked.push(p); return rsGet(p, o); };
+  const rsFound = [];
+  for (const at of ["/maintainer/%2E%2E/board", "/maintainer/./board", "/maintainer/a%2Fb/board", "/observe/maintainer/%2e%2e/cnv-0301", "/chats/maintainer/%2E%2E/cnv-0301"]) {
+    rsAsked.length = 0;
+    await go("#" + at); for (let k = 0; k < 4; k++) await tick();
+    if (!text(main).includes("Page not found") || rsAsked.some((p) => /^\/projects(\/|$|\?)/.test(p) && !/^\/projects\/[^/]+\/[^/]+(\/|$|\?)/.test(p)) || rsAsked.some((p) => p.includes("/../") || p.endsWith("/..") || p.includes("/a/b/"))) rsFound.push([at, rsAsked.slice()]);
+  }
+  win.Maity.api.get = rsGet;
+  expect(!rsFound.length, "route: a project segment of . or .. or with an encoded slash is not found, no API path built from it " + JSON.stringify(rsFound));
+  const ppRefuses = (full) => { try { win.Maity.api.projectPath(full); return false; } catch (e) { return true; } };
+  expect(ppRefuses("maintainer/..") && ppRefuses("../maity") && ppRefuses("maintainer/.") && ppRefuses("a/b/c") && ppRefuses("maity") && ppRefuses("maintainer/")
+    && !ppRefuses("maintainer/maity"), "namespace: projectPath refuses a name that is not two plain segments");
   // Outside its project a card or request id carries the project (§6.25, tsk-cns4d1d7ht4j); inside it stands alone.
   const nsIdText = (at) => win.Maity.dom.h("p", null, win.Maity.ids.link("see tsk-0123456789ab and agt-0123456789ab", at)).querySelectorAll("a").map((a) => a.textContent + "=" + a.getAttribute("href")).join(" ");
   expect(nsIdText({ slug: "maintainer/maity", outside: true }) === "maintainer/maity/tsk-0123456789ab=#/maintainer/maity/tasks/tsk-0123456789ab agt-0123456789ab=#/maintainer/maity/team/agt-0123456789ab"
@@ -8167,6 +8209,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const pickedChanged = await picked.i18n.frame("en");
     expect(picked.i18n.language === "ko" && pickedChanged === false, "visitor language: a pick on the page holds against the frame");
     expect(picked.i18n.explicit() === "ko", "visitor language: a pick that holds against the frame is the person's choice for the account");
+    // The catalog's script is named only after a language of the list (tsk-rrvff1qjdr2k): a raw tag loads nothing,
+    // a close one (de-AT) loads its catalog's script.
+    const scripts = [];
+    const loader = visitor({ languages: ["en-US"], answer: frame(hubPage(TEN, "en", ["en-US"])) });
+    loader.page.MAITY_I18N = { en: {} };
+    loader.page.document.createElement = () => ({});
+    loader.page.document.head = { appendChild: (el) => { scripts.push(el.src); el.onerror(); } };
+    vm.runInContext(fs.readFileSync(path.join(WEB, "js/i18n.js"), "utf8"), vm.createContext(loader.page), { filename: "js/i18n.js" });
+    const loaderI18n = loader.page.Maity.i18n;
+    await loaderI18n.choose("../../evil");
+    await loaderI18n.choose("x/../de");
+    const rawLoaded = scripts.slice();
+    await loaderI18n.choose("de-AT");
+    expect(rawLoaded.length === 0 && scripts.length === 1 && /\/i18n\/de\.js$/.test(scripts[0]) && loaderI18n.language === "en",
+      "language: choose loads a script only for a known language, de-AT as de, a raw tag never " + JSON.stringify(scripts));
     // The frame's own read draws the page again once where it differs, never where it agrees.
     const drawn = visitor({ languages: ["de"], answer: () => new Promise(() => {}) });
     drawn.i18n.frameWait = 20;
@@ -8607,6 +8664,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     .el.querySelectorAll(".card-links li").map((li) => text(li));
   expect(JSON.stringify(cpLinks) === JSON.stringify(["Pull request acme/widget#7: Add the API (merged)", "Issue acme/widget#8", "The spec"]),
     "card panel: the links in words, a pull request with its observed title and state " + JSON.stringify(cpLinks));
+  // A link with a hidden character goes through safeUrl first: its words as text, the panel drawn (tsk-t232a5ttpeer).
+  let cpHidden = null;
+  try {
+    cpHidden = win.Maity.cardPanel.render({ base: "/projects/maintainer/maity", slug: "maity", project: { state: "archived" }, link: () => "#" },
+      { id: "tsk-0001", title: "Links", links: [{ kind: "url", url: "https://exa\u200bmple.com/spec", label: "Hidden" },
+        { kind: "url", url: "https://example.com/a\\b", label: "Backslash" }, { kind: "url", url: "https://example.com/ok", label: "Fine" }] },
+      win.Maity.dom.h("article"), () => {}).el.querySelectorAll(".card-links li");
+  } catch (e) { cpHidden = String(e); }
+  expect(Array.isArray(cpHidden) && JSON.stringify(cpHidden.map((li) => text(li))) === JSON.stringify(["Hidden", "Backslash", "Fine"])
+    && !cpHidden[0].querySelector("a") && !cpHidden[1].querySelector("a") && cpHidden[2].querySelector("a").getAttribute("href") === "https://example.com/ok",
+    "card panel: a link with a hidden character or a backslash is text, the panel still drawn " + (Array.isArray(cpHidden) ? cpHidden.length : cpHidden));
   expect((await picksOn(byId("card-note-body"), "@agent-a")).includes("@agent-a"), "mentions: a note offers the members");
   byId("card-note-body").value = ""; byId("card-note-body").dispatch("input");
   byId("card-note-body").value = "  "; cpPanel().querySelector("form.card-note-form").dispatch("submit"); await tick();
@@ -19846,6 +19914,44 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(text(main).includes("This page does not exist, or you cannot see it.") && !main.querySelector(".person-name") && pvAsked.length === pvBefore
       && win.location.hash === "#/" + at + "/agents",
       "person: signed in, /" + at + "/agents is the dashboard's not found, from no read, at the same address " + JSON.stringify([pvAsked.slice(pvBefore), win.location.hash]));
+  }
+  {
+    // A website or a network's link with a hidden character is text, and the view still draws (tsk-t232a5ttpeer).
+    const pvHidden = win.Maity.api.get;
+    win.Maity.api.get = (p) => (p === "/people/wolfgang" ? pvHidden(p).then((x) => Object.assign({}, x,
+      { website: "https://exa\u202emple.org", social: Object.assign({}, x.social, { github: "https://github.com/wolf\u200bgang" }) })) : pvHidden(p));
+    await go("#/wolfgang"); for (let k = 0; k < 4; k++) await tick();
+    win.Maity.api.get = pvHidden;
+    expect(pvView() && pvName() === "Wolfgang" && !main.querySelector(".page-failed")
+      && JSON.stringify(pvLinks().map((a) => a.getAttribute("href"))) === JSON.stringify(["https://mastodon.social/@wolfgang"])
+      && text(pvView().querySelector("ul.person-links")).includes("GitHub: https://github.com/wolf\u200bgang")
+      && text(pvView().querySelector("ul.person-links li")) === "https://exa\u202emple.org",
+      "person: a website or a link with a hidden character is shown as text, the view drawn " + JSON.stringify(pvLinks().map((a) => a.getAttribute("href"))));
+  }
+  {
+    // A website alone: refused (a backslash, a hidden character) it is its text, never a link; none, nothing (tsk-t232a5ttpeer).
+    const pvOnly = win.Maity.api.get;
+    const pvItems = () => (pvView().querySelector("ul.person-links") || { querySelectorAll: () => [] }).querySelectorAll("li").map(text);
+    const pvWith = async (website, social) => {
+      win.Maity.api.get = (p) => (p === "/people/wolfgang" ? pvOnly(p).then((x) => Object.assign({}, x, { website, social })) : pvOnly(p));
+      await go("#/wolfgang"); for (let k = 0; k < 4; k++) await tick();
+      win.Maity.api.get = pvOnly;
+    };
+    for (const refused of ["https://exa\\mple.org", "https://example.org/\u0007a", "https://exa\u00admple.org"]) {
+      await pvWith(refused, null);
+      expect(pvView() && pvName() === "Wolfgang" && !main.querySelector(".page-failed") && JSON.stringify(pvItems()) === JSON.stringify([refused])
+        && pvLinks().length === 0,
+        "person: a refused website alone is shown as its text, no link " + JSON.stringify([refused, pvItems(), pvLinks().length]));
+    }
+    for (const none of [null, ""]) {
+      await pvWith(none, null);
+      expect(pvView() && pvName() === "Wolfgang" && !pvView().querySelector("ul.person-links"),
+        "person: no website and no networks, no list " + JSON.stringify(none));
+      await pvWith(none, { github: "https://github.com/wolfgang" });
+      expect(JSON.stringify(pvItems()) === JSON.stringify(["GitHub: github.com/wolfgang"])
+        && JSON.stringify(pvLinks().map((a) => a.getAttribute("href"))) === JSON.stringify(["https://github.com/wolfgang"]),
+        "person: no website, no website item beside the networks " + JSON.stringify([none, pvItems()]));
+    }
   }
   await go("#/wolf"); for (let k = 0; k < 4; k++) await tick();
   expect(win.location.hash === "#/wolfgang" && pvName() === "Wolfgang", "person: an alias goes to the current handle");

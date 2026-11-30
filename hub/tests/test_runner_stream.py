@@ -146,6 +146,10 @@ def test_only_an_admin_attaches_and_only_their_own_runner(
 ) -> None:
     runner = paired(make_client, owner)
     plain = member(make_client, migrated, "member")
+    # Attaching takes the right to place an agent of one's own (§15.4): without
+    # `member_agents`, a plain member has none (test_outsider_runners has it with).
+    with migrated.begin() as conn:
+        conn.execute(update(t.project).values(member_agents="off"))
     refused = attach(plain, runner)
     assert (refused.status_code, refused.json()["error"]["details"]) == (
         403,
@@ -196,7 +200,8 @@ def test_an_enrollment_attaches_at_the_exchange(
     created = enroll(owner, attach=["maintainer/maity", "maintainer/sample", "maintainer/maity"])
     listed = owner.get("/runners/enrollments").json()["items"][0]
     assert listed["attach"] == ["maintainer/maity", "maintainer/sample"]
-    # The creator is no longer an admin of `sample` when the runner pairs.
+    # The creator may no longer attach a runner to `sample` when the runner pairs: no longer
+    # an admin there, and the project takes no member's own agents (§15.4).
     sample = factory_project_id(migrated, "sample")
     with migrated.begin() as conn:
         conn.execute(
@@ -204,6 +209,7 @@ def test_an_enrollment_attaches_at_the_exchange(
             .where(t.membership.c.project_id == sample, t.membership.c.human_id == owner.id)
             .values(trust="member")
         )
+        conn.execute(update(t.project).where(t.project.c.id == sample).values(member_agents="off"))
     response = exchange(make_client(), created)
     assert response.headers["Maity-Attached"] == "maintainer/maity"
     runner_id = response.headers["Maity-Runner-Id"]
@@ -218,6 +224,8 @@ def test_an_enrollment_attaches_only_where_its_creator_is_admin(
     make_client: ClientFactory, owner: flow.Human, migrated: Engine
 ) -> None:
     plain = member(make_client, migrated, "member")
+    with migrated.begin() as conn:  # no member's own agents, so no runner of a member (§15.4)
+        conn.execute(update(t.project).values(member_agents="off"))
     refused = plain.post("/runners/enrollments", {"name": "box", "attach": ["maintainer/maity"]})
     assert (refused.status_code, refused.json()["error"]["details"]) == (
         403,
