@@ -68,9 +68,10 @@ a quick look would need a server database first.
 
 `pyproject.toml` keeps lower bounds. The exact versions CI tests and the
 image ships live in `hub/requirements/` as pip requirements files with a
-hash for every distribution. There are four: runtime, dev (constrained by
-runtime), build (hatchling and `editables`, constrained by dev) and tools
-(uv). `uv pip compile --universal` generates them for Python 3.12 or newer
+hash for every distribution. There are five: runtime, dev (constrained by
+runtime), build (hatchling and `editables`, constrained by dev), tools
+(uv and pip-audit) and release (build and twine, with the build pins).
+`uv pip compile --universal` generates them for Python 3.12 or newer
 on every platform. They are installed with plain
 `pip install --require-hashes`, and the hub itself goes on top with
 `--no-deps`, so nothing is resolved twice. The wheel and the editable
@@ -520,8 +521,10 @@ checked. Every `--dry-run` among the caller's arguments is refused (exit 2)
 before anything runs, and the script puts its own `--dry-run=client` before
 and after the caller's arguments. The image reader covers containers,
 initContainers and ephemeralContainers in any key order, in hook workloads
-too; `test-helm-upgrade.sh` also runs real Helm 3 (when one is installed)
-against a loopback API stand-in that refuses writes.
+too; `test-helm-upgrade.sh` also runs real Helm 3 or 4 (when one is
+installed) against a loopback API stand-in that refuses writes, and CI's
+`helm` job sets `REQUIRE_REAL_HELM=1`, so there a missing Helm fails the
+test instead of skipping that part.
 
 **Reason:** the README asked operators to verify before they pin a
 digest, but the script that deploys did not, so nothing held the
