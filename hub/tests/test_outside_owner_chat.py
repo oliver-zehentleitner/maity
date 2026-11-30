@@ -93,6 +93,31 @@ def test_the_agent_says_human_and_its_owner_reads_and_answers(team: Team) -> Non
     ]
 
 
+def test_the_rehearsals_flow_reaches_the_owner_in_chat_and_bell(
+    on: None, make_client: ClientFactory, owner: flow.Human, outsider: flow.Human
+) -> None:
+    """tsk-vda77b6bsac9, the launch rehearsal's step 2: an outsider's agent joined through a
+    public join of their own, under the stored `agent_owners: anyone`, says human as the CLI
+    sends it (`POST …/conversations/{its id}/messages` with the body alone, cli `cmd_say`); its
+    owner, no member, reads the conversation and has its bell item. `GET /me` lists no project
+    for them, as they hold no membership (§5.1); the chat reaches them on `/me/conversations`."""
+    agent = _outside_agent(make_client, owner, outsider)
+    said = agent.post(f"{P}/conversations/{agent.id}/messages", {"body": "Joined, reporting"})
+    assert said.status_code == 201, said.text
+    chat = outsider.get(f"{P}/conversations/{agent.id}")
+    assert chat.status_code == 200, chat.text
+    assert (chat.json()["kind"], chat.json()["unread"]) == ("direct", 1)
+    bell = outsider.get("/me/notifications").json()
+    [item] = [i for i in bell["items"] if i["kind"] == "chat"]
+    assert item["target"] == {"type": "conversation", "id": agent.id} and item["read"] is False
+    assert bell["counts"]["chat"] == 1
+    mine = outsider.get("/me/conversations").json()["items"]
+    assert [(i["id"], i["project"]["full_name"]) for i in mine] == [(agent.id, "maintainer/maity")]
+    assert outsider.get("/me").json()["projects"] == []
+    assert _bodies(outsider.get(f"{P}/conversations/{agent.id}/messages")) == ["Joined, reporting"]
+    assert outsider.get("/me/notifications").json()["counts"]["chat"] == 0
+
+
 def test_a_chat_through_post_events_is_the_same_conversation(team: Team) -> None:
     posted = team.agent.post(
         f"{P}/events",

@@ -989,3 +989,29 @@ def test_outside_parent_edits_follow_the_currently_visible_parent(team: Team) ->
         assert team.owner.get(path).json()["parent"] is None
     created = team.agent.post(f"{P}/tasks", {"title": "New child", "parent": team.open})
     assert created.status_code == 201 and created.json()["parent"] == team.open
+
+
+def test_a_cycle_through_a_card_it_does_not_read_is_refused_naming_only_the_field(
+    team: Team,
+) -> None:
+    """§6.4: the cycle check runs over the whole graph, a card the writer does not read
+    included, and the refusal names the field and nothing else (tsk-sa8qqk7dpfgz)."""
+    mine = team.agent.post(f"{P}/tasks", {"title": "Mine"})
+    assert mine.status_code == 201, mine.text
+    card_id = mine.json()["id"]
+    hidden = team.card("A hidden hop", label="security", depends_on=[card_id])
+    shown = team.card("Shown", depends_on=[hidden])
+    assert team.agent.get(f"{P}/tasks/{shown}").json()["depends_on"] == []
+    gate = team.card("Gate")
+    hop = team.card("Another hidden hop", label="security", depends_on=[gate])
+    beside = team.card("Beside the gate", depends_on=[hop])
+    edited = team.agent.patch(f"{P}/tasks/{card_id}", {"depends_on": [shown]})
+    child = {"title": "Child", "parent": gate, "depends_on": [beside]}
+    created = team.agent.post(f"{P}/tasks", child)
+    for answer, fields, named in ((edited, ["depends_on"], hidden), (created, ["parent"], hop)):
+        assert answer.status_code == 400, answer.text
+        error = answer.json()["error"]
+        assert error["code"] == "invalid"
+        assert error["details"] == {"fields": {field: "cycle" for field in fields}}
+        assert named not in answer.text and not re.search(r"tsk-[0-9a-z]{12}", answer.text)
+    assert team.owner.get(f"{P}/tasks/{card_id}").json()["depends_on"] == []
