@@ -244,7 +244,7 @@ window.Maity = window.Maity || {};
   // is no member of. An agent keeps trust `outside` when its owner joins the project later (§2.3, review
   // A2830), so the owner's own memberships are left out: GET /me's `projects`, which lists every one
   // (§5.1), never a person's cut project list. The project links to its address, the dashed tab an
-  // outsider reads (web/context/views.md). Null where no such row is left.
+  // outsider reads (web/context/shell.md). Null where no such row is left.
   function outsideSection(ctx, profiles, headingTag) {
     const own = new Set((ctx.projects || []).map((p) => p.full_name));
     const rows = [];
@@ -274,7 +274,7 @@ window.Maity = window.Maity || {};
   // project), here (what belongs to this project's membership, or none)}.
   function profileCard(ctx, a, o) {
     const marked = o.wanted === a.id;
-    // The card is its forms' reading column (web/context/views.md): its lists keep its width.
+    // The card is its forms' reading column (web/context/shell.md): its lists keep its width.
     return h("li", { class: "agent-card form-column" + (marked ? " wanted" : ""), "data-agent": a.id },
       h("div", { class: "agent-card-head" }, M.avatar(a, 48),
         h("h3", { class: "agent-card-title", tabindex: marked ? "-1" : null }, a.display_name, h("span", { class: "muted" }, " @" + (a.name || a.handle)))),
@@ -568,7 +568,7 @@ window.Maity = window.Maity || {};
   const bringing = (ctx) => M.bringing(ctx);
 
   // An outsider's head on this page (tsk-s80r0zyp5ya3): the Team page's own (js/members.js
-  // `M.outsiderHead`; web/context/views.md 4eb9da9c: one button, one place). No New agent
+  // `M.outsiderHead`; web/context/agents.md 4eb9da9c: one button, one place). No New agent
   // profile: the profile comes from the join form, as on Team. Returns the nodes.
   const outsiderHead = (ctx, chosen, title, titleId, started) =>
     M.outsiderHead(ctx, { title, titleId, tabs: agentsTabs(ctx, chosen), started });

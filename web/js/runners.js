@@ -29,7 +29,7 @@ window.Maity = window.Maity || {};
   // paths, the home of the user it makes, and where the runner keeps the tools it installs.
   // A command as maity-runner starts in `/` (`cd / &&`), or Claude Code in that user's home:
   // sudo keeps the caller's directory, which maity-runner may not enter (Ubuntu's 0750
-  // homes), and Claude Code would ask to trust it (web/context/views.md).
+  // homes), and Claude Code would ask to trust it (web/context/runners.md).
   const SERVICE = {
     config: "/etc/maity-runner/runner.toml",
     home: "/var/lib/maity-runner",
@@ -192,7 +192,7 @@ window.Maity = window.Maity || {};
   // unknown keys, so the less it says, the less can disagree with it.
   // `way` "service": the file replaces the one `maity runner install` wrote, so it
   // keeps install's state_dir (where install paired) and workspaces, and the runner
-  // installs Claude Code for its user, who has none (web/context/views.md).
+  // installs Claude Code for its user, who has none (web/context/runners.md).
   function starterConfig(hubUrl, projects, way) {
     const service = way === "service";
     const repos = projects.map((p) => p.repository && p.repository.url).filter(Boolean)
@@ -323,7 +323,7 @@ window.Maity = window.Maity || {};
 
   // The panel that makes a pairing end in a runner that starts. The person chooses the way,
   // the service by default; the dashboard cannot tell the runner's machine from the browser's,
-  // so the person says which (web/context/views.md). A re-pair keeps its configuration
+  // so the person says which (web/context/runners.md). A re-pair keeps its configuration
   // (`configFor` null) and pairs again the way the runner runs.
   function pairSteps(enrollment, configFor, onHide) {
     const terminal = terminalSteps(enrollment, configFor && configFor("terminal"));
@@ -570,7 +570,7 @@ window.Maity = window.Maity || {};
     // closed, the entry changed in place and nothing drawn again (route.go quiet), so what is
     // typed stays and Back leaves the page as before. A link to /runners/pair (the "+" menu's
     // Runner) is then never the address one is at with the form closed, which the router would
-    // skip, leaving the form shut (review of #2263, web/context/views.md a7a3cb2a).
+    // skip, leaving the form shut (review of #2263, web/context/runners.md a7a3cb2a).
     function follow(open) {
       const at = M.route.current();
       if (at.path !== "/runners" && at.path !== "/runners/pair") return;
@@ -646,7 +646,7 @@ window.Maity = window.Maity || {};
       formSlot, panel, stepSlot, status.el, pending, list);
     // Asked for (/runners/pair): open, the name focused. No runner yet: open too, as the project's
     // Agents opens its join panel without an agent of one's own; the empty state names what a
-    // runner is but not how to get one (web/context/views.md). The focus stays where the page
+    // runner is but not how to get one (web/context/runners.md). The focus stays where the page
     // puts it then: nothing was pressed.
     const asked = !!(args && args[0] === "pair");
     if (asked || !runners.items.some((r) => !r.removed_at)) openPair(false);
