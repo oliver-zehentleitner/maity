@@ -1317,6 +1317,41 @@ language.
   German reader then left a German landing page for an English frame. With the words in the catalogue there was
   no reason left to keep it.
 
+## The frame's inputs are read by one function in render.py, and `public, max-age=60` is one constant in landing.py
+
+**Id:** f166b81e-19a2-4f8c-be2e-9388781b1d9e
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-tnetc5fgr7pm (the clean-up audit tsk-hgnbapyw7hnh, area 11, items 1, 2 and 4), 2026-11-30; `render.frame_inputs`, `render.FrameInputs`, `link_frame.framed`, `landing.PUBLIC_CACHE`; `hub/tests/test_frame_headers.py`
+**See:** public-pages.md#the-hubs-own-signed-out-pages-take-their-frame-from-one-function-and-explore-is-in-the-frames-language — cb025c0e-ce40-4638-bd81-e8034e3e66e7 — as of 2026-11-30
+**See:** public-pages.md#a-stored-public-page-gets-its-frame-when-it-is-served-not-when-it-is-rendered — c0868c32-a98a-46d9-ab65-f6ad9583848a — as of 2026-11-30
+
+What a page in the frame is drawn from (the landing setting, the legal pages served, the counters its sections
+name) is read by `render.frame_inputs(conn)` into one `render.FrameInputs`; every framed page reads it there (the
+mail and registration link pages, the join page, `/explore`, the legal pages and their preview, a stored page in
+and outside the shell, `GET /site/chrome`, the maintenance page's kept frame), and the documents of `render` take
+`inputs` instead of three arguments. The function imports `landing`, `landing_stats` and `legal` inside its body.
+`legal_setting` takes the stored legal setting where the caller has read it already for the page itself (a legal
+page and its preview), so it is read once, in the order it was read before. The registration link page answers
+through `link_frame.framed` with the link pages' headers (`no-store` among them). The one value
+`public, max-age=60` that a route may choose for a visitor is `landing.PUBLIC_CACHE`.
+
+**Reason:** the same three reads stood in eight places, with a NamedTuple of their own in the registration page
+and a dict in the maintenance module, and each new framed page would have copied them again. `render` is where
+the documents that take the inputs are, and every caller imports it already; the imports are local because
+`landing_stats` imports `public_projects`, which imports `render`, so an import at the top would be a cycle.
+`landing.py` is the lowest module that every user of the cache value already imports; `public_pages`, the more
+obvious home, imports `render`, which imports `landing`, so `landing` cannot import it.
+
+**Rejected alternatives:**
+- `frame_inputs` in `landing.py`: `legal` imports `landing`, so the same local import would be needed, and
+  `landing` is the module of the landing setting, not of the frame drawn from it.
+- A module of its own for the frame's inputs: `public_pages` imports `render` at the top and would need the same
+  local import there; nothing gained over `render`.
+- Keeping the copies (the registration page's `Frame`, `maintenance.frame_of`'s dict, the reads inline in each
+  route): the drift the audit named; a page added later copies the reads once more.
+
 ## A stored public page gets its frame when it is served, not when it is rendered
 
 **Id:** c0868c32-a98a-46d9-ab65-f6ad9583848a

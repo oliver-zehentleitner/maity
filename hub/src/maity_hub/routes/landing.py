@@ -162,13 +162,12 @@ def get_site_chrome(request: Request, lang: str | None = None) -> Response:
     """The header and footer of every page a visitor sees without a session, as one model in
     one language (§16.7.5). Unauthenticated, on the public host only; cached as `GET /landing`."""
     with engine_of(request).begin() as conn:
-        setting = landing.stored(conn)
-        stats = landing_stats.for_frame(conn, setting)
-        body = render.chrome(
-            setting,
-            legal.public(legal.stored(conn)),
-            lang=lang,
-            accept_language=request.headers.get("accept-language"),
-            stats=stats,
-        )
+        inputs = render.frame_inputs(conn)
+    body = render.chrome(
+        inputs.setting,
+        inputs.legal,
+        lang=lang,
+        accept_language=request.headers.get("accept-language"),
+        stats=inputs.stats,
+    )
     return landing.cached_json(request, body, by_language=True)
