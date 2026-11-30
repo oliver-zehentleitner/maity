@@ -718,7 +718,8 @@ carries `unknown`, the weakest part.
   ruling on review A2934 of #2113, 2026-11-30): its `POST …/tasks`
   with `kind: release` is refused `outside_trust`, `details.field:
   kind`, before any other check of the body, whatever scope its role
-  gives it (not built yet, tsk-65hs43yf7fds); an
+  gives it (built by tsk-65hs43yf7fds ahead of the rest of this
+  entry, since the release card exists without milestones); an
   outsider's `reviewer` or `purple-team` keeps `releases:write`
   otherwise. Reason given: it could never read the card it made, and
   through `release.milestone` the release would take cards it cannot

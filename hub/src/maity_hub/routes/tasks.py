@@ -631,6 +631,22 @@ def _refuse_outside_assignment(mine: Membership, given: set[str]) -> None:
         )
 
 
+def _refuse_outside_release(mine: Membership, kind: str) -> None:
+    """`kind: release` in a `POST …/tasks` body of a caller with trust `outside` (§2.3 "What
+    it writes", §6.7): `forbidden` `outside_trust` with `field: kind`, before any other check
+    of the body, whatever scope its role gives it, `releases:write` of `reviewer` and
+    `purple-team` included. It could never read the card it made, and a release takes the
+    cards of its milestone (§6.33), which it may not see. The role's scope is not asked
+    first, so the answer is the same with or without `releases:write`."""
+    if kind == "release" and mine.trust == OUTSIDE:
+        raise ApiError(
+            403,
+            "forbidden",
+            "a release card is created by the project's own members",
+            {"reason": "outside_trust", "field": "kind"},
+        )
+
+
 def _watchers(conn: Connection, mine: Membership, named: list[str]) -> list[str]:
     """A contract's `watchers` (§6.8), each an active member; for a writer with trust
     `outside`, also one the public page names, or itself, as its `to` and its mentions
@@ -1217,6 +1233,8 @@ def create_card(
     observation of its one link, read before the transaction."""
     mine = membership(conn, caller, slug)
     mine.require("tasks:write")
+    # Before any other check of the body: never a trust-`outside` caller's release (§2.3).
+    _refuse_outside_release(mine, body.kind)
     open_to_outsiders = _open_to_outsiders(mine, body.model_fields_set, body.open_to_outsiders)
     _refuse_outside_assignment(mine, body.model_fields_set)
     _refuse_forge_links(mine, body.links)
