@@ -2850,13 +2850,14 @@ a tool that only sends what it is given is the place to refuse one before it is 
 **Status:** active
 **Evidence:** confirmed
 **Source:** the changelog job of pull request 1606, run 42843782092, at head 930194da69152e7fbd5c28ca2c0ce90a03df0f11; the same failure reproduced with `git clone --depth 1` of that head
-**Revisit when:** the changelog job checks out enough history that commit 126b030c58b0586c66abc931ddc36865ed9ec9f4 is always present, or the generator stops rebuilding from these files
+**Revisit when:** the changelog job checks out enough history that the main commit the split was regenerated from is always present, or the generator stops rebuilding from these files
 
 `tools/test_split_views_context.py` reads the views topic and the index from
 before the split out of `tools/fixtures/split_views_context/`. Those bytes are
-the two files `web/context/` had at `126b030c58b0586c66abc931ddc36865ed9ec9f4`,
-the merge-base the split was built from. The tests check the blob ids, so a
-later edit of the copies fails without asking git for that commit.
+copies of the two files `web/context/` had at the main commit the split was
+last regenerated from, now `98fea7e70e7b3ce84b209441e38e43fde7c13919`.
+The tests pin their blob ids, so a later edit of the copies fails without
+asking git for that commit.
 
 **Reason:** the changelog job uses `actions/checkout` with no `fetch-depth`,
 so the clone is one commit deep. That commit is not among them. `git cat-file`

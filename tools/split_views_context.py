@@ -6,12 +6,14 @@ in the order the entries had in the views.md it was made from). An id that is
 not in the table is an error. ``--family ID=family`` classifies one such id
 for this run only; it is not written back into the table.
 
-    python3 tools/split_views_context.py --views web/context/views.md --check
-    python3 tools/split_views_context.py --views web/context/views.md --write DIR
+    python3 tools/split_views_context.py --views tools/fixtures/split_views_context/views.md --index tools/fixtures/split_views_context/index.md --check
+    python3 tools/split_views_context.py --views tools/fixtures/split_views_context/views.md --index tools/fixtures/split_views_context/index.md --write DIR
     python3 tools/split_views_context.py --views V --index I --write DIR --family ID=shell
 
-``--check`` builds the topic files, the index and the See and prose locators
-in memory and compares them with web/context here. It prints the lossless
+``--check`` builds the topic files, with the See and prose locators inside
+them, and the index lines in memory and compares them with web/context here.
+The side files web/context/refresh.md and rendering.md are read from this
+tree, so their locators are checked, not rebuilt. It prints the lossless
 counts and exits 1 when a byte differs, an id is missing, extra or repeated,
 or a live ``views.md`` reference remains outside ``changelog.d/``,
 the root ``CHANGELOG.md``, ``web/vendor/`` and ``tools/``. The files it
@@ -285,7 +287,13 @@ def build(
     summaries: dict[str, str],
     extra: dict[str, str] | None = None,
 ) -> tuple[dict[str, str], dict[str, int]]:
-    """Topic files, index and repaired side files. Counts are locator tokens per file."""
+    """Topic files, index and side files. Counts are locator tokens per file.
+
+    The side files are the texts the caller read from this tree; they are not
+    rebuilt. Their locators go through the same views.md pass as the topic
+    files, so --check finds a side file that still names views.md. Locators
+    that already name a topic file are left as they are.
+    """
     entries = parse_entries(views_text)
     grouped = classify(entries, table, extra or {})
     id_to_file: dict[str, str] = {}
