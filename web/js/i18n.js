@@ -153,7 +153,9 @@ window.Maity = window.Maity || {};
 
   // One script per language, however many ask while it loads; a failed one may be tried again.
   const loading = {};
+  // Only a language of the list: the script's name is never a raw tag (a caller's ?lang=, say).
   function load(tag) {
+    if (!available.includes(tag)) return Promise.resolve(false);
     if (catalogs[tag]) return Promise.resolve(true);
     if (!Object.hasOwn(loading, tag)) {
       loading[tag] = new Promise((resolve) => {
@@ -372,12 +374,15 @@ window.Maity = window.Maity || {};
     return readFrame().then(() => (account ? undefined : use(visitorChoice())));
   };
   // A choice made on a page before sign-in.
+  // A tag with no catalog here changes nothing; de-AT reads de, as everywhere else.
   i18n.choose = (tag) => {
-    chosen = closest(tag) || chosen;
-    picked = closest(tag) || picked;
-    if (closest(tag)) pageAsked = tag;
+    const own = closest(tag);
+    if (!own) return Promise.resolve();
+    chosen = own;
+    picked = own;
+    pageAsked = tag;
     carry(tag);
-    return use(tag);
+    return use(own);
   };
   // The frame's own read (js/site-chrome.js) at the same address: its `language` counts as the
   // read above does. True when the page's language changed, so the page draws itself again once;
