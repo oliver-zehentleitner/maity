@@ -6,6 +6,14 @@ Layout (see cli/context/credentials.md for why):
         credential                   mode 0600, the session credential and nothing else
         state.json                   mode 0600, hub URL, project, identity, event cursor
 
+`MAITY_STATE_DIR` overrides the directory. The other places it can be:
+
+- under a runner placement, the runner's clone's `.git/maity` (`resolve_state_dir`);
+- joined outside a clone, `$XDG_STATE_HOME/maity/<hub host>/<handle>[#<instance>]`,
+  `~/.local/state` by default (`identity_dir`, `cli._instance_dir`);
+- a credential its directory refused after the exchange, `<state home>/maity/rescued-*`,
+  else `maity-rescued-*` in the system's temporary directory (`rescue_credential`).
+
 Nothing in this module prints, logs or puts the credential into an exception message.
 """
 

@@ -1,6 +1,7 @@
 // How a person comes into a project (docs/api.md §3.4): the invitation
-// page /invite/<token>, and on the Members page the invitations a human
-// with members:admin issues and revokes. Registration is js/register.js.
+// page /invite/<token>, and the invitations panel a human with members:admin
+// issues and revokes them in, which /invite draws per project (js/invitations.js).
+// Registration is js/register.js.
 // The invitation page is the first a new person sees: who invites them to
 // what, then the way in that this instance offers.
 "use strict";
@@ -133,7 +134,7 @@ window.Maity = window.Maity || {};
     return (d.fields && d.fields.token) || d.reason || (err.code !== "forbidden" && err.code !== "invalid" ? err.code : null);
   }
 
-  // ---- Members: inviting a person -----------------------------------------
+  // ---- /invite: inviting a person -----------------------------------------
 
   const TTLS = [[3600, () => M.t("invite.ttl.hour")], [86400, () => M.t("invite.ttl.day")], [3 * 86400, () => M.t("invite.ttl.days3")], [7 * 86400, () => M.t("invite.ttl.week")]];
   // An invitation's state in words; the class keeps the hub's value.
@@ -168,7 +169,7 @@ window.Maity = window.Maity || {};
   // section's title instead of the usual one (the /invite page names the
   // project); opts.listOnly: the invitations without the form (another
   // project's on /invite).
-  async function membersPanel(ctx, opts) {
+  async function invitationsPanel(ctx, opts) {
     const o = opts || {};
     if (!ctx.canAdmin || ctx.me.kind !== "human") return null;
     const box = h("section", { class: "invitations", "aria-labelledby": "invitations-heading" });
@@ -344,5 +345,5 @@ window.Maity = window.Maity || {};
     return box;
   }
 
-  M.invite = { page, membersPanel, stateOf, noReferrer };
+  M.invite = { page, invitationsPanel, stateOf, noReferrer };
 })(window.Maity);

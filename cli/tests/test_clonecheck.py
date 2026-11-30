@@ -202,6 +202,33 @@ def test_an_entry_a_plain_clone_has_not_is_refused(placed: Path) -> None:
         gitfacts.collect(placed)
 
 
+def test_a_rebase_head_a_finished_rebase_left_reads_as_before(placed: Path) -> None:
+    """A finished rebase can leave `.git/REBASE_HEAD` behind, which the sandbox does not let
+    the agent remove; it blocked `maity report` (tsk-mqetv83r9y9c). It is a pseudo-ref like
+    `CHERRY_PICK_HEAD`, so the clone reads as plain, and the report goes on."""
+    head = git(placed, "rev-parse", "HEAD").strip()
+    (placed / ".git" / "REBASE_HEAD").write_text(f"{head}\n")
+    assert not (placed / ".git" / "rebase-merge").exists()
+    facts = gitfacts.collect(placed)
+    assert gitfacts.mismatches(facts) == []
+
+
+@pytest.mark.parametrize("shape", ["directory", "link"])
+def test_a_rebase_head_that_is_no_regular_file_is_refused(
+    placed: Path, tmp_path: Path, shape: str
+) -> None:
+    """Only the file git writes is taken: a directory or a link in its place is refused."""
+    entry = placed / ".git" / "REBASE_HEAD"
+    if shape == "directory":
+        entry.mkdir()
+    else:
+        target = tmp_path / "elsewhere"
+        target.write_text("0" * 40 + "\n")
+        entry.symlink_to(target)
+    with pytest.raises(gitfacts.FactsError, match="REBASE_HEAD"):
+        gitfacts.collect(placed)
+
+
 @pytest.mark.parametrize("name", ["alternates", "Alternates", "HTTP-Alternates"])
 def test_an_alternates_file_in_any_case_is_refused(placed: Path, name: str) -> None:
     """A case-insensitive file system (APFS, NTFS) hands git `alternates` for any spelling."""

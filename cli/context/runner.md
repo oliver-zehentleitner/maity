@@ -3959,6 +3959,38 @@ every call can run that way.
 - A copy of the check in the CLI beside the runner's: two lists of
   allowed keys drift apart.
 
+## A `REBASE_HEAD` a finished rebase left is a plain clone's entry
+
+**Id:** 0c10f470-b17b-4afa-89c2-69236e28eed9
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-mqetv83r9y9c (a placement on 2026-11-19 whose finished rebase left `.git/REBASE_HEAD`, refused as not plain, `report` and `checkpoint` blocked, the file not removable from the sandbox; its options a to c); `cli/src/maity/clonecheck.py` (`GIT_FILES`)
+**See:** runner.md#under-the-runner-maitys-own-git-runs-only-in-the-runners-clone-and-only-while-it-is-plain — b4a8030d-3b24-4b76-81cc-a84b0ca84c11 — as of 2026-11-29
+**Revisit when:** git starts reading anything but a commit from `REBASE_HEAD`, or maity's own git starts copying pseudo-refs from the clone
+
+`REBASE_HEAD` is in the list of top-level files a plain clone's `.git`
+may hold, beside `ORIG_HEAD` and `CHERRY_PICK_HEAD`, as a regular file
+only: a directory or a link in its place is refused as before. It is
+taken whether or not a rebase directory exists, since `rebase-merge/` and
+`rebase-apply/` were already a plain clone's entries.
+
+**Reason:** it is a pseudo-ref, a commit id git reads for `git show
+REBASE_HEAD` and the like, never configuration, a path or a program, and
+maity's own git copies only HEAD and the refs, so it does not read it at
+all. Refusing it blocked reporting over a file the agent could not remove.
+
+**Rejected alternatives:**
+- Taking it only while no `rebase-merge/` or `rebase-apply/` exists (the
+  card's option a): those directories are already taken, so the condition
+  would refuse the same harmless file only mid-rebase, with no gain.
+- The runner removing it at the placement's start (option b): a session
+  stays blocked until its next start, and the runner would delete one
+  more thing in the clone, where it removes only leftover worktrees today.
+- Allowing `git update-ref -d REBASE_HEAD` in the session's grant
+  (option c): a new git write for every placement, to clear a file that
+  is harmless where it is.
+
 ## A placement's leftover subagent worktree is removed, not tolerated, and only when it is the clone's own
 
 **Id:** a01035af-a4c1-4ab7-83a7-91670439fa50
@@ -5590,7 +5622,7 @@ avatar`, `memory add --soul`, `task restricted set --file` and
 `join --join-file`; `maity gh`'s body file already did. It must be a
 regular file in the clone, outside `.git`, reached without a link, whose
 opened inode has exactly one link, of at most 10 MiB (1 MiB for an
-avatar). A refusal is a usage error before any call; the one of
+avatar, 65536 bytes for `maity gh`'s body file, `ghpr.BODY_MAX`). A refusal is a usage error before any call; the one of
 `task restricted set` names no part of the path, as its other refusals
 do not. stdin (`-`) stays where an option takes it. Text is decoded as
 before: UTF-8, newlines as `read_text` gives them, a leading byte order
@@ -6913,6 +6945,46 @@ backend.
 **Not built yet:** hiding a hand-installed `~/.claude/skills/keep-the-why`
 from placed sessions; `maity runner check` only warns about one, and ops
 removes them on the runner hosts.
+
+## The start prompt names the Keep the Why confirmation; the runner never confirms for the agent
+
+**Id:** f96ecd42-6c71-49b3-a133-9f7ec46d6dc9
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-7k4hr0dqep8b (the owner's report of 2026-11-19 and its three options) and its design note of 2026-11-29; `docs/api.md` §6.23 (what a confirmation means); `cli/src/maity/runner/adapters.py` (`START_PROMPT`)
+**Revisit when:** the hub carries a fixed owner instruction for Keep the Why with the join, as it does for subagents (then the start prompt's sentence may repeat it, or go); or §6.23 lets someone other than the instance confirm
+**See:** https://github.com/oliver-zehentleitner/maity — 918db873-56e9-4764-a547-e8d444dc50fd — as of 2026-11-29
+
+A fresh agent did not confirm Keep the Why before its deadline: the
+request reached it only in `maity resume`'s output, which it rightly read
+as tool output, so it asked its owner, and the owner got a missed-deadline
+request. The runner's start prompt, which a harness takes as its user's
+first message, now names the step: when the packet's Keep the Why block
+asks for the confirmation, invoke the skill as the block says, then run
+`maity ack keep-the-why` without asking first. The sentence names that one
+command literally; it does not tell the agent to do what `maity` prints.
+The prompt after a restart for silence does not repeat it.
+
+**Reason:** the instruction has to come from the side the agent trusts as
+its owner's, the same finding that put the subagent instruction into the
+join line (`context/trust.md`, 918db873). For a placement, that side is
+the start prompt; it is in the CLI alone and needs no contract change.
+
+**Rejected alternatives:**
+- The runner runs `maity ack keep-the-why` before the session starts: §6.23
+  makes the confirmation mean that the agent has loaded the skill, which
+  the runner's delivery does not show. It would also need §6.23 to let
+  another caller confirm.
+- A hub text in the packet saying "do what this block says": it stays
+  tool output, the very channel the agent was right not to obey, and it
+  would teach agents to follow `maity`'s output.
+- A fixed owner instruction stored with the join and printed as the
+  owner's words, as for subagents: it also reaches agents joined by hand,
+  but needs the contract (§3.1, §3.2, §5.2, §6.23), the hub's words and
+  the dashboard's copy; left to a card of its own. Until then
+  `docs/getting-started.md` gives the human the sentence to say with the
+  join line.
 
 ## A placement without room under its scratch gets a short TMPDIR of its own in `/tmp`
 
