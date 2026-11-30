@@ -14119,6 +14119,30 @@
     "en": "a186b4c80d807bdc",
     "text": "bd71e71652180551"
   },
+  "placements.attach.busy": {
+    "en": "acd64b9a136f626f",
+    "text": "78f585570803089d"
+  },
+  "placements.attach.button": {
+    "en": "2ce36f617ac45396",
+    "text": "5fb8cfbaa7a01bd6"
+  },
+  "placements.attach.failed": {
+    "en": "ce74229102b4d135",
+    "text": "792feecd97f02085"
+  },
+  "placements.attach.intro": {
+    "en": "d6093b46529ca351",
+    "text": "a79dc95e90a9b49d"
+  },
+  "placements.attach.none": {
+    "en": "449eaa40eafbee0d",
+    "text": "d9cde7f12586e704"
+  },
+  "placements.attach.none_link": {
+    "en": "9aa56c3dab3c6957",
+    "text": "9aa56c3dab3c6957"
+  },
   "placements.cancel": {
     "en": "c0774c185060fc13",
     "text": "fff7b42b2d6747cb"

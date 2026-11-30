@@ -162,6 +162,9 @@ def test_a_merge_and_a_report_reach_the_security_team_built_on_the_role(
     team built on another role, and a coder, are not."""
     human = factory.human(migrated)
     project_id = factory.project(migrated, owner_id=human)
+    # The agents' owner is a member: an owner who is none makes them outside agents, which a
+    # merge never wakes as the done authority (§2.3, tsk-4bfgr4q6zz3x).
+    factory.membership(migrated, project_id, human_id=human)
     roles = ("reviewer", "purple-team", "tester", "red-team", "blue-team", "coder")
     held = {r: factory.agent(migrated, project_id, human, r) for r in roles}
     with events.transaction(migrated) as conn:

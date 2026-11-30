@@ -18880,6 +18880,123 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       M_.api.get = ocGet; M_.api.getAll = ocAll; M_.api.post = ocPost;
       await go("#/all"); for (let k = 0; k < 4; k++) await tick();
     }
+    // The owner of an agent from outside manages it from the dashed tab's Agents (tsk-s80r0zyp5ya3; §2.3 "What an
+    // outsider reads", §6.2 "An outsider removes their own agent"): the tab offered beside Chat, their agent's row
+    // read by id, its card with the credentials and Remove from the project alone (no role, boss, team, rest or
+    // bridges), the head the Team page's outsider head (no New agent profile) and no Organisation tab. The hub's
+    // answers are stood in for here; without an agent from outside the tab is not offered.
+    {
+      const agGet = M_.api.get, agAll = M_.api.getAll, agDel = M_.api.del;
+      let agTrust = "outside";
+      const agRow = (m) => (m.id === "agt-tool-mine" ? Object.assign({}, m, { trust: agTrust }) : m);
+      // A second agent of the same owner kept there as a member (review A2924): its row is shown and
+      // counted, but neither its credentials nor its removal are the outsider's, nor its placement's
+      // credentials.
+      const agKept = { id: "agt-tool-kept", kind: "agent", handle: "kept", display_name: "Kept", owner_id: "hum-maintainer", trust: "member",
+        presence: "offline", removed_at: null, instances: [] };
+      const agList = (r) => Object.assign({}, r, { items: r.items.filter((m) => m.id !== agKept.id).map(agRow).concat([agKept]) });
+      const agProfile = { id: "agt-tool-mine", kind: "agent", handle: "helper", name: "maintainer/helper", display_name: "Helper", owner_id: "hum-maintainer",
+        avatar_url: null, deleted_at: null, memberships: [] };
+      const agKeptProfile = Object.assign({}, agProfile, { id: agKept.id, handle: "kept", name: "maintainer/kept", display_name: "Kept" });
+      const agAnyCreds = /^\/projects\/stranger\/tool\/members\/[^/]+\/credentials/;
+      const agCredList = { items: [{ id: "crd-tool-1", instance: "q1aa", label: "q1aa", created_at: "2026-11-29T09:00:00Z", last_used_at: null, revoked_at: null }], next_cursor: null };
+      const agRead = [], agDeleted = [], agCredAsked = [];
+      const agPlaced = (id) => ({ id: "plc-" + id, project: "stranger/tool", agent: { id, handle: id, display_name: id, avatar_url: null },
+        runner: { id: "run-home", name: "home-laptop" }, target: null, harness: "claude-code", mode: "auto", model: null,
+        workspace: { clone: id, branch: null, continues_existing: false }, desired: "running", generation: 1, rejoin: false, fresh_session: false,
+        stop_grace_seconds: 120, approval: { status: "approved", request_id: null, pending_change: null }, credential_id: null, reported_current: true,
+        active: true, closed_at: null, closed_reason: null, created_by: "hum-maintainer", proposed_by: null, foreign: false,
+        created_at: "2026-11-30T08:00:00Z", updated_by: "hum-maintainer", updated_at: "2026-11-30T08:00:00Z", reported: null });
+      M_.api.get = (p, o) => {
+        if (p === "/projects/stranger/tool/members") return agGet(p, o).then(agList);
+        if (agAnyCreds.test(p)) { agCredAsked.push(p); return Promise.resolve(agCredList); }
+        if (p === "/projects/stranger/tool/members/agt-tool-mine") {
+          agRead.push(p);
+          return agGet("/projects/stranger/tool/members", o).then((r) => Object.assign({}, agRow(r.items.find((m) => m.id === "agt-tool-mine")),
+            { instances: [{ id: "q1aa", label: "q1aa", presence: "online", last_seen_at: "2026-11-30T09:00:00Z", revoked_at: null }], session: null }));
+        }
+        return agGet(p, o);
+      };
+      M_.api.getAll = (p, f) => (p === "/projects/stranger/tool/members" ? agAll(p, f).then(agList)
+        : agAnyCreds.test(p) ? (agCredAsked.push(p), Promise.resolve(agCredList))
+        : p === "/projects/stranger/tool/placements" ? Promise.resolve({ items: [agPlaced("agt-tool-mine"), agPlaced(agKept.id)] })
+        : p === "/agents" || p.startsWith("/agents?allowed_in=") ? agAll(p, f).then((r) => Object.assign({}, r, { items: r.items.filter((a) => a.id !== agProfile.id && a.id !== agKept.id)
+          .concat([agProfile, agKeptProfile]) }))
+        : agAll(p, f));
+      M_.api.del = (p) => { if (p !== "/projects/stranger/tool/members/agt-tool-mine") return agDel(p); agDeleted.push(p); return Promise.resolve({ id: "agt-tool-mine", removed_at: "2026-11-30T10:00:00Z" }); };
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/stranger/tool/agents"); for (let k = 0; k < 10; k++) await tick();
+      const agTabs = otShown().map((x) => x[0]);
+      const agHead = main.querySelector(".page-head");
+      const agViewTabs = main.querySelectorAll("nav.agents-tabs a").map(text);
+      const agRowEl = main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === "agt-tool-mine");
+      expect(agTabs.includes("Agents") && agTabs.includes("Chat") && agRowEl && agRead.length >= 1 && agHead && !agHead.querySelector(".page-head-actions").childNodes.length
+        && JSON.stringify(agViewTabs) === JSON.stringify([M_.t("agents.tab.list"), M_.t("placements.title")]),
+        "outside agents: the owner from outside gets the Agents tab, their agent's row read by id, the head without New agent profile, no Organisation tab "
+        + JSON.stringify([agTabs, agViewTabs, agRead.length]));
+      // The count is the rows shown, both of them (review A2924: the member-only predicate counted none).
+      const agCount = text(main.querySelector(".agents-count"));
+      const agKeptEl = main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === agKept.id);
+      expect(agKeptEl && agCount === M_.t("agents.count.own", { count: 2 }) + " · " + M_.t("agents.count.online", { count: 0 }),
+        "outside agents: the count names the agents shown " + JSON.stringify([agCount, !!agKeptEl]));
+      // Its agent kept there as a member: its card has neither the credentials nor Remove, and no credentials are read for it.
+      btn(agKeptEl, "Manage").click(); for (let k = 0; k < 8; k++) await tick();
+      const agKeptHere = main.querySelector("section.agent-here");
+      expect(agKeptHere && !agKeptHere.querySelector(".member-credentials") && !btn(agKeptHere, M_.t("members.remove"))
+        && !agCredAsked.some((p) => p.includes(agKept.id)),
+        "outside agents: an agent of theirs kept as a member gets no credentials panel or Remove " + JSON.stringify(agCredAsked));
+      btn(main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === agKept.id), "Manage").click();
+      for (let k = 0; k < 8; k++) await tick();
+      btn(main.querySelectorAll("tr.agent-row").find((tr) => tr.getAttribute("data-agent") === "agt-tool-mine"), "Manage").click();
+      for (let k = 0; k < 8; k++) await tick();
+      const agHere = main.querySelector("section.agent-here");
+      const agHereText = agHere ? text(agHere) : "";
+      expect(agHere && btn(agHere, M_.t("members.remove")) && agHere.querySelector(".member-credentials")
+        && !agHere.querySelector(".member-pause") && !agHere.querySelector("select") && !agHere.querySelector(".member-role"),
+        "outside agents: Manage opens the agent's card with its credentials and Remove from the project, no pause, boss or role " + agHereText.slice(0, 160));
+      const agConfirm = win.confirm;
+      win.confirm = () => true;
+      btn(agHere, M_.t("members.remove")).click(); for (let k = 0; k < 8; k++) await tick();
+      win.confirm = agConfirm;
+      expect(JSON.stringify(agDeleted) === '["/projects/stranger/tool/members/agt-tool-mine"]',
+        "outside agents: Remove from the project is DELETE …/members/{id} of their agent " + JSON.stringify(agDeleted));
+      // Managed agents: a restart's credentials are read for their agent from outside alone (review A2924).
+      agCredAsked.length = 0;
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/stranger/tool/placements"); for (let k = 0; k < 10; k++) await tick();
+      expect(agCredAsked.some((p) => p.includes("/agt-tool-mine/")) && !agCredAsked.some((p) => p.includes(agKept.id)),
+        "outside agents: the placements' credentials are read for the agent from outside only " + JSON.stringify(agCredAsked));
+      // A saved Organisation address: an outsider gets the list, not the tree (review A2924).
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/stranger/tool/agents/organisation"); for (let k = 0; k < 10; k++) await tick();
+      expect(!main.querySelector(".org-box") && !main.querySelectorAll("h3").some((x) => text(x) === M_.t("agents.fleet.title"))
+        && main.querySelectorAll("tr.agent-row").length === 2,
+        "outside agents: the Organisation address draws no Organisation for an outsider " + text(main).slice(0, 160));
+      // The rows read by id are the join panel's members (review A2925): the page's first read hands them over
+      // before any reload, and the panel's own read on opening reads their agent by id too. Opened right after
+      // the page's first draw, it offers their agent's instance from the read by id (the list's row has none).
+      {
+        const agOJ = M_.api.fixtureOutsideJoins, agOwners = agOJ.agent_owners;
+        agOJ.agent_owners = "anyone";
+        await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+        await go("#/stranger/tool/agents"); for (let k = 0; k < 10; k++) await tick();
+        const agJoinBtn = btn(main.querySelector(".page-head .page-head-actions"), "Join an agent");
+        if (agJoinBtn) { agJoinBtn.click(); for (let k = 0; k < 8; k++) await tick(); }
+        if (byId("join-agent")) { byId("join-agent").value = "agt-tool-mine"; byId("join-agent").dispatch("change"); for (let k = 0; k < 4; k++) await tick(); }
+        const agReplaces = byId("join-replaces") ? byId("join-replaces").querySelectorAll("option").map((o) => o.getAttribute("value")) : null;
+        agOJ.agent_owners = agOwners;
+        expect(agJoinBtn && JSON.stringify(agReplaces) === '["q1aa"]',
+          "outside agents: the first read by id is the join panel's members before any reload, its instance offered " + JSON.stringify([!!agJoinBtn, agReplaces]));
+      }
+      // Their agent there as a member (not from outside): no Agents tab for an outsider.
+      agTrust = "member";
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/stranger/tool/team"); for (let k = 0; k < 6; k++) await tick();
+      const agTabsMember = otShown().map((x) => x[0]);
+      M_.api.get = agGet; M_.api.getAll = agAll; M_.api.del = agDel;
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      expect(!agTabsMember.includes("Agents"), "outside agents: without an agent from outside, no Agents tab for an outsider " + JSON.stringify(agTabsMember));
+    }
     await go("#/stranger/tool/team/agt-tool-mine"); for (let k = 0; k < 6; k++) await tick();
     {
       const tabs = main.querySelectorAll("a.member-tab").map(text);
@@ -19035,8 +19152,142 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(ojPanel() && !ojPanel().hidden && byId("join-title") && text(byId("join-title")) === "Join my agent"
         && ojBox().parentNode === ojHead().parentNode && !header.querySelector(".join-panel")
         && JSON.stringify(roles) === '["coder","writer"]' && !byId("join-trust") && !byId("join-reports") && !byId("join-areas") && !byId("placement-new-clone")
+        && byId("placement-new-on") && !byId("placement-new-on").checked
         && text(ojBox()).includes("It is your agent and works here as an agent from outside."),
-      "join an agent (outsider): the form opens under the Team head in the page's column, offers the roles of outside_roles, and no trust, boss, areas or runner " + JSON.stringify(roles));
+      "join an agent (outsider): the form opens under the Team head in the page's column, offers the roles of outside_roles, and no trust, boss or areas; the runner part off "
+      + JSON.stringify(roles));
+    // The runner part on a runner of their own (§3.1 "An outsider's agent on their own runner", §15.4;
+    // tsk-s80r0zyp5ya3): none of their runners attached, their own paired runners are offered, each with
+    // Allow … here, which is POST …/runners {runner_id}, and the part reads again with it attached; none paired,
+    // a link to Runners. The hub's answers are stood in for here.
+    {
+      const arAll = M_.api.getAll, arPost = M_.api.post;
+      const arRunner = { id: "run-home", name: "home-laptop", owner_id: "hum-maintainer", credential_state: "active", removed_at: null,
+        presence: "online", capabilities: { running: 0, max_agents: 2, harnesses: [{ id: "claude-code", modes: ["auto"], default_mode: "auto", models: [] }], targets: [] } };
+      const arOther = Object.assign({}, arRunner, { id: "run-other", name: "someone-else", owner_id: "hum-other" });
+      let arAttached = [], arOwn = [arRunner, arOther];
+      const arSent = [];
+      M_.api.getAll = (p, f) => (p === "/projects/stranger/tool/runners" ? Promise.resolve({ items: arAttached.map((r) => ({ runner: r })) })
+        : p === "/projects/stranger/tool/placements?closed=true" ? Promise.resolve({ items: [] })
+        : p === "/runners" ? Promise.resolve({ items: arOwn.slice() })
+        : arAll(p, f));
+      M_.api.post = (p, b) => {
+        if (p !== "/projects/stranger/tool/runners") return arPost(p, b);
+        arSent.push(b);
+        arAttached = [arRunner];
+        return Promise.resolve({ runner: arRunner, attached_at: "2026-11-30T09:00:00Z" });
+      };
+      const arOn = async (on) => { byId("placement-new-on").checked = on; byId("placement-new-on").dispatch("change"); for (let k = 0; k < 8; k++) await tick(); };
+      arOwn = [arOther];
+      await arOn(true);
+      const arNone = text(ojBox().querySelector(".join-runner-box"));
+      const arNoneLink = ojBox().querySelector(".join-runner-box a");
+      await arOn(false);
+      arOwn = [arRunner, arOther];
+      await arOn(true);
+      const arButtons = ojBox().querySelectorAll(".placement-attach-button").map(text);
+      const arNoFields = !byId("placement-new-runner");
+      ojBox().querySelector(".placement-attach-button").click(); for (let k = 0; k < 10; k++) await tick();
+      const arRunnerSel = byId("placement-new-runner");
+      await arOn(false);
+      M_.api.getAll = arAll; M_.api.post = arPost;
+      expect(arNone === "You have no paired runner yet. Pair one under Runners, then allow it here." && arNoneLink && (arNoneLink.getAttribute("href") || "").replace(/^#/, "") === "/runners",
+        "own runner (outsider): with no paired runner of their own the part links to Runners " + JSON.stringify([arNone, arNoneLink && arNoneLink.getAttribute("href")]));
+      expect(JSON.stringify(arButtons) === '["Allow home-laptop here"]' && arNoFields,
+        "own runner (outsider): none attached, only their own paired runner is offered with Allow … here, no start fields yet " + JSON.stringify(arButtons));
+      expect(JSON.stringify(arSent) === '[{"runner_id":"run-home"}]' && arRunnerSel && arRunnerSel.querySelectorAll("option").map((o) => o.getAttribute("value")).join() === "run-home",
+        "own runner (outsider): Allow … here sends POST …/runners {runner_id} and the part reads again, the runner then offered for the start " + JSON.stringify(arSent));
+    }
+    // Their agent already here from outside, started again on their own runner by its id (§3.1, §15.6, the ruling
+    // of 2026-11-29 Q5; review A2925): not refused as own_only, the member list's row without instances blocking
+    // nothing, POST …/placements {agent: {id}}; their agent kept here as a member is neither offered nor taken; the
+    // hub's refusals in an outsider's words; no Managed agents link while no agent of theirs is here from outside.
+    {
+      const rsAll = M_.api.getAll, rsGet = M_.api.get, rsPost = M_.api.post;
+      const rsRunner = { id: "run-home", name: "home-laptop", owner_id: "hum-maintainer", credential_state: "active", removed_at: null,
+        presence: "online", capabilities: { running: 0, max_agents: 2, harnesses: [{ id: "claude-code", modes: ["auto"], default_mode: "auto", models: [] }], targets: [] } };
+      let rsMineTrust = "outside";
+      const rsKept = { id: "agt-tool-kept", kind: "agent", handle: "kept", display_name: "Kept", owner_id: "hum-maintainer", trust: "member",
+        presence: "offline", removed_at: null, role: "coder" };
+      const rsProfile = (id, handle, name) => ({ id, kind: "agent", handle, name: "maintainer/" + handle, display_name: name, owner_id: "hum-maintainer",
+        avatar_url: null, deleted_at: null, memberships: [] });
+      const rsProfiles = [rsProfile("agt-tool-mine", "helper", "Helper"), rsProfile(rsKept.id, "kept", "Kept"), rsProfile("agt-tool-fresh", "fresh", "Fresh")];
+      // The member list's rows as GET …/members gives them: no instances.
+      const rsList = (r) => Object.assign({}, r, { items: r.items.filter((m) => m.id !== rsKept.id)
+        .map((m) => { if (m.id !== "agt-tool-mine") return m; const x = Object.assign({}, m, { trust: rsMineTrust }); delete x.instances; return x; }).concat([rsKept]) });
+      const rsWithProfiles = (r) => Object.assign({}, r, { items: r.items.filter((a) => !rsProfiles.some((p) => p.id === a.id)).concat(rsProfiles) });
+      let rsRefuse = null;
+      const rsSent = [];
+      // Their agent's read by id fails here, so the list's row without instances is what the form holds.
+      M_.api.get = (p, o) => (p === "/projects/stranger/tool/members" ? rsGet(p, o).then(rsList)
+        : p === "/projects/stranger/tool/members/agt-tool-mine" ? Promise.reject(new M_.api.ApiError("Unavailable", 503, p, "unavailable"))
+        : rsGet(p, o));
+      M_.api.getAll = (p, f) => (p === "/projects/stranger/tool/members" ? rsAll(p, f).then(rsList)
+        : p === "/projects/stranger/tool/runners" ? Promise.resolve({ items: [{ runner: rsRunner }] })
+        : p === "/projects/stranger/tool/placements" || p === "/projects/stranger/tool/placements?closed=true" ? Promise.resolve({ items: [] })
+        : p === "/runners" ? Promise.resolve({ items: [rsRunner] })
+        : p === "/agents" || p.startsWith("/agents?allowed_in=") ? rsAll(p, f).then(rsWithProfiles)
+        : rsAll(p, f));
+      M_.api.post = (p, b) => {
+        if (p !== "/projects/stranger/tool/placements") return rsPost(p, b);
+        rsSent.push(b);
+        if (rsRefuse) return Promise.reject(rsRefuse);
+        const id = b.agent && b.agent.id;
+        return Promise.resolve({ id: "plc-rs", agent: { id, handle: id, display_name: id }, runner: { id: "run-home", name: "home-laptop" } });
+      };
+      const rsOpen = async () => { await ojDraw(); ojBtn().click(); for (let k = 0; k < 8; k++) await tick(); };
+      const rsChoose = async (id) => { byId("join-agent").value = id; byId("join-agent").dispatch("change"); for (let k = 0; k < 4; k++) await tick(); };
+      const rsOn = async () => { byId("placement-new-on").checked = true; byId("placement-new-on").dispatch("change"); for (let k = 0; k < 10; k++) await tick(); };
+      const rsSubmit = async () => { ojBox().querySelector("form.join-form").dispatch("submit"); for (let k = 0; k < 10; k++) await tick(); };
+      const OWN_ONLY = M_.t("placements.new.own_only");
+      const rsWhy = () => text(ojBox().querySelector(".join-runner-why"));
+      await rsOpen();
+      await rsChoose("agt-tool-mine");
+      await rsOn();
+      const rsKeptOpt = byId("join-agent").querySelectorAll("option").find((o) => o.getAttribute("value") === rsKept.id);
+      const rsMineOpt = byId("join-agent").querySelectorAll("option").find((o) => o.getAttribute("value") === "agt-tool-mine");
+      const rsMineWhy = rsWhy();
+      await rsSubmit();
+      const rsMineSaid = ojSaid();
+      expect(rsMineOpt && !rsMineOpt.disabled && !rsMineWhy.includes(OWN_ONLY) && !rsMineSaid.includes(OWN_ONLY)
+        && rsSent.length === 1 && JSON.stringify(rsSent[0].agent) === '{"id":"agt-tool-mine"}' && rsSent[0].runner === "run-home",
+        "own runner (outsider): their agent here from outside starts again by its id, the list's row without instances blocking nothing "
+        + JSON.stringify([rsMineWhy, rsMineSaid, rsSent]));
+      expect(rsKeptOpt && rsKeptOpt.disabled, "own runner (outsider): their agent kept as a member is not offered for a start");
+      // Chosen all the same, it is refused before anything is sent.
+      await rsOpen();
+      await rsOn();
+      await rsChoose(rsKept.id);
+      const rsKeptSentBefore = rsSent.length;
+      await rsSubmit();
+      expect(rsSent.length === rsKeptSentBefore && ojSaid().includes(M_.t("join.runner.own_agents")),
+        "own runner (outsider): their agent kept as a member is refused at Start, nothing sent " + ojSaid());
+      // The hub's refusals in an outsider's words.
+      const rsWords = [];
+      for (const [err, want] of [[new M_.api.ApiError("Not found", 404, "/projects/stranger/tool/placements", "not_found"), M_.t("outsider.join.closed")],
+        [new M_.api.ApiError("Refused", 403, "/projects/stranger/tool/placements", "forbidden", { reason: "member_join_limit", field: "role" }), M_.t("outsider.join.role")]]) {
+        rsRefuse = err;
+        await rsOpen();
+        await rsChoose("agt-tool-mine");
+        await rsOn();
+        await rsSubmit();
+        rsWords.push([ojSaid().includes(want), ojSaid()]);
+      }
+      rsRefuse = null;
+      expect(rsWords.every((x) => x[0]), "own runner (outsider): not_found and the role limit are said in an outsider's words " + JSON.stringify(rsWords));
+      // No agent of theirs here from outside yet: a first profile started is said without a Managed agents link.
+      rsMineTrust = "member";
+      await rsOpen();
+      await rsChoose("agt-tool-fresh");
+      await rsOn();
+      await rsSubmit();
+      const rsDone = main.querySelectorAll(".send-status").find((s) => text(s).includes("is placed on home-laptop"));
+      const rsDoneLinks = rsDone ? rsDone.querySelectorAll("a").map((a) => a.getAttribute("href") || "") : null;
+      expect(rsDone && JSON.stringify(rsSent[rsSent.length - 1].agent) === '{"id":"agt-tool-fresh"}' && !rsDoneLinks.some((x) => x.endsWith("/placements")),
+        "own runner (outsider): without an agent from outside here, the start is said with no Managed agents link " + JSON.stringify([rsDone && text(rsDone), rsDoneLinks]));
+      M_.api.get = rsGet; M_.api.getAll = rsAll; M_.api.post = rsPost;
+      await rsOpen();
+    }
       const ojSent = [];
       const ojPost = M_.api.post;
       M_.api.post = (p, b) => { if (p === "/projects/stranger/tool/joins") ojSent.push(b); return ojPost(p, b); };
