@@ -815,14 +815,17 @@ def test_check_counts_sshs_temporary_suffix_at_the_edge(
     tmp_path: Path, fake_ssh: Path, capsys: pytest.CaptureFixture[str], extra: int, refused: bool
 ) -> None:
     """The longest state_dir that still works: <state_dir>/ssh/<40 hex> plus 17 bytes is
-    107, one under sun_path's 108 with its NUL; one byte more and ssh cannot bind."""
+    the system's socket path limit (107 on Linux, sun_path's 108 with its NUL); one byte more
+    and ssh cannot bind."""
     import shutil
     import tempfile
+
+    from maity.runner import adapters
 
     short = Path(tempfile.mkdtemp(prefix="m", dir="/tmp"))  # pytest's own paths are too long
     try:
         fixed = len("/ssh/") + 40 + targets.CONTROL_SUFFIX
-        room = targets.UNIX_PATH_MAX - 1 - fixed - len(str(short)) - 1  # 1: the separator
+        room = adapters.SOCKET_PATH_MAX - fixed - len(str(short)) - 1  # 1: the separator
         deep = short / ("d" * (room + extra))
         path = tmp_path / "runner.toml"
         path.write_text(CONFIG.format(root=tmp_path).replace(f"{tmp_path}/st", str(deep)))
@@ -831,6 +834,34 @@ def test_check_counts_sshs_temporary_suffix_at_the_edge(
         assert ("too long for ssh's connection sockets" in capsys.readouterr().out) is refused
     finally:
         shutil.rmtree(short)
+
+
+@pytest.mark.parametrize(("short", "refused"), [(0, False), (1, True)])
+def test_check_takes_the_socket_path_limit_of_the_runners_system(
+    tmp_path: Path,
+    fake_ssh: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    short: int,
+    refused: bool,
+) -> None:
+    """tsk-yep9ahkfe4j0: the check counted Linux's 108 on every system, so on macOS (103
+    bytes, 104 with the NUL) a state_dir that left ssh's socket path 104 to 107 bytes
+    passed, and ssh could not bind. It takes the limit the runner's other sockets take
+    (adapters.SOCKET_PATH_MAX, from socket_path_max), here set to this test's path exactly
+    and one byte under it, whatever the system."""
+    from maity.runner import adapters
+
+    used = len(os.fsencode(tmp_path / "st" / "ssh" / ("0" * 40))) + targets.CONTROL_SUFFIX
+    monkeypatch.setattr(adapters, "SOCKET_PATH_MAX", used - short)
+    path = tmp_path / "runner.toml"
+    path.write_text(CONFIG.format(root=tmp_path))
+    (tmp_path / "st").mkdir(mode=0o700, exist_ok=True)
+    cli.main(["runner", "check", "--offline", "--config", str(path)])
+    out = capsys.readouterr().out
+    assert ("too long for ssh's connection sockets" in out) is refused
+    if refused:
+        assert f"within {used - short} bytes" in out
 
 
 def test_a_limit_on_a_host_is_read_there_and_keeps_its_slot_there(
