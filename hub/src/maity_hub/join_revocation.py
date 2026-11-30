@@ -1,7 +1,8 @@
 """Revoking unused join links (docs/api.md §3.1): who revoked them, and the `join_revoked` event.
 
 Every path that revokes a human's join goes through `revoke`: the `DELETE` of one join, a
-profile's deletion by its owner (§6.3), and the end of the creator's membership (§6.2). Each
+profile's deletion by its owner (§6.3), the end of the creator's membership and the removal
+of the agent a join names (§6.2). Each
 names the principal on whose authority it happens as `revoked_by` and writes one `join_revoked`
 per join it revoked. The hub's own revocations leave `revoked_by` null with no event: a runner's
 pickups (`placements.revoke_unused_joins` and the pickup's reissue, §15.9) do not come here; an

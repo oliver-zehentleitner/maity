@@ -1780,6 +1780,8 @@ window.MAITY_I18N["zh-Hans"] = {
   "invite.no_registration": "此 hub 不创建新账户：请用你已有的账户登录，或向 {who} 询问其他进入方式。",
   "invite.none": "最近 30 天没有邀请。",
   "invite.not_created": "未创建： {reason}",
+  "invite.not_in_good_standing": "此会话的登录尚未确认，因此无法接受邀请。请完成登录：在你之前已登录的设备上，于{sessions}中确认此会话，或使用密码重新登录。",
+  "invite.not_in_good_standing.sessions": "你的会话",
   "invite.not_joined": "未加入： {reason}",
   "invite.not_revoked": "未撤销： {reason}",
   "invite.not_you": "不是你？退出登录",

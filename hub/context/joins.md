@@ -288,6 +288,82 @@ made.
 - Infer it from the join's values (trust `member`/`guest`, no areas):
   an admin's join can have the same values, so the two cannot be told apart.
 
+## A join for an existing member re-checks its creator against the membership's current trust and role
+
+**Id:** ffa1ab66-3ff7-4f8a-a981-e1e18cb55313
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** hardening card from the review of the creator re-check at the exchange, 2026-11-29 (tsk-07x1sxbtj4bc)
+**Revisit when:** a join for a member can carry trust or role of its own, or a trust change starts revoking a member's open joins
+
+A join made with `members:admin` for an agent that is a member at the
+exchange is checked with `issuer_holds` against that membership's trust
+and role as they are then, not the copy the join stored at creation. A
+join whose agent is no member (a first join) keeps the stored values.
+
+**Reason:** such a join gives no trust or role of its own; it adds an
+instance to the membership as it is (`_as_member`), and the creation
+checked the creator against the membership as it was. The stored copy
+is a snapshot of a fact that can change before the exchange. The
+current values say what the new credential will actually carry. The
+pickup's `admission_holds` already reads them for a profile that became
+a member, and the exchange now does the same.
+
+**Rejected alternatives:**
+- The stored values (the behaviour before): an admin's open join keeps
+  working after an owner raised the agent to trust `admin` or the role
+  `proxy`, so it hands out an owner's grant. It also voids a join after
+  the agent was lowered, when the creator could make it again at once.
+- The lower of the stored and the current values, as the card worded
+  it: lower in both directions means the stored values win after a
+  raise, which leaves that hole open. The card's own example, a lowered
+  membership, is covered by the current values too.
+- The stricter of the two: it voids the lowered case, which the card
+  asked to let through, for no grant the instance would get.
+
+## A removed agent stays removed: its removal revokes its open joins, and the exchange refuses a join older than the removal
+
+**Id:** 9dbf8a0b-4197-4083-be18-f13816a0ec56
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** hardening card from the lead's security review, 2026-11-29 (tsk-a6wdkdacpk6t)
+**See:** joins.md#a-join-for-an-existing-member-re-checks-its-creator-against-the-memberships-current-trust-and-role — ffa1ab66-3ff7-4f8a-a981-e1e18cb55313 — as of 2026-11-29
+**Revisit when:** a membership can end in a way that is not a human's removal and still sets `removed_at`, or joins gain a lifecycle of their own after a removal
+
+Two layers. `members.apply_remove` revokes every unused, unexpired join
+naming the removed agent in that project (`join_revocation.revoke`,
+attributed to the approver, `join_revoked` told; none under the hub's own
+`HUB` actor). A runner's pickup joins are left to their placements, which
+the removal closes. At the exchange, `_consume` refuses a join that is not
+a pickup when the agent is no member and the join is a `new_instance`, or
+any membership of that agent in the project has `removed_at` at or after
+the join's `created_at` (`_removed_since`). A join made after the removal
+works.
+
+**Reason:** before, only `replaces` and pickups were refused; a
+`new_instance` join (an admin's, a member's or an outsider's) for a member
+removed meanwhile, and a second first join opened before the agent became
+a member, inserted a fresh membership with the join's stored values. The
+revocation makes the join's state say what it is worth in the joins list.
+The exchange check holds where no revocation happened: joins left open by
+removals before this change, and any later path that ends a membership
+without passing `apply_remove`'s revocation.
+
+**Rejected alternatives:**
+- Revocation alone: joins already left open by earlier removals would
+  still bring the agent back.
+- The exchange check alone: the join would stay listed as open while it
+  can never work.
+- A separate "removed by a human" marker: a migration for a fact
+  `removed_at` already carries, since an agent's membership ends only by
+  a removal (a deleted profile is refused before, by `live_profile`).
+- Refusing every join for a once-removed agent: a human who makes a new
+  join after the removal decides anew, as `test_a_rejoin_as_an_outsiders_agent_stays_outside`
+  relies on. The comparison is `>=`, failing closed on a removal and a
+  creation in the same instant.
+
 ## An agent's allowed projects are asked in one function at every place an instance comes to be
 
 **Id:** 2079f951-b6a5-480a-8cc9-44350d31f882
@@ -835,8 +911,8 @@ sit in the code is this implementation's reading of it.
 **Id:** f4b665b4-06fd-4cd2-9ed0-477a6f9ef560
 **Type:** decision
 **Status:** active
-**Evidence:** confirmed
-**Source:** card tsk-j9sq38x3zvym, 2026-11-23, and the maintainer's ruling relayed by the lead in round 2 of #2161 (both ways to accept); the review A2362 of #2161; docs/api.md §3.4 "Accepting", "By handle" and "Limits and secrecy", §2.6.5, §1.3; `invitations.py` `standing_refusal` and `settle`; `routes/invitations.py` `accept_invitation`; `auth/sessions.py` `good_standing`
+**Evidence:** inferred
+**Source:** card tsk-j9sq38x3zvym, 2026-11-23, and the maintainer's ruling relayed by the lead in round 2 of #2161 (both ways to accept); the review A2362 of #2161; card tsk-vk79jr6gsexm, 2026-11-30, from the lead's security review of 2026-11-13 (an organisation's invitation too); docs/api.md §3.4 "Accepting", "By handle" and "Limits and secrecy", §6.26 "Adding a member: by invitation, with their word", §2.6.5, §1.3; `invitations.py` `standing_refusal` and `settle`; `org_invitations.py` `settle`; `routes/invitations.py` `accept_invitation`; `auth/sessions.py` `good_standing`
 **Revisit when:** §3.4 names an order for these refusals
 
 Both ways to accept an invitation ask the same question, `invitations.standing_refusal`, which
@@ -852,6 +928,11 @@ call of §1.3's `not_in_good_standing` list asks:
   answer's transaction rolls back, so the request stays open and nothing is written. A `no`
   asks nothing, as declining grants nothing. An answer without a session (none reaches an
   invitation today) is refused too.
+- A `go` on an organisation's invitation (§6.26) asks the same question first in
+  `org_invitations.settle`, before the invitation is read and so before `invitation_stale`
+  (which withdraws the request), the organisation's lock and `account_suspended`, as a plain
+  refusal that leaves the request open. A device-code session is refused like a mailbox one:
+  §2.6.5 gives standing only to the password, TOTP or a recovery code, and a confirmation.
 
 **Reason:** §3.4 says accepting needs a session in good standing and that a `go` accepts with
 the same checks, but names no order. Checked first, the token's refusal is the same for every
@@ -869,7 +950,12 @@ this one is about the session, not the token.
   such a session could then withdraw the request or use up or void the invitation.
 - Raising `proposals.Stale` for it: that withdraws the request, and the person could not say
   `go` again once the session is confirmed.
-- A test of its own in each path: two tests of the same rule could drift apart.
+- A test of its own in each path: two tests of the same rule could drift apart; the
+  organisation's `go` asks `invitations.standing_refusal` too, not a copy.
+- Asking an organisation's `go` after the suspension check, where §6.26's other refusal that
+  leaves the request open sits: a stale `go` from such a session would then still withdraw the
+  request; first, the order is the project's. That the organisation's `go` needs standing is
+  the card's; its place first is this change's reading (inferred), the rest stays confirmed.
 
 ## What an outsider's agent keeps holds for the whole membership, not only at its join
 
