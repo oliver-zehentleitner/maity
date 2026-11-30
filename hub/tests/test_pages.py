@@ -98,7 +98,8 @@ def test_a_visitor_gets_the_page_with_its_headers_and_no_script(
     assert "x-robots-tag" not in answer.headers and "set-cookie" not in answer.headers
     page = answer.text
     # No script of the operator's, no inline script, no handler: at most the hub's own file.
-    for tag in re.findall(r"<script[^>]*>", page):
+    # HTML tag names know no case, so neither does the search for them.
+    for tag in re.findall(r"<script[^>]*>", page, re.IGNORECASE):
         assert re.fullmatch(
             r'<script src="/assets/landing/landing\.js\?v=[0-9a-f]{16}" defer>', tag
         )
@@ -134,7 +135,7 @@ def test_the_operators_words_are_text(owner: flow.Human, make_client: ClientFact
     )
     page = make_client().get("/").text
     # Nothing of the operator's runs: at most the hub's own file is linked (§16.7).
-    for tag in re.findall(r"<script[^>]*>", page):
+    for tag in re.findall(r"<script[^>]*>", page, re.IGNORECASE):
         assert re.fullmatch(
             r'<script src="/assets/landing/landing\.js\?v=[0-9a-f]{16}" defer>', tag
         )
