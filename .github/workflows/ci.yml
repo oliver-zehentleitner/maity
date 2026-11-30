@@ -154,6 +154,16 @@ jobs:
             [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "not a 40-hex SHA: $sha" >&2; exit 1; }
           done
           git fetch --quiet --no-tags --depth=2 origin "${refs[@]}"
+      # Every tracked *.sh through shellcheck, warnings and errors, with the ShellCheck the runner
+      # image ships, whatever its version (not pinned; its version is printed for the log): nothing
+      # is downloaded. `bash -n` on the same files is tools/test_shell_syntax.py, in the next step
+      # (context/process.md, the entry on shellcheck).
+      - shell: bash
+        run: |
+          set -euo pipefail
+          command -v shellcheck >/dev/null || { echo "the runner image has no shellcheck" >&2; exit 1; }
+          shellcheck --version
+          git ls-files -z -- '*.sh' | xargs -0 shellcheck --external-sources --severity=warning
       - run: python -m unittest discover -s tools -p 'test_*.py' -v
 
   # The dashboard (web/, owned by Agent D): structure checks on the Python

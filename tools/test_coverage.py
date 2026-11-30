@@ -168,7 +168,9 @@ class CoverageTest(unittest.TestCase):
         gh.write_text(FAKE_GH)
         gh.chmod(0o755)
         self.env = {
-            **os.environ,
+            # Without the caller's GIT_DIR or GIT_COMMON_DIR (a runner's placement sets the
+            # latter): git here works on the test's own repositories.
+            **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
             "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_NOSYSTEM": "1",
