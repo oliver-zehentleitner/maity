@@ -653,6 +653,39 @@ window.Maity = window.Maity || {};
     return requests.items;
   }
 
+  // The claim requests of outsiders' agents that wait for this human (docs/api.md §6.5 "Who
+  // confirms", §18.1 "An outsider's claim request", §18.8 "Waiting for you"): no request of §7, so
+  // the hub gives each human confirmer an `inbox` item on the bell, its target the card, listed
+  // only while the human still confirms that claim. That item stays 30 days whether or not the
+  // request still waits, so each card is read too, and only a card whose request still waits, from
+  // the item's agent, makes a row (context/inbox.md 3c9e4560). One page of the newest 50 `inbox`
+  // items, the project's alone inside a project. A card the hub no longer lets this human read, or
+  // that is gone (`not_found`, `forbidden`), makes no row; any other failed read (the network, a
+  // 5xx, a 429) may hide a request that still waits, so it is kept as `failed` and the box says the
+  // list is incomplete (review A2978). Resolves with {rows: [{item, card, slug}], failed: the first
+  // such error, or null}.
+  const settledRead = (err) => !!err && (err.status === 404 || err.status === 403 || err.code === "not_found" || err.code === "forbidden");
+  async function claimRequestsOf(ctx) {
+    const page = await M.api.get("/me/notifications?kind=inbox&limit=50"
+      + (ctx.scope === "project" ? "&project=" + encodeURIComponent(ctx.slug) : ""));
+    const latest = new Map();
+    (page.items || []).forEach((n) => {
+      const slug = n.project && n.project.full_name;
+      if (!slug || !n.target || n.target.type !== "task" || !n.actor) return;
+      if (!latest.has(slug + "/" + n.target.id)) latest.set(slug + "/" + n.target.id, n);
+    });
+    let failed = null;
+    const rows = await Promise.all([...latest.values()].map((n) => M.api.get("/projects/" + M.api.projectPath(n.project.full_name)
+      + "/tasks/" + encodeURIComponent(n.target.id)).then((card) => {
+      const asked = M.boardEdit.claimRequest(card);
+      return card.status === "open" && asked && asked.member_id === n.actor.member_id ? { item: n, card, slug: n.project.full_name } : null;
+    }, (err) => {
+      if (!settledRead(err) && !failed) failed = err instanceof Error ? err : new Error(String(err));
+      return null;
+    })));
+    return { rows: rows.filter(Boolean), failed };
+  }
+
   // A project's answered and withdrawn requests (§7: a comma list of statuses), read only when
   // Show asks for all of them: the first drawing reads the open ones alone, so its cost does not
   // grow with the history (tsk-y8gkq1kvt63c; three pages of history were 4.6 s of 7 s on prod).
@@ -668,6 +701,9 @@ window.Maity = window.Maity || {};
     // (review of #1519). Checked after every read of the way in, and in the Show handler.
     let left = false;
     if (ctx.onDispose) ctx.onDispose(() => { left = true; });
+    // Beside the requests, never before them: the list draws without waiting for the claims.
+    const claimsRead = ctx.me && ctx.me.kind === "human" ? claimRequestsOf(ctx) : null;
+    if (claimsRead) claimsRead.catch(() => {});
     const items = await load(ctx);
     if (left) return;
     // What the open list lacks is read on its own: the answered ones when Show asks for all,
@@ -751,6 +787,56 @@ window.Maity = window.Maity || {};
     const list = h("div", { class: "entries-box" });
     const listStatus = M.statusLine();
     if (items.personalError) listStatus.fail(M.t("inbox.personal_failed"), items.personalError);
+    // The claim requests waiting for this human (claimRequestsOf), above the requests; each row
+    // leads to its card, whose panel has Confirm and Decline (js/board.js).
+    let claims = [];
+    // Whether the claim requests could not all be read (claimsStatus says so): the list's "No open
+    // requests" is left out then, as it is under a row.
+    let claimsTrouble = false;
+    // aria-busy while the bell's items and their cards are read: no "none waiting" is final before
+    // that (the browser test waits for it too).
+    const claimsBox = h("div", { class: "claim-requests-box", "aria-busy": claimsRead ? "true" : "false" });
+    const claimsStatus = M.statusLine();
+    function drawClaims() {
+      const shownClaims = claims.filter((r) => !projectFilter() || passes({ slug: r.slug }));
+      clear(claimsBox);
+      if (!shownClaims.length) { append(claimsBox, claimsStatus.el); return; }
+      append(claimsBox, h("section", { class: "claim-requests", "aria-labelledby": "inbox-claims-title" },
+        h("h3", { id: "inbox-claims-title" }, M.t("inbox.claims.title"), h("span", { class: "count" }, String(shownClaims.length))),
+        h("ol", { class: "entries claim-entries" }, shownClaims.map((r) => {
+          const asked = M.boardEdit.claimRequest(r.card);
+          const here = ctx.scope === "project";
+          const who = here && ctx.memberById && ctx.memberById[asked.member_id]
+            ? M.dom.memberRef(ctx, asked.member_id, { text: "handle", instance: asked.instance })
+            : h("strong", null, r.item.actor.display_name || asked.member_id);
+          const card = h("a", { class: "claim-card", href: here ? ctx.link("tasks", r.card.id) : ctx.projectLink(r.slug, "tasks", r.card.id) }, r.card.title);
+          return h("li", { class: "entry claim-entry", "data-card": r.card.id },
+            here ? null : projectBadge(ctx, { slug: r.slug, project: r.item.project }, names),
+            h("p", null, M.tn("inbox.claims.row", { who, card }),
+              asked.requested_at ? h("span", { class: "muted", title: formatTime(asked.requested_at) }, " · " + formatAgo(asked.requested_at)) : null));
+        })),
+        h("p", { class: "hint" }, M.t("inbox.claims.hint"))), claimsStatus.el);
+    }
+    if (claimsRead) {
+      claimsRead.then(({ rows, failed }) => {
+        if (left) return;
+        claimsBox.setAttribute("aria-busy", "false");
+        // A card that could not be read may hold a request that still waits: said beside the rows
+        // that were read, never as "none".
+        if (failed) { claimsTrouble = true; claimsStatus.fail(M.t("inbox.claims.incomplete"), failed); }
+        if (!rows.length && !claims.length && !failed) return;
+        claims = rows;
+        // Only the box, while entries stand below it: a redraw of the list would take the focus
+        // and the open entry away from the human. With none, the empty state gives way.
+        if (ordered().length) drawClaims(); else draw();
+      }, (err) => {
+        if (left) return;
+        claimsBox.setAttribute("aria-busy", "false");
+        claimsTrouble = true;
+        claimsStatus.fail(M.t("inbox.claims.failed"), err);
+        if (ordered().length) drawClaims(); else draw();
+      });
+    }
 
     // With no open entry on screen there is nothing being read or typed, so
     // a change of the counts reloads the list on its own (app.js, watch).
@@ -775,6 +861,7 @@ window.Maity = window.Maity || {};
     }
 
     function draw() {
+      drawClaims();
       const shown = ordered();
       const open = shown.filter((r) => r.status === "open");
       if (!shown.some((r) => keyOf(r) === ui.current)) ui.current = open.length ? keyOf(open[0]) : null;
@@ -791,6 +878,9 @@ window.Maity = window.Maity || {};
           } }, M.t("inbox.filter.show_all"))));
       }
       if (!shown.length) {
+        // A claim request above is what waits: no "nothing waiting" under it, nor while the box
+        // says it could not read them all.
+        if (claimsTrouble || claims.some((r) => !projectFilter() || passes({ slug: r.slug }))) return;
         append(list, h("ol", { class: "entries" }, h("li", { class: "empty" }, M.t("inbox.empty"),
           h("p", { class: "first-hint" }, ctx.scope === "all" ? M.t("inbox.empty.all") : M.t("inbox.empty.project")))));
         return;
@@ -930,6 +1020,7 @@ window.Maity = window.Maity || {};
           h("label", { class: "check", for: "inbox-group" }, groupBox, " " + M.t("inbox.group"))] : null),
       listStatus.el,
       wanted && !wantedReq ? h("p", { class: "muted wanted-note", role: "status" }, M.t("inbox.not_here", { id: wanted })) : null,
+      claimsBox,
       list);
     draw();
     if (wantedReq) {

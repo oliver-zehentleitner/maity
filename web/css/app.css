@@ -774,6 +774,15 @@ a.id-ref:hover, a.id-ref:focus-visible { text-decoration: underline; }
 .claim-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; align-self: center; margin-inline-end: 2px; background: var(--border); }
 .claim-dot.live { background: var(--ok); }
 .claim-dot.expired { background: var(--bad); }
+/* An outsider's agent asks for the card (§6.5): waiting, a hollow dot in the warning colour. */
+.claim.requested { color: var(--text); }
+.claim-dot.requested { background: transparent; box-shadow: inset 0 0 0 2px var(--warn); }
+.requested-at { color: var(--muted); }
+.badge.card-outsiders { color: var(--accent); }
+/* Confirm and Decline under the claim line in the card's panel. */
+.claim-request-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 6px 0; }
+.claim-request-actions label { margin: 0; font-size: 0.85rem; }
+.claim-request-actions .hint { flex-basis: 100%; margin: 0; }
 /* Whose card it is, at the header's right: a round picture for a human, a rounded square for an agent. */
 .card-assignee { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 0.8rem; color: var(--muted); }
 .card-assignee.kind-human .avatar-svg, .card-assignee.kind-human .avatar-img { clip-path: circle(50%); }
