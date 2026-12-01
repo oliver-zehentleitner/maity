@@ -20009,6 +20009,49 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         expect(before.panel && before.asked && !before.actions && before.rosterReads === 2 && !after.oldActions && !thrown.length && after.untouched,
           "claim request: the member list read again that answers after the board was left draws nothing there and leaves the new view alone " + JSON.stringify({ before, after }));
       }
+      // Left while the board's first card read is still out (reviews A2998, A3006): when that read answers, the
+      // abandoned board draws no card, reads the member list not once (a request of an agent unknown to it waits), so
+      // writes no kept member answer, throws nothing, and the view that stands is untouched.
+      {
+        await go("#/maintainer/maity/inbox"); for (let k = 0; k < 8; k++) await tick();
+        fxTasks.push(card("tsk-req0a", { claim_requests: asking("a", "agt-nobody") }));
+        let release = null;
+        const held = new Promise((r) => { release = r; });
+        const pendGet = M_.api.get;
+        let holding = true, heldReads = 0, rosterAfter = 0, released = false;
+        M_.api.get = (p, o) => {
+          if (holding && /^\/projects\/maintainer\/maity\/tasks\?status=/.test(p)) { heldReads++; return held.then(() => pendGet(p, o)); }
+          if (released && /^\/projects\/maintainer\/maity\/members$/.test(p)) rosterAfter++;
+          return pendGet(p, o);
+        };
+        const pendAll = M_.api.getAll;
+        M_.api.getAll = (p, ...rest) => {
+          if (holding && /^\/projects\/maintainer\/maity\/tasks\?status=/.test(p)) { heldReads++; return held.then(() => pendAll(p, ...rest)); }
+          return pendAll(p, ...rest);
+        };
+        const pendBadge = M_.boardEdit.openToOutsiders;
+        let drawnAfter = 0;
+        M_.boardEdit.openToOutsiders = (...a) => { if (released) drawnAfter++; return pendBadge(...a); };
+        await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+        const before = { heldReads, board: !!main.querySelector(".columns") };
+        holding = false;
+        await go("#/maintainer/maity/inbox"); for (let k = 0; k < 8; k++) await tick();
+        const standing = main.childNodes.slice();
+        const standingText = text(main);
+        const thrown = [];
+        const onThrown = (err) => { thrown.push(String(err && err.message || err)); };
+        process.on("unhandledRejection", onThrown);
+        released = true;
+        release(); for (let k = 0; k < 10; k++) await tick();
+        process.removeListener("unhandledRejection", onThrown);
+        M_.api.get = pendGet;
+        M_.api.getAll = pendAll;
+        M_.boardEdit.openToOutsiders = pendBadge;
+        const after = { rosterAfter, drawnAfter, thrown,
+          untouched: main.childNodes.length === standing.length && main.childNodes.every((e, i) => e === standing[i]) && text(main) === standingText };
+        expect(before.heldReads > 0 && !before.board && rosterAfter === 0 && drawnAfter === 0 && !thrown.length && after.untouched,
+          "claim request: a board left during its first card read draws nothing and reads no member list when that read answers " + JSON.stringify({ before, after }));
+      }
       // The fixture hub's checks, in the hub's order: the body, the confirmer, the request, then the reason.
       const fxSay = (p, b) => M_.api.post(p, b).then(() => "ok", (e) => e.code + ":" + JSON.stringify(e.details));
       const fxChecks = [await fxSay("/projects/maintainer/maity/tasks/tsk-req03/claim/confirm", { request_id: "clr-test0003", reason: "declined" }),
