@@ -844,6 +844,80 @@ window.Maity = window.Maity || {};
     async function reload() {
       items = (await M.api.getAll(ctx.base + "/members")).items;
       M.withMembers(ctx, items);
+      await reloadBlocked();
+    }
+
+    // The project's block of an outsider (docs/api.md §3.1, "The outsiders of a project"): a
+    // human with members:admin removes every agent of an owner who is no member and blocks them
+    // from the agent's row, and lifts it under the Blocked filter. No view of its own (the
+    // lead's ruling of 2026-11-30 on tsk-7npvfxs9fmgn, H6).
+    const blocks = ctx.canAdmin && ctx.me.kind === "human";
+    let blockedPeople = [];
+    let blockedOnly = false;
+    // A failed read leaves the filter empty and never the members unread.
+    async function reloadBlocked() {
+      if (!blocks) return;
+      try {
+        const all = (await M.api.getAll(ctx.base + "/outsiders")).items;
+        blockedPeople = all.filter((o) => o.blocked);
+      } catch (err) {
+        blockedPeople = [];
+      }
+    }
+    // The agent's owner, when that human is no member here now: the person a block names.
+    function outsideOwner(m) {
+      if (m.kind !== "agent" || m.removed_at || !m.owner || !m.owner.handle) return null;
+      const member = items.some((x) => x.kind === "human" && !x.removed_at && x.id === m.owner_id);
+      return member ? null : m.owner;
+    }
+    function blockPart(m) {
+      const owner = blocks ? outsideOwner(m) : null;
+      if (!owner) return null;
+      const o = { owner: owner.display_name || owner.handle, project: ctx.project.name || ctx.slug };
+      return h("div", { class: "member-block" },
+        keyed("block:" + m.id, h("button", {
+          type: "button",
+          class: "danger",
+          onclick: async () => {
+            if (!window.confirm(M.t("members.block.confirm", o))) return;
+            open.delete(m.id);
+            await act(M.t("members.block.blocking"), M.t("members.block.done", o),
+              () => M.api.del(ctx.base + "/outsiders/" + encodeURIComponent(owner.handle)));
+          },
+        }, M.t("members.block.submit", o))),
+        h("p", { class: "hint" }, M.t("members.block.hint")));
+    }
+    function blockedFilter() {
+      if (!blocks) return null;
+      const box = keyed("blocked", h("input", { type: "checkbox", id: "members-blocked" }));
+      box.checked = blockedOnly;
+      box.addEventListener("change", () => { blockedOnly = box.checked; redraw("blocked"); });
+      return h("div", { class: "members-filter" }, h("label", { class: "check", for: "members-blocked" }, box, " " + M.t("members.filter.blocked")));
+    }
+    function blockedTable() {
+      const headingId = "members-blocked-list";
+      const head = h("h3", { id: headingId }, M.t("members.blocked", { count: blockedPeople.length }));
+      if (!blockedPeople.length) return [head, h("p", { class: "muted" }, M.t("members.blocked.none"))];
+      return [head, h("div", { class: "table-wrap", tabindex: "0", role: "region", "aria-labelledby": headingId },
+        h("table", { class: "members", role: "table", "aria-labelledby": headingId },
+          h("thead", { role: "rowgroup" }, h("tr", { role: "row" },
+            h("th", { scope: "col", role: "columnheader" }, M.t("members.col.name")),
+            h("th", { scope: "col", role: "columnheader" }, M.t("members.filter.blocked")),
+            h("th", { scope: "col", role: "columnheader" }, M.t("members.col.actions")))),
+          h("tbody", { role: "rowgroup" }, blockedPeople.map((o) => {
+            const name = o.person.display_name || o.person.handle;
+            return h("tr", { class: "member", role: "row", "data-person": o.person.handle },
+              h("td", { role: "cell" }, name, " ", h("span", { class: "muted" }, "@" + o.person.handle)),
+              h("td", { role: "cell", "data-label": M.t("members.filter.blocked") },
+                M.tn("members.blocked.by", { ago: formatAgo(o.blocked.since), by: M.dom.memberRef(ctx, o.blocked.by) })),
+              h("td", { class: "member-actions", role: "cell", "data-label": M.t("members.col.actions") },
+                keyed("lift-block:" + o.person.handle, h("button", {
+                  type: "button",
+                  class: "small",
+                  onclick: () => act(M.t("members.block.lifting"), M.t("members.block.lifted", { name }),
+                    () => M.api.del(ctx.base + "/outsiders/" + encodeURIComponent(o.person.handle) + "/block"), "blocked"),
+                }, M.t("members.block.lift")))));
+          }))))];
     }
 
     function manage(m, rowId) {
@@ -868,7 +942,7 @@ window.Maity = window.Maity || {};
       parts.push(P.expertPart(m, memberPath));
       if (m.kind === "agent") {
         if (ownAgent(m) && M.preferences && "owner_preferences" in m) parts.push(M.preferences.ownerToggle(ctx, m));
-        parts.push(P.picturePart(m), P.teamForm(m, memberPath), P.credentialsPart(m), P.bridgesPart(m, memberPath), P.pausePart(m, memberPath), P.dormantPart(m, memberPath), P.isolatePart(m, memberPath));
+        parts.push(P.picturePart(m), P.teamForm(m, memberPath), P.credentialsPart(m), P.bridgesPart(m, memberPath), P.pausePart(m, memberPath), P.dormantPart(m, memberPath), P.isolatePart(m, memberPath), blockPart(m));
       }
       parts.push(P.removePart(m, memberPath, self, () => { if (self) M.route.go("/all"); }));
       return h("tr", { class: "member-manage", id: rowId, role: "row" }, h("td", { colspan: "99", role: "cell", class: "form-column" }, parts));
@@ -1104,6 +1178,7 @@ window.Maity = window.Maity || {};
       box.checked = mineOnly;
       box.addEventListener("change", () => {
         mineOnly = box.checked;
+        blockedOnly = false; // Only my agents shows members again, never the blocked list under it.
         try { if (mineOnly) window.localStorage.setItem(mineKey, "1"); else window.localStorage.removeItem(mineKey); } catch (err) { /* this browser keeps nothing */ }
         redraw("mine");
       });
@@ -1128,9 +1203,14 @@ window.Maity = window.Maity || {};
       // An outsider reads no presence and no pause (§2.3, OUTSIDE_MEMBER_KEYS): no column for either.
       const seen = M.trust.outsider(ctx) ? [] : [presence];
       const pauses = M.trust.outsider(ctx) ? [] : [paused];
-      append(fresh, mineFilter(), mineOnly ? null : table("human", humans, [role].concat(seen, [joined])),
-        h("div", { class: "members-agents" }, agents.length ? table("agent", agents, [role, owner].concat(seen, [joined], pauses, hasKtw ? [ktw] : []))
-          : [h("h3", { id: "members-agent" }, M.t("members.agents", { count: 0 })), h("p", { class: "muted" }, mineOnly ? M.t("members.filter.mine_none") : M.t("members.agents.none"))]));
+      // Blocked from outside shows the blocked people in place of the members (§3.1).
+      if (blockedOnly) {
+        append(fresh, mineFilter(), blockedFilter(), h("div", { class: "members-blocked" }, blockedTable()));
+      } else {
+        append(fresh, mineFilter(), blockedFilter(), mineOnly ? null : table("human", humans, [role].concat(seen, [joined])),
+          h("div", { class: "members-agents" }, agents.length ? table("agent", agents, [role, owner].concat(seen, [joined], pauses, hasKtw ? [ktw] : []))
+            : [h("h3", { id: "members-agent" }, M.t("members.agents", { count: 0 })), h("p", { class: "muted" }, mineOnly ? M.t("members.filter.mine_none") : M.t("members.agents.none"))]));
+      }
       M.dom.keepImages(box, fresh);
       append(clear(box), Array.from(fresh.childNodes));
     }
@@ -1148,6 +1228,8 @@ window.Maity = window.Maity || {};
       M.trust.writes(ctx) && (ownHere || (ctx.me.kind === "human" && !M.trust.guest(ctx)))
         ? [" ", h("a", { href: ctx.link("agents") }, ownHere ? M.t("members.agents_link.own") : M.t("members.agents_link.add"))] : null),
       status.el, box);
+    // The blocked people for the filter; the members are shown whatever this read answers.
+    await reloadBlocked();
     draw();
     // A member marked by the URL keeps the focus across this redraw.
     const wantedHead = () => { const tr = Array.from(box.querySelectorAll("tr.member")).find((x) => x.getAttribute("data-member") === wanted); return tr && tr.childNodes[0]; };

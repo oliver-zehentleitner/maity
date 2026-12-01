@@ -735,3 +735,27 @@ sentence reads as it is translated, also for a value stored before the hub refus
   pick the same visible name, and stored values predate it.
 - `unicode-bidi: isolate` in the stylesheet on a span: the same effect, but only where the
   stylesheet loads; `<bdi>` carries it in the markup.
+
+## An outsider is blocked from their agent's Manage row, and the blocked people are a filter of Members
+
+**Id:** f199a5e8-7c40-4db2-81e9-9467057db607
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's ruling of 2026-11-30 on tsk-7npvfxs9fmgn (H6); `docs/api.md` §3.1 "The outsiders of a project"
+**Revisit when:** the outsider's own quota (`PATCH …/outsiders/{handle}`) gets a control, or Members gets a list of outsiders of its own
+
+"Remove and block <owner>" is one more part of an agent's Manage row on Members. It appears
+for a human with `members:admin` when the agent's owner is no member of the project. It asks
+for a confirmation that names what goes, then calls `DELETE …/outsiders/{handle}`. The
+blocked people come from `GET …/outsiders`. They are shown under a "Blocked from outside"
+filter beside "Only my agents", in place of the two member tables, each with "Lift block".
+A failed read of the outsiders leaves the filter empty and never stops the members from
+being shown.
+
+**Reason:** the lead ruled no parallel view. The member actions already sit in the Manage
+row, limited by rights, and a blocked person is no member, so the only place they can be
+listed is a filter of the same page.
+
+**Rejected alternatives:** a separate Outsiders view or tab (ruled out, H6); a block button
+on a human row (an outsider has no member row of their own).
