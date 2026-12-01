@@ -490,7 +490,11 @@ the agent named that directory, so a doubt about it is better answered
 by a person (or `maity resume` for the same instance) than by a new
 identity in a directory nobody exported; a hub that was down can be
 asked again with the same line. Only the race fallback, after the code
-is spent, puts the credential beside it.
+is spent, puts the credential beside it, named from the handle alone
+(`<handle>#<new instance>`, never a second suffix, which no later join
+would recognise as derived; when the hub names the taken directory's
+own instance, that directory keeps its credential and the new one is
+rescued; review 9bnr of #2324, round 2).
 
 **Rejected alternatives for a named directory:**
 - Docs only (unset the variable for the re-join): the agent was told by

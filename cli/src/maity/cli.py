@@ -737,14 +737,17 @@ _INSTANCE = re.compile(r"[2-9a-hjkmnp-z]{4,5}", re.ASCII)
 
 
 def _instance_dir(taken: Path, instance: str) -> Path:
-    """`<handle>#<instance>` beside the derived directory another instance holds. An instance
-    that is no instance id, or a directory that already holds a credential, refuses: the
-    caller rescues the spent credential."""
+    """`<handle>#<instance>` beside the derived directory another instance holds, from the
+    handle alone: `taken` may itself be a `<handle>#<instance>` (an exported one), and a
+    second suffix would make a directory no later join recognises as derived. An instance
+    that is no instance id, or a directory that already holds a credential (`taken` itself,
+    when the hub names its instance again), refuses: the caller rescues the spent
+    credential."""
     if not _INSTANCE.fullmatch(instance):
         raise state.StateError(
             f"{taken} holds another credential and the hub named no valid instance"
         )
-    directory = taken.with_name(f"{taken.name}#{instance}")
+    directory = taken.with_name(f"{taken.name.split('#', 1)[0]}#{instance}")
     if state.has_credential(directory):
         raise state.StateError(f"{directory} already holds a credential")
     return directory

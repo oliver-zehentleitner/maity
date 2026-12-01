@@ -329,12 +329,14 @@ the packet itself, complete.
   already uses. Every join takes `join.lock` in its directory (an
   exclusive lock, kept as an empty file) for its last look and its
   writes, so a credential another join wrote meanwhile stays: the new
-  one goes beside a derived directory, or to a rescued one. Every other answer,
+  one goes beside a derived directory (as `<handle>#<instance>`, one
+  suffix also beside a `<handle>#<instance>`), or to a rescued one. Every other answer,
   or none, keeps the directory as it is: a derived one gets the new
   credential beside it as `<handle>#<instance>` (another instance), a
   named one refuses before the exchange. A `MAITY_STATE_DIR` that names
-  any other directory is never asked about and never overwritten. A command refused as `credential_revoked` in such a
-  directory names a newer sibling of the same handle, when one exists,
+  any other directory is never asked about and never overwritten. A
+  command refused as `credential_revoked` in a derived directory names
+  a newer sibling of the same handle, when one exists,
   with its `export` line; it looks only at the files, without a call.
 - The credential sits inside the Git directory, so Git never tracks it
   and `git clean -xdf` does not delete it. It is stored byte for byte,

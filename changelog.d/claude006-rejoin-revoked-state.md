@@ -7,8 +7,11 @@
   directory: a derived one gets the new credential beside it as `<handle>#<instance>`, a named one
   refuses as before. Every join now takes an exclusive lock (`join.lock` in its state directory)
   for its last look and its writes; a credential another join wrote meanwhile stays, and the new
-  one goes beside it (a derived directory) or to a rescued directory (a clone's or a named one). A
-  `MAITY_STATE_DIR` naming any other directory is never asked about (tsk-1cqakrbqsg61).
+  one goes beside it (a derived directory) or to a rescued directory (a clone's or a named one).
+  Beside an exported `<handle>#<instance>` the new directory is `<handle>#<new instance>`, never a
+  second suffix; when the hub names the taken directory's own instance again, the new credential
+  is rescued. A `MAITY_STATE_DIR` naming any other directory is never asked about
+  (tsk-1cqakrbqsg61).
 
 ### Added
 

@@ -481,6 +481,58 @@ def test_a_named_directory_another_join_took_meanwhile_rescues_this_credential(
     assert state.load_state(rescued[0])["credential_id"] == fakehub.CREDENTIAL_ID
 
 
+@pytest.mark.parametrize("instance", ["vr3j", "wqe2"])
+def test_an_exported_instance_directory_taken_meanwhile_gets_a_single_suffix_sibling(
+    outside: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    instance: str,
+) -> None:
+    """Review 9bnr of #2324, round 2, minor 1: with `<handle>#<instance>` exported and taken
+    by another join during the exchange, the new credential went to `agent-b#wqe2#vr3j`,
+    which no later join recognises as derived. The sibling is built from the handle; when
+    the hub names the taken directory's own instance again, it is the taken one, which
+    keeps its credential, and this one is rescued."""
+    first = _first_join(outside, fake, monkeypatch)
+    exported = first.with_name("agent-b#wqe2")
+    first.rename(exported)
+    monkeypatch.setenv("MAITY_STATE_DIR", str(exported))
+    fake.routes[("GET", "/api/v1/me")] = _revoked
+    fake.join_instance = instance
+    live = "mty1.cred-live.0123456789abcdef0123456789abcdef"
+    exchange = hub.exchange
+
+    def racing(*args: Any, **kwargs: Any) -> Any:
+        result = exchange(*args, **kwargs)
+        state.write_credential(exported, state.Secret(live))
+        state.save_state(exported, {"hub": fake.url, "credential_id": "crd-live"})
+        return result
+
+    monkeypatch.setattr(hub, "exchange", racing)
+    capsys.readouterr()
+    target = f"{fake.url}/join/{fakehub.TOKEN}"
+    line = ["join", target, "--code", fakehub.CODE, "--no-resume"]
+    assert cli.main(line) == cli.EXIT_OK
+    err = capsys.readouterr().err
+    assert state.credential_path(exported).read_text() == live
+    assert state.load_state(exported)["credential_id"] == "crd-live"
+    assert not [p for p in exported.parent.iterdir() if p.name.count("#") > 1]
+    if instance == "wqe2":
+        assert "already holds a credential" in err and "kept it in" in err
+        rescued = [p for p in outside.glob("rescued-*") if state.has_credential(p)]
+        assert len(rescued) == 1
+        assert state.credential_path(rescued[0]).read_text() == fakehub.CREDENTIAL
+        return
+    sibling = exported.with_name("agent-b#vr3j")
+    assert state.credential_path(sibling).read_text() == fakehub.CREDENTIAL
+    assert state.load_state(sibling)["credential_id"] == "crd-b-0009"
+    assert state.state_dir_line(sibling) in err
+    fake.join_used = False  # a later re-join's page, which names the same handle
+    monkeypatch.setenv("MAITY_STATE_DIR", str(sibling))
+    assert cli._named_like_derived(sibling, target, hub.join_target(target))
+
+
 def test_a_rejoin_with_the_revoked_directory_still_exported_replaces_it(
     outside: Path,
     fake: fakehub.FakeHub,
