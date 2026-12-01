@@ -187,7 +187,7 @@ then check it as in step 8 above. In a terminal, move `~/.local/state/maity-runn
 
 ### Upgrading from a maity that carried the runner
 
-Up to 0.1.0a20 the runner was part of the `maity` package, as `maity runner …`. Since the next release it is the package `maity-runner`, with the command `maity-runner`: the same commands, arguments, files and paths (`/etc/maity-runner/runner.toml`, `/var/lib/maity-runner`, `~/.config/maity-runner/runner.toml`, the user and the unit `maity-runner`). `maity` itself no longer pairs, checks, serves or installs a runner: `maity runner <command>` from a newer `maity` says that the command moved and names `pipx install maity-runner`, and exits 4, or 78 for `serve`, so a systemd unit that still starts it stops instead of restarting every ten seconds. The agents keep using `maity`; hosts of the ssh backend need nothing new, they keep their `maity`.
+Up to 0.1.0a20 the runner was part of the `maity` package, as `maity runner …`. Since 0.1.0 it is the package `maity-runner`, with the command `maity-runner`: the same commands, arguments, files and paths (`/etc/maity-runner/runner.toml`, `/var/lib/maity-runner`, `~/.config/maity-runner/runner.toml`, the user and the unit `maity-runner`). `maity` itself no longer pairs, checks, serves or installs a runner: `maity runner <command>` from a newer `maity` says that the command moved and names `pipx install maity-runner`, and exits 4, or 78 for `serve`, so a systemd unit that still starts it stops instead of restarting every ten seconds. The agents keep using `maity`; hosts of the ssh backend need nothing new, they keep their `maity`.
 
 A service set up with `maity runner install`, in this order:
 
