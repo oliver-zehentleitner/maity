@@ -211,42 +211,46 @@ def test_a_claim_declined_on_the_card_is_said_in_words(
     assert [s.method for s in fake.signed()] == ["POST"]  # no GET of the card afterwards
 
 
-@pytest.mark.parametrize(
-    ("retry_after", "when"),
-    [
-        ("42", "try again in 42 s"),
-        ("61", "try again in 2 min"),
-        ("3600", "try again in 1 h"),
-        ("79260", "try again in 22 h 1 min"),
-        (None, "try again later"),
-    ],
-)
-def test_the_daily_limit_of_claim_requests_is_said_with_its_wait(
+def test_the_cap_of_waiting_claim_requests_is_said_with_its_number(
     joined: Path,
     fake: fakehub.FakeHub,
     capsys: pytest.CaptureFixture[str],
-    retry_after: str | None,
-    when: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    headers = {"Retry-After": retry_after} if retry_after is not None else {}
-    details = {"reason": "claim_requests_per_day", "max": 10}
-    _refuse_claim(fake, 429, "rate_limited", details, **headers)
+    """docs/api.md §6.5: an outsider's agent with the project's
+    `outside_claim_requests_open_max` requests waiting: one line in words with the number,
+    exit 1, and the machine line still the hub's code and reason."""
+    nonce = "0" * 32
+    monkeypatch.setenv("MAITY_ERROR_LINE", nonce)
+    details = {"reason": "outside_claim_requests_open_max", "max": 3}
+    _refuse_claim(fake, 403, "forbidden", details)
+    assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert (
+        "this agent already has 3 claim requests waiting in this project; ask again once one "
+        "is answered (outside_claim_requests_open_max)"
+    ) in err
+    assert "the hub's own words" not in err
+    assert err.splitlines()[-1] == f"maity-error {nonce}: forbidden outside_claim_requests_open_max"
+    assert [s.method for s in fake.signed()] == ["POST"]
+
+
+@pytest.mark.parametrize("cap", ["three", True, 2.5, None])
+def test_the_cap_of_waiting_claim_requests_without_its_number_says_none(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str], cap: Any
+) -> None:
+    details: dict[str, Any] = {"reason": "outside_claim_requests_open_max"}
+    if cap is not None:
+        details["max"] = cap
+    _refuse_claim(fake, 403, "forbidden", details)
     assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
     err = capsys.readouterr().err
     assert (
-        f"you reached the daily limit of 10 claim requests in this project; {when} "
-        "(claim_requests_per_day)"
+        "this agent has the most claim requests waiting that this project allows; ask again "
+        "once one is answered (outside_claim_requests_open_max)"
     ) in err
-
-
-def test_the_daily_limit_without_its_number_says_none(
-    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
-) -> None:
-    _refuse_claim(fake, 429, "rate_limited", {"reason": "claim_requests_per_day", "max": "ten"})
-    assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
-    err = capsys.readouterr().err
-    assert "you reached the daily limit of claim requests in this project; try again later" in err
-    assert "ten" not in err
+    assert "three" not in err and "True" not in err and "2.5" not in err
 
 
 def test_another_forbidden_or_rate_limited_claim_keeps_the_hubs_words(
@@ -256,11 +260,11 @@ def test_another_forbidden_or_rate_limited_claim_keeps_the_hubs_words(
     _refuse_claim(fake, 403, "forbidden", {"reason": "outside_claims_max", "max": 2})
     assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
     err = capsys.readouterr().err
-    assert "the hub's own words" in err and "declined" not in err
-    _refuse_claim(fake, 429, "rate_limited", {}, **{"Retry-After": "5"})
+    assert "the hub's own words" in err and "declined" not in err and "waiting" not in err
+    _refuse_claim(fake, 429, "rate_limited", {"reason": "outside_claim_requests_open_max"})
     assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
     err = capsys.readouterr().err
-    assert "the hub's own words" in err and "daily limit" not in err
+    assert "the hub's own words" in err and "waiting" not in err
 
 
 def test_unclaim_calls_release_on_the_card(
