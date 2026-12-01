@@ -207,6 +207,7 @@ def derive_page(
     since: Any = None,
     kinds: set[str] | None = None,
     projects: set[str] | None = None,
+    unread: bool = False,
 ) -> list[Item]:
     """The items a page of `count` can reach: of each project's events, of its plain chat
     messages and of the account records, only the first `count` that `wanted` accepts,
@@ -223,7 +224,12 @@ def derive_page(
     `chat`; the events besides them give `inbox` only from requests and the jour fixe, so
     without `inbox` only their messages and mentions are read; the records give no `mention`,
     and `chat` only from an outsider's agent's chat (§9.1); a project outside `projects` gives
-    nothing."""
+    nothing.
+
+    `unread`, the page's own filter: a request's `asks` item reads as read once the request
+    is closed (`settled`), so its rows are left out in SQL, not read and dropped one chunk at
+    a time; a long history of answered requests would otherwise be walked to the end of the
+    window for an empty page (review A3065 of #2340)."""
     now = clock.now()
     found: list[Item] = []
     for mine in where.memberships:
@@ -261,6 +267,11 @@ def derive_page(
             or_(t.event.c.kind.notin_(REQUEST_EVENTS), concerned),
             or_(t.event.c.kind.notin_(ADDRESSED), ~superseded),
         )
+        if unread:
+            others = (
+                *others,
+                or_(t.event.c.kind.notin_(ADDRESSED), _still_open(t.event.c.subject_id)),
+            )
         if kinds is not None and "inbox" not in kinds:
             others = (*others, t.event.c.kind == "mentioned")
         # The messages that may mention the human, apart: from `notification_recipient`, so
@@ -300,9 +311,17 @@ def derive_page(
             newest_first,
             wanted,
             None if since is None else since.account,
+            unread,
         )
     found.sort(key=lambda item: item.order, reverse=True)
     return found
+
+
+def _still_open(request_id: Any) -> Any:
+    """The request `request_id` names is open: the SQL side of `not settled(...)`, so an
+    unread page leaves a closed request's rows out before they are read."""
+    r = t.request.c
+    return select(r.id).where(r.id == request_id, r.status == "open").exists()
 
 
 def may_concern_member(member_id: int) -> Any:
@@ -466,15 +485,24 @@ def _records_paged(
     newest_first: bool,
     wanted: Callable[[Item], bool],
     after_record: int | None = None,
+    unread: bool = False,
 ) -> list[Item]:
     """The first `count` record items that `wanted` accepts, read as `_paged` reads rows;
-    with `after_record`, only the records after a position's record number."""
+    with `after_record`, only the records after a position's record number; with `unread`,
+    without a personal request's record once its request is closed (`settled`)."""
     c = t.account_record.c
 
     def read(beyond: tuple[Any, ...], sort: tuple[Any, ...], size: int) -> Sequence[Any]:
         query = _record_rows(where, now)
         if after_record is not None:
             query = query.where(c.n > after_record)
+        if unread:
+            query = query.where(
+                or_(
+                    c.type != "personal_request_created",
+                    _still_open(c.data["request_id"].as_string()),
+                )
+            )
         return conn.execute(query.where(*beyond).order_by(*sort).limit(size)).all()
 
     def take(rows: Sequence[Any]) -> list[Item]:

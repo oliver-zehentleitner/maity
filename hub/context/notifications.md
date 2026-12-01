@@ -1632,6 +1632,14 @@ mark. The request row is already loaded for the item (the batch `Lookup`, `reque
 the rule costs no statement. The asker's `answered` and `withdrew` items, mentions and chats keep
 their marks alone: those are news to read, not something waiting.
 
+An unread page (`unread=true`, what the web bell asks when it opens) repeats the rule in SQL
+(`_still_open`): a closed request's `request_created`/`request_forwarded` rows and its
+`personal_request_created` record are left out of the candidates, not read and dropped after.
+Without it the page walked every closed request of the window in growing chunks to return few or
+no items (review A3065 of #2340; the regression counts statements for 40 against 240 closed
+requests). The full listing, `count_items` and the read call still derive every item and apply
+`settled` in Python.
+
 **Reason:** a request closes along many paths: the answer and withdraw routes, and some thirty
 places that call `close_request` or `withdraw_hub_notice` (a takeover, a removed proposer, a member
 who left, the digest's refile). A rule on read covers all of them, and every item written before

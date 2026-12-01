@@ -13,6 +13,7 @@ from maity_hub.events import transaction
 from maity_hub.routes.requests import close_request
 from tests import flow
 from tests.conftest import ClientFactory
+from tests.test_notifications import _statements
 from tests.test_personal_requests import _file
 
 N = "/me/notifications"
@@ -102,6 +103,70 @@ def test_a_personal_request_reads_as_read_once_answered(
     assert after is not None and after["read"] is True
 
 
+def _unread_page(who: flow.Human) -> list[dict[str, Any]]:
+    got = who.get(N, params={"unread": "true", "limit": 20})  # what the web bell asks
+    assert got.status_code == 200, got.text
+    return list(got.json()["items"])
+
+
+def test_an_unread_page_costs_the_same_for_more_closed_personal_requests(
+    make_client: ClientFactory, owner: flow.Human, migrated: Engine
+) -> None:
+    """A closed personal request's record is left out of an unread page in SQL, so a long
+    history of them is not read chunk by chunk for a page without them (review A3065)."""
+    agent = flow.agent(make_client, owner)
+    older = _file(migrated, agent.id)  # still open: the page must reach past the closed ones
+
+    def close(n: int) -> None:
+        for _ in range(n):
+            request_id = _file(migrated, agent.id)
+            with transaction(migrated) as conn:
+                close_request(conn, request_id, "withdrawn", None, reason="lapsed")
+
+    def read() -> None:
+        assert owner.get(N, params={"unread": "true", "limit": 20}).status_code == 200
+
+    close(40)
+    read()  # the first read of a session does one-time work; it is not a cost per item
+    few = _statements(migrated, read)
+    close(200)
+    many = _statements(migrated, read)
+    assert many == few, (few, many)
+    assert [i["target"]["id"] for i in _unread_page(owner)] == [older]
+    with transaction(migrated) as conn:
+        close_request(conn, older, "withdrawn", None, reason="lapsed")
+    assert _unread_page(owner) == []
+
+
+def test_an_unread_page_costs_the_same_for_more_answered_project_requests(
+    make_client: ClientFactory, owner: flow.Human, migrated: Engine
+) -> None:
+    """The same for a project's requests: an answered request's `asks` event is left out of
+    an unread page in SQL; the asker's `answered` item still is a candidate (review A3065)."""
+    agent = flow.agent(make_client, owner)
+    older = _ask(agent, "Still open?")
+
+    def answer(n: int) -> None:
+        for i in range(n):
+            request_id = _ask(agent, f"q{i}")
+            answered = owner.post(f"{R}/{request_id}/answer", {"text": "done"})
+            assert answered.status_code == 200, answered.text
+
+    def read() -> None:
+        assert owner.get(N, params={"unread": "true", "limit": 20}).status_code == 200
+
+    answer(30)
+    read()  # the first read of a session does one-time work; it is not a cost per item
+    few = _statements(migrated, read)
+    answer(120)
+    many = _statements(migrated, read)
+    assert many == few, (few, many)
+    assert [i["target"]["id"] for i in _unread_page(owner)] == [older]
+    # The full listing keeps them, read.
+    listed = owner.get(N, params={"limit": 50}).json()["items"]
+    assert len(listed) == 50 and all(i["kind"] == "inbox" and i["read"] for i in listed)
+
+
 def test_the_askers_answered_item_stays_unread(
     make_client: ClientFactory, owner: flow.Human
 ) -> None:
@@ -116,3 +181,4 @@ def test_the_askers_answered_item_stays_unread(
     item = _item(owner, request_id)
     assert item is not None and item["title"].endswith("answered: Done yet?")
     assert item["read"] is False
+    assert [i["target"]["id"] for i in _unread_page(owner)] == [request_id]
