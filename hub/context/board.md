@@ -487,6 +487,20 @@ where a merge or a review is matched to its card.
 
 **Rejected alternatives:** requiring `tasks:write` for every caller, `tasks:admin` included: it would take the admin expert's right to resolve and to remove a link, which the contract and a test give it on purpose; the card asked for the guest's refusal, not for that change.
 
+## The card read carries `status_before_block`, so a client offers the merged `blocked→done` only where the hub allows it
+
+**Id:** 459c6c24-40b5-4f93-869b-8fe668e40ff9
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-39dwqz9ahhhh (the web follow-up of #1324's review); the lead's ruling as arbiter, 2026-11-30, on the two ways the coder put to it; `docs/api.md` §6.4, §6.6
+
+The hub allows a status-only `blocked→done` to the done authority only for a card blocked from `review` whose report's pull request is observed merged with `mismatch` false, outside `reviewer_and_tester` (`cards.merged_in_review`, on the stored `status_before_block`). The card read did not carry that column, so the dashboard could not tell a card blocked from `review` from one blocked from `in_progress`. The card read now carries `status_before_block`: the stored value while the card is `blocked`, `null` otherwise (`views.task_view`). The field is additive, and only the hub writes it. The dashboard offers Done on such a card by the same test (`boardEdit.mergedBlocked`), and the fixture API makes the same move.
+
+**Reason:** the dashboard offers only what the hub would allow (the board's targets), and the hub decides on the remembered status. Reading that status is the only way to match the hub exactly.
+
+**Rejected alternatives:** offering Done on every `blocked` card whose merge is observed, from the web alone: no contract change, but a card blocked from `in_progress` with such a report would offer a move the hub refuses (`invalid_transition`) (the lead chose the field).
+
 ## A cycle is checked over the whole graph, and the refusal to a writer from outside names only the field
 
 **Id:** 0742daff-6dd1-4ce5-a01a-5b24a197098a

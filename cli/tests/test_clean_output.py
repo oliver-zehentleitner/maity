@@ -345,6 +345,7 @@ def test_join_pointer_prints_the_block_when_opening_the_file_fails(
     err = capsys.readouterr().err
     assert code == cli.EXIT_OK, err
     assert "not written" in err and "Permission denied" in err and pointer.BLOCK in err
+    assert err.count(pointer.PROJECT_CHANNEL) == 1  # the block's own, not again after it
 
 
 @posix

@@ -160,7 +160,7 @@ def test_a_placement_has_the_contract_shape(setup: Setup) -> None:
     assert body["workspace"]["clone"] == body["agent"]["handle"]
     assert body["approval"] == {"status": "approved", "request_id": None, "pending_change": None}
     assert (body["reported"], body["reported_current"], body["active"]) == (None, False, True)
-    assert body["logs_hint"] == f"maity runner logs {body['id']}"
+    assert body["logs_hint"] == f"maity-runner logs {body['id']}"
     [created] = events_of(setup, "placement_created")
     assert created["audience"][0] == f"runner:{setup.runner.id}"
     assert "briefing" not in created["payload"] and "session_hint" not in created["payload"]

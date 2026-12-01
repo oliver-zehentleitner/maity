@@ -3521,13 +3521,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const serviceLines = service.querySelectorAll("pre.paste-line").map((p) => text(p));
   const serviceConfig = service.querySelector(".runner-config").textContent;
   expect(JSON.stringify(serviceLines.slice(0, 3)) === JSON.stringify(["sudo apt install tmux socat bubblewrap git pipx",
-    "sudo apt install make python3-venv python3-dev build-essential postgresql && sudo systemctl disable --now postgresql", "sudo pipx install --global maity"])
-    && /^printf '%s\\n' 'FIXT-URE0-RUNR' \| sudo maity runner install 'https:\/\/maity\.example\/r\/FIXTURE-\S+' --code-file -$/.test(serviceLines[3])
+    "sudo apt install make python3-venv python3-dev build-essential postgresql && sudo systemctl disable --now postgresql", "sudo pipx install --global maity-runner && sudo pipx install --global maity"])
+    && /^printf '%s\\n' 'FIXT-URE0-RUNR' \| sudo maity-runner install 'https:\/\/maity\.example\/r\/FIXTURE-\S+' --code-file -$/.test(serviceLines[3])
     && JSON.stringify(serviceLines.slice(4)) === JSON.stringify(["sudo systemctl restart maity-runner",
       "sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions",
       "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions/<version>/bin/claude'",
       "cd / && sudo -u maity-runner -H gh auth login", "cd / && sudo -u maity-runner -H gh auth setup-git",
-      "cd / && sudo -u maity-runner -H maity runner check --config /etc/maity-runner/runner.toml"])
+      "cd / && sudo -u maity-runner -H maity-runner check --config /etc/maity-runner/runner.toml"])
     && text(service).includes("Without it the first push fails with \"could not read Username\".")
     && text(service).includes("in maity-runner's home (/var/lib/maity-runner); trust that folder"),
     "runners: the service's steps: packages, the CLI for every user, install with the code on stdin, restart, tool and forge login from a directory maity-runner can enter, then check " + JSON.stringify(serviceLines));
@@ -3550,19 +3550,20 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(service.hidden && !steps.hidden, "runners: choosing the terminal shows its steps instead");
   const config = text(steps.querySelector(".runner-config"));
   const pairText = text(steps.querySelector(".pair-line-step pre"));
-  expect(/^printf '%s\\n' 'FIXT-URE0-RUNR' \| maity runner pair 'https:\/\/maity\.example\/r\/FIXTURE-\S+' --code-file -$/.test(pairText)
+  expect(/^printf '%s\\n' 'FIXT-URE0-RUNR' \| maity-runner pair 'https:\/\/maity\.example\/r\/FIXTURE-\S+' --code-file -$/.test(pairText)
     && !text(steps).includes("--code FIXT"), "runners: the terminal's pair line pipes the code in too " + JSON.stringify(pairText));
-  expect(text(steps).includes("maity runner pair 'https://maity.example/r/FIXTURE-") && text(steps).includes("pipx install")
-    && text(steps).includes("maity runner check") && text(steps).includes("maity runner serve"), "runners: the steps: install, configure, pair, check, serve");
+  expect(text(steps).includes("maity-runner pair 'https://maity.example/r/FIXTURE-") && text(steps).includes("pipx install maity-runner && pipx install maity")
+    && text(steps).includes("maity-runner check") && text(steps).includes("maity-runner serve"), "runners: the steps: install, configure, pair, check, serve");
   expect(config.includes('url = "https://maity.example"') && config.includes('projects = ["maintainer/maity", "maintainer/sample"]')
     && config.includes('"github.com/oliver-zehentleitner/maity"') && config.includes('"github.com/example/sample-shop"')
     && config.includes("[harness.claude-code]") && config.includes('layout = "single"') && !config.includes("FIXT-URE0") && !config.includes("/r/FIXTURE"),
     "runners: the starter configuration names the hub, the projects and their repositories, and no secret");
   expect(["state_dir", "workspaces", "tmux_socket", "max_agents", "default_mode", "default_model", "binary"].every((k) => !config.includes(k + " =")),
     "runners: the starter configuration holds only the keys without a default");
-  expect(text(steps).includes("installs the published CLI, which brings maity runner pair, check, serve and stop-all")
-    && text(steps).includes("Start it: maity runner serve.") && !text(steps).includes("not in the CLI yet"),
-    "runners: the steps name the published CLI and how to start the runner");
+  expect(text(steps).includes("Install the Maity runner and CLI:")
+    && text(steps).includes("installs the runner (maity-runner pair, check, serve, stop-all) and the maity CLI its agents use")
+    && text(steps).includes("Start it: maity-runner serve.") && !text(steps).includes("not in the CLI yet"),
+    "runners: the steps name the runner's package beside the CLI and how to start the runner");
   const hostile = win.Maity.runnerStarterConfig("https://h.example", [{ full_name: "a\"b\\c\u007f\n\ud800", repository: null }]);
   expect(hostile.includes('projects = ["a\\"b\\\\c\\u007f\\u000a\ufffd"]'), "runners: TOML strings escape quotes, backslashes, control characters and DEL; a lone surrogate is replaced");
   expect(win.Maity.runnerStarterConfig("https://h.example", []).includes("projects = []   # none chosen"), "runners: no project chosen is said in the configuration");
@@ -3596,9 +3597,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(byId("pair-way-service").checked && !rpService.hidden && rpTerminal.hidden
     && JSON.stringify(rpLines.slice(0, 2)) === JSON.stringify(["sudo systemctl stop maity-runner",
       "sudo -u maity-runner mv /var/lib/maity-runner/state/credential /var/lib/maity-runner/state/credential.old"])
-    && /^cd \/ && printf '%s\\n' 'FIXT-URE0-RUNR' \| sudo -u maity-runner -H maity runner pair 'https:\/\/maity\.example\/r\/FIXTURE-\S+' --code-file - --config \/etc\/maity-runner\/runner\.toml$/.test(rpLines[2])
+    && /^cd \/ && printf '%s\\n' 'FIXT-URE0-RUNR' \| sudo -u maity-runner -H maity-runner pair 'https:\/\/maity\.example\/r\/FIXTURE-\S+' --code-file - --config \/etc\/maity-runner\/runner\.toml$/.test(rpLines[2])
     && JSON.stringify(rpLines.slice(3)) === JSON.stringify(["sudo systemctl restart maity-runner",
-      "cd / && sudo -u maity-runner -H maity runner check --config /etc/maity-runner/runner.toml"])
+      "cd / && sudo -u maity-runner -H maity-runner check --config /etc/maity-runner/runner.toml"])
     && !rpService.querySelector(".runner-config") && rpService.querySelectorAll(".pair-line-step").length === 1,
     "runners: a service's re-pair stops it, moves the credential aside, pairs as maity-runner with install's file, starts and checks it " + JSON.stringify(rpLines));
   expect(rpTerminal.querySelectorAll("pre.paste-line").map((p) => text(p)).includes("mv ~/.local/state/maity-runner/credential ~/.local/state/maity-runner/credential.old"),
@@ -3656,7 +3657,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   btn(card("home-laptop"), "Remove").click(); await tick(); await tick(); await tick();
   win.Maity.api.del = rDelNow;
   expect(!card("home-laptop") && text(main).includes("home-laptop was removed.") && text(main).includes("plc-0003")
-    && text(main).includes("maity runner stop-all"), "runners: removed, with the agents still running that are now the operator's to end");
+    && text(main).includes("maity-runner stop-all"), "runners: removed, with the agents still running that are now the operator's to end");
   win.Maity.api.post = rPost; win.Maity.api.patch = rPatch; win.Maity.api.del = rDel;
   const rAgain = await win.Maity.api.del("/runners/rnr-0002");
   const rApplied = rFirst && rFirst.on_runner_revoke;
@@ -4547,6 +4548,19 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "board: a member moves only its own cards; a reviewer has done authority");
   expect(JSON.stringify(T(Object.assign({}, mctx, { project: { policy: { done_authority: "holder" } } }), tc("in_progress", { claim: { holder: "hum-maintainer" } }))) === JSON.stringify(["done"]),
     "board: with holder authority the holder moves its card to done");
+  // §6.6: a card blocked from review whose merge is observed is closed by the done authority.
+  const mergedReport = (observed, mismatch) => ({ report: { observed: { pr_state: observed }, mismatch } });
+  const tb = (from, report) => tc("blocked", Object.assign({ status_before_block: from, blocked_by_request: "req-1" }, report));
+  const asReviewer = Object.assign({}, mctx, { trust: "member", role: "reviewer" });
+  expect(JSON.stringify(T(bctx, tb("review", mergedReport("merged", false)))) === JSON.stringify(["done", "cancelled"])
+    && JSON.stringify(T(asReviewer, tb("review", mergedReport("merged", false)))) === JSON.stringify(["done"]),
+    "board: a card blocked from review with its merge observed offers Done to the done authority");
+  expect(JSON.stringify(T(bctx, tb("in_progress", mergedReport("merged", false)))) === JSON.stringify(["cancelled"])
+    && JSON.stringify(T(bctx, tb("review", mergedReport("open", false)))) === JSON.stringify(["cancelled"])
+    && JSON.stringify(T(bctx, tb("review", mergedReport("merged", true)))) === JSON.stringify(["cancelled"])
+    && !T(mctx, tb("review", mergedReport("merged", false))).length
+    && !T(Object.assign({}, bctx, { project: { policy: { done_authority: "reviewer_and_tester" } } }), tb("review", mergedReport("merged", false))).includes("done"),
+    "board: no Done when blocked from in_progress, not merged, merged with a mismatch, for a coder, or under two signatures");
   // Two signatures (§6.4): done is a signature; holding both, only the menu can say which; one member never fills both.
   const SS = win.Maity.boardEdit.signSlots;
   const twoCtx = (x) => Object.assign({}, bctx, { project: { policy: { done_authority: "reviewer_and_tester" } } }, x);
@@ -5349,7 +5363,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const mrPlacement = { id: "plc-own1", project: "maintainer/maity", agent: { id: "agt-n", handle: "nova", display_name: "Nova", avatar_url: null },
       runner: { id: "rnr-m1", name: "my-box" }, target: null, harness: "claude-code", mode: "interactive", model: null, workspace: { clone: "nova", branch: null },
       desired: "stopped", generation: 1, rejoin: false, fresh_session: false, approval: { status: "approved", request_id: null, pending_change: null },
-      credential_id: null, instance: null, reported_current: false, reported: null, session_hint: null, logs_hint: "maity runner logs plc-own1",
+      credential_id: null, instance: null, reported_current: false, reported: null, session_hint: null, logs_hint: "maity-runner logs plc-own1",
       active: true, closed_at: null, closed_reason: null, created_by: "hum-maintainer", proposed_by: null, foreign: false };
     let mrListed = false, mrNoRunners = false;
     win.Maity.api.getAll = (p, ...rest) => {
@@ -6776,7 +6790,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     // Copy beside the runner owner's logs command is no action on the placement.
     && !plRow("plc-0004").querySelectorAll("button").filter((b) => b.textContent !== "Copy").length,
     "placements: pending consent links to its request in the inbox, and offers nothing else here");
-  expect(text(plRow("plc-0001")).includes("Session: tmux -S /var/lib/maity-runner/tmux.sock attach") && text(plRow("plc-0001")).includes("Logs: maity runner logs plc-0001")
+  expect(text(plRow("plc-0001")).includes("Session: tmux -S /var/lib/maity-runner/tmux.sock attach") && text(plRow("plc-0001")).includes("Logs: maity-runner logs plc-0001")
     && plRow("plc-0001").querySelectorAll(".placement-command").length === 2 && plRow("plc-0001").querySelectorAll(".placement-command button").every((b) => b.textContent === "Copy")
     && !text(plRow("plc-0002")).includes("Session:"), "placements: the runner's owner sees how to look at it, each command in its box with Copy");
   expect(plRow("plc-0003").querySelector(".placement-state").classList.contains("pill-bad") && plRow("plc-0004").querySelector(".placement-consent").classList.contains("pill-warn"),
@@ -15064,6 +15078,84 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   for (let i = 0; i < 60; i++) await win.Maity.api.post("/projects/maintainer/maity/ticker", { type: "note", text: "burst " + i, to: ["trust:admin"] });
   await fireIntervals(); for (let k = 0; k < 12; k++) await tick();
   expect(tkItems().length === tkMany + 60 && text(tkItems()[0]).includes("burst 59"), "ticker: more than a page of new items, every one arrives");
+  // A forward page shorter than the limit is not the end while next_cursor is set (§1.4): the read
+  // follows it, by the cursor alone, which the hub takes without after= (tsk-5q6vkgn4syh6).
+  const tkFwd = [];
+  win.Maity.api.get = (p) => {
+    if (!p.includes("/ticker?") || !(p.includes("after=") || p.includes("cursor=%2B"))) return tkGet(p);
+    tkFwd.push(p);
+    return tkGet(p.replace("limit=50", "limit=1"));
+  };
+  const tkShort = tkItems().length;
+  for (let i = 0; i < 3; i++) await win.Maity.api.post("/projects/maintainer/maity/ticker", { type: "note", text: "short page " + i, to: ["trust:admin"] });
+  await fireIntervals(); for (let k = 0; k < 12; k++) await tick();
+  expect(tkItems().length === tkShort + 3 && text(tkItems()[0]).includes("short page 2") && tkFwd.length >= 3
+    && /after=\d+/.test(tkFwd[0]) && tkFwd.slice(1).every((p) => p.includes("cursor=%2B") && !p.includes("after=")),
+    "ticker: short forward pages are followed by next_cursor, alone, until it is null " + JSON.stringify([tkItems().length - tkShort, tkFwd.length]));
+  // A round reads 20 pages at most; with a cursor left it goes on by itself after a pause, with no second
+  // signal: a quiet ticker brings none, and an empty events poll calls no listener (A2972 at #2309).
+  const tkPause = win.Maity.pagedFeed.pauseMs;
+  win.Maity.pagedFeed.pauseMs = 5;
+  tkFwd.length = 0;
+  const tkQuiet = tkItems().length;
+  for (let i = 0; i < 22; i++) await win.Maity.api.post("/projects/maintainer/maity/ticker", { type: "note", text: "quiet page " + i, to: ["trust:admin"] });
+  await fireIntervals();
+  for (let k = 0; k < 60 && tkItems().length < tkQuiet + 22; k++) { await tick(); await new Promise((r) => setTimeout(r, 5)); }
+  win.Maity.pagedFeed.pauseMs = tkPause;
+  expect(tkItems().length === tkQuiet + 22 && text(tkItems()[0]).includes("quiet page 21") && tkFwd.length === 22
+    && tkFwd.slice(1).every((p) => p.includes("cursor=%2B") && !p.includes("after=")),
+    "ticker: one signal, then quiet: a round out of pages goes on by itself until next_cursor is null " + JSON.stringify([tkItems().length - tkQuiet, tkFwd.length]));
+  // A filter changed, or the view left, during that pause ends the continuation: no read goes on for the old
+  // filters or for a view no longer shown. The fake DOM knows `isConnected` here only.
+  Object.defineProperty(Node_.prototype, "isConnected", { configurable: true,
+    get() { for (let n = this; n; n = n.parentNode) if (n === body) return true; return false; } });
+  win.Maity.pagedFeed.pauseMs = 200;
+  const tkSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const tkRound = async (label) => {
+    tkFwd.length = 0;
+    for (let i = 0; i < 22; i++) await win.Maity.api.post("/projects/maintainer/maity/ticker", { type: "note", text: label + " " + i, to: ["trust:admin"] });
+    await fireIntervals();
+    for (let k = 0; k < 200 && tkFwd.length < 20; k++) await tick();
+    return tkFwd.length;
+  };
+  const tkResetAt = await tkRound("reset page");
+  byId("ticker-type").value = "deploy"; byId("ticker-type").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+  await tkSleep(400); for (let k = 0; k < 4; k++) await tick();
+  const tkResetReads = tkFwd.length;
+  byId("ticker-type").value = ""; byId("ticker-type").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+  const tkLeftAt = await tkRound("left page");
+  await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
+  await tkSleep(400); for (let k = 0; k < 4; k++) await tick();
+  const tkLeftReads = tkFwd.length;
+  delete Node_.prototype.isConnected;
+  win.Maity.pagedFeed.pauseMs = tkPause;
+  expect(tkResetAt === 20 && tkResetReads === 20 && tkLeftAt === 20 && tkLeftReads === 20,
+    "ticker: a filter changed or the view left during the pause ends the continuation; no read goes on "
+    + JSON.stringify([tkResetAt, tkResetReads, tkLeftAt, tkLeftReads]));
+  await go("#/maintainer/maity/ticker"); for (let k = 0; k < 4; k++) await tick();
+  // The view left while a request of the continuation is under way: its answer is dropped and no further page is
+  // read, also where the list still counts as connected when the route's disposers run (A2972 closure at #2309).
+  btn(main.querySelector(".ticker-tabs"), "Everything").click(); for (let k = 0; k < 4; k++) await tick();
+  win.Maity.pagedFeed.pauseMs = 5;
+  let tkPendHold = null;
+  const tkFwdGet = win.Maity.api.get;
+  win.Maity.api.get = (p) => (tkFwd.length === 20 && !tkPendHold && p.includes("cursor=%2B")
+    ? new Promise((done) => { tkFwd.push(p); tkPendHold = () => tkGet(p.replace("limit=50", "limit=1")).then(done); })
+    : tkFwdGet(p));
+  const tkPendAt = await tkRound("pending page");
+  for (let k = 0; k < 100 && !tkPendHold; k++) { await tick(); await tkSleep(5); }
+  const tkPendHeld = !!tkPendHold;
+  await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
+  if (tkPendHold) tkPendHold();
+  await tkSleep(100); for (let k = 0; k < 4; k++) await tick();
+  const tkPendReads = tkFwd.length;
+  win.Maity.pagedFeed.pauseMs = tkPause;
+  win.Maity.api.get = tkFwdGet;
+  expect(tkPendAt >= 20 && tkPendHeld && tkPendReads === 21 && !text(main).includes("pending page 21"),
+    "ticker: the view left while the continuation's request is under way: its answer is dropped, no page after it is read "
+    + JSON.stringify([tkPendAt, tkPendHeld, tkPendReads]));
+  await go("#/maintainer/maity/ticker"); for (let k = 0; k < 4; k++) await tick();
+  win.Maity.api.get = tkGet;
   // A failed live read is said.
   win.Maity.api.get = (p) => (p.includes("/ticker?") && p.includes("after=") ? Promise.reject(new win.Maity.api.ApiError("down", 500, p, "internal", {})) : tkGet(p));
   await win.Maity.api.post("/projects/maintainer/maity/ticker", { type: "note", text: "lost?", to: ["trust:admin"] });
@@ -15738,6 +15830,33 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await patch("/projects/maintainer/maity/tasks/tsk-0005", { status: "in_progress" });
     await patch("/projects/maintainer/maity", { policy: { done_authority: was }, reason: "back" });
     win.Maity.api.patch = patch;
+  }
+  // §6.6: the fixture closes a card blocked from review whose merge is observed, as the hub does,
+  // and refuses one blocked from in_progress; the close clears the block.
+  {
+    // The card read carries the field as the fixtures ship it, before any test edits a card:
+    // the blocked example with its restore target, every other card null, on detail and list.
+    const mbRead = await win.Maity.api.get("/projects/maintainer/maity/tasks/tsk-0004");
+    const mbOther = await win.Maity.api.get("/projects/maintainer/maity/tasks/tsk-0006");
+    const mbList = await win.Maity.api.get("/projects/maintainer/maity/tasks?status=all&limit=200");
+    const mbItems = (mbList && mbList.items) || [];
+    expect(mbRead.status_before_block === "in_progress" && mbOther.status_before_block === null
+      && mbItems.length > 0 && mbItems.every((c) => (c.status === "blocked" ? c.status_before_block === "in_progress" : c.status_before_block === null)),
+      "board: the fixture card read carries status_before_block, the blocked card's restore target and null elsewhere "
+        + JSON.stringify([mbRead.status_before_block, mbOther.status_before_block, mbItems.filter((c) => !("status_before_block" in c)).map((c) => c.id)]));
+    const mbFx = win.Maity.api.fixturesLive();
+    const mbKey = Object.keys(mbFx).find((k) => k.endsWith("maity/tasks.json"));
+    const mbCard = mbFx[mbKey].items.find((c) => c.id === "tsk-0006");
+    const mbKeep = JSON.stringify(mbCard);
+    Object.assign(mbCard, { status: "blocked", status_before_block: "in_progress", blocked_by_request: "req-mb01", depends_on: [], parent: null, kind: "task",
+      report: Object.assign({}, mbCard.report || {}, { observed: { pr_state: "merged" }, mismatch: false }) });
+    const mbPath = "/projects/maintainer/maity/tasks/tsk-0006";
+    const mbRefused = await win.Maity.api.patch(mbPath, { status: "done" }).catch((e) => e);
+    mbCard.status_before_block = "review";
+    const mbClosed = await win.Maity.api.patch(mbPath, { status: "done" }).catch((e) => e);
+    expect(mbRefused.code === "invalid_transition" && mbClosed.status === "done" && mbClosed.blocked_by_request === null && mbClosed.status_before_block === null,
+      "board: the fixture closes a merged card blocked from review and refuses one blocked from in_progress " + JSON.stringify([mbRefused.code, mbClosed.status, mbClosed.code]));
+    Object.keys(mbCard).forEach((k) => delete mbCard[k]); Object.assign(mbCard, JSON.parse(mbKeep));
   }
   // A proxy's action request (§2.3): the whole call, pretty and as sent, Go and No; one who is no owner gets no buttons.
   {

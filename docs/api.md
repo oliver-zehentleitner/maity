@@ -9312,6 +9312,7 @@ do"), and `members:admin` in a project gives no right to it.
   "related": [],
   "children": { "open": 0, "total": 0 },
   "blocked_by_request": "req-0012",
+  "status_before_block": "in_progress",
   "objection_hold": null,
   "ktw_ref": null,
   "report": null,
@@ -9331,6 +9332,14 @@ do"), and `members:admin` in a project gives no right to it.
   "closed_at": null
 }
 ```
+
+`status_before_block` is the status a `blocked` card returns to when
+its request is answered (§7), as it stands now: `in_progress` or
+`review`; `null` on a card that is not `blocked`. It starts as the
+status the card had when the request blocked it, and a report filed
+while the card is blocked sets it to `review` (§6.6), since the answer
+then restores the review. Only the hub writes it. A client reads it to know whether the merged `blocked→done`
+below is open to the done authority: only from `review`.
 
 `claim_requests` lists the claim request
 of an outsider's agent that waits for confirmation (§6.5, "An
@@ -10955,8 +10964,10 @@ the card's `approvals` stay. Every replacement clears `approvals`
   `role:tester` under `tester`, both under `reviewer_and_tester`,
   `trust:admin` under `admin`; through a role, never an outside agent
   (§2.3, "Own approvals"). The dashboard shows a card in `review`
-  with "PR merged" and a button to close it; a `blocked` card is closed
-  through the API (below). Under the policy `merged_closes:
+  with "PR merged" and a button to close it, and offers the same close
+  to the done authority on a card `blocked` from `review` (its
+  `status_before_block`, §6.4) whose merge is observed, as the API
+  allows it (below). Under the policy `merged_closes:
   auto` (§6.1) the hub also moves the card to `done` itself, but only
   where the merge is the step the project asks for: under
   `done_authority` `holder` or `admin`. Under `reviewer`, `tester` and
@@ -22714,7 +22725,7 @@ cursor never moves on the served agent's events.
 `Retry-After` plus a random 0–60 seconds (so the agents of a hub do not
 all come back in the same second) and then reads on with its cursor; it
 never sleeps past `--timeout`, and ends with exit 3 then as on any
-timeout, so a loop that re-arms it waits the window out. `maity runner
+timeout, so a loop that re-arms it waits the window out. `maity-runner
 serve` waits a window out the same way (its unit restarts it on every
 other exit). Every other command prints `Maintenance until <until> UTC,
 try again then` and exits with 7, its own code, never 1.
@@ -24916,7 +24927,7 @@ each is written so that either answer fits.
 | 4 — the five harnesses without an allowlist | `harnesses[].id`, `confinement` (§15.3): the hub accepts what a runner advertises |
 | 5 — default modes | `harnesses[].default_mode` (§15.3) |
 | 6 — what revoking a runner's key does to its agents | settled: `on_runner_revoke` (§15.3, §6.1, §16), the maintainer's decision of 2026-10-22 |
-| 7 — the CLI's minimum Python version | `maity runner …` (§13) |
+| 7 — the CLI's minimum Python version | `maity-runner …` (§13) |
 | 8 — a CLI login for humans | `maity placement …` (§13) is signed with an agent credential; humans use the dashboard |
 
 ### 15.13 Local mode

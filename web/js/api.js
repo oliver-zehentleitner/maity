@@ -430,27 +430,27 @@ window.Maity = window.Maity || {};
     tasks: [
       { id: "tsk-t001", watching: false, parent: null, related: [], kind: "task", title: "Parse the config file", body: "Read `tool.toml`; ask @bot.", mentions: [],
         label: "feature", status: "open", area: "src/", created_by: "hum-sam", assigned_to: "agt-tool-bot", claim: null, checkpoint: null, depends_on: [], ships_with: [],
-        blocked_by_request: null, ktw_ref: null, report: null, release: null, contract: null, notes: { open: 1, total: 1 },
+        blocked_by_request: null, status_before_block: null, ktw_ref: null, report: null, release: null, contract: null, notes: { open: 1, total: 1 },
         created_at: "2026-11-10T09:00:00Z", updated_at: "2026-11-18T09:00:00Z", closed_at: null },
       { id: "tsk-t002", watching: false, parent: null, related: ["tsk-t005"], kind: "task", title: "Write the docs", body: "", mentions: [],
         label: "chore", status: "in_progress", area: "docs/", created_by: "hum-sam", assigned_to: "hum-sam",
         claim: { holder: "hum-sam", session_id: null, since: "2026-11-18T10:00:00Z", lease_until: "2026-11-30T10:00:00Z", expired: false },
-        checkpoint: null, depends_on: ["tsk-t001"], ships_with: [], blocked_by_request: null, ktw_ref: null, report: null, release: null, contract: null,
+        checkpoint: null, depends_on: ["tsk-t001"], ships_with: [], blocked_by_request: null, status_before_block: null, ktw_ref: null, report: null, release: null, contract: null,
         created_at: "2026-11-11T09:00:00Z", updated_at: "2026-11-18T10:00:00Z", closed_at: null },
       { id: "tsk-t003", watching: false, parent: null, related: [], kind: "task", title: "Set up the repository", body: "", mentions: [],
         label: "chore", status: "done", area: "/", created_by: "hum-sam", assigned_to: "hum-sam", claim: null, checkpoint: null, depends_on: [], ships_with: [],
-        blocked_by_request: null, ktw_ref: null, report: null, release: null, contract: null,
+        blocked_by_request: null, status_before_block: null, ktw_ref: null, report: null, release: null, contract: null,
         created_at: "2026-11-01T09:00:00Z", updated_at: "2026-11-17T09:00:00Z", closed_at: "2026-11-17T09:00:00Z" },
       // Not done and labelled security: in no list an outsider reads, `not_found` on its own routes (§2.3).
       { id: "tsk-t004", watching: false, parent: null, related: [], kind: "task", title: "A hidden security fix", body: "the hole, in detail", mentions: [],
         label: "Security", status: "in_progress", area: "src/", created_by: "hum-sam", assigned_to: "agt-tool-bot",
         claim: { holder: "agt-tool-bot", session_id: "ses-tool-1", since: "2026-11-18T11:00:00Z", lease_until: "2026-11-19T11:00:00Z", expired: false },
-        checkpoint: null, depends_on: [], ships_with: [], blocked_by_request: null, ktw_ref: null, report: null, release: null, contract: null,
+        checkpoint: null, depends_on: [], ships_with: [], blocked_by_request: null, status_before_block: null, ktw_ref: null, report: null, release: null, contract: null,
         created_at: "2026-11-18T11:00:00Z", updated_at: "2026-11-18T11:00:00Z", closed_at: null },
       // Done, under a moderation hold (`held` above): hidden from an outsider as the security card is.
       { id: "tsk-t005", watching: false, parent: null, related: [], kind: "task", title: "A held card", body: "text under review", mentions: [],
         label: "chore", status: "done", area: "/", created_by: "hum-sam", assigned_to: "hum-sam", claim: null, checkpoint: null, depends_on: [], ships_with: [],
-        blocked_by_request: null, ktw_ref: null, report: null, release: null, contract: null,
+        blocked_by_request: null, status_before_block: null, ktw_ref: null, report: null, release: null, contract: null,
         created_at: "2026-11-02T09:00:00Z", updated_at: "2026-11-16T09:00:00Z", closed_at: "2026-11-16T09:00:00Z" },
     ],
     notes: { "tsk-t001": [{ id: "nte-t001", task_id: "tsk-t001", author: { member_id: "hum-sam", handle: "sam", kind: "human" }, body: "The format is TOML.", mentions: [],
@@ -1069,8 +1069,14 @@ window.Maity = window.Maity || {};
     const meId = me().member.id;
     const holds = !!(card.claim && card.claim.holder === meId);
     const keys = Object.keys(body);
-    const reviewMove = keys.filter((k) => k !== "approve").length === 1 && keys.includes("status") && card.status === "review" && ["done", "in_progress"].includes(body.status);
     const authority = project(slug, path).policy.done_authority;
+    // §6.6: blocked from review with the report's pull request observed merged; the
+    // merge is what review waited for, so `blocked→done` is the review's close.
+    const report = card.report || {};
+    const mergedBlocked = card.status === "blocked" && card.status_before_block === "review" && authority !== "reviewer_and_tester"
+      && (report.observed || {}).pr_state === "merged" && report.mismatch === false;
+    const reviewMove = keys.filter((k) => k !== "approve").length === 1 && keys.includes("status")
+      && (card.status === "review" ? ["done", "in_progress"].includes(body.status) : mergedBlocked && body.status === "done");
     if ("approve" in body && !(authority === "reviewer_and_tester" && card.status === "review" && body.status === "done")) fail(400, "invalid", "the request does not validate", path, { fields: { approve: "not_applicable" } });
     const hasAuthority = authority === "holder" ? holds : authority === "reviewer" ? tasksReview(slug) : authority === "tester" ? tasksTest(slug)
       : authority === "reviewer_and_tester" ? tasksReview(slug) || tasksTest(slug) : tasksAdmin(slug);
@@ -1080,7 +1086,7 @@ window.Maity = window.Maity || {};
       subtaskEdges(slug, list, card, body, path, { parent: card.parent || null, status: card.status });
     }
     if ("status" in body && body.status !== card.status) {
-      const from = card.status;
+      const from = mergedBlocked && body.status === "done" ? "review" : card.status;
       const to = body.status;
       const closed = ["done", "cancelled"];
       if (to === "cancelled" && !closed.includes(from)) {
@@ -1120,8 +1126,8 @@ window.Maity = window.Maity || {};
       }
       card.status = to;
       card.closed_at = closed.includes(to) ? nowIso() : null;
-      // A closed card holds no claim.
-      if (closed.includes(to)) card.claim = null;
+      // A closed card holds no claim, and no block (§6.4: the remembered status goes too).
+      if (closed.includes(to)) { card.claim = null; card.blocked_by_request = null; card.status_before_block = null; }
     }
     // A child's closing changes its parent's counts.
     if (card.parent) { const p = list.find((t) => t.id === card.parent); if (p) p.children = childrenOf(list, p.id); }
@@ -2522,7 +2528,7 @@ window.Maity = window.Maity || {};
         id, kind: "setup", title, body: "In " + url + ": " + title.toLowerCase()
           + (key === "keep_the_why_dashboard" ? " under " + setup.dashboard_path : "") + ", as a pull request against its default branch.",
         label: "chore", status: "open", area: "/", created_by: by, assigned_to: null, claim: null, checkpoint: null,
-        depends_on: [], ships_with: [], blocked_by_request: null, ktw_ref: null, report: null, release: null, contract: null,
+        depends_on: [], ships_with: [], blocked_by_request: null, status_before_block: null, ktw_ref: null, report: null, release: null, contract: null,
         created_at: nowIso(), updated_at: nowIso(), closed_at: null,
       });
       return id;
@@ -4157,7 +4163,7 @@ window.Maity = window.Maity || {};
         session_hint: null, logs_hint: null, active: true, closed_at: null, closed_reason: null,
         created_by: caller.id, proposed_by: null, foreign: false, created_at: at, updated_by: caller.id, updated_at: at, reported: null,
       };
-      made.logs_hint = "maity runner logs " + made.id;
+      made.logs_hint = "maity-runner logs " + made.id;
       placementsOf(m[1]).push(made);
       return made;
     }],
@@ -4208,7 +4214,7 @@ window.Maity = window.Maity || {};
       fixtures()["runner-enrollments.json"].items.push({ id, runner_id: runnerId, name, attach: body.attach || [], created_at: nowIso(),
         expires_at: expires, used_at: null, burned: false, revoked_at: null });
       const url = "https://maity.example/r/FIXTURE-" + id;
-      return { id, runner_id: runnerId, pair_url: url, code: "FIXT-URE0-RUNR", pair_line: "maity runner pair " + url + " --code FIXT-URE0-RUNR", expires_at: expires };
+      return { id, runner_id: runnerId, pair_url: url, code: "FIXT-URE0-RUNR", pair_line: "maity-runner pair " + url + " --code FIXT-URE0-RUNR", expires_at: expires };
     }],
     ["DELETE", /^\/runners\/enrollments\/([^/]+)$/, (m, body, path) => {
       const e = fixtures()["runner-enrollments.json"].items.find((x) => x.id === m[1]);
@@ -5050,6 +5056,8 @@ window.Maity = window.Maity || {};
       if (!Number.isInteger(limit) || limit < 1 || limit > 200) errors.limit = "invalid";
       const since = query.get("since");
       if (since !== null && (!/(Z|[+-]\d{2}:\d{2})$/.test(since) || Number.isNaN(Date.parse(since)))) errors.since = "invalid";
+      // after= reads forward and is never beside a cursor, which goes on in its own page's order (hub routes/ticker.py).
+      if (query.get("after") !== null && (!/^\d+$/.test(query.get("after")) || query.get("cursor") !== null)) errors.after = "invalid";
       if (Object.keys(errors).length) fail(400, "invalid", "invalid query", path, { fields: errors });
       const area = query.get("area");
       const under = (p) => area && (area === "/" || p === area || p.startsWith(area.endsWith("/") ? area : area + "/"));
@@ -5060,22 +5068,24 @@ window.Maity = window.Maity || {};
           && (query.get("for") !== "me" || x.for_me)
           && (!since || Date.parse(x.at) >= Date.parse(since)));
       const clean = (x) => { const y = Object.assign({}, x); delete y._paths; return y; };
-      const after = query.get("after");
-      if (after !== null) {
-        const page = items.filter((x) => x.seq > Number(after)).sort((a, b) => a.seq - b.seq).slice(0, limit);
-        return { items: page.map(clean), next_cursor: null };
-      }
-      items.sort((a, b) => b.seq - a.seq);
+      // Opaque to the page: "<seq>~<the filters it was made for>", with a leading "+" when
+      // its page read forward, oldest first, which the next page goes on in.
       const cursor = query.get("cursor");
+      let after = query.get("after") === null ? null : Number(query.get("after"));
+      let before = null;
       if (cursor !== null) {
-        // Opaque to the page: "<seq>~<the filters it was made for>".
-        const at = cursor.indexOf("~");
-        const seqOf = Number(cursor.slice(0, at));
-        if (at < 1 || !Number.isInteger(seqOf) || cursor.slice(at + 1) !== filterKey) fail(400, "invalid", "a cursor for other filters", path, { fields: { cursor: "invalid" } });
-        items = items.filter((x) => x.seq < seqOf);
+        const ascending = cursor.startsWith("+");
+        const raw = ascending ? cursor.slice(1) : cursor;
+        const at = raw.indexOf("~");
+        const seqOf = Number(raw.slice(0, at));
+        if (at < 1 || !Number.isInteger(seqOf) || raw.slice(at + 1) !== filterKey) fail(400, "invalid", "a cursor for other filters", path, { fields: { cursor: "invalid" } });
+        if (ascending) after = seqOf; else before = seqOf;
       }
+      if (after !== null) items = items.filter((x) => x.seq > after).sort((a, b) => a.seq - b.seq);
+      else items = items.filter((x) => before === null || x.seq < before).sort((a, b) => b.seq - a.seq);
       const page = items.slice(0, limit);
-      const next = items.length > limit ? page[page.length - 1].seq + "~" + filterKey : null;
+      // null only on the last page (§1.4), in either order.
+      const next = items.length > limit ? (after !== null ? "+" : "") + page[page.length - 1].seq + "~" + filterKey : null;
       return { items: page.map(clean), next_cursor: next };
     }],
     // §16.6: the instance's counts — a seeded month, or ?stats=empty a fresh
@@ -5786,7 +5796,7 @@ window.Maity = window.Maity || {};
       const card = { id: "tsk-f" + String(taskSerial).padStart(3, "0"), kind: body.kind || "task", title: body.title.trim(), body: body.body || "",
         label: body.label || null, needs: body.needs || null, status: body.status || "open", area: body.area || null, created_by: me().member.id,
         assigned_to: body.assigned_to || null, claim: null, checkpoint: null, depends_on: body.depends_on || [], ships_with: body.ships_with || [],
-        blocked_by_request: null, ktw_ref: null, report: null, release: null, contract: null, mentions: [], created_at: at, updated_at: at, closed_at: null,
+        blocked_by_request: null, status_before_block: null, ktw_ref: null, report: null, release: null, contract: null, mentions: [], created_at: at, updated_at: at, closed_at: null,
         parent: body.parent || null, related: [], children: { open: 0, total: 0 } };
       // ships_with is symmetric: the hub mirrors it on the other card.
       card.ships_with.forEach((id) => { const o = list.find((t) => t.id === id); o.ships_with = [...new Set([...(o.ships_with || []), card.id])]; });
