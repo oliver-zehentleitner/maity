@@ -231,6 +231,44 @@ def joined_identities() -> list[Path]:
     return found
 
 
+def newer_identity() -> Path | None:
+    """After the hub answered `credential_revoked`: a directory beside the one
+    `MAITY_STATE_DIR` names, of the same hub and handle as a join outside a clone derives them
+    (`<host>/<handle>` and `<host>/<handle>#<instance>`), whose credential is newer than this
+    one's; the newest of them, or None. Only for a derived directory (one level below a host
+    directory of the state home); a clone's directory, or one the user named elsewhere, has
+    no siblings of this kind. Read from modification times alone, no call: only a hint hangs
+    on it, so what it cannot read counts as no newer identity (cli/context/credentials.md,
+    "A join outside a clone takes over a derived directory whose credential is revoked")."""
+    override = os.environ.get(STATE_DIR_ENV)
+    if not override:
+        return None
+    named = Path(override).expanduser()
+    if named.name in ("", ".", ".."):
+        return None
+    current = named.parent.resolve() / named.name
+    if current.parent.parent != _state_home() / "maity":
+        return None
+    handle = current.name.split("#", 1)[0]
+    try:
+        own = os.lstat(credential_path(current)).st_mtime_ns
+    except OSError:
+        return None
+    newest: tuple[int, Path] | None = None
+    for entry in _subdirs(current.parent):
+        if entry.name == current.name or entry.name.split("#", 1)[0] != handle:
+            continue
+        if not _holds_credential(entry):
+            continue
+        try:
+            made = os.lstat(credential_path(entry)).st_mtime_ns
+        except OSError:
+            continue
+        if made > own and (newest is None or made > newest[0]):
+            newest = (made, entry)
+    return newest[1] if newest else None
+
+
 def _subdirs(directory: Path) -> list[Path]:
     """The directories in `directory`, sorted, no link among them; none when it can't be read."""
     try:

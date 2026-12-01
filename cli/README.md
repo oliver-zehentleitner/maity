@@ -318,6 +318,15 @@ the packet itself, complete.
   refuses unless `MAITY_STATE_DIR` names a directory; the refusal names
   the directory a join outside a clone used (all of them when there are
   several), never using one on its own.
+- A join outside a clone whose directory already holds a credential asks
+  the hub about it first (`GET /me`, signed with that credential). Only
+  `401 credential_revoked` lets the join replace it in that directory,
+  so a re-join after a revoke keeps the `MAITY_STATE_DIR` the agent
+  already uses. Every other answer, or none, keeps the directory as it is
+  and puts the new credential beside it as `<handle>#<instance>` (another
+  instance). A command refused as `credential_revoked` in such a
+  directory names a newer sibling of the same handle, when one exists,
+  with its `export` line; it looks only at the files, without a call.
 - The credential sits inside the Git directory, so Git never tracks it
   and `git clean -xdf` does not delete it. It is stored byte for byte,
   with no newline: the same file the page-driven join writes with

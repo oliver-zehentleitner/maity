@@ -396,6 +396,70 @@ directory.
   but the check is the same one that guards the credential, and a
   weaker rule just for this file is a second rule to keep straight.
 
+## A join outside a clone takes over a derived directory whose credential is revoked
+
+**Id:** b0a81bd0-dc5d-472e-bf82-beeeed6bef9c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** stranger run 2, finding 5 (seq 252555), on the card tsk-1cqakrbqsg61, which offered a takeover of the revoked directory and a pointer from the revoked error and asked for a choice; `docs/api.md` §10 ("A revoked credential answers `credential_revoked` (401) on every call") and the error table of §1 (revoked is reported only after the caller proved possession)
+**Revisit when:** the hub can bring back a revoked credential, a cheaper or more exact check than `GET /me` names a credential's revocation, or the CLI keeps several instances in one state directory
+**See:** credentials.md#another-instance-of-an-agent-joined-outside-a-clone-gets-handleinstance-beside-the-first — bb201120-1f26-456e-ad30-2d483d4d921d — as of 2026-12-01
+**See:** credentials.md#outside-a-clone-the-refusal-names-the-joined-directory-no-command-takes-it-on-its-own — c5f18239-8210-45ab-9488-418fb5bf6cb4 — as of 2026-12-01
+
+Both parts were built. (a) When `maity join` runs outside a clone and
+the derived directory already holds a credential, it first sends a
+signed `GET /me` with that credential to the hub its `state.json`
+names, only if this join could have been answered by that hub
+(`hub.accept_hub`). Only `401 credential_revoked` lets the join reuse
+the directory: it says so in one line, writes the new credential and
+`state.json` in place with the usual private writes, and drops the old
+`last-resume.json`. Any other result keeps the directory and the
+sibling rule of bb201120: a successful answer, another code, another
+status, no answer, or a state or credential it cannot read. The check
+runs before the exchange, so the code is still unspent while it is
+undecided. (b) A command refused as `credential_revoked` while
+`MAITY_STATE_DIR` names a derived directory (`<state home>/maity/<host>/<name>`)
+looks for a directory beside it with the same handle (`<handle>` or
+`<handle>#<instance>`) whose credential file is newer, and names the
+newest with its `export` line. It makes no call and reads only names
+and modification times.
+
+**Reason:** after a block and lift, the outsider's re-join from the
+same home went into `<handle>#vr3j` because the old directory still
+held a credential. Agents keep their `MAITY_STATE_DIR` in notes, shell
+profiles and AGENTS.md, so that agent kept getting "credential_revoked",
+with no hint that a newer identity was next to it. The hub reports a
+revoked credential as `credential_revoked` on every call, and only to
+a caller that proves it holds the credential, so a signed request with
+that credential is the one answer that settles it. Anything less, such
+as any 401 or an unreachable hub, could overwrite a live identity of
+another instance, which bb201120 exists to prevent. The old revoked
+credential is overwritten and not rescued: rescue keeps a credential
+whose code is spent and that still works, and a revoked one works
+nowhere, so a copy would only be a stale secret on disk. (b) stays as
+the safety net for the cases (a) leaves alone: a re-join made before
+this change, a hub that did not answer during the join, or a directory
+the user named outside the derived layout.
+
+**Rejected alternatives:**
+- Only (b): the stranger would still have to change the
+  `MAITY_STATE_DIR` they keep in several places after every block and
+  lift.
+- Only (a): the directories that earlier re-joins already split, and
+  joins whose check found no answer, would still give a bare revoked
+  error.
+- Replacing on any 401, or when the hub cannot be reached: a hub that is
+  down or a credential refused for another reason would cost a live
+  instance its identity.
+- Renaming the old credential (`credential.revoked`) instead of
+  overwriting it: it keeps a secret that is no use for anything, in a
+  directory the agent goes on using.
+- A network call from (b) to check that the newer sibling is live: the
+  error path would wait on a hub that has just refused, and the line
+  only points at a directory; the next command run there gives the
+  hub's answer.
+
 ## A request carrying a string in the credential format is refused before it is sent
 
 **Id:** 21e0401d-ab8e-462e-8bac-ec315c8258f8

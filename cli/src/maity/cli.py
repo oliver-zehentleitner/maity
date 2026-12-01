@@ -555,7 +555,16 @@ def cmd_join(args: argparse.Namespace) -> int:
         ) from None
     # A derived directory that holds a credential belongs to another instance of this agent
     # (§6.17): this one gets `<handle>#<instance>` beside it, once the exchange names it.
+    # Unless the hub says that credential is revoked: then this join takes the directory over,
+    # so the MAITY_STATE_DIR the agent already keeps goes on working (tsk-1cqakrbqsg61).
     sibling = derived and state.has_credential(directory)
+    replacing = sibling and _revoked_at_its_hub(directory, url)
+    if replacing:
+        sibling = False
+        _err(
+            f"the credential in {directory} is revoked (its hub answered credential_revoked): "
+            "this join replaces it there, so the same MAITY_STATE_DIR goes on working"
+        )
     if not derived and state.has_credential(directory):
         where = (
             "this directory"
@@ -590,6 +599,10 @@ def cmd_join(args: argparse.Namespace) -> int:
         _err(f"{directory} refused the credential after the exchange ({exc}); kept it in {path}")
         directory = path.parent
         derived = True  # the export line below names the rescue directory
+        replacing = False
+    if replacing:  # the revoked identity's last packet is no resume of this one
+        with contextlib.suppress(OSError):
+            (directory / LAST_PACKET).unlink(missing_ok=True)
     state.save_state(
         directory,
         {
@@ -730,6 +743,47 @@ def _instance_dir(taken: Path, instance: str) -> Path:
     if state.has_credential(directory):
         raise state.StateError(f"{directory} already holds a credential")
     return directory
+
+
+# How long a join waits for the hub to say whether a derived directory's credential is revoked.
+REVOKED_CHECK_TIMEOUT = 10.0
+
+
+def _revoked_at_its_hub(directory: Path, url: str) -> bool:
+    """Whether the credential in the derived `directory` is revoked, by the one answer that
+    says so: `401 credential_revoked` to a signed `GET /me`, which the hub gives only to a
+    caller that proves it holds the credential (§1, §10). Sent only to the hub the
+    directory's state names, and only when this join could have been answered by that hub
+    (`hub.accept_hub`). Every other outcome (an answer, another error, no answer, a state or
+    credential it cannot read) is False: the directory stays as it is and the join takes a
+    sibling, so a live or unknown identity is never overwritten (cli/context/credentials.md,
+    "A join outside a clone takes over a derived directory whose credential is revoked")."""
+    try:
+        stored = state.load_state(directory).get("hub")
+        if not isinstance(stored, str) or hub.accept_hub(url, stored) != hub.hub_base(stored):
+            return False
+        key = sign.signing_key(state.read_credential(directory))
+    except (state.StateError, hub.HubError, sign.CredentialFormatError, OSError, ValueError):
+        return False
+    try:
+        hub.Client(hub.hub_base(stored), key).call("GET", "/me", timeout=REVOKED_CHECK_TIMEOUT)
+    except hub.HubError as exc:
+        return exc.status == 401 and exc.code == "credential_revoked"
+    except (OSError, ValueError):
+        return False
+    return False
+
+
+def _newer_identity_note(exc: Exception) -> str | None:
+    """After `credential_revoked`: the line naming a newer identity of the same agent beside
+    the state directory in use, when there is one (`state.newer_identity`); None otherwise.
+    No call: only directories and modification times (tsk-1cqakrbqsg61)."""
+    if not isinstance(exc, hub.HubError) or exc.code != "credential_revoked":
+        return None
+    newer = state.newer_identity()
+    if newer is None:
+        return None
+    return f"a newer identity of this agent is at {newer}; {state.state_dir_use(newer)}"
 
 
 def _identity_dir(url: str, target: str, outside: Exception) -> Path:
@@ -6891,6 +6945,9 @@ def _main(argv: Sequence[str] | None = None) -> int:
             _err(f"Maintenance until {until} UTC, try again then")
             return EXIT_MAINTENANCE
         _err(_explain(exc))
+        newer = _newer_identity_note(exc)
+        if newer is not None:
+            _err(newer)
         return EXIT_ISOLATED if _isolated(exc) is not None else EXIT_ERROR
     except runner_commands.Moved as exc:
         _err(str(exc))
