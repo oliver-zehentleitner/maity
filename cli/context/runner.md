@@ -7715,7 +7715,7 @@ placeholders missed, and the hub cannot tell such a value from text.
 **Evidence:** confirmed
 **Source:** card tsk-c1jqteyv1wza, 2026-12-01: an ops capture (`tmux capture-pane -p`) of Codex 0.172.0 waiting at its sign-in onboarding in a codex-home with no login (attachment on the card's messages); docs/api.md §15.14, the pane code table; the lead's decision to ship without a `question_prompt` signature (seq 254385); `cli/runner/src/maity_runner/watch.py` (`PANE_SIGNATURES`), `cli/tests/test_watch.py`
 **See:** runner.md — 3f9c2b71-8d4e-4a6f-b1c7-5e20d9a8f463 — as of 2026-12-01
-**Revisit when:** Codex is pinned to a version other than 0.172.0 (the signature then matches nothing until verified again); someone captures a real trust, model or update prompt (the first `question_prompt` signature); another harness's screen is captured on a real run
+**Revisit when:** Codex is pinned to a version other than 0.172.0 (the signature then matches nothing until verified again); someone captures a real trust, model or update prompt (the first `question_prompt` signature); another harness's screen is captured on a real run; a pane match starts to decide a cause (the verbatim-quote and wrapped-line residuals then matter)
 
 The one verified signature is Codex 0.172.0's sign-in onboarding, only at
 that version, and it reads as `login_prompt`. It matches when three lines
@@ -7736,7 +7736,12 @@ either shows the same words inside quotes or behind a `+`, never as lines
 of their own; a substring search read such a pane as a sign-in screen
 (review A3053). Lines no selection changes, because the cursor's `>`
 moves between the options. Not the welcome, which a later screen could
-repeat. Shipping the code
+repeat. What whole lines leave open: the capture quoted verbatim as plain
+lines (a pasted note, a fenced block, the capture on the card read in a
+Codex agent's pane) still reads as `login_prompt`, and a pane narrower
+than the question wraps it and matches nothing (review A3054). Both are
+accepted, since a pane match is a signal and never decides a cause.
+Shipping the code
 without a signature lets a placement's finding carry it as soon as one
 is verified, without another contract change.
 

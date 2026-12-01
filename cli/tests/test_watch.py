@@ -518,8 +518,10 @@ def test_codex_0172_sign_in_screen_reads_as_login_prompt(tmp_path: Path) -> None
     """The captured screen, through the real matcher: only the pinned version a run verified
     matches. The cursor on another option changes nothing the signature reads."""
     assert codes_on(CODEX_0172_SIGNIN, tmp_path) == ["login_prompt"]
-    assert codes_on(CODEX_0172_SIGNIN, tmp_path, "0.171.0") == []
-    assert codes_on(CODEX_0172_SIGNIN, tmp_path, None) == []
+    # Exactly the verified version: a later patch, a prerelease or a shorter form is another one
+    # (A3054: a prefix-matching gate passed the tests without these).
+    for other in ("0.171.0", "0.172.1", "0.172.0-alpha.1", "0.172", "0.172.0+build", None):
+        assert codes_on(CODEX_0172_SIGNIN, tmp_path, other) == [], other
     moved = CODEX_0172_SIGNIN.replace("> 1.", "  1.").replace("  2.", "> 2.")
     assert codes_on(moved, tmp_path) == ["login_prompt"]
 
