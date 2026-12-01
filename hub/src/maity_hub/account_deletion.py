@@ -544,6 +544,11 @@ def _delete_account(conn: Connection, hub: Settings, human_id: str) -> None:
     org_invitations.withdraw_by_inviter_everywhere(conn, human_id, "inviter_deleted")
     project_names.withdraw_started_by(conn, human_id, "initiator_deleted")
     conn.execute(delete(t.org_member).where(t.org_member.c.human_id == human_id))
+    # A project's block of this person exists for this account alone, and a new account is a
+    # new human: the rows go (§3.1; the lead's ruling of 2026-11-30, seq 249900). A block this
+    # person set on someone else stays, the project's decision, its `blocked_by` resolving to
+    # the deleted account as every actor column does (§2.9).
+    conn.execute(delete(t.outsider_setting).where(t.outsider_setting.c.human_id == human_id))
     _off_restricted_lists(conn, human_id, owned)
     _leave_projects(conn, human_id)
     _forget_confirmations(conn, human_id)

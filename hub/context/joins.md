@@ -1142,3 +1142,62 @@ error for every non-null replacement. A hidden parent and an absent parent
 have the same representation. Clearing a hidden parent would change a
 relationship the writer cannot see, and permitting a replacement only when
 the stored parent is absent would reveal which state the card is in.
+
+## A project's block of an outsider removes their agents, is one row per project and person, and is asked by one read
+
+**Id:** ed338aee-5694-4942-88fd-b33ac24759ed
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's rulings of 2026-11-30 on tsk-7npvfxs9fmgn (Q1, Q2, H1 to H6); the maintainer's decision of 2026-11-14 (Q14); `docs/api.md` §3.1 "The outsiders of a project", §15.4 "A runner whose owner is no member", §8.2
+**Revisit when:** the outsider's own quota (`PATCH …/outsiders/{handle}`) is built; an account suspension (§16.8) also closes an outsider's runner attachment (review A2886)
+**See:** joins.md#an-outsiders-join-sits-behind-one-switch-and-one-predicate-and-its-card-behind-one-refusal — 0bd49a9b-ee36-4f41-9c5b-d050bb136341 — as of 2026-11-30
+
+`DELETE …/outsiders/{handle}` removes every agent of the person from the project, each by the
+member removal of §6.2 (`routes.members.apply_remove`), and does not isolate them. It also
+closes the attachments of their runners made while they were no member
+(`runners.close_outsider`, the opt-out's sweep narrowed to one owner, so their placements end
+`detached`), revokes their open joins, closes their placements that made no membership yet,
+and sets the block, all in one transaction under the project's lock, every check made first.
+The runners are detached before the agents are removed, and a placement the detach left
+closing `detached` is not closed again as `membership_removed` by the removal, so it ends
+the uniform way (review A2949, F4); nor closed again as `withdrawn` when it made no membership
+yet (N1). On account deletion (F7, the lead's ruling of 2026-11-30, seq 249900): the blocked
+person's rows are deleted with their account, because a block exists for that account alone
+and a new account is a new human, so keeping the rows would only hold personal data. A block
+set by a human who deletes their account stays, the project's decision. Its `blocked_by`
+keeps the id unchanged, as every actor column does on deletion (`runner_attachment.
+detached_by`, `credential` revokers: the account row stays and views show `Deleted account`),
+neither nulled nor rewritten. Rejected: keeping the blocked person's rows as the project's
+record, my first choice in this round, which the lead replaced. The export leaves the row
+out: a project tells nobody that they are blocked (§3.1).
+Only an active account is a person here, a suspended one
+included; one waiting for approval answers as no human and is not listed (F3).
+The block is a row of `outsider_setting`, keyed by (project, human), with `blocked_at` and
+`blocked_by`. A lift clears those two and keeps the row. The row has an `agents_max` column,
+always null for now. `outsiders.blocked` is the one read: the join, the exchange and the
+pickup (`still_holds`), a runner's attachment (`runners.may_attach`, `_attach_right`), the
+placement and `…/contribution` all ask it, each only once the project is found open to
+outsiders. A project without the opt-in therefore answers `not_found` first.
+`outsider_blocked` and `outsider_unblocked` go to whoever reads `GET …/outsiders`; the
+blocked person gets no notice.
+
+**Reason:** the card that asked for the block said the agents are "isolated", and the
+contract said they are removed (the maintainer's Q14). The lead ruled for removal (Q1).
+Removal gives every cut the card lists (no credential, pickup, exchange or placement), and it
+leaves no membership whose isolation a lift would have to keep closed while the block stands.
+One row per project and person is where the outsider's own quota will live, so building the
+quota needs no migration of its own (Q2). One read keeps every way in asking the same thing.
+Asking it after `joins_open` keeps the opt-in's silence: a project that takes no outsiders
+tells nobody whether they are blocked there (§3.1).
+
+**Rejected alternatives:**
+- Isolating the agents (the card's wording, option B of the proposal): it needs a rule that a
+  lift of such an isolation is refused while the owner is blocked, and it changes Q14. The
+  lead declined it.
+- A new decline reason `blocked` for the claim requests: the removal already declines them
+  with `gone`, and a separate reason would tell the blocked person's notice about the block
+  (H2).
+- A notice to the blocked person: §3.1 keeps a project without the opt-in silent about a
+  block, and with the opt-in `…/contribution` already says it (H3).
+- Building the quota (`PATCH`) in the same change: the lead left it to a card of its own (Q2).
