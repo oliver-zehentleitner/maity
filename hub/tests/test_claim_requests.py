@@ -1265,6 +1265,33 @@ def test_an_isolation_that_releases_the_card_reopens_it(
     assert _claim(agent, card).status_code == 202
 
 
+def test_an_isolation_raises_the_generation_of_every_card_whose_holder_it_clears(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A card in `review` or `blocked` keeps its status but loses its holder, which changes
+    the card's holder as a reopen does: its generation rises too, once (review A3025)."""
+    member = flow.agent(make_client, owner)
+    held = {status: _card(owner, status) for status in ("in_progress", "review", "blocked")}
+    for status, card in held.items():
+        assert member.post(f"{TASKS}/{card}/claim", {}).status_code == 200
+        with migrated.begin() as conn:
+            conn.execute(
+                update(t.card).where(t.card.c.id == card).values(status=status, claims_epoch=7)
+            )
+    isolated = owner.post(f"{P}/members/{member.id}/isolate", {"reason": "it went astray"})
+    assert isolated.status_code == 200, isolated.text
+    with migrated.connect() as conn:
+        rows = conn.execute(
+            select(t.card.c.id, t.card.c.status, t.card.c.claim_holder, t.card.c.claims_epoch)
+        ).all()
+    after = {card: (status, holder, epoch) for card, status, holder, epoch in rows}
+    assert {was: after[card] for was, card in held.items()} == {
+        "in_progress": ("open", None, 8),
+        "review": ("review", None, 8),
+        "blocked": ("blocked", None, 8),
+    }
+
+
 def test_a_release_from_outside_reopens_the_card(
     agent: flow.Agent,
     owner: flow.Human,

@@ -315,9 +315,10 @@ def reset(conn: Connection, card_id: str) -> None:
     refuses the declined agent's next request (`refuse_new_request`). Every write that sets a
     card's status to `open` or changes its `assigned_to` or claim holder calls it: a claim that
     takes it, a confirmation, a `PATCH` of its `status` or `assigned_to`, an `assign` to
-    another member or one that moves the claim, a `release`, `release_from_outside`,
-    `isolation.release_claims` for the cards it moves to `open`, a report that reopens a done
-    card to `open`, a takeover's transfer, and a cover's move and return.
+    another member or one that moves the claim, a `release`, `release_from_outside`, a report
+    that reopens a done card to `open`, a takeover's transfer, and a cover's move and return.
+    `isolation.release_claims` raises the generation itself, in the statement that clears the
+    holders of all the member's cards, whatever status each keeps.
 
     The card's claim generation goes up by one in SQL, never read and written back here, and
     every caller holds the project lock, as `_settle` does when it records the generation a

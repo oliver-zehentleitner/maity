@@ -48,7 +48,11 @@ class Released(NamedTuple):
 
 def release_claims(conn: Connection, membership_id: int) -> Released:
     """Every open card the member holds goes back to the board (§6.5). Returns those cards,
-    for `tell_released` after the caller's own event."""
+    for `tell_released` after the caller's own event.
+
+    Every card whose holder goes has its claim generation raised in the same statement, the
+    ones that keep `review` or `blocked` too: a changed holder resets as a reopen does
+    (`claim_requests.reset`, review A3025)."""
     held = conn.execute(
         select(t.card.c.id, t.card.c.status).where(cards.open_claims(membership_id))
     ).all()
@@ -62,18 +66,14 @@ def release_claims(conn: Connection, membership_id: int) -> Released:
             claim_since=None,
             lease_until=None,
             status=case((t.card.c.status == "in_progress", "open"), else_=t.card.c.status),
+            claims_epoch=t.card.c.claims_epoch + 1,
             updated_at=clock.now(),
         )
     )
-    released = Released(
+    return Released(
         moved=sorted(card_id for card_id, status in held if status == "in_progress"),
         kept=sorted(card_id for card_id, status in held if status != "in_progress"),
     )
-    from maity_hub import claim_requests  # claim_requests reaches routes, which import this
-
-    for card_id in released.moved:
-        claim_requests.reset(conn, card_id)  # reopened (§6.5)
-    return released
 
 
 def tell_released(conn: Connection, released: Released, actor: Actor | None, project: Any) -> None:
