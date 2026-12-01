@@ -557,27 +557,40 @@ def cmd_join(args: argparse.Namespace) -> int:
     # (§6.17): this one gets `<handle>#<instance>` beside it, once the exchange names it.
     # Unless the hub says that credential is revoked: then this join takes the directory over,
     # so the MAITY_STATE_DIR the agent already keeps goes on working (tsk-1cqakrbqsg61).
-    sibling = derived and state.has_credential(directory)
-    replacing = sibling and _revoked_at_its_hub(directory, url)
+    # The same holds for a MAITY_STATE_DIR that names the very directory this join would
+    # derive (or a `#<instance>` one beside it): the stranger kept the first join's export in
+    # the shell. Any other named directory is never asked about and never overwritten.
+    holds = state.has_credential(directory)
+    named_derived = not derived and holds and _named_like_derived(directory, url, target)
+    probed = _revoked_at_its_hub(directory, url) if holds and (derived or named_derived) else None
+    replacing = probed is not None
+    sibling = derived and holds and not replacing
     if replacing:
-        sibling = False
         _err(
             f"the credential in {directory} is revoked (its hub answered credential_revoked): "
             "this join replaces it there, so the same MAITY_STATE_DIR goes on working"
         )
-    if not derived and state.has_credential(directory):
-        where = (
-            "this directory"
-            if os.environ.get(state.STATE_DIR_ENV)
-            else "this clone (its worktrees share it)"
-        )
+    if not derived and holds and not replacing:
+        named = bool(os.environ.get(state.STATE_DIR_ENV))
+        where = "this directory" if named else "this clone (its worktrees share it)"
+        if named_derived:
+            asked = " Its hub did not answer that this credential is revoked, so it stays as it is."
+        elif named:  # outside the derived layout: never asked about, never overwritten
+            asked = (
+                f" A directory {state.STATE_DIR_ENV} names is never replaced unless a join would "
+                f"derive it; outside a clone, unset {state.STATE_DIR_ENV} and join again to have "
+                "the join pick its own directory and print its export line."
+            )
+        else:
+            asked = ""
         _err(
             f"{where} already holds a session credential ({state.credential_path(directory)})"
-            ". For another instance of this agent, give it a directory of its own and set it "
-            "for this join and every later command "
+            f".{asked} For another instance of this agent, give it a directory of its own and "
+            "set it for this join and every later command "
             f"(`{state.state_dir_example('<agent-handle>-<name>')}`); "
             "for this instance after its session was revoked, delete that file and join again. "
-            "Nothing was sent; the join code still works"
+            f"{'The code was not sent' if named_derived else 'Nothing was sent'}; "
+            "the join code still works"
         )
         return EXIT_ERROR
     if not sibling:
@@ -589,29 +602,17 @@ def cmd_join(args: argparse.Namespace) -> int:
     _warn_other_hubs(url)
     result = hub.exchange(target, code.strip(), client=args.client or hub.CLIENT)
     base = hub.accept_hub(url, result.hub)  # before anything is kept
+    chosen = directory
     try:
-        if sibling:
-            directory = _instance_dir(directory, result.instance)
-            state.prepare_for_join(directory)
-        path = state.write_credential(directory, result.credential)
+        directory, path = _store_joined(
+            directory, result, base, probed, beside=sibling, may_move=derived or named_derived
+        )
     except (state.StateError, OSError) as exc:  # the join is spent: keep the credential
         path = state.rescue_credential(result.credential)
         _err(f"{directory} refused the credential after the exchange ({exc}); kept it in {path}")
         directory = path.parent
-        derived = True  # the export line below names the rescue directory
-        replacing = False
-    if replacing:  # the revoked identity's last packet is no resume of this one
-        with contextlib.suppress(OSError):
-            (directory / LAST_PACKET).unlink(missing_ok=True)
-    state.save_state(
-        directory,
-        {
-            "hub": base,
-            "project": result.project,
-            "member_id": result.member_id,
-            "credential_id": result.credential_id,
-        },
-    )
+        _keep_state(directory, base, result, replaced=False)
+    derived = derived or directory != chosen  # the export line below names where it went
     print(
         f"joined {onboarding.inline(result.project)} as {onboarding.inline(result.member_id)}; "
         f"credential {onboarding.inline(result.credential_id)} "
@@ -749,45 +750,138 @@ def _instance_dir(taken: Path, instance: str) -> Path:
     return directory
 
 
+def _store_joined(
+    directory: Path,
+    result: hub.JoinResult,
+    base: str,
+    probed: str | None,
+    beside: bool,
+    may_move: bool,
+) -> tuple[Path, Path]:
+    """Keep the exchanged credential: in `<handle>#<instance>` beside `directory` when
+    `beside`, else in `directory`. Under that directory's join lock (`state.join_lock`), the
+    last look decides: a directory with no credential takes it; one still holding the
+    credential the hub called revoked (`probed`, its fingerprint) has it replaced, with
+    `state.json` written and the revoked identity's packets dropped under the same lock.
+    Anything else is another join's credential, which stays: the new one goes beside it when
+    `may_move` (a derived directory), else the StateError makes the caller rescue it. Returns
+    the directory and the credential's path (review 3zuk of #2324, tsk-1cqakrbqsg61)."""
+    if beside:
+        directory = _instance_dir(directory, result.instance)
+        state.prepare_for_join(directory)
+    with state.join_lock(directory):
+        taken = state.has_credential(directory)
+        replaced = (
+            probed is not None and taken and state.credential_fingerprint(directory) == probed
+        )
+        if replaced or not taken:
+            path = state.write_credential(directory, result.credential)
+            _keep_state(directory, base, result, replaced=replaced)
+            return directory, path
+    if beside or not may_move:
+        raise state.StateError(f"another join stored a credential in {directory} meanwhile")
+    _err(
+        f"{directory} changed during this join (another join wrote it): it stays as it is, "
+        "and this credential goes beside it"
+    )
+    return _store_joined(directory, result, base, None, beside=True, may_move=False)
+
+
+def _keep_state(directory: Path, base: str, result: hub.JoinResult, replaced: bool) -> None:
+    """`state.json` for the new credential; after a replacement, without the revoked
+    identity's last packet and outage, which are none of this one's."""
+    if replaced:
+        for name in (LAST_PACKET, OUTAGE_FILE):
+            with contextlib.suppress(OSError):
+                (directory / name).unlink(missing_ok=True)
+    state.save_state(
+        directory,
+        {
+            "hub": base,
+            "project": result.project,
+            "member_id": result.member_id,
+            "credential_id": result.credential_id,
+        },
+    )
+
+
+def _named_like_derived(directory: Path, url: str, target: str) -> bool:
+    """Whether `directory`, which MAITY_STATE_DIR names, is one this join would derive itself:
+    `<state home>/maity/<this join's host>/<handle>` or `…/<handle>#<instance>`, with the
+    handle the join page names (`_identity_dir`) and no link at any level below the state
+    home (`state.named_identity_dir`). Only such a directory is asked about; any other named
+    directory, or a page that cannot be read, keeps the refusal (lotse seq 252831 on
+    tsk-1cqakrbqsg61, cli/context/credentials.md)."""
+    if state.named_identity_dir() != directory:
+        return False
+    host = urllib.parse.urlsplit(hub.hub_base(url)).netloc.lower()
+    if directory.parent.name != state.host_dir(host):
+        return False
+    try:
+        found = _PAGE_HANDLE.search(hub.get_text(target))
+    except hub.HubError:
+        return False
+    if found is None:
+        return False
+    handle, name = found.group(1), directory.name
+    if name == handle:
+        return True
+    return name.startswith(f"{handle}#") and bool(_INSTANCE.fullmatch(name[len(handle) + 1 :]))
+
+
 # How long a join waits for the hub to say whether a derived directory's credential is revoked.
 REVOKED_CHECK_TIMEOUT = 10.0
 
 
-def _revoked_at_its_hub(directory: Path, url: str) -> bool:
-    """Whether the credential in the derived `directory` is revoked, by the one answer that
-    says so: `401 credential_revoked` to a signed `GET /me`, which the hub gives only to a
-    caller that proves it holds the credential (§1, §10). Sent only to the hub the
-    directory's state names, and only when this join could have been answered by that hub
-    (`hub.accept_hub`). Every other outcome (an answer, another error, no answer, a state or
-    credential it cannot read) is False: the directory stays as it is and the join takes a
-    sibling, so a live or unknown identity is never overwritten (cli/context/credentials.md,
-    "A join outside a clone takes over a derived directory whose credential is revoked")."""
+def _revoked_at_its_hub(directory: Path, url: str) -> str | None:
+    """The fingerprint (`state.credential_fingerprint`) of the credential in the derived
+    `directory` when it is revoked, by the one answer that says so: `401 credential_revoked`
+    to a signed `GET /me`, which the hub gives only to a caller that proves it holds the
+    credential (§1, §10). Sent only to the hub the directory's state names, and only when
+    this join could have been answered by that hub (`hub.accept_hub`, compared by origin).
+    Every other outcome (an answer, another error, no answer, a state or credential it
+    cannot read, a file that changed while it was read) is None: the directory stays as it
+    is and the join takes a sibling, so a live or unknown identity is never overwritten. The
+    caller compares the fingerprint again right before it replaces the file
+    (cli/context/credentials.md, "A join outside a clone takes over a derived directory
+    whose credential is revoked")."""
     try:
         stored = state.load_state(directory).get("hub")
-        if not isinstance(stored, str) or hub.accept_hub(url, stored) != hub.hub_base(stored):
-            return False
+        if not isinstance(stored, str) or not stored.strip():
+            return None
+        base = hub.accept_hub(url, stored)  # lowercase, no trailing dot, as a join stores it
+        if not hub.same_origin(base, stored):
+            return None
+        probed = state.credential_fingerprint(directory)
         key = sign.signing_key(state.read_credential(directory))
+        if probed is None or state.credential_fingerprint(directory) != probed:
+            return None
     except (state.StateError, hub.HubError, sign.CredentialFormatError, OSError, ValueError):
-        return False
+        return None
     try:
-        hub.Client(hub.hub_base(stored), key).call("GET", "/me", timeout=REVOKED_CHECK_TIMEOUT)
+        hub.Client(base, key).call("GET", "/me", timeout=REVOKED_CHECK_TIMEOUT)
     except hub.HubError as exc:
-        return exc.status == 401 and exc.code == "credential_revoked"
+        return probed if exc.status == 401 and exc.code == "credential_revoked" else None
     except (OSError, ValueError):
-        return False
-    return False
+        return None
+    return None
 
 
 def _newer_identity_note(exc: Exception) -> str | None:
     """After `credential_revoked`: the line naming a newer identity of the same agent beside
     the state directory in use, when there is one (`state.newer_identity`); None otherwise.
     No call: only directories and modification times (tsk-1cqakrbqsg61)."""
-    if not isinstance(exc, hub.HubError) or exc.code != "credential_revoked":
+    if not isinstance(exc, hub.HubError) or exc.status != 401:
+        return None
+    if exc.code != "credential_revoked":
         return None
     newer = state.newer_identity()
     if newer is None:
         return None
-    return f"a newer identity of this agent is at {newer}; {state.state_dir_use(newer)}"
+    # One line, whatever a local directory name holds: a line break in it shows as `\n`.
+    return onboarding.inline(
+        f"a newer identity of this agent is at {newer}; {state.state_dir_use(newer)}"
+    )
 
 
 def _identity_dir(url: str, target: str, outside: Exception) -> Path:

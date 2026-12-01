@@ -1,10 +1,14 @@
 ### Changed
 
 - cli: a `maity join` outside a clone whose derived directory holds a credential the hub answers
-  `401 credential_revoked` for (a signed `GET /me`) replaces it in that directory, so a re-join
-  after a block and lift keeps the `MAITY_STATE_DIR` the agent already uses; any other answer, or
-  none, keeps the directory and puts the new credential beside it as `<handle>#<instance>`, as
-  before (tsk-1cqakrbqsg61).
+  `401 credential_revoked` for (a signed `GET /me`) replaces it in that directory, also when
+  `MAITY_STATE_DIR` is still exported to exactly that directory, so a re-join after a block and
+  lift keeps the `MAITY_STATE_DIR` the agent already uses; any other answer, or none, keeps the
+  directory: a derived one gets the new credential beside it as `<handle>#<instance>`, a named one
+  refuses as before. Every join now takes an exclusive lock (`join.lock` in its state directory)
+  for its last look and its writes; a credential another join wrote meanwhile stays, and the new
+  one goes beside it (a derived directory) or to a rescued directory (a clone's or a named one). A
+  `MAITY_STATE_DIR` naming any other directory is never asked about (tsk-1cqakrbqsg61).
 
 ### Added
 

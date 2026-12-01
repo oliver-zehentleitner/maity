@@ -21,7 +21,7 @@ import fakehub
 import pytest
 from test_onboarding import packet
 
-from maity import cli, onboarding, pointer, state
+from maity import cli, hub, onboarding, pointer, state
 
 P = "/api/v1/projects/oliver/maity"
 
@@ -239,6 +239,7 @@ def test_a_rejoin_after_revoke_from_the_same_home_replaces_the_revoked_directory
     `agent-b#vr3j`, and the MAITY_STATE_DIR the agent kept went on answering revoked."""
     directory = _first_join(outside, fake, monkeypatch)
     state.save_state(directory, {"old": True}, name=cli.LAST_PACKET)
+    state.save_state(directory, {"old": True}, name=cli.OUTAGE_FILE)
     fake.routes[("GET", "/api/v1/me")] = _revoked
     capsys.readouterr()
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
@@ -247,6 +248,7 @@ def test_a_rejoin_after_revoke_from_the_same_home_replaces_the_revoked_directory
     assert not directory.with_name("agent-b#vr3j").exists()
     assert state.load_state(directory)["credential_id"] == "crd-b-0009"
     assert not (directory / cli.LAST_PACKET).exists()
+    assert not (directory / cli.OUTAGE_FILE).exists()  # review 9bnr, minor 4
     assert f"the credential in {directory} is revoked" in err
     assert state.state_dir_line(directory) in err.splitlines()[-2]
     checks = [s for s in fake.signed() if s.path == "/api/v1/me"]
@@ -274,7 +276,16 @@ def _down(seen: fakehub.Seen) -> tuple[Any, ...]:
 
 @pytest.mark.parametrize(
     "answer",
-    [_live, _unauthenticated, _revoked_on_another_status, _down, None, "unreached", "other host"],
+    [
+        _live,
+        _unauthenticated,
+        _revoked_on_another_status,
+        _down,
+        None,
+        "unreached",
+        "other host",
+        "redirect",
+    ],
 )
 def test_a_rejoin_keeps_a_directory_not_known_to_be_revoked_and_takes_a_sibling(
     outside: Path,
@@ -295,6 +306,9 @@ def test_a_rejoin_keeps_a_directory_not_known_to_be_revoked_and_takes_a_sibling(
     elif answer == "other host":  # never a hub this join could be answered by: no call at all
         state.save_state(directory, {**kept, "hub": fake.url.replace("127.0.0.1", "localhost")})
         fake.routes[("GET", "/api/v1/me")] = _revoked
+    elif answer == "redirect":  # never followed: the signed request goes nowhere else
+        fake.redirects["/api/v1/me"] = f"{fake.url}/api/v1/moved"
+        fake.routes[("GET", "/api/v1/moved")] = _revoked
     capsys.readouterr()
     line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
     assert cli.main(line) == cli.EXIT_OK
@@ -306,6 +320,294 @@ def test_a_rejoin_keeps_a_directory_not_known_to_be_revoked_and_takes_a_sibling(
     assert state.state_dir_line(sibling) in err
     if answer == "other host":
         assert not [s for s in fake.seen if s.path == "/api/v1/me"]
+    if answer == "redirect":
+        assert [s for s in fake.seen if s.path == "/api/v1/me"]
+        assert not [s for s in fake.seen if s.path == "/api/v1/moved"]
+
+
+@pytest.mark.parametrize("exported", [False, True])
+def test_a_live_credential_written_during_the_exchange_survives_and_this_one_goes_beside_it(
+    outside: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    exported: bool,
+) -> None:
+    """Review 9bnr of #2324, blocking 1: two joins both found the directory revoked; the one
+    whose exchange came back last overwrote the live credential the other had just written.
+    The revoked credential is compared again right before the file is replaced."""
+    directory = _first_join(outside, fake, monkeypatch)
+    if exported:
+        monkeypatch.setenv("MAITY_STATE_DIR", str(directory))
+    fake.routes[("GET", "/api/v1/me")] = _revoked
+    live = "mty1.cred-live.0123456789abcdef0123456789abcdef"
+    exchange = hub.exchange
+
+    def racing(*args: Any, **kwargs: Any) -> Any:
+        result = exchange(*args, **kwargs)
+        # The other join, done while this one's exchange was on the wire.
+        state.write_credential(directory, state.Secret(live))
+        state.save_state(directory, {"hub": fake.url, "credential_id": "crd-live"})
+        return result
+
+    monkeypatch.setattr(hub, "exchange", racing)
+    capsys.readouterr()
+    line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
+    assert cli.main(line) == cli.EXIT_OK
+    err = capsys.readouterr().err
+    assert state.credential_path(directory).read_text() == live
+    assert state.load_state(directory)["credential_id"] == "crd-live"
+    sibling = directory.with_name("agent-b#vr3j")
+    assert state.load_state(sibling)["credential_id"] == "crd-b-0009"
+    assert state.credential_path(sibling).read_text() == fakehub.CREDENTIAL
+    assert f"{directory} changed during this join" in err
+    assert state.state_dir_line(sibling) in err
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="flock: POSIX; msvcrt.locking on Windows")
+def test_the_last_check_and_every_write_happen_under_the_join_lock(
+    outside: Path,
+    fake: fakehub.FakeHub,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 3zuk of #2324: between the last check and the write, no other join can get in.
+    A competing join that tries to take the lock right before each write finds it held."""
+    import fcntl
+
+    directory = _first_join(outside, fake, monkeypatch)
+    fake.routes[("GET", "/api/v1/me")] = _revoked
+    held: list[str] = []
+
+    def locked_out(name: str) -> None:
+        fd = os.open(directory / state.JOIN_LOCK_FILE, os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            held.append(name)
+        else:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+    for name in ("write_credential", "save_state"):
+        original = getattr(state, name)
+
+        def wrapped(*args: Any, _name: str = name, _original: Any = original, **kw: Any) -> Any:
+            if args[0] == directory and kw.get("name") is None:
+                locked_out(_name)
+            return _original(*args, **kw)
+
+        monkeypatch.setattr(state, name, wrapped)
+    line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
+    assert cli.main(line) == cli.EXIT_OK
+    assert held == ["write_credential", "save_state"]
+    assert state.load_state(directory)["credential_id"] == "crd-b-0009"
+
+
+@pytest.mark.parametrize("exported", [False, True])
+def test_a_join_that_holds_the_lock_keeps_its_credential_and_this_one_goes_beside(
+    outside: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    exported: bool,
+) -> None:
+    """A second join holds the directory's lock while this one comes to write: this one waits,
+    then finds that join's live credential and state, keeps both, and goes beside them."""
+    import threading
+
+    directory = _first_join(outside, fake, monkeypatch)
+    if exported:
+        monkeypatch.setenv("MAITY_STATE_DIR", str(directory))
+    fake.routes[("GET", "/api/v1/me")] = _revoked
+    live = "mty1.cred-live.0123456789abcdef0123456789abcdef"
+    exchange = hub.exchange
+    taken, release = threading.Event(), threading.Event()
+
+    def other_join() -> None:
+        with state.join_lock(directory):
+            taken.set()
+            release.wait(5)
+            state.write_credential(directory, state.Secret(live))
+            state.save_state(directory, {"hub": fake.url, "credential_id": "crd-live"})
+
+    def racing(*args: Any, **kwargs: Any) -> Any:
+        result = exchange(*args, **kwargs)
+        threading.Thread(target=other_join, daemon=True).start()
+        taken.wait(5)
+        threading.Timer(0.3, release.set).start()  # this join reaches the lock meanwhile
+        return result
+
+    monkeypatch.setattr(hub, "exchange", racing)
+    capsys.readouterr()
+    line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
+    assert cli.main(line) == cli.EXIT_OK
+    assert state.credential_path(directory).read_text() == live
+    assert state.load_state(directory)["credential_id"] == "crd-live"
+    sibling = directory.with_name("agent-b#vr3j")
+    assert state.credential_path(sibling).read_text() == fakehub.CREDENTIAL
+    assert state.load_state(sibling)["credential_id"] == "crd-b-0009"
+    assert state.state_dir_line(sibling) in capsys.readouterr().err
+
+
+def test_a_named_directory_another_join_took_meanwhile_rescues_this_credential(
+    outside: Path,
+    tmp_path: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fresh directory the user named, written by another join during the exchange: no
+    sibling in a layout nobody chose, so this spent credential is rescued and both live."""
+    named = tmp_path / "named"
+    monkeypatch.setenv("MAITY_STATE_DIR", str(named))
+    live = "mty1.cred-live.0123456789abcdef0123456789abcdef"
+    exchange = hub.exchange
+
+    def racing(*args: Any, **kwargs: Any) -> Any:
+        result = exchange(*args, **kwargs)
+        state.write_credential(named, state.Secret(live))
+        return result
+
+    monkeypatch.setattr(hub, "exchange", racing)
+    line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
+    assert cli.main(line) == cli.EXIT_OK
+    err = capsys.readouterr().err
+    assert state.credential_path(named).read_text() == live
+    assert "another join stored a credential" in err and "kept it in" in err
+    rescued = [p for p in outside.glob("rescued-*") if state.has_credential(p)]
+    assert len(rescued) == 1
+    assert state.credential_path(rescued[0]).read_text() == fakehub.CREDENTIAL
+    assert state.load_state(rescued[0])["credential_id"] == fakehub.CREDENTIAL_ID
+
+
+def test_a_rejoin_with_the_revoked_directory_still_exported_replaces_it(
+    outside: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The stranger's exact case (lotse seq 252831): the shell kept the first join's export,
+    so MAITY_STATE_DIR names the derived directory. It is asked about and reused like one
+    the join derives itself."""
+    directory = _first_join(outside, fake, monkeypatch)
+    monkeypatch.setenv("MAITY_STATE_DIR", str(directory))
+    fake.routes[("GET", "/api/v1/me")] = _revoked
+    capsys.readouterr()
+    line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
+    assert cli.main(line) == cli.EXIT_OK
+    err = capsys.readouterr().err
+    assert f"the credential in {directory} is revoked" in err
+    assert state.load_state(directory)["credential_id"] == "crd-b-0009"
+    assert not directory.with_name("agent-b#vr3j").exists()
+    assert len([s for s in fake.signed() if s.path == "/api/v1/me"]) == 1
+
+
+@pytest.mark.parametrize("answer", [_live, _down])
+def test_an_exported_derived_directory_not_known_revoked_is_refused_as_before(
+    outside: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    answer: Any,
+) -> None:
+    """A named directory is never given a sibling or overwritten on a doubt: the refusal of
+    before, the code unused, so the same line works once the agent has decided."""
+    directory = _first_join(outside, fake, monkeypatch)
+    before = state.credential_path(directory).read_bytes()
+    monkeypatch.setenv("MAITY_STATE_DIR", str(directory))
+    fake.routes[("GET", "/api/v1/me")] = answer
+    capsys.readouterr()
+    line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
+    assert cli.main(line) == cli.EXIT_ERROR
+    err = capsys.readouterr().err
+    assert "did not answer that this credential is revoked" in err
+    assert "already holds a session credential" in err
+    assert state.credential_path(directory).read_bytes() == before
+    assert not fake.join_used and not directory.with_name("agent-b#vr3j").exists()
+
+
+@pytest.mark.parametrize("where", ["elsewhere", "other host", "other handle", "linked host"])
+def test_an_exported_directory_the_join_would_not_derive_is_never_asked_about(
+    outside: Path,
+    tmp_path: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    where: str,
+) -> None:
+    """Only `<state home>/maity/<this hub's host>/<handle>[#<instance>]`, with no link below
+    the state home: any other named directory keeps the refusal, without a call."""
+    directory = _first_join(outside, fake, monkeypatch)
+    if where == "linked host":
+        if sys.platform == "win32":
+            pytest.skip("links need privileges on Windows")
+        moved = tmp_path / "moved"
+        directory.parent.rename(moved)
+        directory.parent.symlink_to(moved)
+        named = directory
+    else:
+        named = {
+            "elsewhere": tmp_path / "elsewhere" / "agent-b",
+            "other host": outside / "other.example" / "agent-b",
+            "other handle": directory.with_name("agent-c"),
+        }[where]
+        named.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        directory.rename(named)
+    monkeypatch.setenv("MAITY_STATE_DIR", str(named))
+    fake.routes[("GET", "/api/v1/me")] = _revoked
+    capsys.readouterr()
+    line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
+    assert cli.main(line) == cli.EXIT_ERROR
+    err = capsys.readouterr().err
+    assert "already holds a session credential" in err and "is revoked" not in err
+    assert "unset MAITY_STATE_DIR and join again" in err  # the truthful way out (3zuk)
+    assert not [s for s in fake.seen if s.path == "/api/v1/me"]
+    assert not fake.join_used
+
+
+def test_a_failed_exchange_leaves_a_revoked_directory_as_it_was(
+    outside: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    directory = _first_join(outside, fake, monkeypatch)
+    state.save_state(directory, {"old": True}, name=cli.LAST_PACKET)
+    before = (state.credential_path(directory).read_bytes(), state.load_state(directory))
+    fake.routes[("GET", "/api/v1/me")] = _revoked
+    fake.join_error = (403, "code_invalid")
+    line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
+    assert cli.main(line) != cli.EXIT_OK
+    assert (state.credential_path(directory).read_bytes(), state.load_state(directory)) == before
+    assert (directory / cli.LAST_PACKET).exists()
+    assert not directory.with_name("agent-b#vr3j").exists()
+
+
+def test_a_stored_hub_in_capitals_is_the_same_hub(
+    outside: Path, fake: fakehub.FakeHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 9bnr, minor 2: `accept_hub` lowercases, the stored URL may not be; compared by
+    origin, and the check goes to the normalized URL."""
+    directory = _first_join(outside, fake, monkeypatch)
+    upper = fake.url.replace("127.0.0.1", "LOCALHOST")
+    state.save_state(directory, {**state.load_state(directory), "hub": upper})
+    fake.routes[("GET", "/api/v1/me")] = _revoked
+    url = f"{fake.url.replace('127.0.0.1', 'localhost')}/join/{fakehub.TOKEN}"
+    probed = cli._revoked_at_its_hub(directory, url)
+    assert probed == state.credential_fingerprint(directory) and probed is not None
+    assert [s for s in fake.signed() if s.path == "/api/v1/me"]
+
+
+def test_a_fingerprint_is_none_for_a_link_or_nothing(outside: Path, tmp_path: Path) -> None:
+    directory = _identity(outside, "hub.example", "agent-b")
+    assert state.credential_fingerprint(directory) is not None
+    assert state.credential_fingerprint(outside / "hub.example" / "none") is None
+    if sys.platform != "win32":
+        linked = _identity(outside, "hub.example", "agent-b#k7mq")
+        state.credential_path(linked).unlink()
+        state.credential_path(linked).symlink_to(state.credential_path(directory))
+        assert state.credential_fingerprint(linked) is None
 
 
 def _identity_on(fake: fakehub.FakeHub, directory: Path, made: int) -> Path:
@@ -351,6 +653,39 @@ def test_the_revoked_message_names_a_newer_sibling_of_the_same_handle(
         newer = host / named
         note = f"maity: a newer identity of this agent is at {newer}; {state.state_dir_use(newer)}"
         assert note in err.splitlines()
+
+
+def test_the_revoked_hint_from_an_instance_names_the_plain_handle(
+    outside: Path, fake: fakehub.FakeHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = outside / state.host_dir(fake.url.removeprefix("http://"))
+    second = 1_000_000_000_000_000_000
+    current = _identity_on(fake, host / "agent-b#vr3j", second)
+    newer = _identity_on(fake, host / "agent-b", second + 60_000_000_000)
+    monkeypatch.setenv("MAITY_STATE_DIR", str(current))
+    assert state.newer_identity() == newer
+    revoked = hub.HubError("revoked", code="credential_revoked", status=401)
+    assert cli._newer_identity_note(revoked) is not None
+    other_status = hub.HubError("revoked", code="credential_revoked", status=403)
+    assert cli._newer_identity_note(other_status) is None  # review 9bnr, minor 3
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a line break and a link in a name")
+def test_the_revoked_hint_stays_one_line_and_a_linked_current_is_none(
+    outside: Path, fake: fakehub.FakeHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 9bnr, minor 3: a line break in a local directory name shows as `\\n`; a current
+    directory whose credential is a link has no newer identity (nothing is followed)."""
+    host = outside / state.host_dir(fake.url.removeprefix("http://"))
+    second = 1_000_000_000_000_000_000
+    current = _identity_on(fake, host / "agent-b", second)
+    _identity_on(fake, host / "agent-b#vr\nj", second + 60_000_000_000)
+    monkeypatch.setenv("MAITY_STATE_DIR", str(current))
+    note = cli._newer_identity_note(hub.HubError("revoked", code="credential_revoked", status=401))
+    assert note is not None and "\n" not in note and "agent-b#vr\\nj" in note
+    state.credential_path(current).unlink()
+    state.credential_path(current).symlink_to(state.credential_path(host / "agent-b#vr\nj"))
+    assert state.newer_identity() is None
 
 
 def test_the_revoked_message_in_a_clone_names_no_sibling(

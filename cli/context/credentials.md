@@ -402,7 +402,7 @@ directory.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** stranger run 2, finding 5 (seq 252555), on the card tsk-1cqakrbqsg61, which offered a takeover of the revoked directory and a pointer from the revoked error and asked for a choice; `docs/api.md` §10 ("A revoked credential answers `credential_revoked` (401) on every call") and the error table of §1 (revoked is reported only after the caller proved possession)
+**Source:** stranger run 2, finding 5 (seq 252555), on the card tsk-1cqakrbqsg61, which offered a takeover of the revoked directory and a pointer from the revoked error and asked for a choice; `docs/api.md` §10 ("A revoked credential answers `credential_revoked` (401) on every call") and the error table of §1 (revoked is reported only after the caller proved possession); reviews of #2324 (9bnr, the race across the exchange, reproduced; A3011, the exported directory) and the project lead's decision on the exported directory (seq 252831)
 **Revisit when:** the hub can bring back a revoked credential, a cheaper or more exact check than `GET /me` names a credential's revocation, or the CLI keeps several instances in one state directory
 **See:** credentials.md#another-instance-of-an-agent-joined-outside-a-clone-gets-handleinstance-beside-the-first — bb201120-1f26-456e-ad30-2d483d4d921d — as of 2026-12-01
 **See:** credentials.md#outside-a-clone-the-refusal-names-the-joined-directory-no-command-takes-it-on-its-own — c5f18239-8210-45ab-9488-418fb5bf6cb4 — as of 2026-12-01
@@ -414,7 +414,7 @@ names, only if this join could have been answered by that hub
 (`hub.accept_hub`). Only `401 credential_revoked` lets the join reuse
 the directory: it says so in one line, writes the new credential and
 `state.json` in place with the usual private writes, and drops the old
-`last-resume.json`. Any other result keeps the directory and the
+`last-resume.json` and `outage.json`. Any other result keeps the directory and the
 sibling rule of bb201120: a successful answer, another code, another
 status, no answer, or a state or credential it cannot read. The check
 runs before the exchange, so the code is still unspent while it is
@@ -441,6 +441,85 @@ nowhere, so a copy would only be a stale secret on disk. (b) stays as
 the safety net for the cases (a) leaves alone: a re-join made before
 this change, a hub that did not answer during the join, or a directory
 the user named outside the derived layout.
+
+**The race across the exchange:** the check and the write are a
+network round trip apart (the exchange spends the code in between).
+Two joins that both found the directory revoked would both replace it,
+and the slower one would overwrite the live credential the faster one
+had just written: a spent code's working credential lost, two
+instances on one directory (review 9bnr of #2324, reproduced). So the
+check returns the SHA-256 of the credential file's bytes it proved
+revoked (read without following a link, as a regular file, and read
+again after the signing key was taken so the proof is about those
+bytes). After the exchange, every join, on every path (the
+replacement, a fresh derived directory, a sibling, a clone's or named
+directory), takes an exclusive lock on `join.lock` inside the target
+directory (`state.join_lock`: made 0600 without following a link,
+`flock` on POSIX, `msvcrt.locking` on Windows) and under it looks a
+last time and writes the credential, `state.json` and the dropped
+packets. An empty directory takes the credential; one still holding
+the bytes the hub called revoked is replaced; anything else is another
+join's live credential and stays: from a derived directory the new
+credential goes to `<handle>#<instance>` beside it, from a clone's or a
+named one (no sibling layout the user chose) it is rescued
+(`rescue_credential`), so both spent codes' credentials live (review
+3zuk of #2324, which found the re-read alone left a check-then-replace
+window). The lock is taken only after the exchange, never across the
+network, and the file is never removed, so a killed join leaves
+nothing to clean up. A writer that takes no lock (a join from an older
+CLI, a hand-run `curl -o` from the join page) is not held off; the
+re-read still catches it when it wrote during the exchange. On
+Windows `msvcrt.locking` gives up after about ten seconds, and the
+credential is then rescued. The comparison also takes the stored hub
+by origin (`hub.same_origin`): `accept_hub` lowercases, and a stored
+URL in capitals was a false mismatch.
+
+**A `MAITY_STATE_DIR` that names a derived directory:** the stranger of
+run 2 had the first join's `export` still set, so the join resolved the
+named directory, never derived one, and refused before the check: (a)
+did not reach the case it was built for (review A3011 of #2324; decided
+by the project lead, seq 252831). So the check also runs when the
+variable names exactly the directory this join would derive:
+`<state home>/maity/<this join's host>/<handle>` or `…#<instance>`,
+the handle the join page names, and no link at the directory, its host
+directory or `maity/` (`state.named_identity_dir`). The probe, the
+`accept_hub` check and the re-read before the write are the same. When
+the answer is anything but revoked, a named directory keeps the
+refusal it had (the code stays unspent) instead of getting a sibling:
+the agent named that directory, so a doubt about it is better answered
+by a person (or `maity resume` for the same instance) than by a new
+identity in a directory nobody exported; a hub that was down can be
+asked again with the same line. Only the race fallback, after the code
+is spent, puts the credential beside it.
+
+**Rejected alternatives for a named directory:**
+- Docs only (unset the variable for the re-join): the agent was told by
+  the first join to export it, and the stranger did; the original case
+  stays unsolved.
+- The check for every named directory: a directory the user chose by
+  hand, a clone's, or one reached through a link is outside the layout
+  the CLI owns, and the boundary of bb201120 (a named directory is the
+  user's) stays.
+- Accepting a named derived directory of another host or handle: it is
+  no directory this join would make, so it is not this identity's.
+
+**Rejected alternatives for the race:**
+- The re-read alone, without a lock (the first fix round): it closes
+  the round-trip window that was reproduced, but between the last read
+  and the `os.replace` another join could still write, and a fresh
+  directory two joins prepared at once had no check at all.
+- A lock held from the `GET /me` check through the exchange: every
+  other join of that agent would wait on two network round trips, and
+  the fingerprint already covers the time the lock is not held.
+- A lock file beside the directory (`<name>.lock` in the host
+  directory): for a named or clone directory it would put a file into
+  a directory that is not the CLI's.
+- Comparing the `credential_id` in `state.json` instead of the file:
+  the join writes the credential before `state.json`, so a concurrent
+  join's credential can sit beside the old `state.json` for a moment,
+  and the credential file is what gets overwritten.
+- Failing the join on a change: the code is spent by then, so refusing
+  would lose this credential too; the sibling keeps both.
 
 **Rejected alternatives:**
 - Only (b): the stranger would still have to change the

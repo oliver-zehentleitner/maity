@@ -318,13 +318,22 @@ the packet itself, complete.
   refuses unless `MAITY_STATE_DIR` names a directory; the refusal names
   the directory a join outside a clone used (all of them when there are
   several), never using one on its own.
-- A join outside a clone whose directory already holds a credential asks
-  the hub about it first (`GET /me`, signed with that credential). Only
+- A join outside a clone whose derived directory already holds a
+  credential asks the hub about it first (`GET /me`, signed with that
+  credential); so does a join whose `MAITY_STATE_DIR` names exactly such
+  a directory (`<state home>/maity/<this hub's host>/<handle>` or
+  `…/<handle>#<instance>`, the handle the join page names, no link below
+  the state home), as when the first join's export is still set. Only
   `401 credential_revoked` lets the join replace it in that directory,
   so a re-join after a revoke keeps the `MAITY_STATE_DIR` the agent
-  already uses. Every other answer, or none, keeps the directory as it is
-  and puts the new credential beside it as `<handle>#<instance>` (another
-  instance). A command refused as `credential_revoked` in such a
+  already uses. Every join takes `join.lock` in its directory (an
+  exclusive lock, kept as an empty file) for its last look and its
+  writes, so a credential another join wrote meanwhile stays: the new
+  one goes beside a derived directory, or to a rescued one. Every other answer,
+  or none, keeps the directory as it is: a derived one gets the new
+  credential beside it as `<handle>#<instance>` (another instance), a
+  named one refuses before the exchange. A `MAITY_STATE_DIR` that names
+  any other directory is never asked about and never overwritten. A command refused as `credential_revoked` in such a
   directory names a newer sibling of the same handle, when one exists,
   with its `export` line; it looks only at the files, without a call.
 - The credential sits inside the Git directory, so Git never tracks it
