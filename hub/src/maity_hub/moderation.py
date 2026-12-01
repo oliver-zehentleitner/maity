@@ -366,12 +366,14 @@ def suspend_org(conn: Connection, org_id: str, report: Any, note: str | None) ->
     )
     conn.execute(update(t.org).where(t.org.c.id == org_id).values(public_page="off"))
     project_names.withdraw_into(conn, org_id, reason)
-    # Its open invitations end, as on deletion: none settles while the hold stands, and a
-    # lifting restores none (§6.26). `settle` refuses a `go` that slips past this.
-    org_invitations.withdraw_all(conn, org_id, "org_suspended")
     for project in org_projects.projects_of(conn, org_id):
         if project.state != "archived":
             archive_by_moderation(conn, project.id, reason, by)
+    # Its open invitations end, as on deletion: none settles while the hold stands, and a
+    # lifting restores none (§6.26). `settle` refuses a `go` that slips past this. After the
+    # archive loop, still under the organisation's lock: the withdrawal's account record locks
+    # the invitee's human row, which project work takes after the project's.
+    org_invitations.withdraw_all(conn, org_id, "org_suspended")
     public_projects.touch_of_org(conn, org_id)  # none of its projects has a page now (§16.9)
     return org_projects.owners_of(conn, org_id)
 

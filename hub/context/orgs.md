@@ -426,7 +426,11 @@ lifting the hold reopens none. `settle` also refuses a `go` while the hold stand
 `forbidden` / `moderation_hold` that `create` gives, after the stale checks and before the
 invitee's own suspension; the request stays open. Since `settle` takes the same row lock, no `go`
 races the withdrawal: the refusal is a backstop for an invitation that is open under a hold
-anyway (one opened before this rule, or by a future path).
+anyway (one opened before this rule, or by a future path). The withdrawal runs after the
+archive loop: it writes the invitee's account record, which locks their human row, and
+project work takes the project before the human (reports.md, the suspension's lock order), so
+an invitation by handle to the same person in one of the organisation's projects could
+otherwise deadlock with the suspension (review A3058, from the code path; no PostgreSQL run).
 
 **Reason:** an invitation that survived a suspension let a `go` after it add a member, and an
 `owner` with seats in every project of the organisation, to an organisation a moderator had

@@ -342,6 +342,28 @@ def test_a_suspension_withdraws_the_open_invitations_and_a_lifting_restores_none
     _no_owner_seat(world, migrated)
 
 
+def test_a_suspension_archives_its_projects_before_it_touches_an_invitees_row(
+    world: dict[str, Any], migrated: Engine
+) -> None:
+    """The order project work takes, project before human (hub/context/reports.md): the
+    withdrawal writes the invitee's account record, which locks their human row, so it comes
+    after the archive loop has locked the organisation's projects (review A3058, S188). Before,
+    an invitation by handle to the same person in one of its projects (the project, then the
+    person's row) could deadlock with it."""
+    from tests.test_moderation import transactions
+
+    _invited_as_owner(world)
+    id_ = filed(world)
+    with transactions(migrated) as seen:
+        assert resolve(world, id_, "suspend").status_code == 200
+    [statements] = [s for s in seen if any(x.startswith("UPDATE org_invitation") for x in s)]
+    archived = [i for i, x in enumerate(statements) if x.startswith("UPDATE project SET state")]
+    recorded = [i for i, x in enumerate(statements) if x.startswith("INSERT INTO account_record")]
+    withdrawn = [i for i, x in enumerate(statements) if x.startswith("UPDATE org_invitation")]
+    assert archived and recorded and withdrawn, statements
+    assert max(archived) < min(withdrawn) and max(archived) < min(recorded), statements
+
+
 def test_a_go_on_an_invitation_still_open_under_the_hold_is_refused_and_stays_open(
     world: dict[str, Any], migrated: Engine
 ) -> None:
