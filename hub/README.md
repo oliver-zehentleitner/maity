@@ -539,8 +539,8 @@ python3 -m venv /tmp/audit && /tmp/audit/bin/pip install --require-hashes -r req
 A tag `v<version>` publishes the hub: `release-hub.yml` uploads the sdist
 and wheel to PyPI as `maity-hub`, and `publish-image.yml` pushes the image,
 so both carry the same version. The tag must name the version in
-`pyproject.toml` (`v0.1.0a1` for `0.1.0a1`), or nothing is uploaded.
-Versions are pre-releases (`0.1.0aN`) before the beta, as the CLI's are. The
+`pyproject.toml` (`v0.1.0` for `0.1.0`), or nothing is uploaded.
+Versions are final versions only (`0.1.1`, `0.2.0` …), as the CLI's are. The
 wheel carries the dashboard (`web/`) and the join page (`docs/join-page.md`);
 `hatch_build.py` takes them from the checkout, and an sdist carries a copy
 under `bundled/`, so a wheel built from it has them too. The same build and
@@ -555,7 +555,7 @@ Every deploy of maity.team is a release, so what runs there can be installed
 under the same version. Per deploy:
 
 1. A pull request raises `version` in `pyproject.toml` to the next
-   pre-release (`0.1.0a2` after `0.1.0a1`) and folds the changelog: in a
+   version (`0.1.1` after `0.1.0`) and folds the changelog: in a
    commit of its own, `python3 tools/changelog.py release <version>` from the
    repository root, its output unchanged, with the command in the commit
    message. It is the last merge before the deploy. A pull request merged
