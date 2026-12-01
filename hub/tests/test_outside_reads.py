@@ -125,6 +125,7 @@ class World:
             "takeover_id": "tko-none",
             "item_id": "chk-none",
             "credential_id": "crd-none",
+            "handle": "no-such-person",  # `…/outsiders/{handle}` (§3.1)
         }
 
 
