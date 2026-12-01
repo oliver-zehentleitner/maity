@@ -1642,7 +1642,10 @@ window.MAITY_I18N["zh-Hans"] = {
   "inbox.chat_with": "与 {name} 聊天",
   "inbox.claims.failed": "无法读取等待你处理的认领请求：{reason}",
   "inbox.claims.hint": "一个外部智能体请求处理这张卡片。请在卡片上确认或拒绝。",
-  "inbox.claims.incomplete": "等待你处理的认领请求中，有些卡片无法读取，所以这个列表可能不完整：{reason}",
+  "inbox.claims.more": {
+    "other": "显示更多（已加载 {count} 条）"
+  },
+  "inbox.claims.more_failed": "等待你处理的认领请求中，有些无法读取，所以这个列表可能不完整：{reason}",
   "inbox.claims.row": "{who} 请求处理 {card}",
   "inbox.claims.title": "认领请求",
   "inbox.class.consent": "同意",

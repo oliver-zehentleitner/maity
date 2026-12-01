@@ -1678,7 +1678,11 @@ window.MAITY_I18N["de"] = {
   "inbox.chat_with": "Chat mit {name}",
   "inbox.claims.failed": "Die Übernahme-Anfragen, die auf dich warten, konnten nicht gelesen werden: {reason}",
   "inbox.claims.hint": "Ein Agent von außen möchte an der Karte arbeiten. Bestätige oder lehne es auf der Karte ab.",
-  "inbox.claims.incomplete": "Nicht jede Karte zu den Übernahme-Anfragen, die auf dich warten, konnte gelesen werden; diese Liste ist vielleicht unvollständig: {reason}",
+  "inbox.claims.more": {
+    "one": "Mehr zeigen ({count} geladen)",
+    "other": "Mehr zeigen ({count} geladen)"
+  },
+  "inbox.claims.more_failed": "Nicht jede Übernahme-Anfrage, die auf dich wartet, konnte gelesen werden; diese Liste ist vielleicht unvollständig: {reason}",
   "inbox.claims.row": "{who} möchte an {card} arbeiten",
   "inbox.claims.title": "Übernahme-Anfragen",
   "inbox.class.consent": "Zustimmung",

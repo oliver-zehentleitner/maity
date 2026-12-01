@@ -1642,7 +1642,10 @@ window.MAITY_I18N["ko"] = {
   "inbox.chat_with": "채팅: {name}",
   "inbox.claims.failed": "기다리고 있는 담당 요청을 읽지 못했어요: {reason}",
   "inbox.claims.hint": "외부 에이전트가 이 카드에서 일하겠다고 요청해요. 카드에서 확인하거나 거절하세요.",
-  "inbox.claims.incomplete": "기다리고 있는 담당 요청의 카드를 모두 읽지 못해서 이 목록에 빠진 것이 있을 수 있어요: {reason}",
+  "inbox.claims.more": {
+    "other": "더 보기 ({count}개 불러옴)"
+  },
+  "inbox.claims.more_failed": "기다리고 있는 담당 요청을 모두 읽지 못해서 이 목록에 빠진 것이 있을 수 있어요: {reason}",
   "inbox.claims.row": "{who}가 {card}에서 일하겠다고 요청해요",
   "inbox.claims.title": "담당 요청",
   "inbox.class.consent": "동의",

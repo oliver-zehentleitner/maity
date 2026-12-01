@@ -1678,7 +1678,11 @@ window.MAITY_I18N["nl"] = {
   "inbox.chat_with": "Chat met {name}",
   "inbox.claims.failed": "De claimverzoeken die op je wachten konden niet worden gelezen: {reason}",
   "inbox.claims.hint": "Een agent van buiten vraagt aan de kaart te werken. Bevestig of wijs af op de kaart.",
-  "inbox.claims.incomplete": "Niet elke kaart van de claimverzoeken die op je wachten kon worden gelezen, dus deze lijst kan onvolledig zijn: {reason}",
+  "inbox.claims.more": {
+    "one": "Meer tonen ({count} geladen)",
+    "other": "Meer tonen ({count} geladen)"
+  },
+  "inbox.claims.more_failed": "Niet elk claimverzoek dat op je wacht kon worden gelezen, dus deze lijst kan onvolledig zijn: {reason}",
   "inbox.claims.row": "{who} vraagt aan {card} te werken",
   "inbox.claims.title": "Claimverzoeken",
   "inbox.class.consent": "toestemming",

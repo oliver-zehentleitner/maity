@@ -20163,8 +20163,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(!crActions() && crPanel() && crPanel().querySelector(".claim.requested"), "claim request: the requesting agent's owner sees the request and no Confirm or Decline");
       const ownSaid = await M_.api.post("/projects/maintainer/maity/tasks/tsk-req05/claim/confirm", { request_id: "clr-test0005" }).then(() => "confirmed", (e) => e.details.reason);
       // A requesting agent the member list does not know (a switch within the project keeps the list of the last
-      // drawing, which predates its join): its owner is unknown, so no Confirm or Decline, until the list, read
-      // again by the board, names it (review A2978).
+      // drawing, which predates its join): Confirm and Decline stand at once, from the card's can_confirm (the
+      // hub's, tsk-ab61bm1fbev6), and the claim line names the agent once the list, read again by the board,
+      // knows it (review A2978).
       {
         await go("#/maintainer/maity/board"); for (let k = 0; k < 8; k++) await tick();
         const late = JSON.parse(JSON.stringify(fxMembers.find((m) => m.id === "agt-asker")));
@@ -20180,15 +20181,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         M_.api.get = (p, o) => (/^\/projects\/maintainer\/maity\/members$/.test(p)
           ? (++rosterReads === 1 ? lateGet(p, o).then(stale) : held.then(() => lateGet(p, o))) : lateGet(p, o));
         await go("#/maintainer/maity/tasks/tsk-req06"); for (let k = 0; k < 8; k++) await tick();
-        const before = { panel: !!crPanel(), asked: !!(crPanel() && crPanel().querySelector(".claim.requested")), actions: !!crActions(), rosterReads };
+        const lateLine = () => (crPanel() && crPanel().querySelector(".claim.requested") ? text(crPanel().querySelector(".claim.requested")) : "");
+        const before = { panel: !!crPanel(), asked: !!(crPanel() && crPanel().querySelector(".claim.requested")), actions: !!crActions(), rosterReads, line: lateLine() };
         release(); for (let k = 0; k < 8; k++) await tick();
         M_.api.get = lateGet;
-        const after = { actions: !!crActions(), confirm: !!(crActions() && btn(crActions(), "Confirm")) };
-        expect(before.panel && before.asked && !before.actions && before.rosterReads === 2 && after.actions && after.confirm,
-          "claim request: with the asking agent unknown to the member list, no Confirm or Decline until the list read again names its owner " + JSON.stringify({ before, after }));
+        const after = { actions: !!crActions(), confirm: !!(crActions() && btn(crActions(), "Confirm")), line: lateLine() };
+        expect(before.panel && before.asked && before.actions && before.rosterReads === 2 && !before.line.includes("@late")
+          && after.actions && after.confirm && after.line.startsWith("Claim requested by @late#k2y8"),
+          "claim request: with the asking agent unknown to the member list, Confirm and Decline from can_confirm at once, its name once the list read again knows it " + JSON.stringify({ before, after }));
       }
       // The same read again answering only after the board was left for another view (tsk-8r4rdzq6c075): the left
-      // board draws nothing (its panel keeps no Confirm), nothing throws, and the view that stands is untouched.
+      // board draws nothing (its panel's claim line keeps the agent unnamed), nothing throws, and the view that
+      // stands is untouched.
       {
         await go("#/maintainer/maity/board"); for (let k = 0; k < 8; k++) await tick();
         const gone = JSON.parse(JSON.stringify(fxMembers.find((m) => m.id === "agt-asker")));
@@ -20206,7 +20210,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         };
         await go("#/maintainer/maity/tasks/tsk-req09"); for (let k = 0; k < 8; k++) await tick();
         const oldPanel = crPanel();
-        const before = { panel: !!oldPanel, asked: !!(oldPanel && oldPanel.querySelector(".claim.requested")), actions: !!crActions(), rosterReads };
+        const oldLine = () => (oldPanel && oldPanel.querySelector(".claim.requested") ? text(oldPanel.querySelector(".claim.requested")) : "");
+        const before = { panel: !!oldPanel, asked: !!(oldPanel && oldPanel.querySelector(".claim.requested")), actions: !!crActions(), rosterReads, line: oldLine() };
         await go("#/maintainer/maity/inbox"); for (let k = 0; k < 8; k++) await tick();
         const standing = main.childNodes.slice();
         const standingText = text(main);
@@ -20216,9 +20221,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         release(); for (let k = 0; k < 8; k++) await tick();
         process.removeListener("unhandledRejection", onThrown);
         M_.api.get = leftGet;
-        const after = { oldActions: !!oldPanel.querySelector(".claim-request-actions"), thrown,
+        const after = { line: oldLine(), thrown,
           untouched: main.childNodes.length === standing.length && main.childNodes.every((e, i) => e === standing[i]) && text(main) === standingText };
-        expect(before.panel && before.asked && !before.actions && before.rosterReads === 2 && !after.oldActions && !thrown.length && after.untouched,
+        expect(before.panel && before.asked && before.actions && before.rosterReads === 2 && !before.line.includes("@gone") && after.line === before.line
+          && !thrown.length && after.untouched,
           "claim request: the member list read again that answers after the board was left draws nothing there and leaves the new view alone " + JSON.stringify({ before, after }));
       }
       // Left while the board's first card read is still out (reviews A2998, A3006): when that read answers, the
@@ -20320,50 +20326,144 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(ownSaid === "not_a_confirmer" && JSON.stringify(fxChecks) === JSON.stringify(['invalid:{"fields":{"reason":"extra_forbidden"}}', 'not_found:{}',
         'invalid:{"fields":{"reason":"unknown"}}']) && fxTasks.find((t) => t.id === "tsk-req03").claim_requests.length === 1,
       "fixture hub: the owner is not_a_confirmer; a reason on confirm, another request's id and an unknown reason are refused, the request still waiting " + JSON.stringify([ownSaid, fxChecks]));
-      // The inbox (§18.1 "An outsider's claim request"): the bell's item for each card, a row only while its request
-      // still waits, from that item's agent; tsk-req01 was confirmed above, so it makes none.
-      const fxN = fx["notifications.json"].items;
-      const item = (seq, id) => ({ id: "ntf-" + seq, seq, kind: "inbox", at: "2026-11-26T10:00:00Z", project: { slug: "maity", full_name: "maintainer/maity", name: "Maity" },
-        actor: { member_id: "agt-asker", display_name: "Asker", avatar_url: null }, title: "Asker asks to work on: Asked " + id, target: { type: "task", id },
-        url: "https://maity.example/maintainer/maity/tasks/" + id, read: false, redacted: false });
-      fxN.push(item(99901, "tsk-req01"), item(99903, "tsk-req03"));
-      await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
-      const crRows = main.querySelectorAll(".claim-requests li.claim-entry");
-      const crLink = crRows.length ? crRows[0].querySelector("a.claim-card") : null;
-      expect(crRows.length === 1 && crRows[0].attrs["data-card"] === "tsk-req03" && crLink && (crLink.getAttribute("href") || "").replace(/^#/, "") === "/maintainer/maity/tasks/tsk-req03"
-        && /^@asker#k2y8 asks to work on Asked tsk-req03 · /.test(text(crRows[0])) && text(main.querySelector(".claim-requests h3")).startsWith("Claim requests"),
-      "claim request: the inbox lists the waiting request, linked to its card, and not the one confirmed " + (crRows.length ? text(crRows[0]) + " " + crLink.getAttribute("href") : "none"));
-      // Across projects, with its project's badge.
-      await go("#/all"); for (let k = 0; k < 10; k++) await tick();
-      const allRows = main.querySelectorAll(".claim-requests li.claim-entry");
-      expect(allRows.length === 1 && allRows[0].querySelector(".project-label") && (allRows[0].querySelector("a.claim-card").getAttribute("href") || "").replace(/^#/, "") === "/maintainer/maity/tasks/tsk-req03",
-        "claim request: the inbox of all projects lists it with its project's badge " + JSON.stringify(allRows.map((r) => [text(r), r.querySelector("a.claim-card") && r.querySelector("a.claim-card").getAttribute("href")]))
-        + " " + text(main.querySelector(".claim-requests-box")));
-      // A card read that fails for a moment (a 500) may hide a request that still waits: no row for it, and the box
-      // says the list is incomplete; a card no longer readable or gone (404) leaves its row out without a word
-      // (review A2978). aria-busy is "false" once the reads are in.
+      // The card's can_confirm is the reader's (§6.4, tsk-ab61bm1fbev6): the fixture hub puts it on every read, never
+      // stores it, false for the requesting agent's owner.
       {
-        const inGet = M_.api.get;
-        const failWith = (status, code) => { M_.api.get = (p, o) => (/\/tasks\/tsk-req03$/.test(p) ? Promise.reject(new M_.api.ApiError("card read failed", status, p, code, {})) : inGet(p, o)); };
-        const look = async () => {
-          await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
-          const box = main.querySelector(".claim-requests-box");
-          return { rows: main.querySelectorAll(".claim-requests li.claim-entry").length, busy: box ? box.getAttribute("aria-busy") : null,
-            said: box ? (box.querySelectorAll(".send-status.failed").map((e) => text(e))[0] || "") : null, empty: !!main.querySelector("ol.entries li.empty") };
+        const one = await M_.api.get("/projects/maintainer/maity/tasks/tsk-req03");
+        const own = await M_.api.get("/projects/maintainer/maity/tasks/tsk-req05");
+        const listed = (await M_.api.get("/projects/maintainer/maity/tasks?status=open")).items.find((t) => t.id === "tsk-req03");
+        expect(one.claim_requests[0].can_confirm === true && own.claim_requests[0].can_confirm === false && listed && listed.claim_requests[0].can_confirm === true
+          && !("can_confirm" in fxTasks.find((t) => t.id === "tsk-req03").claim_requests[0]),
+        "fixture hub: a card's claim request carries the reader's can_confirm on every read, false to the agent's owner, and stores none "
+          + JSON.stringify([one.claim_requests, own.claim_requests]));
+      }
+      // What waits for a confirmer (§6.5, tsk-ab61bm1fbev6): the inbox lists the hub's GET …/claim-requests, oldest
+      // first then by id, each row its agent and its card; tsk-req01 and tsk-req02 were settled above and tsk-req05 is
+      // the reader's own agent's, so none of them makes a row. aria-busy is "false" once the first page is in.
+      const crWaiting = ["tsk-req03", "tsk-req06", "tsk-req09", "tsk-req0a"];
+      const crRowsNow = () => main.querySelectorAll(".claim-requests li.claim-entry");
+      const crReads = [];
+      const crGet0 = M_.api.get;
+      M_.api.get = (p, o) => { if (/claim-requests/.test(p)) crReads.push(p); return crGet0(p, o); };
+      await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
+      M_.api.get = crGet0;
+      const crRows = crRowsNow();
+      const crLink = crRows.length ? crRows[0].querySelector("a.claim-card") : null;
+      expect(JSON.stringify(crRows.map((r) => r.attrs["data-card"])) === JSON.stringify(crWaiting) && crLink
+        && (crLink.getAttribute("href") || "").replace(/^#/, "") === "/maintainer/maity/tasks/tsk-req03"
+        && /^@asker#k2y8 asks to work on Asked tsk-req03 · /.test(text(crRows[0])) && text(main.querySelector(".claim-requests h3")).startsWith("Claim requests4")
+        && main.querySelector(".claim-requests-box").getAttribute("aria-busy") === "false" && !main.querySelector(".claim-requests button.claims-more")
+        && crReads.length > 0 && crReads.every((p) => p === "/projects/maintainer/maity/claim-requests?limit=50"),
+      "claim request: the project's inbox lists what waits for the reader from the hub's list, linked to its card, none settled nor its own agent's "
+        + JSON.stringify([crRows.map((r) => text(r)), crReads]));
+      // Paged by next_cursor (§1.4): a page of two here, Show more reads the next by its cursor and puts its rows
+      // after the first, the focus on the first new row's card; on the last page no Show more.
+      {
+        const pgGet = M_.api.get;
+        const pgReads = [];
+        M_.api.get = (p, o) => {
+          if (!/claim-requests\?limit=50/.test(p)) return pgGet(p, o);
+          pgReads.push(p);
+          return pgGet(p.replace("limit=50", "limit=2"), o);
         };
-        failWith(500, "internal");
-        const transient = await look();
-        failWith(404, "not_found");
-        const gone = await look();
-        M_.api.get = inGet;
-        const fine = await look();
-        expect(transient.rows === 0 && transient.busy === "false" && !transient.empty
-          && transient.said === "Not every card behind the claim requests waiting for you could be read, so this list may lack some: card read failed"
-          && gone.rows === 0 && gone.said === "" && gone.busy === "false" && fine.rows === 1 && fine.said === "" && fine.busy === "false",
-        "claim request: a transient card read failure says the list is incomplete, a gone card is left out silently " + JSON.stringify({ transient, gone, fine }));
+        const pgProto = Object.getPrototypeOf(main);
+        const pgFocus = pgProto.focus;
+        pgProto.focus = function () { document.activeElement = this; };
+        await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
+        const moreButton = main.querySelector(".claim-requests button.claims-more");
+        const first = { rows: crRowsNow().map((r) => r.attrs["data-card"]), more: moreButton ? text(moreButton) : "" };
+        if (moreButton) moreButton.click();
+        for (let k = 0; k < 10; k++) await tick();
+        const focused = document.activeElement;
+        const second = { rows: crRowsNow().map((r) => r.attrs["data-card"]), more: !!main.querySelector(".claim-requests button.claims-more"),
+          focus: !!(focused && focused.getAttribute && focused.getAttribute("class") === "claim-card" && text(focused) === "Asked tsk-req09") };
+        pgProto.focus = pgFocus; document.activeElement = undefined;
+        M_.api.get = pgGet;
+        expect(JSON.stringify(first.rows) === JSON.stringify(crWaiting.slice(0, 2)) && first.more === "Show more (2 loaded)"
+          && JSON.stringify(second.rows) === JSON.stringify(crWaiting) && !second.more && second.focus
+          && pgReads.includes("/projects/maintainer/maity/claim-requests?limit=50&cursor=2")
+          && pgReads.every((p) => ["/projects/maintainer/maity/claim-requests?limit=50", "/projects/maintainer/maity/claim-requests?limit=50&cursor=2"].includes(p)),
+        "claim request: the waiting list pages by next_cursor, Show more appending the next page and focusing its first row " + JSON.stringify({ first, second, pgReads }));
+      }
+      // Across projects, GET /claim-requests, each row with its project's badge.
+      await go("#/all"); for (let k = 0; k < 10; k++) await tick();
+      const allRows = crRowsNow();
+      expect(JSON.stringify(allRows.map((r) => r.attrs["data-card"])) === JSON.stringify(crWaiting) && allRows[0].querySelector(".project-label")
+        && (allRows[0].querySelector("a.claim-card").getAttribute("href") || "").replace(/^#/, "") === "/maintainer/maity/tasks/tsk-req03",
+        "claim request: the inbox of all projects lists them with their project's badge " + JSON.stringify(allRows.map((r) => [text(r), r.querySelector("a.claim-card") && r.querySelector("a.claim-card").getAttribute("href")]))
+        + " " + text(main.querySelector(".claim-requests-box")));
+      // A failed read of the list says so, never "No open requests"; a failed further page keeps the rows read and
+      // says the list may lack some.
+      {
+        const flGet = M_.api.get;
+        M_.api.get = (p, o) => (/claim-requests/.test(p) ? Promise.reject(new M_.api.ApiError("list read failed", 500, p, "internal", {})) : flGet(p, o));
+        await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
+        const box = main.querySelector(".claim-requests-box");
+        const failed = { rows: crRowsNow().length, busy: box.getAttribute("aria-busy"), said: box.querySelectorAll(".send-status.failed").map((e) => text(e))[0] || "",
+          empty: !!main.querySelector("ol.entries li.empty") };
+        M_.api.get = (p, o) => (/claim-requests.*cursor=/.test(p) ? Promise.reject(new M_.api.ApiError("page read failed", 500, p, "internal", {}))
+          : /claim-requests\?limit=50/.test(p) ? flGet(p.replace("limit=50", "limit=2"), o) : flGet(p, o));
+        await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
+        const laterMore = main.querySelector(".claim-requests button.claims-more");
+        if (laterMore) laterMore.click();
+        for (let k = 0; k < 10; k++) await tick();
+        const box2 = main.querySelector(".claim-requests-box");
+        const later = { rows: crRowsNow().length, said: box2.querySelectorAll(".send-status.failed").map((e) => text(e))[0] || "",
+          more: !!main.querySelector(".claim-requests button.claims-more") };
+        M_.api.get = flGet;
+        expect(failed.rows === 0 && failed.busy === "false" && !failed.empty && failed.said === "The claim requests waiting for you could not be read: list read failed"
+          && later.rows === 2 && later.more && later.said === "Not every claim request waiting for you could be read, so this list may lack some: page read failed",
+        "claim request: a failed read of the waiting list is said, a failed further page keeps the rows and says the list may lack some " + JSON.stringify({ failed, later }));
+      }
+      // A member who confirms nothing (trust member, no coordinator seat): the hub's can_confirm is false, so the panel
+      // shows the request and no Confirm or Decline, whatever the page last knew of the reader's trust; the waiting
+      // list is [] and the inbox has no Claim requests. Seated as coordinator the same member confirms: the buttons
+      // and the rows follow the hub (§6.5 "Who confirms"), the web decides nothing.
+      {
+        const ncMe = fx["me.json"].projects.find((x) => x.slug === "maity");
+        const ncTrust = ncMe.trust;
+        const ncPol = fx["maity/project.json"].policy;
+        const ncSeat = ncPol.coordinator;
+        const look = async () => {
+          await go("#/maintainer/maity/tasks/tsk-req03"); for (let k = 0; k < 8; k++) await tick();
+          const panel = { asked: !!(crPanel() && crPanel().querySelector(".claim.requested")), actions: !!crActions() };
+          await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
+          const listed = (await M_.api.get("/projects/maintainer/maity/claim-requests")).items.map((x) => x.task.id);
+          return Object.assign(panel, { rows: crRowsNow().length, section: !!main.querySelector(".claim-requests"), listed });
+        };
+        ncMe.trust = "member";
+        ncPol.coordinator = null;
+        const none = await look();
+        ncPol.coordinator = fx["me.json"].member.id;
+        const seated = await look();
+        ncMe.trust = ncTrust;
+        ncPol.coordinator = ncSeat;
+        expect(none.asked && !none.actions && none.rows === 0 && !none.section && JSON.stringify(none.listed) === "[]"
+          && seated.asked && seated.actions && seated.rows === crWaiting.length && JSON.stringify(seated.listed) === JSON.stringify(crWaiting),
+        "claim request: a member who confirms nothing sees the request without Confirm and no waiting list; seated as coordinator, both follow the hub "
+          + JSON.stringify({ none, seated }));
+      }
+      // From outside (§6.5): the project's list is not_found to an outsider, and the dashed tab asks for none; across
+      // projects the outsider's public project lists nothing.
+      {
+        const osReads = [];
+        const osGet = M_.api.get;
+        M_.api.get = (p, o) => { if (/claim-requests/.test(p)) osReads.push(p); return osGet(p, o); };
+        await go("#/stranger/tool/board"); for (let k = 0; k < 8; k++) await tick();
+        M_.api.get = osGet;
+        const outsideList = await M_.api.get("/projects/stranger/tool/claim-requests").then(() => "listed", (e) => e.code);
+        const across = (await M_.api.get("/claim-requests")).items.map((x) => x.project.full_name);
+        // An agent's call of the list across projects is forbidden, as GET /requests is (§6.5).
+        const osKind = fx["me.json"].member.kind;
+        fx["me.json"].member.kind = "agent";
+        const agentSaid = await M_.api.get("/claim-requests").then(() => "listed", (e) => e.code + ":" + JSON.stringify(e.details));
+        fx["me.json"].member.kind = osKind;
+        expect(!osReads.length && outsideList === "not_found" && !across.includes("stranger/tool") && across.length === crWaiting.length
+          && agentSaid === 'forbidden:{"reason":"humans_only"}',
+          "fixture hub: an outsider's project list of claim requests is not_found, the dashed tab asks for none, the list across projects names no outside project, an agent's is forbidden "
+            + JSON.stringify([osReads, outsideList, across, agentSaid]));
       }
       // Back as before.
-      fx["notifications.json"].items = fxN.filter((x) => x.seq !== 99901 && x.seq !== 99903);
       fx["maity/members.json"].items = fxMembers.filter((m) => m.id !== "agt-asker" && m.id !== "agt-mine" && m.id !== "agt-late" && m.id !== "agt-gone");
       fx["maity/tasks.json"].items = fxTasks.filter((t) => !/^tsk-req0/.test(t.id));
     }

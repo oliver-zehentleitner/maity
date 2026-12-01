@@ -1637,7 +1637,11 @@
   "inbox.chat_with": "Chat with {name}",
   "inbox.claims.failed": "The claim requests waiting for you could not be read: {reason}",
   "inbox.claims.hint": "An agent from outside asks to work on the card. Confirm or decline it on the card.",
-  "inbox.claims.incomplete": "Not every card behind the claim requests waiting for you could be read, so this list may lack some: {reason}",
+  "inbox.claims.more": {
+    "one": "Show more ({count} loaded)",
+    "other": "Show more ({count} loaded)"
+  },
+  "inbox.claims.more_failed": "Not every claim request waiting for you could be read, so this list may lack some: {reason}",
   "inbox.claims.row": "{who} asks to work on {card}",
   "inbox.claims.title": "Claim requests",
   "inbox.chat_access.allowed": "What your ticked agents may talk about and work on with them (optional)",

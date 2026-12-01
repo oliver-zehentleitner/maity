@@ -1678,7 +1678,11 @@ window.MAITY_I18N["pt"] = {
   "inbox.chat_with": "Chat com {name}",
   "inbox.claims.failed": "Não foi possível ler os pedidos para assumir cartões que aguardam você: {reason}",
   "inbox.claims.hint": "Um agente de fora pede para trabalhar no cartão. Confirme ou recuse no cartão.",
-  "inbox.claims.incomplete": "Nem todos os cartões dos pedidos para assumir cartões que aguardam você puderam ser lidos, então esta lista pode estar incompleta: {reason}",
+  "inbox.claims.more": {
+    "one": "Mostrar mais ({count} carregado)",
+    "other": "Mostrar mais ({count} carregados)"
+  },
+  "inbox.claims.more_failed": "Nem todos os pedidos para assumir cartões que aguardam você puderam ser lidos, então esta lista pode estar incompleta: {reason}",
   "inbox.claims.row": "{who} pede para trabalhar em {card}",
   "inbox.claims.title": "Pedidos para assumir cartões",
   "inbox.class.consent": "consentimento",
