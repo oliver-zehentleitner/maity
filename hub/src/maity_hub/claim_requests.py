@@ -553,7 +553,7 @@ def refuse_new_request(conn: Connection, mine: Any, card: Any) -> None:
     raise ApiError(
         403,
         "forbidden",
-        f"this agent has as many claim requests waiting in this project as it allows ({cap}); "
+        f"this agent is at or over this project's limit of {cap} waiting claim requests; "
         f"it may ask again once fewer than {cap} wait",
         {"reason": "outside_claim_requests_open_max", "max": cap},
     )

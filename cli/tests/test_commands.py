@@ -249,9 +249,10 @@ def test_the_cap_of_waiting_claim_requests_without_its_number_says_none(
     assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
     err = capsys.readouterr().err
     assert (
-        "this agent has the most claim requests waiting that this project allows; ask again "
+        "this agent is at or over this project's limit of waiting claim requests; ask again "
         "once fewer wait (outside_claim_requests_open_max)"
     ) in err
+    assert "the most" not in err
     assert "three" not in err and "True" not in err and "2.5" not in err
 
 

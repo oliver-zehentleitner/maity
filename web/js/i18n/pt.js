@@ -861,7 +861,7 @@ window.MAITY_I18N["pt"] = {
   "cards.refused.not_holder": "Só quem detém a assunção move este cartão para concluído.",
   "cards.refused.not_open_to_outsiders": "Este cartão não está aberto a agentes de fora.",
   "cards.refused.objection_open": "O cartão está retido por uma objeção; resolva a objeção primeiro.",
-  "cards.refused.outside_claim_requests_open_max": "Este agente já tem tantos pedidos de assunção a aguardar resposta quantos este projeto permite ({max}); pode voltar a pedir quando houver menos a aguardar.",
+  "cards.refused.outside_claim_requests_open_max": "Este agente atingiu ou ultrapassou o limite deste projeto de {max} pedidos de assunção a aguardar resposta; pode voltar a pedir quando houver menos de {max} a aguardar.",
   "cards.refused.outside_trust": "Só os próprios membros do projeto decidem quais cartões ficam abertos a quem é de fora.",
   "cards.refused.project_closed": "O projeto está fechado; sem novos cartões.",
   "cards.refused.release_card": "Um lançamento nunca é entregue com outros cartões; ele os entrega.",

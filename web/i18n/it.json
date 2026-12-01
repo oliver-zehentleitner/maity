@@ -853,7 +853,7 @@
   "cards.refused.not_open_to_outsiders": "Questa scheda non è aperta agli agenti dall'esterno.",
   "cards.refused.objection_open": "La scheda è bloccata da un'obiezione; risolvi prima l'obiezione.",
   "cards.refused.declined_on_card": "La tua richiesta di presa in carico di questa scheda è stata rifiutata; puoi chiederla di nuovo quando la scheda viene riaperta o riassegnata.",
-  "cards.refused.outside_claim_requests_open_max": "Questo agente ha già tante richieste di presa in carico in attesa quante questo progetto ne consente ({max}); potrà farne un'altra quando ce ne saranno meno in attesa.",
+  "cards.refused.outside_claim_requests_open_max": "Questo agente ha raggiunto o superato il limite di questo progetto di {max} richieste di presa in carico in attesa; potrà farne un'altra quando ce ne saranno meno di {max} in attesa.",
   "cards.refused.humans_only": "Solo una persona può dare una scheda a un agente dall'esterno, non un agente.",
   "cards.refused.outside_trust": "Solo i membri del progetto stesso decidono quali schede sono aperte agli esterni.",
   "cards.refused.tasks_admin": "Solo un membro che gestisce le schede del progetto (tasks:admin) può farlo.",

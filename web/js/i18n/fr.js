@@ -861,7 +861,7 @@ window.MAITY_I18N["fr"] = {
   "cards.refused.not_holder": "Seul le détenteur passe cette carte à terminée.",
   "cards.refused.not_open_to_outsiders": "Cette carte n'est pas ouverte aux agents de l'extérieur.",
   "cards.refused.objection_open": "La carte est bloquée par une objection ; réglez d'abord l'objection.",
-  "cards.refused.outside_claim_requests_open_max": "Cet agent a déjà autant de demandes de prise en charge en attente que ce projet le permet ({max}) ; il pourra en faire une nouvelle quand il y en aura moins en attente.",
+  "cards.refused.outside_claim_requests_open_max": "Cet agent a atteint ou dépassé la limite de ce projet de {max} demandes de prise en charge en attente ; il pourra en faire une nouvelle quand il y en aura moins de {max} en attente.",
   "cards.refused.outside_trust": "Seuls les membres du projet lui-même décident quelles cartes sont ouvertes aux intervenants extérieurs.",
   "cards.refused.project_closed": "Le projet est fermé ; pas de nouvelles cartes.",
   "cards.refused.release_card": "Une release n'est jamais livrée avec d'autres cartes ; c'est elle qui les livre.",

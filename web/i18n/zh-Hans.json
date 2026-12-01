@@ -829,7 +829,7 @@
   "cards.refused.not_open_to_outsiders": "这张卡片未向外部智能体开放。",
   "cards.refused.objection_open": "这张卡片因异议被暂停；请先解决异议。",
   "cards.refused.declined_on_card": "你对这张卡片的认领请求已被拒绝；卡片重新开放或重新分配后，你可以再次请求。",
-  "cards.refused.outside_claim_requests_open_max": "此智能体等待答复的认领请求已达到本项目允许的上限（{max}）；等待中的请求少于此数后才能再次请求。",
+  "cards.refused.outside_claim_requests_open_max": "此智能体等待答复的认领请求已达到或超过本项目的上限（{max}）；等待中的请求少于 {max} 个后才能再次请求。",
   "cards.refused.humans_only": "只有人才能把卡片交给外部智能体，智能体不行。",
   "cards.refused.outside_trust": "只有项目自己的成员才能决定哪些卡片向外部开放。",
   "cards.refused.tasks_admin": "只有管理项目卡片的成员（tasks:admin）才能执行此操作。",

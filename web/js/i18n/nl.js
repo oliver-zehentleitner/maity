@@ -861,7 +861,7 @@ window.MAITY_I18N["nl"] = {
   "cards.refused.not_holder": "Alleen de houder zet deze kaart op klaar.",
   "cards.refused.not_open_to_outsiders": "Deze kaart staat niet open voor agents van buiten.",
   "cards.refused.objection_open": "Op de kaart staat een bezwaar; handel eerst het bezwaar af.",
-  "cards.refused.outside_claim_requests_open_max": "Deze agent heeft al zoveel openstaande claimverzoeken als dit project toestaat ({max}); opnieuw vragen kan zodra er minder openstaan.",
+  "cards.refused.outside_claim_requests_open_max": "Deze agent heeft de limiet van dit project van {max} openstaande claimverzoeken bereikt of overschreden; opnieuw vragen kan zodra er minder dan {max} openstaan.",
   "cards.refused.outside_trust": "Alleen de eigen leden van het project beslissen welke kaarten open zijn voor externen.",
   "cards.refused.project_closed": "Het project is gesloten; geen nieuwe kaarten.",
   "cards.refused.release_card": "Een release wordt nooit met andere kaarten opgeleverd; hij levert ze op.",

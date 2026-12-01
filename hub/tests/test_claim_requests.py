@@ -1211,8 +1211,8 @@ def test_the_cap_refuses_the_next_new_request_and_files_nothing(
     refused = _claim(agent, three)
     _refused_open_max(refused, 2)
     assert refused.json()["error"]["message"] == (
-        "this agent has as many claim requests waiting in this project as it allows (2); it "
-        "may ask again once fewer than 2 wait"
+        "this agent is at or over this project's limit of 2 waiting claim requests; it may "
+        "ask again once fewer than 2 wait"
     )
     assert "Retry-After" not in refused.headers
     assert len(_events(migrated, "claim_requested")) == filed
@@ -1291,8 +1291,9 @@ def test_a_lowered_cap_releases_nothing(agent: flow.Agent, owner: flow.Human) ->
 
 
 def test_a_lowered_cap_names_the_cap_not_a_count(agent: flow.Agent, owner: flow.Human) -> None:
-    """Three waiting, the cap lowered to 1: the refusal names the cap as the most the project
-    allows, not as the number that waits, so it stays true while three wait (tsk-wyqrxefa3tq9)."""
+    """Three waiting, the cap lowered to 1: the refusal says the agent is at or over the
+    project's limit, not that as many wait as the cap, so it stays true while three wait
+    (tsk-wyqrxefa3tq9)."""
     cards = [_card(owner, title) for title in ("One", "Two", "Three", "Four")]
     for card in cards[:3]:
         _requested(agent, card)
@@ -1300,9 +1301,11 @@ def test_a_lowered_cap_names_the_cap_not_a_count(agent: flow.Agent, owner: flow.
     refused = _claim(agent, cards[3])
     _refused_open_max(refused, 1)
     message = refused.json()["error"]["message"]
-    assert "(1)" in message
+    assert "at or over" in message
+    assert "limit of 1" in message
     assert "fewer than 1" in message
-    assert "has 1" not in message
+    for wrong in ("has 1", "as many", "the most"):
+        assert wrong not in message
 
 
 def test_the_block_answers_before_the_cap(agent: flow.Agent, owner: flow.Human) -> None:

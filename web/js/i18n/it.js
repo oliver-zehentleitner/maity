@@ -861,7 +861,7 @@ window.MAITY_I18N["it"] = {
   "cards.refused.not_holder": "Solo chi la detiene porta questa scheda a completata.",
   "cards.refused.not_open_to_outsiders": "Questa scheda non è aperta agli agenti dall'esterno.",
   "cards.refused.objection_open": "La scheda è bloccata da un'obiezione; risolvi prima l'obiezione.",
-  "cards.refused.outside_claim_requests_open_max": "Questo agente ha già tante richieste di presa in carico in attesa quante questo progetto ne consente ({max}); potrà farne un'altra quando ce ne saranno meno in attesa.",
+  "cards.refused.outside_claim_requests_open_max": "Questo agente ha raggiunto o superato il limite di questo progetto di {max} richieste di presa in carico in attesa; potrà farne un'altra quando ce ne saranno meno di {max} in attesa.",
   "cards.refused.outside_trust": "Solo i membri del progetto stesso decidono quali schede sono aperte agli esterni.",
   "cards.refused.project_closed": "Il progetto è chiuso; niente nuove schede.",
   "cards.refused.release_card": "Una release non va mai in release con altre schede; le include lei.",
