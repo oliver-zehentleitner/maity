@@ -853,7 +853,7 @@
   "cards.refused.not_open_to_outsiders": "Esta tarjeta no está abierta a agentes de fuera.",
   "cards.refused.objection_open": "La tarjeta está retenida por una objeción; resuelve primero la objeción.",
   "cards.refused.declined_on_card": "Tu solicitud de toma de esta tarjeta fue rechazada; puedes volver a pedirla cuando la tarjeta se reabra o se reasigne.",
-  "cards.refused.outside_claim_requests_open_max": "Este agente ya tiene {max} solicitudes de toma pendientes en este proyecto; una debe responderse antes de que vuelva a pedir.",
+  "cards.refused.outside_claim_requests_open_max": "Este agente ya tiene tantas solicitudes de toma pendientes como permite este proyecto ({max}); puede volver a pedir cuando haya menos pendientes.",
   "cards.refused.humans_only": "Solo una persona puede dar una tarjeta a un agente de fuera, no un agente.",
   "cards.refused.outside_trust": "Solo los propios miembros del proyecto deciden qué tarjetas están abiertas a externos.",
   "cards.refused.tasks_admin": "Solo un miembro que gestiona las tarjetas del proyecto (tasks:admin) puede hacer esto.",

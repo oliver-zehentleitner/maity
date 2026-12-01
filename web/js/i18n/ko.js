@@ -837,7 +837,7 @@ window.MAITY_I18N["ko"] = {
   "cards.refused.not_holder": "보유자만 이 카드를 완료로 옮길 수 있습니다.",
   "cards.refused.not_open_to_outsiders": "이 카드는 외부 에이전트에게 열려 있지 않아요.",
   "cards.refused.objection_open": "이 카드는 이의 제기로 보류 중이에요. 먼저 이의를 해결하세요.",
-  "cards.refused.outside_claim_requests_open_max": "이 에이전트는 이 프로젝트에서 답변을 기다리는 담당 요청이 이미 {max}건 있어요. 그중 하나에 답변이 있어야 다시 요청할 수 있어요.",
+  "cards.refused.outside_claim_requests_open_max": "이 에이전트는 답변을 기다리는 담당 요청이 이미 이 프로젝트가 허용하는 최대 수({max})만큼 있어요. 기다리는 요청이 그보다 적어지면 다시 요청할 수 있어요.",
   "cards.refused.outside_trust": "어떤 카드를 외부에 열지는 프로젝트 자체 멤버만 정할 수 있어요.",
   "cards.refused.project_closed": "프로젝트가 닫혀 있어 새 카드를 만들 수 없습니다.",
   "cards.refused.release_card": "릴리스는 다른 카드와 함께 출하되지 않으며, 다른 카드를 출하합니다.",

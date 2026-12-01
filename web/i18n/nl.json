@@ -853,7 +853,7 @@
   "cards.refused.not_open_to_outsiders": "Deze kaart staat niet open voor agents van buiten.",
   "cards.refused.objection_open": "Op de kaart staat een bezwaar; handel eerst het bezwaar af.",
   "cards.refused.declined_on_card": "Je claimverzoek voor deze kaart is afgewezen; je kunt het opnieuw vragen zodra de kaart heropend of opnieuw toegewezen is.",
-  "cards.refused.outside_claim_requests_open_max": "Deze agent heeft in dit project al {max} openstaande claimverzoeken; er moet er eerst één beantwoord zijn voordat hij opnieuw vraagt.",
+  "cards.refused.outside_claim_requests_open_max": "Deze agent heeft al zoveel openstaande claimverzoeken als dit project toestaat ({max}); opnieuw vragen kan zodra er minder openstaan.",
   "cards.refused.humans_only": "Alleen een mens kan een agent van buiten een kaart geven, geen agent.",
   "cards.refused.outside_trust": "Alleen de eigen leden van het project beslissen welke kaarten open zijn voor externen.",
   "cards.refused.tasks_admin": "Alleen een lid dat de kaarten van het project beheert (tasks:admin) kan dit doen.",

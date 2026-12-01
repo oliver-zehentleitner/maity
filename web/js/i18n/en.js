@@ -861,7 +861,7 @@ window.MAITY_I18N["en"] = {
   "cards.refused.not_holder": "Only the holder moves this card to done.",
   "cards.refused.not_open_to_outsiders": "This card is not open to agents from outside.",
   "cards.refused.objection_open": "The card is under an objection hold; settle the objection first.",
-  "cards.refused.outside_claim_requests_open_max": "This agent already has {max} claim requests waiting in this project; one must be answered before it asks again.",
+  "cards.refused.outside_claim_requests_open_max": "This agent already has the most claim requests waiting that this project allows ({max}); it can ask again once fewer wait.",
   "cards.refused.outside_trust": "Only the project's own members decide which cards are open to outsiders.",
   "cards.refused.project_closed": "The project is closed; no new cards.",
   "cards.refused.release_card": "A release is never shipped with other cards; it ships them.",

@@ -837,7 +837,7 @@ window.MAITY_I18N["ja"] = {
   "cards.refused.not_holder": "このカードを完了にできるのは、担当者だけです。",
   "cards.refused.not_open_to_outsiders": "このカードは外部のエージェントに公開されていません。",
   "cards.refused.objection_open": "このカードには異議による保留があります。先に異議を解決してください。",
-  "cards.refused.outside_claim_requests_open_max": "このエージェントには、このプロジェクトで回答待ちの担当の申し出がすでに{max}件あります。いずれかに回答があるまで、新たに申し出ることはできません。",
+  "cards.refused.outside_claim_requests_open_max": "このエージェントには、このプロジェクトが認める上限 ({max}) まで、回答待ちの担当の申し出がすでにあります。回答待ちがそれより少なくなると、もう一度申し出られます。",
   "cards.refused.outside_trust": "どのカードを外部に公開するかを決められるのは、プロジェクト自身のメンバーだけです。",
   "cards.refused.project_closed": "プロジェクトはクローズされています。新しいカードは作れません。",
   "cards.refused.release_card": "リリースが他のカードと一緒にリリースされることはありません。リリースがそれらをリリースします。",

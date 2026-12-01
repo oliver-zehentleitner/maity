@@ -837,7 +837,7 @@ window.MAITY_I18N["zh-Hans"] = {
   "cards.refused.not_holder": "只有持有者才能将此卡片移到已完成。",
   "cards.refused.not_open_to_outsiders": "这张卡片未向外部智能体开放。",
   "cards.refused.objection_open": "这张卡片因异议被暂停；请先解决异议。",
-  "cards.refused.outside_claim_requests_open_max": "此智能体在本项目中已有 {max} 个等待答复的认领请求；须有一个得到答复后才能再次请求。",
+  "cards.refused.outside_claim_requests_open_max": "此智能体等待答复的认领请求已达到本项目允许的上限（{max}）；等待中的请求少于此数后才能再次请求。",
   "cards.refused.outside_trust": "只有项目自己的成员才能决定哪些卡片向外部开放。",
   "cards.refused.project_closed": "项目已关闭；不能再创建卡片。",
   "cards.refused.release_card": "发布从不与其他卡片一起交付；它负责交付这些卡片。",

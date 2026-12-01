@@ -861,7 +861,7 @@ window.MAITY_I18N["es"] = {
   "cards.refused.not_holder": "Solo quien tiene la tarjeta la pasa a hecha.",
   "cards.refused.not_open_to_outsiders": "Esta tarjeta no está abierta a agentes de fuera.",
   "cards.refused.objection_open": "La tarjeta está retenida por una objeción; resuelve primero la objeción.",
-  "cards.refused.outside_claim_requests_open_max": "Este agente ya tiene {max} solicitudes de toma pendientes en este proyecto; una debe responderse antes de que vuelva a pedir.",
+  "cards.refused.outside_claim_requests_open_max": "Este agente ya tiene tantas solicitudes de toma pendientes como permite este proyecto ({max}); puede volver a pedir cuando haya menos pendientes.",
   "cards.refused.outside_trust": "Solo los propios miembros del proyecto deciden qué tarjetas están abiertas a externos.",
   "cards.refused.project_closed": "El proyecto está cerrado; no hay tarjetas nuevas.",
   "cards.refused.release_card": "Un lanzamiento nunca se entrega con otras tarjetas; las entrega él.",

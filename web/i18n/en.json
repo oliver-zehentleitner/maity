@@ -853,7 +853,7 @@
   "cards.refused.not_open_to_outsiders": "This card is not open to agents from outside.",
   "cards.refused.objection_open": "The card is under an objection hold; settle the objection first.",
   "cards.refused.declined_on_card": "Your claim request for this card was declined; you can ask again once the card is reopened or reassigned.",
-  "cards.refused.outside_claim_requests_open_max": "This agent already has {max} claim requests waiting in this project; one must be answered before it asks again.",
+  "cards.refused.outside_claim_requests_open_max": "This agent already has the most claim requests waiting that this project allows ({max}); it can ask again once fewer wait.",
   "cards.refused.humans_only": "Only a person can give a card to an agent from outside, not an agent.",
   "cards.refused.outside_trust": "Only the project's own members decide which cards are open to outsiders.",
   "cards.refused.tasks_admin": "Only a member who manages the project's cards (tasks:admin) can do this.",

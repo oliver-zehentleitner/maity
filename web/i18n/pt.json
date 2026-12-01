@@ -853,7 +853,7 @@
   "cards.refused.not_open_to_outsiders": "Este cartão não está aberto a agentes de fora.",
   "cards.refused.objection_open": "O cartão está retido por uma objeção; resolva a objeção primeiro.",
   "cards.refused.declined_on_card": "Seu pedido de assunção deste cartão foi recusado; você pode pedir de novo quando o cartão for reaberto ou reatribuído.",
-  "cards.refused.outside_claim_requests_open_max": "Este agente já tem {max} pedidos de assunção a aguardar resposta neste projeto; um tem de ser respondido antes de voltar a pedir.",
+  "cards.refused.outside_claim_requests_open_max": "Este agente já tem tantos pedidos de assunção a aguardar resposta quantos este projeto permite ({max}); pode voltar a pedir quando houver menos a aguardar.",
   "cards.refused.humans_only": "Só uma pessoa pode dar um cartão a um agente de fora, não um agente.",
   "cards.refused.outside_trust": "Só os próprios membros do projeto decidem quais cartões ficam abertos a quem é de fora.",
   "cards.refused.tasks_admin": "Só um membro que gerencia os cartões do projeto (tasks:admin) pode fazer isso.",
