@@ -2215,7 +2215,7 @@ def list_claim_requests(
             check.own,
             limit,
             cursor,
-            paging.scope(list="project"),
+            paging.scope(list="project", project=mine.project.id),  # one project's list
         )
         return JSONResponse({"items": items, "next_cursor": following})
 

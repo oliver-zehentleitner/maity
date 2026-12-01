@@ -783,7 +783,7 @@ the module split is this implementation's reading of them.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-xrn8967mbrtk and the lead's go of 2026-12-01 (answers 1-5: the list as a pair `GET …/claim-requests` and `GET /claim-requests`, as `…/requests` and `/requests`; no confirmer names, no paused flag, `can_confirm: false` for every outside reader in one shape; the check order fixed in this change); `docs/api.md` §6.4 `can_confirm`, §6.5 "What waits for a confirmer"; `claim_requests.confirmer_check`, `waiting_for`; `views._can_confirm`
+**Source:** card tsk-xrn8967mbrtk and the lead's go of 2026-12-01 (answers 1-5: the list as a pair `GET …/claim-requests` and `GET /claim-requests`, as `…/requests` and `/requests`; no confirmer names, no paused flag, `can_confirm: false` for every outside reader in one shape; the check order fixed in this change); `docs/api.md` §6.4 `can_confirm`, §6.5 "What waits for a confirmer"; `claim_requests.confirmer_check`, `confirming`, `waiting_rows`, `waiting_items`; `views._can_confirm`
 **Revisit when:** §6.5 changes who confirms; a proxy is ruled a confirmer; the list gains filters, counts or the request's confirmers; the web half reads the list (after #2312)
 **See:** joins.md#an-outsiders-claim-request-is-decided-in-one-module — ad341f74-978b-4e70-ab73-971ca6a1c080 — as of 2026-12-01
 

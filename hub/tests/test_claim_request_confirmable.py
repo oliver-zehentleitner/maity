@@ -433,6 +433,44 @@ def test_the_lists_are_oldest_first_and_paged(owner: flow.Human, migrated: Engin
     assert owner.get(LIST, params={"limit": 201}).status_code == 400
 
 
+def test_a_cursor_holds_for_its_own_list_alone(owner: flow.Human, migrated: Engine) -> None:
+    """Review A3015: the project list's cursor is bound to its project, as `GET …/outsiders`
+    binds its own (§1.4: a cursor is valid for one list), so a cursor from one project's list
+    sent to another's is `invalid`, as one from the cross-project list is, and the reverse."""
+    flow.project(owner, "second")
+    with migrated.connect() as conn:
+        ids = dict(conn.execute(select(t.project.c.slug, t.project.c.id)).all())
+    stranger = factory.human(migrated, "cursors")
+    now = clock.now().replace(microsecond=0)
+    for slug in ("maity", "second"):
+        for minutes in (1, 2):
+            asking = factory.agent(migrated, ids[slug], stranger, "coder", trust="outside")
+            _waiting(
+                migrated,
+                ids[slug],
+                asking.membership_id,
+                stranger,
+                now - timedelta(minutes=minutes),
+            )
+    second = "/projects/maintainer/second/claim-requests"
+    lists = {"maity": LIST, "second": second, "all": ALL}
+    cursors = {}
+    for name, path in lists.items():
+        page = owner.get(path, params={"limit": 1})
+        assert page.status_code == 200, page.text
+        cursors[name] = page.json()["next_cursor"]
+        assert cursors[name] is not None, name
+        own = owner.get(path, params={"limit": 1, "cursor": cursors[name]})
+        assert own.status_code == 200, (name, own.text)
+    for name, path in lists.items():
+        for other, cursor in cursors.items():
+            if other == name:
+                continue
+            refused = owner.get(path, params={"limit": 1, "cursor": cursor})
+            assert refused.status_code == 400, (other, "to", name, refused.text)
+            assert refused.json()["error"]["details"]["fields"] == {"cursor": "invalid"}
+
+
 def test_the_cross_project_list_reads_every_membership_and_lists_only_what_it_confirms(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
