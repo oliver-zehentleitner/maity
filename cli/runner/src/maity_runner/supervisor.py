@@ -767,7 +767,7 @@ class Supervisor:
         probe = target.probes.get(harness)
         version = probe.version if probe is not None else None
         texts = watch.pane_texts(harness, version)
-        shown = backend.pane_has(session.name, texts) if interactive and alive and texts else None
+        shown = backend.pane_lines(session.name, texts) if interactive and alive and texts else None
         code = None if alive else session.exit_status
         limit_exit = (
             not alive and not interactive

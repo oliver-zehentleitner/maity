@@ -7717,9 +7717,11 @@ placeholders missed, and the hub cannot tell such a value from text.
 **See:** runner.md — 3f9c2b71-8d4e-4a6f-b1c7-5e20d9a8f463 — as of 2026-12-01
 **Revisit when:** Codex is pinned to a version other than 0.172.0 (the signature then matches nothing until verified again); someone captures a real trust, model or update prompt (the first `question_prompt` signature); another harness's screen is captured on a real run
 
-The one verified signature is Codex 0.172.0's sign-in onboarding,
-matched on the line "Choose how you want to use Codex." and only at that
-version. It reads as `login_prompt`. `question_prompt` is in the contract
+The one verified signature is Codex 0.172.0's sign-in onboarding, only at
+that version, and it reads as `login_prompt`. It matches when three lines
+of the menu are each on the screen as a whole line of their own
+(`Tmux.pane_lines`, the spaces around a line ignored): the question, the
+last option's description and the footer. `question_prompt` is in the contract
 and the hub accepts it, but no harness has a signature for it, and
 §15.14 says it matches nothing yet.
 
@@ -7728,16 +7730,26 @@ asking to sign in", which this screen is. `question_prompt` is for trust,
 model or update questions. The card asked for a `question_prompt`
 signature first, but the only real capture to hand was the sign-in
 screen. Ops could not reach the other prompts without a login, and does
-not use a lane's credentials. The choice line, not the welcome above it,
-because a later screen could repeat the welcome. Shipping the code
+not use a lane's credentials. Whole lines, several of them, because a
+pane that shows the code holding the signature, its test or a diff of
+either shows the same words inside quotes or behind a `+`, never as lines
+of their own; a substring search read such a pane as a sign-in screen
+(review A3053). Lines no selection changes, because the cursor's `>`
+moves between the options. Not the welcome, which a later screen could
+repeat. Shipping the code
 without a signature lets a placement's finding carry it as soon as one
 is verified, without another contract change.
 
 **Rejected alternatives:**
 - Filing the sign-in screen under `question_prompt` because the card
   asked for that code: the contract names sign-in as `login_prompt`.
-- Matching on "Welcome to Codex" or "Press enter to continue": both are
-  wording other Codex screens could show.
+- One text searched anywhere in the pane (`pane_has`, as the folder prompt
+  is read): the first version of this PR did so, and an agent showing that
+  PR's own source line produced `login_prompt` (review A3053).
+- Matching on "Welcome to Codex" or "Press enter to continue" alone: both
+  are wording other Codex screens could show.
+- An option's own line ("1. Sign in with ChatGPT"): the cursor's `>`
+  changes it as the selection moves.
 - Holding the PR until a `question_prompt` capture exists (the lead chose
   to ship, seq 254385).
 - Signatures written from Codex's source rather than a run: the contract
