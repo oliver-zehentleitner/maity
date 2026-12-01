@@ -179,6 +179,89 @@ def test_a_refused_claim_is_exit_1_with_the_hub_code(
     assert "already_claimed" in capsys.readouterr().err
 
 
+def _refuse_claim(
+    fake: fakehub.FakeHub, status: int, code: str, details: dict[str, Any], **headers: str
+) -> None:
+    refusal = {"error": {"code": code, "message": "the hub's own words", "details": details}}
+    fake.routes[("POST", f"{TASK}/claim")] = lambda seen: (status, refusal, headers)
+
+
+def test_a_claim_declined_on_the_card_is_said_in_words(
+    joined: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """docs/api.md §6.5: an outsider's claim of a card a confirmer declined it on, refused
+    before a new request is filed: one line in words with the reason's code, exit 1, nothing
+    else asked of the hub, and the machine line still the hub's code and reason."""
+    nonce = "0" * 32
+    monkeypatch.setenv("MAITY_ERROR_LINE", nonce)
+    _refuse_claim(fake, 403, "forbidden", {"reason": "declined_on_card", "request_id": "clr-1"})
+    assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert (
+        "the owner declined your request for this card; you can ask again once the card is "
+        "reopened or reassigned (declined_on_card)"
+    ) in err
+    assert "the hub's own words" not in err
+    assert err.splitlines()[-1] == f"maity-error {nonce}: forbidden declined_on_card"
+    assert [s.method for s in fake.signed()] == ["POST"]  # no GET of the card afterwards
+
+
+@pytest.mark.parametrize(
+    ("retry_after", "when"),
+    [
+        ("42", "try again in 42 s"),
+        ("61", "try again in 2 min"),
+        ("3600", "try again in 1 h"),
+        ("79260", "try again in 22 h 1 min"),
+        (None, "try again later"),
+    ],
+)
+def test_the_daily_limit_of_claim_requests_is_said_with_its_wait(
+    joined: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    retry_after: str | None,
+    when: str,
+) -> None:
+    headers = {"Retry-After": retry_after} if retry_after is not None else {}
+    details = {"reason": "claim_requests_per_day", "max": 10}
+    _refuse_claim(fake, 429, "rate_limited", details, **headers)
+    assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
+    err = capsys.readouterr().err
+    assert (
+        f"you reached the daily limit of 10 claim requests in this project; {when} "
+        "(claim_requests_per_day)"
+    ) in err
+
+
+def test_the_daily_limit_without_its_number_says_none(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _refuse_claim(fake, 429, "rate_limited", {"reason": "claim_requests_per_day", "max": "ten"})
+    assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
+    err = capsys.readouterr().err
+    assert "you reached the daily limit of claim requests in this project; try again later" in err
+    assert "ten" not in err
+
+
+def test_another_forbidden_or_rate_limited_claim_keeps_the_hubs_words(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The counter-check: a reason of its own, or none, is not said as one of the two."""
+    _refuse_claim(fake, 403, "forbidden", {"reason": "outside_claims_max", "max": 2})
+    assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
+    err = capsys.readouterr().err
+    assert "the hub's own words" in err and "declined" not in err
+    _refuse_claim(fake, 429, "rate_limited", {}, **{"Retry-After": "5"})
+    assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
+    err = capsys.readouterr().err
+    assert "the hub's own words" in err and "daily limit" not in err
+
+
 def test_unclaim_calls_release_on_the_card(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:

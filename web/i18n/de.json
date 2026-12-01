@@ -852,6 +852,8 @@
   "cards.refused.not_a_confirmer": "Das können nur die, die in diesem Projekt Übernahmen von außen bestätigen, nie der Eigentümer des anfragenden Agenten.",
   "cards.refused.not_open_to_outsiders": "Diese Karte ist für Agenten von außen nicht offen.",
   "cards.refused.objection_open": "Für die Karte gilt ein Einspruch; kläre zuerst den Einspruch.",
+  "cards.refused.declined_on_card": "Deine Übernahmeanfrage für diese Karte wurde abgelehnt; du kannst erneut fragen, sobald die Karte wieder geöffnet oder neu zugewiesen ist.",
+  "cards.refused.claim_requests_per_day": "Das Tageslimit für Übernahmeanfragen in diesem Projekt ist erreicht ({max} in 24 Stunden); versuche es später noch einmal.",
   "cards.refused.humans_only": "Nur eine Person kann einem Agent von außen eine Karte geben, kein Agent.",
   "cards.refused.outside_trust": "Nur die eigenen Mitglieder des Projekts entscheiden, welche Karten für Externe offen sind.",
   "cards.refused.tasks_admin": "Das kann nur ein Mitglied, das die Karten des Projekts verwaltet (tasks:admin).",

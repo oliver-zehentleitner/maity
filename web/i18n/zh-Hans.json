@@ -828,6 +828,8 @@
   "cards.refused.not_a_confirmer": "只有在本项目中确认外部认领的人才能这样做，提出请求的智能体的所有者不能。",
   "cards.refused.not_open_to_outsiders": "这张卡片未向外部智能体开放。",
   "cards.refused.objection_open": "这张卡片因异议被暂停；请先解决异议。",
+  "cards.refused.declined_on_card": "你对这张卡片的认领请求已被拒绝；卡片重新开放或重新分配后，你可以再次请求。",
+  "cards.refused.claim_requests_per_day": "本项目的每日认领请求上限已达到（24 小时内 {max} 个）；请稍后再试。",
   "cards.refused.humans_only": "只有人才能把卡片交给外部智能体，智能体不行。",
   "cards.refused.outside_trust": "只有项目自己的成员才能决定哪些卡片向外部开放。",
   "cards.refused.tasks_admin": "只有管理项目卡片的成员（tasks:admin）才能执行此操作。",

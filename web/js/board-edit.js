@@ -44,6 +44,9 @@ window.Maity = window.Maity || {};
     // nothing now (the requesting agent's owner included), and a card under an objection hold.
     not_a_confirmer: () => M.t("cards.refused.not_a_confirmer"),
     objection_open: () => M.t("cards.refused.objection_open"),
+    // §6.5 "An outsider's claim": a confirmer declined this agent's request on the card since it
+    // was last reopened or reassigned.
+    declined_on_card: () => M.t("cards.refused.declined_on_card"),
   };
   function forbidden(err) {
     const d = (err.code === "forbidden" && err.details) || null;
@@ -54,6 +57,9 @@ window.Maity = window.Maity || {};
 
   function said(err) {
     if (forbidden(err)) return { message: forbidden(err) };
+    // §1.7, §6.5: an outsider's agent past the claim requests it may file in 24 hours.
+    const limit = err.code === "rate_limited" && err.details && err.details.reason === "claim_requests_per_day";
+    if (limit) return { message: M.t("cards.refused.claim_requests_per_day", { max: err.details.max }) };
     // A parent waits for its subtasks (§6.4): the open ones by id.
     const kids = err.code === "dependencies_open" && err.details && err.details.children;
     if (kids && kids.length) {

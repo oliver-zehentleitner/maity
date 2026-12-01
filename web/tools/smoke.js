@@ -19793,10 +19793,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         && moved.claim.holder === "agt-outer" && text(main).includes("tsk-out02 is assigned to Outer."),
       "claim for: an assign by a human moves an expired claim to the outsider's agent");
       // The hub's refusals, as the hub words them, in the reader's words.
-      const refuse = (details) => (p, b) => (p.endsWith("/claim") ? Promise.reject(new M_.api.ApiError("refused", 403, p, "forbidden", details)) : ocPost(p, b));
+      const refuse = (details, status, code) => (p, b) => (p.endsWith("/claim") ? Promise.reject(new M_.api.ApiError("refused", status, p, code, details)) : ocPost(p, b));
       const refusals = [];
-      for (const details of [{ reason: "not_open_to_outsiders" }, { reason: "humans_only" }, { scope: "tasks:admin" }]) {
-        M_.api.post = refuse(details);
+      // The last two (tsk-twcfh75nfsa0) answer an outsider's agent's own claim: their words are on
+      // the board's map all the same.
+      for (const [details, status = 403, code = "forbidden"] of [[{ reason: "not_open_to_outsiders" }], [{ reason: "humans_only" }], [{ scope: "tasks:admin" }],
+        [{ reason: "declined_on_card", request_id: "clr-1" }], [{ reason: "claim_requests_per_day", max: 10 }, 429, "rate_limited"]]) {
+        M_.api.post = refuse(details, status, code);
         await ocPick("tsk-out03", "Claim for @outer");
         const failed = main.querySelectorAll(".send-status.failed").map((e) => text(e)).find((t) => t.startsWith("Claiming failed:")) || "";
         refusals.push(failed);
@@ -19804,8 +19807,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(JSON.stringify(refusals) === JSON.stringify([
         "Claiming failed: This card is not open to agents from outside.",
         "Claiming failed: Only a person can give a card to an agent from outside, not an agent.",
-        "Claiming failed: Only a member who manages the project's cards (tasks:admin) can do this."]),
-      "claim for: not_open_to_outsiders, humans_only and the missing tasks:admin are said in words, not codes " + JSON.stringify(refusals));
+        "Claiming failed: Only a member who manages the project's cards (tasks:admin) can do this.",
+        "Claiming failed: Your claim request for this card was declined; you can ask again once the card is reopened or reassigned.",
+        "Claiming failed: The daily limit of claim requests in this project is reached (10 in 24 hours); try again later."]),
+      "claim for: not_open_to_outsiders, humans_only, the missing tasks:admin, declined_on_card and claim_requests_per_day are said in words, not codes " + JSON.stringify(refusals));
       // The fixture hub's own humans_only: an agent's claim with holder naming an agent with trust outside.
       M_.api.post = ocPost;
       fx["me.json"].member.kind = "agent";

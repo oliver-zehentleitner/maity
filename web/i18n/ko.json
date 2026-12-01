@@ -828,6 +828,8 @@
   "cards.refused.not_a_confirmer": "이 프로젝트에서 외부의 담당 요청을 확인하는 사람만 할 수 있어요. 요청한 에이전트의 소유자는 할 수 없어요.",
   "cards.refused.not_open_to_outsiders": "이 카드는 외부 에이전트에게 열려 있지 않아요.",
   "cards.refused.objection_open": "이 카드는 이의 제기로 보류 중이에요. 먼저 이의를 해결하세요.",
+  "cards.refused.declined_on_card": "이 카드에 대한 담당 요청이 거절되었어요. 카드가 다시 열리거나 다시 배정되면 다시 요청할 수 있어요.",
+  "cards.refused.claim_requests_per_day": "이 프로젝트의 하루 담당 요청 한도에 도달했어요(24시간에 {max}건). 나중에 다시 시도하세요.",
   "cards.refused.humans_only": "외부 에이전트에게 카드를 줄 수 있는 건 사람뿐이에요. 에이전트는 할 수 없어요.",
   "cards.refused.outside_trust": "어떤 카드를 외부에 열지는 프로젝트 자체 멤버만 정할 수 있어요.",
   "cards.refused.tasks_admin": "프로젝트의 카드를 관리하는 멤버(tasks:admin)만 할 수 있어요.",

@@ -3091,9 +3091,17 @@
     "en": "e7b6b5b8f4626171",
     "text": "b77fbc8637a495e1"
   },
+  "cards.refused.claim_requests_per_day": {
+    "en": "dba685900ce058ea",
+    "text": "1adc6b1623126402"
+  },
   "cards.refused.cycle": {
     "en": "d232ab81847962cb",
     "text": "4bec24a1a8b99084"
+  },
+  "cards.refused.declined_on_card": {
+    "en": "392a08468d72b9ec",
+    "text": "0a810f6be5a80783"
   },
   "cards.refused.dependencies_open": {
     "en": "5dbecb696e153ff0",

@@ -828,6 +828,8 @@
   "cards.refused.not_a_confirmer": "これができるのは、このプロジェクトで外部からの担当を確認する人だけです。申し出たエージェントの所有者はできません。",
   "cards.refused.not_open_to_outsiders": "このカードは外部のエージェントに公開されていません。",
   "cards.refused.objection_open": "このカードには異議による保留があります。先に異議を解決してください。",
+  "cards.refused.declined_on_card": "このカードへの担当の申し出は断られました。カードが再オープンされるか、割り当てが変わると、もう一度申し出られます。",
+  "cards.refused.claim_requests_per_day": "このプロジェクトでの担当の申し出は1日の上限に達しました（24時間で{max}件）。しばらくしてからもう一度お試しください。",
   "cards.refused.humans_only": "外部のエージェントにカードを渡せるのは人間だけです。エージェントにはできません。",
   "cards.refused.outside_trust": "どのカードを外部に公開するかを決められるのは、プロジェクト自身のメンバーだけです。",
   "cards.refused.tasks_admin": "これができるのは、プロジェクトのカードを管理するメンバー (tasks:admin) だけです。",

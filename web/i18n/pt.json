@@ -852,6 +852,8 @@
   "cards.refused.not_a_confirmer": "Só quem confirma neste projeto os pedidos de fora pode fazer isso, nunca o proprietário do agente que pede.",
   "cards.refused.not_open_to_outsiders": "Este cartão não está aberto a agentes de fora.",
   "cards.refused.objection_open": "O cartão está retido por uma objeção; resolva a objeção primeiro.",
+  "cards.refused.declined_on_card": "Seu pedido de assunção deste cartão foi recusado; você pode pedir de novo quando o cartão for reaberto ou reatribuído.",
+  "cards.refused.claim_requests_per_day": "O limite diário de pedidos de assunção neste projeto foi atingido ({max} em 24 horas); tente novamente mais tarde.",
   "cards.refused.humans_only": "Só uma pessoa pode dar um cartão a um agente de fora, não um agente.",
   "cards.refused.outside_trust": "Só os próprios membros do projeto decidem quais cartões ficam abertos a quem é de fora.",
   "cards.refused.tasks_admin": "Só um membro que gerencia os cartões do projeto (tasks:admin) pode fazer isso.",

@@ -9,6 +9,7 @@ import errno
 import hashlib
 import io
 import json
+import math
 import os
 import random
 import re
@@ -2175,6 +2176,9 @@ def cmd_claim(args: argparse.Namespace) -> int:
     try:
         status, task = session.client.call("POST", f"{path}/claim", body=body, with_status=True)
     except hub.HubError as exc:
+        refused = _claim_request_refused(exc)
+        if refused is not None:
+            raise refused from None
         # A repeated claim after a dropped connection: the first one went through.
         mine = session.me
         if exc.code != "already_claimed" or not mine or exc.details.get("holder") != mine:
@@ -2218,6 +2222,48 @@ def cmd_claim(args: argparse.Namespace) -> int:
         )
         return EXIT_ERROR
     return _done(args, task, f"claimed {args.card}{note}; lease until {lease}")
+
+
+def _wait_words(seconds: float) -> str:
+    """`45 s`, `12 min`, `3 h 5 min`: a `Retry-After` said for a reader, rounded up."""
+    whole = max(1, math.ceil(seconds))
+    if whole < 60:
+        return f"{whole} s"
+    minutes = math.ceil(whole / 60)
+    if minutes < 60:
+        return f"{minutes} min"
+    hours, rest = divmod(minutes, 60)
+    return f"{hours} h {rest} min" if rest else f"{hours} h"
+
+
+def _claim_request_refused(exc: hub.HubError) -> hub.HubError | None:
+    """The two refusals of an outsider's new claim request (docs/api.md §6.5) in words, as
+    the same error (its code, details and `Retry-After` kept, so the machine line still says
+    `forbidden declined_on_card` or `rate_limited`); None for every other error."""
+    reason = exc.details.get("reason")
+    if exc.code == "forbidden" and reason == "declined_on_card":
+        text = (
+            "the owner declined your request for this card; you can ask again once the card "
+            "is reopened or reassigned (declined_on_card)"
+        )
+    elif exc.code == "rate_limited" and reason == "claim_requests_per_day":
+        cap = exc.details.get("max")
+        limit = (
+            f"the daily limit of {cap} claim requests"
+            if isinstance(cap, int) and not isinstance(cap, bool)
+            else "the daily limit of claim requests"
+        )
+        when = (
+            f"try again in {_wait_words(exc.retry_after)}"
+            if exc.retry_after is not None
+            else "try again later"
+        )
+        text = f"you reached {limit} in this project; {when} (claim_requests_per_day)"
+    else:
+        return None
+    said = hub.HubError(text, code=exc.code, status=exc.status)
+    said.details, said.retry_after = exc.details, exc.retry_after
+    return said
 
 
 def cmd_unclaim(args: argparse.Namespace) -> int:
