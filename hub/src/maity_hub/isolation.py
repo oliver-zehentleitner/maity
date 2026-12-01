@@ -65,10 +65,15 @@ def release_claims(conn: Connection, membership_id: int) -> Released:
             updated_at=clock.now(),
         )
     )
-    return Released(
+    released = Released(
         moved=sorted(card_id for card_id, status in held if status == "in_progress"),
         kept=sorted(card_id for card_id, status in held if status != "in_progress"),
     )
+    from maity_hub import claim_requests  # claim_requests reaches routes, which import this
+
+    for card_id in released.moved:
+        claim_requests.reset(conn, card_id)  # reopened (§6.5)
+    return released
 
 
 def tell_released(conn: Connection, released: Released, actor: Actor | None, project: Any) -> None:

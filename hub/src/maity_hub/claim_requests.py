@@ -311,17 +311,19 @@ DAY = timedelta(hours=24)
 
 
 def reset(conn: Connection, card_id: str) -> None:
-    """The card was reopened or reassigned (a claim took it, a confirmation, a `PATCH` of its
-    `status` or `assigned_to`, an `assign` to another member): a confirmer's earlier decline
-    on it no longer refuses the declined agent's next request (`refuse_new_request`).
+    """The card was reopened or reassigned: a confirmer's earlier decline on it no longer
+    refuses the declined agent's next request (`refuse_new_request`). Every write that sets a
+    card's status to `open` or changes its `assigned_to` or claim holder calls it: a claim that
+    takes it, a confirmation, a `PATCH` of its `status` or `assigned_to`, an `assign` to
+    another member or one that moves the claim, a `release`, `release_from_outside`,
+    `isolation.release_claims` for the cards it moves to `open`, a report that reopens a done
+    card to `open`, a takeover's transfer, and a cover's move and return.
 
     The card's claim generation goes up by one in SQL, never read and written back here, and
     every caller holds the project lock, as `_settle` does when it records the generation a
     decline saw: the order of the two writes decides, not the pods' clocks (A3025)."""
     conn.execute(
-        update(t.card)
-        .where(t.card.c.id == card_id)
-        .values(claims_epoch=t.card.c.claims_epoch + 1)
+        update(t.card).where(t.card.c.id == card_id).values(claims_epoch=t.card.c.claims_epoch + 1)
     )
 
 
@@ -330,15 +332,29 @@ def _epoch_of(task_id: Any) -> Any:
     return select(t.card.c.claims_epoch).where(t.card.c.id == task_id).scalar_subquery()
 
 
-def declined_on(conn: Connection, membership_id: int, card: Any) -> Any | None:
-    """The latest request of the agent membership on `card` that a confirmer declined
-    (`CONFIRMER_REASONS`, the lapse answer's `declined` included) since the card was last
-    reopened or reassigned: its `decided_epoch` is the card's `claims_epoch` still. None when
-    there is none. The hub's own declines (`taken`, `gone`, `isolated`, `not_public`,
+def _same_agent(mine: Any) -> Any:
+    """The requests of the calling agent in its project: every membership the agent profile
+    has had there, active or removed, so that a removal and a new join start neither the
+    block nor the daily count afresh (review A3026). Another agent of the same owner and
+    another project are other memberships of other agents or projects, never counted."""
+    c = t.claim_request.c
+    if mine.row.agent_id is None:
+        return c.member_id == mine.id
+    m = t.membership.c
+    return c.member_id.in_(
+        select(m.id).where(m.project_id == mine.project.id, m.agent_id == mine.row.agent_id)
+    )
+
+
+def declined_on(conn: Connection, mine: Any, card: Any) -> Any | None:
+    """The latest request of the calling agent (`_same_agent`) on `card` that a confirmer
+    declined (`CONFIRMER_REASONS`, the lapse answer's `declined` included) since the card was
+    last reopened or reassigned: its `decided_epoch` is the card's `claims_epoch` still. None
+    when there is none. The hub's own declines (`taken`, `gone`, `isolated`, `not_public`,
     `not_open_to_outsiders`, `outside_claims_max`) never count."""
     c = t.claim_request.c
     query = select(t.claim_request).where(
-        c.member_id == membership_id,
+        _same_agent(mine),
         c.task_id == card.id,
         c.status == "declined",
         c.reason.in_(CONFIRMER_REASONS),
@@ -351,10 +367,11 @@ def refuse_new_request(conn: Connection, mine: Any, card: Any, per_day: int) -> 
     """The two checks before an outsider's agent files a new request (§6.5, "An outsider's
     claim"), after `refuse_own_claim` and under the project lock, so a count and the filing
     are one step: a confirmer declined its request on this card since the card was last
-    reopened or reassigned (`forbidden`, `declined_on_card`), then the agent membership filed
-    `per_day` requests in the project in the last 24 hours, every one counted whatever became
-    of it (`rate_limited`, `claim_requests_per_day`, with `Retry-After`)."""
-    declined = declined_on(conn, mine.id, card)
+    reopened or reassigned (`forbidden`, `declined_on_card`), then the agent filed `per_day`
+    requests in the project in the last 24 hours, under any of its memberships there, every
+    one counted whatever became of it (`rate_limited`, `claim_requests_per_day`, with
+    `Retry-After`)."""
+    declined = declined_on(conn, mine, card)
     if declined is not None:
         raise ApiError(
             403,
@@ -368,7 +385,7 @@ def refuse_new_request(conn: Connection, mine: Any, card: Any, per_day: int) -> 
     filed = list(
         conn.execute(
             select(c.requested_at)
-            .where(c.member_id == mine.id, c.requested_at > now - DAY)
+            .where(_same_agent(mine), c.requested_at > now - DAY)
             .order_by(c.requested_at)
         ).scalars()
     )

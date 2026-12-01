@@ -40,9 +40,7 @@ def upgrade() -> None:
         batch_op.add_column(sa.Column("decided_epoch", sa.Integer(), nullable=True))
     claim_request = sa.table("claim_request", sa.column("status"), sa.column("decided_epoch"))
     op.execute(
-        sa.update(claim_request)
-        .where(claim_request.c.status == "declined")
-        .values(decided_epoch=0)
+        sa.update(claim_request).where(claim_request.c.status == "declined").values(decided_epoch=0)
     )
 
 

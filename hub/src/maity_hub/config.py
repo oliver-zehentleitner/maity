@@ -167,8 +167,8 @@ class Settings:
     # 10000; at it every check of that human is refused until the day ends or the link mailed
     # then lifts it (§2.8.6).
     second_factor_wrong_per_day: int = 50
-    # MAITY_CLAIM_REQUESTS_PER_DAY: the claim requests one outsider's agent (one agent
-    # membership, all its instances) files in a project in a rolling 24 hours, 1 to 1000; past
+    # MAITY_CLAIM_REQUESTS_PER_DAY: the claim requests one outsider's agent (all its
+    # memberships and instances in the project) files there in a rolling 24 hours, 1 to 1000; past
     # it the next is refused `rate_limited` (§6.5, "An outsider's claim").
     claim_requests_per_day: int = 10
     # MAITY_MAX_AGENTS_PER_HUMAN, MAITY_MAX_ORGS_PER_HUMAN, MAITY_MAX_PROJECTS_PER_OWNER (§16.5):

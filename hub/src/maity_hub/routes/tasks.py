@@ -1813,6 +1813,7 @@ def release_from_outside(conn: Connection, card_id: str, actor: Actor) -> bool:
                 changed_via=None,
             )
         )
+        claim_requests.reset(conn, card.id)  # reopened (§6.5)
         card = _card(conn, card.id)
         emit(
             conn,
@@ -1840,6 +1841,7 @@ def release_from_outside(conn: Connection, card_id: str, actor: Actor) -> bool:
                 changed_via=None,
             )
         )
+        claim_requests.reset(conn, card.id)  # reassigned (§6.5)
         card = _card(conn, card.id)
         entries = history.record(
             conn,
@@ -2340,6 +2342,7 @@ def release(slug: str, card_id: str, request: Request, caller: AnyCaller) -> JSO
         )
         if released.rowcount != 1:
             raise _lease_active(_card(conn, card.id))
+        claim_requests.reset(conn, card.id)  # reopened (§6.5)
         card = _card(conn, card.id)
         emit(
             conn,
@@ -2861,6 +2864,8 @@ def report(
                 changed_via=caller.via,
             )
         )
+        if values.get("status") == "open":
+            claim_requests.reset(conn, card.id)  # a done card reopened with no holder (§6.5)
         status_before = card.status
         card = _card(conn, card.id)
         targets = _member(principal_id(conn, card.claim_holder)) + _member(

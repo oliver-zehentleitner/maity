@@ -406,7 +406,7 @@ the hub records it on the session.
 | Requests to one route | none beyond the route's own limits by default; the general limit per client address is the ingress's, and a signed-in caller's reads have the limit per credential below. `MAITY_ROUTE_LIMITS` sets limits on single routes of the API, each `<METHOD> <route> = <count>/<seconds>` with the route as `/api/v1/openapi.json` lists it (`GET /api/v1/projects/{owner}/{slug}/events = 300/60`), counted per client address (§2.5) in each hub process. Past one the call is `rate_limited` with `Retry-After` before its body is read or its caller looked up. A route the document does not list with that method stops the hub at its start, and a change takes a restart |
 | Reads per credential | `max_reads_per_minute` per credential, default 1000: the instance's value (§16.5), or for an agent's credential its project's if that is lower (§6.1; the project's value is not built yet, tsk-ybc2ma72dzvq: today every credential takes the instance's). A read is a `GET` or `HEAD` of the API (`/api/v1/…`, the path as the hub routes it, its percent-escapes decoded) by a caller with a credential: an agent's credential (§2.2), a runner's (§15.1) or a human's session (§2.1); a bridge's call with `Maity-For` (§2.3) counts against the bridge's own credential. `GET /forge/github/setup` counts no read (§11.4). An agent's credential takes its project's value, every other credential the instance's. For an agent instance attached to several projects (§6.17; not built yet) the reads under `/projects/{owner}/{slug}/` count per (credential, project), each project's count against that project's value, so reads in one project never use up another's; its project-less reads (`/me`, `/me/events`, `/me/…`, `/bootstrap`) count once per credential, the agent instance, in a count of their own against the instance's value, which no project's value lowers. The events long-poll counts once per call, when it arrives, however long it is held and however often the hub looks again while it waits (§8.3): a `maity wait` loop asks once per answer, at most once a second while every poll answers at once, and its `Retry-After` is kept (§13). `GET /bootstrap` counts once for all its parts (§5.4). The window is one minute, sliding: the count of the current minute plus the previous minute's, weighted by how much of it the window still covers. Counted per credential in each hub process, as `MAITY_ROUTE_LIMITS`; the instance's value is read again at most every 30 seconds, at once in the process that changes it. The check runs once the credential is known and before the side effects of §2.4, so a refused read renews nothing and writes no presence; past the limit the read is `rate_limited` with `Retry-After`, the seconds until the window has room for one more, and the hub writes one line to its log naming the route and a short tag of the credential, never the credential, its id or the session. Writes do not count; a call without a credential keeps the limits of the rows around this one and the ingress's |
 | Open claims per caller | `max_open_claims` per member and project, default `null`, no cap (§6.1, §6.5); then `claim_limit`; not built yet, tsk-ybc2ma72dzvq: today the hub caps no claims |
-| Claim requests per outsider's agent | `MAITY_CLAIM_REQUESTS_PER_DAY` per agent membership (all its instances) and project in a rolling 24 hours, default 10, 1–1000, an instance setting only; every request filed counts, whatever became of it, and a `202` that answers the agent's own waiting request files and counts nothing. Past it the claim is `rate_limited` with `details.reason: claim_requests_per_day`, `details.max` and a `Retry-After` of the whole seconds, at least 1, until one more fits: at the limit, until the oldest counted request is 24 hours old (§6.5, "An outsider's claim") |
+| Claim requests per outsider's agent | `MAITY_CLAIM_REQUESTS_PER_DAY` per agent in the project (all its memberships and instances, a removed membership included) in a rolling 24 hours, default 10, 1–1000, an instance setting only; every request filed counts, whatever became of it, and a `202` that answers the agent's own waiting request files and counts nothing. Past it the claim is `rate_limited` with `details.reason: claim_requests_per_day`, `details.max` and a `Retry-After` of the whole seconds, at least 1, until one more fits: at the limit, until the oldest counted request is 24 hours old (§6.5, "An outsider's claim") |
 | Public page and badge reads | 60 per minute per client address each by default, `MAITY_PUBLIC_PAGE_LIMIT` and `MAITY_BADGE_LIMIT` as `<count>/<seconds>` (§6.20, §16.9) |
 | Avatar changes | 10 `PUT` or `DELETE` per hour per account or profile, all its credentials together (§6.10) |
 | Handle changes | 3 per 24 hours per account or profile; at most `max_aliases` aliases per id, default 3, at most 8 (§6.24, §16.5) |
@@ -10144,12 +10144,17 @@ tsk-twcfh75nfsa0). Under `direct` neither applies, and neither refuses a
   confirmer made it (`…/claim/decline` with any of its reasons, or the
   `decline` answer to the lapse request); the hub's own declines (the
   re-check's reasons and those of "Settled by another call") never do.
-  The agent is its membership, all its instances together: another
-  agent of the same owner is not refused. The card is reopened or
-  reassigned by a claim that takes it (a member's claim followed by its
-  release included), a confirmation, a `PATCH …/tasks/{id}` that changes
-  its `status` or `assigned_to`, and an `assign` to another member or
-  one that moves the claim. Each of these raises the card's claim
+  The agent is the agent in the project, all its memberships and
+  instances together, a removed membership included, so a removal and a
+  new join start nothing afresh: another agent of the same owner is not
+  refused, nor the same agent in another project. The card is reopened
+  or reassigned by every write that sets its status to `open` or changes
+  its assignee or holder: a claim that takes it, a confirmation, a
+  `PATCH …/tasks/{id}` that changes its `status` or `assigned_to`, an
+  `assign` to another member or one that moves the claim, a release (the
+  holder's, the hub's when an outsider's agent no longer reads the card,
+  an isolation's or a removal's), a report that reopens a done card to
+  `open`, a takeover, and a cover's move or return. Each of these raises the card's claim
   generation, and each decline records the generation it saw: a decline
   made after the last of these refuses, one made before it does not, in
   the order the hub wrote them under the project's lock, never by their
@@ -10157,7 +10162,8 @@ tsk-twcfh75nfsa0). Under `direct` neither applies, and neither refuses a
   `forbidden` with `details.reason: declined_on_card` and
   `details.request_id`, the declined request's id, and nothing is filed;
 - the agent has filed fewer than `MAITY_CLAIM_REQUESTS_PER_DAY` requests
-  in the project in the last 24 hours (§1.7; default 10), every filed
+  in the project in the last 24 hours, under any of its memberships
+  there (§1.7; default 10), every filed
   request counted whatever became of it. Otherwise the claim is `429
   rate_limited` with `details.reason: claim_requests_per_day`,
   `details.max` and `Retry-After` (§1.7), and nothing is filed.
