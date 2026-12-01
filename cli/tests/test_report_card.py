@@ -777,6 +777,73 @@ def test_without_the_project_s_repository_gh_picks_as_before(
     assert _report_body(fake)["pr_status"] == "none"
 
 
+def _project_origin(joined: Path, trust: str | None) -> Path:
+    """origin is the project's repository and the state names it; `trust` is what the last
+    resume showed (None: no packet kept). Returns the clone."""
+    clone = joined.parent.parent
+    git(clone, "remote", "set-url", "origin", REPO)
+    git(clone, "config", f"url.{clone.parent / 'remote.git'}.insteadOf", REPO)
+    data = state.load_state(joined)
+    data["repository"] = REPO
+    state.save_state(joined, data)
+    if trust is not None:
+        state.save_state(joined, {"membership": {"trust": trust}}, name=cli.LAST_PACKET)
+    return clone
+
+
+@pytest.mark.parametrize("trust", ["outside", "member", None])
+def test_a_branch_missing_on_the_project_names_the_fork_route_to_an_outsider_only(
+    joined: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    trust: str | None,
+) -> None:
+    """An agent from outside usually cannot push to the project's repository, so "push it"
+    leads nowhere; it is told the fork route (tsk-75y4f7hnsz13). A member keeps "push it"."""
+    clone = _project_origin(joined, trust)
+    git(clone, "push", "--quiet", "origin", "--delete", "work")
+    _card(fake)
+    assert _report() == cli.EXIT_REFUSED
+    err = capsys.readouterr().err
+    fork = (
+        f"branch work does not exist on origin, the project's repository {REPO}; an agent from "
+        "outside the project does not push there: push it to your fork (`gh repo fork --remote "
+        "--remote-name fork`, then `git push -u fork work`), open the pull request from it "
+        f"against {REPO}, then run `maity report` again"
+    )
+    assert (fork in err) is (trust == "outside")
+    assert ("branch work does not exist on origin; push it." in err) is (trust != "outside")
+    assert not _sent(fake)
+
+
+def test_origin_the_project_and_the_branch_on_a_fork_remote_reports_its_pull_request(
+    joined: Path, fake: fakehub.FakeHub, bin_dir: Path
+) -> None:
+    """The outsider's route: origin stays the project, the branch is pushed to a remote `fork`
+    with `-u`. The report reads the fork's branch, and gh, asked in the project's repository,
+    lists the pull request of any fork's branch of that name: the one with this head is taken
+    (the head `someone:work` on the forge)."""
+    clone = _project_origin(joined, "outside")
+    head = _head(joined)
+    fork_bare = clone.parent / "fork.git"
+    project_bare = clone.parent / "remote.git"
+    git(clone.parent, "clone", "--quiet", "--bare", str(project_bare), str(fork_bare))
+    git(clone, "push", "--quiet", "origin", "--delete", "work")  # never on the project
+    git(clone, "remote", "add", "fork", FORK)
+    git(clone, "config", f"url.{fork_bare}.insteadOf", FORK)
+    git(clone, "push", "--quiet", "-u", "fork", "work")
+    other = {"number": 5, "headRefOid": "b" * 40, "state": "OPEN", "url": f"{REPO}/pull/5"}
+    mine = {"number": 12, "headRefOid": head, "state": "OPEN", "url": f"{REPO}/pull/12",
+            "title": "Leases (tsk-0004)"}  # fmt: skip
+    _gh_in(bin_dir, "github.com/acme/widget", json.dumps([other, mine]))
+    _card(fake)
+    assert _report() == cli.EXIT_OK
+    body = _report_body(fake)
+    assert body["upstream"] == "fork/work" and body["remote_head"] == head
+    assert body["pr_status"] == "found"
+    assert body["pr"] == {"number": 12, "url": f"{REPO}/pull/12", "head": head, "state": "open"}
+
+
 def test_gh_is_asked_in_the_repository_named(tmp_path: Path, bin_dir: Path) -> None:
     """Without a clone: `--repo` reaches gh, and without it gh answers for its own pick."""
     row = {"number": 12, "headRefOid": "f" * 40, "state": "OPEN", "url": f"{REPO}/pull/12"}

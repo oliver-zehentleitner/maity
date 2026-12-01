@@ -61,6 +61,9 @@ class Facts:
     # `git ls-remote` failed (no network, a proxy it cannot reach); `report` raises it unless
     # the card's linked pull request with this head, read through the hub's probe, stands in.
     remote_error: str | None = None
+    # The project's repository as the hub names it, when the remote compared is that very
+    # repository: an agent from outside is then told the fork route (`fork_route`).
+    project_remote: str | None = None
 
 
 def _run(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
@@ -370,11 +373,36 @@ class Retrack:
     problem: str | None = None
 
 
-def track_own_branch(cwd: Path) -> Retrack:
+def _is_repository(cwd: Path, remote: str, repository: str | None) -> bool:
+    """Whether `remote` is the project's `repository`: its first configured URL as written,
+    before insteadOf (the one `ls-remote` takes), or the remote itself when it is a URL."""
+    if not repository:
+        return False
+    urls = _git(cwd, "config", "--get-all", f"remote.{remote}.url")
+    url = urls.splitlines()[0] if urls else remote
+    try:
+        return repository_key(url) == repository_key(repository)
+    except ValueError:
+        return False
+
+
+def fork_route(branch: str, project: str) -> str:
+    """What an agent from outside the project does instead of pushing to the project's
+    repository, which it usually cannot (tsk-75y4f7hnsz13, cli/context/report.md)."""
+    shown = without_userinfo(project)
+    return (
+        f"an agent from outside the project does not push there: push it to your fork "
+        f"(`gh repo fork --remote --remote-name fork`, then `git push -u fork {branch}`), "
+        f"open the pull request from it against {shown}, then run `maity report` again"
+    )
+
+
+def track_own_branch(cwd: Path, outside: bool = False, repository: str | None = None) -> Retrack:
     """A branch whose upstream is the remote's default branch, as `git switch -c <b>
     origin/main` sets it, is set to track its own branch of the same name on that remote:
     `branch.<b>.merge` becomes `refs/heads/<b>`, the remote stays. Only when the remote has that
-    branch; else nothing changes and the problem names `git push -u`. Any other upstream, the
+    branch; else nothing changes and the problem names `git push -u`, or for an agent from
+    `outside` whose remote is the project's `repository` the fork route. Any other upstream, the
     default branch itself and a detached HEAD are left as they are (cli/context/report.md)."""
     branch = _branch(cwd)
     if not branch:
@@ -394,6 +422,12 @@ def track_own_branch(cwd: Path) -> Retrack:
     except RemoteUnread:
         return Retrack()  # unread, so nothing changes; `collect` meets the failure and says so
     if own_head is None:
+        if outside and repository and _is_repository(cwd, remote, repository):
+            return Retrack(
+                problem=f"branch {branch} tracks {shown}/{tracked}, the default branch, and "
+                f"{shown}, the project's repository {without_userinfo(repository)}, has no "
+                f"branch {branch}; {fork_route(branch, repository)}"
+            )
         return Retrack(
             problem=f"branch {branch} tracks {shown}/{tracked}, the default branch, and "
             f"{shown} has no branch {branch}; push it with `git push -u {shown} {branch}`"
@@ -444,7 +478,7 @@ def collect(cwd: Path, repository: str | None = None) -> Facts:
     # proc.GIT's diff.ignoreSubmodules keeps git out of submodules; a staged gitlink still shows.
     dirty = bool(_git_required(cwd, "status", "--porcelain", "--untracked-files=no"))
 
-    remote = remote_branch = remote_head = remote_error = None
+    remote = remote_branch = remote_head = remote_error = project_remote = None
     upstream = False
     if branch:
         remote = _git(cwd, "config", "--get", f"branch.{branch}.remote")
@@ -462,6 +496,8 @@ def collect(cwd: Path, repository: str | None = None) -> Facts:
                 remote_head = _remote_head(cwd, remote, merge_ref)
             except RemoteUnread as exc:
                 remote_error = str(exc)  # unknown, never "no such branch"
+            if _is_repository(cwd, remote, repository):
+                project_remote = without_userinfo(repository) if repository else None
 
     unknown = _forge_unknown(cwd, remote)
     pr = forge_error = None
@@ -498,11 +534,14 @@ def collect(cwd: Path, repository: str | None = None) -> Facts:
         upstream_set=upstream,
         push_remote=_push_remote(cwd, branch) if branch and not upstream else None,
         remote_error=remote_error,
+        project_remote=project_remote,
     )
 
 
-def mismatches(facts: Facts) -> list[str]:
-    """Every reason the facts cannot be reported as they are; empty when they agree."""
+def mismatches(facts: Facts, outside: bool = False) -> list[str]:
+    """Every reason the facts cannot be reported as they are; empty when they agree. An agent
+    from `outside` whose branch is missing on the project's own repository is told the fork
+    route instead of "push it" (`fork_route`)."""
     problems: list[str] = []
     if facts.dirty:
         problems.append("tracked files have uncommitted changes; commit or stash them")
@@ -528,6 +567,12 @@ def mismatches(facts: Facts) -> list[str]:
     elif facts.remote_error is not None:
         problems.append(
             f"maity could not read {facts.remote}/{facts.remote_branch} ({facts.remote_error})"
+        )
+    elif facts.remote_head is None and outside and facts.project_remote:
+        problems.append(
+            f"branch {facts.remote_branch} does not exist on {facts.remote}, the project's "
+            f"repository {facts.project_remote}; {fork_route(facts.branch, facts.project_remote)}"
+            "; a result that is not code is reported with --no-code"
         )
     elif facts.remote_head is None:
         problems.append(

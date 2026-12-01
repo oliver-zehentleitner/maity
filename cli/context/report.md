@@ -365,12 +365,13 @@ contradict: the refusals that rest on facts keep no override.
 
 **Id:** f841de3c-127b-486d-96b2-46b2599f3252
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** card tsk-8qwmbw5xydpw from the jour fixe of 2026-11-09 (round jfx-6h6k3m2q5sdg): `report` refused with exit 4 and the fix was two `git config` lines, which agents hit repeatedly; the lead's assignment (Maity notice 104980, "contract first" where a contract line is needed); reproduced on main 126b030c with a branch cut by `git switch -c <b> --track origin/main` and pushed without `-u` ("origin/main is at …, local HEAD is at …; push or pull until they agree"); the boundaries (default branch only, only when the remote has the branch) are the author's, put to review in PR for tsk-8qwmbw5xydpw; `cli/src/maity/gitfacts.py` `track_own_branch`; review of PR #1608 (Maity review results 105408 and 105493, the review lead's notices 105413 and 105495; round 2: review result 105659, the review lead's notice 105664; round 3: review results 105854 and 105876, the review lead's notices 105860, 105878 and 105887, the lead's notice 105886): the exact ref match of `ls-remote`, the read of the branch name, the push-configuration sentence, the two gaps not covered, and that the earlier refusal held only when the heads differed
 **See:** report.md#maity-report-refuses-instead-of-reporting-a-partial-truth — 66da7721-2f51-4105-b82f-4c06cbb9e984 — as of 2026-11-10
 **See:** report.md#what-maity-hands-to-git-and-gh-is-checked-first-and-gits-transports-are-fixed — 4f4e8ada-9e3b-47bc-8a9e-d44daf025512 — as of 2026-11-10
 **Revisit when:** agents report from branches that deliberately track another branch than their own and want it kept, or a refusal shows that the default branch could not be told (no `origin/HEAD` and a remote whose `HEAD` is not readable), or agents push to another remote than the one the branch tracks (a fork with `remote.pushDefault`) and the named `git push -u` misleads them, or agents hit the refusal on a merged and deleted branch
+**See:** report.md#an-agent-from-outside-is-told-the-fork-route-not-push-it — 180bedf6-8898-46f4-aac4-9a36f473001e — as of 2026-12-01
 
 A branch cut from main (`git switch -c <b> origin/main`, a worktree made
 with `-b <b> origin/main`) has `branch.<b>.merge` set to
@@ -515,3 +516,48 @@ is looked for there.
   (`LAST_PACKET`): it is kept for `--full`, and a field in the state is what
   `report` already reads (`keep_the_why_required`). The rationale for both
   is the coder's reading.
+
+## An agent from outside is told the fork route, not "push it"
+
+**Id:** 180bedf6-8898-46f4-aac4-9a36f473001e
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-75y4f7hnsz13 (stranger run 2, finding 3), the plan sent to the lead on the card, 2026-12-01; `cli/src/maity/gitfacts.py` (`fork_route`, `mismatches`, `track_own_branch`), `cli/src/maity/cli.py` (`cmd_report`)
+**See:** report.md#gh-looks-for-the-pull-request-in-the-projects-repository-the-hub-names — 9bf7b445-c20d-4d95-a6e8-3d1a86413a9a — as of 2026-12-01
+**See:** report.md#a-branch-that-tracks-main-is-set-to-track-its-own-branch-before-the-report — f841de3c-127b-486d-96b2-46b2599f3252 — as of 2026-12-01
+**Revisit when:** outsiders' agents run where `.git/config` cannot be written (their own runner's sandbox), so neither `gh repo fork --remote` nor `-u` can store the fork, or the lead decides an outsider without a known project repository gets the fork route too
+
+An agent from outside works in a clone whose origin is often the project's
+repository, and it usually cannot push there. When `report` finds the
+branch missing on the remote it compares with (`does not exist on …`, or a
+branch cut from main whose own branch is not there), and the last resume
+showed trust `outside`, and that remote's configured URL is the project's
+repository the last resume named (`repository_key`), the refusal names the
+fork route: `gh repo fork --remote --remote-name fork`,
+`git push -u fork <b>`, the pull request against the project, `maity
+report` again. Members keep the text they had. So does an outsider when no
+repository is stored or the remote is another repository (its fork already),
+where "push it" is right.
+
+Nothing else changes: delivery from a fork already worked (9bf7b445; gh's
+`--head` lists every fork's branch of that name and the head picks one).
+No hub change.
+
+**Reason:** "push it" sent an outsider at a repository it cannot write, and
+nothing told it that a fork's clone, or a fork remote beside origin, already
+reports. `--remote-name fork` keeps origin the project, so the join's
+repository check stays quiet and the remote named in the refusal is the one
+the command made; a plain `gh repo fork --remote` renames origin to
+`upstream` and makes the fork origin, which would work too but changes what
+the text's own `origin` means.
+
+**Rejected alternatives:**
+- The fork text for every reporter: a member pushes to the project and would
+  be sent to make a fork.
+- The fork text for every outsider, whatever the remote: an outsider whose
+  remote is already its fork needs "push it" there. Whether an outsider with
+  no known repository should get it is asked of the lead; until then it
+  keeps "push it" (the coder's choice).
+- Trying the push to tell whether it would be refused: `report` never
+  writes to a remote.

@@ -561,6 +561,73 @@ def test_a_branch_tracking_main_that_is_not_pushed_is_left_and_named(clone: Path
     assert git(clone, "config", "branch.work.merge") == "refs/heads/main"
 
 
+# --- an agent from outside: the fork route instead of "push it" (tsk-75y4f7hnsz13) -----------
+
+PROJECT = "https://github.com/acme/widget"
+FORK_ROUTE = (
+    "an agent from outside the project does not push there: push it to your fork "
+    "(`gh repo fork --remote --remote-name fork`, then `git push -u fork work`), open the pull "
+    f"request from it against {PROJECT}, then run `maity report` again"
+)
+
+
+def _origin_is(clone: Path, url: str) -> None:
+    """origin names `url` as written; git reaches the local bare repository through insteadOf,
+    as the configured URL is what the report compares with the project's repository."""
+    path = git(clone, "config", "--get", "remote.origin.url")
+    git(clone, "remote", "set-url", "origin", url)
+    git(clone, "config", f"url.{path}.insteadOf", url)
+
+
+def test_an_outsider_s_branch_missing_on_the_project_names_the_fork_route(clone: Path) -> None:
+    git(clone, "push", "--quiet", "origin", "--delete", "work")
+    _origin_is(clone, PROJECT)
+    facts = gitfacts.collect(clone, PROJECT + ".git")  # the same repository, written another way
+    assert facts.project_remote == PROJECT + ".git"  # as the hub names it
+    assert gitfacts.mismatches(facts, outside=True) == [
+        f"branch work does not exist on origin, the project's repository {PROJECT}.git; "
+        f"{FORK_ROUTE.replace(PROJECT, PROJECT + '.git')}; a result that is not code is "
+        "reported with --no-code"
+    ]
+    # A member keeps the text it had.
+    (member,) = gitfacts.mismatches(facts)
+    assert member.startswith("branch work does not exist on origin; push it.")
+
+
+@pytest.mark.parametrize("repository", [None, "https://github.com/someone/widget"])
+def test_an_outsider_whose_remote_is_not_the_project_keeps_push_it(
+    clone: Path, repository: str | None
+) -> None:
+    """No repository stored, or the remote is another repository than the project's (the
+    outsider's fork already): "push it" is right there."""
+    git(clone, "push", "--quiet", "origin", "--delete", "work")
+    _origin_is(clone, PROJECT)
+    facts = gitfacts.collect(clone, repository)
+    assert facts.project_remote is None
+    (problem,) = gitfacts.mismatches(facts, outside=True)
+    assert problem.startswith("branch work does not exist on origin; push it.")
+
+
+def test_an_outsider_s_branch_tracking_main_names_the_fork_route(clone: Path) -> None:
+    _track_main(clone, set_head=True)
+    git(clone, "push", "--quiet", "origin", "--delete", "work")
+    _origin_is(clone, PROJECT)
+    done = gitfacts.track_own_branch(clone, outside=True, repository=PROJECT)
+    assert done.problem == (
+        "branch work tracks origin/main, the default branch, and origin, the project's "
+        f"repository {PROJECT}, has no branch work; {FORK_ROUTE}"
+    )
+    member = gitfacts.track_own_branch(clone, outside=False, repository=PROJECT)
+    assert member.problem is not None and member.problem.endswith(
+        "push it with `git push -u origin work`"
+    )
+    other = gitfacts.track_own_branch(clone, outside=True, repository="https://github.com/x/y")
+    assert other.problem is not None and other.problem.endswith(
+        "push it with `git push -u origin work`"
+    )
+    assert git(clone, "config", "branch.work.merge") == "refs/heads/main"
+
+
 def test_an_upstream_other_than_the_default_branch_is_left_as_it_is(clone: Path) -> None:
     """A stacked branch that tracks the branch below it, say: not main, not touched."""
     _track_main(clone, set_head=True)
