@@ -160,6 +160,29 @@ def test_a_worker_that_cannot_build_its_app_stops_the_supervisor(
     assert stopped.value.code == STARTUP_FAILURE
 
 
+def test_a_worker_drops_the_secrets_once_read_and_is_not_dumpable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Each worker is a fresh `exec`, dumpable again, and holds its own environment
+    (`process_guard`); the supervisor's stays whole, it starts a worker again from it."""
+    from maity_hub import process_guard
+
+    built: list[Settings] = []
+
+    def create_app(settings: Settings, engine: Any, started: bool = False) -> Any:
+        built.append(settings)
+        return object()
+
+    monkeypatch.setattr("maity_hub.app.create_app", create_app)
+    monkeypatch.setattr("maity_hub.app.serving_engine", lambda settings: None)
+    monkeypatch.setenv("MAITY_DATABASE_URL", PG)
+    monkeypatch.setenv("MAITY_FORGE_GITHUB_TOKEN", "ghp_x")
+    serving.app()
+    assert "MAITY_DATABASE_URL" not in os.environ and "MAITY_FORGE_GITHUB_TOKEN" not in os.environ
+    assert built[0].database_url == PG and built[0].forge_github_token == "ghp_x"
+    assert process_guard.dumpable() is (False if sys.platform == "linux" else None)
+
+
 def test_a_missing_dashboard_stops_several_workers_before_any_starts(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

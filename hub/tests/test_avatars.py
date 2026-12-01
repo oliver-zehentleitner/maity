@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import os
 import subprocess
+import sys
+import time
 import typing
 from typing import Any
 
@@ -415,6 +417,78 @@ def test_the_decoder_runs_isolated(owner: flow.Human, monkeypatch: pytest.Monkey
     assert put_human(owner, "/me/avatar", image()).status_code == 200
     assert seen["env"] == {}  # no database URL, no forge token in the child
     assert seen["command"][1] == "-I" and seen["command"][2].endswith("avatar_decode.py")
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="no_new_privs is Linux's")
+def test_the_decoder_sets_no_new_privs_before_it_reads_the_image(
+    owner: flow.Human, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The child the hub starts, by the command and environment the hub gives it, holding the
+    image back on stdin: its `/proc/<pid>/status` says `NoNewPrivs: 1` while it waits. Where
+    this test runs with the flag already set (a bubblewrap sandbox sets it), the child inherits
+    it and the test proves nothing: skipped; `test_the_decoder_asks_for_no_new_privs` holds."""
+    with open("/proc/self/status") as own:
+        if "NoNewPrivs:\t1" in own.read():
+            pytest.skip("this test process already has no_new_privs; the child would inherit it")
+    seen: dict[str, Any] = {}
+    real = subprocess.run
+
+    def spy(command: list[str], **kwargs: Any) -> Any:
+        seen.update(command=command, env=kwargs.get("env"))
+        return real(command, **kwargs)
+
+    monkeypatch.setattr("maity_hub.avatars.subprocess.run", spy)
+    assert put_human(owner, "/me/avatar", image()).status_code == 200
+    child = subprocess.Popen(
+        seen["command"],
+        env=seen["env"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    status = ""
+    try:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and child.poll() is None:
+            with open(f"/proc/{child.pid}/status") as found:
+                status = found.read()
+            if "NoNewPrivs:\t1" in status:
+                break
+            time.sleep(0.02)
+        out, _ = child.communicate(image(), timeout=30)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+    assert "NoNewPrivs:\t1" in status
+    assert child.returncode == 0 and out.startswith(b"\x89PNG")
+
+
+def test_the_decoder_asks_for_no_new_privs_before_its_limits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)` on Linux, first of the child's limits; nothing
+    of the test process is changed (the C library and `setrlimit` stand-ins)."""
+    import ctypes
+    import resource
+
+    from maity_hub import avatar_decode
+
+    calls: list[tuple[Any, ...]] = []
+
+    class Libc:
+        def prctl(self, *args: int) -> int:
+            calls.append(("prctl", *args))
+            return 0
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(ctypes, "CDLL", lambda name, use_errno=False: Libc())
+    monkeypatch.setattr(
+        resource, "setrlimit", lambda which, limits: calls.append(("rlimit", which))
+    )
+    avatar_decode._limit(128 * 1024 * 1024, 5)
+    assert calls[0] == ("prctl", avatar_decode.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
+    assert avatar_decode.PR_SET_NO_NEW_PRIVS == 38 and len(calls) == 5
 
 
 def test_a_crash_is_undecodable_and_logged(

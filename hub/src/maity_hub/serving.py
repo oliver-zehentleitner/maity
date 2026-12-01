@@ -181,11 +181,16 @@ def app() -> FastAPI:
     starting it again and again."""
     from uvicorn.config import STARTUP_FAILURE
 
+    from maity_hub import process_guard
     from maity_hub.app import create_app, serving_engine
 
     configure_logging()
+    # A spawned worker is dumpable again (the flag does not survive `exec`); its environment is
+    # needed no longer once its settings are read, the supervisor keeps its own (`process_guard`).
+    process_guard.undumpable()
     try:
         settings = per_worker(Settings.from_env())
+        process_guard.drop_secrets()
         return create_app(settings, serving_engine(settings), started=True)
     except Exception:
         logging.getLogger(__name__).exception("a worker could not build its app")

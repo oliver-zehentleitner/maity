@@ -31,6 +31,7 @@ from maity_hub import (
     moderation,
     namespace,
     paths,
+    process_guard,
     public_pages,
     serving,
     write_guard,
@@ -671,8 +672,13 @@ def _serve(settings: Settings, banner: list[str] | None = None) -> int:
     refused = serving.refusal(settings)
     if refused is not None:
         return _fail(refused, EXIT_CONFIG)
+    # Neither the decoder nor any other process of the hub's user reads this one's /proc
+    # entries (`process_guard`); the supervisor of several workers as well, whose environment
+    # stays whole: it starts a worker again from it.
+    process_guard.undumpable()
     if settings.workers > 1:
         return _serve_workers(settings, banner)
+    process_guard.drop_secrets()
     try:
         engine = serving_engine(settings)
         require_current_schema(engine)

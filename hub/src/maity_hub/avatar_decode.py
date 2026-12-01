@@ -25,7 +25,9 @@ when the source was) for WebP, built from raw pixels so nothing else of the inpu
 `avatars.decode` runs this file as its own process (`main`), by path, under `python -I`
 and an empty environment: the operator's memory budget is that process's address-space
 limit, it may write no file, and the time budget is its CPU limit and the parent's
-deadline. It imports nothing of the hub, so the process holds Pillow and nothing else.
+deadline. It imports nothing of the hub, so the process holds Pillow and nothing else. On
+Linux it sets `no_new_privs` before it reads the image, and the hub that starts it is not
+dumpable (`process_guard`), so it cannot read the hub's `/proc` entries either.
 """
 
 from __future__ import annotations
@@ -299,8 +301,26 @@ def process_file(data: bytes, content_type: str) -> bytes:
     return out.getvalue()
 
 
+PR_SET_NO_NEW_PRIVS = 38  # <linux/prctl.h>
+
+
+def _no_new_privs() -> None:
+    """Linux: no `exec` from here on gains privileges (setuid, file capabilities), for this
+    process and any it would start. Set here, by the child itself, not in a `preexec_fn` of the
+    hub's threaded server. Elsewhere nothing is loaded; a refusal leaves the other limits."""
+    if sys.platform != "linux":
+        return
+    try:
+        import ctypes
+
+        ctypes.CDLL(None, use_errno=True).prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
+    except (OSError, AttributeError):
+        pass
+
+
 def _limit(memory: int, seconds: int) -> None:
     """The child's own budgets, set before it reads a byte of the image."""
+    _no_new_privs()
     if memory > 0:
         resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
     if seconds > 0:

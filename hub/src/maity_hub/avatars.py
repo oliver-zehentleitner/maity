@@ -139,7 +139,10 @@ def decode(
     The child runs the decoder file by path under `python -I` with an empty
     environment: neither the hub's settings (the database URL, the forge token) nor its
     `sys.path` reach the process that parses untrusted bytes. It keeps the hub's user,
-    so this narrows what an exploited decoder holds; it is not a sandbox."""
+    so this narrows what an exploited decoder holds; it is not a sandbox. That user could
+    read the hub's own `/proc/<pid>/` (its starting environment, its memory) but for the
+    hub's process being not dumpable (`process_guard`, Linux); the child sets
+    `no_new_privs` itself (`avatar_decode`)."""
     slots = _slots_for(settings.avatar_decodes)
     if not slots.acquire(blocking=False, holder=holder):
         raise rate_limited(max(1, math.ceil(settings.avatar_decode_seconds)))

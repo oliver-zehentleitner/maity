@@ -128,6 +128,80 @@ default budget is 512.
 - Decoding in a thread with Pillow's own limits only. There is no memory
   budget, and an overrunning decode cannot be stopped.
 
+## The hub's process is not dumpable, drops its secret settings once read, and the decoder sets no_new_privs
+
+**Id:** 4929313f-5800-437e-a95c-245d6562a745
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** security round 5, finding S184 (card tsk-edsfwhqd2rw4), 2026-12-02
+**See:** images.md#an-avatar-is-decoded-in-a-process-of-its-own-that-limits-itself — 28da8cdf-5d46-4306-a49a-9ef02bb2185d — as of 2026-12-02
+**Revisit when:** the decoder gets a user of its own, seccomp or landlock (the card's follow-up), or the hub starts another child process
+
+The decoder child runs as the hub's user, and the empty environment it
+is given (28da8cdf) did not keep it from the hub: a process of the same
+user reads `/proc/<hub>/environ`, the environment the hub started with,
+the database URL and keys included, and `maps`, `fd`, `mem` as far as
+ptrace rules let it. Three changes close that, in `process_guard` and
+`avatar_decode`:
+
+- Every serving process calls `prctl(PR_SET_DUMPABLE, 0)` (Linux) at its
+  start: `cli._serve` for one process and for the supervisor of several
+  workers, and `serving.app` in each worker, since a spawned worker is a
+  fresh `exec`, which sets the flag back to dumpable. Its `/proc/<pid>/`
+  entries then belong to root; a same-user child is refused `environ`,
+  `maps`, `mem` and `fd` (`test_process_guard`, against a stand-in hub
+  and with a counter-test that the same child reads the secret without
+  the flag). Only `serve` and `quickstart` set it; `migrate` and the
+  other commands start no decoder.
+- After `Settings.from_env`, a serving process removes from `os.environ`
+  the settings the admin overview lists as secret
+  (`settings_overview.ENTRIES`, one list). `os.environ.pop` does not
+  change the kernel's copy behind `/proc/self/environ` (the test shows
+  the process still finds its secret there), so the flag is what
+  protects the starting environment; the removal keeps the secrets out
+  of whatever the hub starts later without `env={}`. The supervisor of
+  several workers keeps its environment: uvicorn starts a worker again
+  from it, and the worker reads its settings from the environment.
+- The decoder child sets `PR_SET_NO_NEW_PRIVS` itself, first of its
+  limits, before it reads a byte of the image.
+
+**Reason:** nothing needs the removed values after parsing. Every reader
+of `os.environ` in `hub/src` was listed: `Settings.from_env` (at the
+start of `maity-hub` and of each worker), and `cli._loadtest_refusal`
+(the `loadtest` commands, `MAITY_PUBLIC_URL`, not a secret). The admin
+overview reads `Settings.environment`, kept at parse time; alembic's
+`env.py` takes the engine from its caller; the Helm probes and the
+Compose health check are HTTP requests from other processes; no uvicorn
+reload is used; the decoder is the hub's only child process, and boto3
+and libpq read `AWS_*` and `PG*`, which are not removed. A failed
+`prctl` (a seccomp profile that forbids it) is logged and the hub serves
+anyway: the flag narrows what a compromised child reaches, and a hub
+that stopped for it would turn a hardening into an outage. Off Linux
+`sys.platform` is checked first and `ctypes` is not loaded (tested by
+setting it to `darwin` and `win32`). `ctypes` and the C library's
+`prctl` rather than a dependency: two calls, no new package.
+
+**Consequences:** no core dump of the hub, and `gdb`, `py-spy` and the
+like attached as the hub's user are refused; an operator attaches as
+root or with `CAP_SYS_PTRACE` (hub/README.md). A non-dumpable process
+cannot open its own `/proc/self/environ` either; nothing in the hub
+reads it. Tests that run `main(["serve"])` in the test process leave
+that process not dumpable, which no other test depends on. In a
+bubblewrap sandbox every process already has `no_new_privs`, so the
+end-to-end decoder test skips there and a unit test holds the call.
+
+**Rejected alternatives:**
+- `preexec_fn` to set `no_new_privs` in the child: not safe in a
+  threaded server (as for the limits in 28da8cdf).
+- Removing the secrets in the supervisor too: a worker started again
+  after a crash would read no database URL and no key.
+- Only removing the secrets, without the flag: `/proc/<pid>/environ`
+  keeps the starting values whatever Python does to `os.environ`.
+- Stopping the hub when `prctl` fails: see above.
+- A user of its own, seccomp or landlock for the decoder: the card's
+  follow-up, not this change.
+
 ## The avatar change limit is checked before decoding and counts refused images
 
 **Id:** b293dec9-60d0-4e36-b0e9-1c136e04377f
