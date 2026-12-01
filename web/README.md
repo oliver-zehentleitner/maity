@@ -1821,7 +1821,12 @@ A key left out reads in English and is only a note. `make fixtures` keeps
 follows, so a change of the English marks it out of date until its translation
 changes too (so correcting a typo there marks it current even if the English
 is newer); `tools/check.py --missing <lang>` lists what is missing or out of
-date, and `make release-check` fails on either.
+date, and `make release-check` fails on either. `tools/check.py --family
+'*.security'` lists, per language and English first, the key and text of each
+key the glob matches, so two words for one term show before review (the
+glossary's checklist, `i18n/glossary.md`); it checks nothing and leaves
+`make check` as it is, but fails on an unreadable catalog or entry before it
+lists anything, and cannot be combined with `--release`, `--write` or `--missing`.
 
 The hub's refusals stay in English in the API. `js/errors.js` gives them the
 reader's words by `code` and `details.reason`, in one place (`ApiError`), so
@@ -1884,6 +1889,16 @@ and loaded by `maity-runner check --offline` without a word about the
 file; what check says about the machine is ignored. It needs `node`,
 `bash` and `maity-runner` from `cli/runner/` (Python 3.11+); CI runs it in the
 `web-e2e` job, where the runner is installed.
+
+`make check` also runs `tools/shell_budget.py`: the script and style files
+`index.html` loads, with their `@import`s, against `tools/shell-budget.json`.
+`bytes` and `gzip_bytes` are ceilings about 10 % over the size when they
+were set, and the check fails only above them; each run prints the measured
+size, the ceiling and what is left. An ordinary pull request does not touch
+the file. A ceiling is raised only on purpose, in a commit of its own whose
+message says why. `files` is the count itself: a pull request that adds or
+drops a file in the shell sets it. Why: `context/stack.md`, "The shell's
+script and style files are held to a committed budget".
 
 `make smoke` runs `tools/smoke.js`: the page's scripts against a minimal
 DOM shim, walking every view in fixture mode and against a fake hub in

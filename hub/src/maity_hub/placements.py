@@ -137,7 +137,7 @@ FINDING_CAUSES = (
     "pickup_refused",
     "unknown",
 )
-PANE_CODES = ("usage_limit", "login_prompt")
+PANE_CODES = ("usage_limit", "login_prompt", "question_prompt")
 SIGNAL_VALUES: dict[str, tuple[str, ...]] = {
     "process": ("alive", "gone"),
     "below": ("waiting", "working", "idle", "unknown"),

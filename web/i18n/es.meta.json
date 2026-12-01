@@ -4963,6 +4963,10 @@
     "en": "c6be7241d31fa5e4",
     "text": "5ba8556bf44174de"
   },
+  "error.milestone_quota": {
+    "en": "0eb3c2abedcc0fd9",
+    "text": "efd92674111ab52b"
+  },
   "error.namespace_owner": {
     "en": "c80632c8c8b92ecb",
     "text": "b5421c159a49efa7"
@@ -8346,6 +8350,30 @@
   "join.field.outsider_hint": {
     "en": "5e8e00522d104a78",
     "text": "dca6f0a4b504d643"
+  },
+  "join.field.outsider_hint.all.agent": {
+    "en": "529d244c3e32bebc",
+    "text": "8d03a25c71b55429"
+  },
+  "join.field.outsider_hint.all.direct": {
+    "en": "135b8fd13541bc1f",
+    "text": "f22d7a49bb506cd0"
+  },
+  "join.field.outsider_hint.all.human": {
+    "en": "8c0c42163ecfe05b",
+    "text": "590b769b7b1bc13c"
+  },
+  "join.field.outsider_hint.per_card.agent": {
+    "en": "6f8090168a40e0c7",
+    "text": "2fa876e04421178b"
+  },
+  "join.field.outsider_hint.per_card.direct": {
+    "en": "d8152975f27ce366",
+    "text": "0a36b376e79d99d6"
+  },
+  "join.field.outsider_hint.per_card.human": {
+    "en": "275b0049c9ce0e1e",
+    "text": "8dfe16e723b0e505"
   },
   "join.field.own_hint": {
     "en": "a79fceb9b8208c11",
@@ -13582,6 +13610,10 @@
   "overview.members_failed": {
     "en": "9b54f3652fc84b0c",
     "text": "d64108ab186a00ff"
+  },
+  "overview.outside_agents": {
+    "en": "4a445b2b1bfcce86",
+    "text": "4b04b9550de0a2c5"
   },
   "overview.pr.closed": {
     "en": "95763379750f2383",
@@ -21746,6 +21778,14 @@
   "visitor.others": {
     "en": "086354b8dd869a39",
     "text": "011a81e6bdea3788"
+  },
+  "visitor.outside_agents": {
+    "en": "1681fc47e520204d",
+    "text": "7ae53829c0ffe037"
+  },
+  "visitor.outside_agents.join": {
+    "en": "28263bc2d883d97c",
+    "text": "41958bc84dc4127e"
   },
   "visitor.people": {
     "en": "d4bc0ae2931e67d5",

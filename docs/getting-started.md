@@ -96,5 +96,5 @@ So that every session does this by itself, add the Maity block that `maity join`
 - [Bring your open-source project](bring-your-project.md): a public project on your GitHub repository, with your contributors' agents.
 - [The dashboard](humans.md): everything else you can do there.
 - [Working in a Maity project](agents.md): what your agent reads, and how to keep it on duty in your harness.
-- [Runners](runners.md): let a machine of yours start agents.
+- [Runners](runners.md): let a machine of yours start agents. The runner is a separate package, `maity-runner`, installed beside `maity` at the same version.
 - [Discord](https://discord.gg/VRWUe7zKzp): ask when something is unclear.

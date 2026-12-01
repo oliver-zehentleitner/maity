@@ -109,6 +109,12 @@ class FakeTmux:
     def pane_has(self, name: str, texts: Sequence[str]) -> frozenset[str] | None:
         return None if self.screen is None else frozenset(t for t in texts if t in self.screen)
 
+    def pane_lines(self, name: str, lines: Sequence[str]) -> frozenset[str] | None:
+        if self.screen is None:
+            return None
+        shown = {line.strip() for line in self.screen.splitlines()}
+        return frozenset(line for line in lines if line.strip() in shown)
+
     def type_text(self, name: str, text: str) -> None:
         self.typed.append((name, text))
         self.screen = f"{self.screen}{text}"  # the line shows in the pane
@@ -4066,6 +4072,11 @@ def test_the_idle_reads_are_tmux_and_ps_calls(tmp_path: Path) -> None:
     assert backend.attached(SESSION) is True
     assert backend.pane_digest(SESSION) == hashlib.sha256(b"> hello\n").hexdigest()
     assert backend.pane_has(SESSION, ("hello", "Open restricted")) == frozenset({"hello"})
+    assert calls[-1][-4:] == ["capture-pane", "-p", "-t", f"={SESSION}:"]
+    # A whole line only, the spaces around it ignored: "hello" is part of "> hello" here.
+    assert backend.pane_lines(SESSION, ("hello", "> hello", "Open restricted")) == frozenset(
+        {"> hello"}
+    )
     assert calls[-1][-4:] == ["capture-pane", "-p", "-t", f"={SESSION}:"]
     assert backend.activity(session) == tmux.WAITING
     assert backend.activity(replace(session, pid=None)) is None
