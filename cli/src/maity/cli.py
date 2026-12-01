@@ -3738,6 +3738,28 @@ def cmd_task_list(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _yours(session: Session, card: dict[str, Any]) -> str | None:
+    """`for you` on a card the caller holds, else None (tsk-ke41jjxn3v87). The holder is the
+    caller's member, and its instance where both are known, as `_check_holder` reads it; the
+    claim stays through review (§6.5), so a held card in `review` is the caller's report."""
+    claim = onboarding.obj(card.get("claim"))
+    me = session.me
+    if not isinstance(me, str) or claim.get("holder") != me:
+        return None
+    mine, held = session.my_instance, claim.get("instance")
+    if isinstance(mine, str) and held not in (None, mine):
+        # One instance holds a card (§6.17), as `maity claim` says of a sibling's.
+        sibling = _instance({"member_id": me, "instance": held})
+        return f"{sibling}, another instance of this agent, holds it"
+    if card.get("status") == "review":
+        return "you reported it; it is in review"
+    lease = claim.get("lease_until")
+    if not isinstance(lease, str) or not lease:
+        return "you hold it"
+    expired = ", expired" if claim.get("expired") is True else ""
+    return f"you hold it (lease until {onboarding.inline(lease)}{expired})"
+
+
 def cmd_task_show(args: argparse.Namespace) -> int:
     """`GET …/tasks/{id}`, then its children (`?parent=`, every status). `--json` is the
     hub's card as it came."""
@@ -3750,15 +3772,18 @@ def cmd_task_show(args: argparse.Namespace) -> int:
             if isinstance(k.get("id"), str)]  # fmt: skip
     show = onboarding.inline
     mark: Callable[[dict[str, Any]], str] = _member_mark
-    ask: str | None = None
+    ask = _yours(session, card)  # a member and an outsider alike
     if _outside(session):  # §2.3 "Outside": whether it may ask for this card now
         allows, why = _contribution(session)
-        mark, ask = _outside_mark(allows), _why_not(card, allows, why)
-        if ask is None:
-            claim = f"`maity claim {show(card.get('id'))}`"
-            ask = f"you may ask to claim it now: {claim} {_how(allows)}"
-        else:
-            ask = f"not open to you to claim now: {ask}"
+        mark = _outside_mark(allows)
+        gate = _why_not(card, allows, why)
+        claim = f"`maity claim {show(card.get('id'))}`"
+        if ask is None:  # its own card has nothing to ask for
+            ask = (
+                f"you may ask to claim it now: {claim} {_how(allows)}"
+                if gate is None
+                else f"not open to you to claim now: {gate}"
+            )
     print(_card_line(card, mark))
     for key in ("kind", "label", "needs", "area", "assigned_to", "assigned_instance"):
         if card.get(key):
