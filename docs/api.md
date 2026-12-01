@@ -24262,7 +24262,7 @@ The pane codes, the same for every harness:
 |---|---|
 | `usage_limit` | the harness's message that its provider's usage or rate limit is reached |
 | `login_prompt` | the harness asking to sign in, or saying its login expired |
-| `question_prompt` | the harness asking a question that waits for an answer before it goes on (trust this folder, choose a model, update now, and the like); the runner does not answer it |
+| `question_prompt` | the harness asking a question that waits for an answer before it goes on (trust this folder, choose a model, update now, and the like); the runner does not answer it. No runner matches it yet: no harness has a verified signature for it (tsk-c1jqteyv1wza), so a finding carries it only once one does |
 
 Which text matches a code is the harness adapter's, as recognition is
 for `quota` (below): a code is matched only on a signature verified on
