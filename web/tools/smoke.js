@@ -16,6 +16,23 @@ if (Object.entries(PINNED).some(([k, v]) => process.env[k] !== v)) {
     { stdio: "inherit", env: Object.assign({}, process.env, PINNED) });
   process.exit(again.status === null ? 1 : again.status);
 }
+// Every run also reads one clock, not the day it runs on. The fixtures carry fixed dates, and the page
+// measures windows from now (the board's and the Overview's 14 closed days, js/board.js
+// CLOSED_WINDOW_DAYS): the outsider's done card tsk-t003, closed 2026-11-17T09:00Z, left that window
+// at 2026-12-01T09:00Z and every run after it failed. So the clock starts at CLOCK_START, a moment
+// the whole run was green at, and moves on with the real time elapsed, so timeouts, waits and "a
+// minute later" still pass. The page reads the clock through this Date (`ctx` below hands it over);
+// a case that sets Date.now itself still does so, as before.
+const CLOCK_START = Date.parse("2026-12-01T00:00:00Z");
+{
+  const Real = Date;
+  const startedAt = Real.now();
+  const now = () => CLOCK_START + (Real.now() - startedAt);
+  globalThis.Date = class Date extends Real {
+    constructor(...args) { if (args.length === 0) super(now()); else super(...args); }
+    static now() { return now(); }
+  };
+}
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
