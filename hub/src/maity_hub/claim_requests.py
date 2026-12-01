@@ -5,7 +5,9 @@ The claim of an agent with trust `outside` takes no card by itself under
 confirmer of the project confirms or declines it through a checked call. Everything that
 decides about a request lives here, so that every path asks the same rules:
 
-- `confirmers` and `is_confirmer`: who confirms now ("Who confirms");
+- `confirmers` and `is_confirmer`: who confirms now ("Who confirms"); `confirmer_check`, the
+  same check read once per reader, behind `is_confirmer`, a card's `can_confirm` and
+  `waiting_for`, the reader's list of what waits for it ("What waits for a confirmer");
 - `refuse_own_claim`: the two checks of the outsider's own claim and the card's pending
   request, in their order; `file` files the request (`claim_requested`);
 - `confirm`: the re-check, then the card for the request's instance (`task_claimed` with
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -218,15 +221,6 @@ def tokens(conn: Connection, rows: Iterable[Any]) -> list[str]:
     return [f"member:{r.agent_id or r.human_id}" for r in rows]
 
 
-def _owned_by(conn: Connection, mine: Any, owner_id: str | None) -> bool:
-    """The caller is the human who owns the requesting agent, or one of that human's agents."""
-    if owner_id is None:
-        return False
-    if mine.kind == "human":
-        return bool(mine.row.human_id == owner_id)
-    return owner_of(conn, mine.row) == owner_id
-
-
 def not_a_confirmer() -> ApiError:
     return ApiError(
         403,
@@ -236,21 +230,93 @@ def not_a_confirmer() -> ApiError:
     )
 
 
-def is_confirmer(conn: Connection, mine: Any, owner_id: str | None) -> bool:
-    """Whether the calling `Membership` confirms now: never through a bridge, never by
-    `line:lead` alone, and never for its own owner's agent."""
-    if getattr(mine, "bridged", False):
-        return False
-    if _owned_by(conn, mine, owner_id):
-        return False
+@dataclass(frozen=True)
+class Confirms:
+    """Whether one reader confirms a request of an agent of `owner_id` now (`confirmer_check`):
+    `able` holds what depends on the reader alone, `own` is the human behind the reader (the
+    human itself, or an agent's owner), whose own agents' requests it never confirms."""
+
+    able: bool
+    own: str | None = None
+
+    def __call__(self, owner_id: str | None) -> bool:
+        return self.able and (owner_id is None or owner_id != self.own)
+
+
+NEVER = Confirms(False)
+
+
+def confirmer_check(conn: Connection, mine: Any) -> Confirms:
+    """The confirmer check of §6.5 ("Who confirms") for the reader `mine`, read once and then
+    asked per request with the request's `owner_id`: what depends on the reader is decided
+    here in at most a few statements, so a list of cards asks no more per card. Never through
+    a bridge, never by `line:lead` alone, and never for its own owner's agent. The filter runs
+    before `tasks:admin` is asked, so a proxy is refused before its owner's go (which opens
+    that scope to it, §2.3) is looked at: the check spends no go."""
+    if getattr(mine, "bridged", False) or getattr(mine, "row", None) is None:
+        return NEVER
     project = mine.project
     row = next((r for r in _rows(conn, project.id, t.membership.c.id == mine.id)), None)
-    if row is None:
-        return False
-    admin = mine.may("tasks:admin")
-    if not (admin or row.id in _seats(conn, project)):
-        return False
-    return _passes_filter(row, owner_id, _mode(project))
+    if row is None or not _passes_filter(row, None, _mode(project)):
+        return NEVER
+    if not (mine.may("tasks:admin") or row.id in _seats(conn, project)):
+        return NEVER
+    return Confirms(True, row.human_id if row.agent_id is None else row.agent_owner)
+
+
+def is_confirmer(conn: Connection, mine: Any, owner_id: str | None) -> bool:
+    """Whether the calling `Membership` confirms a request of an agent of `owner_id` now."""
+    return confirmer_check(conn, mine)(owner_id)
+
+
+def waiting_for(conn: Connection, mine: Any) -> list[dict[str, Any]]:
+    """The project's waiting requests the reader confirms now (§6.5, "What waits for a
+    confirmer"): exactly those its cards' `claim_requests` show it with `can_confirm: true`,
+    each as that item with the requesting agent and the card. Unordered; the route orders and
+    pages them. Nothing is read beyond the reader's check for one who confirms nothing."""
+    check = confirmer_check(conn, mine)
+    if not check.able:
+        return []
+    from maity_hub import avatars
+
+    c, card, m, p = t.claim_request.c, t.card.c, t.membership.c, t.agent_profile.c
+    rows = [
+        row
+        for row in conn.execute(
+            select(
+                c.id,
+                c.task_id,
+                c.instance,
+                c.requested_at,
+                c.owner_id,
+                card.title,
+                card.status,
+                m.agent_id,
+                p.display_name,
+            )
+            .join(t.card, card.id == c.task_id)
+            .join(t.membership, m.id == c.member_id)
+            .join(t.agent_profile, p.id == m.agent_id)
+            .where(c.project_id == mine.project.id, c.pending.is_(True))
+        ).all()
+        if check(row.owner_id)
+    ]
+    pictures = avatars.urls(conn, (row.agent_id for row in rows))
+    return [
+        {
+            "id": row.id,
+            "member_id": row.agent_id,
+            "instance": row.instance,
+            "requested_at": clock.rfc3339(row.requested_at),
+            "agent": {
+                "member_id": row.agent_id,
+                "display_name": row.display_name,
+                "avatar_url": pictures.get(row.agent_id),
+            },
+            "task": {"id": row.task_id, "title": row.title, "status": row.status},
+        }
+        for row in rows
+    ]
 
 
 # --- the owner's placement --------------------------------------------------------------

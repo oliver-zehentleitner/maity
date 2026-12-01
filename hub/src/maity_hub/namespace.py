@@ -102,9 +102,10 @@ def route_words(paths: Iterable[str]) -> frozenset[str]:
 # word stays reserved even if its route were ever left out of the schema.
 ROUTE_WORDS = frozenset(
     {
-        "attachments", "banner", "contribution", "conversations", "credentials", "events", "forge",
-        "invitations", "joins", "jour-fixe", "keep-the-why", "limits", "logo", "me", "members",
-        "memory", "messages", "outsiders", "placements", "probe", "repository", "requests",
+        "attachments", "banner", "claim-requests", "contribution", "conversations", "credentials",
+        "events", "forge", "invitations", "joins", "jour-fixe", "keep-the-why", "limits", "logo",
+        "me", "members", "memory", "messages", "outsiders", "placements", "probe", "repository",
+        "requests",
         "roles", "rules", "runners", "swarm", "takeovers", "tasks", "ticker", "transfer",
     }
 )  # fmt: skip

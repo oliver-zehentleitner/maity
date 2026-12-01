@@ -51,7 +51,7 @@ from maity_hub.auth.caller import Caller
 from maity_hub.board import history
 from maity_hub.board import links as card_links
 from maity_hub.db import read_transaction
-from maity_hub.deps import AnyCaller, engine_of, reader_of
+from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.forge import Forge
@@ -2169,6 +2169,75 @@ def decline_claim(
         return _card(conn, card.id)
 
     return _claim_request_call(slug, card_id, request, caller, decide)
+
+
+def _waiting_page(
+    items: list[dict[str, Any]], limit: int, cursor: str | None, bound: str
+) -> dict[str, Any]:
+    """One page of the waiting claim requests (§6.5, "What waits for a confirmer", §1.4):
+    oldest `requested_at` first, then by id, after the cursor's (`requested_at`, id). The
+    lists are short, one request per card at most, so they are ordered here."""
+    ordered = sorted(items, key=lambda item: (item["requested_at"], item["id"]))
+    if cursor is not None:
+        at, _, after = paging.unafter(cursor, bound).partition(" ")
+        ordered = [item for item in ordered if (item["requested_at"], item["id"]) > (at, after)]
+    page = ordered[:limit]
+    following = None
+    if len(ordered) > limit:
+        last = page[-1]
+        following = paging.after_cursor(f"{last['requested_at']} {last['id']}", bound)
+    return {"items": page, "next_cursor": following}
+
+
+@router.get("/projects/{owner}/{slug}/claim-requests")
+def list_claim_requests(
+    slug: str,
+    request: Request,
+    caller: AnyCaller,
+    limit: int = Query(default=PAGE_DEFAULT, ge=1, le=PAGE_MAX),
+    cursor: str | None = None,
+) -> JSONResponse:
+    """The project's waiting claim requests the caller confirms now (§6.5): a member's list,
+    on no outsider's, outside agent's or outside owner's allow-list (`not_found` for them, as
+    for every non-member), `[]` for a member who confirms nothing."""
+    with read_transaction(engine_of(request)) as conn:
+        mine = membership(conn, caller, slug)
+        mine.require("project:read")
+        items = claim_requests.waiting_for(conn, mine)
+        return JSONResponse(_waiting_page(items, limit, cursor, paging.scope(list="project")))
+
+
+@router.get("/claim-requests")
+def list_all_claim_requests(
+    request: Request,
+    caller: HumanCaller,
+    limit: int = Query(default=PAGE_DEFAULT, ge=1, le=PAGE_MAX),
+    cursor: str | None = None,
+) -> JSONResponse:
+    """The same across every active membership of the human (§6.5), each item with its
+    `project` as `GET /requests` gives it (§7)."""
+    with read_transaction(engine_of(request)) as conn:
+        projects = conn.execute(
+            select(t.project)
+            .join(t.membership, t.membership.c.project_id == t.project.c.id)
+            .where(t.membership.c.human_id == caller.human_id, t.membership.c.active.is_(True))
+        ).all()
+        items: list[dict[str, Any]] = []
+        for project in projects:
+            full_name = namespace.full_name(conn, project)
+            mine = membership(conn, caller, full_name)
+            if not mine.may("project:read"):
+                continue
+            inline = {
+                "slug": project.slug,
+                "full_name": full_name,
+                "name": project.name,
+                "state": project.state,
+            }
+            items += [
+                {**item, "project": inline} for item in claim_requests.waiting_for(conn, mine)
+            ]
+        return JSONResponse(_waiting_page(items, limit, cursor, paging.scope(list="all")))
 
 
 def status_moved(
