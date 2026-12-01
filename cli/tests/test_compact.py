@@ -299,7 +299,10 @@ def test_resume_stores_the_packet_privately_and_full_renders_it_without_the_hub(
     compact = capsys.readouterr().out
     stored = joined / cli.LAST_PACKET
     assert_private(Path(stored))
-    assert state.load_state(joined, name=cli.LAST_PACKET) == data
+    kept = state.load_state(joined, name=cli.LAST_PACKET)
+    # Bound to the credential it was stored under (review A3019 of #2324).
+    assert kept.pop(cli.PACKET_CREDENTIAL) == state.credential_fingerprint(joined)
+    assert kept == data
 
     calls = len(fake.seen)
     assert cli.main(["resume", "--full"]) == cli.EXIT_OK
@@ -338,7 +341,8 @@ def test_full_says_when_the_stored_packet_is_from(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     data = {**packet(), "session": {"id": "ses-b-0004", "started_at": "2026-10-31T07:00:00Z"}}
-    state.save_state(joined, data, name=cli.LAST_PACKET)
+    mark = {cli.PACKET_CREDENTIAL: state.credential_fingerprint(joined)}
+    state.save_state(joined, {**data, **mark}, name=cli.LAST_PACKET)
     assert cli.main(["resume", "--full"]) == cli.EXIT_OK
     first = capsys.readouterr().out.split("\n", 1)[0]
     assert first == (
