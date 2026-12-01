@@ -32,19 +32,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .. import __version__, clonecheck, hub, onboarding, state
-from ..stamp import stamp as utc_stamp
+from maity import __version__, clonecheck, hub, onboarding, state
+from maity.runner import limitread, loop, restart, scratchop
+from maity.stamp import stamp as utc_stamp
+
 from . import (
     adapters,
     capabilities,
     codexd,
     config,
     keeper,
-    limitread,
-    loop,
-    restart,
     scratch,
-    scratchop,
     skills,
     targets,
     venvs,

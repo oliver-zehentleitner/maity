@@ -124,9 +124,15 @@ def test_the_state_dir_line_fits_the_shell(monkeypatch: pytest.MonkeyPatch) -> N
 def test_the_runner_refuses_on_windows(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """`maity-runner` refuses on Windows before anything runs, and so does maity's own
+    `maity runner` (its agents'-side ops and the line naming the moved commands)."""
+    from maity_runner import cli as runner_cli
+
     from maity import cli
 
     monkeypatch.setattr(sys, "platform", "win32")
+    assert runner_cli.main(["check"]) == cli.EXIT_REFUSED
+    assert "WSL" in capsys.readouterr().err
     assert cli.main(["runner", "check"]) == cli.EXIT_REFUSED
     assert "WSL" in capsys.readouterr().err
 

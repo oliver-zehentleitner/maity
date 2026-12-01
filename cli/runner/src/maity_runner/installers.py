@@ -27,7 +27,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from maity.runner import tools
+from maity_runner import tools
 
 _TIMEOUT = 60
 _CHUNK = 1 << 20

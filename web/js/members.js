@@ -758,6 +758,15 @@ window.Maity = window.Maity || {};
     blocked: () => M.t("outsider.reason.blocked"),
   };
 
+  // The roles a GET …/contribution answer offers an outsider's agent, and whether its reader is
+  // offered Join an agent at all: `can_join` and at least one such role (a stored list that only
+  // names `blue-team` reads empty, §6.1 `outside_roles`). The one test for the Team head and the
+  // Overview's line, so the Overview never sends anyone to a button Team does not show (A2986
+  // closure at #2316).
+  const outsiderRoles = (answer) => (answer && Array.isArray(answer.outside_roles) ? answer.outside_roles.filter((r) => typeof r === "string") : []);
+  const outsiderMayJoin = (answer) => !!answer && answer.can_join === true && outsiderRoles(answer).length > 0;
+  M.outsiderMayJoin = outsiderMayJoin;
+
   // An outsider's Join an agent (§3.1 "An outsider's agent"; the maintainer, 2026-11-29: the
   // member's button, place and form, only the choices an outsider's): GET …/contribution decides.
   // Where `can_join` with roles, the one Join an agent of the head (M.joinButton, js/join.js in its
@@ -774,15 +783,17 @@ window.Maity = window.Maity || {};
       return;
     }
     if (!answer) return;
-    const roles = Array.isArray(answer.outside_roles) ? answer.outside_roles.filter((r) => typeof r === "string") : [];
-    if (answer.can_join !== true || !roles.length) {
+    const roles = outsiderRoles(answer);
+    if (!outsiderMayJoin(answer)) {
       if (Object.hasOwn(OUTSIDER_REASONS, answer.reason || "")) note.textContent = OUTSIDER_REASONS[answer.reason](answer);
       return;
     }
     // The form's last part then starts the agent on a runner of their own (js/placements.js
     // `startOffered`; §3.1 "An outsider's agent on their own runner", tsk-s80r0zyp5ya3).
     ctx.outsiderJoins = true;
-    const joining = M.joinButton(ctx, { outsider: { roles }, started });
+    // How its cards come follows the project's policy (§6.1 "What the project allows"): the form's hint says which.
+    const joining = M.joinButton(ctx, { outsider: { roles, lookingForCoders: answer.looking_for_coders,
+      outsideClaims: answer.outside_claims }, started });
     append(actions, joining.el);
     append(slot, joining.slot);
   }

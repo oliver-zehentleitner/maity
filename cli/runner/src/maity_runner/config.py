@@ -18,7 +18,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..hub import HubError, hub_base
+from maity.hub import HubError, hub_base
+from maity.runner.restart import Restart as Restart
 
 DEFAULT_PATH = Path("~/.config/maity-runner/runner.toml")
 # The configuration `maity runner install` writes (install.CONFIG): named when the default is
@@ -85,16 +86,6 @@ class ConfigError(Exception):
     def __init__(self, problems: list[str]) -> None:
         super().__init__("; ".join(problems))
         self.problems = problems
-
-
-@dataclass(frozen=True)
-class Restart:
-    initial: int = 10
-    factor: float = 2.0
-    max: int = 300
-    crash_window: int = 1800
-    crash_cap: int = 5
-    quick_exit: int = 60
 
 
 @dataclass(frozen=True)
@@ -438,7 +429,7 @@ def _https_url(value: Any) -> str | None:
 
 
 def _missing(path: Path) -> str:
-    """Why `path` is no configuration. Where it is the default and the service of `maity runner
+    """Why `path` is no configuration. Where it is the default and the service of `maity-runner
     install` has its own, the message names that one: the service's commands read it only when
     given, never in place of the default (cli/context/runner.md)."""
     said = f"{path}: no such file; write it first (runner design §5.1)"
@@ -448,7 +439,7 @@ def _missing(path: Path) -> str:
         service = False
     if path == DEFAULT_PATH.expanduser() and service:
         said += (
-            f"; the service of `maity runner install` reads {SERVICE_PATH}: pass "
+            f"; the service of `maity-runner install` reads {SERVICE_PATH}: pass "
             f"--config {SERVICE_PATH}, as its user (sudo -u maity-runner -H)"
         )
     return said
@@ -882,7 +873,7 @@ def _harness(name: str, table: _Reader, problems: list[str]) -> Harness:
     env_file = table.get("env_file", str, None)
     install = table.get("install", bool, False)
     update = table.get("update", str, "never", check=_one_of("daily", "never"))
-    from maity.runner.capabilities import CHECKED
+    from maity_runner.capabilities import CHECKED
 
     if name in CHECKED and not isinstance(table.data.get("track", ""), str):
         # A Boolean, number, list or table names the choices too, not only "expected a string".
@@ -897,8 +888,8 @@ def _harness(name: str, table: _Reader, problems: list[str]) -> Harness:
         if "track" in table.data:
             problems.append(f"{where}.track: only a harness with a sandbox-checked version has one")
     if install or update != "never":
-        from maity.runner import installers  # noqa: F401  (fills tools.INSTALLERS)
-        from maity.runner.tools import INSTALLERS
+        from maity_runner import installers  # noqa: F401  (fills tools.INSTALLERS)
+        from maity_runner.tools import INSTALLERS
 
         if name not in INSTALLERS:
             problems.append(
