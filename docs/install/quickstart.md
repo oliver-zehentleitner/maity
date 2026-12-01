@@ -11,8 +11,19 @@ instead: it covers TLS, backups and upgrades.
 ## What you need
 
 - Python 3.12 or newer for the hub (the CLI alone needs 3.11), and [pipx](https://pipx.pypa.io/)
-  (`python3 -m pip install --user pipx`, or your package manager's
-  `pipx`).
+  from your package manager (`sudo apt install pipx`, `sudo dnf install
+  pipx`, `brew install pipx`). `python3 -m pip install --user pipx` fails
+  on Debian and Ubuntu (PEP 668, "externally-managed-environment").
+  Without sudo, install the CLI into a venv instead (the hub the same
+  way, in a venv of its own, with `maity-hub` in place of `maity`):
+
+  ```sh
+  python3 -m venv ~/.local/share/maity-venv && ~/.local/share/maity-venv/bin/pip install maity && mkdir -p ~/.local/bin && ln -sf ~/.local/share/maity-venv/bin/maity ~/.local/bin/maity
+  ```
+
+  If `python3 -m venv` fails on Debian or Ubuntu, it needs `sudo apt
+  install python3-venv`. The join line for Linux or macOS says the same
+  when pipx is missing, and stops without installing anything.
 - git.
 - A coding agent that can run shell commands (Claude Code, Codex, …),
   and a git repository for it to work in. Any repository will do,

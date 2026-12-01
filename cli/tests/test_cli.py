@@ -1530,6 +1530,8 @@ def no_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     plain = tmp_path / "plain"
     plain.mkdir()
     monkeypatch.chdir(plain)
+    # A `.git` above the system's temporary directory (a sandbox's) must not make it a clone.
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     monkeypatch.delenv("MAITY_STATE_DIR", raising=False)
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
@@ -1815,7 +1817,11 @@ def test_a_rescue_falls_back_to_a_temp_directory_when_the_home_refuses(
     err = capsys.readouterr().err
     (rescued,) = (no_clone.parent / "tmp").glob("maity-rescued-*")
     assert state.credential_path(rescued).read_bytes() == fakehub.CREDENTIAL.encode()
-    assert err.count("export MAITY_STATE_DIR=") == 1
+    # Named twice, after the join and in the closing `Next` line: both the rescue directory.
+    exports = [ln for ln in err.splitlines() if "export MAITY_STATE_DIR=" in ln]
+    assert len(exports) == 2
+    assert all(cli._state_dir_line(rescued) in ln for ln in exports)
+    assert exports[-1].startswith("Next, outside a clone:")
     assert fakehub.SECRET not in err
 
 
