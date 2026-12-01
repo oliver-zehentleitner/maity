@@ -150,7 +150,8 @@ removal; only the render, which shows the state after the change, moves after th
 This refines deafb243's render limit. `refresh` still judges a render against `MAITY_PUBLIC_PAGES_RENDER_SECONDS`
 (default 2, unchanged), but a render over it no longer counts as a failed one: none of its pages is written,
 and the target keeps the rows of its last render within the limit (logged "the last page kept"). It still deletes
-a stored page the slow render no longer makes, since that render read the current state. It deletes every page
+a stored page the slow render no longer makes, since that render read the current state; when it makes none
+of the stored pages, no page is kept and it logs "taken off". It deletes every page
 of the target as before at a start (`fresh`), when a stored row is of an earlier `FORMAT`, and a first render
 with no stored row stores nothing ("not stored until a render within the limit"). A render that raises is still
 deleted. On a kept page the online list and the Recently items are as of the last good render. `touch` from a

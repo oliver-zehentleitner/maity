@@ -219,6 +219,31 @@ def test_a_render_over_the_limit_drops_a_page_it_no_longer_makes(
     assert path(KIND, "a") in stored(migrated) and "/probe-a-old" not in stored(migrated)
 
 
+def test_a_render_over_the_limit_that_makes_none_of_the_pages_takes_them_off(
+    migrated: Engine, probe: tuple[Probe, Settings], caplog: pytest.LogCaptureFixture
+) -> None:
+    found, hub = probe
+    with migrated.begin() as conn:  # a's only page is one its render no longer makes
+        public_pages.put(
+            conn,
+            path="/probe-a-old",
+            kind=KIND,
+            target_id="a",
+            body="<p>old</p>",
+            inputs=public_pages.stamped("old"),
+            lastmod=clock.now(),
+            view="probe",
+            data={},
+        )
+    found.slow = {"a"}
+    logged = caplog.at_level(logging.WARNING, logger="maity_hub.public_pages")
+    with logged, migrated.begin() as conn:
+        public_pages.refresh(conn, hub, KIND, "a")
+    assert stored(migrated) == set()
+    assert "over the limit of 2 s; taken off" in caplog.text
+    assert "the last page kept" not in caplog.text
+
+
 def test_a_first_render_over_the_limit_stores_nothing(
     migrated: Engine, probe: tuple[Probe, Settings], caplog: pytest.LogCaptureFixture
 ) -> None:

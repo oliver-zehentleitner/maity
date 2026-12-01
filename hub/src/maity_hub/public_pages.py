@@ -546,10 +546,13 @@ def refresh(
         # a change that takes anything off a page deleted it before this render (`touch`).
         # Not at a start (`fresh`) and not over a row of an earlier format, since nothing
         # rendered under an earlier state is served; nor a page the render no longer makes
-        # (hub/context/public-pages.md 5fef8a4f).
+        # (hub/context/public-pages.md 5fef8a4f). A render that makes none of the stored
+        # paths keeps no page, so it is logged as taken off.
+        gone = existing.keys() - {page.path for page in rendered}
         kept = (
             not fresh
             and bool(existing)
+            and gone != existing.keys()
             and all(format_of(row.inputs) == FORMAT for row in existing.values())
         )
         if kept:
@@ -569,7 +572,6 @@ def refresh(
         if not kept:
             remove(conn, kind, target_id)
             return
-        gone = existing.keys() - {page.path for page in rendered}
         if gone:
             conn.execute(delete(t.public_page).where(t.public_page.c.path.in_(gone)))
         return
