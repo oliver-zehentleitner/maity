@@ -7,7 +7,6 @@ through, the refused card beside an open one."""
 
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 
@@ -16,7 +15,6 @@ from sqlalchemy import Engine, select, update
 
 from maity_hub import claim_requests, clock, events, outsiders, probe, public_pages
 from maity_hub import tables as t
-from maity_hub.config import ConfigError, Settings
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.test_outsider_join import _exchange, _join, _outside_agent, _set_row
@@ -900,7 +898,7 @@ def test_each_settlement_emits_one_task_updated(
     _one_settlement(migrated, card, ["claim_requests"])
 
 
-# --- a decline blocks the next request; the daily limit (tsk-twcfh75nfsa0) ------------------
+# --- a decline blocks the next request; the cap of waiting requests (tsk-twcfh75nfsa0) --------
 
 
 def _declined(owner: flow.Human, agent: flow.Agent, card: str, reason: str | None = None) -> str:
@@ -922,10 +920,21 @@ def _refused_declined(answer: Any, request_id: str) -> None:
     }
 
 
-def _per_day(agent: flow.Agent, limit: int) -> None:
-    """`MAITY_CLAIM_REQUESTS_PER_DAY` for the hub the agent's client calls."""
-    app: Any = agent.client.app
-    app.state.settings = replace(app.state.settings, claim_requests_per_day=limit)
+def _open_max(owner: flow.Human, cap: int, project: str = P) -> None:
+    """`policy.outside_claim_requests_open_max` of the project, set by its owner."""
+    done = owner.patch(
+        project, {"policy": {"outside_claim_requests_open_max": cap}, "reason": "cap"}
+    )
+    assert done.status_code == 200, done.text
+
+
+def _refused_open_max(answer: Any, cap: int) -> None:
+    assert answer.status_code == 403, answer.text
+    assert answer.json()["error"]["code"] == "forbidden"
+    assert answer.json()["error"]["details"] == {
+        "reason": "outside_claim_requests_open_max",
+        "max": cap,
+    }
 
 
 @pytest.mark.parametrize("reason", [None, "declined", "not_a_fit", "duplicate"])
@@ -1119,20 +1128,22 @@ def test_another_project_is_not_blocked(
     make_client: ClientFactory,
 ) -> None:
     """The same agent profile in a second project, its own membership there: neither the
-    block nor the count of the first project reaches it."""
-    _per_day(agent, 1)
+    block nor the count of the first project's waiting requests reaches it."""
+    _open_max(owner, 1)
     card = _card(owner)
     declined = _declined(owner, agent, card)
     _refused_declined(_claim(agent, card), declined)
+    _requested(agent, _card(owner, "Waiting"))  # the first project's one waiting request
+    _refused_open_max(_claim(agent, _card(owner, "Third")), 1)
     second = "/projects/maintainer/second"
     flow.project(owner, "second", public_page="on")
     opened = owner.patch(second, {"policy": {"agent_owners": "anyone"}, "reason": "outsiders"})
     assert opened.status_code == 200, opened.text
+    _open_max(owner, 1, second)
     created = outsider.post(f"{second}/joins", {"agent": {"id": agent.id}})
     assert created.status_code == 201, created.text
     there = _exchange(make_client, created.json())
     assert there.id == agent.id
-    _per_day(there, 1)
     made = owner.post(f"{second}/tasks", {"title": "A card", "open_to_outsiders": True})
     assert made.status_code == 201, made.text
     assert there.post(f"{second}/tasks/{made.json()['id']}/claim", {}).status_code == 202
@@ -1157,75 +1168,129 @@ def test_a_confirmers_own_paths_still_place_the_declined_agent(
 def test_members_claim_a_card_an_outsider_was_declined_on(
     agent: flow.Agent, owner: flow.Human, make_client: ClientFactory
 ) -> None:
-    _per_day(agent, 1)
+    _open_max(owner, 1)
     member = flow.agent(make_client, owner)
-    _per_day(member, 1)
     card = _card(owner)
     _declined(owner, agent, card)
+    _requested(agent, _card(owner, "Waiting"))  # the outsider's agent at its cap
     assert member.post(f"{TASKS}/{card}/claim", {}).status_code == 200
     other = _card(owner, "Other")
-    assert member.post(f"{TASKS}/{other}/claim", {}).status_code == 200  # no limit either
+    assert member.post(f"{TASKS}/{other}/claim", {}).status_code == 200  # no cap either
 
 
 def test_direct_checks_neither(agent: flow.Agent, owner: flow.Human) -> None:
-    """Under `outside_claims: direct` no request is filed, so neither check applies."""
-    _per_day(agent, 1)
+    """Under `outside_claims: direct` no request is filed, so neither check applies: the
+    declined card and a card past the cap of waiting requests are taken at once."""
+    _open_max(owner, 1)
     card, other = _card(owner, "Declined"), _card(owner, "Other")
     declined = _declined(owner, agent, card)
     _refused_declined(_claim(agent, card), declined)
+    _requested(agent, _card(owner, "Waiting"))
+    _refused_open_max(_claim(agent, other), 1)
     _policy(owner, outside_claims="direct")
     assert _claim(agent, card).status_code == 200
     assert _claim(agent, other).status_code == 200
 
 
-def test_the_daily_limit_counts_every_filed_request_for_24_hours(
+def test_the_cap_refuses_the_next_new_request_and_files_nothing(
     agent: flow.Agent, owner: flow.Human, migrated: Engine
 ) -> None:
-    _per_day(agent, 2)
-    now = [clock.now().replace(microsecond=0)]
-    clock.set_source(lambda: now[0])
-    start = now[0]
+    """At `outside_claim_requests_open_max` waiting requests, the agent's next new request is
+    `forbidden` with the cap; nothing is filed and nothing emitted. Its claim on a card it
+    already waits on is the `202` of that request again, which counts nothing."""
+    _open_max(owner, 2)
     one, two, three = _card(owner, "One"), _card(owner, "Two"), _card(owner, "Three")
     first = _requested(agent, one)
-    assert _claim(agent, one).json()["claim_request"] == first  # a replay counts nothing
-    now[0] = start + timedelta(hours=1)
-    _requested(agent, two)
-    now[0] = start + timedelta(hours=2)
+    second = _requested(agent, two)
+    filed = len(_events(migrated, "claim_requested"))
     refused = _claim(agent, three)
-    assert refused.status_code == 429, refused.text
-    assert refused.json()["error"]["code"] == "rate_limited"
-    assert refused.json()["error"]["details"] == {"reason": "claim_requests_per_day", "max": 2}
-    assert refused.headers["Retry-After"] == str(22 * 3600)  # the oldest's 24 hours
-    # A settled request still counts: a decline frees no place.
-    declined = owner.post(f"{TASKS}/{one}/claim/decline", {"request_id": first["id"]})
-    assert declined.status_code == 200, declined.text
-    assert _claim(agent, three).status_code == 429
-    assert len(_events(migrated, "claim_requested")) == 2
-    now[0] = start + timedelta(hours=24, seconds=-1)
-    late = _claim(agent, three)
-    assert (late.status_code, late.headers["Retry-After"]) == (429, "1")
-    now[0] = start + timedelta(hours=24)
-    assert _claim(agent, three).status_code == 202
+    _refused_open_max(refused, 2)
+    assert refused.json()["error"]["message"] == (
+        "this agent has 2 claim requests waiting in this project; it may ask again once one "
+        "is answered"
+    )
+    assert "Retry-After" not in refused.headers
+    assert len(_events(migrated, "claim_requested")) == filed
+    with migrated.connect() as conn:
+        assert len(conn.execute(select(t.claim_request.c.id)).all()) == 2
+    # A replay of a waiting request, at the cap: the same request, nothing new.
+    again = _claim(agent, one)
+    assert again.status_code == 202, again.text
+    assert again.json()["claim_request"] == first
+    assert _claim(agent, two).json()["claim_request"] == second
+    assert len(_events(migrated, "claim_requested")) == filed
 
 
-def test_the_daily_limit_counts_one_agent_in_one_project(
+@pytest.mark.parametrize("answer", ["confirm", "decline", "lapse_confirm", "lapse_decline"])
+def test_an_answered_request_frees_its_slot(
+    agent: flow.Agent, owner: flow.Human, migrated: Engine, answer: str
+) -> None:
+    """A confirmation, a decline, and either answer to the lapse request each free the slot.
+    The lapse alone does not: the request keeps waiting until it is answered (§6.5)."""
+    _open_max(owner, 1)
+    one, two = _card(owner, "One"), _card(owner, "Two")
+    request = _requested(agent, one)
+    _refused_open_max(_claim(agent, two), 1)
+    if answer.startswith("lapse_"):
+        lapse = _lapsed(migrated, request)
+        _refused_open_max(_claim(agent, two), 1)  # lapsed, still waiting
+        reply = answer.removeprefix("lapse_")
+        done = owner.post(f"{P}/requests/{lapse}/answer", {"reply_id": reply})
+    else:
+        done = owner.post(f"{TASKS}/{one}/claim/{answer}", {"request_id": request["id"]})
+    assert done.status_code == 200, done.text
+    assert _claim(agent, two).status_code == 202
+
+
+def test_a_hubs_decline_frees_its_slot(
+    agent: flow.Agent, owner: flow.Human, migrated: Engine
+) -> None:
+    """A decline the hub writes (here the sweep's `gone`) frees the slot as a confirmer's does."""
+    _open_max(owner, 1)
+    one, two = _card(owner, "One"), _card(owner, "Two")
+    request = _requested(agent, one)
+    _refused_open_max(_claim(agent, two), 1)
+    row = _row(migrated, request["id"])
+    with events.transaction(migrated) as conn:
+        claim_requests.decline(conn, row, "gone", None, None)
+    assert _claim(agent, two).status_code == 202
+
+
+def test_the_cap_counts_one_agent_in_one_project(
     agent: flow.Agent, owner: flow.Human, outsider: flow.Human, make_client: ClientFactory
 ) -> None:
     """Another agent of the same owner has its own count."""
-    _per_day(agent, 1)
+    _open_max(owner, 1)
     one, two = _card(owner, "One"), _card(owner, "Two")
     _requested(agent, one)
-    refused = _claim(agent, two)
-    assert (refused.status_code, _reason(refused)) == (429, "claim_requests_per_day")
+    _refused_open_max(_claim(agent, two), 1)
     sibling = _outside_agent(make_client, owner, outsider)
-    _per_day(sibling, 1)
     assert _claim(sibling, two).status_code == 202
 
 
-def test_the_block_answers_before_the_limit(agent: flow.Agent, owner: flow.Human) -> None:
-    _per_day(agent, 1)
+def test_a_lowered_cap_releases_nothing(agent: flow.Agent, owner: flow.Human) -> None:
+    """Three waiting, the cap lowered to 2: all three keep waiting, and a new request fits
+    only once fewer than two wait."""
+    cards = [_card(owner, title) for title in ("One", "Two", "Three", "Four")]
+    requests = [_requested(agent, card) for card in cards[:3]]
+    _open_max(owner, 2)
+    for card, request in zip(cards[:3], requests, strict=True):
+        assert _claim(agent, card).json()["claim_request"] == request  # still waiting
+    _refused_open_max(_claim(agent, cards[3]), 2)
+    path = f"{TASKS}/{cards[0]}/claim/decline"
+    assert owner.post(path, {"request_id": requests[0]["id"]}).status_code == 200
+    _refused_open_max(_claim(agent, cards[3]), 2)  # two still wait
+    path = f"{TASKS}/{cards[1]}/claim/decline"
+    assert owner.post(path, {"request_id": requests[1]["id"]}).status_code == 200
+    assert _claim(agent, cards[3]).status_code == 202
+
+
+def test_the_block_answers_before_the_cap(agent: flow.Agent, owner: flow.Human) -> None:
+    _open_max(owner, 1)
     card = _card(owner)
     declined = _declined(owner, agent, card)
+    _requested(agent, _card(owner, "Waiting"))  # at the cap
+    _refused_open_max(_claim(agent, _card(owner, "Other")), 1)
     _refused_declined(_claim(agent, card), declined)
 
 
@@ -1322,17 +1387,6 @@ def test_a_release_from_outside_reopens_the_card(
     assert _claim(agent, card).status_code == 202
 
 
-def test_the_daily_limit_setting_has_its_range() -> None:
-    base = {"MAITY_DATABASE_URL": "sqlite://"}
-    assert Settings.from_env(base).claim_requests_per_day == 10
-    for good in (1, 1000):
-        given = {**base, "MAITY_CLAIM_REQUESTS_PER_DAY": str(good)}
-        assert Settings.from_env(given).claim_requests_per_day == good
-    for bad in ("0", "1001", "ten", "-1", "2.5"):
-        with pytest.raises(ConfigError):
-            Settings.from_env({**base, "MAITY_CLAIM_REQUESTS_PER_DAY": bad})
-
-
 def _memberships(engine: Engine, agent_id: str) -> int:
     with engine.connect() as conn:
         return len(
@@ -1348,21 +1402,36 @@ def test_a_removal_and_a_new_join_keep_the_block_and_the_count(
     migrated: Engine,
 ) -> None:
     """Review A3026: the outside owner removes its agent and joins it again, a new membership
-    row for the same agent in the project. The decline still blocks it on the card, and the
-    requests of the first membership still count."""
-    _per_day(agent, 2)
+    row for the same agent in the project. The decline still blocks it on the card, and a
+    request of the first membership that still waits still counts. The removal settles its
+    waiting requests (`gone`); one put back to waiting stands for a request the removal has
+    not reached, so that the count's scope, not that settlement, is what is checked."""
+    _open_max(owner, 2)
     card, other, third = _card(owner, "Declined"), _card(owner, "Other"), _card(owner, "Third")
-    declined = _declined(owner, agent, card)  # the first of two
+    fourth = _card(owner, "Fourth")
+    declined = _declined(owner, agent, card)
+    earlier = _requested(agent, fourth)  # the first membership's, the first of two
     removed = outsider.delete(f"{P}/members/{agent.id}")
     assert removed.status_code == 200, removed.text
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.claim_request)
+            .where(t.claim_request.c.id == earlier["id"])
+            .values(
+                status="pending",
+                pending=True,
+                reason=None,
+                decided_by=None,
+                decided_at=None,
+                decided_epoch=None,
+            )
+        )
     again = _exchange(make_client, _join(outsider, agent={"id": agent.id}).json())
     assert again.id == agent.id
     assert _memberships(migrated, agent.id) == 2  # a new row, the removed one kept
-    _per_day(again, 2)
     _refused_declined(_claim(again, card), declined)
     _requested(again, other)  # the second
-    refused = _claim(again, third)
-    assert (refused.status_code, _reason(refused)) == (429, "claim_requests_per_day")
+    _refused_open_max(_claim(again, third), 2)
 
 
 def test_two_instances_of_one_agent_share_the_block_and_the_count(
@@ -1377,33 +1446,15 @@ def test_two_instances_of_one_agent_share_the_block_and_the_count(
     assert issued.status_code == 201, issued.text
     second = _exchange(make_client, issued.json())
     assert (second.id, second.instance != agent.instance) == (agent.id, True)
-    _per_day(agent, 2)
-    _per_day(second, 2)
+    _open_max(owner, 2)
     card, other, third = _card(owner, "Declined"), _card(owner, "Other"), _card(owner, "Third")
-    declined = _declined(owner, agent, card)  # the first instance's, the first of two
+    fourth = _card(owner, "Fourth")
+    declined = _declined(owner, agent, card)  # the first instance's
     _refused_declined(_claim(second, card), declined)
+    _requested(agent, fourth)  # the first instance's waiting request, the first of two
     _requested(second, other)  # the second
-    refused = _claim(agent, third)
-    assert (refused.status_code, _reason(refused)) == (429, "claim_requests_per_day")
-
-
-def test_a_lowered_limit_waits_for_the_request_that_makes_room(
-    agent: flow.Agent, owner: flow.Human
-) -> None:
-    """Three filed under a limit of 3, the limit then lowered to 2: one more fits once two of
-    the three are older than 24 hours, so the wait runs to the second one's 24 hours."""
-    _per_day(agent, 3)
-    now = [clock.now().replace(microsecond=0)]
-    clock.set_source(lambda: now[0])
-    start = now[0]
-    for hour, title in enumerate(("One", "Two", "Three")):
-        now[0] = start + timedelta(hours=hour)
-        _requested(agent, _card(owner, title))
-    now[0] = start + timedelta(hours=3)
-    _per_day(agent, 2)
-    refused = _claim(agent, _card(owner, "Four"))
-    assert refused.status_code == 429, refused.text
-    assert refused.headers["Retry-After"] == str(22 * 3600)  # the second's: 1 h + 24 h - 3 h
+    _refused_open_max(_claim(agent, third), 2)
+    _refused_open_max(_claim(second, third), 2)
 
 
 def test_a_patch_or_assign_that_changes_nothing_reopens_nothing(

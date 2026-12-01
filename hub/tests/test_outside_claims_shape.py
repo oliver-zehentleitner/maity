@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, insert, select, update
 
-from maity_hub import clock, outsiders, probe, public_cards, public_pages
+from maity_hub import clock, outsiders, policy, probe, public_cards, public_pages
 from maity_hub import tables as t
 from maity_hub.ids import new_id
 from tests import factory, flow
@@ -226,6 +226,54 @@ def test_a_project_that_predates_the_fields_reads_the_defaults(
     assert tuple(stored) == ("per_card", "human", None)
 
 
+# --- outside_claim_requests_open_max (§6.1, req-yac2jw230yjj) --------------------------------
+
+OPEN_MAX = "outside_claim_requests_open_max"
+
+
+def test_the_cap_of_waiting_requests_takes_1_to_100_and_refuses_the_rest(
+    owner: flow.Human,
+) -> None:
+    """An integer from 1 to 100; anything else, `null` included, is `out_of_range`, named
+    plain as `outside_claims_max`, and applies nothing of the PATCH."""
+    assert _policy(owner)[OPEN_MAX] == 3
+    for good in (1, 100, 3):
+        done = _set(owner, outside_claim_requests_open_max=good)
+        assert done.status_code == 200, done.text
+        assert done.json()["policy"][OPEN_MAX] == good
+    before = _policy(owner)
+    wrongs: tuple[Any, ...] = (0, 101, None, "3", -1, True, False, 1.5, [], {})
+    for wrong in wrongs:
+        refused = _set(owner, **{OPEN_MAX: wrong, "looking_for_coders": "all"})
+        assert _fields(refused) == {OPEN_MAX: "out_of_range"}, wrong
+    assert _policy(owner) == before
+
+
+def test_the_cap_of_waiting_requests_is_stored_with_its_reason(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    assert _fields(_set(owner, None, **{OPEN_MAX: 5})) == {"reason": "required"}
+    done = _set(owner, "fewer waiting", **{OPEN_MAX: 5})
+    assert done.status_code == 200, done.text
+    with migrated.connect() as conn:
+        changed = conn.execute(
+            select(t.event.c.payload)
+            .where(t.event.c.kind == "policy_changed")
+            .order_by(t.event.c.seq.desc())
+        ).first()
+    assert changed is not None
+    assert changed.payload["reason"] == "fewer waiting"
+    assert (changed.payload["old"][OPEN_MAX], changed.payload["new"][OPEN_MAX]) == (3, 5)
+
+
+def test_every_preset_fills_3_and_a_preset_change_keeps_the_cap(owner: flow.Human) -> None:
+    assert {policy.filled(p, owner.id)[OPEN_MAX] for p in policy.PRESETS} == {3}
+    assert _set(owner, outside_claim_requests_open_max=7).status_code == 200
+    changed = _set(owner, preset="solo")
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["policy"][OPEN_MAX] == 7
+
+
 # --- who sets them ----------------------------------------------------------------------------
 
 
@@ -270,6 +318,9 @@ def test_per_human_who_sets_the_three_fields(
         "looking_for_coders": "all",
         "outside_claims": "direct",
         "outside_claims_max": 2,
+        # Set by the same people as `outside_claims_max` (the lead's ruling on
+        # req-yac2jw230yjj): no owner_only.
+        "outside_claim_requests_open_max": 2,
     }
     for field, value in values.items():
         assert _set(owner, **{field: value}).status_code == 200, field

@@ -8,8 +8,9 @@ decides about a request lives here, so that every path asks the same rules:
 - `confirmers` and `is_confirmer`: who confirms now ("Who confirms");
 - `refuse_own_claim`: the two checks of the outsider's own claim and the card's pending
   request, in their order; `refuse_new_request`: a confirmer's decline on the card since it
-  was last reopened or reassigned (`reset`), and the daily limit, before `file` files the
-  request (`claim_requested`);
+  was last reopened or reassigned (`reset`), and the cap of the agent's waiting requests
+  (`policy.outside_claim_requests_open_max`), before `file` files the request
+  (`claim_requested`);
 - `confirm`: the re-check, then the card for the request's instance (`task_claimed` with
   `confirmed_by`); a failed re-check raises `Declined`, which the caller catches outside the
   savepoint it ran `confirm` in and settles in its own transaction, still under the project
@@ -24,7 +25,6 @@ decides about a request lives here, so that every path asks the same rules:
 from __future__ import annotations
 
 import logging
-import math
 from collections.abc import Iterable
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
@@ -307,9 +307,6 @@ def refuse_own_claim(conn: Connection, mine: Any, card: Any) -> Any | None:
     )
 
 
-DAY = timedelta(hours=24)
-
-
 def reset(conn: Connection, card_id: str) -> None:
     """The card was reopened or reassigned: a confirmer's earlier decline on it no longer
     refuses the declined agent's next request (`refuse_new_request`). Every write that sets a
@@ -336,8 +333,9 @@ def _epoch_of(task_id: Any) -> Any:
 def _same_agent(mine: Any) -> Any:
     """The requests of the calling agent in its project: every membership the agent profile
     has had there, active or removed, so that a removal and a new join start neither the
-    block nor the daily count afresh (review A3026). Another agent of the same owner and
-    another project are other memberships of other agents or projects, never counted."""
+    block nor the count of its waiting requests afresh (review A3026). Another agent of the
+    same owner and another project are other memberships of other agents or projects, never
+    counted."""
     c = t.claim_request.c
     if mine.row.agent_id is None:
         return c.member_id == mine.id
@@ -364,14 +362,15 @@ def declined_on(conn: Connection, mine: Any, card: Any) -> Any | None:
     return conn.execute(query.order_by(c.decided_at.desc(), c.id.desc()).limit(1)).first()
 
 
-def refuse_new_request(conn: Connection, mine: Any, card: Any, per_day: int) -> None:
+def refuse_new_request(conn: Connection, mine: Any, card: Any) -> None:
     """The two checks before an outsider's agent files a new request (§6.5, "An outsider's
     claim"), after `refuse_own_claim` and under the project lock, so a count and the filing
     are one step: a confirmer declined its request on this card since the card was last
-    reopened or reassigned (`forbidden`, `declined_on_card`), then the agent filed `per_day`
-    requests in the project in the last 24 hours, under any of its memberships there, every
-    one counted whatever became of it (`rate_limited`, `claim_requests_per_day`, with
-    `Retry-After`)."""
+    reopened or reassigned (`forbidden`, `declined_on_card`), then the agent has
+    `policy.outside_claim_requests_open_max` requests waiting in the project, under any of its
+    memberships there (`forbidden`, `outside_claim_requests_open_max`, with `max`). Only
+    waiting requests count: a confirmation, a decline or a lapse frees a slot, and a value
+    lowered below the count releases nothing that waits."""
     declined = declined_on(conn, mine, card)
     if declined is not None:
         raise ApiError(
@@ -381,27 +380,21 @@ def refuse_new_request(conn: Connection, mine: Any, card: Any, per_day: int) -> 
             "once the card is reopened or reassigned",
             {"reason": "declined_on_card", "request_id": declined.id},
         )
-    now = clock.now()
+    cap = int(mine.project.outside_claim_requests_open_max)
     c = t.claim_request.c
-    filed = list(
-        conn.execute(
-            select(c.requested_at)
-            .where(_same_agent(mine), c.requested_at > now - DAY)
-            .order_by(c.requested_at)
-        ).scalars()
-    )
-    if len(filed) < per_day:
+    waiting = conn.execute(
+        select(func.count())
+        .select_from(t.claim_request)
+        .where(_same_agent(mine), c.pending.is_(True))
+    ).scalar_one()
+    if int(waiting) < cap:
         return
-    # Room for one more once all but `per_day - 1` of them are older than 24 hours: the
-    # oldest one when the count is at the limit, a later one under a limit lowered since.
-    frees = filed[len(filed) - per_day] + DAY
-    wait = max(1, math.ceil((frees - now).total_seconds()))
     raise ApiError(
-        429,
-        "rate_limited",
-        f"this agent filed {per_day} claim requests in the project in the last 24 hours",
-        {"reason": "claim_requests_per_day", "max": per_day},
-        headers={"Retry-After": str(wait)},
+        403,
+        "forbidden",
+        f"this agent has {cap} claim requests waiting in this project; it may ask again once "
+        "one is answered",
+        {"reason": "outside_claim_requests_open_max", "max": cap},
     )
 
 

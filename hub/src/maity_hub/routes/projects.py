@@ -124,6 +124,8 @@ class PolicyIn(Strict):
     looking_for_coders: Any = None
     outside_claims: Any = None
     outside_claims_max: Any = None
+    # §6.1: an integer from 1 to 100, never null, checked in `_apply_policy` as the cap above.
+    outside_claim_requests_open_max: Any = None
 
 
 # Choices of the policy whose `null` in a body is `unknown` (§6.1 rows), checked atomically
@@ -738,6 +740,19 @@ def _apply_policy(
             errors["outside_claims_max"] = "out_of_range"  # named plain, as own_approvals
         else:
             proposed["outside_claims_max"] = cap
+    if "outside_claim_requests_open_max" in change.model_fields_set:
+        waiting = change.outside_claim_requests_open_max
+        # An integer from 1 to 100, never null; a bool is no number (§6.1).
+        if (
+            isinstance(waiting, bool)
+            or not isinstance(waiting, int)
+            or not policy.OUTSIDE_CLAIM_REQUESTS_OPEN_MIN
+            <= waiting
+            <= policy.OUTSIDE_CLAIM_REQUESTS_OPEN_MAX
+        ):
+            errors["outside_claim_requests_open_max"] = "out_of_range"  # plain, as the cap above
+        else:
+            proposed["outside_claim_requests_open_max"] = waiting
     if change.on_runner_revoke == "keep" and instance_rule == "stop_floor":
         # The operator made stop a floor (§15.3, §16): no project keeps its agents.
         errors["policy.on_runner_revoke"] = "stop_floor"
@@ -1788,6 +1803,7 @@ HUMANS_ONLY_POLICY = {
     "looking_for_coders",
     "outside_claims",
     "outside_claims_max",
+    "outside_claim_requests_open_max",
     "keep_the_why",  # whether the project requires Keep the Why (§6.23)
     "keep_the_why_defaults",
 }

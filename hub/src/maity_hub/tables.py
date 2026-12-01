@@ -705,6 +705,9 @@ project = Table(
     Column("looking_for_coders", String(16)),
     Column("outside_claims", String(16)),
     Column("outside_claims_max", Integer),
+    # How many claim requests one outsider's agent may have waiting in the project at once
+    # (§6.1, §6.5), 1 to 100; a project that predates it reads 3.
+    Column("outside_claim_requests_open_max", Integer, nullable=False, server_default="3"),
     Column("claim_policy", String(32), nullable=False),
     Column("done_authority", String(32), nullable=False),
     Column("contract_arbiter", String(ID + 8), nullable=False),  # member id or trust:admin

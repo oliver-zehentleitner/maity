@@ -51,7 +51,7 @@ from maity_hub.auth.caller import Caller
 from maity_hub.board import history
 from maity_hub.board import links as card_links
 from maity_hub.db import read_transaction
-from maity_hub.deps import AnyCaller, engine_of, reader_of, settings_of
+from maity_hub.deps import AnyCaller, engine_of, reader_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.forge import Forge
@@ -2055,10 +2055,8 @@ def claim(
             waiting = claim_requests.refuse_own_claim(conn, mine, card)
             if waiting is None and policy.outside_claims(mine.project) != "direct":
                 # Only where a new request would be filed: a confirmer's decline on the card
-                # since it was reopened or reassigned, then the daily limit.
-                claim_requests.refuse_new_request(
-                    conn, mine, card, settings_of(request).claim_requests_per_day
-                )
+                # since it was reopened or reassigned, then the cap of its waiting requests.
+                claim_requests.refuse_new_request(conn, mine, card)
                 waiting = claim_requests.file(conn, mine, card, caller.actor(mine.id))
             if waiting is not None:
                 return idempotency.Outcome(

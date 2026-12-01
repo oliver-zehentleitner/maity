@@ -218,7 +218,6 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("MAITY_ROUTE_LIMITS", "limits"),
     Entry("MAITY_PUBLIC_PAGE_LIMIT", "limits", "60/60"),
     Entry("MAITY_BADGE_LIMIT", "limits", "60/60"),
-    Entry("MAITY_CLAIM_REQUESTS_PER_DAY", "limits", "10"),
     Entry("MAITY_AVATAR_DECODE_SECONDS", "limits", "5"),
     Entry("MAITY_AVATAR_DECODE_MEMORY_MB", "limits", "512"),
     Entry("MAITY_AVATAR_DECODES", "limits", "2"),

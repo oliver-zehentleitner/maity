@@ -2904,11 +2904,13 @@ def test_claims_epoch_arrives_0_old_declines_get_epoch_0_and_the_downgrade_drops
 ) -> None:
     """§6.5 "An outsider's claim": `card.claims_epoch` is 0 on a card from before the
     revision, and a request declined before it gets `decided_epoch = 0`, so a decline from
-    before the deploy blocks from the deploy on; a pending or confirmed one stays null. The
-    downgrade drops both columns, raised values included, and the upgrade adds them again."""
+    before the deploy blocks from the deploy on; a pending or confirmed one stays null. A
+    project from before it reads `outside_claim_requests_open_max` 3 (§6.1). The downgrade
+    drops the three columns, raised and set values included, and the upgrade adds them
+    again."""
     from sqlalchemy import inspect, select, update
 
-    from maity_hub import clock
+    from maity_hub import clock, policy
     from maity_hub import tables as t
     from maity_hub.ids import new_id
     from tests import factory
@@ -2922,6 +2924,7 @@ def test_claims_epoch_arrives_0_old_declines_get_epoch_0_and_the_downgrade_drops
 
     assert "claims_epoch" not in columns("card")
     assert "decided_epoch" not in columns("claim_request")
+    assert "outside_claim_requests_open_max" not in columns("project")
     project_id = factory.project(engine, "alpha")
     owner = factory.human(engine, "o")
     member = factory.membership(engine, project_id, "owner", human_id=owner)
@@ -2957,9 +2960,15 @@ def test_claims_epoch_arrives_0_old_declines_get_epoch_0_and_the_downgrade_drops
             )
         assert epochs == [0]
         assert stamped == {"declined": 0, "confirmed": None, "pending": None}
+        with engine.connect() as conn:
+            project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
+        assert project.outside_claim_requests_open_max == 3
+        assert policy.of(project)["outside_claim_requests_open_max"] == 3
         with engine.begin() as conn:
             conn.execute(update(t.card).values(claims_epoch=t.card.c.claims_epoch + 3))
+            conn.execute(update(t.project).values(outside_claim_requests_open_max=9))
         downgrade(engine, _before(engine, rev))
         assert "claims_epoch" not in columns("card")
         assert "decided_epoch" not in columns("claim_request")
+        assert "outside_claim_requests_open_max" not in columns("project")
     migrate(engine)
