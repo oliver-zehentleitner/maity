@@ -368,38 +368,76 @@ The Why view mounts Keep the Why's views (timeline, graph, family, search, thoug
 
 **Rejected alternatives:** a dependency of the hub's package on `keep-the-why-dashboard`, served from its installed directory: it brings the dashboard's Python server along, ties the hub's lock file to it, and leaves the dashboard's page (fixture mode, `file://`) without the files. Loading the files from a CDN or Keep the Why's site at run time: a second origin in the policy, and code that changes without a Maity review. Raw files from the repository at a tag: no published hash to check against. A release asset made for Maity: not published today; a Keep the Why change and release first, for no gain over the wheel's hash.
 
-## The shell's script and style files are held to a committed budget: their count exactly, their bytes with about 5 % room
+## The shell's script and style files are held to a committed budget: their count exactly, their bytes under a ceiling about 10 % over their size, raised only in a commit of its own
 
 **Id:** 8d987126-7a4e-45b8-a704-2eee75ea87c2
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-xdn21ph67js9 (item 15 of the list in `context/performance.md`, the lead's go of 2026-11-18: a check in the web part of CI on the number and total size of the files the shell loads, against a committed budget a pull request raises on purpose); implementation session, 2026-11-20 (what is counted, the room left); `web/tools/shell_budget.py`, `web/tools/shell-budget.json`
-**Revisit when:** the dashboard gets a build step (item 11 of the performance list), or the shell starts loading a file from another origin
+**Source:** card tsk-xdn21ph67js9 (item 15 of the list in `context/performance.md`, the lead's go of 2026-11-18: a check in the web part of CI on the number and total size of the files the shell loads, against a committed budget a pull request raises on purpose); implementation session, 2026-11-20 (what is counted, the room left); card tsk-3jsat62x2nwv, 2026-12-01 (the owner's OK in req-cx8fcvje1bfn: a ceiling with headroom, raised only on purpose in a commit of its own with a reason, and the measured size and the distance to the ceiling in every CI run); `git log -p web/tools/shell-budget.json` from c7336913 to d39f3a0b (how the 5 % room was used up); `web/tools/shell_budget.py`, `web/tools/shell-budget.json`
+**Revisit when:** the dashboard gets a build step (item 11 of the performance list), or the shell starts loading a file from another origin, or the ceilings are raised more often than about once a month, or two pull requests again conflict on `shell-budget.json` without either raising a ceiling
 **See:** https://github.com/oliver-zehentleitner/maity — f81ab39d-1f35-40e2-bf25-aea0fa6fb102 — as of 2026-11-20
 
 `make check` runs `tools/shell_budget.py`: it reads `index.html`'s `<script src>` and
-`<link rel="stylesheet">`, follows the stylesheets' `@import`, and fails when the files, their
-bytes as stored or their bytes gzipped (level 9) are over `tools/shell-budget.json`. A file
-from another origin, or one the shell names that is missing, fails as well, since it cannot be
-measured. Files a script loads later by a name it builds (another language's catalog, the
-fixtures, the Keep the Why views) are not counted. `files` is today's count, 105, and fewer
-files fail as well, so a pull request that drops one lowers it (review of #2039); the byte
-budgets are the 2026-11-20 sizes (2,858,060 and 824,626 gzipped) with about 5 % on top. A
-pull request that needs more raises the number in the JSON file, so the raise is in its diff.
+`<link rel="stylesheet">`, follows the stylesheets' `@import`, and counts the files, their
+bytes as stored and their bytes gzipped (level 9). A file from another origin, or one the
+shell names that is missing, fails, since it cannot be measured. Files a script loads later
+by a name it builds (another language's catalog, the fixtures, the Keep the Why views) are not
+counted.
+
+`bytes` and `gzip_bytes` in `tools/shell-budget.json` are ceilings. The check fails only
+above them. Every run prints, for each, the measured size, the ceiling and what is left, in
+bytes and as a share of the ceiling, so growth shows in each CI log. The ceilings set on
+2026-12-01 are about 10 % over the size measured then (3,229,779 and 929,285 gzipped), rounded
+up to the next 100,000 bytes and 10,000 gzipped bytes: 3,600,000 and 1,030,000. An ordinary
+web pull request does not touch the file. A pull request that goes over the ceiling fails
+with its size, the ceiling and how to raise it: in a commit of its own whose message says why,
+again to about 10 % over the size measured then. Pull requests are squash-merged, so the
+reason also goes into the pull request's description, which becomes the commit on `main`.
+
+`files` stays the count itself, 106: more files fail, and so do fewer (review of #2039). A
+pull request that adds or drops a file in the shell sets it in its own diff.
 
 **Reason:** the cold load's cost is mostly these files (100–106 of them, item 1 of the
-performance list), and nothing stopped a pull request from adding to them unseen. A new file is
-a deliberate act, so its count is held exactly. The bytes change in nearly every web pull
-request; a budget equal to today's size would fail all of them and be raised by reflex, which
-would make the raise mean nothing. About 5 % of room lets ordinary growth through and stops
-a large addition (a vendored library, a big new view) at the review. Gzipped bytes are near
-what a browser receives since the hub compresses its answers; the bytes as stored are what
-the browser parses. The check is in `make check` because CI's web job runs that, for every
-change under `web/`.
+performance list), and nothing stopped a pull request from adding to them unseen. The bytes
+change in nearly every web pull request. The 2026-11-20 budgets had about 5 % of room. Each
+pull request that grew past them raised them to its own measured size, so the room was gone
+by #2144 (2026-11-24): the shell grew about 13 % from 2026-11-20 to 2026-12-01. From #2240
+(2026-11-30) the file's note said "no reserve", and the budgets stayed equal to the measured
+size. No ruling chose that; the note followed what the numbers had become. With budgets equal
+to the size, every web pull request re-measured and changed the same two lines, so once one
+merged every other open web pull request failed or conflicted, had to merge `main`, measure
+again and wait about an hour of CI. That serialized three pull requests on launch night.
+
+A ceiling with headroom lets ordinary growth through without a change to the file, and a
+raise only on purpose, with its reason in its own commit, keeps the raise meaningful. About
+10 % is about 370,000 bytes and 100,000 gzipped. Most web pull requests from 2026-11-24 to
+2026-12-01 added under 12,000 bytes each; the largest were #2183 with a new file (about
+47,000) and #2312 (about 24,000). So the headroom holds many ordinary pull requests, but a vendored library or a large
+new view meets the ceiling and its review. The log line keeps the growth visible before the
+ceiling is reached. At the launch's pace (about 13 % in the eleven days to 2026-12-01) the
+headroom lasts under two weeks, and the ceiling is then raised on purpose; a slower pace
+makes it last longer.
+
+The file count stays exact because a new file is a deliberate act and rare (three changes
+in eleven days: #2144 and #2183 added one each, #2276 dropped one). A ceiling on `files` would let a pull request
+that drops a file pass without a change, but then a later one could add a file up to the old
+count unseen, and the guard against unnoticed growth would be weaker. Two pull requests that
+each add a file still conflict; that is rare and worth the look.
+
+Gzipped bytes are near what a browser receives since the hub compresses its answers; the
+bytes as stored are what the browser parses. The check is in `make check` because CI's web
+job runs that, for every change under `web/`.
 
 **Rejected alternatives:**
-- Budgets equal to today's bytes: every web pull request would raise them.
+- Budgets equal to the measured size (the 2026-12-01 state): every web pull request
+  re-measures and conflicts with every other.
+- About 5 % of room raised to the new size by each pull request that needs more (the
+  2026-11-20 rule): the room was used up in ten days, and it ended as the state above.
+- A ceiling only, no log line: the growth would show only when the ceiling is reached.
+- A ceiling on `files` too: a pull request that drops a file would not touch the JSON, but a
+  later one could add a file back unseen.
+- A much larger margin, such as 25 %: a vendored library would pass unseen.
 - Counting what a browser actually fetches, in the e2e run: closer to the truth, but it
   needs the slower Playwright job, and the count would move with the page the run opens; the
   shell's own list is what a pull request changes.
