@@ -266,6 +266,64 @@ def test_an_isolated_agent_is_on_no_view_and_a_held_agent_has_no_name(world: Wor
     assert (view(world.anyone, "organisation") or "").count("<li>") == boxes - 1  # no box
 
 
+def test_a_named_member_of_a_kept_marketing_role_reads_custom_and_nothing_more(
+    world: World,
+) -> None:
+    """§2.3 "Marketing", §16.9 `team` and `project`: a named member who holds a project's own
+    role that kept the name `marketing` carries `role_custom` and reads "marketing (custom)"; a
+    member of the built-in role reads "Marketing"; the counted ones stay a name and a number,
+    and no base is shown."""
+    world.owner.patch("/me", {"public_profile": True})
+    handle = world.bot.get("/me").json()["member"]["handle"]
+    with world.migrated.begin() as conn:
+        conn.execute(
+            update(t.project)
+            .where(t.project.c.id == world.project_id)
+            .values(
+                roles=[
+                    {
+                        "name": "marketing",
+                        "base": "reviewer",
+                        "description": "",
+                        "guide": "",
+                        "guide_by": None,
+                    }
+                ],
+                roles_version=1,
+            )
+        )
+        conn.execute(  # the agent keeps the project's role, on reviewer
+            update(t.membership)
+            .where(t.membership.c.agent_id == world.bot.id)
+            .values(role="marketing", role_base="reviewer")
+        )
+        conn.execute(  # anna holds the built-in role
+            update(t.membership)
+            .where(t.membership.c.id == world.anna_member)
+            .values(role="marketing", role_base="marketing")
+        )
+        public_pages.touch(conn, "project_views", world.project_id)
+        public_pages.touch(conn, "project", world.project_id)
+    got = world.anyone.get(f"/api/v1/public/pages{BASE}/team")
+    assert got.status_code == 200, got.text
+    shown = {p["handle"]: p for p in got.json()["data"]["shown"]}
+    assert (shown[handle]["role"], shown[handle]["role_custom"]) == ("marketing", True)
+    assert shown["maintainer"]["role_custom"] is False
+    assert all("role_base" not in p and "base" not in p for p in shown.values())
+    assert all(set(o) == {"role", "count"} for o in got.json()["data"]["others"])
+    overview = world.anyone.get(f"/api/v1/public/pages{BASE}").json()["data"]
+    (bot,) = overview["agents"]
+    assert (bot["role"], bot["role_custom"]) == ("marketing", True)
+    people = {p["handle"]: p for p in overview["people"]}
+    assert people["maintainer"]["role_custom"] is False
+    team = view(world.anyone, "team") or ""
+    assert '<span class="chip role">marketing (custom)</span>' in team
+    assert '<span class="chip role">Reviewer</span>' not in team  # no base on the page
+    if "anna" in shown:  # the built-in role keeps its own word
+        assert shown["anna"]["role_custom"] is False
+        assert '<span class="chip role">Marketing</span>' in team
+
+
 def test_an_agent_on_members_links_to_its_page_under_its_owner(world: World) -> None:
     world.owner.patch("/me", {"public_profile": True})
     handle = world.bot.get("/me").json()["member"]["handle"]

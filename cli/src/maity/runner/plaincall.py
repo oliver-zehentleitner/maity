@@ -96,8 +96,9 @@ BRACE_LIMIT = 256
 _IN_WORD = frozenset(chr(c) for c in range(0x21, 0x7F)) - frozenset("|&;()<>`")
 
 RUNNER_REFUSED = (
-    "`maity runner` is the runner's own command and does not run from a placed session's tool "
-    "call: a line where a word `runner` follows a word `maity` is refused, and so is a line "
+    "`maity runner` and `maity-runner` are the runner's own commands and do not run from a "
+    "placed session's tool call: a line where a word `runner` follows a word `maity`, or that "
+    "has a word `maity-runner`, is refused, and so is a line "
     "the hook cannot read to the end (one that names `maity` and holds a comment, a heredoc "
     "or more than one line; a quote that never closes; `$'...'` text with a backslash or a "
     '`$"`; quoted text nested too deep; a word whose braces make more than '
@@ -309,6 +310,33 @@ def _is_maity(word: str, written: str) -> bool:
         return True
     return any(
         re.sub(r"^[^0-9A-Za-z]+", "", part.rsplit("/", 1)[-1]).lower() == "maity"
+        for part in _substituted(_names(word, written))
+    )
+
+
+def _is_maity_runner(word: str, written: str) -> bool:
+    """Whether a word names the runner's own package: `maity-runner` (its command) or
+    `maity_runner` and its modules (`-m maity_runner…`), by any path, in any case, however its
+    start is trimmed, as `_is_maity` reads a word. The runner's commands left `maity runner` for
+    `maity-runner` (cli/context/runner.md), so this word is refused wherever `maity runner`
+    is."""
+    for part in _substituted(_names(word, written)):
+        base = part.rsplit("/", 1)[-1]
+        # The word itself, and the value of an assignment (`x=maity-runner`, then `$x …`).
+        for name in (base, base.rsplit("=", 1)[-1]):
+            if _RUNNER_PACKAGE.fullmatch(re.sub(r"^[^0-9A-Za-z]+", "", name).lower()):
+                return True
+    return False
+
+
+_RUNNER_PACKAGE = re.compile(r"maity-runner|maity_runner(?:\..*)?")
+
+
+def _ends_runner(word: str, written: str) -> bool:
+    """Whether a word the shell still expands ends a part with `runner` (`$x-runner`,
+    `${x}runner`): its expansion may make `maity-runner` of it."""
+    return any(
+        part.rsplit("/", 1)[-1].lower().endswith("runner")
         for part in _substituted(_names(word, written))
     )
 
@@ -1196,7 +1224,8 @@ def _unmodelled(command: str, nested: bool = False) -> bool:
 
 
 def calls_runner(command: str, depth: int = 0, seen: _Seen | None = None) -> bool:
-    """Whether the line may run `maity runner`: a word `maity` (`_is_maity`) is followed
+    """Whether the line may run `maity runner` or `maity-runner`: a word `maity-runner` or
+    `maity_runner…` (`_is_maity_runner`) anywhere, or a word `maity` (`_is_maity`) followed
     later on the line by a word `runner` (`_is_runner`), as `_words` splits them. Neither has
     to be the command word, and operators between them do not matter. A word that `_words`
     says the shell would still expand counts as `maity` before a later `runner` word, and as
@@ -1217,6 +1246,10 @@ def calls_runner(command: str, depth: int = 0, seen: _Seen | None = None) -> boo
     seen = _Seen() if seen is None else seen
     maity_here = False  # a `maity` word in this text: an expanding word after it counts
     for text, expands, written in words:
+        if _is_maity_runner(text, written):
+            return True  # the runner's own command, `maity-runner`, as a word anywhere
+        if expands and _ends_runner(text, written):
+            return True  # an expansion that may make `maity-runner` of the word
         if _is_runner(text, written) and (seen.maity or seen.open):
             return True
         if expands and maity_here:

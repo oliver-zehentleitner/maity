@@ -1,12 +1,15 @@
-"""`maity runner install` and `uninstall`: the runner as a systemd system service.
+"""`maity-runner install` and `uninstall`: the runner as a systemd system service.
 
 `install` does the steps the shipped unit's header lists, as root: the `maity-runner`
 system user and its directories, `/etc/maity-runner/runner.toml`, the unit with the path of
-the `maity` that runs this command, pairing as that user, `systemctl enable`, and `maity
-runner check`. Every call that touches the system goes through `Host`, so the tests run
-without root or systemd (cli/context/runner.md).
+the `maity-runner` that runs this command, pairing as that user, `systemctl enable`, and
+`maity-runner check`. Every call that touches the system goes through `Host`, so the tests run
+without root or systemd (cli/context/runner.md). A unit of install's own from before the runner
+was its own package (it starts `maity runner serve`) is rewritten without --force; one someone
+edited is refused with the manual step (`presplit_unit`). The configuration is never touched
+for it.
 
-The paths are fixed: other paths are the manual steps of `maity runner unit`; the workspaces
+The paths are fixed: other paths are the manual steps of `maity-runner unit`; the workspaces
 a kept configuration names are the service user's and not checked. Root refuses what someone
 else may have set up and puts only modes right. Every directory on the way to a file it writes
 or removes must be a real directory of root's that nobody else can write, opened from `/` one
@@ -21,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import secrets
 import shutil
 import stat
@@ -33,8 +37,9 @@ from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 
-from .. import hub, state
-from ..stamp import stamp
+from maity import hub, state
+from maity.stamp import stamp
+
 from . import config
 
 SERVICE = "maity-runner"
@@ -50,7 +55,21 @@ UNIT = f"{SERVICE}.service"
 RECORD = Path("/var/lib/maity-runner-install.json")
 COMMENT = "Maity runner"
 # What the shipped unit starts; install replaces it with the interpreter that runs this command.
-SHIPPED_EXEC = "ExecStart=/usr/local/bin/maity runner serve --config /etc/maity-runner/runner.toml"
+SHIPPED_EXEC = "ExecStart=/usr/local/bin/maity-runner serve --config /etc/maity-runner/runner.toml"
+# The two ExecStart lines a unit of install's had before the runner was its own package: the
+# shipped one, and the one install wrote (`"<python>" "-I" "-m" "maity" "runner" "serve" …`).
+PRESPLIT_EXEC = re.compile(
+    r"^ExecStart=(?:/usr/local/bin/maity runner serve --config /etc/maity-runner/runner\.toml"
+    r'|"[^"\n]*" "-I" "-m" "maity" "runner" "serve" "--config" "/etc/maity-runner/runner\.toml")$'
+)
+# The command of an unquoted ExecStart, in its command position: systemd's prefix characters,
+# an executable (no space) whose whole name is `maity` (`maity`, or a path ending in `/maity`;
+# not `company-maity`), then the words `runner serve`. Only that is swapped for the refusal's
+# suggestion; the same words in an argument (a path) stay as they are, and any other command
+# gets the guidance without an example.
+PRESPLIT_COMMAND = re.compile(r"^(ExecStart=[-@:+!]*(?:[^\s\"']*/)?maity) runner serve(?=\s|$)")
+# Any ExecStart that starts `maity runner serve`, install's or not.
+PRESPLIT_ANY = re.compile(r'^ExecStart=.*\bmaity"? +"?runner"? +"?serve\b', re.M)
 
 
 def _dir_flags() -> int:
@@ -113,20 +132,20 @@ class Host:
         """Runs `argv`; its output goes to the terminal, as the person would see it."""
         return subprocess.run(list(argv), input=stdin, text=True, check=False).returncode
 
-    def maity(self) -> list[str]:
-        """The `maity` that runs this command: its interpreter, isolated from the cwd. A pipx
-        install is not in /usr/local/bin, where the shipped unit looks."""
-        return [sys.executable, "-I", "-m", "maity"]
+    def runner(self) -> list[str]:
+        """The `maity-runner` that runs this command: its interpreter, isolated from the cwd.
+        A pipx install is not in /usr/local/bin, where the shipped unit looks."""
+        return [sys.executable, "-I", "-m", "maity_runner"]
 
 
 def _as_runner(host: Host, argv: Sequence[str]) -> list[str]:
-    """`argv` as the service user, with its own HOME."""
-    return ["runuser", "-u", USER, "--", "env", f"HOME={HOME}", *host.maity(), *argv]
+    """`maity-runner argv` as the service user, with its own HOME."""
+    return ["runuser", "-u", USER, "--", "env", f"HOME={HOME}", *host.runner(), *argv]
 
 
-def _toml_str(text: str) -> str:
+def toml_str(text: str) -> str:
     """A TOML basic string. Not `json.dumps`: it writes a character outside the BMP as a
-    surrogate pair, which TOML refuses."""
+    surrogate pair, which TOML refuses. `runner pair`'s starter configuration takes it too."""
     out = []
     for ch in text:
         if ch in ('"', "\\"):
@@ -140,17 +159,17 @@ def _toml_str(text: str) -> str:
 
 def starter_config(url: str) -> str:
     return (
-        "# Written by `maity runner install`. Add [limits] and at least one [harness.<id>],\n"
+        "# Written by `maity-runner install`. Add [limits] and at least one [harness.<id>],\n"
         "# then `sudo systemctl restart maity-runner`, log the tools and the forge in as\n"
         "# maity-runner, and check it:\n"
         f"# {CHECK_AS_RUNNER}\n"
         "# (every default: the same with --explain).\n"
         "[hub]\n"
-        f"url = {_toml_str(url)}\n"
-        f"state_dir = {_toml_str(str(STATE_DIR))}\n"
+        f"url = {toml_str(url)}\n"
+        f"state_dir = {toml_str(str(STATE_DIR))}\n"
         "\n"
         "[backend.local]\n"
-        f"workspaces = {_toml_str(str(WORKSPACES))}\n"
+        f"workspaces = {toml_str(str(WORKSPACES))}\n"
     )
 
 
@@ -164,11 +183,62 @@ def _systemd_word(word: str) -> str:
 
 
 def unit_text(host: Host) -> str:
-    shipped = resources.files("maity.runner").joinpath(UNIT).read_text(encoding="utf-8")
+    shipped = resources.files("maity_runner").joinpath(UNIT).read_text(encoding="utf-8")
     if SHIPPED_EXEC not in shipped:  # the shipped unit changed without this module
         raise Refused("the shipped unit has no ExecStart line this version can rewrite")
-    words = [*host.maity(), "runner", "serve", "--config", str(CONFIG)]
+    words = [*host.runner(), "serve", "--config", str(CONFIG)]
     return shipped.replace(SHIPPED_EXEC, "ExecStart=" + " ".join(map(_systemd_word, words)))
+
+
+def _directives(text: str) -> list[str]:
+    """A unit's lines that systemd reads: no comment, no blank line, the ExecStart left out."""
+    return [
+        line.strip()
+        for line in text.splitlines()
+        if line.strip()
+        and not line.lstrip().startswith(("#", ";"))
+        and not line.startswith("ExecStart=")
+    ]
+
+
+def presplit_unit(current: str | None, unit: str, force: bool = False) -> bool:
+    """Whether the unit at UNIT_PATH (`current`) is install's own from before the runner was its
+    own package: its ExecStart one of PRESPLIT_EXEC's and every other directive as the unit
+    install writes now (`unit`), comments aside. Install then rewrites the unit and never writes
+    the configuration, with --force or without (A2981). False when there is none, or it starts no
+    `maity runner serve`. A unit that starts `maity runner serve` but is not install's own
+    (another ExecStart, a directive changed by hand) is refused with the manual step, since
+    install never guesses at a unit someone edited; with --force it is False, and --force
+    rewrites the unit and the configuration as it always did."""
+    if current is None or not PRESPLIT_ANY.search(current):
+        return False
+    execs = [line for line in current.splitlines() if line.startswith("ExecStart=")]
+    if (
+        len(execs) == 1
+        and PRESPLIT_EXEC.match(execs[0])
+        and (_directives(current) == _directives(unit))
+    ):
+        return True
+    if force:
+        return False
+    # The unit's own line with only the command swapped: its paths and arguments are its
+    # owner's (a hand-made unit may name another configuration, or none), never install's.
+    swapped = [
+        PRESPLIT_COMMAND.sub(r"\1-runner serve", line, count=1)
+        for line in execs
+        if PRESPLIT_COMMAND.search(line)
+    ]
+    example = (
+        f", here `{swapped[0]}` when maity-runner is installed beside that maity"
+        if len(swapped) == 1
+        else ""
+    )
+    raise Refused(
+        f"{UNIT_PATH} starts `maity runner serve`, which moved to the maity-runner package, and "
+        "it is not the unit install wrote, so install leaves it alone; nothing was changed. In "
+        "its ExecStart, replace `maity runner serve` with `maity-runner serve` and keep your "
+        f"arguments{example}; then `systemctl daemon-reload` and `systemctl restart {SERVICE}`"
+    )
 
 
 def _say(text: str) -> None:
@@ -453,12 +523,12 @@ def _preconditions(host: Host) -> None:
     if host.platform() != "linux":
         raise Refused(
             "install sets up a systemd service: Linux only; elsewhere, macOS included, "
-            "run `maity runner serve` yourself"
+            "run `maity-runner serve` yourself"
         )
     if host.euid() != 0:
         raise Refused("install creates a system user and a system service: run it with sudo")
     if not host.systemd_running() or host.which("systemctl") is None:
-        raise Refused("systemd is not running on this machine; run `maity runner serve` yourself")
+        raise Refused("systemd is not running on this machine; run `maity-runner serve` yourself")
     for tool in ("tmux", "runuser", "useradd"):
         if host.which(tool) is None:
             raise Refused(f"`{tool}` is not installed; the runner needs it")
@@ -523,7 +593,7 @@ def _check_state_dir(host: Host, base: str, force: bool) -> bool:
         raise Refused(
             f"{CONFIG} keeps the credential in {resolved}; install uses only {STATE_DIR} "
             "(--force writes its own configuration; other paths are the manual steps of "
-            "`maity runner unit`)"
+            "`maity-runner unit`)"
         )
     return False
 
@@ -581,15 +651,21 @@ def cmd_install(args: argparse.Namespace, host: Host | None = None) -> int:
     unit = unit_text(host)  # refuses an unquotable path
     for path in (CONFIG, UNIT_PATH, RECORD):
         _root_file(host, path)
+    # install's own unit from before the split is rewritten, with --force or without, and the
+    # configuration is never written on that path (A2981); one someone edited is refused here,
+    # before any change, unless --force, which rewrites it and the configuration as before.
+    presplit = presplit_unit(_read_root(host, UNIT_PATH), unit, args.force)
     user = _check_user(host)
-    other_hub = _check_state_dir(host, base, args.force)
+    # The kept configuration is checked as an unforced install checks it: --force does not
+    # write it on that path, so it cannot stand in for one that names another hub.
+    other_hub = _check_state_dir(host, base, args.force and not presplit)
     paired = _paired(host, user)
     if paired and other_hub:
         # --force writes this hub's configuration but cannot pair over the credential: serve
         # would then refuse a credential another hub issued.
         raise Refused(
             f"{STATE_DIR} holds a credential paired under {CONFIG} for another hub, not "
-            f"{base}; --force does not pair over it: `maity runner uninstall --purge`, then "
+            f"{base}; --force does not pair over it: `maity-runner uninstall --purge`, then "
             "install again"
         )
     code = None if paired else _code(args)
@@ -598,19 +674,32 @@ def cmd_install(args: argparse.Namespace, host: Host | None = None) -> int:
     else:
         _say(f"ok     user {USER}")
     _dirs(host, user)
-    _write(host, CONFIG, starter_config(base), args.force)
+    if presplit:
+        # The upgrade of an install from before the split touches only the unit: the
+        # configuration stays exactly as it is, its bytes, mode, owner and inode (A2981), even
+        # where it is install's own starter file with a mode someone changed.
+        _say(f"kept   {CONFIG} (the upgrade from before the split leaves it as it is)")
+    else:
+        _write(host, CONFIG, starter_config(base), args.force)
     if host.run(_as_runner(host, ["--version"])) != 0:
         raise Refused(
-            f"{USER} cannot run {host.maity()[0]}: install maity where every user can run it "
-            "(`sudo pipx install --global maity`), then run install again"
+            f"{USER} cannot run {host.runner()[0]}: install maity-runner where every user can "
+            "run it (`sudo pipx install --global maity-runner`, then `sudo pipx install --global "
+            "maity` for its agents), then run install again"
         )
     if host.run(["runuser", "-u", USER, "--", "test", "-r", str(CONFIG)]) != 0:
         raise Refused(f"{USER} cannot read {CONFIG}; let it traverse that directory")
-    _write(host, UNIT_PATH, unit, args.force)
+    _write(host, UNIT_PATH, unit, args.force or presplit)
+    if presplit:
+        _say(
+            f"updated {UNIT_PATH}: it started `maity runner serve`, which moved to the "
+            f"maity-runner package; it starts {host.runner()[0]} now. {CONFIG} is unchanged. "
+            f"`systemctl restart {SERVICE}` runs it (agents keep running)"
+        )
     if paired:
         _say(f"ok     already paired ({STATE_DIR} holds a credential)")
     else:
-        pair = ["runner", "pair", args.url, "--code-file", "-", "--config", str(CONFIG)]
+        pair = ["pair", args.url, "--code-file", "-", "--config", str(CONFIG)]
         if host.run(_as_runner(host, pair), stdin=code) != 0:
             raise Refused("pairing failed (above); nothing else was started")
     if host.run(["systemctl", "daemon-reload"]) != 0:
@@ -635,7 +724,7 @@ def cmd_install(args: argparse.Namespace, host: Host | None = None) -> int:
     # A first check now, before any login (review A2160 of #2125): said as such, since a tool
     # not installed yet or not logged in shows up in it; its exit stays install's.
     _say("a first check, before the logins (run it again after them):")
-    return host.run(_as_runner(host, ["runner", "check", "--config", str(CONFIG)]))
+    return host.run(_as_runner(host, ["check", "--config", str(CONFIG)]))
 
 
 # What install cannot do, said in the order it has to be done (tsk-2k0jcaxfd0ja: a fresh host
@@ -644,7 +733,7 @@ def cmd_install(args: argparse.Namespace, host: Host | None = None) -> int:
 # start, and check's probe runs Claude Code headless, which needs its login (review A2144 of
 # the dialog's PR). Commands as the service's user start where it may enter: sudo keeps the
 # caller's directory, which an Ubuntu home (0750) keeps it out of.
-CHECK_AS_RUNNER = f"cd / && sudo -u {USER} -H maity runner check --config {CONFIG}"
+CHECK_AS_RUNNER = f"cd / && sudo -u {USER} -H maity-runner check --config {CONFIG}"
 LOGIN_STEPS = (
     f"next: log each tool in as {USER} (with install = true the runner installs it first, "
     f"under {HOME}/.local/share/maity-runner/tools/<tool>/versions/<version>/; "
@@ -715,8 +804,8 @@ def cmd_uninstall(args: argparse.Namespace, host: Host | None = None) -> int:
         else:
             _say(f"stopped {SERVICE}")
     if stop_agents:
-        if host.run(_as_runner(host, ["runner", "stop-all", "--config", str(CONFIG)])) != 0:
-            _halt(args, "`maity runner stop-all` could not stop every agent (above)")
+        if host.run(_as_runner(host, ["stop-all", "--config", str(CONFIG)])) != 0:
+            _halt(args, "`maity-runner stop-all` could not stop every agent (above)")
         else:
             _say("stopped the agents")
     failed = False

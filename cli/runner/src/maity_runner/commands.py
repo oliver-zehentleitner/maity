@@ -1,4 +1,4 @@
-"""`maity runner pair` and `maity runner check` (runner design §11, slice R1)."""
+"""`maity-runner pair`, `check` and the other operator commands (runner design §11)."""
 
 from __future__ import annotations
 
@@ -16,32 +16,24 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from .. import clonecheck, hub, onboarding, proc, state
+from maity import hub, onboarding, proc, state
+from maity.runner import worktree
+
 from . import (
     adapters,
     capabilities,
-    codexd,
     config,
     install,
     keeper,
-    limitread,
-    logcap,
-    loop,
     operate,
-    plaincall,
     scratch,
-    scratchop,
     serve,
-    skillop,
     skills,
-    stub,
     supervisor,
     targets,
     tmux,
     tools,
-    trust,
     workspace,
-    worktree,
 )
 from .asuser import RUNNER, AsUser
 
@@ -56,86 +48,6 @@ SETTINGS_MAX = 1024 * 1024
 
 class Refused(Exception):
     """The command is refused before anything is sent; exits 2 like a usage error."""
-
-
-# The `maity runner` subcommands that run inside a placed session, started there by the
-# runner's own launch (the loop on an ssh host, the stub, Claude Code's hook, the pane's log):
-# the only ones that run with `MAITY_PLACEMENT` set. Every other one is the operator's or the
-# runner's own, and an agent's call of it is refused (cli.main).
-# Not `pgenv`: it reads a placement's password and starts any command outside the sandbox, so it
-# is no `maity runner` subcommand at all; the runner starts it as a module (adapters.pg_launch).
-IN_SESSION = frozenset({"loop", "stub", "plaincall", "logcap"})
-# Of those, the ones that act on a file the call names: the loop's spec (what it runs) and the
-# pane's log (what it cuts). An agent's `maity` runs outside its sandbox, so such a file must
-# be the one the runner wrote for it, never one an agent chose (runner_own_file).
-IN_SESSION_FILE = {"loop": "spec", "logcap": "log"}
-
-
-def _own_home() -> Path | None:
-    """This OS user's home from the user database, not from `HOME`, which a caller sets."""
-    try:
-        import pwd  # noqa: PLC0415 - POSIX only; the runner's agents' side is POSIX
-    except ImportError:
-        return None
-    try:
-        return Path(pwd.getpwuid(os.getuid()).pw_dir)
-    except KeyError:
-        return None
-
-
-def runner_own_file(command: str, given: str) -> bool:
-    """Whether `given` is the file the runner hands `maity runner <command>`. The runner calls
-    these through `maity` only on an ssh host, where its files lie in the agents' user's
-    `~/.maity-runner` (targets.AGENT_FILES): the loop's spec at `agents/<placement>/loop.json`,
-    the pane's log at `logs/<placement>.log`. An allow list, checked on every call, with or
-    without `MAITY_PLACEMENT`. The path must be written as exactly that one (absolute, the home
-    from the user database, not from `HOME`; no `..`, no doubled or trailing slash), and no
-    step from `~/.maity-runner` down may be a link: each directory is this user's and others
-    may not write it, and the file is an existing regular file of this user with one link
-    that neither group nor others may write. Under a placement it must be that placement's own file.
-    """
-    home = _own_home()
-    if home is None or "\0" in given or not os.path.isabs(given):
-        return False
-    if os.path.normpath(given) != given or given.startswith("//"):
-        return False
-    root = home / targets.AGENT_FILES
-    try:
-        rel = Path(given).relative_to(root).parts
-    except ValueError:
-        return False
-    if command == "loop":
-        shaped = len(rel) == 3 and rel[0] == "agents" and rel[2] == "loop.json"
-        placement = rel[1] if shaped else ""
-    elif command == "logcap":
-        shaped = len(rel) == 2 and rel[0] == targets.LOGS and rel[1].endswith(".log")
-        placement = rel[1].removesuffix(".log") if shaped else ""
-    else:
-        return False
-    if not shaped or not supervisor.PLACEMENT_ID.fullmatch(placement):
-        return False
-    # Under a placement only its own file; set but not a placement id (empty included) is a
-    # placed session of unknown identity, which owns no file.
-    if clonecheck.placed() and clonecheck.placement_id() != placement:
-        return False
-    uid = os.getuid()
-    step = root
-    for part in ("", *rel):
-        step = step / part if part else step
-        try:
-            info = os.lstat(step)
-        except OSError:
-            return False
-        last = step == root.joinpath(*rel)
-        kind = stat.S_ISREG(info.st_mode) if last else stat.S_ISDIR(info.st_mode)
-        # The file is written 0600; its directories may carry the user's group-write bit (an
-        # umask of 002 makes the parents), never the others'.
-        barred = stat.S_IWGRP | stat.S_IWOTH if last else stat.S_IWOTH
-        if not kind or info.st_uid != uid or info.st_mode & barred:
-            return False
-        if last and info.st_nlink != 1:  # not a hard link to another file of this user
-            return False
-    return True
 
 
 # --- pair ------------------------------------------------------------------------------------
@@ -173,11 +85,11 @@ def _hub_table(path: Path) -> tuple[str, Path]:
 def starter_config(base: str) -> str:
     """What `pair` writes when no configuration exists: the hub, and nothing it could guess."""
     return (
-        "# Written by `maity runner pair`. Add [limits] and at least one [harness.<id>],\n"
-        "# then run `maity runner check` (every default: `maity runner check --explain`).\n"
+        "# Written by `maity-runner pair`. Add [limits] and at least one [harness.<id>],\n"
+        "# then run `maity-runner check` (every default: `maity-runner check --explain`).\n"
         "[hub]\n"
-        f"url = {json.dumps(base)}\n"
-        f"state_dir = {json.dumps(config.DEFAULT_STATE_DIR)}\n"
+        f"url = {install.toml_str(base)}\n"
+        f"state_dir = {install.toml_str(config.DEFAULT_STATE_DIR)}\n"
     )
 
 
@@ -230,7 +142,7 @@ def cmd_pair(args: argparse.Namespace) -> int:
             )
             return 1
         print(f"wrote {path}; add [limits] and a [harness.<id>] to it", file=sys.stderr)
-    print("next: `maity runner check`", file=sys.stderr)
+    print("next: `maity-runner check`", file=sys.stderr)
     return 0
 
 
@@ -243,7 +155,11 @@ def _writable(path: Path) -> bool:
 def _preflight(state_dir: Path, new_config: Path | None) -> None:
     """Everything that would make storing the result fail, checked before the code is
     spent: the exchange is single use, and its credential exists nowhere else."""
-    if state.has_credential(state_dir):
+    try:
+        held = state.has_credential(state_dir)
+    except state.StateError as exc:  # a link in place of the state or credential
+        raise Refused(str(exc)) from None
+    if held:
         raise Refused(
             f"{state_dir} already holds a runner credential. To pair again, move that file "
             "away first (a re-pair revokes it at the exchange); to replace the runner, "
@@ -447,19 +363,24 @@ def _check_skills(report: Report, cfg: config.Config) -> None:
 def _check_state(report: Report, cfg: config.Config) -> None:
     directory = cfg.state_dir
     if not directory.is_dir():
-        report.error(f"state_dir {directory} does not exist; run `maity runner pair` first")
+        report.error(f"state_dir {directory} does not exist; run `maity-runner pair` first")
         return
     _private(report, directory, "state_dir")
-    if state.has_credential(directory):
+    try:
+        held = state.has_credential(directory)
+    except state.StateError as exc:  # a link in place of the state or credential
+        report.error(str(exc))
+        return
+    if held:
         _private(report, state.credential_path(directory), "credential")
     else:
-        report.error(f"no runner credential in {directory}; run `maity runner pair` first")
+        report.error(f"no runner credential in {directory}; run `maity-runner pair` first")
 
 
 def _check_agent_path(report: Report, local: config.Local) -> None:
     """An `agent_path` entry that does not exist, said with the agents' home when it lies under
     another one (tsk-2k0jcaxfd0ja: a service's agent_path named /home/maity-runner/..., while
-    `maity runner install` gives that user /var/lib/maity-runner). A warning: an entry that is
+    `maity-runner install` gives that user /var/lib/maity-runner). A warning: an entry that is
     missing finds nothing, and the harness checks say what is then not found."""
     if not local.agent_path:
         return
@@ -634,7 +555,10 @@ def _check_agent_user(report: Report, local: config.Local) -> None:
     as_user = AsUser(user)
     try:
         sudo = as_user.run(["true"], timeout=10)
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:  # an installed sudo that did not answer (review A2175)
+        report.error(f"`sudo -n -u {user} -- true` did not answer within 10 s")
+        return
+    except OSError:
         report.error("sudo is not installed; the agent_user layout runs every agent through it")
         return
     if sudo.returncode != 0:
@@ -851,8 +775,8 @@ def _check_antigravity(
             "kernel or a container refuses user namespaces to the agents' user (the unshare "
             "call itself is refused: a sysctl such as kernel.unprivileged_userns_clone, or a "
             "container's seccomp), so agy runs commands unsandboxed. An AppArmor profile for "
-            "agy does not clear this; allowing unprivileged user namespaces there does "
-            "(docs/runners.md#antigravity-agy). " + _AGY_UNTIL
+            "agy does not clear this; allowing unprivileged user namespaces there does, then a "
+            "restart of the runner (docs/runners.md#antigravity-agy). " + _AGY_UNTIL
         )
     elif state == capabilities.AGY_UNKNOWN:
         report.warn(
@@ -1478,7 +1402,7 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 def cmd_unit(args: argparse.Namespace) -> int:
     """The systemd unit shipped in the package, to stdout."""
-    print(resources.files("maity.runner").joinpath(UNIT).read_text(encoding="utf-8"), end="")
+    print(resources.files("maity_runner").joinpath(UNIT).read_text(encoding="utf-8"), end="")
     return 0
 
 
@@ -1487,7 +1411,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 
 def _alive(pid: Any) -> bool:
-    """Whether `pid` is a running `maity runner serve`; a reused pid is not."""
+    """Whether `pid` is a running `maity-runner serve`; a reused pid is not."""
     if not isinstance(pid, int) or pid <= 0:
         return False
     try:
@@ -1500,7 +1424,13 @@ def _alive(pid: Any) -> bool:
         command = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
     except OSError:
         return True  # no /proc: the signal check is all there is
-    return b"runner" in command and b"serve" in command
+    # `maity-runner serve` (its script), `python -m maity_runner serve` (the unit install
+    # writes), or `maity runner serve` from before the split.
+    runner = any(
+        word in (b"runner", b"maity_runner", b"maity-runner") or word.endswith(b"/maity-runner")
+        for word in command
+    )
+    return runner and b"serve" in command
 
 
 def cmd_tools(args: argparse.Namespace) -> int:
@@ -1664,115 +1594,13 @@ def _installer(command: Any) -> Any:
     return handler
 
 
-# --- worktree-prune --------------------------------------------------------------------------
-
-
-def cmd_worktree_prune(args: argparse.Namespace) -> int:
-    """The supervisor's git-free prune of a Claude Code subagent's leftover worktree under a
-    clone's `.claude/worktrees/`, run on the agents' side on placement start
-    (worktree.prune_orphans, AsUser.worktree_prune). Internal, the supervisor's own: refused for a
-    placed agent, which cannot redirect it at another path, and needs `--repo` to name the clone.
-    There is no in-session remover; a placed agent's leftover is cleared when the placement next
-    starts. The refusal for a placed session is cli.main's, before this runs: worktree-prune
-    is not in IN_SESSION."""
-    if not args.repo:
-        raise Refused("`maity runner worktree-prune` needs --repo to name the clone to prune")
-    print(json.dumps(worktree.prune_orphans(args.repo)))
-    return 0
-
-
 # --- parser ----------------------------------------------------------------------------------
 
 
-def add_parser(sub: Any, fmt: type[argparse.HelpFormatter]) -> None:
-    p = sub.add_parser(
-        "runner",
-        help="run agents on this machine for a hub (Python 3.11+)",
-        description="The runner service: pair this machine with a hub, check its configuration, "
-        "and start or stop agents on placements. Reads its own configuration "
-        f"({config.DEFAULT_PATH}, or --config), never MAITY_STATE_DIR.",
-        formatter_class=fmt,
-    )
-    rsub = p.add_subparsers(dest="runner_command", metavar="<action>", required=True)
-
-    # Internal: what an agent's tmux pane runs on an ssh host, whose interpreter is not the
-    # runner's (no `help`, so not listed).
-    r = rsub.add_parser("loop")
-    r.add_argument("--spec", required=True)
-    r.set_defaults(handler=lambda a: loop.main(["--spec", a.spec]))
-    # Internal too: a file on the agents' side (the loop's limit file, a clone's, a log), read
-    # there without following a link or waiting on a FIFO (limitread).
-    r = rsub.add_parser("limitread")
-    r.add_argument("--under", required=True)
-    r.add_argument("--bytes", type=int)
-    r.add_argument("--offset", type=int)
-    r.add_argument("path")
-    r.set_defaults(handler=lambda a: limitread.main(
-        ["--under", a.under, *(["--bytes", str(a.bytes)] if a.bytes is not None else []),
-         *(["--offset", str(a.offset)] if a.offset is not None else []), a.path]
-    ))  # fmt: skip
-    # Internal too: a placement's scratch made, measured or removed on the agents' side, and
-    # Codex's launch-time writes inside its per-placement home (codex), every directory from
-    # the workspaces root opened without following a link (scratchop). An ssh host runs these
-    # through its own `maity`, so the CLI reaches the same ops the module path does; `codex`
-    # takes the config.toml text on stdin, and `--auth` is only its auth.json link target.
-    r = rsub.add_parser("scratchop")
-    # `pgmake` and `pgremove`: the test clusters' password holder and a placement's file in it.
-    r.add_argument("op", choices=(*scratchop.OPS, "codex", "pgmake", "pgremove"))
-    r.add_argument("--under", required=True)
-    r.add_argument("--auth")  # codex only: the auth.json link target; left out for the others
-    r.add_argument("path")
-    r.set_defaults(handler=lambda a: scratchop.main(
-        ["codex", "--under", a.under, *(["--auth", a.auth] if a.auth else []), a.path]
-        if a.op == "codex" else [a.op, "--under", a.under, a.path]
-    ))  # fmt: skip
-    # Internal too: the delivered Keep the Why skill's copy put below the agents' home and
-    # checked there (skillop), for an ssh host, whose own `maity` runs it; the arguments go to
-    # skillop as they are, which answers a usage error (2) as an older host's `maity` does.
-    r = rsub.add_parser("skillop")
-    r.add_argument("args", nargs=argparse.REMAINDER)
-    r.set_defaults(handler=lambda a: skillop.main(a.args))
-    # Internal (no `help`, so not listed): the supervisor's own git-free prune of a Claude Code
-    # subagent's leftover worktree under the clone's `.claude/worktrees/` on placement start, so
-    # the clone reads as plain again (worktree). The runner runs no git in an existing clone, so
-    # this removes by file operations only; it is refused for a placed agent, which cannot
-    # redirect it at another path. An ssh host runs it through its own `maity`.
-    r = rsub.add_parser("worktree-prune")
-    r.add_argument("--repo", help=argparse.SUPPRESS)  # supervisor only: the clone to prune
-    r.set_defaults(handler=cmd_worktree_prune)
-
-    # Internal too: what a pane's output goes through on an ssh host, holding its log to
-    # limits.log_keep_bytes (logcap).
-    r = rsub.add_parser("logcap")
-    r.add_argument("log")
-    r.add_argument("limit")
-    r.set_defaults(handler=lambda a: logcap.main([a.log, a.limit]))
-    # Internal too: Claude Code's folder trust for a clone, recorded on the agents' side (trust).
-    r = rsub.add_parser("trust")
-    r.add_argument("home")
-    r.add_argument("clone")
-    r.set_defaults(handler=lambda a: trust.main([a.home, a.clone]))
-    # Internal too: the hook a placed Claude Code session runs before each tool call
-    # (plaincall), reading its input on stdin.
-    r = rsub.add_parser("plaincall")
-    r.set_defaults(handler=lambda a: plaincall.main([]))
-    # Internal: ends a Codex placement's updater loop as the agents' user (codexd.end_updater),
-    # where the runner is not that user (the agent_user layout, an ssh host).
-    r = rsub.add_parser("codexd")
-    r.add_argument("action", choices=["end-updater"])
-    r.add_argument("root")
-    r.add_argument("home")
-    r.add_argument("wait", nargs="?", default=str(codexd.UPDATER_WAIT))
-    r.set_defaults(handler=lambda a: codexd.main([a.action, a.root, a.home, a.wait]))
-    r = rsub.add_parser("stub")
-    r.add_argument("--exit-code", type=int, default=0)
-    r.add_argument("--run-seconds", type=int, default=30)
-    r.set_defaults(
-        handler=lambda a: stub.main(
-            ["--exit-code", str(a.exit_code), "--run-seconds", str(a.run_seconds)]
-        )
-    )
-
+def add_parser(rsub: Any, fmt: type[argparse.HelpFormatter]) -> None:
+    """The operator's commands, each a subcommand of `maity-runner` (maity_runner.cli). What
+    the runner starts on the agents' side is `maity runner <op>` in `maity`
+    (maity.runner.internal)."""
     r = rsub.add_parser(
         "pair",
         help="exchange a pairing code for the runner's credential",
@@ -1857,8 +1685,8 @@ def add_parser(sub: Any, fmt: type[argparse.HelpFormatter]) -> None:
         "unit",
         help="print the systemd unit for running serve as a service",
         description="Print the systemd unit shipped with this package; its comments say how "
-        "to install it by hand (`maity runner unit > /etc/systemd/system/maity-runner.service`). "
-        "`sudo maity runner install` does those steps.",
+        "to install it by hand (`maity-runner unit > /etc/systemd/system/maity-runner.service`). "
+        "`sudo maity-runner install` does those steps.",
         formatter_class=fmt,
     )
     r.set_defaults(handler=cmd_unit)
@@ -1868,13 +1696,15 @@ def add_parser(sub: Any, fmt: type[argparse.HelpFormatter]) -> None:
         help="as root: set this machine up to run the runner as a systemd service",
         description=f"Linux with systemd and tmux, as root. Creates the {install.USER} system "
         f"user and {install.HOME} (state, workspaces), writes {install.CONFIG} and "
-        f"{install.UNIT_PATH} with the path of this maity, pairs as {install.USER}, enables the "
-        "service and runs `maity runner check`. Existing files are left as they are unless "
-        "--force. While the configuration is not one serve would accept (no [limits] or "
-        "[harness.<id>] yet), the service is enabled but not started, and what is missing is "
+        f"{install.UNIT_PATH} with the path of this maity-runner, pairs as {install.USER}, "
+        "enables the service and runs `maity-runner check`. Existing files are left as they are "
+        "unless --force; a unit install wrote before the runner was its own package (it starts "
+        "`maity runner serve`) is updated, and one edited by hand is refused. While the "
+        "configuration is not one serve would accept (no [limits] or [harness.<id>] yet), the "
+        "service is enabled but not started, and what is missing is "
         "listed. Running it again is safe: it creates only what is missing and pairs only an "
         "unpaired runner; an already paired one needs no code. The paths are fixed; other paths "
-        "are the manual steps of `maity runner unit`. Anything on those paths that is not as "
+        "are the manual steps of `maity-runner unit`. Anything on those paths that is not as "
         "install would have made it (a link, another owner, a directory or a file of root's "
         "others can write) stops it before any change; a mode that only differs from "
         "install's is set back. The workspaces a kept configuration names are not checked.",
@@ -1968,7 +1798,7 @@ def add_parser(sub: Any, fmt: type[argparse.HelpFormatter]) -> None:
     r = runner_cmd(
         "workspace",
         "record an existing clone for an agent",
-        "`maity runner workspace claim <project id>/<clone> --agent <id>`: record a clone made by "
+        "`maity-runner workspace claim <project id>/<clone> --agent <id>`: record a clone made by "
         "hand, or one left after a lost state directory, so the runner may use it.",
     )
     r.add_argument("action", choices=("claim",))

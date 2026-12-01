@@ -608,6 +608,7 @@ def _packet(
             arbiter_text(conn, project),
             supervised=body.supervisor is not None,
             bridging=bool(bridging_for),
+            base=mine.role_base,
         )
     members = conn.execute(
         select(t.membership).where(
@@ -759,6 +760,7 @@ def _packet(
                 project,
                 mine.trust,
                 mine.role,
+                base=mine.role_base,
                 bridging=bool(bridging_for),
                 restricted=mine.id in restricted.resolve(conn, project),
             ),

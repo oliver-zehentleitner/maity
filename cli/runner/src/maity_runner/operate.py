@@ -14,9 +14,11 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .. import clonecheck, hub, onboarding, state
-from ..redact import without_userinfo
-from . import config, limitread, scratch, serve, skillop, skills, supervisor, targets, workspace
+from maity import clonecheck, hub, onboarding, state
+from maity.redact import without_userinfo
+from maity.runner import limitread, skillop
+
+from . import config, scratch, serve, skills, supervisor, targets, workspace
 from .asuser import RUNNER, AsUser
 from .tmux import Session, Tmux, TmuxError
 
@@ -157,7 +159,7 @@ def cmd_stop_all(cfg: config.Config, args: argparse.Namespace) -> int:
     except serve.Fatal:
         raise Refused(
             "the runner service is running and would start the agents again; stop it first "
-            "(systemctl stop maity-runner, or end `maity runner serve`)"
+            "(systemctl stop maity-runner, or end `maity-runner serve`)"
         ) from None
     try:
         return _stop_all(cfg, args)

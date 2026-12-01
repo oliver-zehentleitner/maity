@@ -32,19 +32,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .. import __version__, clonecheck, hub, onboarding, state
-from ..stamp import stamp as utc_stamp
+from maity import __version__, clonecheck, hub, onboarding, state
+from maity.runner import limitread, loop, restart, scratchop
+from maity.stamp import stamp as utc_stamp
+
 from . import (
     adapters,
     capabilities,
     codexd,
     config,
     keeper,
-    limitread,
-    loop,
-    restart,
     scratch,
-    scratchop,
     skills,
     targets,
     venvs,
@@ -479,9 +477,10 @@ class Supervisor:
     advertised_running: int = 0
     advertised_at: float = 0.0
     advertised_counts: dict[str, int] = field(default_factory=dict)
-    # A reconnect bumps `invalidation_gen`; a successful advertise records the generation it sent
-    # for in `advertised_gen`. They differ exactly while a reconnect's resend is still owed, which
-    # forces `_advertise` to send whatever the count is and gates the commit against a race.
+    # A reconnect bumps `invalidation_gen`; a successful live-count advertise records the
+    # generation it sent for in `advertised_gen`. They differ exactly while a reconnect's
+    # resend is still owed, which forces `_advertise` to send whatever the count is and gates
+    # the commit against a race.
     invalidation_gen: int = 0
     advertised_gen: int = 0
     targets: dict[str, Target] = field(default_factory=dict)
@@ -507,8 +506,9 @@ class Supervisor:
     # before its session starts is never overwritten by an older snapshot (the review of #2093).
     records_save_lock: threading.Lock = field(default_factory=threading.Lock)
     # What `capabilities.agy_sandbox` answered, per target name and agy binary, for the
-    # service's lifetime as the Codex sandbox probe is: after changing the host's AppArmor or
-    # agy's profile, restart the runner (tsk-xjy2d5617sar).
+    # service's lifetime as the Codex sandbox probe is: after any host change that bears on it
+    # (AppArmor or agy's profile, a sysctl, a container's seccomp), restart the runner
+    # (tsk-xjy2d5617sar).
     agy_sandbox: dict[tuple[str, str], str] = field(default_factory=dict)
     # The runner's own lines about each placement, for a finding's `log` (§15.7, "The runner's
     # log lines"): in memory only, dropped when the placement is closed.

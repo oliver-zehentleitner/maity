@@ -1276,7 +1276,7 @@ exists, the code follows the contract and reports `off`.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** tsk-xjy2d5617sar, 2026-11-22: ops 3yc2's live check on the Ubuntu runner (note nte-vhg5zfwsje6h: agy 1.5.14's own `clone` of user, mount, pid and net namespaces succeeds there under its AppArmor profile, while plain `unshare` fails at `uid_map`); the four-host table (notes nte-dty526f7nv5s, nte-w7et0ds1eb3h); 3yc2's checks (a)–(c) on the same host; the lead's rulings on the warn-or-refuse question and on the fallback; the third review round of #2119, 2026-11-22 (the refused unshare call, the one-line refusal)
+**Source:** tsk-xjy2d5617sar, 2026-11-22: ops 3yc2's live check on the Ubuntu runner (note nte-vhg5zfwsje6h: agy 1.5.14's own `clone` of user, mount, pid and net namespaces succeeds there under its AppArmor profile, while plain `unshare` fails at `uid_map`); the four-host table (notes nte-dty526f7nv5s, nte-w7et0ds1eb3h); 3yc2's checks (a)–(c) on the same host; the lead's rulings on the warn-or-refuse question and on the fallback; the third review round of #2119, 2026-11-22 (the refused unshare call, the one-line refusal); its fourth round, 2026-11-23 (the refusal only with unshare's failure status 1, the EACCES sentence)
 **See:** runner.md#agys-sandbox-is-reported-off-until-the-runner-sees-agys-own-sandbox-start — 7b878d0c-623f-4aa9-97d5-8b3ecc23c2d6 — as of 2026-11-22
 **Revisit when:** an unprivileged process can run under, or read the attachment and rules of, a loaded AppArmor profile; agy gains a bounded start of its sandbox alone; the maintainer overrules the start-anyway rule below
 
@@ -1296,8 +1296,8 @@ run, a timeout, a failure that is no permission refusal, the profile list
 unreadable or read only in part, agy's path not resolvable): "not
 checked", a warning. A refusal counts only with unshare's own failure
 status 1 (a signal, sudo's or ssh's status tells nothing) and stderr that
-is exactly one line, `Operation not permitted` on one of those writes or on the unshare
-call (read under `LC_ALL=C`); a refusal beside any other line tells
+is exactly one line, `Operation not permitted` on one of those writes or
+on the unshare call (read under `LC_ALL=C`); a refusal beside any other line tells
 nothing. "cannot start" on the write needs every profile name read, and
 the agents'-side listing tells a missing part under a directory it can
 search (no AppArmor) from one it cannot reach (unreadable), and reads
@@ -5678,7 +5678,6 @@ directory of that other name.
 
 **Id:** 0bab0087-a0f1-4809-9e5c-31c878f35d11
 **Type:** decision
-**Type:** incident
 **Status:** active
 **Evidence:** inferred
 **Source:** cards tsk-x6wvgna4w95x and tsk-vt5hye6a6k6v; reviews A1715 and A1716 of PR #2053; live probe A1718 in a Codex placement on maity 0.1.0a17 and a second Codex placement's refusal, 2026-11-20; `cli/src/maity/inclone.py`. The refusal and its message are confirmed by the probe; the choice of fix and the rejected alternatives are the author's, not yet reviewed
@@ -5706,9 +5705,9 @@ directories. `O_PATH` needs that right and nothing more.
 **Boundary:** a descriptor opened with `O_PATH` reads nothing. A link on the
 way is still refused: with `O_DIRECTORY` and `O_NOFOLLOW`, Linux refuses it
 (ENOTDIR), and a check that each step is a directory catches anything else.
-Under Claude Code, maity runs outside the sandbox as the agents' user. Passing through a directory gives it nothing that this
-user's own path lookup does not already give, and the file checks are as
-before.
+Under Claude Code, maity runs outside the sandbox as the agents' user.
+Passing through a directory gives it nothing that this user's own path
+lookup does not already give, and the file checks are as before.
 
 **Rejected alternatives:**
 - Starting the walk at the recorded scratch path by name (`os.open(root,
@@ -7738,6 +7737,14 @@ TMPDIR leaf's `tmp` where that is in use. Nothing the sandbox may not read
 sits inside the own scratch: the clone, the credentials and the password
 holder `<root>/.maity-pg` lie outside every `.scratch`.
 
+So a sibling scratch made in the same project after this session started,
+or in another project whose `.scratch` already existed, lies under a
+read deny. Before, the list named only the scratches that existed at the
+start, so a later placement's scratch was readable from an earlier
+session, including its task output wherever the scratch's own `tmp` was
+the `TMPDIR`. Nothing written there was ever writable from that session:
+the sandbox writes only its allowed paths.
+
 On the agents' user's side and on an ssh host the listing's records are
 told apart by their depth below the root (`<project>/.scratch` a holder,
 `<project>/.scratch/<name>` an entry), never by their last name, which the
@@ -7748,14 +7755,6 @@ trace; a root of `/` given as `//` dropped every record (review A1930).
 Rejected: skipping unknown records (a silently short deny list); matching
 the last name `.scratch` (an entry named `.scratch` was read as a holder,
 review A1924).
-
-So a sibling scratch made in the same project after this session started,
-or in another project whose `.scratch` already existed, lies under a
-read deny. Before, the list named only the scratches that existed at the
-start, so a later placement's scratch was readable from an earlier
-session, including its task output wherever the scratch's own `tmp` was
-the `TMPDIR`. Nothing written there was ever writable from that session:
-the sandbox writes only its allowed paths.
 
 Left open here: a project that has no `.scratch` yet when the session
 starts. A scratch made there later was readable from that session. Closed
@@ -7881,7 +7880,7 @@ the nearest existing parent can be searched, so a denied look is no
 answer (A2073). Where the holder is there, the host's
 answer to the holder op on it decides: `holder`, or `former` for
 Unsupported. No answer (an ssh transport failure, a timeout, a path the
-runner cannot look at, or the holder op on an existing holder failing
+runner or the agents' user cannot look at, or the holder op on an existing holder failing
 otherwise) is `unknown`: the close asks nothing of that host this pass and
 keeps the placement uncleared to try again (A2055), and the cause is
 logged once per target until an answer comes (A2069). Rejected: taking a holder that exists as
@@ -8198,3 +8197,56 @@ allowed `make` runs. The rule limits the form, not what the code can reach.
 - Normalising odd characters the way a harness might (trimming them, or splitting at them)
   before the check: it would have to match each harness's reading exactly, and refusing such
   a line costs a session nothing it needs (the lead).
+
+## The runner ships as `maity-runner`; what it starts on the agents' side stays in `maity`
+
+**Id:** 9b07748e-3d2c-4bb4-b84e-4ff53d16d757
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's decision of 2026-11-30 (chat, card tsk-ya8yy1h3tjbm: `maity` is the agent CLI that works in a sandbox, `maity-runner` the runner, outside only); the design go_request of that card and the lead's go (2026-11-30)
+**Revisit when:** an ssh host is to run the runner's ops through `maity-runner` instead of its own `maity`, no running session can still name `maity.runner.<op>` (a release after every runner has restarted its placements), or the agents' side gets a command an agent can reach at all
+
+The runner is its own PyPI package, `maity-runner` (cli/runner/, top-level `maity_runner`),
+which depends on `maity` at exactly its own version and is released with it from the
+`cli-v` tag. Its operator's commands are `maity-runner pair|check|serve|…`. What the
+runner starts as the agents' user stays in `maity` at the same module paths and internal
+subcommands as before (`maity.runner.<op>`, `maity runner <op>`): the supervised loop, the
+stub, the pane's log cap, the plain-call hook, and the file operations on the agents' side
+(limitread, scratchop, skillop, trust, codexd's end-updater, worktree-prune), with the folder
+check and the restart policy the loop needs moved beside them (folder.py, restart.py).
+`maity runner <operator command>` says it moved and names `pipx install maity-runner`, exit
+4, and `serve` exits 78 so a systemd unit from before the split stops instead of restarting
+every ten seconds. `maity-runner install` rewrites a unit it wrote before the split, only one
+that is install's own (one of the two old ExecStart lines, every other directive as it writes
+now), says so, and never touches `runner.toml`, with `--force` too (a review found `--force`
+had written the starter file over the operator's); without `--force` a unit edited by hand is
+refused (the lead's condition), telling the operator to swap `maity runner serve` for
+`maity-runner serve` and keep their arguments, with that unit's own line swapped as the example
+where its command is exactly `maity` (not a wrapper named `company-maity`); with `--force` it is
+rewritten, the configuration with it, as `--force` always did. Not install's
+own ExecStart: a hand-made unit may name no `--config` or another one, and install's
+`/etc/maity-runner/runner.toml` there would break the service (the dry run of PR 2314 on a
+hand-made unit). The command rules of every harness and the
+plain-call hook refuse `maity-runner` (and `maity_runner`, `-m maity_runner`) as they refuse
+`maity runner`, so the split opens no way to the operator's commands that was closed before.
+
+**Reason:** three facts in the code. An ssh host runs these ops through its own `maity`
+(`Ssh.runner_module`, `pin_maity`), so keeping them there means no ssh host needs a second
+package. A running session names them in its settings (`<python> -I -m maity.runner.plaincall`
+as Claude Code's hook) and outlives a service restart (`KillMode=process`): had they moved,
+upgrading `maity` would have taken the hook from under every running session, and the hook
+fails closed, refusing every command. And `maity` itself already used two of them
+(clonecheck: limitread, worktree). The pin is exact because the runner uses `maity`'s own
+modules (hub, state, clonecheck, …), which have no compatibility promise between versions.
+
+**Rejected alternatives:**
+- A namespace package `maity.runner` split across the two distributions: `maity` keeps its
+  `__init__.py` (its version), and uninstalling one distribution may take the other's files.
+- Moving the agents' side too and installing `maity-runner` on every ssh host: every host
+  needs a second package for code an agent's `maity` ran before, and running sessions' hooks
+  break on the upgrade.
+- `maity runner <operator command>` doing nothing (argparse's "invalid choice"): an old
+  systemd unit would restart every ten seconds with no word of the fix.
+- Letting `install --force` do the unit's rewrite: `--force` also rewrites `runner.toml`, and
+  the operator's harness tables would be lost.

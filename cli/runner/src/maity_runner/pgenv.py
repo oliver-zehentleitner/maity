@@ -1,6 +1,6 @@
 """Hands a placement's test cluster and its password to its session (hub/scripts/with_postgres.sh).
 
-`python -I -m maity.runner.pgenv <workspaces root> <password file> <cluster dir> -- <command> …`:
+`python -I -m maity_runner.pgenv <workspaces root> <password file> <cluster dir> -- <command> …`:
 the runner starts the session's command through it, with its own interpreter. It is no `maity`
 subcommand: an agent's `maity` runs outside its sandbox, and this starts any command and reads a
 password (the review of #2032). An ssh host's sessions therefore get no test cluster yet.
@@ -15,7 +15,8 @@ set, and a call naming another placement's file, or none, gets nothing. When the
 be read (the file missing, or not one scratchop would vouch for), the command starts with
 neither variable: a cluster directory without its password would be made with trust.
 
-Only the standard library: the module runs with `-I` on the agents' side.
+Imports only the standard library and maity modules that do the same (today `scratchop`, for
+the password holder): the module runs with `-I` on the agents' side.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ import os
 import sys
 from collections.abc import Sequence
 
-from . import scratchop
+from maity.runner import scratchop
 
 PASSWORD = "MAITY_PG_PASSWORD"  # noqa: S105 - the variable's name, not a password
 PG_DIR = "MAITY_PG_DIR"

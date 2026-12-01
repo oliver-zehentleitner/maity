@@ -20,8 +20,9 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from .. import state
-from ..stamp import stamp
+from maity import state
+from maity.stamp import stamp
+
 from .asuser import RUNNER, AsUser
 
 REMOVED_FILE = "removed.jsonl"

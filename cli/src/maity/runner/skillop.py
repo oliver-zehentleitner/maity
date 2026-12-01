@@ -220,7 +220,14 @@ def payload(copy: Path, key: str) -> str:
         raw = _read_at(fd, MANIFEST, MANIFEST_MAX, copy / MANIFEST, MAX_BYTES)
         try:
             manifest = json.loads(raw.decode("utf-8"))
-            names = sorted(str(n) for n in manifest["files"])
+            named = manifest["files"]
+            # As `verify` and `_decoded`: an object of names, none of them empty (the review
+            # of #2089), so a manifest changed since the check is a Mismatch, never IndexError.
+            if not isinstance(named, dict):
+                raise TypeError
+            names = sorted(str(n) for n in named)
+            if any(not PurePosixPath(n).parts for n in names):
+                raise ValueError
         except (ValueError, KeyError, TypeError):
             raise Mismatch(f"{copy / MANIFEST} is not a manifest the runner wrote") from None
         files: dict[str, str] = {}

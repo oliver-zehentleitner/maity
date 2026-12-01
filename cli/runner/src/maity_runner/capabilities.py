@@ -20,7 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .. import proc, state
+from maity import proc, state
+
 from . import asuser, config, tools
 from .asuser import RUNNER, AsUser
 
@@ -306,7 +307,7 @@ def unchecked_warning(
         warning += f"; the runner's update takes at most {checked} and does not go back"
         kept = tools.load(tools_dir, harness.id).previous_version
         if kept is not None and not above_checked(harness.id, kept):
-            warning += (f"; `maity runner tools rollback {harness.id}` starts new sessions"
+            warning += (f"; `maity-runner tools rollback {harness.id}` starts new sessions"
                         f" on the kept {kept}")  # fmt: skip
         else:
             warning += f"; no version at or below {checked} is kept for a rollback"
@@ -542,8 +543,9 @@ def agy_sandbox(as_user: AsUser = RUNNER, binary: str | None = None) -> str:
     if done.returncode == 0:
         return AGY_STARTS
     if done.returncode != UNSHARE_FAILED:
-        # A signal (negative), sudo's or ssh's own status (255 for a transport error), or any
-        # other code is no refusal unshare reported, whatever stderr holds (the review of #2119).
+        # A signal (negative), ssh's transport error (255) or any other code is no refusal
+        # unshare reported, whatever stderr holds (the review of #2119). sudo's own refusal
+        # exits 1 too; its line is no unshare refusal line, so unshare_refusal turns it away.
         return AGY_UNKNOWN
     refusal = unshare_refusal(done.stderr or "")
     if refusal is None:
@@ -920,7 +922,7 @@ def probe_stale_line(passed: str | None, installed: str | None) -> str | None:
         return None
     before = f"last passed with {passed}" if passed else "has not passed on this target"
     return (f"harness claude-code: the Unix socket probe {before}, installed "
-            f"{installed or 'an unknown version'}; run `maity runner check`")  # fmt: skip
+            f"{installed or 'an unknown version'}; run `maity-runner check`")  # fmt: skip
 
 
 def agy_login(as_user: AsUser = RUNNER) -> Path:
