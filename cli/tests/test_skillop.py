@@ -20,9 +20,10 @@ from typing import Any
 
 import pytest
 from conftest import posix
+from maity_runner import skills
+from maity_runner.asuser import AsUser
 
-from maity.runner import scratchop, skillop, skills
-from maity.runner.asuser import AsUser
+from maity.runner import scratchop, skillop
 
 pytestmark = posix
 
@@ -302,9 +303,8 @@ def test_a_link_on_the_way_to_codexs_skills_is_never_written_through(
 def test_a_codex_launch_writes_the_skill_and_a_launch_without_one_writes_none(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from maity_runner import adapters, scratch
     from test_adapters import _codex_scratch_context
-
-    from maity.runner import adapters, scratch
 
     root = runner_copy(tmp_path / "runner", tmp_path / "state")
     monkeypatch.delenv("CODEX_HOME", raising=False)
@@ -326,9 +326,8 @@ def test_a_codex_launch_writes_the_skill_and_a_launch_without_one_writes_none(
 
 def test_a_codex_skill_that_cannot_be_written_leaves_the_launch_as_it_was(tmp_path: Path) -> None:
     # Codex then keeps MAITY_KTW_SKILL_DIR alone, as before this change.
+    from maity_runner import adapters
     from test_adapters import _codex_scratch_context
-
-    from maity.runner import adapters
 
     ctx = _codex_scratch_context(tmp_path)
     missing = tmp_path / "runner" / "keep-the-why" / KEY  # no copy there
@@ -341,9 +340,8 @@ def test_a_reused_codex_home_loses_the_earlier_skill_when_a_launch_hands_out_non
 ) -> None:
     # The review of #2093 (ukxh): the same scratch launched again without a skill, and then
     # with one that cannot be written, leaves Codex no copy from the launch before.
+    from maity_runner import adapters, scratch
     from test_adapters import _codex_scratch_context
-
-    from maity.runner import adapters, scratch
 
     root = runner_copy(tmp_path / "runner", tmp_path / "state")
     monkeypatch.delenv("CODEX_HOME", raising=False)
@@ -467,7 +465,7 @@ def _cfg(tmp_path: Path, agent_user: str | None = None) -> Any:
 
 
 def test_check_names_each_copy_and_warns_for_one_that_is_not_handed_out(tmp_path: Path) -> None:
-    from maity.runner import commands
+    from maity_runner import commands
 
     report = commands.Report()
     commands._check_skills(report, _cfg(tmp_path))
@@ -493,7 +491,7 @@ def test_check_names_each_copy_and_warns_for_one_that_is_not_handed_out(tmp_path
 def test_gc_skills_lists_then_removes_only_what_nothing_names_or_runs_with(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from maity.runner import operate
+    from maity_runner import operate
 
     runner_copy(tmp_path / "runner", tmp_path / "state")
     other = "f" * 40 + "-" + "0" * 16  # an older pin's copy, a session still running with it
@@ -532,8 +530,9 @@ def test_gc_keeps_everything_while_a_running_sessions_copy_is_not_known(
 ) -> None:
     # The review of #2093 (ukxh): a session from before `skill_key`, or one whose record the
     # service had not saved yet, may run with any copy; none of them goes by that.
+    from maity_runner import operate, supervisor
+
     from maity import state
-    from maity.runner import operate, supervisor
 
     monkeypatch.setattr(operate, "_running", lambda cfg, what="scratch": {"plc-1", "plc-2"})
     state.save_state(tmp_path / "state", records, name=supervisor.ACTUAL_FILE)
@@ -543,8 +542,9 @@ def test_gc_keeps_everything_while_a_running_sessions_copy_is_not_known(
 def test_gc_keeps_everything_when_an_active_placements_pin_cannot_be_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from maity_runner import operate, serve, supervisor
+
     from maity import state
-    from maity.runner import operate, serve, supervisor
 
     placements: list[dict[str, Any]] = [
         {"id": f"plc-{n}", "project_id": "prj-1", "workspace": {"clone": "c"}, "agent": {}}
@@ -572,7 +572,7 @@ def test_gc_skills_goes_on_past_a_copy_it_cannot_remove_and_forgets_only_what_we
 ) -> None:
     # The review of #2093 (kduz): one copy whose removal fails is named, the next one still
     # goes, and only the removed copy's record leaves skills.json.
-    from maity.runner import operate
+    from maity_runner import operate
 
     runner_copy(tmp_path / "runner", tmp_path / "state")
     stuck, gone = ("e" * 40 + "-" + "1" * 16), ("f" * 40 + "-" + "2" * 16)
@@ -599,7 +599,7 @@ def test_gc_skills_goes_on_past_a_copy_it_cannot_remove_and_forgets_only_what_we
 def test_gc_skills_keeps_everything_when_the_hubs_list_is_partial(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from maity.runner import operate
+    from maity_runner import operate
 
     runner_copy(tmp_path / "runner", tmp_path / "state")
     operate._collect_skills(_cfg(tmp_path), None, remove=True)
@@ -610,7 +610,7 @@ def test_gc_skills_keeps_everything_when_the_hubs_list_is_partial(
 def test_gc_skills_removes_the_agents_copies_in_the_agent_user_layout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from maity.runner import operate
+    from maity_runner import operate
 
     root = runner_copy(tmp_path / "runner", tmp_path / "state")
     home = tmp_path / "agents"

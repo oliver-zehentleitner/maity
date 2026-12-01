@@ -7,9 +7,8 @@ import stat
 from pathlib import Path
 
 import pytest
+from maity_runner import installers, tools
 from test_runner import MINIMAL, parse, problems
-
-from maity.runner import installers, tools
 
 # The real installers register on import (config imports them lazily); imported first, so a
 # test's fake replaces them and nothing here ever reaches a vendor.
@@ -128,7 +127,7 @@ def test_a_rollback_while_an_update_runs_is_refused_and_overwrites_nothing(
     install = fake.install
 
     def install_with_a_rollback(version: str, into: Path) -> Path:
-        # `maity runner tools rollback` from another shell, mid-install; a new open file,
+        # `maity-runner tools rollback` from another shell, mid-install; a new open file,
         # so the lock is contended as from another process
         with pytest.raises(ValueError, match="an install or update is running"):
             tools.rollback(tmp_path, "codex")
@@ -491,7 +490,7 @@ def test_a_rollback_from_an_unchecked_version_rejects_that_version_not_the_check
 def test_above_the_checked_version_reads_as_the_gate_does(
     version: str | None, above: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     monkeypatch.setitem(capabilities.CHECKED, "claude-code", "2.1.325")
     assert capabilities.above_checked("claude-code", version) is above

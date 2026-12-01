@@ -115,7 +115,7 @@ def _probe_tempdir(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """The probe's scratch goes to a short directory of this test's own, so tests do not see
     each other's scratch (pytest -n) and its socket fits; where the system's temporary
     directory is too long even for that, the tests that run the probe are skipped (`fake`)."""
-    from maity.runner import adapters
+    from maity_runner import adapters
 
     global PROBE_TEMP_FITS
     own = Path(tempfile.mkdtemp(prefix="m"))
@@ -134,7 +134,7 @@ def short() -> Iterator[Path]:
     the probe makes its own (the system's temporary directory, TMPDIR honoured); pytest's
     tmp_path may be too long for it. Where even that is too long, the test is skipped, as the
     probe itself refuses to run there."""
-    from maity.runner import adapters
+    from maity_runner import adapters
 
     root = Path(tempfile.mkdtemp(prefix="mp-"))
     if not adapters.fits_socket(root.resolve() / "ws" / ".scratch" / "probe" / "plc-probe" / "tmp"):
@@ -422,7 +422,7 @@ def test_the_probe_does_not_run_where_the_runner_would_not_start_the_placement(
 ) -> None:
     """A host without what Claude Code's seccomp step needs starts no sandboxed placement, so
     the probe does not run there either; on one that has it, the preflight passes."""
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     monkeypatch.setattr(capabilities, "claude_sandbox_tools", lambda platform=None: ())
     monkeypatch.setattr(capabilities, "claude_seccomp",

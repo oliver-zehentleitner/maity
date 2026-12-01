@@ -1082,7 +1082,7 @@ def test_runner_check_records_a_hub_that_breaks_off_and_goes_on(
 ) -> None:
     from types import SimpleNamespace
 
-    from maity.runner import commands
+    from maity_runner import commands
 
     report = commands.Report()
     cfg = SimpleNamespace(hub_url=cut.url, state_dir=tmp_path / "state")

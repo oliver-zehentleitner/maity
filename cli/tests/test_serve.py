@@ -9,9 +9,10 @@ from typing import Any
 
 import fakehub
 import pytest
+from maity_runner import capabilities, config, serve
+from maity_runner import cli as runner_cli
 
-from maity import cli, hub, state
-from maity.runner import capabilities, config, serve
+from maity import hub, state
 
 CONFIG = """\
 [hub]
@@ -382,8 +383,8 @@ def paired(tmp_path: Path, fake: fakehub.FakeHub) -> Path:
     path = tmp_path / "runner.toml"
     path.write_text(CONFIG.format(url=fake.url, state_dir=tmp_path / "st"))
     path.chmod(0o600)
-    code = cli.main(
-        ["runner", "pair", f"{fake.url}/r/{fakehub.PAIR_TOKEN}", "--code", fakehub.PAIR_CODE,
+    code = runner_cli.main(
+        ["pair", f"{fake.url}/r/{fakehub.PAIR_TOKEN}", "--code", fakehub.PAIR_CODE,
          "--config", str(path)]
     )  # fmt: skip
     assert code == 0
@@ -411,7 +412,7 @@ def test_serve_end_to_end_signed_with_the_runner_credential(
          (200, {"items": [], "cursor": 8, "superseded": True})]
     )  # fmt: skip
     fake.routes[("GET", "/api/v1/runner/placements")] = route([(200, {"items": [PLACEMENT]})])
-    assert cli.main(["runner", "serve", "--config", str(path)]) == serve.EXIT_CONFIG
+    assert runner_cli.main(["serve", "--config", str(path)]) == serve.EXIT_CONFIG
     runner_calls = [s for s in fake.signed() if s.path.startswith("/api/v1/runner/")]
     assert [s.path for s in runner_calls] == [
         "/api/v1/runner/hello", "/api/v1/runner/events", "/api/v1/runner/placements",
@@ -428,7 +429,7 @@ def test_serve_end_to_end_signed_with_the_runner_credential(
     err = capsys.readouterr().err
     assert fakehub.SECRET not in err and "took over the event stream" in err
     capsys.readouterr()
-    assert cli.main(["runner", "status", "--config", str(path), "--json"]) == 0
+    assert runner_cli.main(["status", "--config", str(path), "--json"]) == 0
     view = json.loads(capsys.readouterr().out)
     # No supervisor record yet: the stub placement was not started in this run.
     assert view["runner_id"] == "rnr-0002" and view["placements"] == [
@@ -442,8 +443,8 @@ def test_serve_refuses_to_start_without_a_credential(
 ) -> None:
     path = tmp_path / "runner.toml"
     path.write_text(CONFIG.format(url="https://hub.example", state_dir=tmp_path / "st"))
-    assert cli.main(["runner", "serve", "--config", str(path)]) == serve.EXIT_CONFIG
-    assert "maity runner pair" in capsys.readouterr().err
+    assert runner_cli.main(["serve", "--config", str(path)]) == serve.EXIT_CONFIG
+    assert "maity-runner pair" in capsys.readouterr().err
 
 
 def test_serve_refuses_a_credential_of_another_hub(
@@ -451,7 +452,7 @@ def test_serve_refuses_a_credential_of_another_hub(
 ) -> None:
     path = paired(tmp_path, fake)
     path.write_text(path.read_text().replace(fake.url, "https://other.example"))
-    assert cli.main(["runner", "serve", "--config", str(path)]) == serve.EXIT_CONFIG
+    assert runner_cli.main(["serve", "--config", str(path)]) == serve.EXIT_CONFIG
     assert "pair again for this hub" in capsys.readouterr().err
 
 
@@ -460,7 +461,7 @@ def test_serve_with_a_broken_configuration_exits_78(
 ) -> None:
     path = tmp_path / "runner.toml"
     path.write_text('[hub]\nurl = "https://h.example"\ntypo = 1\n')
-    assert cli.main(["runner", "serve", "--config", str(path)]) == serve.EXIT_CONFIG
+    assert runner_cli.main(["serve", "--config", str(path)]) == serve.EXIT_CONFIG
     assert "hub.typo: unknown key" in capsys.readouterr().err
 
 
@@ -469,7 +470,7 @@ def test_status_without_a_service(
 ) -> None:
     path = paired(tmp_path, fake)
     capsys.readouterr()
-    assert cli.main(["runner", "status", "--config", str(path)]) == 0
+    assert runner_cli.main(["status", "--config", str(path)]) == 0
     out = capsys.readouterr().out
     assert "rnr-0002" in out and "not running" in out
 
@@ -493,7 +494,7 @@ def test_sigterm_stops_polling_and_exits_0(
     )  # fmt: skip
     fake.routes[("GET", "/api/v1/runner/events")] = slow_poll
     process = subprocess.Popen(  # noqa: S603 - this interpreter, fixed arguments
-        [sys.executable, "-m", "maity", "runner", "serve", "--config", str(path)],
+        [sys.executable, "-m", "maity_runner", "serve", "--config", str(path)],
         stderr=subprocess.PIPE,
         text=True,
     )
@@ -560,7 +561,7 @@ def test_a_state_directory_that_cannot_be_written_at_the_start_ends_with_78(
     path = paired(tmp_path, fake)
     (tmp_path / "st").chmod(0o500)
     try:
-        assert cli.main(["runner", "serve", "--config", str(path)]) == serve.EXIT_CONFIG
+        assert runner_cli.main(["serve", "--config", str(path)]) == serve.EXIT_CONFIG
     finally:
         (tmp_path / "st").chmod(0o700)
     assert "cannot start" in capsys.readouterr().err
@@ -572,7 +573,7 @@ def test_an_unreadable_runner_file_ends_with_78(
     path = paired(tmp_path, fake)
     (tmp_path / "st" / serve.RUNNER_FILE).chmod(0o000)
     try:
-        assert cli.main(["runner", "serve", "--config", str(path)]) == serve.EXIT_CONFIG
+        assert runner_cli.main(["serve", "--config", str(path)]) == serve.EXIT_CONFIG
     finally:
         (tmp_path / "st" / serve.RUNNER_FILE).chmod(0o600)
     assert "cannot start" in capsys.readouterr().err
@@ -601,14 +602,14 @@ def test_status_cleans_what_the_hub_wrote_and_ignores_a_reused_pid(
         name=serve.STATUS_FILE,
     )  # fmt: skip
     capsys.readouterr()
-    assert cli.main(["runner", "status", "--config", str(path)]) == 0
+    assert runner_cli.main(["status", "--config", str(path)]) == 0
     out = capsys.readouterr().out
     assert "\x1b" not in out and "\x07" not in out
     assert "not running" in out  # this pid is pytest, not a runner
 
 
 def test_the_unit_ships_with_the_package(capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.main(["runner", "unit"]) == 0
+    assert runner_cli.main(["unit"]) == 0
     unit = capsys.readouterr().out
     assert "KillMode=process" in unit and "RestartPreventExitStatus=78" in unit
     assert "PrivateTmp" not in unit.replace("No PrivateTmp", "")
@@ -666,7 +667,7 @@ def test_status_prints_the_attach_line_of_a_running_placement(
 ) -> None:
     """The first live runner test (2026-11-09): the supervisor kept `session_hint`, but
     `status` showed no way to reach the session."""
-    from maity.runner import supervisor
+    from maity_runner import supervisor
 
     path = paired(tmp_path, fake)
     hint = "sudo -u maity-agent tmux -S /home/maity-agent/.maity-runner/tmux attach -t maity_a_3"
@@ -687,14 +688,14 @@ def test_status_prints_the_attach_line_of_a_running_placement(
         name=supervisor.ACTUAL_FILE,
     )  # fmt: skip
     capsys.readouterr()
-    assert cli.main(["runner", "status", "--config", str(path)]) == 0
+    assert runner_cli.main(["status", "--config", str(path)]) == 0
     lines = capsys.readouterr().out.splitlines()
     at = lines.index(next(line for line in lines if "plc-0003" in line))
     assert "state running" in lines[at] and lines[at + 1] == f"  attach   {hint}"
     failed = lines.index(next(line for line in lines if "plc-0004" in line))
     assert "state failed" in lines[failed] and "stale attach line" not in "\n".join(lines)
     assert "\x1b" not in "\n".join(lines) and "\x07" not in "\n".join(lines)
-    assert cli.main(["runner", "status", "--config", str(path), "--json"]) == 0
+    assert runner_cli.main(["status", "--config", str(path), "--json"]) == 0
     shown = json.loads(capsys.readouterr().out)["placements"]
     assert [(p["state"], p["attach"]) for p in shown][:2] == [("running", hint), ("failed", None)]
 

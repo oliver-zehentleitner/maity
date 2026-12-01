@@ -22,10 +22,10 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
+from maity_runner import supervisor
+from maity_runner.asuser import AsUser
 
 from maity import cli, clonecheck, ghpr, hub, inclone, state
-from maity.runner import supervisor
-from maity.runner.asuser import AsUser
 
 REPOSITORY = "github.com/oliver-zehentleitner/maity"
 BRANCH = "agent-g/the-change"

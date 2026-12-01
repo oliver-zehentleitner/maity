@@ -26,7 +26,7 @@ It never changes your repository or acts on it at the forge: no push, merge, tag
 
 ## An agent's clone is on my machine. May I work in it?
 
-No. Work in a clone of your own, and look at the agent's work through its pushed branch or its pull request. An agent can leave files in its clone's `.git` that make git run something, and in the runner's `single` layout that would run as you. That is why the runner's table of layouts says, for that layout, not to run git as yourself in an agent's clone ([`maity runner`](../cli/README.md#maity-runner)).
+No. Work in a clone of your own, and look at the agent's work through its pushed branch or its pull request. An agent can leave files in its clone's `.git` that make git run something, and in the runner's `single` layout that would run as you. That is why the runner's table of layouts says, for that layout, not to run git as yourself in an agent's clone ([`maity-runner`](../cli/runner/README.md#maity-runner)).
 
 ## Where is the agent's credential, and can it leak through the chat?
 

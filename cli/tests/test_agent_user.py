@@ -12,10 +12,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
-from maity import cli
-from maity.runner import capabilities, config, operate, supervisor, tmux
-from maity.runner.asuser import AsUser
+from maity_runner import capabilities, config, operate, supervisor, tmux
+from maity_runner import cli as runner_cli
+from maity_runner.asuser import AsUser
 
 
 def skip_unless_maity_is_installed() -> None:
@@ -177,7 +176,7 @@ def test_the_runner_files_stay_the_runners(
 
 
 def workspace_for(cfg: config.Config) -> Any:
-    from maity.runner import workspace
+    from maity_runner import workspace
 
     assert cfg.local is not None
     return workspace.locate(cfg.local.workspaces, "maity", "agent-3")
@@ -190,8 +189,8 @@ def test_the_join_runs_as_the_agents_user(tmp_path: Path, monkeypatch: pytest.Mo
         seen["argv"], seen["env"], seen["cwd"] = command, kwargs["env"], kwargs["cwd"]
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    monkeypatch.setattr("maity.runner.supervisor.subprocess.run", fake_run)
-    from maity.runner import workspace
+    monkeypatch.setattr("maity_runner.supervisor.subprocess.run", fake_run)
+    from maity_runner import workspace
 
     place = workspace.Workspace(tmp_path / "c", "maity", "c")
     assert supervisor.run_join(place, "https://h/j/T", "C", tmp_path, AsUser("maity-agent")) == (
@@ -219,7 +218,7 @@ def test_check_reports_a_missing_sudoers_rule(
 ) -> None:  # fmt: skip
     load(tmp_path, monkeypatch)
     (fake_sudo.parent / "sbin" / "sudo").write_text("#!/bin/sh\nexit 1\n")
-    code = cli.main(["runner", "check", "--offline", "--config", str(tmp_path / "runner.toml")])
+    code = runner_cli.main(["check", "--offline", "--config", str(tmp_path / "runner.toml")])
     assert code == 1
     assert "needs a sudoers rule" in capsys.readouterr().out
 
@@ -228,12 +227,12 @@ def test_check_passes_the_agent_user_prerequisites(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_sudo: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:  # fmt: skip
-    # `runner check` asks the agents' side for `python -I -c "import maity"`.
+    # `maity-runner check` asks the agents' side for `python -I -c "import maity"`.
     skip_unless_maity_is_installed()
     load(tmp_path, monkeypatch)
     (tmp_path / "ws").mkdir()
     (tmp_path / "agent-home").mkdir()
-    cli.main(["runner", "check", "--offline", "--config", str(tmp_path / "runner.toml")])
+    runner_cli.main(["check", "--offline", "--config", str(tmp_path / "runner.toml")])
     out = capsys.readouterr().out
     assert "ok     sudo to maity-agent" in out
     assert "ok     maity-agent can run maity" in out
@@ -244,8 +243,9 @@ def test_logs_are_read_as_the_agents_user(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_sudo: Path,
     capsysbinary: pytest.CaptureFixture[bytes],
 ) -> None:  # fmt: skip
+    from maity_runner import serve
+
     from maity import state
-    from maity.runner import serve
 
     cfg = load(tmp_path, monkeypatch)
     assert cfg.local is not None
@@ -282,9 +282,8 @@ def test_a_clone_file_is_read_safely_through_sudo(
 ) -> None:
     """On the agents' side, by the runner's own module: no link followed, no wait on a FIFO,
     a regular file only, never more than the limit."""
+    from maity_runner import workspace
     from test_supervisor import plant, within
-
-    from maity.runner import workspace
 
     skip_unless_maity_is_installed()
     (tmp_path / ".git").mkdir()
@@ -301,7 +300,7 @@ def test_a_directory_swapped_for_a_link_is_never_read_through(
 ) -> None:
     """Both readers, here and through sudo, walk down from the clone without following a
     link: a `.git` swapped for a link to a directory outside it is refused, not read."""
-    from maity.runner import workspace
+    from maity_runner import workspace
 
     skip_unless_maity_is_installed()
     clone, outside = tmp_path / "clone", tmp_path / "outside"
@@ -327,7 +326,7 @@ def test_a_read_through_sudo_that_does_not_end_is_cut_off(
 ) -> None:
     """Whatever holds the read on the agents' side, it ends within READ_TIMEOUT as an
     OSError, which every caller handles, never as an exception that escapes them."""
-    from maity.runner import asuser, workspace
+    from maity_runner import asuser, workspace
 
     (fake_sudo.parent / "sbin" / "sudo").write_text("#!/bin/sh\nexec sleep 30\n")
     monkeypatch.setattr(asuser, "READ_TIMEOUT", 0.5)
@@ -347,7 +346,7 @@ def test_the_agents_commands_never_read_the_runners_terminal(
         seen.update(kwargs)
         return subprocess.CompletedProcess(argv, 0, "", "")
 
-    monkeypatch.setattr("maity.runner.asuser.subprocess.run", fake_run)
+    monkeypatch.setattr("maity_runner.asuser.subprocess.run", fake_run)
     AsUser("maity-agent").run(["true"])
     assert seen["stdin"] == subprocess.DEVNULL
 
@@ -355,8 +354,9 @@ def test_the_agents_commands_never_read_the_runners_terminal(
 def test_the_clone_as_the_agents_user_never_prompts_for_a_login(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from maity_runner import workspace
+
     from maity import proc
-    from maity.runner import workspace
 
     calls: list[tuple[list[str], dict[str, str] | None]] = []
 
@@ -436,7 +436,7 @@ def test_a_partial_clone_listing_refuses_the_start(
 ) -> None:
     """find exits non-zero when a directory cannot be read, and what it did print may miss
     a credential: the sandbox must not start without that deny."""
-    from maity.runner import workspace
+    from maity_runner import workspace
 
     ws = tmp_path / "ws"
     (ws / "maity" / "agent-4" / ".git" / "maity").mkdir(parents=True)
@@ -500,9 +500,8 @@ def test_a_limit_file_is_read_from_the_agents_side_as_their_user(
     `iflag` (macOS) still gives the exit code; never through a link, never from a FIFO."""
     import os
 
+    from maity_runner import adapters
     from test_supervisor import FakeTmux
-
-    from maity.runner import adapters
 
     skip_unless_maity_is_installed()  # the module runs as `python -I -m maity.runner.limitread`
     bsd_dd(fake_sudo.parent / "sbin")
@@ -529,10 +528,9 @@ def test_the_agents_user_records_it_through_sudo(
 ) -> None:
     """As the agents' user, by the runner's own module (`python -I -m maity.runner.trust`),
     in their home."""
+    from maity_runner import adapters
     from test_adapters import context
     from test_trust import KEY
-
-    from maity.runner import adapters
 
     skip_unless_maity_is_installed()
     home = tmp_path / "agent-home"
@@ -667,7 +665,7 @@ def test_a_tree_through_sudo_that_cannot_be_listed_is_an_error(
     tmp_path: Path, fake_sudo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Unlisted, a directory would look empty: a failed walk raises, a stuck one too."""
-    from maity.runner import asuser
+    from maity_runner import asuser
 
     with pytest.raises(OSError, match="cannot list"):
         AsUser("maity-agent").tree(tmp_path / "missing")

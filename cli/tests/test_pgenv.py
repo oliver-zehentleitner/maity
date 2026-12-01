@@ -9,8 +9,9 @@ from typing import Any
 
 import pytest
 from conftest import posix
+from maity_runner import pgenv
 
-from maity.runner import pgenv, scratchop
+from maity.runner import scratchop
 
 pytestmark = [
     posix,
