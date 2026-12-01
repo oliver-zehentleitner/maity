@@ -430,27 +430,27 @@ window.Maity = window.Maity || {};
     tasks: [
       { id: "tsk-t001", watching: false, parent: null, related: [], kind: "task", title: "Parse the config file", body: "Read `tool.toml`; ask @bot.", mentions: [],
         label: "feature", status: "open", area: "src/", created_by: "hum-sam", assigned_to: "agt-tool-bot", claim: null, checkpoint: null, depends_on: [], ships_with: [],
-        blocked_by_request: null, ktw_ref: null, report: null, release: null, contract: null, notes: { open: 1, total: 1 },
+        blocked_by_request: null, status_before_block: null, ktw_ref: null, report: null, release: null, contract: null, notes: { open: 1, total: 1 },
         created_at: "2026-11-10T09:00:00Z", updated_at: "2026-11-18T09:00:00Z", closed_at: null },
       { id: "tsk-t002", watching: false, parent: null, related: ["tsk-t005"], kind: "task", title: "Write the docs", body: "", mentions: [],
         label: "chore", status: "in_progress", area: "docs/", created_by: "hum-sam", assigned_to: "hum-sam",
         claim: { holder: "hum-sam", session_id: null, since: "2026-11-18T10:00:00Z", lease_until: "2026-11-30T10:00:00Z", expired: false },
-        checkpoint: null, depends_on: ["tsk-t001"], ships_with: [], blocked_by_request: null, ktw_ref: null, report: null, release: null, contract: null,
+        checkpoint: null, depends_on: ["tsk-t001"], ships_with: [], blocked_by_request: null, status_before_block: null, ktw_ref: null, report: null, release: null, contract: null,
         created_at: "2026-11-11T09:00:00Z", updated_at: "2026-11-18T10:00:00Z", closed_at: null },
       { id: "tsk-t003", watching: false, parent: null, related: [], kind: "task", title: "Set up the repository", body: "", mentions: [],
         label: "chore", status: "done", area: "/", created_by: "hum-sam", assigned_to: "hum-sam", claim: null, checkpoint: null, depends_on: [], ships_with: [],
-        blocked_by_request: null, ktw_ref: null, report: null, release: null, contract: null,
+        blocked_by_request: null, status_before_block: null, ktw_ref: null, report: null, release: null, contract: null,
         created_at: "2026-11-01T09:00:00Z", updated_at: "2026-11-17T09:00:00Z", closed_at: "2026-11-17T09:00:00Z" },
       // Not done and labelled security: in no list an outsider reads, `not_found` on its own routes (§2.3).
       { id: "tsk-t004", watching: false, parent: null, related: [], kind: "task", title: "A hidden security fix", body: "the hole, in detail", mentions: [],
         label: "Security", status: "in_progress", area: "src/", created_by: "hum-sam", assigned_to: "agt-tool-bot",
         claim: { holder: "agt-tool-bot", session_id: "ses-tool-1", since: "2026-11-18T11:00:00Z", lease_until: "2026-11-19T11:00:00Z", expired: false },
-        checkpoint: null, depends_on: [], ships_with: [], blocked_by_request: null, ktw_ref: null, report: null, release: null, contract: null,
+        checkpoint: null, depends_on: [], ships_with: [], blocked_by_request: null, status_before_block: null, ktw_ref: null, report: null, release: null, contract: null,
         created_at: "2026-11-18T11:00:00Z", updated_at: "2026-11-18T11:00:00Z", closed_at: null },
       // Done, under a moderation hold (`held` above): hidden from an outsider as the security card is.
       { id: "tsk-t005", watching: false, parent: null, related: [], kind: "task", title: "A held card", body: "text under review", mentions: [],
         label: "chore", status: "done", area: "/", created_by: "hum-sam", assigned_to: "hum-sam", claim: null, checkpoint: null, depends_on: [], ships_with: [],
-        blocked_by_request: null, ktw_ref: null, report: null, release: null, contract: null,
+        blocked_by_request: null, status_before_block: null, ktw_ref: null, report: null, release: null, contract: null,
         created_at: "2026-11-02T09:00:00Z", updated_at: "2026-11-16T09:00:00Z", closed_at: "2026-11-16T09:00:00Z" },
     ],
     notes: { "tsk-t001": [{ id: "nte-t001", task_id: "tsk-t001", author: { member_id: "hum-sam", handle: "sam", kind: "human" }, body: "The format is TOML.", mentions: [],
@@ -1069,8 +1069,14 @@ window.Maity = window.Maity || {};
     const meId = me().member.id;
     const holds = !!(card.claim && card.claim.holder === meId);
     const keys = Object.keys(body);
-    const reviewMove = keys.filter((k) => k !== "approve").length === 1 && keys.includes("status") && card.status === "review" && ["done", "in_progress"].includes(body.status);
     const authority = project(slug, path).policy.done_authority;
+    // §6.6: blocked from review with the report's pull request observed merged; the
+    // merge is what review waited for, so `blocked→done` is the review's close.
+    const report = card.report || {};
+    const mergedBlocked = card.status === "blocked" && card.status_before_block === "review" && authority !== "reviewer_and_tester"
+      && (report.observed || {}).pr_state === "merged" && report.mismatch === false;
+    const reviewMove = keys.filter((k) => k !== "approve").length === 1 && keys.includes("status")
+      && (card.status === "review" ? ["done", "in_progress"].includes(body.status) : mergedBlocked && body.status === "done");
     if ("approve" in body && !(authority === "reviewer_and_tester" && card.status === "review" && body.status === "done")) fail(400, "invalid", "the request does not validate", path, { fields: { approve: "not_applicable" } });
     const hasAuthority = authority === "holder" ? holds : authority === "reviewer" ? tasksReview(slug) : authority === "tester" ? tasksTest(slug)
       : authority === "reviewer_and_tester" ? tasksReview(slug) || tasksTest(slug) : tasksAdmin(slug);
@@ -1080,7 +1086,7 @@ window.Maity = window.Maity || {};
       subtaskEdges(slug, list, card, body, path, { parent: card.parent || null, status: card.status });
     }
     if ("status" in body && body.status !== card.status) {
-      const from = card.status;
+      const from = mergedBlocked && body.status === "done" ? "review" : card.status;
       const to = body.status;
       const closed = ["done", "cancelled"];
       if (to === "cancelled" && !closed.includes(from)) {
@@ -1120,8 +1126,8 @@ window.Maity = window.Maity || {};
       }
       card.status = to;
       card.closed_at = closed.includes(to) ? nowIso() : null;
-      // A closed card holds no claim.
-      if (closed.includes(to)) card.claim = null;
+      // A closed card holds no claim, and no block (§6.4: the remembered status goes too).
+      if (closed.includes(to)) { card.claim = null; card.blocked_by_request = null; card.status_before_block = null; }
     }
     // A child's closing changes its parent's counts.
     if (card.parent) { const p = list.find((t) => t.id === card.parent); if (p) p.children = childrenOf(list, p.id); }
@@ -2522,7 +2528,7 @@ window.Maity = window.Maity || {};
         id, kind: "setup", title, body: "In " + url + ": " + title.toLowerCase()
           + (key === "keep_the_why_dashboard" ? " under " + setup.dashboard_path : "") + ", as a pull request against its default branch.",
         label: "chore", status: "open", area: "/", created_by: by, assigned_to: null, claim: null, checkpoint: null,
-        depends_on: [], ships_with: [], blocked_by_request: null, ktw_ref: null, report: null, release: null, contract: null,
+        depends_on: [], ships_with: [], blocked_by_request: null, status_before_block: null, ktw_ref: null, report: null, release: null, contract: null,
         created_at: nowIso(), updated_at: nowIso(), closed_at: null,
       });
       return id;
@@ -5790,7 +5796,7 @@ window.Maity = window.Maity || {};
       const card = { id: "tsk-f" + String(taskSerial).padStart(3, "0"), kind: body.kind || "task", title: body.title.trim(), body: body.body || "",
         label: body.label || null, needs: body.needs || null, status: body.status || "open", area: body.area || null, created_by: me().member.id,
         assigned_to: body.assigned_to || null, claim: null, checkpoint: null, depends_on: body.depends_on || [], ships_with: body.ships_with || [],
-        blocked_by_request: null, ktw_ref: null, report: null, release: null, contract: null, mentions: [], created_at: at, updated_at: at, closed_at: null,
+        blocked_by_request: null, status_before_block: null, ktw_ref: null, report: null, release: null, contract: null, mentions: [], created_at: at, updated_at: at, closed_at: null,
         parent: body.parent || null, related: [], children: { open: 0, total: 0 } };
       // ships_with is symmetric: the hub mirrors it on the other card.
       card.ships_with.forEach((id) => { const o = list.find((t) => t.id === id); o.ships_with = [...new Set([...(o.ships_with || []), card.id])]; });

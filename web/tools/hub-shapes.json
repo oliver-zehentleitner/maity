@@ -1091,6 +1091,7 @@
        "array": "string"
       },
       "status": "string",
+      "status_before_block": "null",
       "title": "string",
       "updated_at": "string",
       "watching": "boolean"
@@ -1180,6 +1181,7 @@
     "array": "string"
    },
    "status": "string",
+   "status_before_block": "null",
    "title": "string",
    "updated_at": "string",
    "watching": "boolean"
@@ -1359,6 +1361,7 @@
        "array": "string"
       },
       "status": "string",
+      "status_before_block": "null",
       "title": "string",
       "updated_at": "string",
       "watching": "boolean"
@@ -2091,6 +2094,7 @@
     "array": null
    },
    "status": "string",
+   "status_before_block": "null",
    "title": "string",
    "updated_at": "string",
    "watching": "boolean"
