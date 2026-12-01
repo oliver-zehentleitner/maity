@@ -422,8 +422,8 @@ def test_only_a_human_owner_covers_it(
         row = conn.execute(select(t.request).where(t.request.c.id == request_id)).one()
         project = conn.execute(select(t.project)).one()
         members = {m.human_id: m for m in conn.execute(select(t.membership)).all()}
-    assert not cover.may_take_request(project, row, members[owner.id], members[admin.id])
-    assert cover.may_take_request(project, row, members[owner.id], members[second.id])
+        assert not cover.may_take_request(conn, project, row, members[owner.id], members[admin.id])
+        assert cover.may_take_request(conn, project, row, members[owner.id], members[second.id])
 
 
 def test_a_retried_transaction_spends_the_go_again(

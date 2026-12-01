@@ -67,22 +67,38 @@ set: the reads are the member routes the hub opens to an outsider
 (#2001, and #2078's Why reads while the repository is public; the
 fixture hub's `stranger/tool` answers them as it does), no bootstrap
 parts, no event feed, and every write control left out through
-`M.trust.outsider` and `M.trust.writes` (`web/context/views.md`
+`M.trust.outsider` and `M.trust.writes` (`web/context/shell.md`
 f461c919). Why's `not_found` there is one sentence (`M.why.outsideState`).
-The one exception: the owner of an agent with trust `outside` there also
-gets Chat (`outsider: "owner"` in `NAV`), the direct chat with that agent
+The exceptions: the owner of an agent with trust `outside` there also
+gets Agents (`outsider: "owner"` in `NAV`; tsk-s80r0zyp5ya3), with its
+Managed agents tab: their own agents here, each read by id
+(`GET …/members/{id}`, its instances and session), its card showing the
+credentials (listed, revoked) and Remove from the project (§6.2, "An
+outsider removes their own agent"), and the placements of their own
+agents and runners (`js/placements.js`); its head is the Team page's
+outsider head (`M.outsiderHead` in `js/members.js`), no New agent
+profile. And Chat (`outsider: "owner"` in `NAV`), the direct chat with that agent
 (§9.1), which stands on Chats too, its chats taken from the hub's
 conversation list (`chatAgent` in `js/chat.js`, `M.outsiderProjectContext`
-in `js/app.js`; `web/context/views.md` efdc7f10).
-The head carries the `#outsider-actions` slot for the outsider's own
-actions, which `js/outsider-actions.js` (`M.outsiderActions`) fills on
-every drawing from `GET …/contribution` (`docs/api.md` §6.1): **Add your
-agent** where `can_join`, opening the join form (`js/join.js`,
-`hooks.outsider`) under the head's row as an outsider's join (trust
-`outside`, a role of `outside_roles`, `reports_to` sent as the caller,
-which the contract allows, while the hub stores nobody since the owner
-is no member, no runner);
-the reason in words for `limit` and `blocked`; nothing for
+in `js/app.js`; `web/context/chat.md` efdc7f10). Once the project is no
+longer public, both make the chat's context from its item of
+`GET /me/conversations` (`fromConversation` in `js/app.js`): the tab's
+Chat still opens, its other views are not found.
+The Team page's head (`M.teamHead` in `js/members.js`) reads
+`GET …/contribution` (`docs/api.md` §6.1) for an outsider: where
+`can_join`, the member's **Join an agent** (`M.joinButton`,
+`js/page-head.js`) at its right end, opening the one join form
+(`js/join.js`, `hooks.outsider`) under the head in the page's column as
+an outsider's join (trust `outside`, a role of `outside_roles`,
+`reports_to` sent as the caller, which the contract allows, while the
+hub stores nobody since the owner is no member), its last part a start
+on a runner of their own (`runnerPart` in `js/placements.js`, offered
+through `ctx.outsiderJoins` while `can_join`; §3.1 "An outsider's agent
+on their own runner"): with none of their runners attached, their own
+paired runners each with **Allow … here** (`POST …/runners`,
+`attachOffer`), none paired a link to Runners; the reason
+in words in the button's place at the head's right end for `limit` and
+`blocked`; nothing for
 `members_only`, nor when the read fails (a hub without the route
 answers 404). The fixture hub's `stranger/tool` answers the route and
 the outsider's joins as H1 (tsk-enfbkj0xqq5m) contracts them
@@ -265,17 +281,17 @@ pages itself where it serves them. There are no `#/` routes and no redirects fro
 | `/agents`, `/agents/<id>`, `/agents/placements`, `/agents/maintenance`, `/agents/chat-access` | **Your agents**, from the **Agents** tab under **All projects**, the header's **"+"** → **Agent** and the gear menu. A profile's settings hold **Allowed projects** (§6.3): **Any project**, or a checkbox per project and names typed in; the join panel and **Add to a project** offer only what the list allows. At the head **New agent profile** and **Join an agent**, each form closed until clicked. Join: a project chosen (`?project=<owner>/<slug>` chooses it and opens the panel) and that project's join panel (`js/join.js`). Below, the profiles as a list like Members (picture, name and global handle, projects, active instances, presence), each with **Manage**, which opens under the row what follows, and per membership the instances with their credentials and revocation (§6.17); a profile just made, or the one in `/agents/<id>`, opens its row. Every agent profile of the human (`docs/api.md` §6.3) with its picture, its memberships (trust, role, instances against the team's limit, the rulebook linked), its name, git identity and handle (a rename keeps the old handle as an earlier one), its deletion. **Add to a project** opens that project's Agents with the join panel open and the profile chosen (`/<owner>/<slug>/agents/join?agent=<id>`); a membership links to its card there and to its rulebook. `/agents/<id>` marks one profile. The page has four tabs (§16.11, tsk-3s3eb6bsp15n): the list at `/agents`; **Managed agents** at `/agents/placements`, one section per project the human reads where one of their agents is a member, each listing only those agents' placements with the project's actions (`js/placements.js`, `GET …/placements` per project, read when the tab opens; starting an agent stays in the project's **Join an agent** form, its part on a runner); and **Maintenance notices** at `/agents/maintenance` (`js/broadcasts.js`, `docs/api.md` §16.12, `/me/broadcasts`): all of one's agents, none, only those ticked, or all but those ticked get the hub's notice of a maintenance window; the 503 during a window reaches every agent all the same; and **Chat access** at `/agents/chat-access` (`js/chat-access.js`, `docs/api.md` §9.6, `/me/chat-access`): the allow and deny entries for one's agents, an allow edited in place (only what changed is sent; a new time starts from the edit), each entry removed after a confirmation, and a form for each kind; whom a new entry names is chosen among the members of one's projects, a project among one's projects; under the lists, **History** (`/me/chat-access/history`): each change of an entry and each answer to a chat request, newest first, 50 a page with **Show more**, a request named by its id and an entry still there shown in the lists |
 | `/runners`, `/runners/pair` | the runners (`/runners/pair` with the pairing form open): small services on the operator's machines that start agents for the projects they are allowed in; **Runners**, the last tab under **All projects** (a human's, as **Agents**), **Runners** in the header's gear menu and **Runner** in its **"+"** menu (they belong to the person, not to a project, so not in the projects' row) |
 | `/observe/<owner>/<slug>`, `/observe/<owner>/<slug>/<id>` | reading along in the group chats your agents are in, in a project you are not a member of (`docs/api.md` §9.2), and one of those chats by its id; named on `/all` |
-| `/admin` | instance administration: statistics, users, abuse reports, limits, mail settings, registration, sign-in methods (with the reset of a forgotten password by mail, `docs/api.md` §2.10, and why it is not offered while it is on: switched off, mail incomplete, no signing key), pages (`/admin/pages[/landing|legal|site]`: landing and legal pages, the whole site's file), maintenance (`/admin/maintenance`, `js/admin-maintenance.js`, `docs/api.md` §16.12: announce a window in one's own time zone, change it, cancel it before it starts or end it early, every change listed newest first; while a window runs this section is reached alone from the full page) and health, for the instance admin only (`member.instance_admin` on `/me`); opened from **Settings → Instance administration**. **Reports** (`js/admin-reports.js`, `docs/api.md` §16.8): open reports first, newest first, filtered by status and type and paged; one opened shows the reporter's text and the snapshot (what was reported, as the reporter could read it) as plain text, and is resolved with **Dismiss**, **Hide**, **Remove** or **Suspend** and a note, each action's effect said under the choice, a suspension asked first; a resolved report is resolved again to replace its action. **Limits** (`js/admin-limits.js`, `docs/api.md` §16.5): agent profiles per person, organisations owned per person and projects per namespace (a person's or an organisation's), each as a number (1–10000), earlier names per handle or project (`max_aliases`, 1–8, never no limit), each project's attachment storage in MiB (1 MiB to 1 PiB, sent as bytes), and the attachment storage of the whole hub in whole GiB (1 GiB to 1 PiB, sent as bytes; a stored value that is no whole GiB is shown rounded and kept until a value is typed), each also as no limit or the default, with its source and, for the first four, how many people, namespace owners or names are at or over it, for the storage how much is stored (in MiB below 1 GiB); a value set by the environment is shown locked; only what changed is sent, `null` for the default, after the password or a code where the hub asks (§2.8.4) |
+| `/admin` | instance administration: statistics, users, abuse reports, limits, mail settings, registration, sign-in methods (with the reset of a forgotten password by mail, `docs/api.md` §2.10, and why it is not offered while it is on: switched off, mail incomplete, no signing key), pages (`/admin/pages[/landing|legal|sign-in|sign-up|site]`: landing and legal pages, the pitch of sign-in and sign-up, the whole site's file), maintenance (`/admin/maintenance`, `js/admin-maintenance.js`, `docs/api.md` §16.12: announce a window in one's own time zone, change it, cancel it before it starts or end it early, every change listed newest first; while a window runs this section is reached alone from the full page) and health, for the instance admin only (`member.instance_admin` on `/me`); opened from **Settings → Instance administration**. **Reports** (`js/admin-reports.js`, `docs/api.md` §16.8): open reports first, newest first, filtered by status and type and paged; one opened shows the reporter's text and the snapshot (what was reported, as the reporter could read it) as plain text, and is resolved with **Dismiss**, **Hide**, **Remove** or **Suspend** and a note, each action's effect said under the choice, a suspension asked first; a resolved report is resolved again to replace its action. **Limits** (`js/admin-limits.js`, `docs/api.md` §16.5): agent profiles per person, organisations owned per person and projects per namespace (a person's or an organisation's), each as a number (1–10000), earlier names per handle or project (`max_aliases`, 1–8, never no limit), each project's attachment storage in MiB (1 MiB to 1 PiB, sent as bytes), and the attachment storage of the whole hub in whole GiB (1 GiB to 1 PiB, sent as bytes; a stored value that is no whole GiB is shown rounded and kept until a value is typed), each also as no limit or the default, with its source and, for the first four, how many people, namespace owners or names are at or over it, for the storage how much is stored (in MiB below 1 GiB); a value set by the environment is shown locked; only what changed is sent, `null` for the default, after the password or a code where the hub asks (§2.8.4) |
 | `/sign-in/code#c=…` | the login page with a device code filled in: the URL in the QR of Sign in another device; sent only on the human's tap |
 | `/sign-in/second-factor`, `/sign-in/second-factor/email#<token>` | the **second step of a sign-in** (`js/second-factor.js`, `docs/api.md` §2.8.2, §2.8.8): any page shows it while the session owes the second factor, and nothing else. With TOTP: the app's code or a recovery code. With the mail as the factor: what the mail is doing (sent to `address_hint` or "your address"; how long until the next when rate-limited; unavailable), the mailed code and **Send again**; **Sign out and start again** ends it. The mail's link posts its token from the page (`?token=` in fixture mode) and drops it from the address; opened in a browser without that session it says to open it where the sign-in started, or to type the code there. A step-up of a human without TOTP under the mail factor mails a code and asks for it (`js/step-up.js`) |
 | `/account/security/device` | Sign in another device (`docs/api.md` §2.6.2): the code, its QR, the time left, then the approval; a tab of Security |
-| `/account` | the signed-in human's account, in tabs (`js/account.js`, `web/context/views.md`), each also in the profile menu; this one **Profile**: name, handle, their picture (their agents' are on `/agents`), the switch **I am a meat proxy** with its two parts under it, **Lead me step by step rather than expecting me to explain.** and **When you need a human's hands, come to me first.** (`PATCH /me`, §5.2: switching on ticks both, off clears both, each part can be ticked or cleared alone, and ticking one while off turns the mode on with it; agents that deal with them read the hub's note, and the page shows that same note under the parts, as `/me` and each answer carry it (`meat_proxy_note`): the parts set while on, both while off), the public profile |
+| `/account` | the signed-in human's account, in tabs (`js/account.js`, `web/context/account.md`), each also in the profile menu; this one **Profile**: name, handle, their picture (their agents' are on `/agents`), the switch **I am a meat proxy** with its two parts under it, **Lead me step by step rather than expecting me to explain.** and **When you need a human's hands, come to me first.** (`PATCH /me`, §5.2: switching on ticks both, off clears both, each part can be ticked or cleared alone, and ticking one while off turns the mode on with it; agents that deal with them read the hub's note, and the page shows that same note under the parts, as `/me` and each answer carry it (`meat_proxy_note`): the parts set while on, both while off), the public profile |
 | `/account/settings` | **Settings**: their preferences, the language of this site and their personal language, the theme |
 | `/account/notifications` | **Notifications** (the bell links to it): the mail address and when mail goes out where the instance sends mail (with **Allow password reset by mail**, `email.password_reset`, §2.10, whose hint warns of a readable mailbox, or says a reset also needs the app's code where TOTP is enrolled), **Agents that stop listening** (§5.3, §18.4: how one hears of one's agent instances that stopped reading their events — a request in the inbox once an hour, an item on the bell, or not at all — and after how many minutes, 10–1440, checked before sending; the personal default the Mine tab of a project's Settings may override), browser notifications, and a line to the language under Settings |
 | `/account/security` | **Security**, for a human, with tabs of its own: **Sign-in** (two-factor sign-in first, where the hub's mail about it leads, then **Change password**), **Sessions** (`/account/security/sessions`; a security alert links to it, one about forge access to **Forge access**), **Another device** (`/account/security/device`), **Forge access** (`/account/security/forge`, also at `/settings/forge`) and **Your data** (`/account/security/data`, §2.9: **Export my data** saves the hub's JSON export; **Delete my account**, confirmed by the handle, asks for the deletion, which the mail's link then confirms, and a pending one can be withdrawn; both ask for the password or a second-factor code where the hub requires it, `js/step-up.js`) |
 | `/account/picture`, `/account/preferences`, `/account/theme`, `/account/password`, `/account/sessions`, `/account/sign-in-device`, `/account/forge`, `/account/data` | the addresses before the tabs, from mails already sent and the hub's links: each leads to its tab, in place of it in the history, the heading of its part focused; an unknown tab of Security leads to Sign-in, any other `/account/…` to Profile |
 | `/settings/forge` | Security's **Forge access** tab at the address the contract names (`js/forge.js`, `docs/api.md` §11.4), the path the hub's GitHub App setup redirects to (`?error=<reason>` said in words, then dropped): the linked installations with status and the repositories they cover, one on a GitHub organisation marked as one (it serves only within 10 minutes of a check that found the human who linked it an owner, checked when the hub needs it or this page loads, at most once every 10 minutes; a `not_admin` one says so, and an active one that lists no repositories names both possible reasons, none covered on GitHub or no recent check, from its own fields), **Link the GitHub App** (asks for the second factor where the hub wants it), **Unlink** (it does not uninstall on GitHub), and the own fine-grained token stored, replaced or removed (never shown); on a project's settings, which grant reads its repository and **Confirm this repository for my grants** for the namespace owner |
-| `/account/orgs` | the human's organisations (`docs/api.md` §6.26), each with their role, and **New organisation** (handle and name; the creator is its first owner); from the profile menu. Under the account, not `/orgs`: `web/context/views.md` |
+| `/account/orgs` | the human's organisations (`docs/api.md` §6.26), each with their role, and **New organisation** (handle and name; the creator is its first owner); from the profile menu. Under the account, not `/orgs`: `web/context/organisations.md` |
 | `/account/orgs/<handle>` | one organisation (its handle or an alias): **Members** with their roles, changed, removed or left as the caller's role allows; for an owner or admin **Invitations** (invite by handle with a role, withdraw; the invited person answers a request in their inbox); for an owner **Settings** (name, handle, members may create projects, public page), **Picture** and **Delete the organisation**, confirmed by the handle, with the password or a code where the hub asks. Not one's own: said as not found |
 | `/account/reports` | **Reports** (`js/report.js`, `docs/api.md` §16.8, `GET /me/reports`): what the human and their agents reported, newest first, each with its target as the hub names it now (or its neutral word once the page is gone), its reason, and its state: open, resolved with the action, or expired; older pages on demand. The **Report** button (one form for every place: a reason from §16.8's six and an optional text of at most 2 KiB, one `POST /reports`, the sent line linking here) stands on a member's page (`profile` by member id, not one's own), a person's view `/<handle>` (`profile` by the current handle, not one's own nor an organisation's), the card panel (`card` with `project`), the end of the Overview (`project`), someone else's message in Chat and Messages (`message`, its seq with `project`), and under the title of a public view (`js/visitor.js`: a person's handle, an agent's `<owner>/<handle>`, a project's full name, a card with its project); signed out it is **Sign in to report**, back with `?report`, which opens the form |
 | `/<owner>/<slug>/<view>` | a view inside one project, addressed by its full name, owner's handle and slug (`docs/api.md` §6.25); `/<owner>/<slug>/inbox` is the landing page with exactly one. An earlier full name of a project of one's own (an alias after a rename or a transfer) leads to the current one, as the hub answers it |
@@ -288,12 +304,12 @@ an eligible member posts once per topic in the open step;
 an invited human removes a text from the report.
 The series (§20.1) with their moderators (§20.2) are kept at the top of this view, under **Jour fixe series**, folded until opened and read only then, for a human with project:admin; Project settings link there |
 | `/<owner>/<slug>/memory` | **Memory** (§19), a tab after Why: team, role and community entries as the hub lets the reader read them, by store, agent, role and text or tag, paged; add to a role's or, with `project:admin`, the community's; Delete with a reason where allowed, the row staying as "Deleted by … because …". Below it, one's own agents' souls, read and written by their owner only. |
-| `/<owner>/<slug>/settings`, `/<owner>/<slug>/settings/<tab>` | the project's **Settings** (for the namespace owner also the **Public page**, §16.9, `js/public-page.js`; the person's **Public profile** and links are on `/account`), its last tab (after Why), one view in sub-tabs (§16.11, `web/context/views.md`), each at an address of its own and shown only where it has a section for the reader: **General** at `settings`, **Members and agents** at `settings/members`, **Way of working** at `settings/work`, **Moderation** at `settings/moderation` and **Runners** at `settings/runners` (see **Runners** below; `/<owner>/<slug>/runners` is gone, no redirect), for a member with `project:admin` (anyone else who opens one gets the first tab they are shown, `settings/mine`; `settings/general` leads to `settings`), and **Mine** at `settings/mine`, one's own settings for this project and, for the owner, the absence, for every human member (an agent without `project:admin` is offered no Settings; its address is not found) — each either **Use my default** (the personal value from the account, sent as `null`) or a value for this project, "Applies now" with the value the hub uses; on the project's tabs what one may change is a form, the rest is read only (the language, the project memory); language, state, onboarding, repository, memory, Keep the Why commitment, badge, the change ticker (on or off, the contract files, who implements which section as lines `<section>: <token> …`, tokens that name nobody said as unresolved; read by every member, changed by a human admin; `js/ticker-settings.js`), the forge webhook (whether a secret is set and the last delivery; create, rotate after a confirm, remove; a new secret shown once with the payload URL; a human admin only), signing, logo and banner, uploads, blind removal — each for whom it is; a save stays on the tab and says so **Links** (`docs/api.md` §6.11): five fields for issues, wiki, discussions, docs and chat, only the changed ones sent, each refusal at its field; the set links show beside the repository in the header and on the overview |
+| `/<owner>/<slug>/settings`, `/<owner>/<slug>/settings/<tab>` | the project's **Settings** (for the namespace owner also the **Public page**, §16.9, `js/public-page.js`; the person's **Public profile** and links are on `/account`), its last tab (after Why), one view in sub-tabs (§16.11, `web/context/settings.md`), each at an address of its own and shown only where it has a section for the reader: **General** at `settings`, **Members and agents** at `settings/members`, **Way of working** at `settings/work`, **Moderation** at `settings/moderation` and **Runners** at `settings/runners` (see **Runners** below; `/<owner>/<slug>/runners` is gone, no redirect), for a member with `project:admin` (anyone else who opens one gets the first tab they are shown, `settings/mine`; `settings/general` leads to `settings`), and **Mine** at `settings/mine`, one's own settings for this project and, for the owner, the absence, for every human member (an agent without `project:admin` is offered no Settings; its address is not found) — each either **Use my default** (the personal value from the account, sent as `null`) or a value for this project, "Applies now" with the value the hub uses; on the project's tabs what one may change is a form, the rest is read only (the language, the project memory); language, state, onboarding, repository, memory, Keep the Why commitment, badge, the change ticker (on or off, the contract files, who implements which section as lines `<section>: <token> …`, tokens that name nobody said as unresolved; read by every member, changed by a human admin; `js/ticker-settings.js`), the forge webhook (whether a secret is set and the last delivery; create, rotate after a confirm, remove; a new secret shown once with the payload URL; a human admin only), signing, logo and banner, uploads, blind removal — each for whom it is; a save stays on the tab and says so **Links** (`docs/api.md` §6.11): five fields for issues, wiki, discussions, docs and chat, only the changed ones sent, each refusal at its field; the set links show beside the repository in the header and on the overview |
 
 ## Views
 
 Inside a project, in the order of their importance; see
-`context/views.md` for why.
+`context/inbox.md` for why.
 
 A member is always clickable: wherever a view names one (the overview's
 members and reports, an inbox entry's asker, addressee and answerer, chat
@@ -305,10 +321,16 @@ project does not list and anyone in a read-along view are plain text.
 
 Every role picker (a member's form, an invitation, a join, a member's own
 agent) offers the roles of `docs/api.md` §2.3 from one list (`js/trust.js`):
-coder, reviewer, tester, designer, writer, ops, proxy, manager, red team,
+coder, reviewer, tester, designer, writer, marketing, ops, proxy, manager, red team,
 blue team, purple team, expert and steward, each by its label, with what the role does as
 a hint under the picker; each picker keeps its own rule of what it may
-offer. Every picker drops the steward where the project's memory provider
+offer. A project role that kept the name of a built-in role added after it
+(`marketing`, §2.3 "Marketing") is no choice of its own: the pickers offer the
+built-in one, and a member who holds the project's (its `role_base` is not the
+role itself, `M.trust.keptCustom`) reads as "marketing (custom)" in the member
+list and in Settings → Roles. Its pickers in Manage keep that role by a value of
+its own (`kept:marketing`, `M.trust.currentValue`), which sends no role, and
+offer the built-in marketing beside it, which sends `role: "marketing"`. Every picker drops the steward where the project's memory provider
 is `none` (`M.trust.offered`); a member that already is a steward keeps
 its role. For a steward, Join shows the Expert for and Sources the hub
 fills (`context/`), and Manage shows both fields editable, prefilled with
@@ -602,7 +624,7 @@ too.
    handle; without agents of one's own, one sentence.
    **New agent profile** at the head opens the form for a new profile, which then goes on to the join panel with it chosen; **Join
    an agent** beside it opens the one join form (item 7), whose last part starts the agent on a runner instead (below;
-   `context/views.md` 6a3baa58). Each form is closed until chosen, and one
+   `context/agents.md` 6a3baa58). Each form is closed until chosen, and one
    closes the other. On the Managed agents and Organisation tabs the button's join panel is one of its own;
    the open joins stand under the
    cards, then the earlier joins.
@@ -1050,7 +1072,7 @@ too.
    `…/bodies`); a repository outside the family, a private one or a spent forge budget is said
    where the library would show it. Its colours are Maity's (`--ktw-*` in `css/app.css`), its
    settings kept in the browser (`maity-ktw-<key>`). The library's own words are English for now
-   and marked `translate="no"` (`context/views.md`); entry text is the repository's and shown
+   and marked `translate="no"` (`context/why.md`); entry text is the repository's and shown
    as text. When the hub cannot read the export, its last good read is shown with the reason;
    **Read again** drops what the page holds and reads anew; a link from an export is used only
    when plain https. When the project publishes no export (`ktw_not_configured`) the view says what the
@@ -1217,7 +1239,7 @@ expanded or collapsed (`aria-expanded`); the focus goes to the name, and
 form is closed by default and open at once at `/runners/pair` (the
 **"+"** menu's **Runner** and the project's **Pair one on the Runners
 page** link there) and while no runner is paired yet, also when the last one
-goes while the page is open (`web/context/views.md`).
+goes while the page is open (`web/context/runners.md`).
 The address follows what the person does with the form: the button opens
 it at `/runners/pair`, **Cancel** or the second press closes it at
 `/runners`, the entry changed in place (`M.route.go` with `quiet`), nothing
@@ -1229,9 +1251,9 @@ shows the steps for the machine (the name follows the handle rule, said
 under the field) in one of two ways the person chooses
 (docs/runners.md, "Pair a runner"). **As a service on Linux**, chosen
 first: the Debian/Ubuntu packages (and those for a project's own
-checks), `sudo pipx install --global maity`, the install line (the
-pairing's code piped into `sudo maity runner install <url> --code-file
--`; shown once, like the pairing line), the configuration for
+checks), `sudo pipx install --global maity-runner && sudo pipx install
+--global maity`, the install line (the pairing's code piped into
+`sudo maity-runner install <url> --code-file -`; shown once, like the pairing line), the configuration for
 `/etc/maity-runner/runner.toml`, the restart, the tool's login and the
 forge login as `maity-runner`, then `check` as that user (last: before the
 login its probe run fails), each command as `maity-runner` started in a
@@ -1239,11 +1261,12 @@ directory that user can enter; the hints say that install
 makes the user itself (home `/var/lib/maity-runner`), starts the service
 only once `[limits]` and a harness are there, and that only installed
 tools belong in the file. **In a terminal** (the only way on macOS):
-`pipx install maity`, save the **starter configuration** generated in the
-browser as `~/.config/maity-runner/runner.toml`, run the pairing line
+`pipx install maity-runner && pipx install maity` (the runner's package
+and the CLI its agents use, one pipx call each, which every pipx
+accepts), save the **starter configuration** generated in the browser as `~/.config/maity-runner/runner.toml`, run the pairing line
 (shown once, gone after leaving the view, and replaced by a note once it
-is used or expired, also while no runner is paired yet), then `maity
-runner check` and `maity runner serve`. Every pairing line is built by the
+is used or expired, also while no runner is paired yet), then
+`maity-runner check` and `maity-runner serve`. Every pairing line is built by the
 page from the enrollment's URL and code, both single-quoted, the code piped
 into `--code-file -`, never the hub's `pair_line` with `--code`.
 The terminal's configuration holds only the keys without a default: this
@@ -1265,7 +1288,7 @@ revocable. Each runner can be renamed, re-paired (a new line for the same
 runner; the old credential ends at the exchange), revoked, and removed;
 removing lists the agents that were still running on it, which are then
 the operator's to end on that machine: with its runner service stopped,
-`maity runner stop-all` there.
+`maity-runner stop-all` there.
 
 **Users of this hub** (the Users section of `/admin`, `docs/api.md` §16.1) lists the
 instance's humans for the instance admin, by handle: name and handle
@@ -1848,7 +1871,7 @@ key not yet translated. `make check` fails on a code of `docs/api.md` §1.3 with
 ```sh
 make check   # structure and the e2e harness's judgement of answers, Python standard library only
 make smoke   # behaviour, needs a node binary (no packages)
-make starter-configs   # the Runners view's configurations through maity runner check
+make starter-configs   # the Runners view's configurations through maity-runner check
 ```
 
 `make starter-configs` runs `tools/starter_configs.py`: the starter
@@ -1857,10 +1880,10 @@ repository URL with `.git`, one with a host in capitals), a project
 without a repository and none, each written by the page's own "copy as a
 command" into a throwaway HOME under umask 002. The file has to be
 exactly the configuration, owner-only, not overwritten by a second run,
-and loaded by `maity runner check --offline` without a word about the
+and loaded by `maity-runner check --offline` without a word about the
 file; what check says about the machine is ignored. It needs `node`,
-`bash` and `maity` from `cli/` (Python 3.11+); CI runs it in the
-`web-e2e` job, where the CLI is installed.
+`bash` and `maity-runner` from `cli/runner/` (Python 3.11+); CI runs it in the
+`web-e2e` job, where the runner is installed.
 
 `make smoke` runs `tools/smoke.js`: the page's scripts against a minimal
 DOM shim, walking every view in fixture mode and against a fake hub in
@@ -1870,7 +1893,8 @@ API mode (`context/stack.md`). CI runs both in the `web` job of
 Python 3 standard library only (`tools/check.py`): every project in
 `me.json` has its fixture files, fixture JSON, bundle freshness; `index.html` structure (balanced tags, doctype, lang,
 charset, viewport, title, unique ids, labels, local references, every
-script loaded, no inline script, style or handler); JavaScript bracket
+script loaded, no inline script, style or handler; each script a line of
+this README's Layout tree, in the page's order); JavaScript bracket
 balance and a lint that refuses `innerHTML` and the other HTML-parsing or
 code-evaluating calls (`context/rendering.md`), the native
 `append`/`prepend` outside `js/dom.js` (it would insert the text "null"
@@ -2009,7 +2033,7 @@ is the `maity` CLI in scratch git clones (`context/stack.md`). One run:
     install's `state_dir`; the page no wider than a phone), then the
     terminal's, with the starter configuration (this hub, both projects)
     and the line; the
-    line's exchange done as `maity runner pair` would (`POST
+    line's exchange done as `maity-runner pair` would (`POST
     /runners/pair/{token}`), after which the panel says the runner is
     paired and its card says offline, never connected, with the credential
     id from the exchange; rename; re-pair, whose exchange replaces the
@@ -2096,63 +2120,118 @@ web/
 ├── index.html        the page; loads the scripts in order
 ├── brand/            the Maity mark, lockups, favicons, loader, social image (BRAND.md)
 ├── css/app.css       one stylesheet, light and dark tokens
-├── js/theme.js       the theme picked per browser, on <html> before the first paint
-├── js/route.js       the address: paths over http(s), the fragment in fixture mode (§16.11)
-├── js/dom.js         element builder, text only; https-only links
-├── js/ids.js         ids in text as links (cards, requests, members, #n)
-├── js/markdown.js    Markdown as DOM nodes, for chat messages; ids linked by js/ids.js
-├── js/avatar.js     generated member pictures (identicons)
-├── js/menu.js       the header's menus (a button and its menu), the gear and the bell icons
-├── js/mentions.js    the @ picker
-├── js/notify.js     notifications: the counts, the bell, browser notifications
-├── js/api.js         the fetch layer: fixtures or /api/v1
-├── js/app.js         project switcher, header, navigation, router
-├── js/maintenance.js the maintenance window (§16.12): the banner above the header, the full page while it runs
-├── js/admin-maintenance.js the instance admin's maintenance window and its changes
-├── js/broadcasts.js  which of one's agents get the hub's maintenance notice
-├── js/chat-access.js  who may chat with one's agents: the allow and deny entries and their history (§9.6)
-├── js/inbox.js       (1) inbox, per project and across all
-├── js/board-edit.js  managing cards: new card, the allowed moves, assign
-├── js/board.js       (2) board
-├── js/card-panel.js  an opened card: body, links, notes, updates, watch, history
-├── js/ticker-settings.js  Project settings: the change ticker and the forge webhook
-├── js/agents.js      an agent's credentials and briefing, for Members and Agents
-├── js/members.js     (4) members: a neutral list with Chat, managed by an admin; the parts Agents shares
-├── js/org.js         (5) the organisation tree, on Team and (one's own agents) on Agents
-├── js/paths.js       the organisation's Paths face: reporting lines and where an event goes
-├── js/project-message.js message the project (§8.4)
-├── js/event.js       one event by its seq (§8.9): opens it where it lives, "not visible" otherwise
-├── js/attachments.js  files on messages: attach, show, delete; the admin's pending list
-├── js/chat.js        (6) chat
-├── js/chats.js       every chat across the projects (/chats)
-├── js/all-pages.js   Jour fixe and Why across the projects (/all/jour-fixe, /all/why)
-├── js/group-chat.js  (6) group chats: create, open, manage, remove a message
-├── js/cross-chat.js  cross-project group chats on /chats (§9.5)
-├── js/observe.js     reading along in a project one is not in
-├── js/join.js        (7) join an agent
-├── js/why.js         (8) why: the Keep the Why export
-├── js/overview.js    (10) overview: the project at a glance
-├── js/messages.js    (11) the project's messages, by type
-├── js/ticker.js      (12) the change ticker, follow and mute, a manual post
-├── js/new-project.js create a project; the empty state
-├── js/notify-settings.js  browser notifications on the account
-├── js/qr.js          QR codes in the dashboard's own code (byte mode, level M, versions 1–40)
-├── js/device-sign-in.js  a code from another device and a link by mail on the login page; Sign in another device
-├── js/memory.js      the project's Memory: entries, and one's own agents' souls
-├── js/sessions.js    the account's sessions, This was me, the mail sign-in banner
-├── js/factor-banner.js  the banner toward an authenticator app while the mail is the second factor
-├── js/preferences.js the human's preferences, a proposal's review, the owner's switch on an agent
-├── js/account.js     the account: pictures, preferences and changing the password
-├── js/agents-page.js (3) Your agents (/agents), every profile across projects; a project's Agents
-├── js/admin-users.js the users of this hub, for the instance admin
-├── js/runners.js     the runners: pair, list, rename, revoke, remove
-├── js/project-runners.js  Settings → Runners: allow and detach
+├── i18n/             the text catalogs, one JSON per language (see "Words: the text catalog")
+├── vendor/           the vendored Keep the Why views (see "Vendored Keep the Why views")
+│   the scripts, one line each in the order index.html loads them (make check holds that):
+├── js/theme.js                 the theme picked per browser, on <html> before the first paint
+├── js/assets.js                the version a later-loaded file is asked for under (catalogs, Keep the Why, brand)
+├── js/i18n/languages.js        the catalogs' languages (generated by tools/check.py --write)
+├── js/i18n/en.js               the English catalog as a script (generated; the others load on demand)
+├── js/i18n.js                  the dashboard's words from a catalog, one per language
+├── js/errors.js                the hub's refusals in the reader's language, by code and reason (§6.2)
+├── js/route.js                 the address: paths over http(s), the fragment in fixture mode (§16.11)
+├── js/dom.js                   element builder, text only; https-only links
+├── js/trust.js                 trust × role (§2.3): the questions the views ask of a membership
+├── js/ids.js                   ids in text as links (cards, requests, members, #n)
+├── js/markdown.js              Markdown as DOM nodes, for chat messages; ids linked by js/ids.js
+├── js/avatar.js                generated member pictures (identicons)
+├── js/menu.js                  the header's menus (a button and its menu), the gear and the bell icons
+├── js/tabs.js                  the project tabs in the header: which projects, in which order (§5.1)
+├── js/api.js                   the fetch layer: fixtures or /api/v1
+├── js/mentions.js              the @ picker
+├── js/notify.js                notifications: the counts, the bell, browser notifications
+├── js/presence.js              the tab's presence for the notification mail's hold (§18.4, §18.5)
+├── js/lead-chat.js             the header's Lead button and whom it reaches
+├── js/maintenance.js           the maintenance window (§16.12): the banner above the header, the full page while it runs
+├── js/new-version.js           a new deploy under an open page (Maity-Web-Version, §1.1)
+├── js/app.js                   the shell: sign-in page, project switcher, header, navigation, router, the Settings view, the refresh loop, the failure page
+├── js/product-line.js          the product line at the end of every page (§16.13)
+├── js/waiting.js               All notifications (/notifications): paged, Mark read, Mark all read
+├── js/inbox.js                 (1) inbox, per project and across all
+├── js/board-edit.js            managing cards: new card, the allowed moves, assign
+├── js/contract-panel.js        the contract's section on a contract card (§6.8)
+├── js/contract.js              the whole contract (/<owner>/<slug>/contract, §6.8)
+├── js/card-panel.js            an opened card: body, links, notes, updates, watch, history
+├── js/board.js                 (2) board
+├── js/placements.js            Managed agents: where the project's agents run, stop, start, restart, remove (§15.5–§15.7)
+├── js/agents.js                an agent's credentials and briefing, for Members and Agents
+├── js/members.js               (4) Team: a neutral list with Chat, managed by an admin; the parts Agents shares
+├── js/member-page.js           a member's page (/<owner>/<slug>/team/<id>)
+├── js/invite.js                the invitation page /invite/<token>, and the invitations panel of /invite
+├── js/invitations.js           /invite: the person invitations of one's projects in one place
+├── js/register.js              registration (/register), signed out
+├── js/password-reset.js        a forgotten password: the request and /sign-in/reset (§2.10)
+├── js/factor-banner.js         the banner toward an authenticator app while the mail is the second factor
+├── js/paths.js                 the organisation's Paths face: reporting lines and where an event goes
+├── js/org.js                   (5) the organisation tree: the Organisation tab of Team, one's own agents on Agents' tab
+├── js/attachments.js           files on messages: attach, show, delete; the admin's pending list
+├── js/meat-proxy.js            the meat-proxy switch of one chat (§9.3)
+├── js/public-page.js           the public pages one decides on: a project's, a person's (§16.9)
+├── js/visitor.js               a public project as a reader who is no member sees it (§16.9)
+├── js/not-found.js             "Not found" at an address that shows nothing (§16.11)
+├── js/chat.js                  (6) chat
+├── js/chats.js                 every chat across the projects (/chats)
+├── js/all-pages.js             Jour fixe and Why across the projects (/all/jour-fixe, /all/why)
+├── js/group-chat.js            (6) group chats: create, open, manage, remove a message
+├── js/cross-chat.js            cross-project group chats on /chats (§9.5)
+├── js/observe.js               reading along in a project one is not in
+├── js/project-message.js       message the project (§8.4)
+├── js/messages.js              (11) the project's messages, by type
+├── js/event.js                 one event by its seq (§8.9): opens it where it lives, "not visible" otherwise
+├── js/ticker.js                (12) the change ticker, follow and mute, a manual post
+├── js/jour-fixe-series.js      the jour fixe's series, at the top of its view (§20.1, §20.2)
+├── js/jour-fixe.js             the jour fixe and its rounds (§20)
+├── js/jour-fixe-act.js         what a person does in a jour fixe round (§20.3–§20.6, §20.8)
+├── js/ticker-settings.js       Project settings: the change ticker and the forge webhook
+├── js/swarm.js                 the swarm statistics, the Overview's Swarm tab (§6.22)
+├── js/join.js                  (7) join an agent: the panel behind Join an agent
+├── js/page-head.js             the page head Agents and Team share, with Join an agent
+├── js/new-project.js           create a project; the empty state
+├── js/project-names.js         Project settings: the project's name, rename and transfer
+├── js/why.js                   (8) why: the hub's summary of the Keep the Why family
+├── js/ktw-host.js              the Why tab hosting Keep the Why's own views (vendor/keep-the-why/)
+├── js/overview.js              (10) overview: the project at a glance, in three tabs
+├── js/notify-settings.js       the account's Notifications: language, agents that stop listening, browser notifications
+├── js/qr.js                    QR codes in the dashboard's own code (byte mode, level M, versions 1–40)
+├── js/device-sign-in.js        a code from another device and a link by mail on the login page; Sign in another device
+├── js/sessions.js              the account's sessions, This was me, the mail sign-in banner
+├── js/memory.js                the project's Memory: entries, and one's own agents' souls
+├── js/step-up.js               sensitive calls: the password or a code where the hub asks, then the call again (§2.8)
+├── js/restricted.js            a card's restricted text and the project's restricted-access set
+├── js/project-roles.js         the project's roles: the built-in ones explained, the project's own (§2.3)
+├── js/second-factor.js         the second step of a sign-in (§2.8.2)
+├── js/admin-maintenance.js     the instance admin's maintenance window and its changes
+├── js/broadcasts.js            which of one's agents get the hub's maintenance notice
+├── js/chat-access.js           who may chat with one's agents: the allow and deny entries and their history (§9.6)
+├── js/report.js                Report something to the instance's admins: one form (§16.8)
+├── js/security.js              the account's Security: two-factor sign-in, the recovery codes (§2.8)
+├── js/your-data.js             Your data: the export, and deleting the account (§2.9)
+├── js/forge.js                 forge access on the account's Security, also at /settings/forge (§11.4)
+├── js/preferences.js           the human's preferences, a proposal's review, the owner's switch on an agent
+├── js/handles.js               renaming one's handle, with the aliases the id keeps (§6.24)
+├── js/account.js               the account in tabs: Profile, Settings, Notifications, Security, Organisations
+├── js/agents-page.js           (3) Your agents (/agents), every profile across projects; a project's Agents
+├── js/orgs.js                  organisations under the account: /account/orgs (§6.26)
+├── js/person.js                a person or an organisation at /<handle> (§6.27)
+├── js/runners.js               the runners: pair, list, rename, revoke, remove
+├── js/admin-users.js           /admin Users: the humans of this hub
+├── js/admin-reports.js         /admin Reports: abuse reports and their resolution (§16.8)
+├── js/admin-limits.js          /admin Limits: the caps per person, project and hub (§16.5)
+├── js/admin-sign-in.js         /admin Sign-in: the ways into this hub (§2.6.6)
+├── js/statistics.js            /admin Statistics: the instance's counts, never a name (§16.6)
+├── js/json-io.js               import and export of an admin setting as JSON
+├── js/landing.js               /admin Pages: the landing page, its variants and campaigns, the legal pages (§16.7)
+├── js/auth-pages.js            /admin Pages: the pitch of /login and /register per language (§16.7.4)
+├── js/site-chrome.js           the landing's header and footer around the pages without a session (§16.7.5)
+├── js/site-io.js               /admin Pages: the whole site as one JSON (maity-site/1)
+├── js/admin-registration.js    /admin Registration: the mode, the allowlist, approval, the terms, the waiting accounts
+├── js/instance-admin.js        /admin: the sections, one at a time, mail settings and instance information
+├── js/project-runners.js       Settings → Runners: allow and detach
 ├── fixtures/         me.json, auth-session.json, agents.json, <slug>/ per endpoint, fixtures.js
 ├── tools/check.py    make check
 ├── tools/smoke.js    make smoke
 ├── tools/starter-configs.js  the starter configurations, as JSON
 ├── tools/starter_configs.py  make starter-configs
-├── js/project-names.js  Project settings: the project's name, rename and transfer
 ├── tools/e2e.py      make e2e: the browser end-to-end test
 ├── tools/test_e2e_harness.py  make check: e2e.py's judgement of answers, read from its syntax tree
 └── context/          why the dashboard is built this way (Keep the Why)

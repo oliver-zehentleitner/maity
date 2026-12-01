@@ -136,7 +136,15 @@ def members_data(who: dict[int, Person], pictures: dict[str, str | None]) -> dic
     shown = sorted((p for p in who.values() if p.shown), key=lambda p: (p.handle or "", p.id))
     return {
         "shown": [
-            {**(pictured(p, pictures) or {}), "trust": p.trust, "role": p.role} for p in shown
+            # `role_custom` for a named member only (§16.9, §2.3 "Marketing"): the counted
+            # ones below stay a role name and a number.
+            {
+                **(pictured(p, pictures) or {}),
+                "trust": p.trust,
+                "role": p.role,
+                "role_custom": p.role_custom,
+            }
+            for p in shown
         ],
         "others": [{"role": r, "count": n} for r, n in sorted(_other_roles(who).items())],
     }

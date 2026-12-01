@@ -333,6 +333,9 @@ def settings(database_url: str, web_dir: Path) -> Settings:
             # The agent firewall's tests are written against the gate on; the default (off) is
             # tested where it is set (`agent_firewall=False`, tests/test_firewall_switch.py).
             "MAITY_AGENT_FIREWALL": "on",
+            # A slow CI runner must not hit the public page render limit (#2315); the limit's
+            # behaviour is tested on a clock of its own (tests/test_public_pages_timing.py).
+            "MAITY_PUBLIC_PAGES_RENDER_SECONDS": "60",
         }
     )
 

@@ -16,10 +16,11 @@ from pathlib import Path
 
 import pytest
 from conftest import git
+from maity_runner import adapters, capabilities, config
 
-from maity.runner import adapters, capabilities, config
-
-RUNNER_SRC = Path(__file__).resolve().parents[1] / "src" / "maity" / "runner"
+MAITY_SRC = Path(__file__).resolve().parents[1] / "src" / "maity"
+# The runner's own package (maity-runner), beside maity's agents' side in MAITY_SRC/runner.
+RUNNER_SRC = Path(__file__).resolve().parents[1] / "runner" / "src" / "maity_runner"
 
 
 def planted(tmp_path: Path) -> tuple[Path, Path]:
@@ -216,11 +217,11 @@ def test_maity_runs_git_only_through_its_guarded_paths() -> None:
     not into submodules), a clone into a missing directory (workspace.prepare), and gc's read
     with SAFE_GIT and the pinned environment. A new call site has to use one of them, or be
     added here on purpose."""
-    root = RUNNER_SRC.parent
-    found = {(f, s) for f, s in _git_argv_sites(root) if not f.endswith("_test.py")}
+    found = {(f, s) for f, s in _git_argv_sites(MAITY_SRC) if not f.endswith("_test.py")}
+    assert found == {("proc.py", "<module>")}
+    found = {(f, s) for f, s in _git_argv_sites(RUNNER_SRC) if not f.endswith("_test.py")}
     assert found == {
-        ("proc.py", "<module>"),
-        ("runner/workspace.py", "prepare"),
-        ("runner/operate.py", "<module>"),
-        ("runner/commands.py", "_check_host"),  # names looked up with `command -v` on a host
+        ("workspace.py", "prepare"),
+        ("operate.py", "<module>"),
+        ("commands.py", "_check_host"),  # names looked up with `command -v` on a host
     }

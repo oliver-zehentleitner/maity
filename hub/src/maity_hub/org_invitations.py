@@ -25,7 +25,7 @@ from typing import Any
 
 from sqlalchemy import Connection, Engine, insert, select, update
 
-from maity_hub import clock, handles, maintenance, orgs, proposals, worker_runs
+from maity_hub import clock, handles, invitations, maintenance, orgs, proposals, worker_runs
 from maity_hub import tables as t
 from maity_hub.errors import ApiError, invalid, not_found, rate_limited
 from maity_hub.ids import new_id
@@ -341,6 +341,12 @@ def _stale(request_id: str, message: str) -> proposals.Stale:
 def settle(conn: Connection, s: proposals.Settlement) -> None:
     """`go` makes the human a member with the invitation's role, if the invitation is still
     open and the organisation is neither deleted nor suspended; `no` and a withdrawal end it."""
+    if s.outcome == "go":
+        # First, as on a project's invitation (§3.4, §6.26): a `go` from a session not in good
+        # standing changes nothing, and the request stays open (the transaction rolls back).
+        refusal = invitations.standing_refusal(conn, s.answerer)
+        if refusal is not None:
+            raise refusal
     proposal = s.proposal
     invitation = conn.execute(
         select(t.org_invitation).where(t.org_invitation.c.id == proposal["invitation_id"])

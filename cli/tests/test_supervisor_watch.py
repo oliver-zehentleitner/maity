@@ -9,10 +9,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from maity_runner import capabilities, config, supervisor, tmux, watch
 from test_supervisor import CONFIG, Clock, FakeTmux, Reports, placement, recorded, settle, states
 
 from maity import hub
-from maity.runner import capabilities, config, loop, supervisor, tmux, watch
+from maity.runner import loop
 
 T0 = 1_800_000_000.0  # Clock's start: the runner starts the harness then
 NAME = "maity_maity_agent-3"

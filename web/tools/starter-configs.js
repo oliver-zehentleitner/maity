@@ -1,6 +1,6 @@
 // Prints the Runners view's starter configurations for a few kinds of
 // projects, with the command that writes each, as JSON: what
-// tools/starter_configs.py hands to `maity runner check`. Runs the catalog,
+// tools/starter_configs.py hands to `maity-runner check`. Runs the catalog,
 // js/i18n.js, js/dom.js and js/runners.js, in the page's order; generating
 // them touches no DOM.
 "use strict";
@@ -34,7 +34,7 @@ const out = {};
 for (const [name, projects] of Object.entries(CASES)) {
   const config = generate("https://hub.example", projects);
   out[name] = { config, command: command(config) };
-  // The service way's file, which replaces the one `maity runner install` wrote.
+  // The service way's file, which replaces the one `maity-runner install` wrote.
   const service = generate("https://hub.example", projects, "service");
   out[name + "-service"] = { config: service, command: command(service, "service"), way: "service" };
 }

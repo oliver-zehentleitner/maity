@@ -61,15 +61,19 @@ def test_each_kind_answers_exactly_the_keys_of_the_contract(world: World) -> Non
         "statistics",
         "ticker",
         "online",
+        "outside_agents",  # §16.9, tsk-nn1v88dszy7r
     }
+    assert project["data"]["outside_agents"] is False  # no stored opt-in here
     assert set(project["data"]["statistics"]) == {"totals", "members"}
     assert set(project["data"]["online"]) == {"humans", "agents", "named", "as_of"}
     assert all(set(p) == PERSON | {"picture"} for p in project["data"]["online"]["named"])
     assert all(set(e) == {"type", "text", "url", "at", "merge"} for e in project["data"]["ticker"])
     assert isinstance(project["data"]["members"], int)
     people, agents = project["data"]["people"], project["data"]["agents"]
-    assert people and all(set(p) == PERSON | {"picture", "role"} for p in people)
-    assert agents and all(set(a) == PERSON | {"picture", "role", "harness"} for a in agents)
+    assert people and all(set(p) == PERSON | {"picture", "role", "role_custom"} for p in people)
+    assert agents and all(
+        set(a) == PERSON | {"picture", "role", "role_custom", "harness"} for a in agents
+    )
 
     board = read(world, f"{BASE}/board")
     assert board["kind"] == "board" and set(board["data"]) == {"columns"}
@@ -78,7 +82,10 @@ def test_each_kind_answers_exactly_the_keys_of_the_contract(world: World) -> Non
 
     members = read(world, f"{BASE}/team")
     assert members["kind"] == "team" and set(members["data"]) == {"shown", "others"}
-    assert all(set(p) == PERSON | {"picture", "trust", "role"} for p in members["data"]["shown"])
+    assert all(
+        set(p) == PERSON | {"picture", "trust", "role", "role_custom"}
+        for p in members["data"]["shown"]
+    )
     assert all(set(o) == {"role", "count"} for o in members["data"]["others"])
 
     organisation = read(world, f"{BASE}/organisation")

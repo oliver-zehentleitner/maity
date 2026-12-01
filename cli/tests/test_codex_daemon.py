@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from maity_runner import capabilities, codexd, config, supervisor, workspace
+from maity_runner.asuser import AsUser
 from test_supervisor import (
     SESSION,
     Clock,
@@ -29,8 +31,7 @@ from test_supervisor import (
     started,
 )
 
-from maity.runner import capabilities, codexd, config, supervisor, workspace
-from maity.runner.asuser import AsUser
+from maity.runner import codexd as agents_codexd
 
 
 def fake_codex(path: Path, calls: Path, stop_exit: int = 0) -> None:
@@ -146,6 +147,14 @@ def test_a_stop_with_a_binary_outside_the_tests_tmp_dir_fails_the_test(
         codexd.stop_argv("/usr/bin/codex", tmp_path / "h", tmp_path, "/usr/bin")
     assert codex_guard == ["/usr/bin/codex"]
     codex_guard.clear()
+
+
+def test_no_test_sees_the_shells_codex_home() -> None:
+    """Review A1823 of #2054: run from inside a Codex placement, the tests read that
+    placement's Codex home through CODEX_HOME. conftest's `_isolate` drops it, and HOME (which
+    every other harness home hangs from) is the test's own."""
+    assert "CODEX_HOME" not in os.environ
+    assert Path(os.environ["HOME"]).name == "isolated-home"
 
 
 def test_a_slow_home_check_is_bounded_and_does_not_refuse_the_start(
@@ -851,13 +860,13 @@ def test_the_agents_side_command_prints_one_token_and_refuses_other_arguments(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     home = tmp_path / "h"
-    assert codexd.main(["end-updater", str(tmp_path), str(home)]) == 0
+    assert agents_codexd.main(["end-updater", str(tmp_path), str(home)]) == 0
     assert capsys.readouterr().out == "absent\n"
     for bad in (["end-updater", str(home)], ["end-updater", "rel", str(home)],
                 ["end-updater", str(tmp_path), "rel"], ["stop", str(tmp_path), str(home)],
                 ["end-updater", str(tmp_path), str(home), "x"],
                 ["end-updater", str(tmp_path), str(home), "99"]):  # fmt: skip
-        assert codexd.main(bad) == 2, bad
+        assert agents_codexd.main(bad) == 2, bad
 
 
 @pytest.mark.parametrize(("timeout", "wait"), [(5.0, "3"), (2.5, "1.5"), (1.0, "0"), (0.4, "0")])

@@ -98,7 +98,8 @@ moment, and every touched target is queued in the transaction's `events.scratch`
 answer arrives. A write that rolls back renders nothing, and its deletions roll back with it. A `touch` from a
 plain `engine.begin()` (no `on_commit` there) renders in that transaction as before. `refresh` treats a render of
 one target that takes longer than `MAITY_PUBLIC_PAGES_RENDER_SECONDS` (default 2) as a failed one: logged, the
-pages deleted. A starting process takes up no further target after `MAITY_PUBLIC_PAGES_STARTUP_SECONDS` (default
+pages deleted (refined by 5fef8a4f-da8e-478a-9161-fd057d5dbf09: an overlong render is logged and stored like
+any other; only a failed one is deleted). A starting process takes up no further target after `MAITY_PUBLIC_PAGES_STARTUP_SECONDS` (default
 30), and the pages of the targets not reached by then are deleted. The check comes before a target's transaction
 and lock, so a target taken up before the budget ends is rendered all the same: it may first wait for its lock
 while another process renders it, and a running render cannot be interrupted from another thread; the render
@@ -135,6 +136,48 @@ removal; only the render, which shows the state after the change, moves after th
   the missing rows already say).
 - Deleting without the per-target lock and accepting the window: on PostgreSQL a render already running when
   a removal commits wrote the removed content back until the removal's own render ended.
+
+## A render over its time limit is logged and stored like any other; only a failed render is deleted
+
+**Id:** 5fef8a4f-da8e-478a-9161-fd057d5dbf09
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-5xbagm60s4ds (CI flake on #2315: a project render on PostgreSQL took 2.1 s, its page was deleted and the request got the app shell); the plan on that card and the lead's go (2026-12-01: the limit raised only in the test settings, the contract sentence in the same change); the review of #2326 that found removals seen only at render time, and the lead's choice of storing the slow render (2026-12-01); `docs/api.md` §16.9; `public_pages.refresh`
+**See:** public-pages.md#a-touched-page-is-taken-off-in-the-writers-transaction-and-rendered-after-its-commit-one-render-has-a-time-limit-and-a-start-takes-up-no-target-after-its-budget — deafb243-f385-4108-8de4-81fc8f9a7872 — as of 2026-12-01
+**Revisit when:** the render limit has to bound something a page shows (a render that could return part of its pages, or one that runs outside the target's lock), or slow renders need to be seen elsewhere than in the log
+
+This refines deafb243's render limit. `refresh` still judges a render against `MAITY_PUBLIC_PAGES_RENDER_SECONDS`
+(default 2, unchanged), but a render over it no longer counts as a failed one: it is logged as a WARNING ("…
+over the limit of 2 s; stored") and its pages are written as any render's are, a page it no longer makes
+deleted, a row of an earlier `FORMAT` replaced. That holds at a start (`fresh`) as well, and for a target with no
+stored page. A render that raises is still deleted until a later render succeeds. `touch` is unchanged: its
+plain `engine.begin()` branch renders in place, without deleting first.
+
+**Reason:** the render returns every page or raises, so a slow render's output is complete; it read the current
+state under the target's lock (a removal waiting on that lock deletes after it, as after a fast render); and the
+limit exists for the interpreter lock and the locks a render holds (deafb243), a cost that is spent once the
+render has ended. Deleting or keeping frees nothing then. Deleting serves the app shell until the next touch,
+snapshot or worker pass, up to six hours for a quiet project, which #2315's flake showed. At a start the slow
+render is this version's render of the state now, so storing it serves nothing from an earlier state; whether a
+slow start render should rather keep deleting was left to the lead to overrule.
+
+**Rejected alternatives:**
+- Keeping the last page stored within the limit (this entry's first form, in the same pull request): unsafe,
+  because some removals are found only by the render and no writer touches with `removal=True` for them: a Why
+  export withdrawn or a later read with fewer attention items or family members (`why_data`), a harness replaced
+  or cleared (`me_session`, `removal=False`), and what ages out by the clock (the Board's closed window, the
+  ticker's seven days, who is online, the 30-day statistics). The kept page went on showing them.
+- Targeted fixes beside keeping (an unreadable Why treated as a takedown, the harness touched with
+  `removal=True`): they miss the fewer-items case and everything that ages by the clock, and under `interval` a
+  harness change would render at once each time.
+- Deleting on a timeout as before: safe, but a slow runner or a busy moment takes the public page off and a
+  visitor gets the app shell, the problem the card was opened for.
+- Keeping only when nothing was withdrawn and no removal-like change happened: a render cannot tell; it takes a
+  flag set by each renderer or a diff against the stored data per view, and any source nobody flags is kept, so
+  the rule fails open.
+- Raising the limit itself: a real slowdown in production would no longer be logged; the limit is raised only in the test settings
+  (`hub/tests/conftest.py`), and its behaviour is tested on a clock of its own.
 
 ## A test that deletes stored pages keeps the pages worker from running
 
@@ -1317,6 +1360,41 @@ language.
   German reader then left a German landing page for an English frame. With the words in the catalogue there was
   no reason left to keep it.
 
+## The frame's inputs are read by one function in render.py, and `public, max-age=60` is one constant in landing.py
+
+**Id:** f166b81e-19a2-4f8c-be2e-9388781b1d9e
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-tnetc5fgr7pm (the clean-up audit tsk-hgnbapyw7hnh, area 11, items 1, 2 and 4), 2026-11-30; `render.frame_inputs`, `render.FrameInputs`, `link_frame.framed`, `landing.PUBLIC_CACHE`; `hub/tests/test_frame_headers.py`
+**See:** public-pages.md#the-hubs-own-signed-out-pages-take-their-frame-from-one-function-and-explore-is-in-the-frames-language — cb025c0e-ce40-4638-bd81-e8034e3e66e7 — as of 2026-11-30
+**See:** public-pages.md#a-stored-public-page-gets-its-frame-when-it-is-served-not-when-it-is-rendered — c0868c32-a98a-46d9-ab65-f6ad9583848a — as of 2026-11-30
+
+What a page in the frame is drawn from (the landing setting, the legal pages served, the counters its sections
+name) is read by `render.frame_inputs(conn)` into one `render.FrameInputs`; every framed page reads it there (the
+mail and registration link pages, the join page, `/explore`, the legal pages and their preview, a stored page in
+and outside the shell, `GET /site/chrome`, the maintenance page's kept frame), and the documents of `render` take
+`inputs` instead of three arguments. The function imports `landing`, `landing_stats` and `legal` inside its body.
+`legal_setting` takes the stored legal setting where the caller has read it already for the page itself (a legal
+page and its preview), so it is read once, in the order it was read before. The registration link page answers
+through `link_frame.framed` with the link pages' headers (`no-store` among them). The one value
+`public, max-age=60` that a route may choose for a visitor is `landing.PUBLIC_CACHE`.
+
+**Reason:** the same three reads stood in eight places, with a NamedTuple of their own in the registration page
+and a dict in the maintenance module, and each new framed page would have copied them again. `render` is where
+the documents that take the inputs are, and every caller imports it already; the imports are local because
+`landing_stats` imports `public_projects`, which imports `render`, so an import at the top would be a cycle.
+`landing.py` is the lowest module that every user of the cache value already imports; `public_pages`, the more
+obvious home, imports `render`, which imports `landing`, so `landing` cannot import it.
+
+**Rejected alternatives:**
+- `frame_inputs` in `landing.py`: `legal` imports `landing`, so the same local import would be needed, and
+  `landing` is the module of the landing setting, not of the frame drawn from it.
+- A module of its own for the frame's inputs: `public_pages` imports `render` at the top and would need the same
+  local import there; nothing gained over `render`.
+- Keeping the copies (the registration page's `Frame`, `maintenance.frame_of`'s dict, the reads inline in each
+  route): the drift the audit named; a page added later copies the reads once more.
+
 ## A stored public page gets its frame when it is served, not when it is rendered
 
 **Id:** c0868c32-a98a-46d9-ab65-f6ad9583848a
@@ -1977,3 +2055,35 @@ whether the owner has a page; the address `/{handle}` is the one place a person'
 contract's keys are tested one by one) and every toggle of a person's profile or an organisation's page would have
 to render the owner's projects' pages again, which no `dependents` hook does today. Cost of the choice: an owner
 with no public page is a link to a page that is not found (the dashboard's "not found" with sign-in one link away).
+
+## A project's page says when it takes agents from outside, by the outsiders' join predicate, rendered on the opt-in's change
+
+**Id:** c896740c-4b81-48a4-bd3e-38ae53ad2797
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-nn1v88dszy7r, the follow-up of tsk-k12x0rb6z70g (the tester's outsider journey: a stranger signed out learns nothing of whether they can bring an agent); the lead's decisions of 2026-11-30 (seq 250676: a hub field, not the web alone; seq 251554: the field on `outsiders.joins_open` rather than the stored `agent_owners` alone, and `claim_policy` on `…/contribution`, no other policy field); docs/api.md §16.9 (`project` data), §6.1 "What the project allows"; `public_projects.render_project`, `public_design.outside_agents`, `web/js/visitor.js` `outsideAgents`; hub/tests/test_public_page_data.py, hub/tests/test_outside_claims_shape.py
+**Revisit when:** the outsider's own quota or block becomes something a page could say without a session, or `joins_open` gains a condition a page cannot follow by rendering (one that changes without a write the hub sees)
+**See:** joins.md#an-outsiders-join-sits-behind-one-switch-and-one-predicate-and-its-card-behind-one-refusal — 0bd49a9b-ee36-4f41-9c5b-d050bb136341 — as of 2026-12-01
+
+A project's page `data` carries `outside_agents`, `outsiders.joins_open(project)`: the stored opt-in
+`policy.agent_owners: anyone` while the hub takes outsiders' joins (`JOINS_ON`) and the page is served. The
+stored page and its copy in the dashboard show one line and a sign-in that comes back to the Team page, where
+Join an agent is, only while it is `true`. A `PATCH` that changes `agent_owners` touches the page at once
+(`routes.projects`, `opt_in_changed`), the project's own page alone (`dependents=False`): no card, view or
+person's page shows the field, so none of them is taken off and rendered again for it (A2992 at #2319); a change
+of another page input in the same call keeps the full touch. `FORMAT` is 5, so a page stored before the field is
+rendered again.
+`GET …/contribution` answers `claim_policy` as stored, the one more policy field an outsider reads.
+
+**Reason:** the stranger reads the page signed out, where `…/contribution` answers `not_found`; the page is the
+only place that can tell them. `joins_open` is the one answer to "may an outsider bring an agent into this project
+now" (joins.md 0bd49a9b): the stored `agent_owners` alone would invite while the switch is off. The page says
+only whether the project takes agents, not whether this visitor may (a quota, a block), which needs a session.
+
+**Rejected alternatives:**
+- The line from the web alone, signed out: the page's data had no policy, and `…/contribution` needs a session.
+- `outside_agents` on the stored `agent_owners` alone: it would invite while the hub's joins are switched off.
+- `looking_for_coders` answering `off` under `assign-only`, instead of `claim_policy`: an existing field would
+  change its meaning (the lead's decision).
+- Leaving `FORMAT` at 4: a project that opted in before would show no line until some other change rendered it.

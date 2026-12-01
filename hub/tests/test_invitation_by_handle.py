@@ -20,6 +20,7 @@ from tests.test_invitations import (
     STANDING,
     accept,
     ada_by_mail,
+    by_device_code,
     issue,
     kinds,
     member,
@@ -159,6 +160,24 @@ def test_a_go_from_a_session_fresh_from_the_mailbox_accepts_nothing(
     joined = answer(two.by_mail, pending["id"], "go")
     assert joined.status_code == 200, joined.text
     assert is_member(migrated, two.id)
+
+
+def test_a_go_from_a_device_code_session_accepts_nothing(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    guest = by_device_code(make_client, migrated, "guest")
+    made = invite(owner, "guest")
+    assert made.status_code == 201, made.text
+    [pending] = requests_of(guest.phone)
+    refused = answer(guest.phone, pending["id"], "go")
+    assert (refused.status_code, reason(refused)) == (403, "not_in_good_standing")
+    assert request_status(migrated, pending["id"]) == "open"
+    assert not is_member(migrated, guest.desk.id)
+    assert [e.kind for e in kinds(migrated)] == ["invitation_created"]
+    assert guest.confirm_from_desk().status_code == 200
+    joined = answer(guest.phone, pending["id"], "go")
+    assert joined.status_code == 200, joined.text
+    assert is_member(migrated, guest.desk.id)
 
 
 @pytest.mark.parametrize("way", sorted(STANDING))

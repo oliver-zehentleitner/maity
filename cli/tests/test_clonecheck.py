@@ -101,13 +101,15 @@ def test_an_empty_placement_outside_any_clone_is_refused(
 
 
 def test_supervisor_takes_the_placement_id_pattern_from_clonecheck() -> None:
-    from maity.runner import supervisor
+    from maity_runner import supervisor
 
     assert supervisor.PLACEMENT_ID is clonecheck.PLACEMENT_ID
 
 
 def test_the_scratch_takes_the_placement_id_pattern_from_clonecheck() -> None:
-    from maity.runner import scratchop, workspace
+    from maity_runner import workspace
+
+    from maity.runner import scratchop
 
     # By name, not only by identity: re.compile caches, so an equal pattern compiled again
     # would be the same object.
@@ -199,6 +201,33 @@ def test_a_symlinked_git_dir_is_refused_not_followed(
 def test_an_entry_a_plain_clone_has_not_is_refused(placed: Path) -> None:
     (placed / ".git" / "commondir").write_text("../elsewhere\n")
     with pytest.raises(gitfacts.FactsError, match="commondir"):
+        gitfacts.collect(placed)
+
+
+def test_a_rebase_head_a_finished_rebase_left_reads_as_before(placed: Path) -> None:
+    """A finished rebase can leave `.git/REBASE_HEAD` behind, which the sandbox does not let
+    the agent remove; it blocked `maity report` (tsk-mqetv83r9y9c). It is a pseudo-ref like
+    `CHERRY_PICK_HEAD`, so the clone reads as plain, and the report goes on."""
+    head = git(placed, "rev-parse", "HEAD").strip()
+    (placed / ".git" / "REBASE_HEAD").write_text(f"{head}\n")
+    assert not (placed / ".git" / "rebase-merge").exists()
+    facts = gitfacts.collect(placed)
+    assert gitfacts.mismatches(facts) == []
+
+
+@pytest.mark.parametrize("shape", ["directory", "link"])
+def test_a_rebase_head_that_is_no_regular_file_is_refused(
+    placed: Path, tmp_path: Path, shape: str
+) -> None:
+    """Only the file git writes is taken: a directory or a link in its place is refused."""
+    entry = placed / ".git" / "REBASE_HEAD"
+    if shape == "directory":
+        entry.mkdir()
+    else:
+        target = tmp_path / "elsewhere"
+        target.write_text("0" * 40 + "\n")
+        entry.symlink_to(target)
+    with pytest.raises(gitfacts.FactsError, match="REBASE_HEAD"):
         gitfacts.collect(placed)
 
 
@@ -363,7 +392,7 @@ def test_a_hidden_entry_in_a_placeholder_is_refused(placed: Path, entry: str) ->
 def test_a_placeholder_that_cannot_be_listed_is_refused(placed: Path, entry: str) -> None:
     """Unlisted, a directory would look empty and pass as a placeholder, with a file in it
     git reads (gb8w: a `remotes/other` behind mode 0311). Both listings refuse it."""
-    from maity.runner.asuser import RUNNER
+    from maity_runner.asuser import RUNNER
 
     _leave(placed, SANDBOX_LEFT)
     here = placed / ".git" / entry
@@ -417,7 +446,7 @@ def test_a_repository_inside_the_clone_is_not_what_git_reads(
 
 
 def test_the_runner_and_maity_read_a_clone_the_same_way(placed: Path) -> None:
-    from maity.runner import operate
+    from maity_runner import operate
 
     assert operate.not_inspectable(placed) is None
     git(placed, "config", "alias.st", "status")
@@ -462,7 +491,9 @@ def test_a_git_dir_swapped_for_a_link_after_the_listing_is_never_read_through(
     """An agent swaps its listed `.git` for a link to a directory outside the clone before
     the configuration is read: the read walks down from the clone without following a link,
     so the inspection refuses and the outside configuration is never taken."""
-    from maity.runner import limitread, workspace
+    from maity_runner import workspace
+
+    from maity.runner import limitread
 
     outside = placed.parent / "outside"
     shutil.copytree(placed / ".git", outside)

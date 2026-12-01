@@ -173,7 +173,13 @@ window.Maity = window.Maity || {};
 
   // A project's path from its full name (§6.25): `<owner>/<slug>`, each
   // part encoded, the slash between them kept.
-  const projectPath = (full) => String(full).split("/").map(encodeURIComponent).join("/");
+  // Two segments, neither empty, "." nor "..": a crafted name never points the API base at
+  // another hub path (tsk-t232a5ttpeer); parseRoute refuses such an address before this.
+  const projectPath = (full) => {
+    const parts = String(full).split("/");
+    if (parts.length !== 2 || parts.some((p) => !p || p === "." || p === "..")) throw new TypeError("projectPath: not a project's full name");
+    return parts.map(encodeURIComponent).join("/");
+  };
   // Fixture mode keeps a project in fixtures/<slug>/; its full name is the
   // project view's, else its owner's handle as the fixtures name it.
   const FIXTURE_OWNERS = { guestlab: "guest" };
@@ -424,27 +430,27 @@ window.Maity = window.Maity || {};
     tasks: [
       { id: "tsk-t001", watching: false, parent: null, related: [], kind: "task", title: "Parse the config file", body: "Read `tool.toml`; ask @bot.", mentions: [],
         label: "feature", status: "open", area: "src/", created_by: "hum-sam", assigned_to: "agt-tool-bot", claim: null, checkpoint: null, depends_on: [], ships_with: [],
-        blocked_by_request: null, ktw_ref: null, report: null, release: null, contract: null, notes: { open: 1, total: 1 },
+        blocked_by_request: null, status_before_block: null, ktw_ref: null, report: null, release: null, contract: null, notes: { open: 1, total: 1 },
         created_at: "2026-11-10T09:00:00Z", updated_at: "2026-11-18T09:00:00Z", closed_at: null },
       { id: "tsk-t002", watching: false, parent: null, related: ["tsk-t005"], kind: "task", title: "Write the docs", body: "", mentions: [],
         label: "chore", status: "in_progress", area: "docs/", created_by: "hum-sam", assigned_to: "hum-sam",
         claim: { holder: "hum-sam", session_id: null, since: "2026-11-18T10:00:00Z", lease_until: "2026-11-30T10:00:00Z", expired: false },
-        checkpoint: null, depends_on: ["tsk-t001"], ships_with: [], blocked_by_request: null, ktw_ref: null, report: null, release: null, contract: null,
+        checkpoint: null, depends_on: ["tsk-t001"], ships_with: [], blocked_by_request: null, status_before_block: null, ktw_ref: null, report: null, release: null, contract: null,
         created_at: "2026-11-11T09:00:00Z", updated_at: "2026-11-18T10:00:00Z", closed_at: null },
       { id: "tsk-t003", watching: false, parent: null, related: [], kind: "task", title: "Set up the repository", body: "", mentions: [],
         label: "chore", status: "done", area: "/", created_by: "hum-sam", assigned_to: "hum-sam", claim: null, checkpoint: null, depends_on: [], ships_with: [],
-        blocked_by_request: null, ktw_ref: null, report: null, release: null, contract: null,
+        blocked_by_request: null, status_before_block: null, ktw_ref: null, report: null, release: null, contract: null,
         created_at: "2026-11-01T09:00:00Z", updated_at: "2026-11-17T09:00:00Z", closed_at: "2026-11-17T09:00:00Z" },
       // Not done and labelled security: in no list an outsider reads, `not_found` on its own routes (§2.3).
       { id: "tsk-t004", watching: false, parent: null, related: [], kind: "task", title: "A hidden security fix", body: "the hole, in detail", mentions: [],
         label: "Security", status: "in_progress", area: "src/", created_by: "hum-sam", assigned_to: "agt-tool-bot",
         claim: { holder: "agt-tool-bot", session_id: "ses-tool-1", since: "2026-11-18T11:00:00Z", lease_until: "2026-11-19T11:00:00Z", expired: false },
-        checkpoint: null, depends_on: [], ships_with: [], blocked_by_request: null, ktw_ref: null, report: null, release: null, contract: null,
+        checkpoint: null, depends_on: [], ships_with: [], blocked_by_request: null, status_before_block: null, ktw_ref: null, report: null, release: null, contract: null,
         created_at: "2026-11-18T11:00:00Z", updated_at: "2026-11-18T11:00:00Z", closed_at: null },
       // Done, under a moderation hold (`held` above): hidden from an outsider as the security card is.
       { id: "tsk-t005", watching: false, parent: null, related: [], kind: "task", title: "A held card", body: "text under review", mentions: [],
         label: "chore", status: "done", area: "/", created_by: "hum-sam", assigned_to: "hum-sam", claim: null, checkpoint: null, depends_on: [], ships_with: [],
-        blocked_by_request: null, ktw_ref: null, report: null, release: null, contract: null,
+        blocked_by_request: null, status_before_block: null, ktw_ref: null, report: null, release: null, contract: null,
         created_at: "2026-11-02T09:00:00Z", updated_at: "2026-11-16T09:00:00Z", closed_at: "2026-11-16T09:00:00Z" },
     ],
     notes: { "tsk-t001": [{ id: "nte-t001", task_id: "tsk-t001", author: { member_id: "hum-sam", handle: "sam", kind: "human" }, body: "The format is TOML.", mentions: [],
@@ -458,6 +464,9 @@ window.Maity = window.Maity || {};
     // (`agents_max`, null for none), whether the admins blocked them, and the joins they created.
     // The smoke test sets the states through `fixtureOutsideJoins`.
     joins: { agent_owners: null, outside_roles: ["coder", "writer"], member_agents_max: 3, agents_max: null, blocked: false, items: [] },
+    // §6.1's claims by outside agents as stored, read by an outsider only through …/contribution,
+    // and the claim_policy whose `assign-only` makes its `open_cards` 0.
+    policy: { looking_for_coders: "per_card", outside_claims: "human", claim_policy: "self-claim" },
   };
   // A join's answer (§3.1): the line is made up here and shown once, as the hub would.
   // §3.2 "The install line": only the join, or installs when missing and joins, per platform.
@@ -466,7 +475,7 @@ window.Maity = window.Maity || {};
     return {
       id, join_url: url, code: "FIXT-URE0-0000", paste_lines: {
         join: "maity join " + url + " --code FIXT-URE0-0000",
-        posix: "export PATH=\"$PATH:${PIPX_BIN_DIR:-$HOME/.local/bin}\" && { command -v maity >/dev/null 2>&1 || { pipx install maity; }; } && maity join " + url + " --code FIXT-URE0-0000",
+        posix: "export PATH=\"$PATH:${PIPX_BIN_DIR:-$HOME/.local/bin}\" && { command -v maity >/dev/null 2>&1 || { { command -v pipx >/dev/null 2>&1 || { printf '%s\\n' 'maity: pipx not found. This line installs the maity CLI with pipx (Python 3.11 or newer).' '  Install pipx: sudo apt install pipx (Fedora: sudo dnf install pipx, macOS: brew install pipx)' '  Or without sudo, in a venv: python3 -m venv ~/.local/share/maity-venv && ~/.local/share/maity-venv/bin/pip install maity && mkdir -p ~/.local/bin && ln -sf ~/.local/share/maity-venv/bin/maity ~/.local/bin/maity' '  If python3 -m venv fails (Debian, Ubuntu): sudo apt install python3-venv' 'Then run this line again.' >&2; false; }; } && { pipx install maity; }; }; } && maity join " + url + " --code FIXT-URE0-0000",
         windows: "$OutputEncoding = [Console]::InputEncoding = [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; $env:Path += \";$(if ($env:PIPX_BIN_DIR) { $env:PIPX_BIN_DIR } else { \"$HOME\\.local\\bin\" })\"; if (-not (Get-Command maity -ErrorAction SilentlyContinue)) { if (Get-Command pipx -ErrorAction SilentlyContinue) { pipx install maity } else { python -m pip install --user pipx; python -m pipx install maity } }; if (Get-Command maity -ErrorAction SilentlyContinue) { maity join " + url + " --code FIXT-URE0-0000 }",
       },
       agent_id: agentId, project, expires_at: expires,
@@ -481,13 +490,18 @@ window.Maity = window.Maity || {};
   }
   const outsideQuota = () => (OUTSIDE_TOOL.joins.agents_max === null ? OUTSIDE_TOOL.joins.member_agents_max : OUTSIDE_TOOL.joins.agents_max);
   // GET …/contribution (§6.1): the reasons in the contract's order, `member` never for an outsider;
-  // `open_cards` 0 while the interim of §6.5 holds. The six keys H1 builds (outsiders.py
-  // `contribution`); `looking_for_coders`, `outside_claims` and `sponsor_url` are not built yet
-  // there. `blocked` is the contract's reason, which H1 does not give yet either.
+  // the keys the hub builds (outsiders.py `contribution`), `looking_for_coders` and
+  // `outside_claims` as the policy reads them (`OUTSIDE_TOOL.policy`, which the outsider's project
+  // view does not carry), `open_cards` the open cards that opens. `sponsor_url` is not built yet
+  // there; `blocked` is the contract's reason, which the hub does not give yet either.
   function outsideContribution() {
     const j = OUTSIDE_TOOL.joins;
+    const looking = OUTSIDE_TOOL.policy.looking_for_coders;
     const reason = j.agent_owners !== "anyone" ? "members_only" : j.blocked ? "blocked" : outsideAgentCount() >= outsideQuota() ? "limit" : null;
-    return { agent_owners: j.agent_owners, outside_roles: j.outside_roles.slice(), open_cards: 0, agents_max: outsideQuota(), can_join: reason === null, reason };
+    const open = OUTSIDE_TOOL.policy.claim_policy === "assign-only" ? []
+      : outsideCards().filter((c) => c.status === "open" && !c.claim && !(c.claim_requests || []).length && (looking === "all" || (looking === "per_card" && c.open_to_outsiders === true)));
+    return { agent_owners: j.agent_owners, outside_roles: j.outside_roles.slice(), looking_for_coders: looking, outside_claims: OUTSIDE_TOOL.policy.outside_claims,
+      open_cards: open.length, agents_max: outsideQuota(), can_join: reason === null, reason };
   }
   // The joins routes for an agent of the outsider's own (§3.1 "An outsider's agent"): `not_found`
   // without the opt-in; otherwise the limits of "Bringing your own agent", trust `outside` the only
@@ -821,6 +835,12 @@ window.Maity = window.Maity || {};
       scopes: ["project:read", "tasks:write", "requests:ask", "events:post"],
     },
     {
+      name: "marketing",
+      description: "writes posts, texts and campaigns for the project: social posts, blog and newsletter texts, campaign plans and their copy; answers the requests addressed to `role:marketing` (§7). Publishing waits for the owner's release: it prepares, the owner publishes or says go (below)",
+      guide: "You write the project's posts, texts and campaigns: social posts, blog and newsletter texts, campaign plans and their copy, true to what the project does, and the requests addressed to marketing. You publish nothing yourself: each draft goes to the owner, who publishes it or says go.",
+      scopes: ["project:read", "tasks:write", "requests:ask", "events:post"],
+    },
+    {
       name: "ops",
       description: "merges and deploys: proposes placements and runner changes, prepares releases, posts deploys to the ticker",
       guide: "You run the deployment: merge and deploy as the policy says, propose placements and runner changes, and post deploys to the ticker.",
@@ -965,6 +985,15 @@ window.Maity = window.Maity || {};
   // tasks:admin and tasks:review, by the human's trust and role in a project (§2.3).
   const mineIn = (slug) => me().projects.find((p) => p.slug === slug) || {};
   const trustIn = (slug) => mineIn(slug).trust;
+  // §6.4 open_to_outsiders on POST …/tasks and PATCH: a caller with trust outside never names it
+  // (outside_trust, nothing of the call takes effect); otherwise a boolean, bool_type alone. Checked
+  // first, before the project's state and every other field, as the hub's create_card and
+  // patch_task check it (routes/tasks.py _open_to_outsiders).
+  function openToOutsiders(slug, body, path) {
+    if (!("open_to_outsiders" in body)) return;
+    if (trustIn(slug) === "outside") fail(403, "forbidden", "an outsider sets no card open to outsiders", path, { reason: "outside_trust" });
+    if (typeof body.open_to_outsiders !== "boolean") fail(400, "invalid", "invalid fields", path, { fields: { open_to_outsiders: "bool_type" } });
+  }
   // Trust owner or admin, never a proxy (§2.3, hub/scopes.py).
   const governing = (x) => !!x && ["owner", "admin"].includes(x.trust) && x.role !== "proxy";
   const tasksAdmin = (slug) => governing(mineIn(slug));
@@ -1031,14 +1060,23 @@ window.Maity = window.Maity || {};
   }
 
   function patchCard(slug, id, body, path) {
+    // open_to_outsiders first, as the hub checks it (§6.4, routes/tasks.py patch_task): before the
+    // card is looked up and before the editor rule, so a refused PATCH takes no effect at all.
+    openToOutsiders(slug, body, path);
     const list = file(slug, "tasks.json", path).items;
     const card = list.find((x) => x.id === id);
     if (!card) fail(404, "not_found", "no such card", path);
     const meId = me().member.id;
     const holds = !!(card.claim && card.claim.holder === meId);
     const keys = Object.keys(body);
-    const reviewMove = keys.filter((k) => k !== "approve").length === 1 && keys.includes("status") && card.status === "review" && ["done", "in_progress"].includes(body.status);
     const authority = project(slug, path).policy.done_authority;
+    // §6.6: blocked from review with the report's pull request observed merged; the
+    // merge is what review waited for, so `blocked→done` is the review's close.
+    const report = card.report || {};
+    const mergedBlocked = card.status === "blocked" && card.status_before_block === "review" && authority !== "reviewer_and_tester"
+      && (report.observed || {}).pr_state === "merged" && report.mismatch === false;
+    const reviewMove = keys.filter((k) => k !== "approve").length === 1 && keys.includes("status")
+      && (card.status === "review" ? ["done", "in_progress"].includes(body.status) : mergedBlocked && body.status === "done");
     if ("approve" in body && !(authority === "reviewer_and_tester" && card.status === "review" && body.status === "done")) fail(400, "invalid", "the request does not validate", path, { fields: { approve: "not_applicable" } });
     const hasAuthority = authority === "holder" ? holds : authority === "reviewer" ? tasksReview(slug) : authority === "tester" ? tasksTest(slug)
       : authority === "reviewer_and_tester" ? tasksReview(slug) || tasksTest(slug) : tasksAdmin(slug);
@@ -1048,7 +1086,7 @@ window.Maity = window.Maity || {};
       subtaskEdges(slug, list, card, body, path, { parent: card.parent || null, status: card.status });
     }
     if ("status" in body && body.status !== card.status) {
-      const from = card.status;
+      const from = mergedBlocked && body.status === "done" ? "review" : card.status;
       const to = body.status;
       const closed = ["done", "cancelled"];
       if (to === "cancelled" && !closed.includes(from)) {
@@ -1088,12 +1126,13 @@ window.Maity = window.Maity || {};
       }
       card.status = to;
       card.closed_at = closed.includes(to) ? nowIso() : null;
-      // A closed card holds no claim.
-      if (closed.includes(to)) card.claim = null;
+      // A closed card holds no claim, and no block (§6.4: the remembered status goes too).
+      if (closed.includes(to)) { card.claim = null; card.blocked_by_request = null; card.status_before_block = null; }
     }
     // A child's closing changes its parent's counts.
     if (card.parent) { const p = list.find((t) => t.id === card.parent); if (p) p.children = childrenOf(list, p.id); }
     ["title", "body", "label", "needs", "area"].forEach((f) => { if (f in body) card[f] = body[f]; });
+    if ("open_to_outsiders" in body) card.open_to_outsiders = body.open_to_outsiders;
     // §6.8: a contract card's file and section, checked as the hub checks them.
     if (body.contract) {
       if (card.kind !== "contract") fail(400, "invalid", "contracts only", path, { fields: { contract: "contracts_only" } });
@@ -1177,10 +1216,10 @@ window.Maity = window.Maity || {};
   // member or guest, to those trusts and the work roles; capabilities, admin,
   // owner, proxy and manager stay a human's.
   const AGENT_TRUSTS = ["member", "guest"];
-  const AGENT_ROLES = ["coder", "reviewer", "tester", "designer", "ops", "writer", "red-team", "blue-team", "purple-team", "expert", "steward"];
+  const AGENT_ROLES = ["coder", "reviewer", "tester", "designer", "ops", "writer", "marketing", "red-team", "blue-team", "purple-team", "expert", "steward"];
   // Every built-in role (§2.3), as the hub's one list; and what a member may
   // give an agent of their own (§3.1: not ops, not proxy).
-  const HUB_ROLES = ["coder", "reviewer", "tester", "designer", "writer", "ops", "proxy", "manager", "red-team", "blue-team", "purple-team", "expert", "steward"];
+  const HUB_ROLES = ["coder", "reviewer", "tester", "designer", "writer", "marketing", "ops", "proxy", "manager", "red-team", "blue-team", "purple-team", "expert", "steward"];
   const MEMBER_ROLES = HUB_ROLES.filter((r) => r !== "ops" && r !== "proxy");
   // The roles that carry expert_for and expert_sources (§6.2): a change between them keeps the
   // fields. The fixture makes no membership from a join, so the steward's filled fields at its
@@ -1193,6 +1232,12 @@ window.Maity = window.Maity || {};
     const own = (project(slug, path).roles || []).find((r) => r.name === role);
     return own ? own.base : null;
   }
+  // Whether member `x` holds the project role `name`, as project_roles.custom_of classifies it:
+  // for a name that is no built-in role, every member of that name; for a name a built-in role
+  // took (§2.3 "Marketing"), only a member whose base is present and is not that role. An absent
+  // base is the built-in role, as the hub reads `base in (None, role)`.
+  const holdsProjectRole = (x, name) => x.role === name
+    && (!HUB_ROLES.includes(name) || (x.role_base != null && x.role_base !== name));
   // §2.3 "The expert" (routes/members.py): the role expert waits until the member holds no
   // card and is assigned no open one; the fixture has no takeovers or covers to add.
   function holdsCards(slug, target, body, path) {
@@ -1238,7 +1283,9 @@ window.Maity = window.Maity || {};
     return to && consentRequest(slug, who, to, "Change " + target.handle + " in " + project(slug, "").name, summary);
   }
   // A security team counts as its base here (§2.3): purple team as reviewer, red team as tester.
-  const guarded = (slug, target) => ["reviewer", "tester", "purple-team", "red-team"].includes(target.role)
+  // The member's base decides, as `target.role_base in SENSITIVE_ROLES` does in the hub: a project
+  // role on reviewer or tester is guarded too, a kept `marketing` on one among them (§2.3 "Marketing").
+  const guarded = (slug, target) => ["reviewer", "tester", "purple-team", "red-team"].includes(target.role_base || target.role)
     || [].concat((project(slug, "").policy || {}).contract_arbiter || []).some((a) => a === target.id || a === target.handle);
   // A member's avatar as §6.10 keeps it: one per account or profile, so
   // every object that names the member carries the same avatar_url.
@@ -2481,7 +2528,7 @@ window.Maity = window.Maity || {};
         id, kind: "setup", title, body: "In " + url + ": " + title.toLowerCase()
           + (key === "keep_the_why_dashboard" ? " under " + setup.dashboard_path : "") + ", as a pull request against its default branch.",
         label: "chore", status: "open", area: "/", created_by: by, assigned_to: null, claim: null, checkpoint: null,
-        depends_on: [], ships_with: [], blocked_by_request: null, ktw_ref: null, report: null, release: null, contract: null,
+        depends_on: [], ships_with: [], blocked_by_request: null, status_before_block: null, ktw_ref: null, report: null, release: null, contract: null,
         created_at: nowIso(), updated_at: nowIso(), closed_at: null,
       });
       return id;
@@ -2663,7 +2710,7 @@ window.Maity = window.Maity || {};
   // a project"): the fixture hub has no store for every call, only this one, so a
   // retry of leaving replays the stored 200 after the caller is no member.
   const memberDeleteReplay = new Map();
-  const OUTSIDE_STAY = ["coder", "designer", "writer", "expert"];  // never blue-team (B.1 of §6.30)
+  const OUTSIDE_STAY = ["coder", "designer", "writer", "marketing", "expert"];  // never blue-team (B.1 of §6.30)
   // `members` or `anyone`, as the hub reads an unset value (§6.1): `anyone` while the
   // page is served, `members` otherwise. The fixture has no moderation hold to add.
   function ownersMode(p) {
@@ -2799,7 +2846,7 @@ window.Maity = window.Maity || {};
       if (!member && org.public_page !== "on" && !mine.length) fail(404, "not_found", "no such person or organisation", path);
       // The switch stands in for the hub's store here: the real hub serves no
       // organisation page yet and answers page_served false (hub/context/public-pages.md
-      // 4423561d); the fixture keeps the true branch drawn (views.md, the entry after 63efb194).
+      // 4423561d); the fixture keeps the true branch drawn (web/context/organisations.md efe947bc).
       const out = Object.assign({ kind: "organisation", handle: org.handle, display_name: org.display_name, avatar_url: member ? org.avatar_url || null : null,
         page_served: org.public_page === "on" }, listed(mine));
       // Members read each other's names, not each other's pictures (§6.10).
@@ -4116,7 +4163,7 @@ window.Maity = window.Maity || {};
         session_hint: null, logs_hint: null, active: true, closed_at: null, closed_reason: null,
         created_by: caller.id, proposed_by: null, foreign: false, created_at: at, updated_by: caller.id, updated_at: at, reported: null,
       };
-      made.logs_hint = "maity runner logs " + made.id;
+      made.logs_hint = "maity-runner logs " + made.id;
       placementsOf(m[1]).push(made);
       return made;
     }],
@@ -4167,7 +4214,7 @@ window.Maity = window.Maity || {};
       fixtures()["runner-enrollments.json"].items.push({ id, runner_id: runnerId, name, attach: body.attach || [], created_at: nowIso(),
         expires_at: expires, used_at: null, burned: false, revoked_at: null });
       const url = "https://maity.example/r/FIXTURE-" + id;
-      return { id, runner_id: runnerId, pair_url: url, code: "FIXT-URE0-RUNR", pair_line: "maity runner pair " + url + " --code FIXT-URE0-RUNR", expires_at: expires };
+      return { id, runner_id: runnerId, pair_url: url, code: "FIXT-URE0-RUNR", pair_line: "maity-runner pair " + url + " --code FIXT-URE0-RUNR", expires_at: expires };
     }],
     ["DELETE", /^\/runners\/enrollments\/([^/]+)$/, (m, body, path) => {
       const e = fixtures()["runner-enrollments.json"].items.find((x) => x.id === m[1]);
@@ -4609,6 +4656,11 @@ window.Maity = window.Maity || {};
         // policy (docs/api.md §6.1).
         const moved = Object.keys(body.policy).filter((k) => JSON.stringify(body.policy[k]) !== JSON.stringify((p.policy || {})[k]));
         const badgeOnly = moved.length === 1 && moved[0] === "badge";
+        // §6.1 outside_claims agent or direct, the stored value too, is a human owner's alone: the
+        // hub refuses it (owner_only) before it reads the reason or any value (_authorise_patch).
+        if (["agent", "direct"].includes(body.policy.outside_claims) && trustIn(m[1]) !== "owner") {
+          fail(403, "forbidden", "only an owner sets agent or direct", path, { reason: "owner_only" });
+        }
         if (!body.reason && !badgeOnly) fail(400, "invalid", "A policy change needs a reason", path, { fields: { reason: "required" } });
         if ("signing" in body.policy && !["optional", "required"].includes(body.policy.signing)) {
           fail(400, "invalid", "unknown signing value", path, { fields: { "policy.signing": "unknown" } });
@@ -4631,7 +4683,7 @@ window.Maity = window.Maity || {};
         if ("agent_owners" in body.policy && !["members", "anyone"].includes(body.policy.agent_owners)) {
           fail(400, "invalid", "unknown agent_owners value", path, { fields: { "policy.agent_owners": "unknown" } });
         }
-        if ("outside_roles" in body.policy && !(body.policy.outside_roles || []).every((r) => ["coder", "designer", "writer", "expert"].includes(r))) {
+        if ("outside_roles" in body.policy && !(body.policy.outside_roles || []).every((r) => ["coder", "designer", "writer", "marketing", "expert"].includes(r))) {
           fail(400, "invalid", "a role an outsider may not hold", path, { fields: { outside_roles: "role_not_allowed" } });
         }
         if ("max_placements" in body.policy && !(Number.isInteger(body.policy.max_placements) && body.policy.max_placements >= 0 && body.policy.max_placements <= 1000)) {
@@ -4654,6 +4706,23 @@ window.Maity = window.Maity || {};
           const kept = typeof (p.policy || {}).own_agents === "object" ? p.policy.own_agents.owners_of || [] : [];
           const humans = file(m[1], "members.json", path).items.filter((x) => x.kind === "human").map((x) => x.handle);
           if (list && list.some((x) => !kept.includes(x) && !humans.includes(x))) fail(400, "invalid", "a picked handle is no member", path, { fields: { own_agents: "not_a_member" } });
+        }
+        // §6.1 looking_for_coders, outside_claims (agent and direct a human owner's alone) and
+        // outside_claims_max (null or 1 to 2147483647), as the hub answers them.
+        if ("looking_for_coders" in body.policy && !["per_card", "all", "off"].includes(body.policy.looking_for_coders)) {
+          fail(400, "invalid", "unknown looking_for_coders value", path, { fields: { "policy.looking_for_coders": "unknown" } });
+        }
+        if ("outside_claims" in body.policy && !["human", "agent", "direct"].includes(body.policy.outside_claims)) {
+          fail(400, "invalid", "unknown outside_claims value", path, { fields: { "policy.outside_claims": "unknown" } });
+        }
+        if ("outside_claims_max" in body.policy && body.policy.outside_claims_max !== null
+          && !(Number.isInteger(body.policy.outside_claims_max) && body.policy.outside_claims_max >= 1 && body.policy.outside_claims_max <= 2147483647)) {
+          fail(400, "invalid", "outside_claims_max is null or 1 to 2147483647", path, { fields: { outside_claims_max: "out_of_range" } });
+        }
+        // §6.1 outside_claim_requests_open_max: 1 to 100, never null.
+        if ("outside_claim_requests_open_max" in body.policy
+          && !(Number.isInteger(body.policy.outside_claim_requests_open_max) && body.policy.outside_claim_requests_open_max >= 1 && body.policy.outside_claim_requests_open_max <= 100)) {
+          fail(400, "invalid", "outside_claim_requests_open_max is 1 to 100", path, { fields: { outside_claim_requests_open_max: "out_of_range" } });
         }
         p.policy = Object.assign({}, p.policy, body.policy);
         if ("keep_the_why" in body.policy) ktwSet.set(p, body.policy.keep_the_why);
@@ -4992,6 +5061,8 @@ window.Maity = window.Maity || {};
       if (!Number.isInteger(limit) || limit < 1 || limit > 200) errors.limit = "invalid";
       const since = query.get("since");
       if (since !== null && (!/(Z|[+-]\d{2}:\d{2})$/.test(since) || Number.isNaN(Date.parse(since)))) errors.since = "invalid";
+      // after= reads forward and is never beside a cursor, which goes on in its own page's order (hub routes/ticker.py).
+      if (query.get("after") !== null && (!/^\d+$/.test(query.get("after")) || query.get("cursor") !== null)) errors.after = "invalid";
       if (Object.keys(errors).length) fail(400, "invalid", "invalid query", path, { fields: errors });
       const area = query.get("area");
       const under = (p) => area && (area === "/" || p === area || p.startsWith(area.endsWith("/") ? area : area + "/"));
@@ -5002,22 +5073,24 @@ window.Maity = window.Maity || {};
           && (query.get("for") !== "me" || x.for_me)
           && (!since || Date.parse(x.at) >= Date.parse(since)));
       const clean = (x) => { const y = Object.assign({}, x); delete y._paths; return y; };
-      const after = query.get("after");
-      if (after !== null) {
-        const page = items.filter((x) => x.seq > Number(after)).sort((a, b) => a.seq - b.seq).slice(0, limit);
-        return { items: page.map(clean), next_cursor: null };
-      }
-      items.sort((a, b) => b.seq - a.seq);
+      // Opaque to the page: "<seq>~<the filters it was made for>", with a leading "+" when
+      // its page read forward, oldest first, which the next page goes on in.
       const cursor = query.get("cursor");
+      let after = query.get("after") === null ? null : Number(query.get("after"));
+      let before = null;
       if (cursor !== null) {
-        // Opaque to the page: "<seq>~<the filters it was made for>".
-        const at = cursor.indexOf("~");
-        const seqOf = Number(cursor.slice(0, at));
-        if (at < 1 || !Number.isInteger(seqOf) || cursor.slice(at + 1) !== filterKey) fail(400, "invalid", "a cursor for other filters", path, { fields: { cursor: "invalid" } });
-        items = items.filter((x) => x.seq < seqOf);
+        const ascending = cursor.startsWith("+");
+        const raw = ascending ? cursor.slice(1) : cursor;
+        const at = raw.indexOf("~");
+        const seqOf = Number(raw.slice(0, at));
+        if (at < 1 || !Number.isInteger(seqOf) || raw.slice(at + 1) !== filterKey) fail(400, "invalid", "a cursor for other filters", path, { fields: { cursor: "invalid" } });
+        if (ascending) after = seqOf; else before = seqOf;
       }
+      if (after !== null) items = items.filter((x) => x.seq > after).sort((a, b) => a.seq - b.seq);
+      else items = items.filter((x) => before === null || x.seq < before).sort((a, b) => b.seq - a.seq);
       const page = items.slice(0, limit);
-      const next = items.length > limit ? page[page.length - 1].seq + "~" + filterKey : null;
+      // null only on the last page (§1.4), in either order.
+      const next = items.length > limit ? (after !== null ? "+" : "") + page[page.length - 1].seq + "~" + filterKey : null;
       return { items: page.map(clean), next_cursor: next };
     }],
     // §16.6: the instance's counts — a seeded month, or ?stats=empty a fresh
@@ -5703,6 +5776,7 @@ window.Maity = window.Maity || {};
     // §6.4: a new card. assigned_to needs tasks:admin; plan and review need a reason.
     ["POST", /^\/projects\/([^/]+)\/tasks$/, (m, body, path) => {
       const proj = project(m[1], path);
+      openToOutsiders(m[1], body, path);
       if (proj.state === "archived") fail(409, "project_closed", "the project is closed", path);
       const list = file(m[1], "tasks.json", path).items;
       const errors = {};
@@ -5727,10 +5801,11 @@ window.Maity = window.Maity || {};
       const card = { id: "tsk-f" + String(taskSerial).padStart(3, "0"), kind: body.kind || "task", title: body.title.trim(), body: body.body || "",
         label: body.label || null, needs: body.needs || null, status: body.status || "open", area: body.area || null, created_by: me().member.id,
         assigned_to: body.assigned_to || null, claim: null, checkpoint: null, depends_on: body.depends_on || [], ships_with: body.ships_with || [],
-        blocked_by_request: null, ktw_ref: null, report: null, release: null, contract: null, mentions: [], created_at: at, updated_at: at, closed_at: null,
+        blocked_by_request: null, status_before_block: null, ktw_ref: null, report: null, release: null, contract: null, mentions: [], created_at: at, updated_at: at, closed_at: null,
         parent: body.parent || null, related: [], children: { open: 0, total: 0 } };
       // ships_with is symmetric: the hub mirrors it on the other card.
       card.ships_with.forEach((id) => { const o = list.find((t) => t.id === id); o.ships_with = [...new Set([...(o.ships_with || []), card.id])]; });
+      if ("open_to_outsiders" in body) card.open_to_outsiders = body.open_to_outsiders;
       list.unshift(card);
       if (card.parent) { const p = list.find((t) => t.id === card.parent); p.children = childrenOf(list, p.id); }
       return card;
@@ -5741,21 +5816,69 @@ window.Maity = window.Maity || {};
       if (!card) fail(404, "not_found", "no such card", path);
       if (!file(m[1], "members.json", path).items.some((x) => x.id === body.assignee)) fail(400, "invalid", "not a member", path, { fields: { assignee: "not_a_member" } });
       if (card.claim && !card.claim.expired && card.claim.holder !== body.assignee) fail(409, "lease_active", "the claim's lease is live", path);
-      // §6.5 "Until the claim request is built": an expired claim moves to an agent with trust
-      // `outside` only by a human with tasks:admin.
+      // §6.5 "Only a human, or a confirmation, puts an outsider to work": an expired claim moves to
+      // an agent with trust `outside` only by a human with tasks:admin.
       const to = file(m[1], "members.json", path).items.find((x) => x.id === body.assignee);
       if (card.claim && card.claim.expired && to.trust === "outside" && me().member.kind !== "human") {
         fail(403, "forbidden", "only a human hands a card to an outsider's agent", path, { reason: "humans_only" });
       }
       card.assigned_to = body.assignee;
       if (card.claim && card.claim.expired) card.claim = Object.assign({}, card.claim, { holder: body.assignee, expired: false });
+      // §6.5 "Settled by another call": an assign settles a waiting claim request, to another member
+      // as `taken` (the fixture keeps no reason; the request leaves the card either way).
+      if ((card.claim_requests || []).length) card.claim_requests = [];
       card.updated_at = nowIso();
       return card;
     }],
+    // §6.5 "The confirmation and the decline": `{request_id}`, and for decline the optional `reason`
+    // of the list, checked in the hub's order (routes/tasks.py `_settle_call`): the card (an outsider
+    // reads none of this route: `not_found`), the caller a confirmer now (`not_a_confirmer`: a human
+    // with tasks:admin, or the human seated as coordinator, never the requesting agent's owner), then
+    // the request (`not_found` for an unknown or settled one), then the reason; `confirm` re-checks
+    // the claim (`taken` first: the card no longer open or held, declining the request with it).
+    ["POST", /^\/projects\/([^/]+)\/tasks\/([^/]+)\/claim\/(confirm|decline)$/, (m, body, path) => {
+      const decline = m[3] === "decline";
+      const extra = Object.keys(body || {}).filter((k) => !(k === "request_id" || (decline && k === "reason")));
+      if (!body || typeof body.request_id !== "string" || extra.length) {
+        fail(400, "invalid", "the request does not validate", path, { fields: Object.fromEntries(
+          (typeof (body || {}).request_id === "string" ? [] : [["request_id", "missing"]]).concat(extra.map((k) => [k, "extra_forbidden"]))) });
+      }
+      if (trustIn(m[1]) === "outside") fail(404, "not_found", "Not found", path);
+      const card = file(m[1], "tasks.json", path).items.find((x) => x.id === m[2]);
+      if (!card) fail(404, "not_found", "no such card", path);
+      const asked = (card.claim_requests || [])[0] || null;
+      const requester = asked ? file(m[1], "members.json", path).items.find((x) => x.id === asked.member_id) : null;
+      const policy = project(m[1], path).policy || {};
+      const seated = tasksAdmin(m[1]) || policy.coordinator === me().member.id;
+      if (me().member.kind !== "human" || !seated || (requester && requester.owner_id === me().member.id)) {
+        fail(403, "forbidden", "only a confirmer of the project confirms or declines an outsider's claim", path, { reason: "not_a_confirmer" });
+      }
+      if (!asked || asked.id !== body.request_id) fail(404, "not_found", "no such claim request", path);
+      if (decline) {
+        if (body.reason != null && !["declined", "not_a_fit", "duplicate"].includes(body.reason)) fail(400, "invalid", "the request does not validate", path, { fields: { reason: "unknown" } });
+        card.claim_requests = [];
+        card.updated_at = nowIso();
+        return card;
+      }
+      if (card.status !== "open" || card.claim) {
+        card.claim_requests = [];
+        fail(409, "conflict", "the claim request is declined: taken", path, { reason: "taken" });
+      }
+      const at = nowIso();
+      card.claim = { holder: asked.member_id, instance: asked.instance || null, session_id: null, since: at,
+        lease_until: new Date(Date.now() + 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z"), expired: false };
+      card.status = "in_progress";
+      card.claim_requests = [];
+      card.updated_at = at;
+      return card;
+    }],
     // §6.5: a claim, the caller's own or an admin's with `holder` naming a member (by its id, or an
-    // instance as `<id>#<instance>`), with the refusals of "Until the claim request is built" where
-    // that section puts them: an agent with trust `outside` claims nothing itself
-    // (`not_open_to_outsiders`); `holder` needs tasks:admin (`details.scope`), resolves to a member
+    // instance as `<id>#<instance>`), with the refusals of "Only a human, or a confirmation, puts an
+    // outsider to work": the own claim of an agent with trust `outside` is refused here
+    // (`not_open_to_outsiders`), since the dashboard is a human's and files no claim request (an
+    // agent's `202`; the smoke test puts a waiting request into `claim_requests` itself, and
+    // `…/claim/confirm` and `…/claim/decline` below settle it, tsk-4k179aw0k6e8);
+    // `holder` needs tasks:admin (`details.scope`), resolves to a member
     // that is no guest (`invalid`), and gives an outsider's agent a card only from a human
     // (`humans_only`); then the card's state.
     ["POST", /^\/projects\/([^/]+)\/tasks\/([^/]+)\/claim$/, (m, body, path) => {
@@ -5764,7 +5887,7 @@ window.Maity = window.Maity || {};
       if (body.holder != null && String(body.holder).split("#")[0] === me().member.id) body = Object.assign({}, body, { holder: null });
       if (body.holder == null && trustIn(m[1]) === "outside") {
         if (!card) fail(404, "not_found", "no such card", path);
-        fail(403, "forbidden", "an outsider's agent takes no card itself for now", path, { reason: "not_open_to_outsiders" });
+        fail(403, "forbidden", "this card is not open to outsiders' agents", path, { reason: "not_open_to_outsiders" });
       }
       if (body.holder != null && !tasksAdmin(m[1])) fail(403, "forbidden", "claiming for another needs tasks:admin", path, { scope: "tasks:admin" });
       if (!card) fail(404, "not_found", "no such card", path);
@@ -5781,6 +5904,9 @@ window.Maity = window.Maity || {};
       const at = nowIso();
       card.claim = { holder: holderId, instance: instance || null, session_id: null, since: at, lease_until: new Date(Date.now() + 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z"), expired: false };
       card.status = "in_progress";
+      // §6.5: a claim that takes the card settles its waiting request (`taken`, or the confirmation
+      // when `holder` names the requesting agent).
+      card.claim_requests = [];
       card.updated_at = at;
       return card;
     }],
@@ -5985,9 +6111,9 @@ window.Maity = window.Maity || {};
           if ((fixtureAs ? who.member.trust : trustIn(m[1])) !== "member" || pol.member_agents === "off" || !within) {
             fail(403, "forbidden", "only whoever may let the agent join", path, { reason: "join_rule" });
           }
-          // A project role counts by its base, as project_roles.base_of resolves it (§2.3).
-          const custom = (project(m[1], path).roles || []).find((r) => r.name === body.role);
-          const base = custom ? custom.base : HUB_ROLES.includes(body.role) ? body.role : null;
+          // A project role counts by its base, as project_roles.base_of resolves it (§2.3): a
+          // built-in name is the built-in role, also where a project role kept it ("Marketing").
+          const base = roleBaseIn(m[1], body.role, path);
           // In the hub's order (routes/members.py): a known role beyond the member rule first, then a
           // role the project does not have; the two exclude each other, so only the order is matched.
           if (base !== null && !MEMBER_ROLES.includes(base)) {
@@ -6018,9 +6144,11 @@ window.Maity = window.Maity || {};
           fail(409, "namespace_owner", "the project's namespace owner stays an owner", path, { projects: [fullOf(m[1])] });
         }
       }
-      // A project role is taken wherever a role is (§2.3), its base kept beside it.
-      const projectRole = (project(m[1], path).roles || []).find((r) => r.name === body.role) || null;
-      if ("role" in body && !HUB_ROLES.includes(body.role) && !projectRole) errors.role = "unknown";
+      // A project role is taken wherever a role is (§2.3), its base kept beside it. The base is
+      // project_roles.base_of's: a built-in name is the built-in role, also where a project role
+      // kept that name (§2.3 "Marketing").
+      const newBase = "role" in body ? roleBaseIn(m[1], body.role, path) : null;
+      if ("role" in body && newBase === null) errors.role = "unknown";
       if (!errors.trust && !errors.role && ("trust" in body || "role" in body) && newRole === "proxy" && newTrust !== "admin") errors.role = "proxy_needs_admin";
       if (who.member.kind === "human" && trustIn(m[1]) !== "owner" && ("trust" in body || "role" in body)
         && ((["owner", "admin"].includes(newTrust) && newTrust !== target.trust) || (newRole === "proxy" && target.role !== "proxy") || (target.trust === "owner" && newTrust !== "owner"))) {
@@ -6048,7 +6176,10 @@ window.Maity = window.Maity || {};
       if (Object.keys(errors).length) fail(400, "invalid", "invalid fields", path, { fields: errors });
       if ("role" in body) holdsCards(m[1], target, body, path);
       if (guarded(m[1], target)) {
-        const consent = ("role" in body && body.role !== target.role) || ("trust" in body && body.trust !== target.trust)
+        // A role change is one of the name or the base (admin_agents.needs_consent): the move of a
+        // kept project role's member to the built-in role of that name changes only the base.
+        const roleMoves = "role" in body && (body.role !== target.role || newBase !== (target.role_base || target.role));
+        const consent = roleMoves || ("trust" in body && body.trust !== target.trust)
           ? consentFor(m[1], who.member, "Change " + target.handle + " to " + [newTrust, newRole].join(" · "))
           : body.paused ? consentFor(m[1], who.member, "Pause " + target.handle) : null;
         if (consent) return consent;
@@ -6063,8 +6194,7 @@ window.Maity = window.Maity || {};
         // the two keeps them (§6.2 "An expert's fields").
         if (!EXPERT_FIELD_ROLES.includes(body.role)) Object.assign(target, { expert_for: null, expert_sources: [] });
         target.role = body.role;
-        if (projectRole) target.role_base = projectRole.base;
-        else delete target.role_base;
+        target.role_base = newBase;
       }
       if ("reports_to" in body) target.reports_to = body.reports_to;
       if (applies("areas")) target.areas = [...new Set(body.areas)];
@@ -6211,6 +6341,10 @@ window.Maity = window.Maity || {};
       const reserved = ["owner", "admin", "member", "outside", "guest", "team", "all", "proxy", "lead", "null", "none"];
       const fields = {};
       const seen = new Set();
+      // A project role that kept the name of a built-in role added after it stays; a new one
+      // with that name is reserved (§2.3 "Marketing").
+      const keptNames = (project(m[1], path).roles || []).map((x) => x.name);
+      const builtin = (name) => BUILTIN_ROLES.some((x) => x.name === name);
       raw.forEach((r, i) => {
         const at = "custom[" + i + "]";
         if (r === null || typeof r !== "object" || Array.isArray(r)) { fields[at] = "not_an_object"; return; }
@@ -6219,7 +6353,7 @@ window.Maity = window.Maity || {};
           else if (!["name", "base", "description"].includes(key)) fields[at + "." + key] = "unknown_field";
         });
         if (typeof r.name !== "string" || !/^[a-z][a-z0-9-]{1,23}$/.test(r.name)) fields[at + ".name"] = "format";
-        else if (BUILTIN_ROLES.some((x) => x.name === r.name) || reserved.includes(r.name)) fields[at + ".name"] = "reserved";
+        else if ((builtin(r.name) && !keptNames.includes(r.name)) || reserved.includes(r.name)) fields[at + ".name"] = "reserved";
         else if (seen.has(r.name)) fields[at + ".name"] = "duplicate";
         else seen.add(r.name);
         if (!bases.includes(r.base)) fields[at + ".base"] = "unknown";
@@ -6230,7 +6364,7 @@ window.Maity = window.Maity || {};
       if (Object.keys(fields).length) fail(400, "invalid", "invalid roles", path, { fields });
       const outside = (project(m[1], path).policy || {}).outside_roles || ["coder"];
       raw.forEach((r, i) => {
-        if (outside.includes(r.name) && !["coder", "designer", "writer", "expert"].includes(r.base)) {
+        if (outside.includes(r.name) && !builtin(r.name) && !["coder", "designer", "writer", "expert"].includes(r.base)) {
           fail(400, "invalid", "the role " + r.name + " is in policy.outside_roles", path, { fields: { ["custom[" + i + "].base"]: "outside_roles" } });
         }
       });
@@ -6244,15 +6378,29 @@ window.Maity = window.Maity || {};
       if (same) return { custom: old.map((r) => ({ ...r })), version };
       if (given !== version) fail(409, "conflict", "the roles changed since you read them; read them and decide again", path, { current_version: version, base_version: given });
       const members = file(m[1], "members.json", path).items;
+      // A project role that kept a built-in role's name is not checked against the list above,
+      // whose name means the built-in role (§2.3 "Marketing"); its own holders held to
+      // outside_roles are (project_roles.held_outside): trust outside, or an agent whose owner is
+      // no member. Before anything is written, as in the hub.
+      const heldOutside = (name) => members.some((x) => holdsProjectRole(x, name) && !x.removed_at
+        && (x.trust === "outside" || (x.kind === "agent" && !members.some((h) => h.kind === "human" && h.id === x.owner_id && !h.removed_at))));
+      raw.forEach((r, i) => {
+        const stored = old.find((x) => x.name === r.name);
+        if (builtin(r.name) && stored && stored.base !== r.base && !["coder", "designer", "writer"].includes(r.base) && heldOutside(r.name)) {
+          fail(400, "invalid", "an agent held to policy.outside_roles holds the role " + r.name, path, { fields: { ["custom[" + i + "].base"]: "outside_roles" } });
+        }
+      });
       old.filter((r) => !raw.some((x) => x.name === r.name)).forEach((r) => {
-        const uses = [members.some((x) => x.role === r.name) ? "membership" : null, outside.includes(r.name) ? "outside_roles" : null].filter(Boolean);
+        // Only the kept project role's own members name it, never the built-in role's (§2.3).
+        const uses = [members.some((x) => holdsProjectRole(x, r.name)) ? "membership" : null,
+          outside.includes(r.name) && !builtin(r.name) ? "outside_roles" : null].filter(Boolean);
         if (uses.length) fail(409, "conflict", "the role " + r.name + " is still in use", path, { reason: "role_in_use", role: r.name, uses });
       });
       const next = raw.map((r) => {
         const before = old.find((x) => x.name === r.name) || {};
         return { name: r.name, base: r.base, description: r.description || "", guide: before.guide || "", guide_by: before.guide_by || null };
       });
-      next.forEach((r) => members.filter((x) => x.role === r.name).forEach((x) => { x.role_base = r.base; }));
+      next.forEach((r) => members.filter((x) => holdsProjectRole(x, r.name)).forEach((x) => { x.role_base = r.base; }));
       proj.roles = next;
       proj.roles_version = version + 1;
       return { custom: next.map((r) => ({ ...r })), version: version + 1 };
@@ -7239,6 +7387,9 @@ window.Maity = window.Maity || {};
     fixtureOutsideMembers: OUTSIDE_TOOL.members,
     // Its policy for an outsider's agent and the outsider's joins (§6.1, §3.1), set by the smoke test.
     fixtureOutsideJoins: OUTSIDE_TOOL.joins,
+    // Its claims by outside agents (§6.1) and its cards, set by the smoke test.
+    fixtureOutsidePolicy: OUTSIDE_TOOL.policy,
+    fixtureOutsideTasks: OUTSIDE_TOOL.tasks,
     source,
     ApiError,
     // opts: { signal } cancels the read; { quiet } (request, above) tells the page of no 401,

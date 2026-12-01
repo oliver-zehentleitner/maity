@@ -556,7 +556,8 @@ def _stale(request_id: str, error: ApiError, reason: str) -> proposals.Stale:
 
 def standing_refusal(conn: Connection, caller: Any) -> ApiError | None:
     """§3.4, §2.6.5: an invitation is accepted only from a session in good standing, by its
-    token and by a `go` on the request of one by handle alike; the refusal, or None. A caller
+    token and by a `go` on the request of one by handle alike, and so is an organisation's
+    (§6.26, `org_invitations.settle`); the refusal, or None. A caller
     without a session (none answers here today) is refused as well."""
     session_hash = getattr(caller, "human_session", None)
     session = (

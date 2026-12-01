@@ -235,7 +235,7 @@ window.Maity = window.Maity || {};
     function credentialsPart(m) {
       const P = M.agentParts;
       if (!P) return null;
-      // A list: it keeps the panel's full width beside the form column (web/context/views.md).
+      // A list: it keeps the panel's full width beside the form column (web/context/shell.md).
       const slot = h("div", { class: "member-credentials full-width" });
       // A revocation reads this row's list again, in place: the row stays
       // open and the focus goes to the list's heading.
@@ -610,7 +610,7 @@ window.Maity = window.Maity || {};
         ? M.t("members.owner_role.areas", { areas: M.fmt.list(m.areas) }) : M.t("members.owner_role.no_areas"));
       if (!may) {
         return h("div", { class: "owner-role" },
-          h("p", { class: "muted owner-role-fixed" }, M.t("members.owner_role.fixed", { role: M.trust.roleLabel(m.role) })), areas);
+          h("p", { class: "muted owner-role-fixed" }, M.t("members.owner_role.fixed", { role: M.trust.keptCustom(m) ? M.trust.customWord(m.role) : M.trust.roleLabel(m.role) })), areas);
       }
       const pick = keyed("owner-role:" + m.id, h("select", { id }));
       // The project's own roles on a base a member join may give (§2.3), read once per view.
@@ -619,7 +619,7 @@ window.Maity = window.Maity || {};
       const fill = () => {
         const offered = M.trust.offered(ctx, M.trust.MEMBER_ROLES).concat(own.map((x) => x.name));
         if (!offered.includes(m.role)) offered.push(m.role);
-        M.trust.fillRoles(pick, offered, pick.value || m.role, m.role, own);
+        M.trust.fillRoles(pick, offered, pick.value || M.trust.currentValue(m), M.trust.currentValue(m), own, m);
       };
       const help = M.trust.roleHint(pick);
       fill();
@@ -628,7 +628,7 @@ window.Maity = window.Maity || {};
         class: "inline-form owner-role",
         onsubmit: async (e) => {
           e.preventDefault();
-          if (pick.value === m.role) { status.done(); append(status.el, h("span", null, M.t("members.owner_role.unchanged"))); return; }
+          if (pick.value === M.trust.currentValue(m)) { status.done(); append(status.el, h("span", null, M.t("members.owner_role.unchanged"))); return; }
           save.disabled = true;
           await act(M.t("members.owner_role.saving"), M.t("members.owner_role.saved", { name: m.display_name, role: M.trust.roleLabel(pick.value) }),
             () => M.api.patch(memberPath, { role: pick.value }), "owner-role:" + m.id);
@@ -739,14 +739,75 @@ window.Maity = window.Maity || {};
 
   // The Team page's head (js/page-head.js, tsk-vkyp71qp95n9), as the Agents page's: the heading,
   // Invite user and Join an agent at the right end, the tabs under them. Join an agent is the same
-  // button as there, its panel opening here. A guest brings no agent (§3.1). Returns the nodes.
+  // button as there, its panel opening here. A guest brings no agent (§3.1). An outsider of a
+  // public project gets the same button where the project takes agents from outside (below,
+  // `outsiderJoin`). Returns the nodes.
   M.teamHead = (ctx, chosen) => {
+    if (M.trust.outsider(ctx)) return M.outsiderHead(ctx, { title: M.t("members.title"), tabs: M.teamTabs(ctx, chosen) });
     const inviteUser = ctx.canAdmin && ctx.me.kind === "human"
       ? h("a", { class: "button primary members-invite-user", href: "/invite?project=" + encodeURIComponent(ctx.slug) }, M.t("members.invite_user")) : null;
-    // An outsider brings no agent into a project they are no member of.
-    const { memberAdds, mayAdd } = M.trust.writes(ctx) ? M.bringing(ctx) : { memberAdds: null, mayAdd: false };
+    const { memberAdds, mayAdd } = M.bringing(ctx);
     const joining = ctx.me.kind === "human" && mayAdd ? M.joinButton(ctx, { member: memberAdds }) : null;
     return [M.pageHead({ title: M.t("members.title"), actions: [inviteUser, joining ? joining.el : null], tabs: M.teamTabs(ctx, chosen) }), joining ? joining.slot : null];
+  };
+
+  // Why an outsider has no Join an agent, where the page says it (§6.1 "What the project
+  // allows"); every other reason (`members_only`, the hub's default, and `member`) says nothing.
+  const OUTSIDER_REASONS = {
+    limit: (a) => M.t("outsider.reason.limit", { max: a.agents_max }),
+    blocked: () => M.t("outsider.reason.blocked"),
+  };
+
+  // The roles a GET …/contribution answer offers an outsider's agent, and whether its reader is
+  // offered Join an agent at all: `can_join` and at least one such role (a stored list that only
+  // names `blue-team` reads empty, §6.1 `outside_roles`). The one test for the Team head and the
+  // Overview's line, so the Overview never sends anyone to a button Team does not show (A2986
+  // closure at #2316).
+  const outsiderRoles = (answer) => (answer && Array.isArray(answer.outside_roles) ? answer.outside_roles.filter((r) => typeof r === "string") : []);
+  const outsiderMayJoin = (answer) => !!answer && answer.can_join === true && outsiderRoles(answer).length > 0;
+  M.outsiderMayJoin = outsiderMayJoin;
+
+  // An outsider's Join an agent (§3.1 "An outsider's agent"; the maintainer, 2026-11-29: the
+  // member's button, place and form, only the choices an outsider's): GET …/contribution decides.
+  // Where `can_join` with roles, the one Join an agent of the head (M.joinButton, js/join.js in its
+  // outsider mode) into `actions`, its form into `slot` under the head; for `limit` and `blocked`
+  // the reason in `note`; otherwise, and when the read fails (a hub without the route included),
+  // nothing. A page drawn again meanwhile has its own head: this answer then lands in nodes no
+  // longer shown, and is harmless there. `started` as M.joinButton's.
+  async function outsiderJoin(ctx, actions, note, slot, started) {
+    if (ctx.me.kind !== "human" || !M.join) return;
+    let answer;
+    try {
+      answer = await M.api.get(ctx.base + "/contribution", { quiet: true });
+    } catch (err) {
+      return;
+    }
+    if (!answer) return;
+    const roles = outsiderRoles(answer);
+    if (!outsiderMayJoin(answer)) {
+      if (Object.hasOwn(OUTSIDER_REASONS, answer.reason || "")) note.textContent = OUTSIDER_REASONS[answer.reason](answer);
+      return;
+    }
+    // The form's last part then starts the agent on a runner of their own (js/placements.js
+    // `startOffered`; §3.1 "An outsider's agent on their own runner", tsk-s80r0zyp5ya3).
+    ctx.outsiderJoins = true;
+    // How its cards come follows the project's policy (§6.1 "What the project allows"): the form's hint says which.
+    const joining = M.joinButton(ctx, { outsider: { roles, lookingForCoders: answer.looking_for_coders,
+      outsideClaims: answer.outside_claims, claimPolicy: answer.claim_policy }, started });
+    append(actions, joining.el);
+    append(slot, joining.slot);
+  }
+
+  // An outsider's page head: the title, the reason beside it where there is one, Join an agent at
+  // the right end (`outsiderJoin`), the tabs under them. The Team page's, and the Agents page's
+  // for an outsider who manages their agent there (js/agents-page.js, tsk-s80r0zyp5ya3): one
+  // button, one place. spec: { title, titleId, tabs, started }. Returns the nodes.
+  M.outsiderHead = (ctx, spec) => {
+    const note = h("span", { class: "muted outsider-reason" });
+    const slot = h("div", { class: "outsider-join-slot" });
+    const head = M.pageHead({ title: spec.title, titleId: spec.titleId, note, actions: [], tabs: spec.tabs });
+    outsiderJoin(ctx, head.querySelector(".page-head-actions"), note, slot, spec.started);
+    return [head, slot];
   };
 
   M.views.members = async function (ctx, root, args) {
@@ -794,6 +855,80 @@ window.Maity = window.Maity || {};
     async function reload() {
       items = (await M.api.getAll(ctx.base + "/members")).items;
       M.withMembers(ctx, items);
+      await reloadBlocked();
+    }
+
+    // The project's block of an outsider (docs/api.md §3.1, "The outsiders of a project"): a
+    // human with members:admin removes every agent of an owner who is no member and blocks them
+    // from the agent's row, and lifts it under the Blocked filter. No view of its own (the
+    // lead's ruling of 2026-11-30 on tsk-7npvfxs9fmgn, H6).
+    const blocks = ctx.canAdmin && ctx.me.kind === "human";
+    let blockedPeople = [];
+    let blockedOnly = false;
+    // A failed read leaves the filter empty and never the members unread.
+    async function reloadBlocked() {
+      if (!blocks) return;
+      try {
+        const all = (await M.api.getAll(ctx.base + "/outsiders")).items;
+        blockedPeople = all.filter((o) => o.blocked);
+      } catch (err) {
+        blockedPeople = [];
+      }
+    }
+    // The agent's owner, when that human is no member here now: the person a block names.
+    function outsideOwner(m) {
+      if (m.kind !== "agent" || m.removed_at || !m.owner || !m.owner.handle) return null;
+      const member = items.some((x) => x.kind === "human" && !x.removed_at && x.id === m.owner_id);
+      return member ? null : m.owner;
+    }
+    function blockPart(m) {
+      const owner = blocks ? outsideOwner(m) : null;
+      if (!owner) return null;
+      const o = { owner: owner.display_name || owner.handle, project: ctx.project.name || ctx.slug };
+      return h("div", { class: "member-block" },
+        keyed("block:" + m.id, h("button", {
+          type: "button",
+          class: "danger",
+          onclick: async () => {
+            if (!window.confirm(M.t("members.block.confirm", o))) return;
+            open.delete(m.id);
+            await act(M.t("members.block.blocking"), M.t("members.block.done", o),
+              () => M.api.del(ctx.base + "/outsiders/" + encodeURIComponent(owner.handle)));
+          },
+        }, M.t("members.block.submit", o))),
+        h("p", { class: "hint" }, M.t("members.block.hint")));
+    }
+    function blockedFilter() {
+      if (!blocks) return null;
+      const box = keyed("blocked", h("input", { type: "checkbox", id: "members-blocked" }));
+      box.checked = blockedOnly;
+      box.addEventListener("change", () => { blockedOnly = box.checked; redraw("blocked"); });
+      return h("div", { class: "members-filter" }, h("label", { class: "check", for: "members-blocked" }, box, " " + M.t("members.filter.blocked")));
+    }
+    function blockedTable() {
+      const headingId = "members-blocked-list";
+      const head = h("h3", { id: headingId }, M.t("members.blocked", { count: blockedPeople.length }));
+      if (!blockedPeople.length) return [head, h("p", { class: "muted" }, M.t("members.blocked.none"))];
+      return [head, h("div", { class: "table-wrap", tabindex: "0", role: "region", "aria-labelledby": headingId },
+        h("table", { class: "members", role: "table", "aria-labelledby": headingId },
+          h("thead", { role: "rowgroup" }, h("tr", { role: "row" },
+            h("th", { scope: "col", role: "columnheader" }, M.t("members.col.name")),
+            h("th", { scope: "col", role: "columnheader" }, M.t("members.filter.blocked")),
+            h("th", { scope: "col", role: "columnheader" }, M.t("members.col.actions")))),
+          h("tbody", { role: "rowgroup" }, blockedPeople.map((o) => {
+            const name = o.person.display_name || o.person.handle;
+            return h("tr", { class: "member", role: "row", "data-person": o.person.handle },
+              h("td", { role: "cell" }, name, " ", h("span", { class: "muted" }, "@" + o.person.handle)),
+              h("td", { role: "cell", "data-label": M.t("members.filter.blocked") },
+                M.tn("members.blocked.by", { ago: formatAgo(o.blocked.since), by: M.dom.memberRef(ctx, o.blocked.by) })),
+              h("td", { class: "member-actions", role: "cell", "data-label": M.t("members.col.actions") },
+                keyed("lift-block:" + o.person.handle, h("button", {
+                  type: "button",
+                  class: "small",
+                  onclick: () => act(M.t("members.block.lifting"), M.t("members.block.lifted", { name }),
+                    () => M.api.del(ctx.base + "/outsiders/" + encodeURIComponent(o.person.handle) + "/block"), "blocked"),
+                }, M.t("members.block.lift")))));
+          }))))];
     }
 
     function manage(m, rowId) {
@@ -818,7 +953,7 @@ window.Maity = window.Maity || {};
       parts.push(P.expertPart(m, memberPath));
       if (m.kind === "agent") {
         if (ownAgent(m) && M.preferences && "owner_preferences" in m) parts.push(M.preferences.ownerToggle(ctx, m));
-        parts.push(P.picturePart(m), P.teamForm(m, memberPath), P.credentialsPart(m), P.bridgesPart(m, memberPath), P.pausePart(m, memberPath), P.dormantPart(m, memberPath), P.isolatePart(m, memberPath));
+        parts.push(P.picturePart(m), P.teamForm(m, memberPath), P.credentialsPart(m), P.bridgesPart(m, memberPath), P.pausePart(m, memberPath), P.dormantPart(m, memberPath), P.isolatePart(m, memberPath), blockPart(m));
       }
       parts.push(P.removePart(m, memberPath, self, () => { if (self) M.route.go("/all"); }));
       return h("tr", { class: "member-manage", id: rowId, role: "row" }, h("td", { colspan: "99", role: "cell", class: "form-column" }, parts));
@@ -858,11 +993,13 @@ window.Maity = window.Maity || {};
       // The project's own roles follow the built-in ones, on any base (§2.3).
       let own = M.trust.projectRoles(ctx, (list) => { own = list; fillRoles(); });
       const fillRoles = () => {
-        const wanted = role.value || (draft.role !== undefined ? draft.role : m.role);
+        // A kept project role's member starts on its keep choice (M.trust.currentValue).
+        const current = M.trust.currentValue(m);
+        const wanted = role.value || (draft.role !== undefined ? draft.role : current);
         const proxyOk = trust.value === "admin" && (ctx.isOwner || m.role === "proxy");
         const offered = M.trust.offered(ctx, M.trust.ROLES.filter((r) => r !== "proxy" || proxyOk)).concat(own.map((x) => x.name));
         if (m.role && m.role !== "proxy" && !offered.includes(m.role)) offered.push(m.role);
-        M.trust.fillRoles(role, offered, wanted, offered.includes(m.role) ? m.role : "coder", own);
+        M.trust.fillRoles(role, offered, wanted, offered.includes(m.role) ? current : "coder", own, m);
       };
       const roleHelp = M.trust.roleHint(role);
       fillRoles();
@@ -910,7 +1047,9 @@ window.Maity = window.Maity || {};
           clearErrors();
           const body = {};
           if (trust.value !== m.trust) body.trust = trust.value;
-          if (role.value !== m.role) body.role = role.value;
+          // The keep choice of a kept project role sends nothing; the built-in role of the same
+          // name is a change and is sent (§2.3 "Marketing").
+          if (role.value !== M.trust.currentValue(m) && !M.trust.isKeptValue(role.value)) body.role = role.value;
           const boss = reports.value || null;
           if (boss !== (m.reports_to || null)) {
             if (boss && closesCircle(m, boss)) { fieldFail(reports, "reports", CYCLE()); return; }
@@ -1050,6 +1189,7 @@ window.Maity = window.Maity || {};
       box.checked = mineOnly;
       box.addEventListener("change", () => {
         mineOnly = box.checked;
+        blockedOnly = false; // Only my agents shows members again, never the blocked list under it.
         try { if (mineOnly) window.localStorage.setItem(mineKey, "1"); else window.localStorage.removeItem(mineKey); } catch (err) { /* this browser keeps nothing */ }
         redraw("mine");
       });
@@ -1074,9 +1214,14 @@ window.Maity = window.Maity || {};
       // An outsider reads no presence and no pause (§2.3, OUTSIDE_MEMBER_KEYS): no column for either.
       const seen = M.trust.outsider(ctx) ? [] : [presence];
       const pauses = M.trust.outsider(ctx) ? [] : [paused];
-      append(fresh, mineFilter(), mineOnly ? null : table("human", humans, [role].concat(seen, [joined])),
-        h("div", { class: "members-agents" }, agents.length ? table("agent", agents, [role, owner].concat(seen, [joined], pauses, hasKtw ? [ktw] : []))
-          : [h("h3", { id: "members-agent" }, M.t("members.agents", { count: 0 })), h("p", { class: "muted" }, mineOnly ? M.t("members.filter.mine_none") : M.t("members.agents.none"))]));
+      // Blocked from outside shows the blocked people in place of the members (§3.1).
+      if (blockedOnly) {
+        append(fresh, mineFilter(), blockedFilter(), h("div", { class: "members-blocked" }, blockedTable()));
+      } else {
+        append(fresh, mineFilter(), blockedFilter(), mineOnly ? null : table("human", humans, [role].concat(seen, [joined])),
+          h("div", { class: "members-agents" }, agents.length ? table("agent", agents, [role, owner].concat(seen, [joined], pauses, hasKtw ? [ktw] : []))
+            : [h("h3", { id: "members-agent" }, M.t("members.agents", { count: 0 })), h("p", { class: "muted" }, mineOnly ? M.t("members.filter.mine_none") : M.t("members.agents.none"))]));
+      }
       M.dom.keepImages(box, fresh);
       append(clear(box), Array.from(fresh.childNodes));
     }
@@ -1094,6 +1239,8 @@ window.Maity = window.Maity || {};
       M.trust.writes(ctx) && (ownHere || (ctx.me.kind === "human" && !M.trust.guest(ctx)))
         ? [" ", h("a", { href: ctx.link("agents") }, ownHere ? M.t("members.agents_link.own") : M.t("members.agents_link.add"))] : null),
       status.el, box);
+    // The blocked people for the filter; the members are shown whatever this read answers.
+    await reloadBlocked();
     draw();
     // A member marked by the URL keeps the focus across this redraw.
     const wantedHead = () => { const tr = Array.from(box.querySelectorAll("tr.member")).find((x) => x.getAttribute("data-member") === wanted); return tr && tr.childNodes[0]; };

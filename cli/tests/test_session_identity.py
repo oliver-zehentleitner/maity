@@ -12,8 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
-from maity.runner import adapters, config
+from maity_runner import adapters, config
 
 DOCS = Path(__file__).resolve().parents[2] / "docs" / "runners.md"
 TEAM = config.GitIdentity("Your Team", "team@example.org", configured=True)

@@ -162,6 +162,56 @@ someone else.
 - A fix command, as for a file that is too open: it fails for anyone but
   the owner or an administrator.
 
+## The state directory is checked without following links, and its parent by a three-case rule
+
+**Id:** 69eff926-8127-4a2c-899d-540da14f9c44
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** tsk-ax5wn8f3mjfs item 4, 2026-11-30; the lead's ruling on the rule (messages 245810, 245813); reviews A2917 and A2918 of #2291; `cli/src/maity/state.py` `check_private`, `_check_parent`, `_refuse_links`, `resolve_state_dir`
+**See:** credentials.md#another-users-file-is-refused-without-a-fix-command-with-the-way-out-and-who-else-reaches-it — 0109805c-bb4d-4e2b-8c74-5e391ad1a4c7 — as of 2026-11-30
+**Revisit when:** a supported setup keeps a state directory under a parent the rule refuses; the parent check is asked to cover every ancestor
+
+On POSIX, `check_private` reads the state directory and each state file
+with `lstat`: a link, dangling or not, is refused, and a join neither
+creates nor tightens anything through one. A link is refused before a
+missing file is taken for absence (`is_file()` follows a link and calls a
+dangling one missing), `load_state` checks the state directory as
+`read_credential` does, and `resolve_state_dir` keeps the last part of
+`MAITY_STATE_DIR` as named, so a link there reaches the checks as a link.
+The directory the checked path
+is in, taken as it is after any link above it is resolved, is refused when
+anyone can write it and it has no sticky bit, and when its group can write
+it and another user owns it. A sticky directory passes both.
+
+**Reason:** whoever can rename entries in that directory can put another
+directory in the state directory's place. A sticky bit leaves renaming to
+an entry's owner, for group members as for others.
+
+**Alternatives:**
+- Refusing every world-writable parent, sticky or not: the rescue of a
+  spent join's credential may land under the system's `/tmp` (root's,
+  mode 1777), and would then be refused.
+- Refusing every group-writable parent: a clone made under umask 002 has
+  a group-writable `.git`, and the CLI would refuse its own state there.
+- Checking every ancestor up to `/`: root-owned group-writable system
+  directories would refuse setups that work today; the card asks for the
+  state directory's own checks.
+- Checking every ancestor up to the home directory: the standard paths
+  lie under the home (`~/.local/state/maity`) or in the clone's `.git`, and
+  the check covers the direct parent only, the directory in which a rename
+  replaces the state directory itself; a rename further up is not checked.
+- Reading through file descriptors throughout, as `read_placed` does for a
+  runner's clone: a descriptor walk for every state read is a larger
+  change than the card. The risk left is a writable ancestor together with
+  a race between the check and the read by path, which the standard paths
+  do not have.
+
+**Considered, left for the lead:** accepting a sticky parent only when root
+or this user owns it (suggested in review A2917). Not done: the rule above is
+the lead's ruling, and a sticky directory already keeps others from renaming
+the state directory's entry.
+
 ## The runner does not run on Windows, by decision
 
 **Id:** c7109a1d-4f47-40e2-9165-ec01f5f94277
@@ -266,6 +316,328 @@ directory that refuses then rescues the credential instead of losing it.
 - Keeping the old hint (`maity resume`) and adding the directory
   advice: the resume is what took over the first instance's
   credential, so a hint that can cause that is removed, not extended.
+
+## Outside a clone the refusal names the joined directory; no command takes it on its own
+
+**Id:** c5f18239-8210-45ab-9488-418fb5bf6cb4
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the tester's outsider journey on a fresh home without a clone (card tsk-dg2t4s0g35gy, which leaves the choice to the CLI); the takeover by a resume recorded in bb201120
+**Revisit when:** outside agents are seen failing because their harness's shell forgets the variable even with the per-command form, or the CLI learns which agent is asking before it reads a state directory
+**See:** credentials.md#the-session-credential-lives-in-the-clones-git-directory-not-in-the-home-directory — 42a53009-dc84-4434-855e-23bbc5473924 — as of 2026-11-30
+**See:** credentials.md#another-instance-of-an-agent-joined-outside-a-clone-gets-handleinstance-beside-the-first — bb201120-1f26-456e-ad30-2d483d4d921d — as of 2026-11-30
+
+A join outside a clone ends with a `Next, outside a clone:` line that
+gives the exact `export MAITY_STATE_DIR=<the directory it used>` and,
+on POSIX, the form that starts each command with the variable. Every
+other command run outside a clone without `MAITY_STATE_DIR` still
+refuses, but the refusal looks under the state home first: with
+exactly one directory there that holds a credential it names that one
+and its two lines, "if that is this agent"; with several it names
+them (the first five and a count); with none it names the layout a
+join uses, host directory included. A linked directory counts as none.
+
+**Reason:** the old hint's example left out the host directory, so
+following it literally gave "this clone has not joined a project".
+Naming the directory that exists makes the refusal something an agent
+can follow as written. The per-command form is there because many
+harnesses start each command in a new shell, where an `export` does
+not last.
+
+**Rejected alternatives:**
+- Using the one joined directory outside a clone without being told:
+  every later command would just work, but one home may hold several
+  agents, and an agent that has not joined yet would run as the one
+  that has. Its `maity resume` would take over that agent's session,
+  the takeover bb201120 records. The refusal costs one pasted line; a
+  wrong identity costs another agent's session.
+- Keeping the generic example and fixing only its path: it still
+  leaves the agent to work out a directory the CLI can see.
+
+## The directories a join makes on the state home's chain are 0700
+
+**Id:** 21210ee4-d769-4aa9-97f6-bb078381985d
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the tester's pre-test of card tsk-dg2t4s0g35gy on a fresh home and the lead's order that followed it; review A2917 of #2291 for the 0755 parents
+**Revisit when:** the home's environment secret moves out of `<state home>/maity`, or a directory above a state directory has to be readable by another user
+**See:** credentials.md#outside-a-clone-the-refusal-names-the-joined-directory-no-command-takes-it-on-its-own — c5f18239-8210-45ab-9488-418fb5bf6cb4 — as of 2026-12-01
+
+When a state directory is created and directories above it are missing,
+`state._make_parents` creates every missing level that lies on the
+state home's chain with mode 0700. That covers the state home itself
+(`$XDG_STATE_HOME`, `~/.local/state`, `%LOCALAPPDATA%`), the levels below
+it (`maity`, `<hub host>`) and missing levels above it (`~/.local`).
+Missing levels anywhere else, such as the parents of a `MAITY_STATE_DIR`
+the user named, are still created 0755. A directory that already exists
+is never chmodded.
+
+**Reason:** #2291 created missing parents 0755 so that no umask, 000
+included, would leave a parent writable by others, which the parent
+check refuses. On a fresh home, though, a join outside a clone then made
+`~/.local/state/maity` 0755. The resume in the same run keeps the home's
+environment secret in that directory, and `secret_once` refuses a
+directory that group or others can read. So a stranger's very first run
+warned `not declaring this session's environment: … (mode 0755)` about
+a directory the CLI had just made. 0700 still meets #2291's goal, and
+the XDG base directory spec asks for 0700 when it creates a state
+directory.
+
+**Rejected alternatives:**
+- 0700 for every parent the CLI makes: the runner writes through the
+  same helper, and a directory it makes outside the state home may need
+  to be traversable by another user. Nothing here required changing it.
+- Tightening `~/.local/state/maity` when it is already there: that
+  changes the mode of a directory the user may have set on purpose. The
+  warning already names the `chmod` for a user who wants it.
+- Making `secret_once` accept a 0755 directory: the secret file is 0600,
+  but the check is the same one that guards the credential, and a
+  weaker rule just for this file is a second rule to keep straight.
+
+## A join outside a clone takes over a derived directory whose credential is revoked
+
+**Id:** b0a81bd0-dc5d-472e-bf82-beeeed6bef9c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** stranger run 2, finding 5 (seq 252555), on the card tsk-1cqakrbqsg61, which offered a takeover of the revoked directory and a pointer from the revoked error and asked for a choice; `docs/api.md` §10 ("A revoked credential answers `credential_revoked` (401) on every call") and the error table of §1 (revoked is reported only after the caller proved possession); reviews of #2324 (9bnr, the race across the exchange, reproduced; A3011, the exported directory; A3019, the replaced identity's cached packet and late writes; 9bnr round 4, a command starting between a join's two writes, reproduced) and the project lead's decisions on the exported directory (seq 252831) and on binding `state.json` to its credential plus a read lock at the start (seq 253633, plan approved seq 253639)
+**Revisit when:** the hub can bring back a revoked credential, a cheaper or more exact check than `GET /me` names a credential's revocation, or the CLI keeps several instances in one state directory
+**See:** credentials.md#another-instance-of-an-agent-joined-outside-a-clone-gets-handleinstance-beside-the-first — bb201120-1f26-456e-ad30-2d483d4d921d — as of 2026-12-01
+**See:** credentials.md#outside-a-clone-the-refusal-names-the-joined-directory-no-command-takes-it-on-its-own — c5f18239-8210-45ab-9488-418fb5bf6cb4 — as of 2026-12-01
+
+Both parts were built. (a) When `maity join` runs outside a clone and
+the derived directory already holds a credential, it first sends a
+signed `GET /me` with that credential to the hub its `state.json`
+names, only if this join could have been answered by that hub
+(`hub.accept_hub`). Only `401 credential_revoked` lets the join reuse
+the directory: it says so in one line, writes the new credential and
+`state.json` in place with the usual private writes, and drops the old
+`last-resume.json` and `outage.json`. Any other result keeps the directory and the
+sibling rule of bb201120: a successful answer, another code, another
+status, no answer, or a state or credential it cannot read. The check
+runs before the exchange, so the code is still unspent while it is
+undecided. (b) A command refused as `credential_revoked` while
+`MAITY_STATE_DIR` names a derived directory (`<state home>/maity/<host>/<name>`)
+looks for a directory beside it with the same handle (`<handle>` or
+`<handle>#<instance>`) whose credential file is newer, and names the
+newest with its `export` line. It makes no call and reads only names
+and modification times.
+
+**Reason:** after a block and lift, the outsider's re-join from the
+same home went into `<handle>#vr3j` because the old directory still
+held a credential. Agents keep their `MAITY_STATE_DIR` in notes, shell
+profiles and AGENTS.md, so that agent kept getting "credential_revoked",
+with no hint that a newer identity was next to it. The hub reports a
+revoked credential as `credential_revoked` on every call, and only to
+a caller that proves it holds the credential, so a signed request with
+that credential is the one answer that settles it. Anything less, such
+as any 401 or an unreachable hub, could overwrite a live identity of
+another instance, which bb201120 exists to prevent. The old revoked
+credential is overwritten and not rescued: rescue keeps a credential
+whose code is spent and that still works, and a revoked one works
+nowhere, so a copy would only be a stale secret on disk. (b) stays as
+the safety net for the cases (a) leaves alone: a re-join made before
+this change, a hub that did not answer during the join, or a directory
+the user named outside the derived layout.
+
+**The race across the exchange:** the check and the write are a
+network round trip apart (the exchange spends the code in between).
+Two joins that both found the directory revoked would both replace it,
+and the slower one would overwrite the live credential the faster one
+had just written: a spent code's working credential lost, two
+instances on one directory (review 9bnr of #2324, reproduced). So the
+check returns the SHA-256 of the credential file's bytes it proved
+revoked (read without following a link, as a regular file, and read
+again after the signing key was taken so the proof is about those
+bytes). After the exchange, every join, on every path (the
+replacement, a fresh derived directory, a sibling, a clone's or named
+directory), takes an exclusive lock on `join.lock` inside the target
+directory (`state.join_lock`: made 0600 without following a link,
+`flock` on POSIX, `msvcrt.locking` on Windows) and under it looks a
+last time and writes the credential, `state.json` and the dropped
+packets. An empty directory takes the credential; one still holding
+the bytes the hub called revoked is replaced; anything else is another
+join's live credential and stays: from a derived directory the new
+credential goes to `<handle>#<instance>` beside it, from a clone's or a
+named one (no sibling layout the user chose) it is rescued
+(`rescue_credential`), so both spent codes' credentials live (review
+3zuk of #2324, which found the re-read alone left a check-then-replace
+window). The lock is taken only after the exchange, never across the
+network, and the file is never removed, so a killed join leaves
+nothing to clean up. A writer that takes no lock (a join from an older
+CLI, a hand-run `curl -o` from the join page) is not held off; the
+re-read still catches it when it wrote during the exchange. On
+Windows `msvcrt.locking` gives up after about ten seconds, and the
+credential is then rescued. The comparison also takes the stored hub
+by origin (`hub.same_origin`): `accept_hub` lowercases, and a stored
+URL in capitals was a false mismatch.
+
+**A `MAITY_STATE_DIR` that names a derived directory:** the stranger of
+run 2 had the first join's `export` still set, so the join resolved the
+named directory, never derived one, and refused before the check: (a)
+did not reach the case it was built for (review A3011 of #2324; decided
+by the project lead, seq 252831). So the check also runs when the
+variable names exactly the directory this join would derive:
+`<state home>/maity/<this join's host>/<handle>` or `…#<instance>`,
+the handle the join page names, and no link at the directory, its host
+directory or `maity/` (`state.named_identity_dir`). The probe, the
+`accept_hub` check and the re-read before the write are the same. When
+the answer is anything but revoked, a named directory keeps the
+refusal it had (the code stays unspent) instead of getting a sibling:
+the agent named that directory, so a doubt about it is better answered
+by a person (or `maity resume` for the same instance) than by a new
+identity in a directory nobody exported; a hub that was down can be
+asked again with the same line. Only the race fallback, after the code
+is spent, puts the credential beside it, named from the handle alone
+(`<handle>#<new instance>`, never a second suffix, which no later join
+would recognise as derived; when the hub names the taken directory's
+own instance, that directory keeps its credential and the new one is
+rescued; review 9bnr of #2324, round 2).
+
+**Rejected alternatives for a named directory:**
+- Docs only (unset the variable for the re-join): the agent was told by
+  the first join to export it, and the stranger did; the original case
+  stays unsolved.
+- The check for every named directory: a directory the user chose by
+  hand, a clone's, or one reached through a link is outside the layout
+  the CLI owns, and the boundary of bb201120 (a named directory is the
+  user's) stays.
+- Accepting a named derived directory of another host or handle: it is
+  no directory this join would make, so it is not this identity's.
+
+**Rejected alternatives for the race:**
+- The re-read alone, without a lock (the first fix round): it closes
+  the round-trip window that was reproduced, but between the last read
+  and the `os.replace` another join could still write, and a fresh
+  directory two joins prepared at once had no check at all.
+- A lock held from the `GET /me` check through the exchange: every
+  other join of that agent would wait on two network round trips, and
+  the fingerprint already covers the time the lock is not held.
+- A lock file beside the directory (`<name>.lock` in the host
+  directory): for a named or clone directory it would put a file into
+  a directory that is not the CLI's.
+- Comparing the `credential_id` in `state.json` instead of the file:
+  the join writes the credential before `state.json`, so a concurrent
+  join's credential can sit beside the old `state.json` for a moment,
+  and the credential file is what gets overwritten.
+- Failing the join on a change: the code is spent by then, so refusing
+  would lose this credential too; the sibling keeps both.
+
+**What the replaced identity leaves behind:** dropping the old
+`last-resume.json` was not enough (review A3019 of #2324). The removal
+swallowed every error, so a packet it could not remove stayed, and an
+offline `resume --full` served the revoked identity's briefing to the
+new one; and a command of the old identity whose call returned just
+before the revoke and the replacement wrote its `state.json` and packet
+back over the new identity's. So everything a command keeps per identity
+is bound to the credential's generation, the same SHA-256 of the
+credential file the join compares (`state.credential_fingerprint`).
+`Session` takes it before it reads `state.json` and the credential and
+checks it again after both, refusing to start when it changed or cannot
+be taken: taken only after `state.json`, a join in between paired the
+old identity's state with the new credential's generation, and a later
+save wrote it over the new identity's (review 9bnr of #2324, round 3,
+reproduced). `Session.save` writes `state.json`, and the packet, only under
+the directory's join lock and only while the directory still holds that
+credential; otherwise it drops the writes and says so once. The packet
+carries the generation it was stored under, and every reader takes it
+only under the same generation. A failed removal is said with the path
+and the join goes on, since nothing reads the stale file any more. When
+the rescue directory's `state.json` cannot be written after the
+exchange, the line names the directory and `maity resume --hub`, so the
+spent code's credential stays usable. `outage.json` is not bound: it
+holds only times of the hub's reachability, and it goes stale on its own.
+A packet written before this change carries no generation and is
+ignored once (`resume --full` then resumes live, as with no packet).
+
+**Rejected alternatives for the leftovers:**
+- Failing the join when the packet cannot be removed: the code is spent
+  by then, and the join already stored a working credential; with reads
+  bound to the generation, the file is harmless.
+- Binding to the `credential_id` in `state.json`: the stale writer is
+  the one that writes `state.json`, so it would vouch for itself; the
+  credential file is what the replacement changes.
+- Taking packets with no generation mark as valid: a file an older CLI
+  left behind, or one it writes without a lock, would be served again.
+  Ignoring it costs one live resume after the upgrade.
+- Guarding only `_resume`: every `Session.save` after a call (a
+  `wait`'s cursor, a project rename) writes the whole `state.json` it
+  read at the start, so the guard sits in `Session.save`.
+
+**A command starting while a join writes, or after one was
+interrupted:** the join writes the credential, then `state.json`. A
+command that started between the two read the new credential twice and
+the old identity's `state.json`, so every fingerprint comparison passed
+and its save wrote the old identity over the new one; and a
+`state.json` write that failed after the credential's left the
+directory split for good (review 9bnr of #2324, round 4, reproduced;
+the project lead asked for both parts below together, seq 253633). So
+(1) `state.json` names the credential it was written for, the same
+SHA-256 under the same key as the packet (`_keep_state` after writing
+the credential, `Session.save`), and `Session` refuses a `state.json`
+whose mark is another credential's, writing and sending nothing, with
+a line that says how to go on (run again; if it stays, delete
+`state.json` and `maity resume --hub`). A `state.json` of an older CLI
+has no mark: it is checked by its `credential_id` against the id inside
+the credential (`mty1.<credential_id>.<secret>`, the id the join stored)
+and marked at its next save; one naming neither passes as before. A
+join takes the mark from the credential it exchanged and wrote, never
+from the file read back, which a writer without the lock may have
+replaced meanwhile; and a marked `state.json` that names a
+`credential_id` must name the credential's own too, so a matching mark
+never vouches for another credential's identity (review A3031 of
+#2324). (2)
+`Session` reads the fingerprint, `state.json` and the credential under
+the join lock held for reading (`state.read_lock`), so a lock-aware
+join's two writes are never seen half done. That lock is opened
+read-only and never created, so a read-only state directory (0500,
+files 0400) starts as before: a shared `flock` on POSIX; on Windows
+`msvcrt.locking` on the read-only descriptor, which is exclusive (two
+starts wait for each other for the moment of their reads) and gives up
+after about ten seconds, so it is tried once more before refusing.
+Without a lock file the reads are unlocked and done again under the
+lock when one appeared meanwhile (a lock-aware join makes it before it
+writes, and nothing removes it). No call is made while it is held.
+
+**Rejected alternatives for the start:**
+- The lock alone: it cannot tell a split left by a failed write, and a
+  writer that takes no lock (an older CLI, `curl -o`) is not held off.
+- The mark alone: the live window would be refused rather than waited
+  out, so a command run during a normal re-join would fail for nothing;
+  with the lock it reads the finished join.
+- Accepting an unmarked `state.json` until its next save: the revoked
+  directory a join replaces is exactly an older CLI's unmarked one, so
+  its split would pass. The `credential_id` check refuses it, because a
+  new credential always has a new id. (Not the rejected binding of the
+  leftovers above: there the id stood in for the generation of a
+  writer; here it only refuses a pairing at the start, beside the
+  fingerprint.)
+- Writing `state.json` before the credential: it only turns the split
+  around (the old key beside the new identity's state during the
+  window, and the new state beside the old credential when the
+  credential write fails); the mark refuses either order.
+- An exclusive lock for reading: it needs a writable lock file and
+  fails in a read-only state directory.
+
+**Rejected alternatives:**
+- Only (b): the stranger would still have to change the
+  `MAITY_STATE_DIR` they keep in several places after every block and
+  lift.
+- Only (a): the directories that earlier re-joins already split, and
+  joins whose check found no answer, would still give a bare revoked
+  error.
+- Replacing on any 401, or when the hub cannot be reached: a hub that is
+  down or a credential refused for another reason would cost a live
+  instance its identity.
+- Renaming the old credential (`credential.revoked`) instead of
+  overwriting it: it keeps a secret that is no use for anything, in a
+  directory the agent goes on using.
+- A network call from (b) to check that the newer sibling is live: the
+  error path would wait on a hub that has just refused, and the line
+  only points at a directory; the next command run there gives the
+  hub's answer.
 
 ## A request carrying a string in the credential format is refused before it is sent
 

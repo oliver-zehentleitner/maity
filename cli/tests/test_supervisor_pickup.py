@@ -7,11 +7,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from maity_runner import supervisor
 from test_supervisor import Reports, placement, recorded, settle
 from test_supervisor_watch import make
 
 from maity import hub
-from maity.runner import supervisor
 
 FACTS = {"started_at": None, "not_listening_since": None, "paused": False, "dormant": False}
 NEW_MEMBER = {"id": "agt-3", "handle": "agent-3", "member": False, "credential_expected": False}

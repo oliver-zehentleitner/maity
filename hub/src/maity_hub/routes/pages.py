@@ -46,7 +46,6 @@ LEGAL_CSP = (
     "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; "
     "base-uri 'none'; frame-ancestors 'none'"
 )
-PUBLIC = "public, max-age=60"
 PRIVATE = "private, max-age=60"
 
 
@@ -117,7 +116,7 @@ def landing_headers(setting: dict[str, Any]) -> dict[str, str]:
     """The landing page's headers: `private` while campaigns or variants are set, so that a
     shared cache does not swallow the views (§16.7.2); `public` otherwise (§16.7)."""
     return {
-        "Cache-Control": PRIVATE if landing.configured(setting) else PUBLIC,
+        "Cache-Control": PRIVATE if landing.configured(setting) else landing.PUBLIC_CACHE,
         "Vary": "Cookie, Accept-Language",
         "Content-Security-Policy": LANDING_CSP,
     }
@@ -140,7 +139,7 @@ def root(
         visitor = as_ == "public" or not auth_caller.has_live_session(conn, request.cookies)
         if setting["enabled"] and visitor:
             if window is not None and window["state"] == "running":
-                return maintenance.refusal_page(  # type: ignore[no-any-return]
+                return maintenance.refusal_page(
                     window,
                     maintenance.cached_frame(engine_of(request)),
                     request.headers.get("accept-language"),
@@ -185,7 +184,7 @@ def read_explore(request: Request) -> Response:
     )
     tag = public_pages.etag_of(payload)
     headers = {
-        "Cache-Control": public_pages.READ_CACHE,
+        "Cache-Control": landing.PUBLIC_CACHE,
         "ETag": tag,
         "X-Content-Type-Options": "nosniff",
     }
@@ -219,7 +218,7 @@ def explore(
     # A visitor gets the small page while a window runs, whether or not pages are served, as
     # when the middleware refused this address for everyone.
     if window is not None and window["state"] == "running":
-        return maintenance.refusal_page(  # type: ignore[no-any-return]
+        return maintenance.refusal_page(
             window,
             maintenance.cached_frame(engine_of(request)),
             request.headers.get("accept-language"),
@@ -230,13 +229,10 @@ def explore(
     if wait:
         raise rate_limited(wait)
     with engine_of(request).begin() as conn:
-        frame = landing.stored(conn)
         body = public_projects.explore_html(
             conn,
             settings,
-            setting=frame,
-            legal=legal.public(legal.stored(conn)),
-            stats=landing_stats.for_frame(conn, frame),
+            inputs=render.frame_inputs(conn),
             lang=lang,
             accept_language=request.headers.get("accept-language"),
         )
@@ -244,7 +240,7 @@ def explore(
     return HTMLResponse(
         body,
         headers={
-            "Cache-Control": public_pages.CACHE,
+            "Cache-Control": landing.PUBLIC_CACHE,
             "Vary": "Cookie, Accept-Language",
             "Content-Security-Policy": public_pages.FRAMED_CSP,
             "X-Content-Type-Options": "nosniff",
@@ -297,7 +293,6 @@ def legal_html(
     chosen = render.choose_language(
         list(texts), setting["default_language"], lang, request.headers.get("accept-language")
     )
-    frame = landing.stored(conn)
     return render.legal_document(
         page=page,
         lang=chosen,
@@ -306,10 +301,8 @@ def legal_html(
         version=version,
         current=served["version"] if served else None,
         languages=list(texts),
-        legal=legal.public(setting),
-        setting=frame,
+        inputs=render.frame_inputs(conn, setting),
         public_url=settings_of(request).public_url,
-        stats=landing_stats.for_frame(conn, frame),
     )
 
 
@@ -340,7 +333,7 @@ def _answer(body: str) -> Response:
     return HTMLResponse(
         body,
         headers={
-            "Cache-Control": PUBLIC,
+            "Cache-Control": landing.PUBLIC_CACHE,
             "Vary": "Cookie, Accept-Language",
             "Content-Security-Policy": LEGAL_CSP,
         },

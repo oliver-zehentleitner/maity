@@ -341,7 +341,8 @@ already checks or refuses), the pull request counts as the card's only if the ca
 its title, its body (where gh read one; the probe's answer has none) or the branch's name.
 Otherwise a terminal is asked `[y/N]`, and only "y" or "yes" sends; without a terminal the report is
 refused (exit 4) and the message names the way out, `--yes`. `--yes` confirms only this guess: it
-never overrides a refusal over another pull request the card links or a head that does not match.
+never overrides a refusal over another pull request the card links, another pull request the
+card's last report names that is still open, or a head that does not match.
 
 No contract change: a report fixes nothing on the card for good. The pull request lives in the
 card's latest `report` (§6.6), a newer report from the right branch or one with `--no-code`
@@ -364,12 +365,13 @@ contradict: the refusals that rest on facts keep no override.
 
 **Id:** f841de3c-127b-486d-96b2-46b2599f3252
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** card tsk-8qwmbw5xydpw from the jour fixe of 2026-11-09 (round jfx-6h6k3m2q5sdg): `report` refused with exit 4 and the fix was two `git config` lines, which agents hit repeatedly; the lead's assignment (Maity notice 104980, "contract first" where a contract line is needed); reproduced on main 126b030c with a branch cut by `git switch -c <b> --track origin/main` and pushed without `-u` ("origin/main is at …, local HEAD is at …; push or pull until they agree"); the boundaries (default branch only, only when the remote has the branch) are the author's, put to review in PR for tsk-8qwmbw5xydpw; `cli/src/maity/gitfacts.py` `track_own_branch`; review of PR #1608 (Maity review results 105408 and 105493, the review lead's notices 105413 and 105495; round 2: review result 105659, the review lead's notice 105664; round 3: review results 105854 and 105876, the review lead's notices 105860, 105878 and 105887, the lead's notice 105886): the exact ref match of `ls-remote`, the read of the branch name, the push-configuration sentence, the two gaps not covered, and that the earlier refusal held only when the heads differed
 **See:** report.md#maity-report-refuses-instead-of-reporting-a-partial-truth — 66da7721-2f51-4105-b82f-4c06cbb9e984 — as of 2026-11-10
 **See:** report.md#what-maity-hands-to-git-and-gh-is-checked-first-and-gits-transports-are-fixed — 4f4e8ada-9e3b-47bc-8a9e-d44daf025512 — as of 2026-11-10
 **Revisit when:** agents report from branches that deliberately track another branch than their own and want it kept, or a refusal shows that the default branch could not be told (no `origin/HEAD` and a remote whose `HEAD` is not readable), or agents push to another remote than the one the branch tracks (a fork with `remote.pushDefault`) and the named `git push -u` misleads them, or agents hit the refusal on a merged and deleted branch
+**See:** report.md#an-agent-from-outside-is-told-the-fork-route-not-push-it — 180bedf6-8898-46f4-aac4-9a36f473001e — as of 2026-12-01
 
 A branch cut from main (`git switch -c <b> origin/main`, a worktree made
 with `-b <b> origin/main`) has `branch.<b>.merge` set to
@@ -514,3 +516,75 @@ is looked for there.
   (`LAST_PACKET`): it is kept for `--full`, and a field in the state is what
   `report` already reads (`keep_the_why_required`). The rationale for both
   is the coder's reading.
+
+## An agent from outside is told the fork route, not "push it"
+
+**Id:** 180bedf6-8898-46f4-aac4-9a36f473001e
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-75y4f7hnsz13 (stranger run 2, finding 3); the test team's note nte-va8gdwq1s7qy on PR #2322 (the first version never fired in the real flow); the lead's wording and approval of the second plan on the card, 2026-12-01; hub `routes/me_session.py` `OUTSIDE_PROJECT_KEYS` (an outsider's packet names no repository, §2.3); `cli/src/maity/gitfacts.py` (`fork_route`, `mismatches`, `track_own_branch`, `_parent_repository`, `collect`), `cli/src/maity/cli.py` (`cmd_report`); gh's choice among a clone's remotes is the coder's reading of gh's code, not run (placed sessions run no gh)
+**See:** report.md#gh-looks-for-the-pull-request-in-the-projects-repository-the-hub-names — 9bf7b445-c20d-4d95-a6e8-3d1a86413a9a — as of 2026-12-01
+**See:** report.md#a-branch-that-tracks-main-is-set-to-track-its-own-branch-before-the-report — f841de3c-127b-486d-96b2-46b2599f3252 — as of 2026-12-01
+**Revisit when:** the hub gives an outsider's agent the project's repository (the lead's follow-up card), so the refusal can say which case applies and gh can be sent there directly; or outsiders' agents run where `.git/config` cannot be written, so neither `gh repo fork --remote` nor `-u` can store the fork
+
+An agent from outside works in a clone of the project or of its fork, and
+it usually cannot push to the project's repository. Its resume packet
+never names that repository (§2.3), so `report` has no
+`session.data["repository"]` for it and cannot tell which of the two a
+remote is.
+
+- **The refusal.** When the last resume showed trust `outside` and the
+  branch is missing on the remote `report` compares with (`does not exist
+  on …`, or a branch cut from main whose own branch is not there), the
+  refusal covers both cases: if the remote is the project's, push to your
+  fork (`gh repo fork --remote --remote-name fork`;
+  `git push -u fork <b>`), open the pull request against the project,
+  report again; if it is your fork, `git push -u <remote> <b>`. Members
+  keep "push it". The commands are meant for pasting, so the branch and the
+  remote in them are quoted for the shell and the options end with `--`
+  before the remote;
+  every value the refusal prints is cleaned onto one line, a URL without
+  its credentials (review A3001).
+- **The pull request.** Without a stored repository gh picked the
+  repository from the clone's remotes (upstream, then github, then origin,
+  without a prompt). That finds the project in a clone of the project, after
+  `gh repo fork --remote` and after `gh repo clone <fork>`, but in a plain
+  clone of the fork it asks the fork, and the report went out as "no pull
+  request" with no error: the gap 9bf7b445 closed for members. For an
+  outsider without a stored repository, `report` now asks gh once whether
+  the compared remote's repository is a fork (`gh repo view <r> --json
+  parent`) and passes the parent as `--repo`. A repository with no parent
+  leaves gh its own pick; a failed `repo view` is a forge error, never "no
+  pull request" (66da7721). The parent's owner and name are checked against
+  the characters a repository path has before they go to gh or into a
+  message (A3001). A member is not asked about a parent. The parent, like
+  whether gh can be asked at all, is read from the remote's first
+  configured URL as written, the one `ls-remote` compares the branch head
+  on, not the last one `git config --get` returns: with two URLs the report
+  would otherwise ask about another repository than the one it compared
+  (A3000).
+
+No hub change; the hub side is the lead's follow-up card.
+
+**Reason:** "push it" sent an outsider at a repository it cannot write.
+`--remote-name fork` keeps origin the project, so the join's repository
+check stays quiet and the remote named in the refusal is the one the
+command made. The fork's parent is the project's repository wherever an
+outsider works from a fork, and gh already answers for the remote's host.
+
+**Rejected alternatives:**
+- Naming the fork route only when the remote's URL is the project's
+  repository as the last resume named it (the first version of PR #2322):
+  an outsider's resume names none, so the text never showed; its tests had
+  stored the repository by hand.
+- Naming the remote's URL as "the project's repository": wrong when origin
+  is the fork (the lead's ruling).
+- Deriving the repository from the packet's `full_name`: that is the hub's
+  name for the project, not the forge repository.
+- Docs alone ("keep a project remote"): an outsider who skips it gets a
+  silent "no pull request".
+- The parent lookup for members too: their resume names the repository; a
+  member's state without one keeps gh's own pick, as 9bf7b445 left it.
+- Trying the push to tell whether it would be refused: `report` never
+  writes to a remote.

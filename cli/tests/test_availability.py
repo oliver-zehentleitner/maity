@@ -11,11 +11,12 @@ from typing import Any
 
 import fakehub
 import pytest
+from maity_runner import adapters
 from test_onboarding import packet
 from test_supervisor import placement, recorded, settle, world  # noqa: F401
 
 from maity import cli, onboarding
-from maity.runner import adapters, loop
+from maity.runner import loop
 
 # --- maity limit -------------------------------------------------------------------------------
 
