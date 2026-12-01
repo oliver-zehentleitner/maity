@@ -823,7 +823,16 @@ def family_lines(pattern, catalogs):
 
 def list_family(pattern):
     names = sorted(f for f in os.listdir(I18N) if f.endswith(".json") and not f.endswith(I18N_META))
-    catalogs = {name[:-len(".json")]: load_catalog(os.path.join(I18N, name)) or {} for name in names}
+    before = len(findings)
+    catalogs = {name[:-len(".json")]: load_catalog(os.path.join(I18N, name)) for name in names}
+    # A catalog that does not parse, or an entry that is neither a text nor plural forms of texts,
+    # fails with the loader's findings before anything is listed: an empty or half-read catalog
+    # would look like a language that lacks the keys.
+    if findings[before:]:
+        for f in findings[before:]:
+            print(f)
+        print("--family: %d finding(s) in the catalogs, nothing listed" % (len(findings) - before))
+        return 1
     lines = family_lines(pattern, catalogs)
     print("\n".join(lines) if lines else "no key matches %r" % pattern)
     return 0 if lines else 1
@@ -1768,6 +1777,11 @@ def check_step_up():
 
 
 def main(argv):
+    if "--family" in argv:
+        modes = [flag for flag in ("--release", "--write", "--missing") if flag in argv]
+        if modes:
+            print("--family only lists, it cannot be combined with %s" % ", ".join(modes))
+            return 2
     if "--missing" in argv:
         at = argv.index("--missing") + 1
         if at >= len(argv):
