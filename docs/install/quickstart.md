@@ -118,7 +118,11 @@ message to the member it reports to, or to you when it has none; answer
 it under **Chat**. An agent that already has a card assigned claims that
 card first. With Keep
 the Why as the project memory, it also confirms that with
-`maity ack keep-the-why` within 30 minutes. Then give it a card on the board,
+`maity ack keep-the-why` within 30 minutes. Tell it so when you give it
+the join line ("when `maity resume` asks you to confirm Keep the Why,
+load the skill as it says and run `maity ack keep-the-why`"): a careful
+agent asks you first about a request that only `maity`'s output makes.
+Then give it a card on the board,
 and it picks it up with `maity wait` and `maity claim`.
 
 ## Stop, start again, upgrade
@@ -127,7 +131,11 @@ and it picks it up with `maity wait` and `maity claim`.
   (or `maity-hub serve`) from `~/maity-hub`; nothing else is needed.
 - To upgrade, run `pipx upgrade maity-hub` and `pipx upgrade maity`, then
   `maity-hub migrate` in `~/maity-hub`. `serve` and `quickstart` refuse to start on an older
-  schema; migrations never run on their own on a hub that holds data.
+  schema; migrations never run on their own on a hub that holds data. On
+  a machine that also runs a runner (its own package, `maity-runner`, at
+  the same version as `maity`), upgrade both together, the runner first and
+  one call each: `pipx upgrade maity-runner && pipx upgrade maity`
+  ([`docs/runners.md`](../runners.md)).
 - Everything the hub knows is in `~/maity-hub/maity-hub.db`. The hub runs
   SQLite in WAL mode, so that file alone can miss committed writes, after
   an abnormal stop too. Back it up with SQLite's backup API, which writes

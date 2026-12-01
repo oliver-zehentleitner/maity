@@ -50,7 +50,7 @@ from maity_hub.auth.caller import Caller
 from maity_hub.cards import CLOSED
 from maity_hub.db import read_transaction
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of, settings_of
-from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
+from maity_hub.errors import ApiError, envelope, forbidden, humans_only, invalid, not_found
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.ids import new_id
 from maity_hub.jourfixe import triage as jour_fixe_triage
@@ -431,10 +431,23 @@ def _view(conn: Connection, row: Any, known: _Known) -> dict[str, Any]:
     task = _task(known, row.task_id)
     if row.personal and row.status != "open" and row.task_snapshot is not None:
         task = row.task_snapshot  # the card as it was when the request closed (§7)
+    title, task_id, claim_notice = row.title, row.task_id, row.claim_notice
+    if claim_notice is not None:
+        # A claim request's notice shows its recipient only what it reads now (§6.5).
+        from maity_hub import claim_requests
+
+        shown = claim_requests.shown_notice(conn, row)
+        title, claim_notice = shown["title"], shown["claim_notice"]
+        if not shown["readable"]:
+            task, task_id = None, None
+        elif not (row.status != "open" and row.task_snapshot is not None):
+            # The live card as read with the decision (`_notice_card`); a closed notice keeps
+            # its snapshot's content.
+            task = {**(task or {}), **shown["task"]}
     return {
         "id": row.id,
         "class": klass(row),
-        "title": row.title,
+        "title": title,
         "summary": row.summary,
         "tried": row.tried,
         "mentions": row.mentions or [],
@@ -444,7 +457,7 @@ def _view(conn: Connection, row: Any, known: _Known) -> dict[str, Any]:
         "to": _to(known, row),
         "asked_by": _asker(known, row),
         "on_behalf_of": _person(known, row.on_behalf_of, None),
-        "task_id": row.task_id,
+        "task_id": task_id,
         "task": task,
         "while_open": row.while_open,
         "needs_in_session": _with_avatar(known, row),
@@ -465,6 +478,9 @@ def _view(conn: Connection, row: Any, known: _Known) -> dict[str, Any]:
         "held": list(row.held or []),  # the agents `to` reached without their owner's yes
         "action": _action_view(row),
         "report": _report_view(known, row),  # set by the hub only (§16.8)
+        # An outsider's claim request (§6.5): the lapse's decision and the owner's notice.
+        "claim_request_id": row.claim_request_id,
+        "claim_notice": claim_notice,
     }
 
 
@@ -983,6 +999,12 @@ def _snapshot(conn: Connection, row: Any) -> dict[str, Any]:
         return {}
     if row.task_id is None:
         return {"task_snapshot": None}
+    if row.claim_notice is not None:
+        from maity_hub import claim_requests
+
+        # The card read with its recipient's decision, in one statement (`_notice_card`).
+        shown = claim_requests.shown_notice(conn, row)
+        return {"task_snapshot": shown["task"]}  # None for a card it does not read
     card = conn.execute(
         select(t.card.c.id, t.card.c.title, t.card.c.status).where(t.card.c.id == row.task_id)
     ).one()
@@ -1983,12 +2005,19 @@ def _check_answer(row: Any, body: AnswerIn) -> None:
     """One of reply_id, text, talk; text may go with reply_id or with talk, and talk is never
     with reply_id (§7); a reply it offers."""
     given = {k for k in ("reply_id", "text", "talk") if getattr(body, k) is not None}
+    rule = proposals.answerer(row)
+    if (
+        rule is not None
+        and rule.replies_only
+        and given
+        and ("talk" in given or body.reply_id is None)
+    ):
+        raise invalid({"reply_id": "unknown"}, "this request is answered with one of its replies")
     if not given or {"talk", "reply_id"} <= given:
         raise invalid({"answer": "reply_id_or_text_or_talk"})
     reply_ids = {r["id"] for r in replies(klass(row), row.options, action=row.action is not None)}
     if body.reply_id is not None and body.reply_id not in reply_ids:
         raise invalid({"reply_id": "not_a_reply"})
-    rule = proposals.answerer(row)
     if rule is not None and rule.reply_required and body.reply_id is None:
         raise invalid({"reply_id": "required"}, "this request is answered with one of its replies")
     edits = body.markdown is not None or body.base_version is not None
@@ -2080,6 +2109,52 @@ def _step_up_for_a_transfer(
         second_factor.require_step_up(conn, settings_of(request), caller)
 
 
+def _answer_writes(
+    conn: Connection,
+    request: Request,
+    caller: Caller,
+    mine: Membership,
+    row: Any,
+    body: AnswerIn,
+    stored: dict[str, Any],
+    now: Any,
+) -> Any:
+    """An answer's writes: the request answered, what it unblocks, and the settlement of its
+    placement, its proposal kind and its jour fixe proposal. Returns what `_unblock` moved."""
+    done = conn.execute(
+        update(t.request)
+        .where(t.request.c.id == row.id, t.request.c.status == "open")
+        .values(
+            status="answered",
+            answer=stored,
+            answered_by=mine.id,
+            answered_at=now,
+            changed_by_credential=caller.credential_id,
+            changed_via=caller.via,
+        )
+    ).rowcount
+    if done != 1:
+        _refuse_unless_open(_row(conn, row.id))
+    moved = _unblock(conn, row)
+    # A consent for a placement: `go` approves, any other answer refuses (§15.6).
+    outcome = "go" if body.reply_id == "go" else "no"
+    placements.settle(conn, row, outcome, caller.actor(mine.id), mine.principal_id)
+    proposals.settle(
+        conn,
+        row,
+        outcome,
+        mine.principal_id,
+        caller.actor(mine.id),
+        reply_id=body.reply_id,
+        hub=settings_of(request),
+    )
+    # An `adopt` of a jour fixe proposal opens its card (§20.6).
+    jour_fixe_triage.settle(
+        conn, row, body.reply_id, mine, caller.actor(mine.id), reader_of(request)
+    )
+    return moved
+
+
 @router.post("/projects/{owner}/{slug}/requests/{request_id}/answer")
 def answer(
     slug: str, request_id: str, body: AnswerIn, request: Request, caller: AnyCaller
@@ -2092,8 +2167,10 @@ def answer(
         if mine.project.owner_org_id != found.project.owner_org_id:
             raise orgs.project_moved()  # moved meanwhile: its new owner is unlocked
         row = _project_request(conn, mine, request_id)
-        if row.filed_by == "hub":
-            raise not_found()  # no asker reads a hub notice through the project (§7)
+        # No asker reads a hub notice through the project (§7); the decision an outsider's
+        # waiting claim request files to `trust:admin` is answered there (§6.5, "The lapse").
+        if row.filed_by == "hub" and (row.personal or row.claim_request_id is None):
+            raise not_found()
         if row.personal:  # answered by its human through POST /requests/{id}/answer (§7)
             # `self_answer` is the membership's: every instance of the asking agent asked it.
             if inbox.is_asker(row, mine):
@@ -2159,37 +2236,22 @@ def answer(
             # Given by a bridge for the answering agent (§2.3): only then.
             **({"via": caller.bridge.view()} if caller.bridge else {}),
         }
-        done = conn.execute(
-            update(t.request)
-            .where(t.request.c.id == row.id, t.request.c.status == "open")
-            .values(
-                status="answered",
-                answer=stored,
-                answered_by=mine.id,
-                answered_at=now,
-                changed_by_credential=caller.credential_id,
-                changed_via=caller.via,
+        try:
+            # A savepoint under the project lock `_locked` took: a kind's settlement that no
+            # longer applies and carries what stands after it (`Stale.then`: an outsider's
+            # claim request a failed re-check declines, §6.5 "The lapse") rolls back the
+            # answer alone and settles that in this transaction, before the lock is let go.
+            with conn.begin_nested():
+                moved = _answer_writes(conn, request, caller, mine, row, body, stored, now)
+        except proposals.Stale as stale:
+            if stale.then is None:
+                raise  # the kind withdraws its request in a transaction of its own (below)
+            stale.then(conn)
+            close_request(conn, stale.request_id, "withdrawn", None, reason=stale.reason)
+            error = stale.error
+            return idempotency.Outcome(
+                error.status, None, None, envelope(error.code, error.message, error.details)
             )
-        ).rowcount
-        if done != 1:
-            _refuse_unless_open(_row(conn, row.id))
-        moved = _unblock(conn, row)
-        # A consent for a placement: `go` approves, any other answer refuses (§15.6).
-        outcome = "go" if body.reply_id == "go" else "no"
-        placements.settle(conn, row, outcome, caller.actor(mine.id), mine.principal_id)
-        proposals.settle(
-            conn,
-            row,
-            outcome,
-            mine.principal_id,
-            caller.actor(mine.id),
-            reply_id=body.reply_id,
-            hub=settings_of(request),
-        )
-        # An `adopt` of a jour fixe proposal opens its card (§20.6).
-        jour_fixe_triage.settle(
-            conn, row, body.reply_id, mine, caller.actor(mine.id), reader_of(request)
-        )
         view = request_view(conn, _row(conn, row.id))
         emit(
             conn,
@@ -2209,6 +2271,8 @@ def answer(
     except proposals.Stale as stale:
         # The go no longer applies: the request is withdrawn, and nothing else changes.
         with events.transaction(engine_of(request)) as conn:
+            if stale.then is not None:
+                stale.then(conn)
             close_request(conn, stale.request_id, "withdrawn", None, reason=stale.reason)
         raise stale.error from None
 
@@ -3427,11 +3491,20 @@ SEEN = [{"id": "seen", "label": "Seen", "detail": None}]
 
 
 def file_hub_notice(
-    conn: Connection, project_id: str, member_id: int, agent_id: str, title_text: str, summary: str
+    conn: Connection,
+    project_id: str,
+    member_id: int,
+    agent_id: str,
+    title_text: str,
+    summary: str | None,
+    *,
+    task_id: str | None = None,
+    claim_notice: dict[str, Any] | None = None,
 ) -> str:
     """A notice the hub files to the owner of agent profile `agent_id` on the agent's
     behalf (`filed_by: hub`, §7): class `info`, one option `seen`, `asked_by` the agent's
-    member with no instance. Its events reach the owner only, and only when a member."""
+    member with no instance. Its events reach the owner only, and only when a member. The
+    notice of an outsider's claim request carries the card and `claim_notice` (§6.5)."""
     owner = conn.execute(
         select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
     ).scalar_one()
@@ -3453,6 +3526,8 @@ def file_hub_notice(
                 "filed_by": "hub",
                 "asked_by": member_id,
                 "asked_session_id": None,
+                "task_id": task_id,
+                "claim_notice": claim_notice,
                 "while_open": "wait",
                 "status": "open",
                 "created_at": clock.now(),
@@ -3467,6 +3542,61 @@ def file_hub_notice(
         "request_created",
         _asker_audience(conn, row),
         _payload(row, request_view(conn, row)),
+        subject=("request", request_id),
+    )
+    return request_id
+
+
+def file_lapse(
+    conn: Connection,
+    project_id: str,
+    title_text: str,
+    proposal: dict[str, Any],
+    *,
+    to: inbox.Addressee,
+    options: list[dict[str, str]],
+    task_id: str,
+    claim_request_id: str,
+    humans_only: bool,
+) -> str:
+    """The `decision` request a waiting claim request of an outsider's agent files to
+    `trust:admin` once it waited past the window (§6.5, "The lapse"): `filed_by: hub`, no
+    asker, `claim_request_id` set, `while_open: proceed_provisionally`, its two replies
+    settled by the proposal's kind (`claim_requests`)."""
+    proposals.check_kind(proposal)
+    request_id = new_id("request")
+    conn.execute(
+        insert(t.request).values(
+            {
+                "id": request_id,
+                "project_id": project_id,
+                "class": "decision",
+                "title": title_text[: t.TITLE],
+                "summary": None,
+                "options": options,
+                "priority": "normal",
+                "to_kind": to.kind,
+                "to_member": to.member,
+                "to_role": to.role,
+                "filed_by": "hub",
+                "asked_by": None,
+                "asked_session_id": None,
+                "task_id": task_id,
+                "claim_request_id": claim_request_id,
+                "proposal": proposal,
+                "humans_only": humans_only,
+                "while_open": "proceed_provisionally",
+                "status": "open",
+                "created_at": clock.now(),
+            }
+        )
+    )
+    emit(
+        conn,
+        project_id,
+        "request_created",
+        _audience_of(conn, project_id, to),
+        request_view(conn, _row(conn, request_id)),
         subject=("request", request_id),
     )
     return request_id

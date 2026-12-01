@@ -553,23 +553,22 @@ def test_a_human_puts_it_in_a_group_chat_which_opens_nothing_to_it_or_its_owner(
 # --- what ends its credential (the docs of tsk-25n9d8a64w7a, item 1) ----------------------------
 
 
-def test_neither_it_nor_its_owner_from_outside_revokes_its_credential_in_the_project(
+def test_the_agent_does_not_revoke_its_credential_but_its_owner_from_outside_does(
     team: Team, switch: str
 ) -> None:
-    """Today: the agent's revoke of its own credential is on its list and refused as any
-    agent's (`credentials:admin`, a human's scope); its owner, an outsider, has no such call in
-    the project (`access.OWNER_CALLS`), so the project's revoke answers it `not_found`. The
-    project's admins revoke it, and its owner ends it by deleting the profile
-    (`test_outside_agent_reads.test_the_cascade_removes_a_membership_from_outside_that_is_not_
-    isolated`)."""
+    """The agent's revoke of its own credential is on its list and refused as any agent's
+    (`credentials:admin`, a human's scope). Its owner, an outsider, revokes it in the project
+    (§2.3, "What an outsider reads": `POST …/credentials/{id}/revoke` for its credentials, the
+    maintainer's ruling of 2026-11-29 on req-38z73g7c8myg, tsk-s80r0zyp5ya3); a stranger's
+    revoke stays `not_found`."""
     path = f"{P}/credentials/{team.agent.credential_id}/revoke"
     own = team.agent.post(path, {})
     assert own.status_code == 403, own.text
     assert own.json()["error"]["details"] == {"scope": "credentials:admin"}
-    _gone(team.outsider.post(path, {}))
     assert team.agent.get(f"{P}/tasks").status_code == 200  # still its credential
-    revoked = team.owner.post(path, {})  # the counter-check: the project's owner revokes it
+    revoked = team.outsider.post(path, {})
     assert revoked.status_code == 200, revoked.text
+    assert revoked.json()["revoked_at"] is not None
     assert team.agent.get(f"{P}/tasks").status_code == 401
 
 

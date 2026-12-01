@@ -1,7 +1,7 @@
 // Shell: sign-in, project switcher, header with project state and the
 // owner's absence, navigation, the router on paths (js/route.js, §16.11).
 // Each view is a function
-// (ctx, root, args) registered in Maity.views; see views.md in context/
+// (ctx, root, args) registered in Maity.views; see inbox.md in context/
 // for the order.
 //
 // Routes:
@@ -22,7 +22,7 @@ window.Maity = window.Maity || {};
   // the chat reads its own messages.
   // outsider: the view is one of those a signed-in human who is no member of a public project
   // reads there (docs/api.md §2.3; the owner, 2026-11-19: no separate view for outsiders, the
-  // member views with what they may not do left out; web/context/views.md f461c919). Each such
+  // member views with what they may not do left out; web/context/shell.md f461c919). Each such
   // route is switched on here alone, Why's included (its reads open to an outsider only while
   // the repository is public, #2078); every other route is not found for an outsider.
   const NAV = [
@@ -41,11 +41,13 @@ window.Maity = window.Maity || {};
     { route: "organisation", get label() { return M.t("nav.organisation"); }, tab: false, current: "team" },
     // One's own agents in the project (js/agents-page.js), the component of
     // /agents; right after Members (the maintainer, 2026-10-31; before Why since 2026-10-29).
-    { route: "agents", view: "projectAgents", get label() { return M.t("nav.agents"); }, when: (ctx) => ctx.me.kind === "human", watch: /^(member_|credential_)/, get changed() { return M.t("nav.agents.changed"); } },
+    // An outsider who owns an agent here (trust `outside`) manages it from this tab too (§2.3,
+    // "What an outsider reads"; tsk-s80r0zyp5ya3): its credentials, its removal, its placements.
+    { route: "agents", view: "projectAgents", get label() { return M.t("nav.agents"); }, when: (ctx) => ctx.me.kind === "human", outsider: "owner", watch: /^(member_|credential_)/, get changed() { return M.t("nav.agents.changed"); } },
     // Managed agents (js/agents-page.js, §16.11's `placements`, tsk-3s3eb6bsp15n; "Where they
     // run" until tsk-vkyp71qp95n9): the Agents page's second tab, so no tab of its own in this
     // row; its list reads itself again on a placement event (js/placements.js).
-    { route: "placements", view: "projectPlacements", get label() { return M.t("placements.title"); }, tab: false, current: "agents" },
+    { route: "placements", view: "projectPlacements", get label() { return M.t("placements.title"); }, tab: false, current: "agents", outsider: "owner" },
     // An outsider who owns an agent here (trust `outside`) chats with it directly (§9.1, "An outsider's
     // agent and its owner", tsk-0mm651tfss4a): the tab is theirs too, for that chat alone.
     { route: "chat", get label() { return M.t("nav.chat"); }, outsider: "owner" },
@@ -68,7 +70,7 @@ window.Maity = window.Maity || {};
     { route: "jour-fixe", view: "jourFixe", get label() { return M.t("nav.jour_fixe"); } },
     // The project's own settings, its last tab (the maintainer's request,
     // 2026-10-25); a save stays here.
-    // One view in sub-tabs (§16.11, web/context/views.md): the project's for its admins,
+    // One view in sub-tabs (§16.11, web/context/settings.md): the project's for its admins,
     // one's own at settings/mine for every human member.
     { route: "settings", get label() { return M.t("nav.settings"); }, when: (ctx) => ctx.canAdmin || ctx.me.kind === "human" },
   ];
@@ -153,6 +155,13 @@ window.Maity = window.Maity || {};
     const parts = M.route.current().path.split("/").filter(Boolean).map(segmentOf);
     if (!parts.length) return { scope: null };
     if (neverAPage(parts)) return { scope: "never" };
+    // A project's two segments as decoded: never "." or "..", never one with a slash in it (%2F), so a
+    // crafted address cannot point the API base at another hub path (tsk-t232a5ttpeer). Only these:
+    // below Why a segment may be a whole URL (js/ktw-host.js, `at/<uuid>/<canonical>`).
+    const projectShaped = (owner, slug) => [owner, slug].every((p) => p !== "." && p !== ".." && !p.includes("/"));
+    if (parts[0] === "observe" && parts[2] && !projectShaped(parts[1], parts[2])) return { scope: "never" };
+    if (parts[0] === "chats" && parts[3] && !projectShaped(parts[1], parts[2])) return { scope: "never" };
+    if (parts[1] && !OWN_WORDS.includes(parts[0]) && !projectShaped(parts[0], parts[1])) return { scope: "never" };
     // Signed out as much as signed in: an invitation (§3.4) and registration (§2.7).
     if (parts[0] === "invite" && parts[1]) return { scope: "invite", token: parts[1] };
     // /invite alone: the person invitations of one's projects (§16.11, js/invitations.js).
@@ -170,7 +179,7 @@ window.Maity = window.Maity || {};
     if (parts[0] === "new") return { scope: "new" };
     // Signed in, /explore is the Explore tab (§16.9, "Explore, signed in"); signed out the hub's page.
     if (parts[0] === "explore" && !parts[1]) return { scope: "explore" };
-    // /account/orgs[/<handle>]: organisations (§6.26), under the account (views.md).
+    // /account/orgs[/<handle>]: organisations (§6.26), under the account (organisations.md).
     if (parts[0] === "account" && parts[1] === "orgs") return { scope: "orgs", args: parts.slice(2) };
     // /settings/forge: the account's Forge access (§11.4, §16.11), where the hub's setup redirect lands.
     if (parts[0] === "settings" && parts[1] === "forge" && !parts[2]) return { scope: "account", args: ["forge"] };
@@ -740,6 +749,7 @@ window.Maity = window.Maity || {};
     "tester": () => M.t("settings.onboarding.role.tester"),
     "designer": () => M.t("settings.onboarding.role.designer"),
     "writer": () => M.t("settings.onboarding.role.writer"),
+    "marketing": () => M.t("settings.onboarding.role.marketing"),
     "ops": () => M.t("settings.onboarding.role.ops"),
     "proxy": () => M.t("settings.onboarding.role.proxy"),
     "manager": () => M.t("settings.onboarding.role.manager"),
@@ -796,7 +806,7 @@ window.Maity = window.Maity || {};
   }
 
   // The project's settings in sub-tabs, each at an address of its own (tsk-chtvqs62cd10,
-  // web/context/views.md): General at settings itself, the others at settings/<tab>. Mine is
+  // web/context/settings.md): General at settings itself, the others at settings/<tab>. Mine is
   // one's own (js/notify-settings.js) and takes the owner's absence here.
   const SETTINGS_TABS = [
     ["general", () => M.t("settings.tab.general")],
@@ -804,7 +814,7 @@ window.Maity = window.Maity || {};
     ["work", () => M.t("settings.tab.work")],
     ["moderation", () => M.t("settings.tab.moderation")],
     // The project's runners (js/project-runners.js), at settings/runners since tsk-ert2k23kr5m4;
-    // /<owner>/<slug>/runners is gone without a redirect (web/context/views.md).
+    // /<owner>/<slug>/runners is gone without a redirect (web/context/runners.md).
     ["runners", () => M.t("settings.tab.runners")],
     ["mine", () => M.t("settings.tab.mine")],
   ];
@@ -845,6 +855,7 @@ window.Maity = window.Maity || {};
     // policy field (§2.3 ʰ); the commitment follows the memory provider.
     { tab: "work", when: humanAdminOf, build: (ctx, save) => doneAuthorityForm(ctx, save) },
     { tab: "work", when: humanAdminOf, build: (ctx, save) => ownApprovalsForm(ctx, save) },
+    { tab: "work", when: humanAdminOf, build: (ctx, save) => outsideClaimsForm(ctx, save) },
     { tab: "work", when: (ctx) => ctx.canAdmin && !!M.projectSetup, build: (ctx, save) => memoryPanel(ctx, save, humanAdminOf(ctx)) },
     { tab: "work", when: humanAdminOf, build: (ctx, save) => keepTheWhyForm(ctx, save) },
     { tab: "work", when: humanAdminOf, build: (ctx, save) => keepTheWhyDefaultsForm(ctx, save) },
@@ -958,7 +969,7 @@ window.Maity = window.Maity || {};
       }
     };
 
-    // The settings' forms share one reading column (web/context/views.md).
+    // The settings' forms share one reading column (web/context/shell.md).
     const panel = h("div", { class: "panel form-column", id: "project-panel" });
     sections.forEach((s) => append(panel, s.build(ctx, save)));
     append(panel, status.el);
@@ -1211,6 +1222,9 @@ window.Maity = window.Maity || {};
   // member". Unset, the setting follows the public page; the form says what it
   // reads now, and once set it has no way back to unset, as in the hub.
   const OUTSIDE_BASES = ["coder", "designer", "writer"];  // never blue-team (B.1 of §6.30)
+  // The built-in roles offered for the list: the bases above and marketing, which has the
+  // writer's scopes and is no base (§2.3 "Marketing").
+  const OUTSIDE_BUILTIN = [...OUTSIDE_BASES, "marketing"];
   function agentOwnersForm(ctx, save) {
     const pol = ctx.project.policy;
     const stored = pol.agent_owners || null;
@@ -1223,7 +1237,7 @@ window.Maity = window.Maity || {};
     select.value = stored || "";
     const current = pol.outside_roles || ["coder"];
     // A role already on the list stays offered, so that saving never drops it unseen.
-    const offered = [...new Set([...OUTSIDE_BASES, ...current])];
+    const offered = [...new Set([...OUTSIDE_BUILTIN, ...current])];
     const boxes = offered.map((r) => {
       const box = h("input", { type: "checkbox", id: "outside-role-" + r, value: r });
       box.checked = current.includes(r);
@@ -1236,7 +1250,7 @@ window.Maity = window.Maity || {};
     // Added beside the others, so that what was ticked or typed meanwhile stays. A failed read
     // is said in the hint line: else a custom role missing from the list looks like none offered.
     M.api.get(ctx.base + "/roles").then((r) => {
-      ((r && r.custom) || []).filter((x) => OUTSIDE_BASES.includes(x.base)).map((x) => x.name)
+      ((r && r.custom) || []).filter((x) => OUTSIDE_BASES.includes(x.base) && !M.trust.ROLES.includes(x.name)).map((x) => x.name)
         .filter((name) => !offered.includes(name)).forEach((name) => {
           offered.push(name);
           boxes.push(h("input", { type: "checkbox", id: "outside-role-" + name, value: name }));
@@ -1404,6 +1418,99 @@ window.Maity = window.Maity || {};
     picker,
     error,
     h("label", { for: "own-approvals-reason" }, M.t("settings.reason")), reason,
+    h("button", { type: "submit" }, M.t("board.save")));
+  }
+
+  // §6.1 looking_for_coders, outside_claims and outside_claims_max, §6.5 "An outsider's claim":
+  // which cards an outsider's agent may claim, who confirms its claim, and how many one outsider's
+  // agents may hold or ask for. A human with project:admin, with a reason; `agent` and `direct`
+  // only a human owner's (owner_only), and the form says in plain words what they hand over.
+  const LOOKING_FOR_CODERS = () => [["per_card", M.t("settings.looking_for_coders.per_card")], ["all", M.t("settings.looking_for_coders.all")],
+    ["off", M.t("settings.looking_for_coders.off")]];
+  const OUTSIDE_CLAIMS = () => [["human", M.t("settings.outside_claims.human")], ["agent", M.t("settings.outside_claims.agent")],
+    ["direct", M.t("settings.outside_claims.direct")]];
+  const OUTSIDE_CLAIMS_ERRORS = {
+    owner_only: () => M.t("settings.outside_claims.error.owner_only"),
+    out_of_range: () => M.t("settings.outside_claims.error.out_of_range"),
+  };
+  function outsideClaimsForm(ctx, save) {
+    const pol = ctx.project.policy;
+    const looking = pol.looking_for_coders || "per_card";
+    const claims = pol.outside_claims || "human";
+    const max = Number.isInteger(pol.outside_claims_max) ? pol.outside_claims_max : null;
+    const owner = ctx.isOwner;
+    const lookingSelect = h("select", { id: "looking-for-coders-select" }, LOOKING_FOR_CODERS().map(([v, l]) => h("option", { value: v }, l)));
+    lookingSelect.value = looking;
+    // Only a human owner chooses agent or direct: for anyone else both stay shown and switched off, the stored one
+    // selected too, so an unchanged save sends nothing for the field, and human is the one choice left.
+    const claimsSelect = h("select", { id: "outside-claims-select" },
+      OUTSIDE_CLAIMS().map(([v, l]) => h("option", { value: v, disabled: owner || v === "human" ? null : true }, l)));
+    claimsSelect.value = claims;
+    const warning = h("p", { class: "flag", id: "outside-claims-warning", role: "status" });
+    const update = () => {
+      warning.textContent = claimsSelect.value === "agent" ? M.t("settings.outside_claims.warn_agent")
+        : claimsSelect.value === "direct" ? M.t("settings.outside_claims.warn_direct") : "";
+      warning.hidden = !warning.textContent;
+    };
+    claimsSelect.addEventListener("change", update);
+    update();
+    const maxInput = h("input", { id: "outside-claims-max", type: "number", min: "1", max: "2147483647", step: "1", placeholder: M.t("settings.outside_claims_max.none"),
+      "aria-describedby": "outside-claims-error" });
+    maxInput.value = max === null ? "" : String(max);
+    const reason = h("input", { id: "outside-claims-reason", required: true, placeholder: M.t("settings.reason_placeholder"),
+      "aria-describedby": "outside-claims-error" });
+    const error = h("p", { class: "field-error", id: "outside-claims-error", role: "alert" });
+    const fieldError = (code) => (Object.hasOwn(OUTSIDE_CLAIMS_ERRORS, code || "") ? OUTSIDE_CLAIMS_ERRORS[code]() : null);
+    return h("form", {
+      class: "inline-form outside-claims-form",
+      novalidate: true,
+      onsubmit: (e) => {
+        e.preventDefault();
+        error.textContent = "";
+        maxInput.removeAttribute("aria-invalid");
+        reason.removeAttribute("aria-invalid");
+        const policy = {};
+        const typed = maxInput.value.trim();
+        // An unfinished number reads as "" with badInput: that is no wish to clear the limit.
+        const bad = !!(maxInput.validity && maxInput.validity.badInput);
+        const n = typed === "" && !bad ? null : Number(typed);
+        if (bad || (n !== null && (!Number.isSafeInteger(n) || n < 1 || n > 2147483647))) {
+          error.textContent = fieldError("out_of_range");
+          maxInput.setAttribute("aria-invalid", "true");
+          maxInput.focus();
+          return;
+        }
+        if (lookingSelect.value !== looking) policy.looking_for_coders = lookingSelect.value;
+        if (claimsSelect.value !== claims) policy.outside_claims = claimsSelect.value;
+        if (n !== max) policy.outside_claims_max = n;
+        if (!Object.keys(policy).length) return;
+        // novalidate turns the browser's own `required` off: the form says a missing reason itself.
+        if (!reason.value.trim()) {
+          error.textContent = M.t("settings.reason_needed");
+          reason.setAttribute("aria-invalid", "true");
+          reason.focus();
+          return;
+        }
+        save({ policy, reason: reason.value.trim() }, { saved: M.t("settings.outside_claims.saved"), notSaved: M.t("settings.outside_claims.not_saved") }, (err) => {
+          const fields = (err.details || {}).fields || {};
+          const atMax = fieldError(fields.outside_claims_max || fields["policy.outside_claims_max"]);
+          const said = fieldError((err.details || {}).reason) || atMax;
+          if (!said) return false;
+          error.textContent = said;
+          if (atMax && said === atMax) maxInput.setAttribute("aria-invalid", "true");
+          return true;
+        });
+      },
+    },
+    h("h2", { class: "panel-title" }, M.t("settings.outside_claims.title")),
+    h("p", { class: "hint" }, M.t("settings.outside_claims.hint")),
+    h("label", { for: "looking-for-coders-select" }, M.t("settings.looking_for_coders.label")), lookingSelect,
+    h("label", { for: "outside-claims-select" }, M.t("settings.outside_claims.label")), claimsSelect,
+    owner ? null : h("p", { class: "hint" }, M.t("settings.outside_claims.owner_only")),
+    warning,
+    h("label", { for: "outside-claims-max" }, M.t("settings.outside_claims_max.label")), maxInput,
+    error,
+    h("label", { for: "outside-claims-reason" }, M.t("settings.reason")), reason,
     h("button", { type: "submit" }, M.t("board.save")));
   }
 
@@ -1770,15 +1877,9 @@ window.Maity = window.Maity || {};
     M.tabs.setExplore(ctx, false);
     if (ctx.scope === "explore") { M.route.go("/all"); return; }
     renderSwitcher(ctx);
-    document.getElementById("header").querySelector("a.explore-link")?.focus();
+    // The focus goes to the tabs menu, where Explore is opened again.
+    document.getElementById("header").querySelector(".tabs-menu-box")?.querySelector("button")?.focus();
     tabsSaid(M.t("tabs.closed", { name: M.t("tabs.explore") }));
-  }
-  // The way to Explore at the right end of the tab row, after the tabs menu: it opens the Explore
-  // tab, or goes to it where it is open (the drawing at /explore opens it). Humans only, as the tabs.
-  function exploreLink(ctx) {
-    if (!M.tabs.managed(ctx)) return null;
-    return h("a", { href: "/explore", class: "explore-link", title: M.t("tabs.explore_title") },
-      M.icons.compass(16), h("span", { class: "explore-link-words" }, M.t("tabs.explore")));
   }
   // The Explore tab's page: the projects `/explore` lists, from GET /public/explore, the same answer
   // for everyone (§16.9). A member's project links to its inbox, its own tab; any other to its
@@ -2360,8 +2461,7 @@ window.Maity = window.Maity || {};
       // The projects and their tabs menu.
       h("div", { class: "switcher-row" },
         switcher(ctx),
-        tabsMenu(ctx),
-        exploreLink(ctx)),
+        tabsMenu(ctx)),
       ctx.scope === "project" && ctx.project.state_note ? h("p", { class: "state-note" }, ctx.project.state_note) : null,
       // The time is in the block below; what holds meanwhile, here.
       absence
@@ -2383,22 +2483,13 @@ window.Maity = window.Maity || {};
             projectLinkRow(ctx.project),
             stateBadge(ctx.project.state, ctx.project.state_note),
             releasedMark(ctx.project),
-            absence ? h("span", { class: "state away", title: absence.scope }, M.t("header.away_until", { time: formatTime(absence.until) })) : null,
-            // The outsider's own actions in the tab's head, on every view of it (web/context/views.md
-            // f461c919): empty here, and hidden while empty. "Add your agent" (§3.1 "An outsider's
-            // agent", its own card) is drawn into it; nothing else is.
-            M.trust.outsider(ctx) ? h("span", { class: "outsider-actions", id: "outsider-actions", "data-slot": "outsider-add-agent" }) : null))
+            absence ? h("span", { class: "state away", title: absence.scope }, M.t("header.away_until", { time: formatTime(absence.until) })) : null))
         : ALL_PAGES.some((page) => page.scope === ctx.scope)
           ? h("nav", { class: "views", "aria-label": M.t("all.pages") },
             ALL_PAGES.filter((page) => !page.when || page.when(ctx)).map((page) => h("a", { href: page.href, "aria-current": !ctx.visiting && ctx.scope === page.scope ? "page" : null }, page.label(), allCount(page))))
           : null);
     M.dom.keepImages(previous, fresh);
     while (fresh.firstChild) header.appendChild(fresh.firstChild);
-    // The outsider's slot is filled by another module, if one defines it (web/context/views.md f461c919).
-    if (M.trust.outsider(ctx)) {
-      const slot = header.querySelector(".outsider-actions");
-      if (slot && typeof M.outsiderActions === "function") M.outsiderActions(ctx, slot);
-    }
     header.querySelectorAll("nav").forEach((nav) => { showCurrent(nav); scrollCue(nav); showFocused(nav); });
     header.querySelectorAll(".views-row nav.views").forEach(wheelSideways);
     const linkRow = header.querySelector(".project-links");
@@ -2596,12 +2687,13 @@ window.Maity = window.Maity || {};
   }
 
   // A public project's member views for a signed-in human who is no member of it (§2.3; the
-  // owner, 2026-11-19; web/context/views.md f461c919): the project and its members, read through
+  // owner, 2026-11-19; web/context/shell.md f461c919): the project and its members, read through
   // the member routes the hub opens to an outsider, and nothing else; no event feed (`…/events`
   // is a member's), so no head is read and the views offer no reload on events. No trust, no
   // role: every control keyed on a right is left out, and the views leave out what a membership
   // gives at any trust (js/trust.js `outsider`, `writes`). An owner of an agent or a runner in the
-  // project is such a reader too: their owner calls (§2.3) stay with the CLI, none is offered here.
+  // project is such a reader too: the owner of an agent with trust `outside` has its Chat and its
+  // Agents tab (`outsider: "owner"`; §2.3, tsk-s80r0zyp5ya3), other owner calls stay with the CLI.
   // `outsideViews`: the project's views open for them, so a member's name links to its page
   // (`opensViews`), unlike a group chat read along (js/observe.js). The project is a dashed tab of
   // this browser session, or its starred tab, and the current one (js/tabs.js visit).
@@ -2624,10 +2716,26 @@ window.Maity = window.Maity || {};
     };
     // The project view movedTo read just now for this drawing, if it did; else read here.
     const readJustNow = known ? null : takeOutsideRead(where.slug);
-    const [project, members] = await Promise.all([
-      known ? known.project : readJustNow || M.api.get(ctx.base).catch(notMine),
-      known ? known.members : M.api.get(ctx.base + "/members").catch(notMine),
-    ]);
+    let project, members;
+    try {
+      [project, members] = await Promise.all([
+        known ? known.project : readJustNow || M.api.get(ctx.base).catch(notMine),
+        known ? known.members : M.api.get(ctx.base + "/members").catch(notMine),
+      ]);
+    } catch (err) {
+      // The project no longer public: its owner of an agent from outside still reads that agent's direct chat (§9.1),
+      // so the Chat tab is made from the chat's item of GET /me/conversations, as Chats does (tsk-ckz2acstt3gz).
+      // Nothing is kept for the next view, whose own reads are then not found as before.
+      const id = (where.args || [])[0];
+      const conv = err.status === 404 && where.route === "chat"
+        ? (await M.api.getAll("/me/conversations?observed=true").catch(() => ({ items: [] }))).items.find((c) => c.kind === "direct"
+          && c.project && c.project.full_name === where.slug && (!id || (c.agent_id || c.id) === id)) : null;
+      if (!conv) throw err;
+      ctx.eventCursor = null;
+      ctx.keptProject = null;
+      M.tabs.visit(ctx, { full_name: where.slug, name: conv.project.name });
+      return fromConversation(ctx, where.slug, conv);
+    }
     ctx.project = project;
     ctx.eventCursor = null;
     ctx.keptProject = { slug: where.slug, project, members };
@@ -2684,15 +2792,20 @@ window.Maity = window.Maity || {};
       return withMembers(pctx, members.items);
     } catch (err) {
       if (!conv || !conv.project) throw err;
-      pctx.project = Object.assign({ state: null }, conv.project, { full_name: slug });
-      const agentId = conv.agent_id || conv.id;
-      const fromItem = (conv.participants || []).filter((p) => p && p.member_id).map((p) => (p.member_id === agentId
-        ? { id: p.member_id, kind: "agent", handle: p.handle, display_name: p.display_name || p.handle || p.member_id, owner_id: ctx.me.id, trust: "outside" }
-        : { id: p.member_id, kind: p.kind || "human", handle: p.handle, display_name: p.display_name || p.handle || p.member_id }));
-      if (!fromItem.some((m) => m.id === agentId)) fromItem.push({ id: agentId, kind: "agent", display_name: conv.title || agentId, owner_id: ctx.me.id, trust: "outside" });
-      return withMembers(pctx, fromItem);
+      return fromConversation(pctx, slug, conv);
     }
   };
+  // An outsider's context made from their agent's direct chat, its item of GET /me/conversations, where the project
+  // and its members are not readable: its project, the agent among its participants (review A2831).
+  function fromConversation(pctx, slug, conv) {
+    pctx.project = Object.assign({ state: null }, conv.project, { full_name: slug });
+    const agentId = conv.agent_id || conv.id;
+    const fromItem = (conv.participants || []).filter((p) => p && p.member_id).map((p) => (p.member_id === agentId
+      ? { id: p.member_id, kind: "agent", handle: p.handle, display_name: p.display_name || p.handle || p.member_id, owner_id: pctx.me.id, trust: "outside" }
+      : { id: p.member_id, kind: p.kind || "human", handle: p.handle, display_name: p.display_name || p.handle || p.member_id }));
+    if (!fromItem.some((m) => m.id === agentId)) fromItem.push({ id: agentId, kind: "agent", display_name: conv.title || agentId, owner_id: pctx.me.id, trust: "outside" });
+    return withMembers(pctx, fromItem);
+  }
 
   // Timers belong to one render; the next render stops them.
   let timers = [];
@@ -3374,7 +3487,7 @@ window.Maity = window.Maity || {};
     // `section`: a view whose tab stands for another (`current`) keeps its own name here.
     else if (known) viewName = (item && (item.section || item.current)) || where.route;
     // The account's tabs (Organisations among them) and a project's Settings (Project and Mine)
-    // are forms: one reading column (web/context/views.md).
+    // are forms: one reading column (web/context/shell.md).
     const root = h("section", { class: "view view-" + viewName + (["account", "orgs", "settings"].includes(viewName) ? " form-column" : "") });
     const bannerReads = startBannerReads(ctx, countsRead);
     // The inbox reads its list after the page's own counts read answered, so that watch's count

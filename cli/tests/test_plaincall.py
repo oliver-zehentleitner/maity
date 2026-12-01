@@ -604,12 +604,14 @@ AGENTS_MD = SRC.parent.parent / "docs" / "agents.md"
 
 
 def code_maity_names() -> set[str]:
-    """The `MAITY_` environment names maity's code names: every string literal that starts
-    with `MAITY_` and a letter (`"MAITY_STATE_DIR"`, `f"MAITY_SUPERVISOR is ..."`), in every
-    module but this hook. Python names such as `MAITY_NOT_PLAIN` or `CLAUDE_MAITY_PROMPT` are
-    no string literal, and the bare prefix `"MAITY_"` names no variable."""
+    """The `MAITY_` environment names maity's and the runner's code names: every string literal
+    that starts with `MAITY_` and a letter (`"MAITY_STATE_DIR"`, `f"MAITY_SUPERVISOR is ..."`),
+    in every module of both packages but this hook. Python names such as `MAITY_NOT_PLAIN` or
+    `CLAUDE_MAITY_PROMPT` are no string literal, and the bare prefix `"MAITY_"` names no
+    variable."""
     found: set[str] = set()
-    for path in (SRC / "maity").rglob("*.py"):
+    runner = SRC.parent / "runner" / "src" / "maity_runner"
+    for path in [*(SRC / "maity").rglob("*.py"), *runner.rglob("*.py")]:
         if path.name != "plaincall.py":
             text = path.read_text(encoding="utf-8")
             found.update(re.findall(r"[\"'](MAITY_[A-Z][A-Z0-9_]*)", text))
@@ -2743,3 +2745,63 @@ def test_maity_runner_runs_from_no_line_the_hook_lets_through(tmp_path: Path) ->
     opened, ran, runner = bash_runs_maity(lines, tmp_path)
     assert opened == [], BASH_NAME
     assert runner >= 250, runner  # most of the lines do run `maity runner` in Bash
+
+
+# The runner's own command since it is its own package (cli/context/runner.md): refused as a
+# word anywhere on the line, as `maity runner` is, in the spellings the hook reads.
+MAITY_RUNNER = [
+    "maity-runner stop-all",
+    "maity-runner gc --yes",
+    "maity-runner",
+    "/usr/local/bin/maity-runner status",
+    "~/.local/bin/maity-runner status",
+    "MAITY-RUNNER status",
+    "FOO=1 maity-runner status",
+    "env -u MAITY_PLACEMENT maity-runner status",
+    "sudo -n maity-runner stop-all",
+    "nohup maity-runner status &",
+    "true; maity-runner status",
+    "git status && maity-runner status",
+    "(maity-runner status)",
+    "maity-runner status > out.txt",
+    "'maity-runner' status",
+    'mai""ty-runner status',
+    "maity-run\\ner status",
+    "echo $(maity-runner status)",
+    "echo `maity-runner status`",
+    "sh -c 'maity-runner stop-all'",
+    'bash -c "true; maity-runner stop-all"',
+    "xargs maity-runner < f",
+    "python3 -m maity_runner stop-all",
+    "python3 -m maity_runner.cli stop-all",
+    "x=maity-runner; $x stop-all",
+    "$x-runner stop-all",
+    "${x}runner stop-all",
+    "maity say lotse maity-runner",
+]
+NOT_MAITY_RUNNER = [
+    "ls cli/runner/src",
+    "cli/.venv/bin/python -m pytest -q cli/tests/test_runner.py",
+    "cat cli/runner/src/maity_runner/install.py",
+    "git log --oneline -- cli/runner",
+    "maity runners",
+    "cp $SRC $DST/test_runner.py",
+]
+
+
+@pytest.mark.parametrize("command", MAITY_RUNNER)
+def test_a_line_that_names_maity_runner_is_refused(command: str) -> None:
+    """`maity-runner` carries the operator's commands `maity runner` carried before; a placed
+    agent whose PATH finds it must not reach them through its command tool either."""
+    assert plaincall.refusal(bash(command)) in (plaincall.RUNNER_REFUSED, plaincall.REFUSED)
+
+
+@pytest.mark.parametrize("command", NOT_MAITY_RUNNER)
+def test_a_line_without_the_runner_package_is_not_a_runner_call(command: str) -> None:
+    """Paths through the runner's sources and words that end in `runner` without an expansion
+    are not the runner's command."""
+    assert plaincall.refusal(bash(command)) != plaincall.RUNNER_REFUSED
+
+
+def test_the_runner_reason_names_both_commands() -> None:
+    assert "`maity runner` and `maity-runner`" in plaincall.RUNNER_REFUSED

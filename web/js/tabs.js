@@ -7,7 +7,7 @@
 // named by their fixed id, so a rename or a transfer keeps the tab.
 //
 // A public project the human is no member of is a tab too, drawn dashed
-// (§5.1 "Stars", §6.30 Q2; web/context/views.md): one opened in this browser
+// (§5.1 "Stars", §6.30 Q2; web/context/shell.md): one opened in this browser
 // session is kept in sessionStorage until it is closed or the session ends,
 // and is never sent; a starred one (`/me` `starred`) joins the tabs above,
 // after `start_tabs` in a browser that has none yet. Explore is a tab of its own for the browser
@@ -81,9 +81,9 @@ window.Maity = window.Maity || {};
   // Tabs make sense for a human with projects; an agent's one project stays as it is.
   const managed = (ctx) => ctx.me && ctx.me.kind === "human";
 
-  // The Explore tab (docs/api.md §16.9, "Explore, signed in"; web/context/views.md): open or not,
+  // The Explore tab (docs/api.md §16.9, "Explore, signed in"; web/context/shell.md): open or not,
   // for this browser session as an outsider's unstarred tab is, kept in sessionStorage and never
-  // sent. The tab row's Explore link, the tabs menu and the address `/explore` open it; its × closes it.
+  // sent. The tabs menu and the address `/explore` open it; its × closes it.
   const exploreKey = (me) => "maity.tabs.explore." + me.id;
   function exploreOpen(ctx) {
     if (!managed(ctx)) return false;

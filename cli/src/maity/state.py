@@ -6,6 +6,14 @@ Layout (see cli/context/credentials.md for why):
         credential                   mode 0600, the session credential and nothing else
         state.json                   mode 0600, hub URL, project, identity, event cursor
 
+`MAITY_STATE_DIR` overrides the directory. The other places it can be:
+
+- under a runner placement, the runner's clone's `.git/maity` (`resolve_state_dir`);
+- joined outside a clone, `$XDG_STATE_HOME/maity/<hub host>/<handle>[#<instance>]`,
+  `~/.local/state` by default (`identity_dir`, `cli._instance_dir`);
+- a credential its directory refused after the exchange, `<state home>/maity/rescued-*`,
+  else `maity-rescued-*` in the system's temporary directory (`rescue_credential`).
+
 Nothing in this module prints, logs or puts the credential into an exception message.
 """
 
@@ -14,6 +22,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import shlex
 import stat
 import sys
 import tempfile
@@ -86,8 +95,9 @@ def resolve_state_dir(cwd: Path | None = None) -> Path:
     home into one identity.
     """
     override = os.environ.get(STATE_DIR_ENV)
-    if override:
-        return Path(override).expanduser().resolve()
+    if override:  # the last part stays as named: a link there is refused, never followed
+        named = Path(override).expanduser()
+        return named.resolve() if named.name in ("", "..") else named.parent.resolve() / named.name
     from maity import clonecheck  # imports onboarding, which imports this module
 
     try:
@@ -109,13 +119,7 @@ def resolve_state_dir(cwd: Path | None = None) -> Path:
                 f"git cannot read the clone {base} is in (git rev-parse exit "
                 f"{result.returncode}); set {STATE_DIR_ENV} to a directory"
             )
-        raise NotInClone(
-            f"{base} is not inside a Git clone, and maity keeps an agent's credential in its "
-            "clone. Run maity from the clone the agent works in; without one, give this agent "
-            f"a directory of its own and set it for every maity command, e.g. "
-            f"`{state_dir_example('<agent-handle>')}` (one directory per "
-            "agent identity, never shared)"
-        )
+        raise NotInClone(not_in_clone(base))
     common = Path(result.stdout.strip())
     if not common.is_absolute():
         common = base / common
@@ -155,6 +159,87 @@ def _inside_a_clone(start: Path) -> bool:
         current = parent
 
 
+# How many joined directories the refusal outside a clone names before `… <n> more`.
+LISTED_IDENTITIES = 5
+
+
+def not_in_clone(base: Path) -> str:
+    """The refusal outside a clone, naming a directory that exists (cli/context/credentials.md,
+    "Outside a clone the refusal names the joined directory"): the one a join outside a clone
+    used when there is exactly one, else the ones there are, else where a join puts it. Never
+    used on its own: one home may hold several agents, and the one that asks may be another."""
+    lead = f"{base} is not inside a Git clone, and maity keeps an agent's credential in its clone. "
+    found = joined_identities()
+    if len(found) == 1:
+        return (
+            f"{lead}One agent joined outside a clone on this machine, and its identity is in "
+            f"{found[0]}. If that is this agent, set it for every maity command: "
+            f"{state_dir_use(found[0])}"
+        )
+    if found:
+        shown = ", ".join(str(path) for path in found[:LISTED_IDENTITIES])
+        more = len(found) - LISTED_IDENTITIES
+        return (
+            f"{lead}Agents joined outside a clone on this machine keep their identity in a "
+            f"directory each: {shown}{f', … {more} more' if more > 0 else ''}. Set this agent's "
+            f"own for every maity command, e.g. {state_dir_use(found[0])}"
+        )
+    sep = "\\" if sys.platform == "win32" else "/"
+    return (
+        f"{lead}Run maity from the clone the agent works in. Without one, `maity join` keeps "
+        f"the identity in {_state_home() / 'maity'}{sep}<hub host>{sep}<agent-handle> and "
+        "prints the line that sets it for every later command; no agent has joined outside a "
+        f"clone on this machine yet. A directory of your choosing is set the same way, e.g. "
+        f"`{state_dir_example(f'<hub host>{sep}<agent-handle>')}` (one directory per agent "
+        "identity, never shared)"
+    )
+
+
+def state_dir_line(directory: Path) -> str:
+    """The line that sets `directory` as the state directory, in the shell of this system."""
+    if sys.platform == "win32":
+        quoted = str(directory).replace("'", "''")
+        return f"$env:{STATE_DIR_ENV} = '{quoted}'"
+    return f"export {STATE_DIR_ENV}={shlex.quote(str(directory))}"
+
+
+def state_dir_use(directory: Path) -> str:
+    """`state_dir_line` in backticks, and on POSIX the per-command form for a harness whose
+    shell forgets an export between two tool calls."""
+    line = f"`{state_dir_line(directory)}`"
+    if sys.platform == "win32":
+        return line
+    return (
+        f"{line}, or where each command runs in a new shell, start every maity command with "
+        "it, e.g. "
+        f"`{STATE_DIR_ENV}={shlex.quote(str(directory))} maity resume`"
+    )
+
+
+def joined_identities() -> list[Path]:
+    """The directories under the state home that hold a credential: `<host>/<handle>` and
+    `<host>/<handle>#<instance>` as a join outside a clone makes them, one directly below (a
+    rescued credential, or one named by hand). A link is no joined identity here; only a hint
+    hangs on this, so a directory it cannot read is left out, not an error."""
+    root = _state_home() / "maity"
+    found: list[Path] = []
+    for entry in _subdirs(root):
+        if _holds_credential(entry):
+            found.append(entry)
+        else:
+            found += [inner for inner in _subdirs(entry) if _holds_credential(inner)]
+    return found
+
+
+def _subdirs(directory: Path) -> list[Path]:
+    """The directories in `directory`, sorted, no link among them; none when it can't be read."""
+    try:
+        entries = sorted(directory.iterdir())
+    except OSError:
+        return []
+    return [e for e in entries if not e.is_symlink() and e.is_dir()]
+
+
 def state_dir_example(name: str) -> str:
     """The line that sets a state directory of an agent's own, in the shell of this system."""
     if sys.platform == "win32":
@@ -179,17 +264,22 @@ def other_hub_hosts(hub_host: str) -> list[str]:
     `<host>/<handle>`, as a join derives it, or directly below as `join` recommends, where its
     `state.json` names the hub. An identity elsewhere isn't seen from here."""
     root = _state_home() / "maity"
-    if not root.is_dir():
-        return []
     hosts: set[str] = set()
-    for entry in root.iterdir():
-        if not entry.is_dir():
-            continue
-        if has_credential(entry):
+    for entry in _subdirs(root):
+        if _holds_credential(entry):
             hosts.add(host_dir(_hub_host_of(entry)))
-        elif any(has_credential(identity) for identity in entry.iterdir() if identity.is_dir()):
+        elif any(_holds_credential(identity) for identity in _subdirs(entry)):
             hosts.add(entry.name)
     return sorted(hosts - {host_dir(hub_host), ""})
+
+
+def _holds_credential(state_dir: Path) -> bool:
+    """`has_credential` for a hint: a linked identity is no joined one here, and one it may not
+    read is left out, not an error (review A2980 of #2313)."""
+    try:
+        return has_credential(state_dir)
+    except (StateError, OSError):
+        return False
 
 
 def _hub_host_of(state_dir: Path) -> str:
@@ -226,11 +316,35 @@ def _ensure_dir(path: Path) -> None:
 
     A directory the user named (`MAITY_STATE_DIR`) is theirs: it is checked, never chmodded.
     """
-    if path.is_dir():
+    if path.is_symlink() or path.is_dir():  # a link, even a dangling one, is refused there
         check_private(path)
         return
-    path.mkdir(mode=0o700, parents=True)
+    _make_parents(path)
+    path.mkdir(mode=0o700)
     make_private(path)  # mkdir's mode is masked by the umask; this is not
+
+
+def _make_parents(path: Path) -> None:
+    """Create the missing directories above `path`: 0700 on the state home's chain (the state
+    home, what is below it and what is above it), else 0755; no umask makes either writable by
+    group or others. `mkdir(parents=True)` creates them 0777 minus the umask: under umask 000
+    writable by anyone, a parent `check_private` then refuses. Under umask 022 a 0755
+    `<state home>/maity` is refused by `secret_once` for the home's environment secret, so a
+    join outside a clone warned of a directory it had made itself (cli/context/credentials.md,
+    "The directories a join makes on the state home's chain are 0700"). Existing directories
+    are left as they are, never chmodded."""
+    missing: list[Path] = []
+    parent = path.parent
+    while parent != parent.parent and not os.path.lexists(parent):
+        missing.append(parent)
+        parent = parent.parent
+    home = _state_home()
+    for directory in reversed(missing):
+        chain = directory.is_relative_to(home) or home.is_relative_to(directory)
+        try:
+            directory.mkdir(mode=0o700 if chain else 0o755)  # the umask only takes bits away
+        except FileExistsError:  # another process made it in the meantime
+            pass
 
 
 def _atomic_write(path: Path, data: str, private_dir: bool = True) -> None:
@@ -289,17 +403,50 @@ def check_private(path: Path, revoke: str = REVOKE_SESSION) -> None:
                 f"if it is yours, or {revoke}"
             )
         return
-    st = path.stat()
+    st = os.lstat(path)  # never through a link (tsk-ax5wn8f3mjfs)
+    if stat.S_ISLNK(st.st_mode):
+        raise StateError(_link(path, revoke))
     mode = stat.S_IMODE(st.st_mode)
     loose = st.st_mode & (stat.S_IRWXG | stat.S_IRWXO)
     if st.st_uid != os.getuid():
         others = (f"group or others (mode {mode:04o})",) if loose else ()
         raise StateError(_foreign(path, f"uid {st.st_uid}", others, foreign))
     if loose:
-        fix = "700" if path.is_dir() else "600"
+        fix = "700" if stat.S_ISDIR(st.st_mode) else "600"
         raise StateError(
             f"{path} is accessible by group or others (mode {mode:04o}); "
             f"run `chmod {fix} {path}` if it is yours, or {revoke}"
+        )
+    _check_parent(path, foreign)
+
+
+def _link(path: Path, revoke: str) -> str:
+    return f"{path} is a symbolic link; refusing to follow it; {revoke}"
+
+
+def _check_parent(path: Path, foreign: str) -> None:
+    """The directory `path` is in, as it is after any link above it is resolved, by the rule
+    of tsk-ax5wn8f3mjfs: refused when anyone can write it and it has no sticky bit (with one,
+    as the system's temp directory has, only an entry's owner can rename or remove it), and
+    when its group can write it and another user owns it. A group-writable parent of this
+    user's own (a clone under umask 002) is accepted, and so is any sticky one: the sticky bit
+    keeps group members out as it keeps others out (`/tmp` is root's, mode 1777). POSIX only:
+    on Windows `winacl` reads the access list of the path itself."""
+    if sys.platform == "win32":
+        return
+    parent = os.path.realpath(path.parent)
+    st = os.stat(parent)
+    if st.st_mode & stat.S_ISVTX:
+        return
+    if st.st_mode & stat.S_IWOTH:
+        raise StateError(
+            f"{parent}, the directory {path.name} is in, can be written by anyone and has no "
+            f"sticky bit (mode {stat.S_IMODE(st.st_mode):04o}); refusing to use {path}; {foreign}"
+        )
+    if st.st_mode & stat.S_IWGRP and st.st_uid != os.getuid():
+        raise StateError(
+            f"{parent}, the directory {path.name} is in, belongs to another user "
+            f"(uid {st.st_uid}) and its group can write it; refusing to use {path}; {foreign}"
         )
 
 
@@ -316,8 +463,11 @@ def prepare_for_join(path: Path) -> str | None:
     empty one of this user's that is open to others is set to 0700 (`tighten_for_join`),
     it is private and ours (`check_private`), and writable. Returns what was tightened, as
     words, or None."""
+    if path.is_symlink():  # never followed (tsk-ax5wn8f3mjfs), dangling or not
+        raise StateError(_link(path, "give this agent a directory of its own"))
     if not path.exists():
-        path.mkdir(mode=0o700, parents=True)
+        _make_parents(path)
+        path.mkdir(mode=0o700)
         make_private(path)
     was = tighten_for_join(path)
     check_private(path, revoke="give this agent a directory of its own")
@@ -331,7 +481,8 @@ def rescue_credential(value: Secret) -> Path:
     private directory under the home, so a spent join is never lost (the code works once)."""
     try:
         root = _state_home() / "maity"
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _make_parents(root)
+        root.mkdir(mode=0o700, exist_ok=True)
         rescue = Path(tempfile.mkdtemp(prefix="rescued-", dir=root))  # mkdtemp: 0700
     except OSError:  # the home itself may be what refused: the system's temp directory
         rescue = Path(tempfile.mkdtemp(prefix="maity-rescued-"))
@@ -344,8 +495,8 @@ def tighten_for_join(path: Path) -> str | None:
     others is made private, as it would have been created. Returns what was done, as words,
     or None when nothing changed. A directory with anything in it (a credential, or a home
     someone named by mistake), or another user's, is left to `check_private` and its
-    refusal."""
-    if not path.is_dir() or next(path.iterdir(), None) is not None:
+    refusal, and so is a link: nothing is changed through one."""
+    if path.is_symlink() or not path.is_dir() or next(path.iterdir(), None) is not None:
         return None
     if sys.platform == "win32":
         reach = winacl.reach(path)
@@ -398,7 +549,11 @@ def credential_path(state_dir: Path) -> Path:
 
 
 def has_credential(state_dir: Path) -> bool:
-    return credential_path(state_dir).is_file()
+    """Whether the clone holds a credential; a link in its place is refused (a StateError),
+    not taken for absence, as `read_credential` refuses it (tsk-ax5wn8f3mjfs)."""
+    path = credential_path(state_dir)
+    _refuse_links(state_dir, path)
+    return path.is_file()
 
 
 def write_credential(state_dir: Path, value: Secret) -> Path:
@@ -415,8 +570,18 @@ def write_credential(state_dir: Path, value: Secret) -> Path:
     return path
 
 
+def _refuse_links(*paths: Path) -> None:
+    """Refuse each of `paths` that is a link, dangling or not, before a missing file is taken
+    for absence: `is_file()` follows a link, and calls a dangling one missing
+    (tsk-ax5wn8f3mjfs)."""
+    for path in paths:
+        if path.is_symlink():
+            raise StateError(_link(path, REVOKE_SESSION))
+
+
 def read_credential(state_dir: Path) -> Secret:
     path = credential_path(state_dir)
+    _refuse_links(state_dir, path)
     if not path.is_file():
         raise StateError(f"no session credential in {state_dir}; run `maity join` first")
     check_private(state_dir)
@@ -508,8 +673,10 @@ def _private_fd(fd: int, what: str, directory: bool) -> int:
 
 def load_state(state_dir: Path, name: str = STATE_FILE) -> dict[str, Any]:
     path = state_dir / name
+    _refuse_links(state_dir, path)
     if not path.is_file():
         return {}
+    check_private(state_dir)
     check_private(path)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))

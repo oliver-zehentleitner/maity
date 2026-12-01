@@ -89,10 +89,13 @@ GIT_ALLOWED = {
 }  # fmt: skip
 # What a clone's `.git` holds at its top level, and of which type (a file, or a directory).
 # Anything else may change where git reads its configuration from (`commondir`,
-# `config.worktree`) and is refused rather than understood.
+# `config.worktree`) and is refused rather than understood. `REBASE_HEAD` is a pseudo-ref
+# like `CHERRY_PICK_HEAD`: git reads it as a commit, never as configuration or a program, and
+# a finished rebase can leave it behind, which the agent's sandbox cannot remove
+# (tsk-mqetv83r9y9c). It is taken as a regular file only, as every entry here.
 GIT_FILES = frozenset({
     "AUTO_MERGE", "BISECT_LOG", "CHERRY_PICK_HEAD", "COMMIT_EDITMSG", "FETCH_HEAD", "HEAD",
-    "MERGE_HEAD", "MERGE_MODE", "MERGE_MSG", "ORIG_HEAD", "REVERT_HEAD", "config",
+    "MERGE_HEAD", "MERGE_MODE", "MERGE_MSG", "ORIG_HEAD", "REBASE_HEAD", "REVERT_HEAD", "config",
     "description", "gc.log", "index", "index.lock", "packed-refs", "shallow",
 })  # fmt: skip
 # `maity-files`: attachments `maity files get` saves under a placement (inclone.create_in_git).

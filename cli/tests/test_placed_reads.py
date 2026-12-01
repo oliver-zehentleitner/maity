@@ -4,6 +4,7 @@ the clone, outside its `.git`, not through a link and not one with another hard 
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 from collections.abc import Callable
@@ -12,9 +13,10 @@ from pathlib import Path
 import fakehub
 import pytest
 from conftest import posix
+from maity_runner import workspace
 
 from maity import cli, clonecheck, inclone
-from maity.runner import scratchop, workspace
+from maity.runner import scratchop
 
 makes_tmp = pytest.mark.skipif(
     not scratchop.supported(), reason="no descriptor-relative scratch here"
@@ -311,6 +313,32 @@ def test_a_link_on_the_way_is_refused_behind_a_parent_that_cannot_be_read(
 
 @posix
 @walks
+@pytest.mark.skipif(not Path("/proc/self/fd").is_dir(), reason="reads /proc/self/fd")
+def test_a_failed_look_on_the_way_to_the_scratch_is_refused_and_leaks_no_descriptor(
+    placed: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The review of #2060: an OSError from a step's fstat on the way down from `/` is the
+    same refusal as a step that is no directory, and the descriptor held then is closed."""
+    room = scratch_recorded(tmp_path)
+    (room / "body.md").write_bytes(b"x\n")
+    failing = str(room.parent.parent)
+    real = os.fstat
+
+    def fstat(fd: int) -> os.stat_result:
+        if os.readlink(f"/proc/self/fd/{fd}") == failing:
+            raise OSError(errno.EIO, "fails here")
+        return real(fd)
+
+    before = set(os.listdir("/proc/self/fd"))
+    monkeypatch.setattr(os, "fstat", fstat)
+    with pytest.raises(cli.UsageError, match="not plain directories"):
+        cli._read_text_file(str(room / "body.md"), "--body-file")
+    monkeypatch.undo()
+    assert set(os.listdir("/proc/self/fd")) <= before
+
+
+@posix
+@walks
 @pytest.mark.parametrize("way", ["beside", "link", "linked-scratch", "linked-holder",
                                  "linked-project", "linked-workspaces", "no-record",
                                  "empty-record", "record-in-clone"])  # fmt: skip
@@ -437,7 +465,7 @@ def test_the_agy_scratch_root_is_resolved_so_a_symlinked_temp_dir_still_reads(
     tmp_scratch_of resolves the root, so the recorded scratch path has no link on the way and
     the session's own `--review-file` read (which walks it from `/` refusing any link) works;
     the unresolved spelling, through the link, is refused — which is why resolving matters."""
-    from maity.runner import workspace
+    from maity_runner import workspace
 
     real, link = tmp_path / "real-tmp", tmp_path / "linked-tmp"
     real.mkdir()

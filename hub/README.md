@@ -286,7 +286,7 @@ All settings come from the environment.
 | `MAITY_SMTP_ALLOW_PLAINTEXT` | `0` | **Insecure**, for a test bench only: `1` sends in clear to a server that offers no STARTTLS (still never `AUTH`). Logged as a warning at startup and at every such send. |
 | `MAITY_SIGN_IN_DEVICE_CODE`, `MAITY_SIGN_IN_EMAIL_LINK`, `MAITY_SIGN_IN_PASSWORD_RESET` | unset | `1` or `0`: switch a sign-in method, or the reset of a forgotten password by mail, on or off for good (`docs/api.md` §2.6.6, §2.10); unset leaves it to the instance admin (default on). The password cannot be switched off. |
 | `MAITY_ON_RUNNER_REVOKE` | `keep` | What revoking or removing a runner does to its agents in projects whose policy says `inherit`: `keep`, `stop` or `stop_floor` (`docs/api.md` §15.3, §16). |
-| `MAITY_WEB_DIR` | `web/` beside `hub/` in a checkout; the dashboard the package carries (`maity_hub/web`) when installed | The static dashboard. When set explicitly it must exist; otherwise a missing directory means the API is served alone. Dotfiles, paths under `/api`, and web/'s `fixtures/` and `tools/` are never served from it. |
+| `MAITY_WEB_DIR` | `web/` beside `hub/` in a checkout; the dashboard the package carries (`maity_hub/web`) when installed | The static dashboard. Set and empty: no dashboard, the API is served alone. Set to a path: it must be a directory, or the hub does not start. Unset: the default, and if that directory is missing the API is served alone. Dotfiles, paths under `/api`, and web/'s `fixtures/` and `tools/` are never served from it. |
 
 Moving a volume's files into the bucket: `maity-hub attachments copy-to-s3` copies every file under `MAITY_ATTACHMENT_DIR` into the bucket of the `s3` settings, under the same key, and skips an object the bucket already holds with the same SHA-256; an object the hub wrote with other bytes is reported, not overwritten (exit 1), and a file whose attachment is deleted or has no row is not copied. With `--apply` it then removes from the bucket what was deleted since an earlier run (a deleted attachment's object at once, an object no row names once it is 30 minutes old), and leaves alone the objects of a project the database does not know. Without `--apply` it only counts, the removals too, and it never changes the files. There is no copy back: after the switch, new uploads are only in the bucket. Run it with `MAITY_ATTACHMENT_STORE=s3` before switching the store, and once more after (`deploy/helm/maity-hub/README.md`, *Moving attachments to S3*). With the bucket's versioning on, a deletion is final only once a lifecycle rule expires the noncurrent versions.
 
@@ -472,8 +472,9 @@ migrations, the schema checks and the notification tests run on MariaDB
 
 ### Dependencies
 
-`pyproject.toml` states what the hub needs (lower bounds). What CI tests
-and the image ships is pinned, with hashes, in `requirements/`:
+`pyproject.toml` states what the hub needs (lower bounds; only the build
+backend, hatchling, is pinned exactly). What CI tests and the image ships
+is pinned, with hashes, in `requirements/`:
 
 | File | Holds | Used by |
 |---|---|---|
@@ -500,11 +501,14 @@ The locking needs uv, in the pinned version:
 To bump: run `make lock-upgrade`, commit the five `.txt` files, and let CI
 prove the new set on SQLite, PostgreSQL, MariaDB, the wheel and the image
 in the pull request. `make lock-upgrade PACKAGE=<name>` bumps one package
-only. `build.in` and `tools.in` pin hatchling's floor, uv and pip-audit
-exactly: to move those, change the line there first, then run `make lock` (for uv, run it
-once more with the new uv, `make lock UV=<new uv>`, and `make lock-check`
-with it, since CI checks with the uv the file pins). A bump is its own pull
-request.
+only. `build.in` and `tools.in` pin hatchling, uv and pip-audit
+exactly, and `pyproject.toml`'s `[build-system]` names the same exact
+hatchling (`make lock-check` fails when the two differ), so a build from
+the sdist uses the backend the release was built with. To move those,
+change the line there first (hatchling in both files), then run `make lock`
+(for uv, run it once more with the new uv, `make lock UV=<new uv>`, and
+`make lock-check` with it, since CI checks with the uv the file pins). A
+bump is its own pull request.
 
 **Advisories.** The `audit` workflow (`.github/workflows/audit.yml`) runs
 pip-audit against all five files on every push to main, every pull request

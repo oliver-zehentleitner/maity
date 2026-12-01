@@ -1828,6 +1828,11 @@ request = Table(
     # The instance admin's request about a new abuse report (§16.8): the report it stands for,
     # whose resolution or expiry withdraws it; null for every other request.
     _ref("report_id", "abuse_report.id", index=True),
+    # An outsider's claim request (§6.5): the `clr-` id on the `decision` request its lapse
+    # files to `trust:admin`; the owner's notice carries `{claim_request_id, reason,
+    # decided_by}` as `claim_notice` instead. Hub only, null on every other request.
+    Column("claim_request_id", String(ID)),
+    Column("claim_notice", JSON_VALUE),
     Column("status", String(16), nullable=False),
     Column("answer", JSON_VALUE),
     _membership_ref("answered_by"),
@@ -2079,6 +2084,21 @@ claim_request = Table(
     Index("ix_claim_request_member_status", "member_id", "status"),
     Index("ix_claim_request_owner_status", "owner_id", "status"),
     Index("ix_claim_request_status_lapses", "status", "lapses_at"),
+    **MYSQL_TABLE,
+)
+
+# A project's own settings for one outsider (§3.1, "The outsiders of a project"): the block
+# while `blocked_at` is set, and the outsider's own quota (`agents_max`, not built yet: always
+# null). One row per (project, human), kept once made; a lift clears the block's two columns.
+outsider_setting = Table(
+    "outsider_setting",
+    metadata,
+    _ref("project_id", "project.id", primary_key=True),
+    _ref("human_id", "human.id", primary_key=True),
+    Column("blocked_at", UtcDateTime),
+    _ref("blocked_by", "human.id"),
+    Column("agents_max", Integer),
+    Index("ix_outsider_setting_human", "human_id"),
     **MYSQL_TABLE,
 )
 

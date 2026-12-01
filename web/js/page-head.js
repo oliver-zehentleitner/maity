@@ -23,10 +23,12 @@ window.Maity = window.Maity || {};
 
   // Who may bring an agent here (§3.1, tsk-zd2ch05rk7s1): members:admin, or a human member
   // without it, who adds agents of their own while the project allows it, up to
-  // member_agents_max. Both pages' Join an agent follow it.
+  // member_agents_max. Both pages' Join an agent follow it. An outsider brings theirs through
+  // the same button in its outsider mode, which GET …/contribution decides (js/members.js
+  // `M.outsiderJoin`), never through this rule.
   M.bringing = (ctx) => {
     const policy = ctx.project.policy || {};
-    const memberAdds = !ctx.canAdmin && !M.trust.guest(ctx) && policy.member_agents !== "off";
+    const memberAdds = !ctx.canAdmin && !M.trust.guest(ctx) && !M.trust.outsider(ctx) && policy.member_agents !== "off";
     return { memberAdds, mayAdd: (ctx.canAdmin || memberAdds) && !!M.join, policy };
   };
 
@@ -39,6 +41,8 @@ window.Maity = window.Maity || {};
   //   its own on first use (the Team page, the other tabs).
   // - anyDisabled(): a reason the way is closed now (one's limit of agents reached), else null.
   // - member: the caller adds agents of their own only (§3.1), as the Agents page's panel.
+  // - outsider: { roles } for an outsider of a public project bringing an agent of their own
+  //   (§3.1 "An outsider's agent"): the same form with an outsider's choices (js/join.js).
   // - closeAny(): the page's other form (New agent profile), closed as the panel opens.
   // - started(placement): after a start on a runner, for a page that lists placements.
   // Returns { el (the button), button, slot, closeAll(refocus), openAny }.
@@ -69,6 +73,7 @@ window.Maity = window.Maity || {};
         if (!mounting) {
           mounting = M.join.mount(ctx, {
             member: !!opts.member,
+            outsider: opts.outsider || undefined,
             full: () => false, // the hub refuses past one's limit (§3.1) and the panel says why
             changed: () => {},
             opened: (yes) => { if (!yes) button.focus(); },

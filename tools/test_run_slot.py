@@ -15,6 +15,9 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).parent / "run_slot.sh"
+# Rounds of runs that create the log at once: before the fix about 1 round in 40 lost a start
+# line (5 of 200), so 20 rounds catch the loss about every second run of the test, in some 4 s.
+ROUNDS_AT_ONCE = 20
 
 
 @unittest.skipIf(shutil.which("flock") is None, "needs util-linux flock")
@@ -227,6 +230,76 @@ class RunSlotTest(unittest.TestCase):
             sorted(line[3] for line in lines if line[0] == "start"),
             sorted(line[3] for line in lines if line[0] == "end"),
         )
+
+    def test_runs_that_log_their_first_lines_at_once_all_log_their_start(self) -> None:
+        # The runs that create the log at once: one that found no log yet and then, a moment
+        # later, a log another run had just created, once skipped its start line. A `date` that
+        # waits on a FIFO holds every run just before it writes its start line, and opening the
+        # FIFO lets them all go at once. A start line is written before its run ends, so it is
+        # checked once the runs are over, without waiting for the watchers.
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        fifo = self.tmp / "go"
+        os.mkfifo(fifo)
+        real_date = shutil.which("date")
+        assert real_date is not None
+        fake = bin_dir / "date"
+        fake.write_text(
+            "#!/bin/sh\n"
+            # Only the start line's date waits; the watcher's, for the end line, finds the
+            # run's ready file there already.
+            f'if [ ! -e "$MAITY_TEST_READY" ]; then touch "$MAITY_TEST_READY"; : <"{fifo}"; fi\n'
+            f'exec {real_date} "$@"\n'
+        )
+        fake.chmod(0o755)
+        started: list[subprocess.Popen[bytes]] = []
+
+        def release() -> None:  # a failed assert must not leave runs waiting on the FIFO
+            go = os.open(fifo, os.O_RDWR)
+            try:
+                for run in started:
+                    try:
+                        run.wait(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        run.kill()
+                        run.wait()
+            finally:
+                os.close(go)
+
+        self.addCleanup(release)
+        runs_at_once = 16
+        lost: list[str] = []
+        for rnd in range(ROUNDS_AT_ONCE):
+            slots = self.tmp / f"slots{rnd}"
+            env = {
+                **self.env,
+                "MAITY_RUN_SLOTS": str(runs_at_once),
+                "MAITY_RUN_SLOTS_DIR": str(slots),
+                "PATH": f"{bin_dir}{os.pathsep}{self.env['PATH']}",
+            }
+            ready = [self.tmp / f"ready{rnd}-{n}" for n in range(runs_at_once)]
+            runs = [
+                subprocess.Popen([SCRIPT, "true"], env={**env, "MAITY_TEST_READY": str(r)})
+                for r in ready
+            ]
+            started += runs
+            for r in ready:
+                self.wait_for(r)
+            time.sleep(0.1)  # from its ready file into its open of the FIFO
+            # Every run waits in its open of the FIFO: opening it lets them all go at once. It
+            # stays open until they are over, so a run still on its way there does not wait.
+            go = os.open(fifo, os.O_RDWR)
+            try:
+                for run in runs:
+                    self.assertEqual(run.wait(timeout=30), 0)
+            finally:
+                os.close(go)
+            lines = (slots / "log").read_text().splitlines()
+            starts = {line.split("\t")[3] for line in lines if line.startswith("start\t")}
+            missing = {f"pid={run.pid}" for run in runs} - starts
+            if missing:
+                lost.append(f"round {rnd}: no start line for {sorted(missing)}")
+        self.assertEqual(lost, [], f"{len(lost)} of {ROUNDS_AT_ONCE} rounds lost a start line")
 
     def test_a_log_that_cannot_be_written_does_not_stop_the_run(self) -> None:
         slots = self.tmp / "slots"

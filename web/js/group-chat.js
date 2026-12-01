@@ -533,7 +533,7 @@ window.Maity = window.Maity || {};
     // From outside the project no event says a message was removed, so the
     // newest page is read again; a 404 means the access has ended.
     if (observer && ctx.outsider) {
-      ctx.every(30000, async () => {
+      ctx.every(parts.LIST_MS, async () => {
         try {
           // The newest page again, never the whole history (tsk-r1adgwp0a5dr):
           // what it holds replaces what is shown in its range, what is older stays.
@@ -571,7 +571,7 @@ window.Maity = window.Maity || {};
         }
       });
     } else if (observer) {
-      ctx.every(30000, async () => {
+      ctx.every(parts.LIST_MS, async () => {
         try {
           const fresh = await M.api.get(path + "?after=" + encodeURIComponent(cursor));
           fresh.items.forEach(add);

@@ -25,6 +25,7 @@ ROLE_TABLE = {
     "designer": CODER,
     "ops": CODER | {"releases:write", "agents:propose", "ticker:post"},
     "writer": CODER,
+    "marketing": CODER,  # §2.3 "Marketing": exactly the writer's scopes
     "proxy": CODER,
     "manager": CODER | {"line:lead"},  # §2.3 "The manager"
     # The security teams have the scopes of the role they are built on (§2.3).

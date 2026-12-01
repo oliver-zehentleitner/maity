@@ -268,16 +268,36 @@ def test_memory_add_soul_drops_a_leading_byte_order_mark(
 
 
 @pytest.mark.parametrize(
-    "argv",
-    [["memory", "--community", "add", "x"], ["memory", "--soul", "add", "x"],
-     ["memory", "--json", "search", "x"], ["memory", "--team", "add", "x"]],
+    ("argv", "hint"),
+    [(["memory", "--community", "add", "x"], "put it after: maity memory add … --community"),
+     (["memory", "--soul", "add", "x"], "put it after: maity memory add … --soul FILE"),
+     (["memory", "--json", "search", "x"], "put it after: maity memory search … --json"),
+     (["memory", "--team", "add", "x"], "`add` takes no --team"),
+     (["memory", "--role", "search", "x"], "`search` takes no --role")],
 )  # fmt: skip
 def test_listing_flags_before_an_action_are_refused_not_dropped(
-    joined: Path, fake: fakehub.FakeHub, argv: list[str], capsys: pytest.CaptureFixture[str]
+    joined: Path,
+    fake: fakehub.FakeHub,
+    argv: list[str],
+    hint: str,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
+    """q445's test (91586): the hint names only a form the action takes."""
     assert cli.main(argv) == cli.EXIT_USAGE
-    assert "belongs to the listing; put it after" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "belongs to the listing; " in err and hint in err
     assert not fake.signed()
+
+
+@pytest.mark.parametrize(
+    ("action", "form"),
+    [(action, form) for action, forms in cli.MEMORY_FLAGS_AFTER.items() for form in forms.values()],
+)
+def test_every_form_the_hint_suggests_parses(action: str, form: str) -> None:
+    """Every form the hint puts after an action is one the parser takes."""
+    words = form.replace("FILE", "soul.md").split()
+    args = cli.build_parser().parse_args(["memory", action, "x", *words])
+    assert args.memory_command == action
 
 
 @pytest.mark.parametrize(

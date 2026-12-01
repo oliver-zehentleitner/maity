@@ -290,6 +290,24 @@ window.Maity = window.Maity || {};
         h("a", { href: t.key ? ctx.link("overview", t.key) : ctx.link("overview"), class: "view-tab", "aria-current": t.key === chosen ? "page" : null }, t.label)));
   }
 
+  // A signed-in outsider is told when they can bring an agent into the project, and where: Join
+  // an agent in the Team page's head (js/members.js `M.outsiderHead`) (§6.1 "What the project
+  // allows", "The outsiders' opt-in"; tsk-k12x0rb6z70g). Exactly when that head shows the button,
+  // by its own test (`M.outsiderMayJoin`: `can_join` and a role to choose; A2986 at #2316). No
+  // opt-in, the hub's outsiders' joins switched off (`members_only`), a quota used up, a block or
+  // no role an outsider's agent may hold say nothing here; the quota and the block are the Team
+  // head's to say. Nor does a failed read. A slot filled when the answer comes, so the Overview
+  // does not wait for it.
+  function outsideAgents(ctx) {
+    if (!M.trust.outsider(ctx) || ctx.me.kind !== "human" || !M.outsiderMayJoin) return null;
+    const slot = h("div", { class: "overview-outside-agents" });
+    M.api.get(ctx.base + "/contribution", { quiet: true }).then((answer) => {
+      if (!M.outsiderMayJoin(answer)) return;
+      append(slot, h("p", { class: "hint" }, M.tn("overview.outside_agents", { team: h("a", { href: ctx.link("team") }, M.t("nav.members")) })));
+    }, () => {});
+    return slot;
+  }
+
   // args[0]: the tab (overview/<tab>); none, or one not offered, is Summary.
   M.views.overview = async function (ctx, root, args) {
     const asked = args && args[0];
@@ -339,7 +357,7 @@ window.Maity = window.Maity || {};
     // Report the project to the instance's admins (§16.8, tsk-7ze5w6ymf7bw), by its full name: at the
     // end of the overview, out of the way of its summary.
     const reporting = M.report && ctx.me.kind === "human" ? M.report.control({ type: "project", id: ctx.slug }, "project") : null;
-    append(root, h("h2", null, M.t("overview.title")), tabsNav(ctx, tab), status.el, box,
+    append(root, h("h2", null, M.t("overview.title")), outsideAgents(ctx), tabsNav(ctx, tab), status.el, box,
       reporting ? [h("p", { class: "report-row" }, reporting.button), reporting.slot] : null);
     if (reporting && M.report.asked()) reporting.open();
     // A summary is not read line by line: it is drawn again in place. A

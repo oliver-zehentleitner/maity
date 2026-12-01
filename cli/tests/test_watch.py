@@ -1,4 +1,4 @@
-"""The runner's watch, its pure parts (maity.runner.watch) and its settings (`[limits.watch]`):
+"""The runner's watch, its pure parts (maity_runner.watch) and its settings (`[limits.watch]`):
 docs/api.md §15.7 "A finding", §15.14 "The runner's watch"; card tsk-bzmd0avm4yhb."""
 
 from __future__ import annotations
@@ -9,8 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
-from maity.runner import config, keeper, watch
+from maity_runner import config, keeper, watch
 
 MINIMAL = """\
 [hub]
@@ -298,7 +297,8 @@ def login(harness: str, probe: Probe, binary: str | None = "/bin/tool") -> str:
     ("harness", "probe", "answer"),
     [
         ("claude-code", Probe(0), "ok"),
-        ("claude-code", Probe(1), "unknown"),  # no confirmed marker yet (the lead, 189704)
+        # A logout and an error answer alike (ops' live check, keeper.LOGIN_NEEDED).
+        ("claude-code", Probe(1), "unknown"),
         ("claude-code", Probe(1, out="Not logged in\n"), "unknown"),
         ("claude-code", Probe(2), "unknown"),
         ("claude-code", Probe(127), "unknown"),

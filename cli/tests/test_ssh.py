@@ -12,11 +12,10 @@ from typing import Any
 
 import pytest
 from conftest import fake_opencode
+from maity_runner import capabilities, commands, config, supervisor, targets, tmux, tools, workspace
+from maity_runner import cli as runner_cli
+from maity_runner.asuser import Ssh, Unreachable
 from test_supervisor import REPO, Clock, FakeTmux, Reports, placement, settle, states
-
-from maity import cli
-from maity.runner import capabilities, commands, config, supervisor, targets, tmux, tools, workspace
-from maity.runner.asuser import Ssh, Unreachable
 
 CONFIG = """\
 [hub]
@@ -204,7 +203,7 @@ def test_a_target_starts_the_hosts_maity_by_its_absolute_path(
 ) -> None:
     """Found once on agent_path when connecting: the hook and the loop start that file, not
     whatever `maity` comes first on a session's PATH."""
-    from maity.runner import adapters
+    from maity_runner import adapters
 
     cfg = load(tmp_path)
     target = targets.ssh_hosts(cfg)[0]
@@ -392,14 +391,14 @@ def test_check_reports_an_unreachable_host_and_checks_the_other(
         script.write_text("#!/bin/sh\n")
         script.chmod(0o755)
     (tmp_path / "down-b1.lan").touch()
-    code = cli.main(["runner", "check", "--offline", "--config", str(tmp_path / "runner.toml")])
+    code = runner_cli.main(["check", "--offline", "--config", str(tmp_path / "runner.toml")])
     out = capsys.readouterr().out
     assert code == 1
     assert "build-1: cannot reach build-1" in out
     assert "ok     build-2: reached, host key known" in out
     assert "ok     build-2: tmux found on agent_path" in out
     assert f"ok     build-2: workspaces {tmp_path / 'remote' / 'ws'}" in out
-    code = cli.main(["runner", "check", "--offline", "--target", "build-2",
+    code = runner_cli.main(["check", "--offline", "--target", "build-2",
                      "--config", str(tmp_path / "runner.toml")])  # fmt: skip
     assert "build-1" not in capsys.readouterr().out
 
@@ -666,7 +665,7 @@ def test_stop_all_names_a_host_it_could_not_reach(
         script.write_text("#!/bin/sh\necho 'no server running' >&2\nexit 1\n")
         script.chmod(0o755)
     (tmp_path / "down-b2.lan").touch()
-    code = cli.main(["runner", "stop-all", "--config", str(tmp_path / "runner.toml")])
+    code = runner_cli.main(["stop-all", "--config", str(tmp_path / "runner.toml")])
     out = capsys.readouterr().out
     assert code == 1 and "could not reach build-2" in out
 
@@ -806,7 +805,7 @@ def test_check_refuses_a_state_dir_too_long_for_sshs_sockets(
     path = tmp_path / "runner.toml"
     path.write_text(CONFIG.format(root=tmp_path).replace(f"{tmp_path}/st", str(deep)))
     deep.mkdir(mode=0o700)
-    cli.main(["runner", "check", "--offline", "--config", str(path)])
+    runner_cli.main(["check", "--offline", "--config", str(path)])
     assert "too long for ssh's connection sockets" in capsys.readouterr().out
 
 
@@ -815,22 +814,53 @@ def test_check_counts_sshs_temporary_suffix_at_the_edge(
     tmp_path: Path, fake_ssh: Path, capsys: pytest.CaptureFixture[str], extra: int, refused: bool
 ) -> None:
     """The longest state_dir that still works: <state_dir>/ssh/<40 hex> plus 17 bytes is
-    107, one under sun_path's 108 with its NUL; one byte more and ssh cannot bind."""
+    the system's socket path limit (107 on Linux, sun_path's 108 with its NUL); one byte more
+    and ssh cannot bind."""
     import shutil
     import tempfile
+
+    from maity_runner import adapters
 
     short = Path(tempfile.mkdtemp(prefix="m", dir="/tmp"))  # pytest's own paths are too long
     try:
         fixed = len("/ssh/") + 40 + targets.CONTROL_SUFFIX
-        room = targets.UNIX_PATH_MAX - 1 - fixed - len(str(short)) - 1  # 1: the separator
+        room = adapters.SOCKET_PATH_MAX - fixed - len(str(short)) - 1  # 1: the separator
         deep = short / ("d" * (room + extra))
         path = tmp_path / "runner.toml"
         path.write_text(CONFIG.format(root=tmp_path).replace(f"{tmp_path}/st", str(deep)))
         deep.mkdir(mode=0o700)
-        cli.main(["runner", "check", "--offline", "--config", str(path)])
+        runner_cli.main(["check", "--offline", "--config", str(path)])
         assert ("too long for ssh's connection sockets" in capsys.readouterr().out) is refused
     finally:
         shutil.rmtree(short)
+
+
+@pytest.mark.parametrize(("short", "refused"), [(0, False), (1, True)])
+def test_check_takes_the_socket_path_limit_of_the_runners_system(
+    tmp_path: Path,
+    fake_ssh: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    short: int,
+    refused: bool,
+) -> None:
+    """tsk-yep9ahkfe4j0: the check counted Linux's 108 on every system, so on macOS (103
+    bytes, 104 with the NUL) a state_dir that left ssh's socket path 104 to 107 bytes
+    passed, and ssh could not bind. It takes the limit the runner's other sockets take
+    (adapters.SOCKET_PATH_MAX, from socket_path_max), here set to this test's path exactly
+    and one byte under it, whatever the system."""
+    from maity_runner import adapters
+
+    used = len(os.fsencode(tmp_path / "st" / "ssh" / ("0" * 40))) + targets.CONTROL_SUFFIX
+    monkeypatch.setattr(adapters, "SOCKET_PATH_MAX", used - short)
+    path = tmp_path / "runner.toml"
+    path.write_text(CONFIG.format(root=tmp_path))
+    (tmp_path / "st").mkdir(mode=0o700, exist_ok=True)
+    runner_cli.main(["check", "--offline", "--config", str(path)])
+    out = capsys.readouterr().out
+    assert ("too long for ssh's connection sockets" in out) is refused
+    if refused:
+        assert f"within {used - short} bytes" in out
 
 
 def test_a_limit_on_a_host_is_read_there_and_keeps_its_slot_there(
@@ -838,9 +868,10 @@ def test_a_limit_on_a_host_is_read_there_and_keeps_its_slot_there(
 ) -> None:
     import sys
 
+    from maity_runner import adapters
     from test_agent_user import bsd_dd, skip_unless_maity_is_installed
 
-    from maity.runner import adapters, loop
+    from maity.runner import loop
 
     # The host's `dd` has no `iflag` (macOS); its `maity`, on the agents' PATH, is this one,
     # started with -I like the runner's own module.
