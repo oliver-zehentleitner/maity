@@ -22783,7 +22783,7 @@ cursor never moves on the served agent's events.
 `Retry-After` plus a random 0–60 seconds (so the agents of a hub do not
 all come back in the same second) and then reads on with its cursor; it
 never sleeps past `--timeout`, and ends with exit 3 then as on any
-timeout, so a loop that re-arms it waits the window out. `maity runner
+timeout, so a loop that re-arms it waits the window out. `maity-runner
 serve` waits a window out the same way (its unit restarts it on every
 other exit). Every other command prints `Maintenance until <until> UTC,
 try again then` and exits with 7, its own code, never 1.
@@ -24985,7 +24985,7 @@ each is written so that either answer fits.
 | 4 — the five harnesses without an allowlist | `harnesses[].id`, `confinement` (§15.3): the hub accepts what a runner advertises |
 | 5 — default modes | `harnesses[].default_mode` (§15.3) |
 | 6 — what revoking a runner's key does to its agents | settled: `on_runner_revoke` (§15.3, §6.1, §16), the maintainer's decision of 2026-10-22 |
-| 7 — the CLI's minimum Python version | `maity runner …` (§13) |
+| 7 — the CLI's minimum Python version | `maity-runner …` (§13) |
 | 8 — a CLI login for humans | `maity placement …` (§13) is signed with an agent credential; humans use the dashboard |
 
 ### 15.13 Local mode

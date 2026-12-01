@@ -17532,8 +17532,8 @@
     "text": "327068d2c14bf75a"
   },
   "runners.confirm.remove": {
-    "en": "105b7da1751f1618",
-    "text": "1025b0ad8312f70f"
+    "en": "6c96bc83ff376f8f",
+    "text": "a2567d5901fb1a03"
   },
   "runners.confirm.revoke": {
     "en": "5a75fe7c1ae5d1ce",
@@ -17700,12 +17700,12 @@
     "text": "b653aaa5a8cb41ad"
   },
   "runners.pair.install": {
-    "en": "9a31599a355dedb0",
-    "text": "cd06139562a8f0d9"
+    "en": "9a55a8eeeebbe830",
+    "text": "92f27449a2e5de5c"
   },
   "runners.pair.install_hint": {
-    "en": "856cc69a8d8bc5c9",
-    "text": "5610ab1e94fa03f7"
+    "en": "6023ec241ea15273",
+    "text": "6a13b553cc28162e"
   },
   "runners.pair.keep_config": {
     "en": "0bdcc556c74ef77f",
@@ -17748,12 +17748,12 @@
     "text": "fec0101846251b30"
   },
   "runners.pair.service.cli": {
-    "en": "f8c1033befbd1cf8",
-    "text": "2a5530761d7780ff"
+    "en": "c0a885032b0eca31",
+    "text": "2674efc34fd33cde"
   },
   "runners.pair.service.cli_hint": {
-    "en": "dc970e624a892fa2",
-    "text": "171b8877874e8c70"
+    "en": "0d7acb191957f6b3",
+    "text": "9b98f98434cefd56"
   },
   "runners.pair.service.forge": {
     "en": "24998d235accefc7",
@@ -17784,8 +17784,8 @@
     "text": "0f43c4a42ac8775e"
   },
   "runners.pair.service.packages_hint": {
-    "en": "ea4742a8995a0ea5",
-    "text": "9022c513fc3a5f34"
+    "en": "2e2b1e830048df93",
+    "text": "3ac16e07c3ae8ef1"
   },
   "runners.pair.service.repair_line": {
     "en": "d655183882f716a9",
@@ -17800,8 +17800,8 @@
     "text": "5e18fe443630612f"
   },
   "runners.pair.service.save_hint": {
-    "en": "24dbc1ac7df50f40",
-    "text": "d67a913a7f1ea7b9"
+    "en": "07162ca59e4ed3f0",
+    "text": "5bd3c273d07d0b4f"
   },
   "runners.pair.service.start": {
     "en": "4ba1097ada4a75f4",
@@ -17852,8 +17852,8 @@
     "text": "3576874953f56d26"
   },
   "runners.paired.offline": {
-    "en": "2c143b03dc7a0551",
-    "text": "848ad35c63067911"
+    "en": "ce6ec00ff8115b1c",
+    "text": "d84f371dc830a8c4"
   },
   "runners.paired.online": {
     "en": "ffc89edae00f749d",
