@@ -833,6 +833,18 @@ keys, all streams merged again, up to `READ_ON_ROUNDS` times. A project whose `t
 address there is skipped, as before. It sends a few statements per project per page, as the old path did. `_all_entries`
 stays as its readable rule, and `test_requests_all_paging.py` holds it to that.
 
+The personal inbox's `asked_by` is a clause in SQL (`_personal_asker`, the twin of
+`_asker_matches`: the asking membership's agent, else its human, and with no asking membership
+the asking human), because a member lookup per candidate made a selective asker cost
+statements in proportion to the personal backlog (a review finding: 8 and 48 candidates sent
+27 and 69 statements at limit 1). The rule that a request is the caller's or a cross-owner one
+stays in Python, which reads the row at hand and sends nothing. `_personal_keys` keeps a request
+once, at its first read: under the `agent` sort a handle renamed between two batches moves a
+request already read past the next batch's start. The project streams keep the later read
+instead, because there statements A and B decide by different rules and the later is the
+request's current one. The personal stream has one rule, and the page's rows are decided again
+in full either way.
+
 **Reason:** the old list read every matching request in full and sorted it in Python on every
 page, so a page's memory grew with the project, and the dashboard's walk at 200 paid that per
 page. An agent's `to=me` is the common call: most of a project's requests are not addressed to

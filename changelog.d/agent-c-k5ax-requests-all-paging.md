@@ -8,3 +8,6 @@
   in full. The order, the items and the cursors are unchanged, and a cursor handed out before
   keeps working. As on the project's list, a page may then hold fewer than `limit` items,
   rarely none with a `next_cursor`, and its cursor is built from the rows it keeps.
+  The `asked_by` filter on personal requests is applied by the database, so a page costs the
+  same few statements whatever the personal backlog. A request is listed once on a page even
+  when its asker's handle is renamed while the page is read.

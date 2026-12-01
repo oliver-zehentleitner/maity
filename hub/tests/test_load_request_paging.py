@@ -250,3 +250,48 @@ def test_all_requests_timing(make_client: ClientFactory, migrated: Engine) -> No
         over_budget.append(("all_walk_200", statements))
     print(f"\nLOAD all requests: {shown}")
     assert not over_budget, f"ALL_STATEMENTS_MAX {ALL_STATEMENTS_MAX} exceeded: {over_budget}"
+
+
+def test_all_requests_selective_asker(make_client: ClientFactory, migrated: Engine) -> None:
+    """`GET /requests?asked_by=` an asker none of a personal backlog has: the statements of a
+    page stay the same when the backlog grows tenfold (`UNIT // 10`, then `UNIT`), since the
+    asker filter is in SQL. Unlike the reads above, this one fails on a hub that looks the
+    asker up per personal request (statements in proportion to the backlog)."""
+    owner = flow.human(make_client, migrated)
+    flow.project(owner)
+    agent = flow.agent(make_client, owner)
+    other = flow.agent(make_client, owner, role="reviewer")
+    template = agent.post(
+        f"{PROJECT}/requests", {"class": "decision", "title": "Which?", "to": "owner"}
+    )
+    assert template.status_code == 201, template.text
+    with migrated.connect() as conn:
+        row = conn.execute(select(t.request).where(t.request.c.id == template.json()["id"])).one()
+    personal = {
+        **row._mapping,
+        "personal": True,
+        "to_kind": "human",
+        "to_member": None,
+        "to_role": None,
+        "to_instance": None,
+        "to_human": owner.id,
+        "filed_by": "hub",
+    }
+    params = {"to": "all", "sort": "date", "limit": PAGE, "asked_by": other.id}
+    read = _read(owner, params, "/requests")
+    shown: dict[str, Any] = {"engine": migrated.dialect.name}
+    sent: list[int] = []
+    added = 0
+    for backlog in (UNIT // 10, UNIT):
+        with migrated.begin() as conn:
+            rows = [{**personal, "id": f"req-bkl{n:08d}"} for n in range(added, backlog)]
+            conn.execute(insert(t.request), rows)
+        added = backlog
+        assert read().json()["items"] == []  # the asker asked none of them
+        sent.append(_statements(migrated, read))
+        shown[f"backlog_{backlog}"] = {
+            "statements": sent[-1],
+            "p50_p95_ms": _quantiles(_timed(read, ROUNDS)),
+        }
+    print(f"\nLOAD all requests, selective asker: {shown}")
+    assert sent[0] == sent[1] <= ALL_STATEMENTS_MAX, sent

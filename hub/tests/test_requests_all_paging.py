@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import base64
 import json
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -28,6 +28,7 @@ from maity_hub.routes import requests as requests_route
 from maity_hub.routes.requests import _all_entries, _all_page, _key, _page, _render, _sorted
 from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.statements import count_statements
 from tests.test_overview import Person, jour_fixe_rounds, person, seed_requests
 from tests.test_requests import asked
 
@@ -293,12 +294,138 @@ def test_every_page_across_projects_is_the_inboxs_own(seeded: Seeded, migrated: 
     assert ties  # requests of two projects at the same time: the id decided
 
 
+def _personal_asker(conn: Connection) -> str:
+    """The member id of the agent that asks the seeded personal requests (`_personal`)."""
+    m = t.membership.c
+    asker = select(t.request.c.asked_by).where(t.request.c.id == "req-prs00000000")
+    found: str = conn.execute(
+        select(m.agent_id).where(m.id == asker.scalar_subquery())
+    ).scalar_one()
+    return found
+
+
 def test_the_asker_filter_across_projects(seeded: Seeded, migrated: Engine) -> None:
+    """Every asker kind against the readable rule, the personal inbox included: `me` and the
+    caller's own id (the cross-owner request they asked as a human, no asking membership), the
+    agent that asks the personal requests (an asking membership), a member, an agent of one
+    project, and nobody."""
+    caller_id = seeded.caller.human_id
+    assert caller_id is not None
     with migrated.connect() as conn:
-        for asked_by in ("me", seeded.agent, seeded.dora, "agt-nobody00000"):
+        personal_asker = _personal_asker(conn)
+        askers = ("me", caller_id, personal_asker, seeded.agent, seeded.dora)
+        personal: dict[str, set[str]] = {}
+        for asked_by in (*askers, "agt-nobody00000"):
             for sort in SORTS:
                 inbox = Inbox(conn, seeded.caller, "all", sort, "all", asked_by)
-                inbox.walk(7)
+                shown = inbox.walk(7)
+                personal[asked_by] = {i for i in shown if i.startswith("req-prs")}
+    # Not empty where the personal inbox has the asker: the filter has something to keep.
+    assert personal["me"] == personal[caller_id] == {"req-prs00000007"}
+    assert len(personal[personal_asker]) == 8  # the ten, less the digest and the cross-owner
+    assert not personal[seeded.dora] and not personal["agt-nobody00000"]
+
+
+def _add_personal(conn: Connection, count: int, start: int, **values: Any) -> list[str]:
+    """`count` more personal requests to the caller, copies of `req-prs00000000` with
+    `values`, at ids from `start` on."""
+    row = conn.execute(select(t.request).where(t.request.c.id == "req-prs00000000")).one()
+    rows = [{**row._mapping, "id": f"req-prx{start + n:08d}", **values} for n in range(count)]
+    conn.execute(insert(t.request), rows)
+    return [r["id"] for r in rows]
+
+
+def test_a_selective_asker_costs_no_statement_per_candidate(
+    seeded: Seeded, migrated: Engine
+) -> None:
+    """A personal backlog the asker filter drops: the page's statements do not grow with it.
+    The filter is in SQL (`_personal_asker`); it was a member lookup per candidate, so 8 and
+    48 candidates sent 27 and 69 statements at limit 1."""
+    sent = []
+    with migrated.connect() as conn:
+        for count, start in ((8, 0), (40, 8)):
+            _add_personal(conn, count, start)
+
+            def page(conn: Connection = conn) -> None:
+                _all_page(
+                    conn,
+                    seeded.caller,
+                    status="all",
+                    class_=None,
+                    asked_by=seeded.dora,
+                    to="all",
+                    sort="date",
+                    limit=1,
+                    cursor=None,
+                )
+
+            sent.append(count_statements(migrated, page))
+        conn.rollback()
+    assert sent[0] == sent[1], sent
+
+
+def test_a_handle_renamed_between_batches_lists_a_request_once(
+    seeded: Seeded, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under the `agent` sort the personal inbox is read a batch at a time by the asker's
+    handle. Renamed between two batches, the requests already read sort after the next
+    batch's start and are read again: each is still listed once, at its first read."""
+    decided = requests_route._personal_decided
+
+    def batches_of_two(limit: int) -> Iterator[int]:
+        while True:
+            yield 2
+
+    with migrated.connect() as conn:
+        ids = _add_personal(conn, 6, 0, asked_by=None, asked_by_human=seeded.dora, filed_by=None)
+        renamed = [False]
+
+        def renaming(caller: Caller, rows: Any) -> list[Any]:
+            """The personal rule, then, after the first batch, dora renamed to sort last."""
+            kept = decided(caller, rows)
+            if not renamed[0]:
+                renamed[0] = True
+                handle = {"handle": "zzzz-dora"}
+                conn.execute(update(t.human).where(t.human.c.id == seeded.dora).values(handle))
+            return kept
+
+        for attempt in ("keys", "page"):
+            renamed[0] = False
+            conn.execute(update(t.human).where(t.human.c.id == seeded.dora).values(handle="dora"))
+            monkeypatch.setattr(requests_route, "_leftover_batches", batches_of_two)
+            monkeypatch.setattr(requests_route, "_personal_decided", renaming)
+            if attempt == "keys":
+                keys = requests_route._personal_keys(
+                    conn,
+                    seeded.caller,
+                    requests_route._order(conn, "agent"),
+                    None,
+                    50,
+                    status="all",
+                    class_=None,
+                    asked_by=seeded.dora,
+                    to="me",
+                )
+                listed = [row.id for row in keys]
+            else:
+                page = _all_page(
+                    conn,
+                    seeded.caller,
+                    status="all",
+                    class_=None,
+                    asked_by=seeded.dora,
+                    to="me",
+                    sort="agent",
+                    limit=50,
+                    cursor=None,
+                )
+                # The projects' requests dora asked the caller are listed too: not these.
+                listed = [i["id"] for i in page["items"] if i["id"].startswith("req-prx")]
+            monkeypatch.undo()
+            assert renamed[0], attempt  # the rename came between two batches
+            assert sorted(listed) == sorted(ids), (attempt, listed)
+            assert len(listed) == len(set(listed)), (attempt, listed)
+        conn.rollback()
 
 
 def _walk_with_change(inbox: Inbox, values: dict[str, Any], personal: bool) -> bool:

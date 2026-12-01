@@ -1513,7 +1513,7 @@ def _all_redecided(
     by_source: dict[int | None, list[str]] = {}
     for row_id, n in source.items():
         by_source.setdefault(n, []).append(row_id)
-    personal = _personal_where(caller, status=status, class_=class_)
+    personal = _personal_where(caller, status=status, class_=class_, asked_by=asked_by)
     each = [
         and_(r.id.in_(ids), *(personal if n is None else listings[n][0].where))
         for n, ids in by_source.items()
@@ -1524,7 +1524,7 @@ def _all_redecided(
     found: dict[str, Any] = {}
     for n, rows in full.items():
         if n is None:
-            kept = _personal_decided(conn, caller, rows, asked_by)
+            kept = _personal_decided(caller, rows)
         else:
             kept = _redecided(conn, listings[n][0], rows)
         found.update((row.id, row) for row in kept)
@@ -1545,29 +1545,38 @@ def _personal_keys(
 ) -> list[Any]:
     """`_personal_inbox` paged: the keys (`_key_columns`) of the first `limit + 1` personal
     requests in the caller's inbox after `after`, in `order`. They are read in order, a batch
-    at a time with what `_personal_inbox` decides by, and decided as it does."""
+    at a time with what `_personal_inbox` decides by, and decided as it does; the asker filter
+    is in SQL (`_personal_where`), so a page sends no statement per candidate.
+
+    A request is kept once, at its first read: under the `agent` sort a handle renamed between
+    two batches moves a request already read past the position the next batch starts from,
+    and it would be read again under its new key. The first read is in this list's order; the
+    page's rows are read in full and decided again anyway (`_all_redecided`)."""
     if to not in ("me", "all"):
         return []  # addressed to the caller, never to a member, role or the owner
     r = t.request.c
-    where = _personal_where(caller, status=status, class_=class_)
+    where = _personal_where(caller, status=status, class_=class_, asked_by=asked_by)
     keys = _key_columns(order)
-    decided_by = [*keys, r.to_human, r.proposal, r.asked_by, r.asked_by_human]
+    decided_by = [*keys, r.to_human, r.proposal]
     query = select(*decided_by).select_from(order.source).where(*where)
     since = [order.after(after)] if after is not None else []
-    kept: list[Any] = []
+    kept: dict[str, Any] = {}
     for size in _leftover_batches(limit):
         batch = list(conn.execute(query.where(*since).order_by(*order.ordered()).limit(size)))
-        kept += _personal_decided(conn, caller, batch, asked_by)
+        for row in _personal_decided(caller, batch):
+            kept.setdefault(row.id, row)
         if len(kept) > limit or len(batch) < size:
             break
         since = [order.after(order.key(batch[-1]))]
-    return kept[: limit + 1]
+    return list(kept.values())[: limit + 1]
 
 
-def _personal_where(caller: Caller, *, status: str, class_: str | None) -> list[Any]:
+def _personal_where(
+    caller: Caller, *, status: str, class_: str | None, asked_by: str | None = None
+) -> list[Any]:
     """The personal inbox's filters in SQL: addressed to the caller, or a cross-owner
     `reports_to` request they asked as an owner outside the project (§7), as `_personal_inbox`
-    reads them; then `status` and `class`."""
+    reads them; then `status`, `class` and the asker (`_personal_asker`)."""
     r = t.request.c
     where: list[Any] = [
         r.personal.is_(True),
@@ -1577,19 +1586,39 @@ def _personal_where(caller: Caller, *, status: str, class_: str | None) -> list[
         where.append(r.status.in_([s for s in status.split(",") if s]))
     if class_ is not None:
         where.append(r["class"] == class_)
+    if asked_by is not None:
+        where.append(_personal_asker(caller, asked_by))
     return where
 
 
-def _personal_decided(
-    conn: Connection, caller: Caller, rows: Sequence[Any], asked_by: str | None
-) -> list[Any]:
-    """The `rows` (read with `_personal_where`) that `_personal_inbox` keeps."""
-    return [
-        row
-        for row in rows
-        if (row.to_human == caller.human_id or _is_cross_owner(row))
-        and (asked_by is None or _asker_matches(conn, row, caller, asked_by))
-    ]
+def _personal_asker(caller: Caller, asked_by: str) -> Any:
+    """`_asker_matches` in SQL: the asking membership's member id (`principal_ids`: its agent,
+    else its human) is `asked_by`, or, with no asking membership, the asking human is; `me` is
+    the caller's human. One clause, so the filter costs no statement per request."""
+    r = t.request.c
+    asker = t.membership.alias("personal_asker")
+    wanted = caller.human_id if asked_by == "me" else asked_by
+    member = (
+        select(asker.c.id)
+        .where(
+            asker.c.id == r.asked_by,
+            or_(
+                asker.c.agent_id == wanted,
+                and_(asker.c.agent_id.is_(None), asker.c.human_id == wanted),
+            ),
+        )
+        .exists()
+    )
+    return or_(
+        and_(r.asked_by.is_not(None), member),
+        and_(r.asked_by.is_(None), r.asked_by_human == wanted),
+    )
+
+
+def _personal_decided(caller: Caller, rows: Sequence[Any]) -> list[Any]:
+    """The `rows` (read with `_personal_where`, the asker filter included) that
+    `_personal_inbox` keeps: addressed to the caller, or a cross-owner request."""
+    return [row for row in rows if row.to_human == caller.human_id or _is_cross_owner(row)]
 
 
 def _all_page(
@@ -3733,7 +3762,8 @@ def _is_cross_owner(row: Any) -> bool:
 
 def _asker_matches(conn: Connection, row: Any, caller: Caller, asked_by: str) -> bool:
     """`asked_by` of a personal request: a member id, or `me` for a request the caller asked
-    themselves as an owner outside the project (§7)."""
+    themselves as an owner outside the project (§7). Its SQL twin is `_personal_asker`,
+    which `GET /requests` filters by; this stays the readable rule (`_personal_inbox`)."""
     asker = principal_id(conn, row.asked_by) if row.asked_by is not None else row.asked_by_human
     return asker == asked_by or (asked_by == "me" and asker == caller.human_id)
 
