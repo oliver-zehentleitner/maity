@@ -3740,8 +3740,9 @@ def cmd_task_list(args: argparse.Namespace) -> int:
 
 def _yours(session: Session, card: dict[str, Any]) -> str | None:
     """`for you` on a card the caller holds, else None (tsk-ke41jjxn3v87). The holder is the
-    caller's member, and its instance where both are known, as `_check_holder` reads it; the
-    claim stays through review (§6.5), so a held card in `review` is the caller's report."""
+    caller's member, and its instance where both are known, as `_check_holder` reads it. The
+    claim stays through review (§6.5), but a takeover moves it and leaves the report and the
+    review: the report is the caller's only where it names the caller, read the same way."""
     claim = onboarding.obj(card.get("claim"))
     me = session.me
     if not isinstance(me, str) or claim.get("holder") != me:
@@ -3752,7 +3753,12 @@ def _yours(session: Session, card: dict[str, Any]) -> str | None:
         sibling = _instance({"member_id": me, "instance": held})
         return f"{sibling}, another instance of this agent, holds it"
     if card.get("status") == "review":
-        return "you reported it; it is in review"
+        report = onboarding.obj(card.get("report"))
+        wrote = report.get("reported_instance")
+        other = isinstance(mine, str) and wrote not in (None, mine)
+        if report.get("reported_by") == me and not other:
+            return "you reported it; it is in review"
+        return "you hold it; it is in review"
     lease = claim.get("lease_until")
     if not isinstance(lease, str) or not lease:
         return "you hold it"

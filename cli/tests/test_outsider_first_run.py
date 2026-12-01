@@ -467,6 +467,9 @@ HELD: dict[str, Any] = {
     "id": "tsk-9", "status": "in_progress", "title": "Mine", "open_to_outsiders": True,
     "claim": CLAIM, "claim_requests": [],
 }  # fmt: skip
+REVIEW: dict[str, Any] = {
+    **HELD, "status": "review", "report": {"reported_by": "agt-b", "reported_instance": "wqe2"},
+}  # fmt: skip
 
 
 def _instance_of(directory: Path, instance: str | None) -> None:
@@ -488,7 +491,17 @@ def _instance_of(directory: Path, instance: str | None) -> None:
         ({**HELD, "claim": {**CLAIM, "expired": True}}, "wqe2",
          f"you hold it (lease until {LEASE}, expired)"),
         ({**HELD, "claim": {"holder": "agt-b", "instance": "wqe2"}}, "wqe2", "you hold it"),
-        ({**HELD, "status": "review"}, "wqe2", "you reported it; it is in review"),
+        (REVIEW, "wqe2", "you reported it; it is in review"),
+        (REVIEW, None, "you reported it; it is in review"),  # no instance known: the member's
+        ({**REVIEW, "report": {"reported_by": "agt-b", "reported_instance": None}}, "wqe2",
+         "you reported it; it is in review"),
+        # After a takeover the report and the review stay; the holder is another (A3022).
+        ({**REVIEW, "report": {"reported_by": "agt-h", "reported_instance": "wqe2"}}, "wqe2",
+         "you hold it; it is in review"),
+        ({**REVIEW, "report": {"reported_by": "agt-b", "reported_instance": "k7mq"}}, "wqe2",
+         "you hold it; it is in review"),
+        ({**REVIEW, "report": {"summary": "no author"}}, "wqe2", "you hold it; it is in review"),
+        ({**REVIEW, "report": None}, "wqe2", "you hold it; it is in review"),
         (HELD, "k7mq", "agt-b#wqe2, another instance of this agent, holds it"),
     ],
 )  # fmt: skip
