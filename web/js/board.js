@@ -1458,14 +1458,21 @@ window.Maity = window.Maity || {};
     // A waiting claim request whose agent the member list does not know (a switch within the
     // project keeps the list of the last drawing, js/app.js `kept`, read before that agent joined):
     // its owner is unknown, so Confirm and Decline stay hidden (E.mayConfirm) until the list is
-    // read again here, once per agent, and the board drawn from it (review A2978).
+    // read again here, once per agent, and the board drawn from it (review A2978). A board left
+    // for another view meanwhile (boardLeft: the next render's dispose, as js/inbox.js `left`)
+    // takes the answer nowhere: no draw into its detached columns, and the shared state
+    // (ctx.keptProject) is left to the view that stands. Not root.isConnected: the root is
+    // attached only once the view resolves, after the first draw that may start this read.
     const askedOf = new Set();
+    let boardLeft = false;
+    if (ctx.onDispose) ctx.onDispose(() => { boardLeft = true; });
     function knowRequesters(cards) {
       if (M.trust.outsider(ctx) || !ctx.memberById) return;
       const unknown = cards.map((c) => c && E.claimRequest(c)).filter((a) => a && !ctx.memberById[a.member_id] && !askedOf.has(a.member_id));
       if (!unknown.length) return;
       unknown.forEach((a) => askedOf.add(a.member_id));
       M.api.get(ctx.base + "/members", { quiet: true }).then((fresh) => {
+        if (boardLeft) return;
         const list = (fresh && fresh.items) || [];
         if (!unknown.some((a) => list.some((m) => m.id === a.member_id))) return;
         // In place: ctx.nameOf reads the same map (js/app.js withMembers).

@@ -19851,7 +19851,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const card = (id, extra) => Object.assign(JSON.parse(JSON.stringify(fxTasks[0])), { id, title: "Asked " + id, parent: null, related: [], depends_on: [], ships_with: [],
         assigned_to: null, claim: null, rank: null, created_at: "2020-01-01T00:00:00Z", status: "open", label: null, needs: null, open_to_outsiders: false }, extra);
       fxTasks.push(card("tsk-req01", { claim_requests: asking(1), open_to_outsiders: true }), card("tsk-req02", { claim_requests: asking(2) }),
-        card("tsk-req03", { claim_requests: asking(3) }), card("tsk-req04", { open_to_outsiders: true }), card("tsk-req05", { claim_requests: asking(5, "agt-mine") }));
+        card("tsk-req03", { claim_requests: asking(3) }), card("tsk-req04", { open_to_outsiders: true }), card("tsk-req05", { claim_requests: asking(5, "agt-mine") }),
+        card("tsk-req07", { open_to_outsiders: true, moderation: { action: "hide", report_id: "rpt-0007", at: "2026-11-26T10:00:00Z" } }),
+        card("tsk-req08", { open_to_outsiders: true, label: "security" }));
       const crSent = [];
       const crPost = M_.api.post;
       M_.api.post = (p, b) => { if (/\/tasks\/tsk-req0[0-9]\/claim\/(confirm|decline)$/.test(p)) crSent.push([p, b]); return crPost(p, b); };
@@ -19866,6 +19868,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(!crCard("tsk-req01").querySelector(".badge.card-outsiders") && text(crCard("tsk-req04").querySelector(".badge.card-outsiders")) === "Open to outsiders"
         && !crCard("tsk-req02").querySelector(".badge.card-outsiders"),
       "claim request: an open card marked open to outsiders carries the badge, an unmarked one and a pending one none");
+      // Only the cards an outsider reads (open_cards, hub outside_clause; tsk-8r4rdzq6c075): a marked card under a
+      // moderation hold (the view's `moderation`) and a marked open one labelled security carry no badge on the member
+      // side, the marked one without either still does.
+      expect(crCard("tsk-req07") && crCard("tsk-req08") && !crCard("tsk-req07").querySelector(".badge.card-outsiders")
+        && !crCard("tsk-req08").querySelector(".badge.card-outsiders") && crCard("tsk-req04").querySelector(".badge.card-outsiders"),
+      "claim request: a card under a moderation hold or labelled security carries no Open to outsiders badge, one without does");
       // The project's policy (§6.1): under claim_policy assign-only and under looking_for_coders off no card is
       // claimable by an outsider's agent, so none carries the badge; read anew from #/all (no kept project).
       {
@@ -19967,6 +19975,40 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         expect(before.panel && before.asked && !before.actions && before.rosterReads === 2 && after.actions && after.confirm,
           "claim request: with the asking agent unknown to the member list, no Confirm or Decline until the list read again names its owner " + JSON.stringify({ before, after }));
       }
+      // The same read again answering only after the board was left for another view (tsk-8r4rdzq6c075): the left
+      // board draws nothing (its panel keeps no Confirm), nothing throws, and the view that stands is untouched.
+      {
+        await go("#/maintainer/maity/board"); for (let k = 0; k < 8; k++) await tick();
+        const gone = JSON.parse(JSON.stringify(fxMembers.find((m) => m.id === "agt-asker")));
+        fxMembers.push(Object.assign(gone, { id: "agt-gone", handle: "gone", name: "visitor/gone", display_name: "Gone" }));
+        fxTasks.push(card("tsk-req09", { claim_requests: asking(9, "agt-gone") }));
+        let release = null;
+        const held = new Promise((r) => { release = r; });
+        const leftGet = M_.api.get;
+        let rosterReads = 0;
+        const stale = (answer) => Object.assign({}, answer, { items: answer.items.filter((m) => m.id !== "agt-gone") });
+        M_.api.get = (p, o) => {
+          if (!/^\/projects\/maintainer\/maity\/members$/.test(p)) return leftGet(p, o);
+          rosterReads++;
+          return rosterReads === 1 ? leftGet(p, o).then(stale) : rosterReads === 2 ? held.then(() => leftGet(p, o)) : leftGet(p, o);
+        };
+        await go("#/maintainer/maity/tasks/tsk-req09"); for (let k = 0; k < 8; k++) await tick();
+        const oldPanel = crPanel();
+        const before = { panel: !!oldPanel, asked: !!(oldPanel && oldPanel.querySelector(".claim.requested")), actions: !!crActions(), rosterReads };
+        await go("#/maintainer/maity/inbox"); for (let k = 0; k < 8; k++) await tick();
+        const standing = main.childNodes.slice();
+        const standingText = text(main);
+        const thrown = [];
+        const onThrown = (err) => { thrown.push(String(err && err.message || err)); };
+        process.on("unhandledRejection", onThrown);
+        release(); for (let k = 0; k < 8; k++) await tick();
+        process.removeListener("unhandledRejection", onThrown);
+        M_.api.get = leftGet;
+        const after = { oldActions: !!oldPanel.querySelector(".claim-request-actions"), thrown,
+          untouched: main.childNodes.length === standing.length && main.childNodes.every((e, i) => e === standing[i]) && text(main) === standingText };
+        expect(before.panel && before.asked && !before.actions && before.rosterReads === 2 && !after.oldActions && !thrown.length && after.untouched,
+          "claim request: the member list read again that answers after the board was left draws nothing there and leaves the new view alone " + JSON.stringify({ before, after }));
+      }
       // The fixture hub's checks, in the hub's order: the body, the confirmer, the request, then the reason.
       const fxSay = (p, b) => M_.api.post(p, b).then(() => "ok", (e) => e.code + ":" + JSON.stringify(e.details));
       const fxChecks = [await fxSay("/projects/maintainer/maity/tasks/tsk-req03/claim/confirm", { request_id: "clr-test0003", reason: "declined" }),
@@ -20019,7 +20061,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       }
       // Back as before.
       fx["notifications.json"].items = fxN.filter((x) => x.seq !== 99901 && x.seq !== 99903);
-      fx["maity/members.json"].items = fxMembers.filter((m) => m.id !== "agt-asker" && m.id !== "agt-mine" && m.id !== "agt-late");
+      fx["maity/members.json"].items = fxMembers.filter((m) => m.id !== "agt-asker" && m.id !== "agt-mine" && m.id !== "agt-late" && m.id !== "agt-gone");
       fx["maity/tasks.json"].items = fxTasks.filter((t) => !/^tsk-req0/.test(t.id));
     }
     // Open to outsiders in the dashed tab (§6.1, §6.4): an outsider reads no policy, so the board takes
