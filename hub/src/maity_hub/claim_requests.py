@@ -25,10 +25,12 @@ decides about a request lives here, so that every path asks the same rules:
 
 from __future__ import annotations
 
+import heapq
 import logging
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import timedelta
+from itertools import islice
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Connection, Engine, func, insert, select, update
@@ -294,8 +296,9 @@ def is_confirmer(conn: Connection, mine: Any, owner_id: str | None) -> bool:
 def confirming(conn: Connection, human_id: str | None) -> list[tuple[Any, str]]:
     """Every project where the human confirms now, as (project, full name), by `confirmer_check`'s
     rule (`_confirms`) for each of its active memberships (§6.5, "What waits for a confirmer"
-    across projects): its memberships, their projects and their names in three statements
-    whatever their number. A human is no proxy and calls through no bridge, so `tasks:admin` is
+    across projects): its memberships and their projects in two statements bound by the human
+    alone (a join, no list of ids), and the names of the confirming ones (`namespace.full_names`,
+    in chunks). A human is no proxy and calls through no bridge, so `tasks:admin` is
     its trust and role's alone; the seat is asked only of a project that names the human its
     coordinator substitute and gives it no `tasks:admin` (`_seated`). The human is the `own` of
     each (`Confirms`): its own agents' requests are never its to confirm."""
@@ -304,15 +307,18 @@ def confirming(conn: Connection, human_id: str | None) -> list[tuple[Any, str]]:
 
     if human_id is None:  # `HumanCaller` is a human; no human, no membership
         return []
-    rows = conn.execute(
-        select(t.membership).where(
-            t.membership.c.human_id == human_id, t.membership.c.active.is_(True)
-        )
-    ).all()
+    active = (t.membership.c.human_id == human_id) & t.membership.c.active.is_(True)
+    rows = conn.execute(select(t.membership).where(active)).all()
     if not rows:
         return []
-    ids = sorted({row.project_id for row in rows})
-    projects = {p.id: p for p in conn.execute(select(t.project).where(t.project.c.id.in_(ids)))}
+    projects = {
+        p.id: p
+        for p in conn.execute(
+            select(t.project)
+            .join(t.membership, t.membership.c.project_id == t.project.c.id)
+            .where(active)
+        )
+    }
     found = []
     for row in rows:
         project = projects.get(row.project_id)
@@ -335,7 +341,28 @@ def waiting_rows(
     """Up to `limit + 1` waiting requests of `project_ids` whose confirmers include a reader
     with this `own` (`Confirms`: never a request of its own agents), oldest `requested_at`
     first, then by id, after the cursor's (`requested_at`, id): chosen, ordered and limited in
-    one statement, with the card and the requesting agent joined. `waiting_items` dresses them."""
+    the database, with the card and the requesting agent joined. `waiting_items` dresses them.
+    The projects go in lists of `chunks.CHUNK`, one statement each (one for a project's list
+    and for any human under `CHUNK` projects), each ordered and limited alike; their rows are
+    merged in the same order and the first `limit + 1` kept, so the page is the one a single
+    statement over every project would give."""
+    from maity_hub.chunks import chunks
+
+    def key(row: Any) -> tuple[Any, str]:
+        return (row.requested_at, row.id)
+
+    picked = [_waiting_chunk(conn, ids, own, limit, after) for ids in chunks(project_ids)]
+    return list(islice(heapq.merge(*picked, key=key), limit + 1))
+
+
+def _waiting_chunk(
+    conn: Connection,
+    project_ids: list[str],
+    own: str | None,
+    limit: int,
+    after: tuple[Any, str] | None,
+) -> list[Any]:
+    """`waiting_rows` for one list of at most `chunks.CHUNK` projects, in one statement."""
     c, card, m, p = t.claim_request.c, t.card.c, t.membership.c, t.agent_profile.c
     query = (
         select(

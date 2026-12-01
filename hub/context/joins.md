@@ -805,11 +805,13 @@ The list lives on its own routes, as a pair: the project's for any member (an em
 one who confirms nothing, not `forbidden`, so it tells no more than the cards do) and the
 human's across its memberships. A request is listed exactly when the card shows it with
 `can_confirm: true` to the same caller. Both lists choose, order and limit their page in one
-statement (`waiting_rows`: the owner exclusion and the keyset in the query) and dress only the
-page (`waiting_items`); the human's list reads its memberships, their projects and names at
-once (`confirming`), the seat asked only where a project names the human its substitute
-without `tasks:admin` (review A2996: one round per project, and a backlog loaded and dressed
-whole for a page of one, were rejected).
+statement per `chunks.CHUNK` projects (`waiting_rows`: the owner exclusion and the keyset in
+the query, the chunks' rows merged in the same order) and dress only the page
+(`waiting_items`); the human's list reads its memberships and their projects by a join on the
+human, and their names at once (`confirming`), the seat asked only where a project names the
+human its substitute without `tasks:admin` (review A2996: one round per project, a backlog
+loaded and dressed whole for a page of one, and an IN list of every project, past the
+engines' limit on bound parameters, were rejected).
 
 **Reason:** one check keeps the confirm route, the flag and the lists the same rule; the pair
 follows the shape a client already knows from the requests.

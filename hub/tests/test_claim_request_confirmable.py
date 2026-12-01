@@ -580,6 +580,53 @@ def _cost(engine: Engine, call: Any) -> tuple[int, Any]:
     return seen[0], answer
 
 
+def test_the_cross_project_list_pages_its_projects_in_chunks_and_keeps_its_order(
+    owner: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review A2996's closure: no statement of the cross-project list binds more than
+    `chunks.CHUNK` project ids (lowered to 3 here, over 11 projects), and the pages, read in
+    their chunks and merged, still give every waiting request once, oldest first and then by
+    id, ties of one `requested_at` across chunks included, whatever the page size."""
+    from maity_hub import chunks
+
+    monkeypatch.setattr(chunks, "CHUNK", 3)
+    stranger = factory.human(migrated, f"chunks-{secrets.token_hex(3)}")
+    start = clock.now().replace(microsecond=0) - timedelta(hours=1)
+    made: list[tuple[Any, str]] = []
+    for i in range(10):
+        other = factory.project(migrated, f"c-{secrets.token_hex(4)}")
+        factory.membership(migrated, other, "coder", trust="owner", human_id=owner.id)
+        for j in range(2):
+            at = start + timedelta(minutes=(i + j) % 3)  # three moments, shared across projects
+            asking = factory.agent(migrated, other, stranger, "coder", trust="outside")
+            made.append((at, _waiting(migrated, other, asking.membership_id, stranger, at)))
+    expected = [request_id for _, request_id in sorted(made)]
+    widest = [0]
+
+    def heard(conn: Any, cursor: Any, statement: str, parameters: Any, *_: Any) -> None:
+        widest[0] = max(widest[0], len(parameters or ()))
+
+    for limit in (1, 2, 3, 7, 200):
+        seen: list[str] = []
+        cursor: str | None = None
+        while True:
+            params: dict[str, Any] = {"limit": limit, **({"cursor": cursor} if cursor else {})}
+            if limit <= 3:  # a small page: its pictures bind no more than its few agents
+                with listening(migrated, heard, False):
+                    page = owner.get(ALL, params=params)
+            else:
+                page = owner.get(ALL, params=params)
+            assert page.status_code == 200, page.text
+            seen += [item["id"] for item in page.json()["items"]]
+            cursor = page.json()["next_cursor"]
+            if cursor is None:
+                break
+        assert seen == expected, f"limit {limit}: no repeat, no gap, the same order"
+    # Three ids a chunk, and the few other values a statement of the list binds (the pending
+    # flag, the owner, the cursor, the limit): never the 11 projects at once.
+    assert widest[0] <= 3 + 8, f"a statement bound {widest[0]} parameters"
+
+
 def test_a_small_page_costs_the_same_over_3_and_over_30_waiting_requests(
     owner: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
