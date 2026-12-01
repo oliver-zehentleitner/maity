@@ -318,9 +318,13 @@ window.Maity = window.Maity || {};
   // …/contribution into ctx.outsideContribution: its `looking_for_coders`, and its `open_cards` 0
   // (which `assign-only` gives too) marks none. Without that answer (a failed read) no card is
   // marked: the badge never says a card is open that the hub may not open. The hub decides the
-  // claim; this only marks the card.
+  // claim; this only marks the card. open_cards counts only cards an outsider reads (hub
+  // public_cards.py outside_clause), so neither is marked here: one under a moderation hold (the
+  // card view's `moderation`, §16.8, which a member reads and an outsider never sees) nor an open
+  // one labelled `security` (§16.9).
   function openToOutsiders(ctx, c) {
     if (c.status !== "open" || c.claim || claimRequest(c) || c.kind === "release") return false;
+    if (c.moderation || String(c.label || "").toLowerCase() === "security") return false;
     let looking;
     if (ctx.outsider) {
       const allows = ctx.outsideContribution;

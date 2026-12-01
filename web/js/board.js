@@ -698,6 +698,12 @@ window.Maity = window.Maity || {};
   // link, js/ids.js): its panel, and the card marked on the board; one the
   // board does not hold is read by itself, and said when there is none.
   M.views.board = async function (ctx, root, args) {
+    // Left for another view (the next render's dispose, as js/inbox.js `left`): registered here,
+    // before the first read, since a dispose drains only the callbacks registered by then (js/app.js
+    // stopTimers), and checked after every read of the way in, so a board left meanwhile draws
+    // nothing, starts no read and registers no timer or route (reviews A2998, A3006).
+    let boardLeft = false;
+    if (ctx.onDispose) ctx.onDispose(() => { boardLeft = true; });
     const wanted = (args && args[0]) || null;
     const prior = lastBoard && lastBoard.slug === ctx.slug ? lastBoard : null;
     lastBoard = null;
@@ -862,7 +868,9 @@ window.Maity = window.Maity || {};
     const firstRead = readList((open, partial) => { openPartial = partial || new Set(); openShown(open); });
     firstRead.catch(() => {});
     let items = await Promise.race([openRead, firstRead.then((r) => r.cards)]);
+    if (boardLeft) return;
     if (allows) ctx.outsideContribution = await allows;
+    if (boardLeft) return;
     let boardItems = items;
     let searchVersion = 0;
     let hubResults = false;
@@ -1458,14 +1466,19 @@ window.Maity = window.Maity || {};
     // A waiting claim request whose agent the member list does not know (a switch within the
     // project keeps the list of the last drawing, js/app.js `kept`, read before that agent joined):
     // its owner is unknown, so Confirm and Decline stay hidden (E.mayConfirm) until the list is
-    // read again here, once per agent, and the board drawn from it (review A2978).
+    // read again here, once per agent, and the board drawn from it (review A2978). A board left
+    // for another view (boardLeft, above) starts no such read, and one that answers after it was
+    // left goes nowhere: no draw into its detached columns, and the shared state
+    // (ctx.keptProject) is left to the view that stands. Not root.isConnected: the root is
+    // attached only once the view resolves, after the first draw that may start this read.
     const askedOf = new Set();
     function knowRequesters(cards) {
-      if (M.trust.outsider(ctx) || !ctx.memberById) return;
+      if (boardLeft || M.trust.outsider(ctx) || !ctx.memberById) return;
       const unknown = cards.map((c) => c && E.claimRequest(c)).filter((a) => a && !ctx.memberById[a.member_id] && !askedOf.has(a.member_id));
       if (!unknown.length) return;
       unknown.forEach((a) => askedOf.add(a.member_id));
       M.api.get(ctx.base + "/members", { quiet: true }).then((fresh) => {
+        if (boardLeft) return;
         const list = (fresh && fresh.items) || [];
         if (!unknown.some((a) => list.some((m) => m.id === a.member_id))) return;
         // In place: ctx.nameOf reads the same map (js/app.js withMembers).
@@ -1608,7 +1621,8 @@ window.Maity = window.Maity || {};
       searchStatus.textContent = M.t("board.search.searching");
       try {
         const result = await M.api.getAll(ctx.base + "/tasks?status=all&q=" + encodeURIComponent(query));
-        if (version !== searchVersion) return;
+        // A board left meanwhile (boardLeft) takes the answer nowhere, nor a failure below.
+        if (version !== searchVersion || boardLeft) return;
         // Outside the window by its closed_at, not by the loaded cards: while the closed group is
         // still read, those are the open groups' alone (review of #1622).
         const loaded = new Set(boardItems.map((c) => c.id));
@@ -1620,7 +1634,7 @@ window.Maity = window.Maity || {};
         searchStatus.textContent = M.t("board.search.found", { count: items.length });
         draw();
       } catch (err) {
-        if (version !== searchVersion) return;
+        if (version !== searchVersion || boardLeft) return;
         searchStatus.textContent = M.t("board.search.failed", { error: err.message || String(err) });
       }
     }
@@ -1714,10 +1728,10 @@ window.Maity = window.Maity || {};
     // still stands in a column. One whose card is now folded under a parent that came with the closed
     // cards, or is gone from the columns, hands the focus to the status line. A board left from a
     // closed card finds that card only now, and its title takes the focus if nothing else took it
-    // meanwhile. A reload drawn meanwhile supersedes it.
+    // meanwhile. A reload drawn meanwhile supersedes it, and a board left meanwhile takes it nowhere.
     const markedFirst = !!markedCard;
     firstRead.then((all) => {
-      if (!apply(1)) return;
+      if (boardLeft || !apply(1)) return;
       const at = document.activeElement;
       const back = focusSpot();
       const menuBack = openMenuSpot();
@@ -1743,7 +1757,7 @@ window.Maity = window.Maity || {};
       // After the focus is back: an open menu's item takes it again (null when no item had it).
       if (menuBack) menuBack();
     }, (err) => {
-      if (applied > 1) return;
+      if (boardLeft || applied > 1) return;
       const back = focusSpot();
       const menuBack = openMenuSpot();
       closedPending = false;
@@ -1766,6 +1780,7 @@ window.Maity = window.Maity || {};
     if (kept && kept.search) {
       searchInput.value = kept.search;
       if (kept.hub) await search(); else localSearch();
+      if (boardLeft) return;
       markedCard = Array.from(columnsBox.querySelectorAll("article.card")).find((a) => a.getAttribute("data-card") === marked) || null;
     }
     if (kept && returning && window.scrollTo) window.scrollTo(0, kept.scroll);
@@ -1773,6 +1788,7 @@ window.Maity = window.Maity || {};
     // fails, for whatever reason, the board says it could not be opened and why (A2567b).
     let wantedErr = null;
     const opened = wanted ? byId[wanted] || await M.api.get(cardPath({ id: wanted })).catch((err) => { wantedErr = err; return null; }) : null;
+    if (boardLeft) return;
     if (opened) openPanel(opened);
     else if (markedCard && returning) {
       const title = markedCard.querySelector("a.card-open");
@@ -1782,9 +1798,11 @@ window.Maity = window.Maity || {};
       wantedNote.textContent = M.t("board.wanted_missing", { id: wanted, reason: wantedErr ? wantedErr.message || String(wantedErr) : "" });
     }
     // The holders' presence, read again every 30 s; an outsider reads none (§2.3), so not for them.
+    // A read still out when the board is left draws nothing, nor says its failure.
     if (!M.trust.outsider(ctx)) ctx.every(30000, async () => {
       try {
         const fresh = (await M.api.getAll(ctx.base + "/members")).items;
+        if (boardLeft) return;
         M.withMembers(ctx, fresh);
         if (filter.silent) {
           const menuBack = openMenuSpot();
@@ -1794,7 +1812,7 @@ window.Maity = window.Maity || {};
         else columnsBox.querySelectorAll(".holder-presence").forEach((node) => {
           node.parentNode.replaceChild(holderPresence(ctx, node.getAttribute("data-holder")), node);
         });
-      } catch (err) { status.fail(M.t("board.presence_failed"), err); }
+      } catch (err) { if (!boardLeft) status.fail(M.t("board.presence_failed"), err); }
     });
     // A card opened or closed on this board is followed here: the panel changes and that card is
     // read, never the list, the members or the project again (tsk-d61rvjm6gteh: a full render per
