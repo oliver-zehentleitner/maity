@@ -867,6 +867,16 @@ A stop that fails, does not answer or is skipped leaves the
 old daemon running, so the new session may still reach it and fail as it
 did before this change; the next start tries again.
 
+A placement that started in the former per-project scratch layout and kept
+running through the move into the holder left that home's daemon running:
+only a close stopped the former home, and such a placement never closed.
+Ops found three of them on a host on 2026-12-01 (tsk-51ee14fexd7f, note
+nte-3bz7rja78wnt on tsk-n6sajs3gyh8h). So the first start in the holder in
+a runner process also stops the daemon in the former home, the same stop,
+quiet when that home is not there (the usual case). Later starts in that
+process do not ask again: such a daemon dates from before the move, and a
+host whose check hangs costs that deadline once.
+
 **Reason:** Codex 0.171 runs its turns in a managed daemon per `CODEX_HOME` that it
 detaches from the TUI's process group. The runner ends a session with a
 SIGTERM to the pane's process group (`Tmux.terminate`), so that TERM never

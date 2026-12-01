@@ -110,6 +110,39 @@ def test_a_codex_start_stops_the_daemon_left_in_its_codex_home(world: Any, tmp_p
     assert not any("`codex app-server daemon stop`" in line for line in logs), logs
 
 
+def test_a_start_in_the_holder_also_stops_the_daemon_left_in_the_former_layouts_home(
+    world: Any, tmp_path: Path
+) -> None:
+    """A placement that started in the former per-project layout and moved into the holder left
+    that home's daemon running, since only a close stopped it there (tsk-51ee14fexd7f). The
+    first start in the holder stops it too, before the session starts; later starts in the
+    same runner process do not ask again (a daemon there dates from before the move)."""
+    sup, backend, _, _, logs = world
+    cfg_root = workspaces(sup)
+    old = cfg_root / "maity" / ".scratch" / "plc-0003" / "codex-home"
+    old.mkdir(parents=True)
+    started(world)
+    restart(world)
+    home = codex_home(sup)
+    calls = (tmp_path / "calls.log").read_text().splitlines()
+    assert calls == [
+        f"app-server daemon stop|{old}",  # the first start: its own home is not there yet
+        f"launch|{home}",
+        f"app-server daemon stop|{home}",  # the restart: its own home only
+        f"launch|{home}",
+    ]
+    assert logs.count("plc-0003: no codex-home yet, so no Codex app-server daemon to stop") == 1
+
+
+def test_a_former_layout_home_that_is_not_there_says_nothing(world: Any, tmp_path: Path) -> None:
+    """Usually the former home is gone: no stop, and no line for it."""
+    sup, _, _, _, logs = world
+    started(world)
+    home = codex_home(sup)
+    assert (tmp_path / "calls.log").read_text().splitlines() == [f"launch|{home}"]
+    assert logs.count("plc-0003: no codex-home yet, so no Codex app-server daemon to stop") == 1
+
+
 def test_a_failing_daemon_stop_does_not_refuse_the_start(world: Any, tmp_path: Path) -> None:
     sup, backend, reports, _, logs = world
     fake_codex(tmp_path / "codex", tmp_path / "calls.log", stop_exit=1)

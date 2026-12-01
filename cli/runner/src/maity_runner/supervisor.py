@@ -374,6 +374,10 @@ class Record:
     # holder. A Claude Code session not started in the holder does not deny it
     # (_note_former_layout).
     scratch_layout: str | None = None
+    # Whether a start in the holder already stopped the Codex daemon left in this placement's
+    # former-layout home, in this runner process (tsk-51ee14fexd7f): such a daemon dates from
+    # before the move, so once per process is enough, and a hung host costs that check once.
+    former_codexd_checked: bool = False
     # Codex's folder prompt at an interactive start: None while looked for, else `answered`,
     # `left` (a prompt the runner does not answer, until it is gone) or `none` (not seen in
     # time, or gone).
@@ -2346,6 +2350,17 @@ class Supervisor:
                 rec.skill_key = skill.parent.name if skill is not None else None
             # Before `_context` removes the old TMPDIR leaf and before the session starts.
             self._stop_codex_daemon(p, harness, target, scratch, view)
+            # A placement that started in the former per-project layout and moved into the
+            # holder left that home's daemon running: only its close stopped it, and a placement
+            # that keeps running never closes (tsk-51ee14fexd7f). The first start in the holder
+            # in this runner process stops it too; that home is usually gone, which says nothing.
+            if (harness.id == "codex" and scratch_layout(scratch) == "holder"
+                    and not rec.former_codexd_checked):  # fmt: skip
+                with self.lock:
+                    rec.former_codexd_checked = True
+                old = workspace.scratch_of(target.workspaces, p["project_id"], p["id"],
+                                           target.host, former=True)  # fmt: skip
+                self._stop_codex_daemon(p, harness, target, old, view, quiet_absent=True)
             built = self._venvs(p, harness, place, target)
             if not self._wants(p["id"], p["generation"]):  # so may a build of the venvs
                 with self.lock:
@@ -2742,6 +2757,7 @@ class Supervisor:
         scratch: Path | None,
         view: GateView | None,
         closing: bool = False,
+        quiet_absent: bool = False,
     ) -> None:
         """A Codex start stops the app-server daemon an earlier start left in the placement's
         CODEX_HOME (codexd): it is detached from the pane's process group, so a stop's TERM
@@ -2749,7 +2765,9 @@ class Supervisor:
         remove (tsk-n6sajs3gyh8h). In the start thread, outside the lock: it may take seconds.
         With the binary the session starts and the home its launch env names. A failed stop is
         logged and the start goes on. `closing`: the same stop when the placement is closed,
-        before its scratch goes (`_clear_scratch`); its log lines say the close goes on."""
+        before its scratch goes (`_clear_scratch`); its log lines say the close goes on.
+        `quiet_absent`: a home that is not there is no news (the former layout's, which a
+        start also checks and which is usually gone), so that line is not logged."""
         if harness.id != "codex":
             return
         found = (view or GateView.of(target, harness.id)).found
@@ -2759,6 +2777,8 @@ class Supervisor:
         going = "the close goes on" if closing else "the start goes on"
 
         def say(line: str) -> None:
+            if quiet_absent and line.startswith("no codex-home yet"):
+                return
             self.log(f"{p['id']}: {line}")
 
         # The agents' home as the target found it when it was set up or connected: no account
