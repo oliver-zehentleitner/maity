@@ -1,4 +1,4 @@
-"""`maity runner serve`: the connection to the hub (runner design §5.2, docs/api.md §15.8).
+"""`maity-runner serve`: the connection to the hub (runner design §5.2, docs/api.md §15.8).
 
 `hello` opens a runner session and hands over the placements and a cursor; one long-poll
 on `/runner/events` keeps the runner `listening` and wakes it; after every wake, and every
@@ -28,8 +28,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import hub, onboarding, sign, state
-from ..stamp import stamp as utc_stamp
+from maity import hub, onboarding, sign, state
+from maity.stamp import stamp as utc_stamp
+
 from . import capabilities, config, keeper, supervisor, targets
 
 EXIT_CONFIG = 78  # EX_CONFIG; RestartPreventExitStatus in the unit
@@ -69,7 +70,7 @@ def fatal_reason(err: hub.HubError) -> str | None:
     if err.code == "credential_revoked":
         return (
             "the runner's credential was revoked; re-pair the runner in the dashboard and run "
-            "`maity runner pair` here, or remove the runner"
+            "`maity-runner pair` here, or remove the runner"
         )
     if err.code == "timestamp_skew" or err.status is None:
         return None
@@ -146,7 +147,7 @@ class Service:
             raise hub.HubError("the event stream answered with something that is not an object")
         if answer.get("superseded"):
             raise Fatal(
-                "another `maity runner serve` with this credential took over the event stream; "
+                "another `maity-runner serve` with this credential took over the event stream; "
                 "run one service per runner"
             )
         cursor = answer.get("cursor")
@@ -275,7 +276,7 @@ class Service:
             log(f"local state cannot be written: {local}")
 
     def write_status(self, error: str | None = None, retry_in: float | None = None) -> None:
-        """`<state_dir>/status.json`, read by `maity runner status` without the hub."""
+        """`<state_dir>/status.json`, read by `maity-runner status` without the hub."""
         state.save_state(
             self.cfg.state_dir,
             {
@@ -330,7 +331,7 @@ def hold_lock(state_dir: Path) -> Any:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         handle.close()
-        raise Fatal(f"another `maity runner serve` already runs on {state_dir}") from None
+        raise Fatal(f"another `maity-runner serve` already runs on {state_dir}") from None
     return handle
 
 
@@ -345,7 +346,7 @@ def open_service(cfg: config.Config, runner_state: dict[str, Any]) -> Service:
         )
     try:
         if not state.has_credential(cfg.state_dir):
-            raise Fatal(f"no runner credential in {cfg.state_dir}; run `maity runner pair` first")
+            raise Fatal(f"no runner credential in {cfg.state_dir}; run `maity-runner pair` first")
         state.check_private(cfg.state_dir, REVOKE)
         state.check_private(state.credential_path(cfg.state_dir), REVOKE)
         key = sign.signing_key(state.read_credential(cfg.state_dir))

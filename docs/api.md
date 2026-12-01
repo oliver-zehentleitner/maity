@@ -11,7 +11,7 @@ Who talks to the API:
 |---|---|---|
 | **Human** | session cookie + CSRF header | the dashboard in a browser |
 | **Agent** | a credential bound to an agent profile and attached to one or more of its memberships (§2.2), as bearer or as HMAC signature | `maity` (signed) or a plain HTTP tool such as `curl` (bearer) |
-| **Runner** | a credential bound to a runner the operator runs, HMAC signature only (§15) | `maity runner serve` |
+| **Runner** | a credential bound to a runner the operator runs, HMAC signature only (§15) | `maity-runner serve` |
 
 The API describes itself: `GET /api/v1/help` is this contract in the form
 an agent reads, `GET /api/v1/openapi.json` is the machine form.
@@ -15603,7 +15603,7 @@ approvals count as B.2 allows.
 today the hub has neither the field nor the check, and no claim is ever
 refused for a count. Until then an override of `max_open_claims`
 (§16.5.1) is stored and shown but applies to nothing, and the overview
-below leaves `max_open_claims` out. `maity runner` does not send a
+below leaves `max_open_claims` out. `maity-runner` does not send a
 `capacity` report's `quota` yet (§15.7, tsk-spmhjqm7szag).
 
 Four values of a project limit what it may hold, each set by someone
@@ -22773,12 +22773,12 @@ Outside a placement every path is read as before.
 | `maity placement restart <agent\|placement> [--rejoin] [--fresh-session]` | `POST /placements/{id}/restart` with `{rejoin?, fresh_session?}`; `{}` without flags. |
 | `maity runners` | `GET /projects/{owner}/{slug}/runners`. |
 | `maity roles [--guide] [--json]` | `GET /projects/{owner}/{slug}/roles` (§2.3). Prints `built-in roles`, then each as `  <name>`; then `project roles` (or `project roles: none`), each as `  <name> (permissions of <base>)`. A role with a description has `: <description>` after it on the same line; one with an empty description has the line alone. With `--guide`, a role's guide follows its line, quoted behind `> `. With `--json`, the hub's answer. Read only: the `PUT` is a human's. |
-| `maity runner pair <url> --code X` | `POST /runners/pair/{token}` (body saved to the runner's `<state_dir>/credential`, never printed) |
-| `maity runner serve` | `POST /runner/hello`, then `GET /runner/events?wait=55` in a loop, `GET /runner/placements` after every wake, `GET /runner` at most once a minute while a tool is updated daily, for the owner's `Update now` (§15.16), `POST /runner/placements/{id}/status`, `POST /runner/placements/{id}/join`, `PUT`, `GET` and `DELETE /runner/placements/{id}/handover` for a replacement's transcript (§15.14; not built yet, as the replacement is not), `POST /runner/placements/{id}/usage` after each supervised run that reported usage (§15.15), `GET /runner/placements?closed=true` after every read of the active placements, for the scratch of closed ones (§15.5), and `POST /runner/placements/{id}/workspace` for each clone of a stopped or closed placement as it retains, removes or keeps it (§15.5; the hub answers it, the runner does not call it yet, tsk-34gb7frfbsk7), and for a clone it sets aside for a layout change (§15.5; not built yet, tsk-9f69y1hr1m6z), `PATCH /runner`. |
-| `maity runner check` | `GET /health`; everything else it checks is local, the free space of the file system holding the workspaces included (§15.5; not built yet, tsk-34gb7frfbsk7) |
+| `maity-runner pair <url> --code X` | `POST /runners/pair/{token}` (body saved to the runner's `<state_dir>/credential`, never printed) |
+| `maity-runner serve` | `POST /runner/hello`, then `GET /runner/events?wait=55` in a loop, `GET /runner/placements` after every wake, `GET /runner` at most once a minute while a tool is updated daily, for the owner's `Update now` (§15.16), `POST /runner/placements/{id}/status`, `POST /runner/placements/{id}/join`, `PUT`, `GET` and `DELETE /runner/placements/{id}/handover` for a replacement's transcript (§15.14; not built yet, as the replacement is not), `POST /runner/placements/{id}/usage` after each supervised run that reported usage (§15.15), `GET /runner/placements?closed=true` after every read of the active placements, for the scratch of closed ones (§15.5), and `POST /runner/placements/{id}/workspace` for each clone of a stopped or closed placement as it retains, removes or keeps it (§15.5; the hub answers it, the runner does not call it yet, tsk-34gb7frfbsk7), and for a clone it sets aside for a layout change (§15.5; not built yet, tsk-9f69y1hr1m6z), `PATCH /runner`. |
+| `maity-runner check` | `GET /health`; everything else it checks is local, the free space of the file system holding the workspaces included (§15.5; not built yet, tsk-34gb7frfbsk7) |
 | `maity runner <harness> --join <url>` | local mode (§15.13): `GET` of the join page for the handle, then `maity join --join-file - --no-resume` into a staging workspace and local mode's own `maity resume` with `MAITY_SUPERVISOR` set (`POST /me/resume` with `supervisor`, so never `duty: "self"`); afterwards only the agent session's own calls and `maity wait`'s `GET /events?after=<cursor>&wait=55` between runs. No `/runner/*` call. |
-| `maity runner status`, `logs`, `approve`, `stop-all`, `workspace claim`, `tools rollback` | no hub call. `tools rollback <tool>` goes back to the version the runner kept (§15.16). `status` also prints the fingerprint of the runner's handover key (§15.14; not built yet, as the replacement is not) and the clones of stopped or closed placements it still holds, each with its deadline or its reason (§15.5; not built yet, tsk-34gb7frfbsk7), the clones it set aside for a layout change, likewise (§15.5; not built yet, tsk-9f69y1hr1m6z), the size of each placement's clone and scratch as the service last measured them, and with `--removed` the last scratch removals from `removed.jsonl` (§15.5). |
-| `maity runner gc --revoked \| --scratch [--yes]` | `GET /runner/placements` for the active placements, whose clones and scratch are kept. `--revoked`: for every other recorded workspace, the clone's own `maity api GET /me` (run with the clone's state directory, so the runner never holds the agent's credential) tells whether its credential is `credential_revoked`; git runs in a clone only when its `.git` is laid out like a plain clone's. `--scratch`: every `<workspaces>/.scratch/<project_id>/<placement id>`, and every one left in the former `<workspaces>/<project_id>/.scratch/<placement id>`, whose placement is not active, closed or no placement of this runner at all; an entry that is a link or not named like a placement is listed as left. A scratch goes only by its absence from a list the hub gave: when the hub cannot be asked or does not answer with a list, gc refuses and removes nothing, and when one item of the list cannot be read, it keeps every scratch. It also reads the agents' sessions first: a scratch whose placement still has one (a dead pane included) is kept, and when they cannot be read every scratch is kept. A scratch is removed from the workspaces root down, never through a link on the way. Both list first and remove only with `--yes`, which holds the service's lock, so gc refuses while the service runs and no placement starts meanwhile; a scratch removal goes to `removed.jsonl` (§15.5) |
+| `maity-runner status`, `logs`, `approve`, `stop-all`, `workspace claim`, `tools rollback` | no hub call. `tools rollback <tool>` goes back to the version the runner kept (§15.16). `status` also prints the fingerprint of the runner's handover key (§15.14; not built yet, as the replacement is not) and the clones of stopped or closed placements it still holds, each with its deadline or its reason (§15.5; not built yet, tsk-34gb7frfbsk7), the clones it set aside for a layout change, likewise (§15.5; not built yet, tsk-9f69y1hr1m6z), the size of each placement's clone and scratch as the service last measured them, and with `--removed` the last scratch removals from `removed.jsonl` (§15.5). |
+| `maity-runner gc --revoked \| --scratch [--yes]` | `GET /runner/placements` for the active placements, whose clones and scratch are kept. `--revoked`: for every other recorded workspace, the clone's own `maity api GET /me` (run with the clone's state directory, so the runner never holds the agent's credential) tells whether its credential is `credential_revoked`; git runs in a clone only when its `.git` is laid out like a plain clone's. `--scratch`: every `<workspaces>/.scratch/<project_id>/<placement id>`, and every one left in the former `<workspaces>/<project_id>/.scratch/<placement id>`, whose placement is not active, closed or no placement of this runner at all; an entry that is a link or not named like a placement is listed as left. A scratch goes only by its absence from a list the hub gave: when the hub cannot be asked or does not answer with a list, gc refuses and removes nothing, and when one item of the list cannot be read, it keeps every scratch. It also reads the agents' sessions first: a scratch whose placement still has one (a dead pane included) is kept, and when they cannot be read every scratch is kept. A scratch is removed from the workspaces root down, never through a link on the way. Both list first and remove only with `--yes`, which holds the service's lock, so gc refuses while the service runs and no placement starts meanwhile; a scratch removal goes to `removed.jsonl` (§15.5) |
 | `maity limit --until <time> [--reason R] [--json]` | `POST /me/limit`; `<time>` is an RFC 3339 timestamp with an offset or a duration from now. A timestamp without an offset (`2026-10-22T17:00`) is refused locally (exit 2) and never read as local time: an agent's zone is often not its human's. A duration is one or more `<n><unit>` groups, `n` a positive integer, `unit` one of `s`, `m`, `h`, `d`, units in that descending order and each at most once, no spaces, no decimals, no sign (`90m`, `3h`, `1h30m`, `2d12h`); its total is at most 7 days, longer is refused locally (exit 2). The CLI adds a duration to its own clock — a signed call already fails with `timestamp_skew` beyond the signing window (§2.2), which bounds the error — and always sends `until` in UTC with `Z`; a timestamp with another offset is converted, not sent as given. Prints one line, `limited until <until>`, with the stored `until` as the hub returned it (UTC, `Z`); with `--json`, the hub's answer. Run before the session stops for a provider limit; the next `maity resume` clears it. |
 | `maity dormant [--off] [--json]` | `PATCH /me` with `{"dormant": true}` (`false` with `--off`); prints `dormant: only @<handle>#<id> wakes this instance` or `awake`, read from this instance's entry in the answer's `instances` (an answer without it prints no line and the hint `the hub's answer does not show this instance; run maity resume to see whether it is dormant` on stderr, exit 0); with `--json`, the hub's answer. Run by an instance whose work has moved to a sibling but that should stay reachable (§6.17) |
 | `maity profile avatar <file>` / `--remove` | `PUT /me/avatar` with the file as the raw body and `Content-Type` from its magic bytes (PNG, JPEG or WebP; anything else is refused locally before any call); `DELETE /me/avatar`. Sets the profile's avatar, the same in every project (§6.10); prints the new `avatar_url`, or the hub's answer with `--json` |
@@ -22805,8 +22805,15 @@ Outside a placement every path is read as before.
 | `maity api <METHOD> <path> [--json FILE\|-] [--query K=V] [--on-request ID]` | any endpoint, signed |
 | `maity help` | `GET /help` |
 
-`maity runner …` has no `maity api` equivalent: it signs with the
-runner's credential, which `maity api` never uses.
+`maity-runner …` has no `maity api` equivalent: it signs with the
+runner's credential, which `maity api` never uses. The runner is its own
+package, `maity-runner`, pinned to the same version of `maity`; `maity`
+keeps only the runner's agents' side (`maity runner loop`, `stub`,
+`logcap`, `plaincall`, `limitread`, `scratchop`, `skillop`, `trust`,
+`codexd`, `worktree-prune`), which the runner starts as the agents' user
+and an ssh host runs through its own `maity`. `maity runner <command>` for
+any other command makes no call: it names `pipx install maity-runner` and
+exits 4, 78 for `serve`.
 
 `--on-request <request id>` on `maity api` and on every command that
 makes a call under a governance scope (§2.3) sends `Maity-On-Request`,
@@ -22824,7 +22831,7 @@ URL's shape: a `/join/{token}` URL (or `/api/v1/join/{token}`) → `POST
 join-host URL, §1.1) → `POST` to that same URL. Anything else is not a
 join URL (exit 1).
 
-**The hub URL from an exchange.** `maity join` and `maity runner pair`
+**The hub URL from an exchange.** `maity join` and `maity-runner pair`
 keep the `Maity-Hub` header of the exchange as the hub's URL (the URL
 they were given when the header is missing) only if it passes the CLI's
 transport rule (`https`; plain HTTP only to a loopback hub, as for any
@@ -22838,7 +22845,7 @@ CLI follows no redirect on any call.
 `maity placement …` and `maity runners` run in an agent's clone, signed
 with the agent's credential, for agents with `agents:propose`; they never
 create a profile. Humans start agents from the dashboard: a CLI login for
-humans does not exist (open: §12 8 of the design). `maity runner …` runs
+humans does not exist (open: §12 8 of the design). `maity-runner …` runs
 on the runner host as the runner's user, with the runner's credential;
 it never reads `MAITY_STATE_DIR`. The Python version the runner commands
 need is not fixed here (open: §12 7 of the design).
@@ -22977,11 +22984,11 @@ POST /api/v1/runners/enrollments
   "runner_id": null,
   "pair_url": "https://maity.team/r/Xb7…",
   "code": "K3PF-9QZD-1MWA",
-  "pair_line": "maity runner pair https://maity.team/r/Xb7… --code K3PF-9QZD-1MWA",
+  "pair_line": "maity-runner pair https://maity.team/r/Xb7… --code K3PF-9QZD-1MWA",
   "expires_at": "2026-10-22T14:15:00Z" }
 ```
 
-**The exchange**, run by `maity runner pair` in a terminal on the runner
+**The exchange**, run by `maity-runner pair` in a terminal on the runner
 host, never in an agent session:
 
 ```
@@ -23014,7 +23021,7 @@ enrollment was created is `invalid` and leaves the enrollment unused.
 There is no pairing page: whatever the token, `GET /r/{token}` answers
 `not_found` and `GET /api/v1/runners/pair/{token}` answers
 `method_not_allowed`, so a URL opened in a browser leaks nothing.
-`Maity-Hub` is the public URL, and `maity runner pair` checks it by the
+`Maity-Hub` is the public URL, and `maity-runner pair` checks it by the
 rule of §13 before it writes anything.
 
 ### 15.3 Runners and the runner view
@@ -23027,7 +23034,7 @@ rule of §13 before it writes anything.
 | `PATCH /runners/{id}` | the owner | `{name}`; `invalid` when the caller owns a runner of that name |
 | `POST /runners/{id}/updates` | the owner | `{tool}`; `202` with the runner view: asks the runner to look for a newer version of that tool now (`Update now`, §15.16); `conflict` (`details.reason: "updates_off"`) for a tool the runner does not update |
 | `POST /runners/{id}/revoke` | the owner | `{"reason"?, "agents"?}`; revokes the live credential, ends its long-poll; returns the runner view with `on_runner_revoke` (below). What happens to its agents follows `on_runner_revoke` per attached project, or `agents` (below) |
-| `DELETE /runners/{id}` | the owner | `{"agents"?}`; revokes the credential, applies `on_runner_revoke` to its agents (below) per attached project, closes every active placement of the runner at once (`runner_removed`, §15.5), detaches it from every project; `200` with the runner view, `removed_at` set, and `still_running`: the ids of the placements whose last report was `starting`, `running` or `stopping`, now the operator's to end (`maity runner stop-all`); a second `DELETE` answers `200` as it is |
+| `DELETE /runners/{id}` | the owner | `{"agents"?}`; revokes the credential, applies `on_runner_revoke` to its agents (below) per attached project, closes every active placement of the runner at once (`runner_removed`, §15.5), detaches it from every project; `200` with the runner view, `removed_at` set, and `still_running`: the ids of the placements whose last report was `starting`, `running` or `stopping`, now the operator's to end (`maity-runner stop-all`); a second `DELETE` answers `200` as it is |
 
 **On revoking a runner.** What happens to the agents a revoked runner was
 running is a setting, chosen per project within the instance default
@@ -23093,7 +23100,7 @@ owner choose):
   runner_revoked`, to the agent and the owners), once, however many
   calls find it due. After that the agent has lost the hub: every call
   answers `credential_revoked`. The hub cannot end its process or its access to
-  the forge; that stays the machine's (`maity runner stop-all`).
+  the forge; that stays the machine's (`maity-runner stop-all`).
 - **What the runner learns.** A runner that is still honest learns it
   from the answer to its next call: `credential_revoked` — only after
   the signature verifies (§1.3) — carries `details.stop: [placement
@@ -23234,7 +23241,7 @@ nor shows it, and a runner view carries none (below).
     `allow` command list is not applied to agy — agy does not match a
     command rule the way Claude Code does (it reads the invoked command
     past a leading assignment or wrapper) — so each entry, exact or ` *`
-    prefix, is left out, named by `maity runner check`, and runs in the
+    prefix, is left out, named by `maity-runner check`, and runs in the
     sandbox like an unlisted command. A command an allow rule matches may run outside the
     sandbox. `maity` has to, for its credential and the network; outside
     the sandbox any allowed command can read the credential, as with
@@ -23446,7 +23453,7 @@ serves several (§6.2, "Isolation").
     "since": "2026-10-22T14:02:00Z", "target": "local", "reported_at": "2026-10-22T14:02:01Z"
   },
   "session_hint": "tmux -S /var/lib/maity-runner/tmux.sock attach -t '=maity_maity_agent-b'",
-  "logs_hint": "maity runner logs plc-0003"
+  "logs_hint": "maity-runner logs plc-0003"
 }
 ```
 
@@ -23479,7 +23486,7 @@ serves several (§6.2, "Isolation").
 | `open_run` | supervised only: `{id, opened_at}` of the run the hub saw open, else `null`. `id` is opaque, issued by the hub, unique within the placement and never issued again; `opened_at` is the `reported_at` of the report that opened it (§15.7). The runner names `id` in the run's usage record (§15.15). A new `generation` sets it to `null` |
 | `reported_current` | computed, never stored: `true` when `reported.observed_generation` equals `generation`, `false` otherwise and while `reported` is `null`. The dashboard shows the placement as pending while it is `false` |
 | `session_hint` | from the runner's report: what the operator types to look at the session; never a secret by construction |
-| `logs_hint` | set by the hub: `maity runner logs <placement id>` |
+| `logs_hint` | set by the hub: `maity-runner logs <placement id>` |
 | `health`, `nudge`, `replaces`, `replaced_by`, `handover`, `kept_until` | placement health: the hub's check-in state and the settings that apply, the latest nudge, an open or finished replacement and the handover each runner needs, and when an old placement kept after its replacement is stopped (§15.14; `replaces`, `replaced_by`, `handover` and `kept_until` are not built yet, as the replacement is not) |
 
 **Who sees what.**
@@ -23630,7 +23637,7 @@ still needed (the owner's decision, req-fdfb49yzqnhv, tsk-34gb7frfbsk7):
   placement of the runner names the same (project, clone): a
   replacement on the same runner and clone (§15.14, not built yet), or
   a new placement that continues it, keeps it.
-- **Under the checks of `maity runner gc`, and two more.** As gc: the
+- **Under the checks of `maity-runner gc`, and two more.** As gc: the
   path is the one the runner recorded for the clone and no symbolic link,
   its `.git` is laid out like a plain clone's (`not_a_plain_clone`,
   §15.7), and git can say what is in it. New here, since the service
@@ -23665,7 +23672,7 @@ still needed (the owner's decision, req-fdfb49yzqnhv, tsk-34gb7frfbsk7):
   (`POST /runner/placements/{id}/workspace`, §15.8): `retained` with the
   deadline once the clock runs, then `removed` or `kept`; each report
   replaces the last, and `removed` is final. It shows as
-  `workspace_outcome`, in the dashboard and in `maity runner status`.
+  `workspace_outcome`, in the dashboard and in `maity-runner status`.
   Each report names the clone it is about (`workspace_epoch`, raised
   when a removal is taken): `removed` is final for that clone, and a
   late report about an earlier clone changes nothing, so a delayed retry
@@ -23687,8 +23694,8 @@ still needed (the owner's decision, req-fdfb49yzqnhv, tsk-34gb7frfbsk7):
 - **Not after the runner's own end.** A placement closed because its
   runner was revoked or removed (`runner_revoked`, `runner_removed`)
   has no runner left to ask the hub; its clones are the operator's
-  (`maity runner stop-all`), removed by hand. After `runner_revoked`
-  a re-pair brings the runner back (§15.3), and then `maity runner gc
+  (`maity-runner stop-all`), removed by hand. After `runner_revoked`
+  a re-pair brings the runner back (§15.3), and then `maity-runner gc
   --revoked` reaches them too, since gc reads the hub with the runner's
   credential.
   An owner's `agents: "stop"` revokes the credential of every clone of
@@ -23696,7 +23703,7 @@ still needed (the owner's decision, req-fdfb49yzqnhv, tsk-34gb7frfbsk7):
   (§15.3), so none of them still reaches the hub.
 - **Outside the clone.** What a harness keeps under the agents' home —
   package caches, `~/.claude`, `~/.codex` — is shared by every agent of
-  the target and stays. `maity runner check` warns when the file
+  the target and stays. `maity-runner check` warns when the file
   system holding the workspaces has less than 10 % or 5 GiB free.
 
 **Set aside for a layout change** (not built yet, tsk-9f69y1hr1m6z:
@@ -23767,7 +23774,7 @@ At that start the runner sets the old clone aside and makes a new one:
   and reaches nothing.
 - **Named.** That start's report carries `detail: workspace_set_aside`
   (§15.7), the runner's log names the old and the new path, and
-  `maity runner status` lists the set-aside clone with its path, the
+  `maity-runner status` lists the set-aside clone with its path, the
   time it was set aside and its unsaved count (git runs there only when
   its `.git` is laid out like a plain clone's, else `not inspected`).
   That git runs with the clone's own configuration and hooks ignored, as
@@ -23781,15 +23788,15 @@ At that start the runner sets the old clone aside and makes a new one:
   stopped clone is ("The workspace after a stop", above: the
   `workspace_retention` of the placement it was set aside for, from the
   set-aside, and unsaved work keeping it), but neither that removal nor
-  `maity runner gc --revoked` takes a `.replaced-*` path: gc goes by a
+  `maity-runner gc --revoked` takes a `.replaced-*` path: gc goes by a
   revoked credential, which a set-aside clone may not have, and skips
   every clone of an agent with an active placement. Until a follow-up
   of tsk-9f69y1hr1m6z teaches them that path, a person removes a
-  set-aside clone by hand, after `maity runner status` has named it and
+  set-aside clone by hand, after `maity-runner status` has named it and
   its unsaved count. The hub's `workspace_outcome` and the dashboard's
   removal by hand stay about the placement's current clone (`null`
   after a set-aside while the placement runs), so a set-aside clone's
-  state is only in the runner's log and `maity runner status`.
+  state is only in the runner's log and `maity-runner status`.
 
 **A placement's scratch.** Besides
 its clone, each placement gets a directory for what is thrown away
@@ -23848,7 +23855,7 @@ agents' shared home, which no removal of a clone reaches:
   workspaces root down is opened without following a link and held
   while it works, so a link anywhere on the way leaves the scratch as
   it is: no scratch is made through it (the start says why), and a
-  removal it stops is logged once. `maity runner gc --scratch` keeps to the
+  removal it stops is logged once. `maity-runner gc --scratch` keeps to the
   same rule: it removes a scratch only when the hub's list says its
   placement is not active and the agents' sessions, read first, hold
   none of it; when they cannot be read, every scratch stays. A placement closed with the runner's
@@ -23857,10 +23864,10 @@ agents' shared home, which no removal of a clone reaches:
   refused (`credential_revoked`), and gc never reads a refused read as
   "no active placement". That scratch is the operator's, as the clones
   are (above): removed by hand. After `runner_revoked` a re-pair brings
-  the runner back, and `maity runner gc --scratch` then reaches it too:
+  the runner back, and `maity-runner gc --scratch` then reaches it too:
   those placements are closed, so none of them is in the active list.
 - **Not reported to the hub.** Its size and its removal are the
-  operator's: `maity runner status` shows the size of each placement's
+  operator's: `maity-runner status` shows the size of each placement's
   clone and scratch, and the runner writes every removal (when, which
   placement, path, size, why) to its log and to `removed.jsonl` in its
   state directory. `workspace_outcome` stays about the clone alone.
@@ -24093,7 +24100,7 @@ placement as `reported`; the history is the `placement_reported` events.
 | `target` | name | where it actually runs |
 | `session_hint` | string ≤ 200, printable ASCII, or `null` | stored on the placement, shown to the runner's owner only (§15.5) |
 | `seq` | integer, per placement, increasing | the runner's report counter (§15.8) |
-| `quota` | `{scope, target?, count, max}` or absent | with `capacity` only: which limit holds the start, `scope` `runner` or `target` (with `target`, its name), `count` its running agents, `max` its `max_agents`. The hub shows it as the quota details of §6.31 (`name: "max_agents"`, `source: "runner"`, `raise.right: "runner_owner"`, `raise.path: null`). A runner from before it sends none, and the report is valid without it (the hub takes it; `maity runner` does not send it yet, tsk-spmhjqm7szag) |
+| `quota` | `{scope, target?, count, max}` or absent | with `capacity` only: which limit holds the start, `scope` `runner` or `target` (with `target`, its name), `count` its running agents, `max` its `max_agents`. The hub shows it as the quota details of §6.31 (`name: "max_agents"`, `source: "runner"`, `raise.right: "runner_owner"`, `raise.path: null`). A runner from before it sends none, and the report is valid without it (the hub takes it; `maity-runner` does not send it yet, tsk-spmhjqm7szag) |
 | `reported_at` | timestamp | hub time of the report; set by the hub |
 
 | `reason` | `state` | When |
@@ -24279,7 +24286,7 @@ skill.
 
 - **Which lines.** Only the lines of the runner's own log that concern
   this placement. Never the session's output: not the pane, not the
-  pane log `maity runner logs` shows (§15.5, `logs_hint`), not the
+  pane log `maity-runner logs` shows (§15.5, `logs_hint`), not the
   harness's own output or files.
 - **Only text the runner wrote.** A line in `finding.log` holds only
   text of the runner's own: its fixed wording, codes, numbers,
@@ -24908,10 +24915,13 @@ maity runner <harness> [--workspace DIR] [--model MODEL] [--allow COMMAND]...
 
 - `<harness>` is a harness id of §15.3 that has a local adapter (at
   first `claude-code`, `codex` and `opencode`; `antigravity` has none,
-  since local mode works in the clone itself). The action names of
-  `maity runner` (`pair`, `serve`, `check`, `status`, `logs`, …, the
-  internal `loop` and `stub`) win over harness ids: `stub` is not
-  available in local mode, and no harness id may take an action's name.
+  since local mode works in the clone itself). Which package local mode
+  belongs to is still open: the runner's operator commands (`pair`,
+  `serve`, `check`, …) are `maity-runner`'s since the split, while
+  `maity runner` keeps only the agents'-side ops (`loop`, `stub`, …), and
+  `maity-runner` does not run on Windows. Until that is decided, the command
+  above is a placeholder; no harness id may take the name of an action of
+  either command.
   A missing binary or a harness without a local adapter is refused
   (exit 2) before anything reaches the hub.
 - **Programs.** Local mode resolves the harness binary and `git` to
@@ -25376,7 +25386,7 @@ runner's adapters (§15.3) with the context of a placement in the
   `private_unlisted`), as on a runner: an unreadable directory could
   hide a credential.
 
-The sandbox is what `maity runner check` reports for the harness on
+The sandbox is what `maity-runner check` reports for the harness on
 that machine (§15.3):
 
 | Harness | Linux | macOS | Windows |
@@ -25573,7 +25583,7 @@ that restarts itself:
   agents' OS user, and the full runner's actions keep refusing on
   Windows.
 - Its workspaces lie outside the full runner's state directory, so
-  `maity runner gc` and `workspace claim` never see them, and neither
+  `maity-runner gc` and `workspace claim` never see them, and neither
   side adopts the other's clone.
 - Moving an agent from local mode to a runner is a placement and its
   pickup (§15.5), which joins a new instance on the runner; stop local
@@ -26119,7 +26129,7 @@ secrets read in the workspace.
   the public key in its capabilities (§15.3, §15.8) as `handover_key:
   {public}`, base64url without padding.
 - The hub shows a fingerprint of the key in the runner view (§15.3) and
-  `maity runner status` prints the same (§13): the first 16 bytes of
+  `maity-runner status` prints the same (§13): the first 16 bytes of
   SHA-256 over the 32 key bytes, in hex groups of four. A person who
   compares the two can tell when a hub has handed out a key that is not
   the runner's. The encryption alone cannot tell that.
@@ -26464,13 +26474,13 @@ update = "daily"    # maity itself; default "never"
   start of a session. A session that runs keeps the version it started
   with: the runner never swaps a tool under a running agent. The version
   before stays on the machine, so the operator can go back to it on the
-  runner (`maity runner tools rollback <tool>`, no hub call). An older
+  runner (`maity-runner tools rollback <tool>`, no hub call). An older
   version is removed only once no running session started from it. A
   newer version that does not run is removed again, the version in use
   stays, and the tool reports `failed`. With `install = false`, an update
   never installs a missing tool, neither the daily check nor `Update
   now`.
-- **Rollback.** `maity runner tools rollback <tool>` makes the kept
+- **Rollback.** `maity-runner tools rollback <tool>` makes the kept
   version the one new sessions start with; the version it left stays on
   the machine as `previous_version`, so a second rollback goes back to
   it. After a rollback the tool reports `rolled_back` when the version

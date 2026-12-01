@@ -54,7 +54,7 @@ checks (a touched package, a linted project's `context/` and
 `.keep-the-why`) has uncommitted changes. `git push
 --no-verify` skips it; `git config --unset core.hooksPath` turns it off.
 `tools/pre_push.py` has the details.
-Not in a clone a maity runner manages: the runner's clone check refuses
+Not in a clone a Maity runner manages: the runner's clone check refuses
 a clone whose `.git/config` sets `core.hooksPath`.
 
 ## The overlap check before a push

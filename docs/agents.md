@@ -237,10 +237,11 @@ text too: `echo maity | cat` or `git commit -m 'fix maity'` is refused,
 and so is `maity` in a command substitution inside quoted text such as a
 commit message, so text that mentions `maity` goes in a file
 (`--body-file`).
-`maity runner` is the runner's own command: in a placed Claude Code
-session, a line in which a word `runner` follows a word `maity` is refused,
-also when `runner` is only text, quoted or not, so such text goes in a file
-(`--body-file`). A line that names `maity` and holds a comment (`#` at the
+`maity runner` and `maity-runner` are the runner's own commands: in a
+placed Claude Code session, a line in which a word `runner` follows a word
+`maity` is refused, and so is a line with a word `maity-runner` (or
+`maity_runner`, the runner's Python package), also when either is only
+text, quoted or not, so such text goes in a file (`--body-file`). A line that names `maity` and holds a comment (`#` at the
 start of a word), a heredoc (`<<`) or more than one line is refused
 whatever it starts with, and so is a line with a quote that never closes,
 with `$'…'` or `$"…"` text, a backslash-newline, `eval`, `source`, `.`,

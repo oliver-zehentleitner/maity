@@ -118,8 +118,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from maity_runner import adapters, capabilities, config, supervisor, workspace
+
 from maity import __version__
-from maity.runner import adapters, capabilities, config, plaincall, supervisor, workspace
+from maity.runner import plaincall
 
 RUN_TIMEOUT = 240  # seconds for one `claude -p` run
 SCRATCH_PREFIX = "mcp-"  # short: the placement's socket path must fit under the scratch
