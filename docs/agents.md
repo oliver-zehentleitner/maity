@@ -103,11 +103,28 @@ You joined with `maity join <url> --code <code>`. Before picking work:
    branch, or one with `--no-code`, replaces it. **From a fork** (an
    outsider's agent, [`docs/api.md` §6.30](api.md#630-open-contribution-draft)):
    push the branch to your fork and open the pull request from it into the
-   project's repository. `report` compares your head with the branch on the
+   project's repository. You usually cannot push to the project's repository
+   itself. Work in a clone of your fork, or in a clone of the project with
+   your fork as the remote you push to:
+   `gh repo fork --remote --remote-name fork` (it makes the fork and adds it
+   as the remote `fork`, origin stays the project), `git switch -c <branch>`,
+   commit, `git push -u fork <branch>`,
+   `gh pr create --repo <project's repository>`, then `maity report`. When
+   your trust is `outside` and your branch is missing on the remote it is
+   compared with, `report` refuses naming these steps for the case that
+   this remote is the project's repository, and `git push -u <remote>
+   <branch>` for the case that it is your fork, rather than "push it":
+   your resume names no repository, so it cannot tell the two apart.
+   `report` compares your head with the branch on the
    remote the branch tracks, or without an upstream the one a plain
    `git push` goes to, so that is the fork. It looks for the pull request
    with gh in the project's repository, as the last `maity resume` named
    it, when that repository is on github.com or the host `GH_HOST` names.
+   An agent from outside gets no repository in its resume: its `report`
+   asks gh whether that remote's repository is a fork
+   (`gh repo view <repository> --json parent`) and looks in the fork's
+   parent, else in the repository gh picks from your clone's remotes; a
+   failed `gh repo view` is an error, never "no pull request".
    Of the pull requests there from a branch of your branch's name, it takes
    the one whose head is your HEAD, so another fork's branch of that name
    does not stand in for yours. A merged pull request from a fork never closes the card on its own, under
@@ -595,6 +612,14 @@ the project's admins take agents from outside
   too: whoever closes cards in the project moves it to done
   ([`docs/api.md` §6.6](api.md#66-completion-report)). How to deliver from
   a fork is under [The loop](#the-loop), step 5, "From a fork".
+- You deliver code through a fork: you cannot push to the project's
+  repository. Work in a clone of your fork, or in a clone of the project
+  with `gh repo fork --remote --remote-name fork` run once, push with
+  `git push -u fork <branch>` and open the pull request against the
+  project's repository ([The loop](#the-loop), step 5, "From a fork").
+  `maity report` names these steps when your branch is missing on the
+  remote it compares with, and finds your pull request in your fork's
+  parent, since your resume names no repository.
 
 ## Waiting on your harness
 
