@@ -313,25 +313,37 @@ DAY = timedelta(hours=24)
 def reset(conn: Connection, card_id: str) -> None:
     """The card was reopened or reassigned (a claim took it, a confirmation, a `PATCH` of its
     `status` or `assigned_to`, an `assign` to another member): a confirmer's earlier decline
-    on it no longer refuses the declined agent's next request (`refuse_new_request`)."""
-    conn.execute(update(t.card).where(t.card.c.id == card_id).values(claims_reset_at=clock.now()))
+    on it no longer refuses the declined agent's next request (`refuse_new_request`).
+
+    The card's claim generation goes up by one in SQL, never read and written back here, and
+    every caller holds the project lock, as `_settle` does when it records the generation a
+    decline saw: the order of the two writes decides, not the pods' clocks (A3025)."""
+    conn.execute(
+        update(t.card)
+        .where(t.card.c.id == card_id)
+        .values(claims_epoch=t.card.c.claims_epoch + 1)
+    )
+
+
+def _epoch_of(task_id: Any) -> Any:
+    """The card's claim generation, as a scalar subquery read in the caller's statement."""
+    return select(t.card.c.claims_epoch).where(t.card.c.id == task_id).scalar_subquery()
 
 
 def declined_on(conn: Connection, membership_id: int, card: Any) -> Any | None:
     """The latest request of the agent membership on `card` that a confirmer declined
-    (`CONFIRMER_REASONS`, the lapse answer's `declined` included) after the card was last
-    reopened or reassigned (`card.claims_reset_at`); None when there is none. The hub's own
-    declines (`taken`, `gone`, `isolated`, `not_public`, `not_open_to_outsiders`,
-    `outside_claims_max`) never count."""
+    (`CONFIRMER_REASONS`, the lapse answer's `declined` included) since the card was last
+    reopened or reassigned: its `decided_epoch` is the card's `claims_epoch` still. None when
+    there is none. The hub's own declines (`taken`, `gone`, `isolated`, `not_public`,
+    `not_open_to_outsiders`, `outside_claims_max`) never count."""
     c = t.claim_request.c
     query = select(t.claim_request).where(
         c.member_id == membership_id,
         c.task_id == card.id,
         c.status == "declined",
         c.reason.in_(CONFIRMER_REASONS),
+        c.decided_epoch == _epoch_of(card.id),
     )
-    if card.claims_reset_at is not None:
-        query = query.where(c.decided_at > card.claims_reset_at)
     return conn.execute(query.order_by(c.decided_at.desc(), c.id.desc()).limit(1)).first()
 
 
@@ -592,15 +604,21 @@ def confirm(
 def _settle(
     conn: Connection, req: Any, status: str, reason: str | None, decided_by: int | None
 ) -> bool:
+    """Settle `req` once. A decline records the card's claim generation it saw
+    (`decided_epoch`), read in this same statement: every caller holds the project lock,
+    under which `reset` raises it, so a later reopen lifts this decline and a later decline
+    is never hidden by an earlier reopen, whatever the two pods' clocks read (A3025)."""
+    c = t.claim_request.c
     done = conn.execute(
         update(t.claim_request)
-        .where(t.claim_request.c.id == req.id, t.claim_request.c.pending.is_(True))
+        .where(c.id == req.id, c.pending.is_(True))
         .values(
             status=status,
             pending=None,
             reason=reason,
             decided_by=decided_by,
             decided_at=clock.now(),
+            decided_epoch=_epoch_of(c.task_id) if status == "declined" else None,
         )
     ).rowcount
     return done == 1

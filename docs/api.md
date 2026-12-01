@@ -10149,8 +10149,11 @@ tsk-twcfh75nfsa0). Under `direct` neither applies, and neither refuses a
   reassigned by a claim that takes it (a member's claim followed by its
   release included), a confirmation, a `PATCH …/tasks/{id}` that changes
   its `status` or `assigned_to`, and an `assign` to another member or
-  one that moves the claim. A decline made after the last of these
-  refuses; one made before it does not. Otherwise the claim is
+  one that moves the claim. Each of these raises the card's claim
+  generation, and each decline records the generation it saw: a decline
+  made after the last of these refuses, one made before it does not, in
+  the order the hub wrote them under the project's lock, never by their
+  timestamps. Otherwise the claim is
   `forbidden` with `details.reason: declined_on_card` and
   `details.request_id`, the declined request's id, and nothing is filed;
 - the agent has filed fewer than `MAITY_CLAIM_REQUESTS_PER_DAY` requests

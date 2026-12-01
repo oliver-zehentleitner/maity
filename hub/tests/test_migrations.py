@@ -2899,35 +2899,67 @@ def test_outside_claims_reads_the_defaults_on_older_rows_and_its_downgrade_drops
     migrate(engine)
 
 
-def test_claims_reset_at_arrives_null_on_every_card_and_its_downgrade_drops_it(
+def test_claims_epoch_arrives_0_old_declines_get_epoch_0_and_the_downgrade_drops_both(
     engine: Engine,
 ) -> None:
-    """§6.5 "An outsider's claim": `card.claims_reset_at` is null on a card from before the
-    revision, no backfill (a decline from before the deploy blocks from the deploy on); the
-    downgrade drops it, a stamped value included, and the upgrade adds it again."""
+    """§6.5 "An outsider's claim": `card.claims_epoch` is 0 on a card from before the
+    revision, and a request declined before it gets `decided_epoch = 0`, so a decline from
+    before the deploy blocks from the deploy on; a pending or confirmed one stays null. The
+    downgrade drops both columns, raised values included, and the upgrade adds them again."""
     from sqlalchemy import inspect, select, update
 
     from maity_hub import clock
     from maity_hub import tables as t
+    from maity_hub.ids import new_id
     from tests import factory
 
-    rev = "20261201120000_claims_reset_at"
+    rev = "20261201120000_claims_epoch"
     migrate(engine)
     downgrade(engine, _before(engine, rev))
-    assert "claims_reset_at" not in {c["name"] for c in inspect(engine).get_columns("card")}
+
+    def columns(table: str) -> set[str]:
+        return {c["name"] for c in inspect(engine).get_columns(table)}
+
+    assert "claims_epoch" not in columns("card")
+    assert "decided_epoch" not in columns("claim_request")
     project_id = factory.project(engine, "alpha")
-    member = factory.membership(engine, project_id, "owner", human_id=factory.human(engine, "o"))
+    owner = factory.human(engine, "o")
+    member = factory.membership(engine, project_id, "owner", human_id=owner)
     card_id = factory.card(engine, project_id, member)
+    requests = {}
+    with engine.begin() as conn:  # the request rows as they are before the revision
+        for status in ("declined", "confirmed", "pending"):
+            requests[status] = new_id("claim_request")
+            conn.execute(
+                t.claim_request.insert().values(
+                    id=requests[status],
+                    project_id=project_id,
+                    task_id=card_id,
+                    member_id=member,
+                    instance="wle2",
+                    owner_id=owner,
+                    status=status,
+                    pending=True if status == "pending" else None,
+                    reason="not_a_fit" if status == "declined" else None,
+                    requested_at=clock.now(),
+                    lapses_at=clock.now(),
+                )
+            )
     for _ in range(2):  # up, down, up
         migrate(engine)
         assert current_revision(engine) == head_revision(engine)
         with engine.connect() as conn:
-            stored = conn.execute(select(t.card.c.claims_reset_at)).scalars().all()
-        assert stored == [None]
-        with engine.begin() as conn:
-            conn.execute(
-                update(t.card).where(t.card.c.id == card_id).values(claims_reset_at=clock.now())
+            epochs = conn.execute(select(t.card.c.claims_epoch)).scalars().all()
+            stamped = dict(
+                conn.execute(select(t.claim_request.c.status, t.claim_request.c.decided_epoch))
+                .tuples()
+                .all()
             )
+        assert epochs == [0]
+        assert stamped == {"declined": 0, "confirmed": None, "pending": None}
+        with engine.begin() as conn:
+            conn.execute(update(t.card).values(claims_epoch=t.card.c.claims_epoch + 3))
         downgrade(engine, _before(engine, rev))
-        assert "claims_reset_at" not in {c["name"] for c in inspect(engine).get_columns("card")}
+        assert "claims_epoch" not in columns("card")
+        assert "decided_epoch" not in columns("claim_request")
     migrate(engine)

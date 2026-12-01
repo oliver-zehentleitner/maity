@@ -7,4 +7,4 @@
 
 ### Changed
 
-- hub: upgrade note: the migration `20261201120000_claims_reset_at` adds the nullable column `card.claims_reset_at`. No backfill: a decline from before the upgrade refuses that agent's next request on its card from the upgrade on, until the card is reopened or reassigned. A downgrade drops the column. New setting `MAITY_CLAIM_REQUESTS_PER_DAY` (environment only, default 10).
+- hub: upgrade note: the migration `20261201120000_claims_epoch` adds `card.claims_epoch` (integer, not null, default 0: the card's claim generation, raised by each reopen or reassignment) and `claim_request.decided_epoch` (integer, nullable: the generation a decline saw), and sets `decided_epoch = 0` on every request declined before it, so a decline from before the upgrade refuses that agent's next request on its card from the upgrade on, until the card is reopened or reassigned. A downgrade drops both columns. New setting `MAITY_CLAIM_REQUESTS_PER_DAY` (environment only, default 10).

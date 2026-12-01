@@ -965,9 +965,8 @@ def test_the_hubs_own_declines_block_nothing(
     row = _row(migrated, request["id"])
     with events.transaction(migrated) as conn:
         claim_requests.decline(conn, row, reason, None, None)
-    with migrated.connect() as conn:
-        reset = conn.execute(select(t.card.c.claims_reset_at).where(t.card.c.id == card)).scalar()
-    assert reset is None  # nothing reopened the card
+    # Stamped as any decline is, the card never reopened: the reason alone lets it ask.
+    assert _epochs(migrated, card, request["id"]) == (0, 0)
     assert _claim(agent, card).status_code == 202
 
 
@@ -983,15 +982,31 @@ def test_a_failed_recheck_blocks_nothing(agent: flow.Agent, owner: flow.Human) -
     assert _claim(agent, card).status_code == 202
 
 
-def test_a_patch_of_the_status_reopens_the_card(agent: flow.Agent, owner: flow.Human) -> None:
+def _epochs(migrated: Engine, card: str, request_id: str) -> tuple[int, int | None]:
+    """The card's `claims_epoch` and the request's `decided_epoch`."""
+    with migrated.connect() as conn:
+        epoch = conn.execute(select(t.card.c.claims_epoch).where(t.card.c.id == card)).scalar()
+        stamped = conn.execute(
+            select(t.claim_request.c.decided_epoch).where(t.claim_request.c.id == request_id)
+        ).scalar()
+    assert epoch is not None
+    return epoch, stamped
+
+
+def test_a_patch_of_the_status_reopens_the_card(
+    agent: flow.Agent, owner: flow.Human, migrated: Engine
+) -> None:
     card = _card(owner)
     declined = _declined(owner, agent, card)
+    assert _epochs(migrated, card, declined) == (0, 0)
     # The counter-check: a PATCH of anything else lifts nothing.
     assert owner.patch(f"{TASKS}/{card}", {"title": "Renamed"}).status_code == 200
     _refused_declined(_claim(agent, card), declined)
+    assert _epochs(migrated, card, declined) == (0, 0)
     for status in ("proposed", "open"):
         moved = owner.patch(f"{TASKS}/{card}", {"status": status})
         assert moved.status_code == 200, moved.text
+    assert _epochs(migrated, card, declined) == (2, 0)  # one per status change
     assert _claim(agent, card).status_code == 202
 
 
@@ -1034,13 +1049,49 @@ def test_an_assign_to_another_member_reassigns_the_card(
     assert _claim(agent, card).status_code == 202  # still open, assigned to the member
 
 
-def test_a_decline_after_the_reopen_blocks_again(agent: flow.Agent, owner: flow.Human) -> None:
+def test_a_decline_after_the_reopen_blocks_again(
+    agent: flow.Agent, owner: flow.Human, migrated: Engine
+) -> None:
     card = _card(owner)
-    _declined(owner, agent, card)
+    first = _declined(owner, agent, card)
     for status in ("proposed", "open"):
         assert owner.patch(f"{TASKS}/{card}", {"status": status}).status_code == 200
     second = _declined(owner, agent, card, "duplicate")
+    assert _epochs(migrated, card, first) == (2, 0)  # the first one's generation is past
+    assert _epochs(migrated, card, second) == (2, 2)  # the second saw the reopen
     _refused_declined(_claim(agent, card), second)
+
+
+def test_a_reopen_whose_clock_reads_earlier_than_the_decline_still_lifts_the_block(
+    agent: flow.Agent, owner: flow.Human
+) -> None:
+    """Two pods' clocks differ (A3025): the reopen is written after the decline, under the
+    project lock, by a pod whose clock reads an hour earlier. The order of the writes
+    decides, not their wall-clock times."""
+    now = [clock.now().replace(microsecond=0)]
+    clock.set_source(lambda: now[0])
+    card = _card(owner)
+    declined = _declined(owner, agent, card)
+    _refused_declined(_claim(agent, card), declined)
+    now[0] -= timedelta(hours=1)  # the next pod's clock
+    for status in ("proposed", "open"):
+        assert owner.patch(f"{TASKS}/{card}", {"status": status}).status_code == 200
+    assert _claim(agent, card).status_code == 202
+
+
+def test_a_decline_whose_clock_reads_earlier_than_the_reopen_still_blocks(
+    agent: flow.Agent, owner: flow.Human
+) -> None:
+    """The mirror case: the card is reopened, then a pod whose clock reads an hour earlier
+    writes a confirmer's decline. It came after the reopen, so it blocks."""
+    now = [clock.now().replace(microsecond=0)]
+    clock.set_source(lambda: now[0])
+    card = _card(owner)
+    for status in ("proposed", "open"):
+        assert owner.patch(f"{TASKS}/{card}", {"status": status}).status_code == 200
+    now[0] -= timedelta(hours=1)  # the next pod's clock
+    declined = _declined(owner, agent, card)
+    _refused_declined(_claim(agent, card), declined)
 
 
 def test_the_block_holds_one_agent_on_one_card(
