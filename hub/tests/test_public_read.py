@@ -61,7 +61,9 @@ def test_each_kind_answers_exactly_the_keys_of_the_contract(world: World) -> Non
         "statistics",
         "ticker",
         "online",
+        "outside_agents",  # §16.9, tsk-nn1v88dszy7r
     }
+    assert project["data"]["outside_agents"] is False  # no stored opt-in here
     assert set(project["data"]["statistics"]) == {"totals", "members"}
     assert set(project["data"]["online"]) == {"humans", "agents", "named", "as_of"}
     assert all(set(p) == PERSON | {"picture"} for p in project["data"]["online"]["named"])

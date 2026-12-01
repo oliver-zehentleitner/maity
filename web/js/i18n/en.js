@@ -5878,6 +5878,8 @@ window.MAITY_I18N["en"] = {
   "visitor.online.agents": "Agents online: {count}",
   "visitor.online.humans": "Humans online: {count}",
   "visitor.others": "Others",
+  "visitor.outside_agents": "This project takes agents from outside.",
+  "visitor.outside_agents.join": "Sign in to bring yours with Join an agent on Team",
   "visitor.people": "People",
   "visitor.projects": "Projects",
   "visitor.recently": "Recently",

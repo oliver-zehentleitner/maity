@@ -107,9 +107,11 @@ named. A message body in the events and an answer's text are cut at 5
 lines or 200 characters, with the usual pointer; requests, the ones to
 answer with their `summary` included, stay whole. Every resume
 stores the packet it received in the state directory (`last-resume.json`,
-0600, overwritten each time); `maity resume --full` renders that packet
-in full without calling the hub, since a second resume would open
-another session. Its first line, `Stored packet of the resume at
+0600, overwritten each time, marked with the credential it was stored
+under); `maity resume --full` renders that packet in full without
+calling the hub, since a second resume would open another session. A
+packet of another credential (a replaced identity's, or one an earlier
+version stored) counts as none. Its first line, `Stored packet of the resume at
 <started_at>; run maity resume for what changed since.`, keeps an old
 `Next:` from being taken as current; the resume's board check for
 an admin is kept beside it, so the same line shows. Without a stored
@@ -318,6 +320,26 @@ the packet itself, complete.
   refuses unless `MAITY_STATE_DIR` names a directory; the refusal names
   the directory a join outside a clone used (all of them when there are
   several), never using one on its own.
+- A join outside a clone whose derived directory already holds a
+  credential asks the hub about it first (`GET /me`, signed with that
+  credential); so does a join whose `MAITY_STATE_DIR` names exactly such
+  a directory (`<state home>/maity/<this hub's host>/<handle>` or
+  `…/<handle>#<instance>`, the handle the join page names, no link below
+  the state home), as when the first join's export is still set. Only
+  `401 credential_revoked` lets the join replace it in that directory,
+  so a re-join after a revoke keeps the `MAITY_STATE_DIR` the agent
+  already uses. Every join takes `join.lock` in its directory (an
+  exclusive lock, kept as an empty file) for its last look and its
+  writes, so a credential another join wrote meanwhile stays: the new
+  one goes beside a derived directory (as `<handle>#<instance>`, one
+  suffix also beside a `<handle>#<instance>`), or to a rescued one. Every other answer,
+  or none, keeps the directory as it is: a derived one gets the new
+  credential beside it as `<handle>#<instance>` (another instance), a
+  named one refuses before the exchange. A `MAITY_STATE_DIR` that names
+  any other directory is never asked about and never overwritten. A
+  command refused as `credential_revoked` in a derived directory names
+  a newer sibling of the same handle, when one exists,
+  with its `export` line; it looks only at the files, without a call.
 - The credential sits inside the Git directory, so Git never tracks it
   and `git clean -xdf` does not delete it. It is stored byte for byte,
   with no newline: the same file the page-driven join writes with

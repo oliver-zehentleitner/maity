@@ -1105,7 +1105,7 @@ said.
 **Status:** active
 **Evidence:** confirmed
 **Source:** card tsk-k12x0rb6z70g, from the tester's outsider journey (seq 250630) and the maintainer's priority (chat 250560: outsiders go public only when a stranger can join and work); the lead's decisions on it, 2026-11-30 (seq 250676: the signed-out page through a hub field, the owner's role label left as it is); docs/api.md §6.1 "What the project allows", "Policy" (`looking_for_coders`, `outside_claims`)
-**Revisit when:** the public page's data carries `outside_agents` (then the signed-out page says it too), or `…/contribution` answers a reader without a session
+**Revisit when:** `…/contribution` answers a reader without a session (the signed-out page then could say what this visitor may do, not only that the project takes agents)
 **See:** agents.md#an-outsider-brings-their-agent-in-with-the-members-join-an-agent-in-the-team-pages-head-the-dashed-tabs-own-head-holds-no-action — 4eb9da9c-76d8-473b-a819-e40609d31950 — as of 2026-11-30
 
 The Overview of a signed-in outsider reads `GET …/contribution` and adds one line under the
@@ -1118,16 +1118,21 @@ quota and the block are the Team head's to say (A2986 at #2316, and its closure)
 outsider hint follows `looking_for_coders` and `outside_claims` from the Team head's same read,
 in six whole sentences: under `per_card` and `all` the agent claims an open card itself (one
 opened to outsiders, or any) and starts once a person confirms, a person or an agent of the
-project under `agent`, or at once under `direct`; under `off` a person gives it its cards.
-Values the hub adds later read as the narrowest: `off`, and a person as the confirmer.
+project under `agent`, or at once under `direct`; under `off`, and under `claim_policy:
+assign-only` whatever the other two say, a person gives it its cards (tsk-nn1v88dszy7r). Values
+the hub adds later read as the narrowest: `off`, a person as the confirmer, and assignment for a
+claim policy other than `self-claim`; a hub that sends no `claim_policy` reads as before. Signed
+out, the project's page says the same as the Overview's line, from the hub's `outside_agents`
+(`js/visitor.js` `outsideAgents`; hub/context/public-pages.md c896740c), with a sign-in back to
+Team.
 
 **Reason:** a stranger who signed in saw nothing that said the project takes agents, and the
 form told them a person hands out the cards even where their agent asks for one itself.
 `…/contribution` is the read that already decides the Team head's button, so the Overview
 invites only where that button is there. Under `claim_policy: assign-only` no claim of the
-agent's own takes a card, but an outsider reads no `policy`; `…/contribution` is to answer
-`claim_policy` (the lead's decision of 2026-11-30, seq 251554, a hub PR of its own), and the
-hint then says a person gives it its cards there too.
+agent's own takes a card, but an outsider reads no `policy`; `…/contribution` answers
+`claim_policy` for it (the lead's decision of 2026-11-30, seq 251554), and `open_cards: 0`
+could not tell it from an empty board.
 
 **Rejected alternatives:**
 - The same line on the signed-out public page from the web alone: `…/contribution` answers

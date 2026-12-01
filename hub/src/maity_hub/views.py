@@ -1300,6 +1300,10 @@ def _task_views(conn: Connection, rows: Sequence[Any], fg: forge.Forge) -> list[
                 "parent": row.parent,
                 "children": children[row.id],
                 "blocked_by_request": row.blocked_by_request,
+                # §6.4: where a blocked card returns; the merged `blocked→done` needs `review`
+                "status_before_block": (
+                    row.status_before_block if row.status == "blocked" else None
+                ),
                 "ktw_ref": row.ktw_ref,
                 "jour_fixe": row.jour_fixe,
                 "report": row.report,

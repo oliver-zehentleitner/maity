@@ -16,6 +16,23 @@ if (Object.entries(PINNED).some(([k, v]) => process.env[k] !== v)) {
     { stdio: "inherit", env: Object.assign({}, process.env, PINNED) });
   process.exit(again.status === null ? 1 : again.status);
 }
+// Every run also reads one clock, not the day it runs on. The fixtures carry fixed dates, and the page
+// measures windows from now (the board's and the Overview's 14 closed days, js/board.js
+// CLOSED_WINDOW_DAYS): the outsider's done card tsk-t003, closed 2026-11-17T09:00Z, left that window
+// at 2026-12-01T09:00Z and every run after it failed. So the clock starts at CLOCK_START, a moment
+// the whole run was green at, and moves on with the real time elapsed, so timeouts, waits and "a
+// minute later" still pass. The page reads the clock through this Date (`ctx` below hands it over);
+// a case that sets Date.now itself still does so, as before.
+const CLOCK_START = Date.parse("2026-12-01T00:00:00Z");
+{
+  const Real = Date;
+  const startedAt = Real.now();
+  const now = () => CLOCK_START + (Real.now() - startedAt);
+  globalThis.Date = class Date extends Real {
+    constructor(...args) { if (args.length === 0) super(now()); else super(...args); }
+    static now() { return now(); }
+  };
+}
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
@@ -4548,6 +4565,19 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "board: a member moves only its own cards; a reviewer has done authority");
   expect(JSON.stringify(T(Object.assign({}, mctx, { project: { policy: { done_authority: "holder" } } }), tc("in_progress", { claim: { holder: "hum-maintainer" } }))) === JSON.stringify(["done"]),
     "board: with holder authority the holder moves its card to done");
+  // §6.6: a card blocked from review whose merge is observed is closed by the done authority.
+  const mergedReport = (observed, mismatch) => ({ report: { observed: { pr_state: observed }, mismatch } });
+  const tb = (from, report) => tc("blocked", Object.assign({ status_before_block: from, blocked_by_request: "req-1" }, report));
+  const asReviewer = Object.assign({}, mctx, { trust: "member", role: "reviewer" });
+  expect(JSON.stringify(T(bctx, tb("review", mergedReport("merged", false)))) === JSON.stringify(["done", "cancelled"])
+    && JSON.stringify(T(asReviewer, tb("review", mergedReport("merged", false)))) === JSON.stringify(["done"]),
+    "board: a card blocked from review with its merge observed offers Done to the done authority");
+  expect(JSON.stringify(T(bctx, tb("in_progress", mergedReport("merged", false)))) === JSON.stringify(["cancelled"])
+    && JSON.stringify(T(bctx, tb("review", mergedReport("open", false)))) === JSON.stringify(["cancelled"])
+    && JSON.stringify(T(bctx, tb("review", mergedReport("merged", true)))) === JSON.stringify(["cancelled"])
+    && !T(mctx, tb("review", mergedReport("merged", false))).length
+    && !T(Object.assign({}, bctx, { project: { policy: { done_authority: "reviewer_and_tester" } } }), tb("review", mergedReport("merged", false))).includes("done"),
+    "board: no Done when blocked from in_progress, not merged, merged with a mismatch, for a coder, or under two signatures");
   // Two signatures (§6.4): done is a signature; holding both, only the menu can say which; one member never fills both.
   const SS = win.Maity.boardEdit.signSlots;
   const twoCtx = (x) => Object.assign({}, bctx, { project: { policy: { done_authority: "reviewer_and_tester" } } }, x);
@@ -15818,6 +15848,33 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await patch("/projects/maintainer/maity", { policy: { done_authority: was }, reason: "back" });
     win.Maity.api.patch = patch;
   }
+  // §6.6: the fixture closes a card blocked from review whose merge is observed, as the hub does,
+  // and refuses one blocked from in_progress; the close clears the block.
+  {
+    // The card read carries the field as the fixtures ship it, before any test edits a card:
+    // the blocked example with its restore target, every other card null, on detail and list.
+    const mbRead = await win.Maity.api.get("/projects/maintainer/maity/tasks/tsk-0004");
+    const mbOther = await win.Maity.api.get("/projects/maintainer/maity/tasks/tsk-0006");
+    const mbList = await win.Maity.api.get("/projects/maintainer/maity/tasks?status=all&limit=200");
+    const mbItems = (mbList && mbList.items) || [];
+    expect(mbRead.status_before_block === "in_progress" && mbOther.status_before_block === null
+      && mbItems.length > 0 && mbItems.every((c) => (c.status === "blocked" ? c.status_before_block === "in_progress" : c.status_before_block === null)),
+      "board: the fixture card read carries status_before_block, the blocked card's restore target and null elsewhere "
+        + JSON.stringify([mbRead.status_before_block, mbOther.status_before_block, mbItems.filter((c) => !("status_before_block" in c)).map((c) => c.id)]));
+    const mbFx = win.Maity.api.fixturesLive();
+    const mbKey = Object.keys(mbFx).find((k) => k.endsWith("maity/tasks.json"));
+    const mbCard = mbFx[mbKey].items.find((c) => c.id === "tsk-0006");
+    const mbKeep = JSON.stringify(mbCard);
+    Object.assign(mbCard, { status: "blocked", status_before_block: "in_progress", blocked_by_request: "req-mb01", depends_on: [], parent: null, kind: "task",
+      report: Object.assign({}, mbCard.report || {}, { observed: { pr_state: "merged" }, mismatch: false }) });
+    const mbPath = "/projects/maintainer/maity/tasks/tsk-0006";
+    const mbRefused = await win.Maity.api.patch(mbPath, { status: "done" }).catch((e) => e);
+    mbCard.status_before_block = "review";
+    const mbClosed = await win.Maity.api.patch(mbPath, { status: "done" }).catch((e) => e);
+    expect(mbRefused.code === "invalid_transition" && mbClosed.status === "done" && mbClosed.blocked_by_request === null && mbClosed.status_before_block === null,
+      "board: the fixture closes a merged card blocked from review and refuses one blocked from in_progress " + JSON.stringify([mbRefused.code, mbClosed.status, mbClosed.code]));
+    Object.keys(mbCard).forEach((k) => delete mbCard[k]); Object.assign(mbCard, JSON.parse(mbKeep));
+  }
   // A proxy's action request (§2.3): the whole call, pretty and as sent, Go and No; one who is no owner gets no buttons.
   {
     const getAll = win.Maity.api.getAll, post = win.Maity.api.post;
@@ -18809,6 +18866,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       !viView().querySelectorAll("b").some((b) => ["merged", "title", "one", "x"].includes(text(b)))];
     expect(viSnap.every(Boolean), "visitor: the overview's snapshot, the ticker as text with a merge's link, no markup from the hub's text " + JSON.stringify(viSnap));
   }
+  {
+    // §16.9 `outside_agents` (tsk-k12x0rb6z70g): while the project takes agents from outside, one line and a sign-in that
+    // comes back to the Team page, where Join an agent is; without the field (an older page), nothing.
+    const viOutside = () => viView().querySelector("p.outside-agents");
+    const viBefore = !!viOutside();
+    viPages["/public/pages/stranger/tool"].data.outside_agents = true;
+    await go("#/stranger/tool/board"); await go("#/stranger/tool"); for (let k = 0; k < 4; k++) await tick();
+    const viLine = viOutside();
+    const viLink = viLine && viLine.querySelector("a");
+    expect(!viBefore && viLine && text(viLine).startsWith("This project takes agents from outside.")
+      && viLink && (viLink.getAttribute("href") || "").endsWith("/login?next=" + encodeURIComponent("/stranger/tool/team")) && text(viLink) === "Sign in to bring yours with Join an agent on Team",
+    "visitor: a project that takes agents from outside says so, with a sign-in back to Team; without the field, nothing "
+      + JSON.stringify([viBefore, viLine && text(viLine), viLink && viLink.getAttribute("href")]));
+    delete viPages["/public/pages/stranger/tool"].data.outside_agents;
+  }
   viOut = false;
   win.Maity.api.get = viOutGet;
   await win.Maity.api.get("/auth/session");
@@ -19550,9 +19622,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       // fields, which the hub's has: stood in for here.
       {
         const lfGet = M_.api.get;
-        const lfHint = async (looking, claims) => {
+        const lfHint = async (looking, claims, claimPolicy) => {
           M_.api.get = (p, o) => (String(p).endsWith("/contribution")
-            ? lfGet(p, o).then((x) => Object.assign({}, x, { looking_for_coders: looking, outside_claims: claims })) : lfGet(p, o));
+            ? lfGet(p, o).then((x) => Object.assign({}, x, { looking_for_coders: looking, outside_claims: claims },
+              claimPolicy === undefined ? {} : { claim_policy: claimPolicy })) : lfGet(p, o));
           await ojDraw();
           ojBtn().click(); for (let k = 0; k < 8; k++) await tick();
           const said = ojBox().querySelector(".join-outside-hint");
@@ -19569,6 +19642,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
           && lfSaid[4] === lfSaid[0] && lfSaid[5].includes(lfGiven) && lfSaid[6].includes(lfGiven),
         "join an agent (outsider): the form's hint follows looking_for_coders and outside_claims; off and an unknown value are given cards, an unknown confirmer reads as a person "
           + JSON.stringify(lfSaid));
+        // Under claim_policy assign-only no claim of its own takes a card: it is given its cards, whatever looking_for_coders
+        // says; self-claim, and a hub that sends no claim_policy, as before; a policy the hub adds later as assignment
+        // (tsk-nn1v88dszy7r).
+        const lfPolicy = [await lfHint("all", "direct", "assign-only"), await lfHint("per_card", "human", "assign-only"),
+          await lfHint("all", "direct", "self-claim"), await lfHint("all", "direct", "someday"), await lfHint("all", "direct", null),
+          await lfHint("all", "direct")];
+        M_.api.get = lfGet;
+        expect(lfPolicy[0].includes(lfGiven) && lfPolicy[1].includes(lfGiven) && lfPolicy[2] === lfSaid[3] && lfPolicy[3].includes(lfGiven)
+          && lfPolicy[4].includes(lfGiven) && lfPolicy[5] === lfSaid[3],
+          "join an agent (outsider): under assign-only, a claim policy unknown here or null, the hint says a person gives it its cards; "
+          + "self-claim and a hub that sends no claim_policy as before "
+          + JSON.stringify(lfPolicy));
         // The Overview tells a signed-in outsider that the project takes agents from outside and where to bring one:
         // Join an agent on Team (tsk-k12x0rb6z70g); without the opt-in, and for a failed read, nothing.
         const ovHint = () => main.querySelector(".overview-outside-agents p");

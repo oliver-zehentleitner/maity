@@ -69,7 +69,7 @@ SHAPES: dict[str, tuple[str, set[str]]] = {
         "What is built so far answers `{agent_owners, outside_roles,",
         {
             "agent_owners", "outside_roles", "looking_for_coders", "outside_claims",
-            "open_cards", "agents_max", "can_join", "reason",
+            "claim_policy", "open_cards", "agents_max", "can_join", "reason",
         },
     ),  # fmt: skip
     "/projects/{}/{}/limits": ("**The overview.**", {"project", "agents", "runners"}),

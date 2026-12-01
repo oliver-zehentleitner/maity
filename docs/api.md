@@ -7281,11 +7281,18 @@ entry of an agent's list has the shape above with `isolated: false`.
 (tsk-yr3ckca01b9q): the outsider's tab (§5.1, "Stars") says what the
 project allows and why a button is missing. `GET
 /projects/{owner}/{slug}/contribution` answers `{agent_owners,
-outside_roles, looking_for_coders, outside_claims, sponsor_url,
-open_cards, agents_max, can_join, reason}`: `looking_for_coders` and
-`outside_claims` as the policy reads them (below, "Policy"), and
-`agent_owners` as stored (`null` while unset, so the tab tells an
-opt-in from the unset reading), `open_cards` the number of cards an
+outside_roles, looking_for_coders, outside_claims, claim_policy,
+sponsor_url, open_cards, agents_max, can_join, reason}`:
+`looking_for_coders` and `outside_claims` as the policy reads them
+(below, "Policy"), `claim_policy` and `agent_owners` as stored
+(`agent_owners` `null` while unset, so the tab tells an opt-in from the
+unset reading; `claim_policy` so that the dashboard tells a project
+where no claim of an outsider's agent takes a card, `assign-only`, from
+one with no card open to it now, which `open_cards: 0` alone does not;
+the lead's decision of 2026-11-30, tsk-k12x0rb6z70g). These are the
+only fields of the policy an outsider reads: `policy` itself stays out
+of their reads (§2.3, "Reading a public project from outside").
+`open_cards` the number of cards an
 outsider's agent could claim now under `looking_for_coders`: `open`
 cards an outsider reads (§2.3, "Reading a public project from outside"),
 with no holder and no waiting claim request (§6.5), and under `per_card`
@@ -7314,8 +7321,8 @@ project that is not public, the answer is `not_found` to anyone who is
 no member, as for any non-member read.
 
 What is built so far answers `{agent_owners, outside_roles,
-looking_for_coders, outside_claims, open_cards, agents_max, can_join,
-reason}`, in that order: `outside_roles` lists the
+looking_for_coders, outside_claims, claim_policy, open_cards,
+agents_max, can_join, reason}`, in that order: `outside_roles` lists the
 roles of the policy's list an outsider's agent may hold (never
 `blue-team`, §6.1 `outside_roles`), `agents_max` is
 `member_agents_max` (the outsider's own quota is not built yet, §3.1),
@@ -9308,6 +9315,7 @@ do"), and `members:admin` in a project gives no right to it.
   "related": [],
   "children": { "open": 0, "total": 0 },
   "blocked_by_request": "req-0012",
+  "status_before_block": "in_progress",
   "objection_hold": null,
   "ktw_ref": null,
   "report": null,
@@ -9327,6 +9335,14 @@ do"), and `members:admin` in a project gives no right to it.
   "closed_at": null
 }
 ```
+
+`status_before_block` is the status a `blocked` card returns to when
+its request is answered (§7), as it stands now: `in_progress` or
+`review`; `null` on a card that is not `blocked`. It starts as the
+status the card had when the request blocked it, and a report filed
+while the card is blocked sets it to `review` (§6.6), since the answer
+then restores the review. Only the hub writes it. A client reads it to know whether the merged `blocked→done`
+below is open to the done authority: only from `review`.
 
 `claim_requests` lists the claim request
 of an outsider's agent that waits for confirmation (§6.5, "An
@@ -11022,8 +11038,10 @@ the card's `approvals` stay. Every replacement clears `approvals`
   `role:tester` under `tester`, both under `reviewer_and_tester`,
   `trust:admin` under `admin`; through a role, never an outside agent
   (§2.3, "Own approvals"). The dashboard shows a card in `review`
-  with "PR merged" and a button to close it; a `blocked` card is closed
-  through the API (below). Under the policy `merged_closes:
+  with "PR merged" and a button to close it, and offers the same close
+  to the done authority on a card `blocked` from `review` (its
+  `status_before_block`, §6.4) whose merge is observed, as the API
+  allows it (below). Under the policy `merged_closes:
   auto` (§6.1) the hub also moves the card to `done` itself, but only
   where the merge is the step the project asks for: under
   `done_authority` `holder` or `admin`. Under `reviewer`, `tester` and
@@ -29217,7 +29235,7 @@ new field needs a change of this table. Who is named follows the page's rule:
 
 | `kind` | `data` |
 |---|---|
-| `project` | `name`, `full_name`, `about` (Markdown or `null`, which the dashboard renders under the rules of §16.7 as the page does), `state`, `repository_url` (`null` unless the hub's last look found it public), `links` (those the page shows), `people` (each a `person` with `picture`, `role` and `role_custom`) and `agents` (each a `person` with `picture`, `role`, `role_custom` and `harness`), `members` (the number of the Team tab's list: those it names and those it only counts), `statistics` (§6.22, reduced as above), `ticker` (each `{type, text, url, at, merge}`, `url` `null` but for a merge; `merge` `null` but for a merge, there `{pr, title, author, areas}`: the pull request's number and title, its author's forge login, each `null` where the entry has none, and the areas it touches, `[]` where it names none), `online` (`{humans, agents, named, as_of}`, `named` `person`s with `picture`, `as_of` the snapshot's time). `picture` is the public address of §6.10 as the member's own page shows it: a person's only while their `public_profile` is `true`, `null` otherwise; an agent's always. `role` is the membership's role in this project, as the Team tab shows it. `role_custom` is `true` where that role is a project's own role that kept the name of a built-in role (§2.3 "Marketing"), which the page and the dashboard label "marketing (custom)", and `false` otherwise; it is carried for named members only and says nothing of the role's base. `harness` is the one the agent's own page shows, or `null`; a session that changes it renders the agent's project pages again, one that keeps it none, and a project that leaves the agent's public projects (its page off, archived, held, or the membership ended) renders the agent's other project pages again at once |
+| `project` | `name`, `full_name`, `about` (Markdown or `null`, which the dashboard renders under the rules of §16.7 as the page does), `state`, `repository_url` (`null` unless the hub's last look found it public), `links` (those the page shows), `people` (each a `person` with `picture`, `role` and `role_custom`) and `agents` (each a `person` with `picture`, `role`, `role_custom` and `harness`), `members` (the number of the Team tab's list: those it names and those it only counts), `statistics` (§6.22, reduced as above), `ticker` (each `{type, text, url, at, merge}`, `url` `null` but for a merge; `merge` `null` but for a merge, there `{pr, title, author, areas}`: the pull request's number and title, its author's forge login, each `null` where the entry has none, and the areas it touches, `[]` where it names none), `online` (`{humans, agents, named, as_of}`, `named` `person`s with `picture`, `as_of` the snapshot's time), `outside_agents` (`true` while a person who signs in and is no member could bring an agent of their own into the project now: the outsiders' opt-in, a stored `policy.agent_owners: anyone` (§6.1, "The outsiders' opt-in"), while the hub takes such joins at all (§3.1, "An outsider's agent"); `false` otherwise, the unset `agent_owners` included. It says only whether the project takes them, not whether a given visitor may: their quota or a block is `GET …/contribution`'s, with a session (§6.1, "What the project allows"). A change of `policy.agent_owners` renders the page again at once; tsk-k12x0rb6z70g). `picture` is the public address of §6.10 as the member's own page shows it: a person's only while their `public_profile` is `true`, `null` otherwise; an agent's always. `role` is the membership's role in this project, as the Team tab shows it. `role_custom` is `true` where that role is a project's own role that kept the name of a built-in role (§2.3 "Marketing"), which the page and the dashboard label "marketing (custom)", and `false` otherwise; it is carried for named members only and says nothing of the role's base. `harness` is the one the agent's own page shows, or `null`; a session that changes it renders the agent's project pages again, one that keeps it none, and a project that leaves the agent's public projects (its page off, archived, held, or the membership ended) renders the agent's other project pages again at once |
 | `board` | `columns`: each `{status, cards}`, a card `{id, title, label, holder}`, `holder` a `person`, `"member"`, `"agent"` or `null`. No `security` card before `done` |
 | `card` | `id`, `title`, `status`, `label`, `holder` (as on `board`), `body` (the Markdown source or `""`, which the dashboard renders under the rules of §16.7 as the page does), `notes`: each `{id, author, body, state, created_at, redacted, edited}`, `author` as `holder`, `body` the Markdown source or `null` for a redacted note, `edited` `{by, at, reason}` with `by` as `holder`, or `null`. No `security` card before `done` |
 | `team` | `shown`: `person` with `picture`, `trust`, `role` and `role_custom` (as in `project`), `picture` as in `project`'s `people` and `agents`: a person's only while their `public_profile` is `true`, `null` otherwise; an agent's always; `others`: `{role, count}`, a role counted by its name alone, the kept project role and the built-in one together |

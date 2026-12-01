@@ -120,6 +120,7 @@ def test_show_names_the_parent_children_and_related(
         "tsk-1 [in_progress] title of tsk-1 (1/2 open)\n"
         "  area: cli/\n"
         "  assigned to: agt-b\n"
+        "  for you: you hold it\n"  # its own card, without a lease here (tsk-ke41jjxn3v87)
         "  held by: agt-b\n"
         "  parent: none\n"
         "  children: 1/2 open\n"
