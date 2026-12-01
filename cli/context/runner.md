@@ -7426,7 +7426,7 @@ makes, with no new event and no new right.
 **Evidence:** inferred
 **Source:** card tsk-bzmd0avm4yhb, 2026-11-21: the contract in docs/api.md §15.7, §15.8 and §15.14 as merged in #2059; the lead's go on the plan with its rulings (seq 188562); security review A1838 (note nte-46y7xkgz9njk) for the scrub; `cli/src/maity/runner/watch.py`, `supervisor.py` (`_watch`, `_react`, `_pickup_finding`), `keeper.py` (`login_state`). Tested with fakes for tmux, the clock and the hub, not yet on a live runner
 **See:** runner.md — e6a12eff-5d04-476e-8239-22970a139c7b — as of 2026-11-21
-**Revisit when:** the hub carries `health.settings` (the grace becomes `hang_after_minutes`); a pane signature is verified on a real run; an interactive harness's limit exit is recognised; Claude Code gives a logged-out answer an unreadable configuration cannot give (it then gets a `needed` entry); the runner restarts often enough that losing its notes hides a cause; a secret kind the scrub does not know shows up in a log line
+**Revisit when:** the hub carries `health.settings` (the grace becomes `hang_after_minutes`); an interactive harness's limit exit is recognised; Claude Code gives a logged-out answer an unreadable configuration cannot give (it then gets a `needed` entry); the runner restarts often enough that losing its notes hides a cause; a secret kind the scrub does not know shows up in a log line
 
 The runner builds the watch exactly as the contract says (entry e6a12eff).
 Where the contract left the choice open, it decided as follows.
@@ -7679,11 +7679,11 @@ Where the contract left the choice open, it decided as follows.
   from the service log (the lead's ruling). The newest 200 per placement
   are kept until the placement closes, and they are lost when the runner
   restarts.
-- **Pane signatures ship as an empty table.** The contract matches a pane
+- **Pane signatures: only verified ones.** The contract matches a pane
   code only on a signature verified on a real run of that harness and
-  version, and none is verified yet (the lead's ruling). So `pane_match` is
-  always `[]` for now. The mechanism (`watch.PaneSignature`, `pane_texts`,
-  `pane_match`) is there for the first verified one.
+  version (the lead's ruling). The table shipped empty; its first entry
+  and why it reads as `login_prompt` are entry
+  0fcbbb1c-38d6-4312-a722-d6cef1d653d1.
 
 **Reason:** each of these keeps the watch from acting on a fact that no
 longer holds, or from sending something the contract forbids, at the
@@ -7706,6 +7706,59 @@ placeholders missed, and the hub cannot tell such a value from text.
   on disk, for little gain over the lines a restart writes again.
 - A `pickup_refused` finding with `pickup_code: null` for a refusal without
   a code: the contract says `null` means no refusal.
+
+## The first pane signature is Codex 0.172.0's sign-in screen, read as `login_prompt`; `question_prompt` ships with none
+
+**Id:** 0fcbbb1c-38d6-4312-a722-d6cef1d653d1
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-c1jqteyv1wza, 2026-12-01: an ops capture (`tmux capture-pane -p`) of Codex 0.172.0 waiting at its sign-in onboarding in a codex-home with no login (attachment on the card's messages); docs/api.md §15.14, the pane code table; the lead's decision to ship without a `question_prompt` signature (seq 254385); `cli/runner/src/maity_runner/watch.py` (`PANE_SIGNATURES`), `cli/tests/test_watch.py`
+**See:** runner.md — 3f9c2b71-8d4e-4a6f-b1c7-5e20d9a8f463 — as of 2026-12-01
+**Revisit when:** Codex is pinned to a version other than 0.172.0 (the signature then matches nothing until verified again); someone captures a real trust, model or update prompt (the first `question_prompt` signature); another harness's screen is captured on a real run; a pane match starts to decide a cause (the verbatim-quote and wrapped-line residuals then matter)
+
+The one verified signature is Codex 0.172.0's sign-in onboarding, only at
+that version, and it reads as `login_prompt`. It matches when three lines
+of the menu are each on the screen as a whole line of their own
+(`Tmux.pane_lines`, the spaces around a line ignored): the question, the
+last option's description and the footer. `question_prompt` is in the contract
+and the hub accepts it, but no harness has a signature for it, and
+§15.14 says it matches nothing yet.
+
+**Reason:** the contract's table says `login_prompt` is "the harness
+asking to sign in", which this screen is. `question_prompt` is for trust,
+model or update questions. The card asked for a `question_prompt`
+signature first, but the only real capture to hand was the sign-in
+screen. Ops could not reach the other prompts without a login, and does
+not use a lane's credentials. Whole lines, several of them, because a
+pane that shows the code holding the signature, its test or a diff of
+either shows the same words inside quotes or behind a `+`, never as lines
+of their own; a substring search read such a pane as a sign-in screen
+(review A3053). Lines no selection changes, because the cursor's `>`
+moves between the options. Not the welcome, which a later screen could
+repeat. What whole lines leave open: the capture quoted verbatim as plain
+lines (a pasted note, a fenced block, the capture on the card read in a
+Codex agent's pane) still reads as `login_prompt`, and a pane narrower
+than the question wraps it and matches nothing (review A3054). Both are
+accepted, since a pane match is a signal and never decides a cause.
+Shipping the code
+without a signature lets a placement's finding carry it as soon as one
+is verified, without another contract change.
+
+**Rejected alternatives:**
+- Filing the sign-in screen under `question_prompt` because the card
+  asked for that code: the contract names sign-in as `login_prompt`.
+- One text searched anywhere in the pane (`pane_has`, as the folder prompt
+  is read): the first version of this PR did so, and an agent showing that
+  PR's own source line produced `login_prompt` (review A3053).
+- Matching on "Welcome to Codex" or "Press enter to continue" alone: both
+  are wording other Codex screens could show.
+- An option's own line ("1. Sign in with ChatGPT"): the cursor's `>`
+  changes it as the selection moves.
+- Holding the PR until a `question_prompt` capture exists (the lead chose
+  to ship, seq 254385).
+- Signatures written from Codex's source rather than a run: the contract
+  admits only a signature verified on a real run of that version.
 
 ## Claude Code's sandbox hides the own project's `.scratch` for reading and opens only its own scratch again
 
