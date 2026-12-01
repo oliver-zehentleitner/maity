@@ -12,7 +12,6 @@ import os
 import re
 import shutil
 import sys
-import zlib
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -27,6 +26,7 @@ from maity_hub.app import create_app
 from maity_hub.config import Settings, normalize_database_url
 from maity_hub.db import current_revision, downgrade, head_revision, make_engine, migrate
 from maity_hub.ratelimit import Limiter
+from tests.shard import shard_index
 
 
 def _shard() -> tuple[int, int] | None:
@@ -60,8 +60,9 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     module-scoped fixtures start in that shard only (in it, once per xdist worker that runs some
     of the file's tests, as without shards; the session fixtures start once per worker in every
     shard). The file
-    path's CRC-32 picks the shard, the same on every run and machine, so each file runs in
-    exactly one shard and the shards together run the whole suite (CI's `hub-postgresql`)."""
+    path's CRC-32 picks the shard (tests/shard.py), the same on every run and machine, so each
+    file runs in exactly one shard and the shards together run the whole suite (CI's
+    `hub-postgresql` and `hub-sqlite`, and the pull request's MariaDB 11.4 run)."""
     shard = _shard()
     if shard is None:
         return
@@ -70,7 +71,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     drop: list[pytest.Item] = []
     for item in items:
         path = item.nodeid.split("::", 1)[0]
-        (keep if zlib.crc32(path.encode()) % n == k - 1 else drop).append(item)
+        (keep if shard_index(path, n) == k - 1 else drop).append(item)
     if drop:
         config.hook.pytest_deselected(items=drop)
     items[:] = keep

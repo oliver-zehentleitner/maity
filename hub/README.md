@@ -469,7 +469,11 @@ the image and migrates with it, and runs the join smoke script — all on the
 locked dependencies below. The suite on MariaDB 11.4 runs hourly on main
 (`.github/workflows/hub-mariadb.yml`), not per pull request; beside it, the
 migrations, the schema checks and the notification tests run on MariaDB
-11.8. The supported database versions are in
+11.8. A pull request that changes the migrations, a file that takes a row or
+advisory lock, or a race test gets both on hosted runners too, the 11.4
+suite split by test file into four shards side by side
+(`.github/workflows/hub-mariadb-pr.yml`), as an advisory check outside
+`ci-ok`. The supported database versions are in
 [Database versions](../docs/install/README.md#database-versions).
 
 ### Dependencies
