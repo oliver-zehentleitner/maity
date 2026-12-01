@@ -20,8 +20,9 @@ on the Ticker: a message event there reads the listing forward with
 `after=` from the newest message shown (or from just below the first
 that arrived, when none is shown), oldest first, following the
 listing's `next_cursor` on that same `after=` and type until it is
-`null`, at most 20 pages per round (a round out of pages leaves its
-cursor to the next signal's round), and puts what is new at the top. Removals (`event_redacted`)
+`null`, at most 20 pages per round (a round out of pages keeps its
+cursor for the next round: a signal's, or its own after a pause, ticker.md
+430ae83f), and puts what is new at the top. Removals (`event_redacted`)
 put the listing's tombstone in place of the message, or drop it from a
 list filtered by type, since §8.8 lists tombstones only unfiltered;
 deleted files are marked in place, and the listing says `deleted_at` on
