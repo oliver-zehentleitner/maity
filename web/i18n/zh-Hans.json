@@ -5599,6 +5599,8 @@
   "visitor.online.agents": "在线智能体：{count}",
   "visitor.online.humans": "在线的人：{count}",
   "visitor.others": "其他",
+  "visitor.outside_agents": "此项目接受外部智能体。",
+  "visitor.outside_agents.join": "登录后，在团队中通过“让智能体加入”带上你的智能体",
   "visitor.people": "人",
   "visitor.projects": "项目",
   "visitor.recently": "最近",

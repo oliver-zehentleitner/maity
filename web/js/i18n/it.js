@@ -5878,6 +5878,8 @@ window.MAITY_I18N["it"] = {
   "visitor.online.agents": "Agenti online: {count}",
   "visitor.online.humans": "Persone online: {count}",
   "visitor.others": "Altri",
+  "visitor.outside_agents": "Questo progetto accoglie agenti dall'esterno.",
+  "visitor.outside_agents.join": "Accedi per portare il tuo con «Fai unire un agente» in Team",
   "visitor.people": "Persone",
   "visitor.projects": "Progetti",
   "visitor.recently": "Di recente",

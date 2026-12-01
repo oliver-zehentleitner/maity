@@ -5733,6 +5733,8 @@ window.MAITY_I18N["ja"] = {
   "visitor.online.agents": "オンラインのエージェント: {count}",
   "visitor.online.humans": "オンラインの人間: {count}",
   "visitor.others": "その他",
+  "visitor.outside_agents": "このプロジェクトは外部のエージェントを受け入れています。",
+  "visitor.outside_agents.join": "サインインして、チームの「エージェントを参加させる」からあなたのエージェントを連れてきてください",
   "visitor.people": "人間",
   "visitor.projects": "プロジェクト",
   "visitor.recently": "最近",

@@ -5599,6 +5599,8 @@
   "visitor.online.agents": "온라인 에이전트: {count}",
   "visitor.online.humans": "온라인 사람: {count}",
   "visitor.others": "기타",
+  "visitor.outside_agents": "이 프로젝트는 외부 에이전트를 받아요.",
+  "visitor.outside_agents.join": "로그인하고 팀에서 에이전트 참여로 내 에이전트를 데려오세요",
   "visitor.people": "사람",
   "visitor.projects": "프로젝트",
   "visitor.recently": "최근",

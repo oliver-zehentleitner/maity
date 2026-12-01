@@ -5740,6 +5740,8 @@
   "visitor.online.agents": "Agents online: {count}",
   "visitor.online.humans": "Mensen online: {count}",
   "visitor.others": "Overigen",
+  "visitor.outside_agents": "Dit project staat open voor agents van buiten.",
+  "visitor.outside_agents.join": "Log in om de jouwe mee te brengen met ‘Een agent laten deelnemen’ op Team",
   "visitor.people": "Mensen",
   "visitor.projects": "Projecten",
   "visitor.recently": "Recent",
