@@ -6174,6 +6174,56 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   aoManage().querySelector("form.member-lift").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
   expect(text(main).includes("This isolation cannot be lifted: the agent's owner is no member"), "agent owners: a refused lift explains owner_not_member");
   win.Maity.api.del = ownersDel; win.Maity.api.get = ownersGet;
+
+  // Remove and block (§3.1, "The outsiders of a project"; tsk-7npvfxs9fmgn): on the Manage row of an agent whose
+  // owner is no member, after a confirmation; the blocked people under their own filter, each with Lift block.
+  const blGet = win.Maity.api.get, blAll = win.Maity.api.getAll, blDel = win.Maity.api.del, blConfirm = win.confirm;
+  const blOwner = { id: "hum-gone", handle: "gone", display_name: "Gone Person" };
+  const blItem = { person: { handle: "gone", display_name: "Gone Person", avatar_url: null }, agents: [], open_joins: [], claims: [],
+    agents_max: null, blocked: { since: "2026-11-30T10:00:00Z", by: "hum-maintainer" } };
+  let blBlocked = [];
+  const blDels = [];
+  const blMembers = (x) => (x && x.items
+    ? Object.assign({}, x, { items: x.items.map((m) => (m.id === "agt-b" ? Object.assign({}, m, { owner_id: "hum-gone", owner: blOwner }) : m)) })
+    : x);
+  win.Maity.api.get = (p) => blGet(p).then((x) => (p.startsWith("/projects/maintainer/maity/members") ? blMembers(x) : x));
+  win.Maity.api.getAll = (p, first) => (p.startsWith("/projects/maintainer/maity/outsiders")
+    ? Promise.resolve({ items: blBlocked.slice(), next_cursor: null })
+    : blAll(p, first).then((x) => (p.startsWith("/projects/maintainer/maity/members") ? blMembers(x) : x)));
+  win.Maity.api.del = (p) => {
+    blDels.push(p);
+    if (p === "/projects/maintainer/maity/outsiders/gone") blBlocked = [blItem];
+    if (p === "/projects/maintainer/maity/outsiders/gone/block") blBlocked = [];
+    return Promise.resolve(null);
+  };
+  win.Maity.onWrite("/projects/maintainer/maity");
+  await go("#/maintainer/maity/team"); for (let k = 0; k < 6; k++) await tick();
+  const blRow = main.querySelectorAll("tr.member").find((r) => r.getAttribute("data-member") === "agt-b");
+  blRow.querySelectorAll("button").find((x) => /^Manage /.test(x.getAttribute("aria-label") || "")).click(); for (let k = 0; k < 6; k++) await tick();
+  const blManage = () => main.querySelectorAll("tr.member-manage").find((r) => r.id === "member-manage-agt-b");
+  const blButton = () => blManage() && blManage().querySelectorAll("button").find((x) => text(x) === "Remove and block Gone Person");
+  expect(blButton(), "block: the Manage row of an agent whose owner is no member offers Remove and block");
+  let blAsked = null;
+  win.confirm = (q) => { blAsked = q; return false; };
+  blButton().click(); for (let k = 0; k < 6; k++) await tick();
+  expect(blAsked && blAsked.startsWith("Remove every agent of Gone Person") && blDels.length === 0,
+    "block: asked first; declined, nothing sent " + JSON.stringify([blAsked, blDels]));
+  win.confirm = () => true;
+  blButton().click(); for (let k = 0; k < 6; k++) await tick();
+  expect(blDels.length === 1 && blDels[0] === "/projects/maintainer/maity/outsiders/gone" && text(main).includes("Gone Person is blocked; their agents were removed."),
+    "block: the call names the owner by handle, and the outcome is said " + JSON.stringify(blDels));
+  const blFilter = byId("members-blocked");
+  expect(blFilter && !blFilter.checked, "block: an admin has a Blocked from outside filter, off at first");
+  blFilter.checked = true; blFilter.dispatch("change"); for (let k = 0; k < 6; k++) await tick();
+  const blLift = main.querySelectorAll("button").find((x) => text(x) === "Lift block");
+  expect(blLift && text(main).includes("Blocked from outside (1)") && text(main).includes("@gone") && !main.querySelectorAll("tr.member").some((r) => r.getAttribute("data-member")),
+    "block: the filter lists the blocked person with Lift block, in place of the members");
+  blLift.click(); for (let k = 0; k < 6; k++) await tick();
+  expect(blDels.length === 2 && blDels[1] === "/projects/maintainer/maity/outsiders/gone/block"
+    && text(main).includes("The block on Gone Person is lifted.") && text(main).includes("Nobody is blocked from this project."),
+    "block: Lift block sends the lift, and the list is empty again " + JSON.stringify(blDels));
+  win.Maity.api.get = blGet; win.Maity.api.getAll = blAll; win.Maity.api.del = blDel; win.confirm = blConfirm;
+  win.Maity.onWrite("/projects/maintainer/maity");
   await go("#/maintainer/maity/inbox");
 
   // Outage and cover (§6.12) in a member list: the limit and its reason, who covers, whom one covers; nothing for the rest.
