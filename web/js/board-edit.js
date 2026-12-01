@@ -109,6 +109,15 @@ window.Maity = window.Maity || {};
     return [["review", M.trust.reviews(ctx)], ["test", M.trust.tests(ctx)]].filter(([slot, may]) => may && !a[slot]).map(([slot]) => slot);
   }
 
+  // §6.6: blocked from review with the report's pull request observed merged (and
+  // what was merged is what was reported): the done authority closes it as from review.
+  // Not under two signatures, which need review itself.
+  function mergedBlocked(ctx, c) {
+    const r = c.report || {};
+    return c.status === "blocked" && c.status_before_block === "review" && !twoSignatures(ctx)
+      && (r.observed || {}).pr_state === "merged" && r.mismatch === false;
+  }
+
   // The statuses this human may move the card to, as the hub would allow.
   function targets(ctx, c) {
     const s = c.status;
@@ -121,6 +130,7 @@ window.Maity = window.Maity || {};
     // give: holding both, the caller has to say which, so only the menu offers it.
     if (s === "review" && doneAuthority(ctx, c)) out.push(...(!twoSignatures(ctx) || signSlots(ctx, c).length === 1 ? ["done"] : []), "in_progress");
     if (s === "in_progress" && (ctx.project.policy || {}).done_authority === "holder" && holds(ctx, c)) out.push("done");
+    if (mergedBlocked(ctx, c) && doneAuthority(ctx, c)) out.push("done");
     if (isAdmin(ctx) || (s === "open" && c.created_by === ctx.me.id)) out.push("cancelled");
     return out;
   }

@@ -24,6 +24,7 @@
         "tsk-0022"
       ],
       "blocked_by_request": null,
+      "status_before_block": null,
       "ktw_ref": null,
       "report": {
         "summary": "Round half up in the totals.",
@@ -65,6 +66,7 @@
         "tsk-0021"
       ],
       "blocked_by_request": null,
+      "status_before_block": null,
       "ktw_ref": null,
       "report": null,
       "created_at": "2026-10-21T09:00:00Z",
@@ -86,6 +88,7 @@
       "depends_on": [],
       "ships_with": [],
       "blocked_by_request": null,
+      "status_before_block": null,
       "ktw_ref": null,
       "report": null,
       "contract": {
@@ -116,6 +119,7 @@
       ],
       "ships_with": [],
       "blocked_by_request": null,
+      "status_before_block": null,
       "ktw_ref": null,
       "report": null,
       "release": {

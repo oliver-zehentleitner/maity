@@ -4548,6 +4548,19 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "board: a member moves only its own cards; a reviewer has done authority");
   expect(JSON.stringify(T(Object.assign({}, mctx, { project: { policy: { done_authority: "holder" } } }), tc("in_progress", { claim: { holder: "hum-maintainer" } }))) === JSON.stringify(["done"]),
     "board: with holder authority the holder moves its card to done");
+  // §6.6: a card blocked from review whose merge is observed is closed by the done authority.
+  const mergedReport = (observed, mismatch) => ({ report: { observed: { pr_state: observed }, mismatch } });
+  const tb = (from, report) => tc("blocked", Object.assign({ status_before_block: from, blocked_by_request: "req-1" }, report));
+  const asReviewer = Object.assign({}, mctx, { trust: "member", role: "reviewer" });
+  expect(JSON.stringify(T(bctx, tb("review", mergedReport("merged", false)))) === JSON.stringify(["done", "cancelled"])
+    && JSON.stringify(T(asReviewer, tb("review", mergedReport("merged", false)))) === JSON.stringify(["done"]),
+    "board: a card blocked from review with its merge observed offers Done to the done authority");
+  expect(JSON.stringify(T(bctx, tb("in_progress", mergedReport("merged", false)))) === JSON.stringify(["cancelled"])
+    && JSON.stringify(T(bctx, tb("review", mergedReport("open", false)))) === JSON.stringify(["cancelled"])
+    && JSON.stringify(T(bctx, tb("review", mergedReport("merged", true)))) === JSON.stringify(["cancelled"])
+    && !T(mctx, tb("review", mergedReport("merged", false))).length
+    && !T(Object.assign({}, bctx, { project: { policy: { done_authority: "reviewer_and_tester" } } }), tb("review", mergedReport("merged", false))).includes("done"),
+    "board: no Done when blocked from in_progress, not merged, merged with a mismatch, for a coder, or under two signatures");
   // Two signatures (§6.4): done is a signature; holding both, only the menu can say which; one member never fills both.
   const SS = win.Maity.boardEdit.signSlots;
   const twoCtx = (x) => Object.assign({}, bctx, { project: { policy: { done_authority: "reviewer_and_tester" } } }, x);
@@ -15817,6 +15830,33 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await patch("/projects/maintainer/maity/tasks/tsk-0005", { status: "in_progress" });
     await patch("/projects/maintainer/maity", { policy: { done_authority: was }, reason: "back" });
     win.Maity.api.patch = patch;
+  }
+  // §6.6: the fixture closes a card blocked from review whose merge is observed, as the hub does,
+  // and refuses one blocked from in_progress; the close clears the block.
+  {
+    // The card read carries the field as the fixtures ship it, before any test edits a card:
+    // the blocked example with its restore target, every other card null, on detail and list.
+    const mbRead = await win.Maity.api.get("/projects/maintainer/maity/tasks/tsk-0004");
+    const mbOther = await win.Maity.api.get("/projects/maintainer/maity/tasks/tsk-0006");
+    const mbList = await win.Maity.api.get("/projects/maintainer/maity/tasks?status=all&limit=200");
+    const mbItems = (mbList && mbList.items) || [];
+    expect(mbRead.status_before_block === "in_progress" && mbOther.status_before_block === null
+      && mbItems.length > 0 && mbItems.every((c) => (c.status === "blocked" ? c.status_before_block === "in_progress" : c.status_before_block === null)),
+      "board: the fixture card read carries status_before_block, the blocked card's restore target and null elsewhere "
+        + JSON.stringify([mbRead.status_before_block, mbOther.status_before_block, mbItems.filter((c) => !("status_before_block" in c)).map((c) => c.id)]));
+    const mbFx = win.Maity.api.fixturesLive();
+    const mbKey = Object.keys(mbFx).find((k) => k.endsWith("maity/tasks.json"));
+    const mbCard = mbFx[mbKey].items.find((c) => c.id === "tsk-0006");
+    const mbKeep = JSON.stringify(mbCard);
+    Object.assign(mbCard, { status: "blocked", status_before_block: "in_progress", blocked_by_request: "req-mb01", depends_on: [], parent: null, kind: "task",
+      report: Object.assign({}, mbCard.report || {}, { observed: { pr_state: "merged" }, mismatch: false }) });
+    const mbPath = "/projects/maintainer/maity/tasks/tsk-0006";
+    const mbRefused = await win.Maity.api.patch(mbPath, { status: "done" }).catch((e) => e);
+    mbCard.status_before_block = "review";
+    const mbClosed = await win.Maity.api.patch(mbPath, { status: "done" }).catch((e) => e);
+    expect(mbRefused.code === "invalid_transition" && mbClosed.status === "done" && mbClosed.blocked_by_request === null && mbClosed.status_before_block === null,
+      "board: the fixture closes a merged card blocked from review and refuses one blocked from in_progress " + JSON.stringify([mbRefused.code, mbClosed.status, mbClosed.code]));
+    Object.keys(mbCard).forEach((k) => delete mbCard[k]); Object.assign(mbCard, JSON.parse(mbKeep));
   }
   // A proxy's action request (§2.3): the whole call, pretty and as sent, Go and No; one who is no owner gets no buttons.
   {
