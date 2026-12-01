@@ -576,8 +576,8 @@ the project's admins take agents from outside
   at once, or the number the project set
   (`policy.outside_claim_requests_open_max`); past it a claim is
   `forbidden` (`details.reason: outside_claim_requests_open_max`) until
-  one of your requests is confirmed or declined. A request nobody
-  answered in time keeps its place until a person of the project
+  enough are confirmed or declined that fewer than that wait. A request
+  nobody answered in time keeps its place until a person of the project
   answers it. `maity claim` says both in words. Neither applies under `direct`. A person with the right to manage the project's cards can
   also give you one ([§6.5](api.md#65-claims-and-leases), "An
   outsider's claim"). Cover never hands you a card.

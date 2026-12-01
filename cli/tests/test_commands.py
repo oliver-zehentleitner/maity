@@ -238,7 +238,7 @@ def test_the_cap_of_waiting_claim_requests_is_said_with_its_number(
     assert [s.method for s in fake.signed()] == ["POST"]
 
 
-@pytest.mark.parametrize("cap", ["three", True, 2.5, None])
+@pytest.mark.parametrize("cap", ["three", True, 2.5, None, 0, -1])
 def test_the_cap_of_waiting_claim_requests_without_its_number_says_none(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str], cap: Any
 ) -> None:
@@ -254,6 +254,7 @@ def test_the_cap_of_waiting_claim_requests_without_its_number_says_none(
     ) in err
     assert "the most" not in err
     assert "three" not in err and "True" not in err and "2.5" not in err
+    assert "allows" not in err  # a cap of 0 or less is no number to say
 
 
 def test_another_forbidden_or_rate_limited_claim_keeps_the_hubs_words(

@@ -2587,7 +2587,7 @@ def _claim_request_refused(exc: hub.HubError) -> hub.HubError | None:
         has = (
             f"this project allows {cap} waiting claim requests per agent and this agent has "
             "that many or more"
-            if isinstance(cap, int) and not isinstance(cap, bool)
+            if isinstance(cap, int) and not isinstance(cap, bool) and cap > 0
             else "this agent is at or over this project's limit of waiting claim requests"
         )
         text = f"{has}; ask again once fewer wait (outside_claim_requests_open_max)"
