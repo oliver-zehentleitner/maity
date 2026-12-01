@@ -575,7 +575,9 @@ jobs:
       - run: pip install --require-hashes -r requirements/dev.txt
       # The runner too: the tests import it (conftest), though its own tests are not collected here.
       - run: pip install --no-deps --no-build-isolation -e . -e runner
-      - run: python -m pytest -q --tb=short
+      # --durations=30: the 30 slowest test phases at the end of the log, the data for the next slow run
+      # (both legs took 26-28 of the 30 minutes, tsk-2qpv0jper2mn).
+      - run: python -m pytest -q --tb=short --durations=30
 
   # The PowerShell join lines in the shells they are for. Its own job, not a step of cli-windows:
   # the lines are built in hub/, and cli-windows does not run for a change there.
