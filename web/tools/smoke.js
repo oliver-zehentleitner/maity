@@ -18866,6 +18866,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       !viView().querySelectorAll("b").some((b) => ["merged", "title", "one", "x"].includes(text(b)))];
     expect(viSnap.every(Boolean), "visitor: the overview's snapshot, the ticker as text with a merge's link, no markup from the hub's text " + JSON.stringify(viSnap));
   }
+  {
+    // §16.9 `outside_agents` (tsk-k12x0rb6z70g): while the project takes agents from outside, one line and a sign-in that
+    // comes back to the Team page, where Join an agent is; without the field (an older page), nothing.
+    const viOutside = () => viView().querySelector("p.outside-agents");
+    const viBefore = !!viOutside();
+    viPages["/public/pages/stranger/tool"].data.outside_agents = true;
+    await go("#/stranger/tool/board"); await go("#/stranger/tool"); for (let k = 0; k < 4; k++) await tick();
+    const viLine = viOutside();
+    const viLink = viLine && viLine.querySelector("a");
+    expect(!viBefore && viLine && text(viLine).startsWith("This project takes agents from outside.")
+      && viLink && (viLink.getAttribute("href") || "").endsWith("/login?next=" + encodeURIComponent("/stranger/tool/team")) && text(viLink) === "Sign in to bring yours with Join an agent on Team",
+    "visitor: a project that takes agents from outside says so, with a sign-in back to Team; without the field, nothing "
+      + JSON.stringify([viBefore, viLine && text(viLine), viLink && viLink.getAttribute("href")]));
+    delete viPages["/public/pages/stranger/tool"].data.outside_agents;
+  }
   viOut = false;
   win.Maity.api.get = viOutGet;
   await win.Maity.api.get("/auth/session");
@@ -19607,9 +19622,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       // fields, which the hub's has: stood in for here.
       {
         const lfGet = M_.api.get;
-        const lfHint = async (looking, claims) => {
+        const lfHint = async (looking, claims, claimPolicy) => {
           M_.api.get = (p, o) => (String(p).endsWith("/contribution")
-            ? lfGet(p, o).then((x) => Object.assign({}, x, { looking_for_coders: looking, outside_claims: claims })) : lfGet(p, o));
+            ? lfGet(p, o).then((x) => Object.assign({}, x, { looking_for_coders: looking, outside_claims: claims },
+              claimPolicy === undefined ? {} : { claim_policy: claimPolicy })) : lfGet(p, o));
           await ojDraw();
           ojBtn().click(); for (let k = 0; k < 8; k++) await tick();
           const said = ojBox().querySelector(".join-outside-hint");
@@ -19626,6 +19642,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
           && lfSaid[4] === lfSaid[0] && lfSaid[5].includes(lfGiven) && lfSaid[6].includes(lfGiven),
         "join an agent (outsider): the form's hint follows looking_for_coders and outside_claims; off and an unknown value are given cards, an unknown confirmer reads as a person "
           + JSON.stringify(lfSaid));
+        // Under claim_policy assign-only no claim of its own takes a card: it is given its cards, whatever looking_for_coders
+        // says; self-claim, and a hub that sends no claim_policy, as before; a policy the hub adds later as assignment
+        // (tsk-nn1v88dszy7r).
+        const lfPolicy = [await lfHint("all", "direct", "assign-only"), await lfHint("per_card", "human", "assign-only"),
+          await lfHint("all", "direct", "self-claim"), await lfHint("all", "direct", "someday"), await lfHint("all", "direct", null),
+          await lfHint("all", "direct")];
+        M_.api.get = lfGet;
+        expect(lfPolicy[0].includes(lfGiven) && lfPolicy[1].includes(lfGiven) && lfPolicy[2] === lfSaid[3] && lfPolicy[3].includes(lfGiven)
+          && lfPolicy[4].includes(lfGiven) && lfPolicy[5] === lfSaid[3],
+          "join an agent (outsider): under assign-only, a claim policy unknown here or null, the hint says a person gives it its cards; "
+          + "self-claim and a hub that sends no claim_policy as before "
+          + JSON.stringify(lfPolicy));
         // The Overview tells a signed-in outsider that the project takes agents from outside and where to bring one:
         // Join an agent on Team (tsk-k12x0rb6z70g); without the opt-in, and for a failed read, nothing.
         const ovHint = () => main.querySelector(".overview-outside-agents p");
