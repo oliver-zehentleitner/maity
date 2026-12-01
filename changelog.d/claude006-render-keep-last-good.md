@@ -7,5 +7,6 @@
 
 ### Fixed
 
-- hub: the tests run with a render limit of 60 s, so a slow CI runner no longer takes a public
-  page off mid-test (#2315); the limit's behaviour is tested on a fake clock.
+- hub: a slow CI runner no longer takes a public page off mid-test (#2315), since a slow render is
+  now stored (above); the tests run with a render limit of 60 s, and the limit's warning is tested
+  on a fake clock.

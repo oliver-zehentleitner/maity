@@ -308,6 +308,7 @@ def test_a_slow_pass_after_the_export_is_withdrawn_stores_the_unreadable_why(
 ) -> None:
     """A Why taken off is found only by its render: the read finds no export and no writer
     touches the page. A slow render must store that, not leave the readable page."""
+    monkeypatch.setattr(public_pages, "_hub", public_pages._hub)  # restored after the test
     monkeypatch.setattr(public_pages.Worker, "start", lambda self: None)
     monkeypatch.setattr(public_snapshot.Worker, "start", lambda self: None)
     hub = dataclasses.replace(
@@ -344,9 +345,11 @@ def test_a_new_harness_with_a_slow_project_render_shows_the_new_harness(
     migrated: Engine,
     settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """me_session touches the project with `removal=False` when the harness changes: the
     old harness is taken off only by the render."""
+    monkeypatch.setattr(public_pages, "_hub", public_pages._hub)  # restored after the test
     monkeypatch.setattr(public_pages.Worker, "start", lambda self: None)
     monkeypatch.setattr(public_snapshot.Worker, "start", lambda self: None)
     hub = dataclasses.replace(settings, public_pages=True, public_pages_render_seconds=2)
@@ -363,8 +366,11 @@ def test_a_new_harness_with_a_slow_project_render_shows_the_new_harness(
     assert world.bot.resume(harness="x-harness").status_code == 200
     assert snapshot(world)["agents"][0]["harness"] == "x-harness"
     every_render_slow(monkeypatch)
-    assert world.bot.resume(harness="y-harness").status_code == 200
+    with caplog.at_level(logging.WARNING, logger="maity_hub.public_pages"):
+        assert world.bot.resume(harness="y-harness").status_code == 200
     assert snapshot(world)["agents"][0]["harness"] == "y-harness"
+    assert f"public pages of project {world.project_id} took " in caplog.text
+    assert "over the limit of 2 s; stored" in caplog.text
 
 
 def test_the_start_renders_within_its_budget_and_the_worker_renders_the_rest(
