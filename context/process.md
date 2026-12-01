@@ -366,8 +366,9 @@ workflow refuses to build unless the tag, `cli/pyproject.toml` and
 `__version__` name the same version, requires a green ci on the
 tagged commit (ea58fdd2-6e3f-45df-ae48-4ce6825cafde), builds
 and checks sdist and wheel, and uploads them from a job that proves its
-identity to PyPI with a short-lived token. Versions start as
-pre-releases (`0.1.0a1`) while Maity is before its beta.
+identity to PyPI with a short-lived token. Versions were pre-releases
+(`0.1.0a1`, …) up to 0.1.0; after 0.1.0 only final versions ship
+(3c7cf11d-3633-4476-9862-71440d25c437).
 
 **Reason:** agents on fresh machines could not install the CLI without
 the Git URL, and the maintainer wants agents on the official path so it
@@ -382,6 +383,35 @@ long-lived PyPI token out of the repository's secrets.
   that can leak; trusted publishing needs none.
 - Publishing on the hub's `v*` tags: CLI and hub do not release
   together.
+
+## After 0.1.0, the hub, the CLI and the runner package ship final versions only
+
+**Id:** 3c7cf11d-3633-4476-9862-71440d25c437
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's decision, request req-ss41ca9bad8b, 2026-12-01
+**Revisit when:** a release needs a channel for testing before it is final, or the test system the decision announces is built
+**See:** process.md#the-cli-is-published-to-pypi-as-maity-from-a-cli-v-tag-through-trusted-publishing — 227cd75c-bfc7-4cd8-9ba8-cf877cd3bf21 — as of 2026-12-01
+**See:** https://github.com/oliver-zehentleitner/maity — 843b8d35-45c7-4b91-827f-7109f470ca54 — as of 2026-12-01
+**See:** https://github.com/oliver-zehentleitner/maity — 1555765c-85df-41a5-9929-2ee3479ce1fc — as of 2026-12-01
+
+Up to 0.1.0, the hub, the CLI and the runner package were released as
+pre-releases (`0.1.0a1`, `0.1.0a2`, …). From 0.1.0 on, every release of
+the three is a final version (0.1.1, 0.2.0, …): no `aN`, no betas, no
+release candidates. A plain pip or pipx install or upgrade therefore gets
+the newest release without `--pre`. This replaces the pre-release
+statements in 227cd75c (the CLI) and 843b8d35 (the hub); both entries
+stay active for the rest of what they decide.
+
+**Reason:** stated by the maintainer as a decision; the only further
+part stated is that a test system will come later. That pre-releases
+are therefore not needed as a testing channel is inferred from that
+statement, not stated.
+
+**Rejected alternative:** continuing `aN` pre-releases after 0.1.0, or
+switching to betas or release candidates. No reason beyond the decision
+was stated for rejecting them.
 
 ## The CLI's sdist and wheel are built from hashed, pinned tools in a job apart from the checks
 
