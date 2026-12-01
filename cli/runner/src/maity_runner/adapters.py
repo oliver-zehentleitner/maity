@@ -27,8 +27,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .. import __version__, clonecheck, ghpr, proc
-from . import capabilities, config, scratch, skillop, skills, stub, trust
+from maity import __version__, clonecheck, ghpr, proc
+from maity.runner import skillop, trust
+
+from . import capabilities, config, scratch, skills, stub
 from .asuser import AsUser
 from .workspace import SCRATCH, TMP_SCRATCH_HARNESSES
 
@@ -125,8 +127,22 @@ PULL_REQUEST_PROMPT = (
 
 # `maity runner` is the operator's and the runner's; no agent runs it from its shell. Its
 # in-session commands (the loop, the pane's log, the hook) are started by the runner or by the
-# harness itself, never through an agent's command tool (runner_own_file is the boundary).
-MAITY_RUNNER_DENIED = ("maity runner", "maity runner *")
+# harness itself, never through an agent's command tool (runner_own_file is the boundary). The
+# operator's commands are `maity-runner` since the runner is its own package, denied the same
+# way: an agent whose PATH finds it (the single layout's ~/.local/bin) must not run it either,
+# and neither its module (`python3 -m maity_runner …`, `maity_runner.cli`), the spelling the
+# plain-call hook refuses too (plaincall._is_maity_runner). These rules match a command's
+# start; the hook reads the whole line.
+RUNNER_MODULE_STARTS = tuple(
+    f"{python}{isolated} -m maity_runner"
+    for python in ("python", "python3")
+    for isolated in ("", " -I")
+)
+MAITY_RUNNER_DENIED = (
+    "maity runner", "maity runner *", "maity-runner", "maity-runner *",
+    "maity_runner", "maity_runner *",
+    *(rule for start in RUNNER_MODULE_STARTS for rule in (start, start + " *", start + ".*")),
+)  # fmt: skip
 
 # A placed Claude Code session makes no git worktree in its clone: while one exists maity runs
 # no git there (clonecheck, "Worktrees are"), so `maity report` and `maity gh` fail, and the
@@ -477,8 +493,9 @@ def pg_launch(ctx: Context, launched: Launch, beside: bool = True) -> Launch:
     root = ctx.pg_pass.parent.parent
     # This interpreter's module, never `maity runner …`: an agent's `maity` runs outside its
     # sandbox, so pgenv is no `maity` subcommand (the review of #2032). An ssh host, whose
-    # interpreter the runner does not know, gets no test cluster (above).
-    argv = [sys.executable, "-I", "-m", "maity.runner.pgenv", str(root), str(ctx.pg_pass),
+    # interpreter the runner does not know, gets no test cluster (above). The runner's own
+    # package, not `maity`'s: an agent's `maity` does not carry it.
+    argv = [sys.executable, "-I", "-m", "maity_runner.pgenv", str(root), str(ctx.pg_pass),
             str(pg), "--", *launched.argv]  # fmt: skip
     return Launch(argv, launched.env, launched.resumed)
 
@@ -1298,8 +1315,13 @@ AGY_MAITY_PROMPT = (
 # agy's sign-in, a file in its directory under the agents' home when there is no keyring. The
 # rest of `~/.gemini` stays readable to agy's own sandbox, which keeps its scratch there.
 AGY_LOGIN = Path(".gemini") / "antigravity-cli" / "antigravity-oauth-token"
-# What agy's command rules match by prefix: GIT_DENIED without its globs, and gh.
-AGY_DENIED_COMMANDS = ("git -c", "git --config-env", "git --exec-path", "gh", "maity runner")
+# What agy's command rules match by prefix: GIT_DENIED without its globs, gh, and the runner's
+# commands, `maity runner` and `maity-runner`, and the runner's module (`maity_runner`, by its
+# name and through `python3 -m`, which a prefix also matches for `maity_runner.cli`).
+AGY_DENIED_COMMANDS = (
+    "git -c", "git --config-env", "git --exec-path", "gh", "maity runner", "maity-runner",
+    "maity_runner", *RUNNER_MODULE_STARTS,
+)  # fmt: skip
 
 
 # Why a command grant is not given to agy as a rule. agy does not match a `command(...)` rule

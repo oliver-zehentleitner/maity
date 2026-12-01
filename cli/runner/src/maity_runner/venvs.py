@@ -34,7 +34,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from maity.runner import skills
+from maity_runner import skills
 
 LOCK = "requirements/dev.txt"
 STAMP = "maity-lock.sha256"

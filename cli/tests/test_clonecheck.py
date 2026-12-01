@@ -101,13 +101,15 @@ def test_an_empty_placement_outside_any_clone_is_refused(
 
 
 def test_supervisor_takes_the_placement_id_pattern_from_clonecheck() -> None:
-    from maity.runner import supervisor
+    from maity_runner import supervisor
 
     assert supervisor.PLACEMENT_ID is clonecheck.PLACEMENT_ID
 
 
 def test_the_scratch_takes_the_placement_id_pattern_from_clonecheck() -> None:
-    from maity.runner import scratchop, workspace
+    from maity_runner import workspace
+
+    from maity.runner import scratchop
 
     # By name, not only by identity: re.compile caches, so an equal pattern compiled again
     # would be the same object.
@@ -390,7 +392,7 @@ def test_a_hidden_entry_in_a_placeholder_is_refused(placed: Path, entry: str) ->
 def test_a_placeholder_that_cannot_be_listed_is_refused(placed: Path, entry: str) -> None:
     """Unlisted, a directory would look empty and pass as a placeholder, with a file in it
     git reads (gb8w: a `remotes/other` behind mode 0311). Both listings refuse it."""
-    from maity.runner.asuser import RUNNER
+    from maity_runner.asuser import RUNNER
 
     _leave(placed, SANDBOX_LEFT)
     here = placed / ".git" / entry
@@ -444,7 +446,7 @@ def test_a_repository_inside_the_clone_is_not_what_git_reads(
 
 
 def test_the_runner_and_maity_read_a_clone_the_same_way(placed: Path) -> None:
-    from maity.runner import operate
+    from maity_runner import operate
 
     assert operate.not_inspectable(placed) is None
     git(placed, "config", "alias.st", "status")
@@ -489,7 +491,9 @@ def test_a_git_dir_swapped_for_a_link_after_the_listing_is_never_read_through(
     """An agent swaps its listed `.git` for a link to a directory outside the clone before
     the configuration is read: the read walks down from the clone without following a link,
     so the inspection refuses and the outside configuration is never taken."""
-    from maity.runner import limitread, workspace
+    from maity_runner import workspace
+
+    from maity.runner import limitread
 
     outside = placed.parent / "outside"
     shutil.copytree(placed / ".git", outside)

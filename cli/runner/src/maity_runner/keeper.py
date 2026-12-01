@@ -18,10 +18,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from maity import __version__, hub
-from maity.runner import capabilities, config, tools
-from maity.runner.asuser import AsUser
 from maity.stamp import parse_stamp
 from maity.stamp import stamp as stamp
+from maity_runner import capabilities, config, tools
+from maity_runner.asuser import AsUser
 
 CHECK_EVERY = 24 * 3600.0
 READ_EVERY = 60.0

@@ -31,13 +31,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .. import clonecheck, proc, redact, state
+from maity import clonecheck, proc, redact, state
+from maity.runner import folder
+from maity.runner.folder import REPO as REPO
+from maity.runner.folder import Folder as Folder
+from maity.runner.folder import Refused as Refused
+from maity.runner.folder import listed as listed
+from maity.runner.scratchop import SCRATCH as SCRATCH  # defined there: it runs with `-I`
+from maity.runner.scratchop import SCRATCH_ID as SCRATCH_ID
+from maity.runner.scratchop import TMP_LEAF as TMP_LEAF
+from maity.runner.scratchop import TOKEN as TOKEN
+
 from . import config
 from .asuser import RUNNER, AsUser
-from .scratchop import SCRATCH as SCRATCH  # defined there: it runs with `-I`
-from .scratchop import SCRATCH_ID as SCRATCH_ID
-from .scratchop import TMP_LEAF as TMP_LEAF
-from .scratchop import TOKEN as TOKEN
 
 # A project as the hub names it since the namespace (§6.25): `<owner>/<slug>`.
 FULL_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}/[a-z0-9][a-z0-9-]{0,62}$")
@@ -47,7 +53,6 @@ STALE_LOCK = 600.0
 PROTOCOLS = ("https", "ssh")
 # The harnesses that start in a workspace folder holding the clone as REPO (§15.5).
 FOLDER_HARNESSES = ("antigravity",)
-REPO = "repo"
 FOLDER, CLONE = "folder", "clone"  # the layouts, as the record names them
 # The harnesses whose session is told its scratch and whose sandbox the runner opens for it
 # (adapters). opencode keeps its file tools inside the clone, so it gets none.
@@ -78,25 +83,6 @@ OWN_TMPDIR_HARNESSES = ("codex", "claude-code")
 # residual the owner accepts until per-placement agent_user separation (cli/context/runner.md).
 TMP_SCRATCH_ROOT = Path("/tmp")  # noqa: S108
 _lock = threading.Lock()
-
-
-class Refused(Exception):
-    """The workspace cannot be used: `reason` and `detail` as reported (§15.7). `why` is
-    for the runner's own log only, never for the hub: the report carries codes, and a
-    tool's message is no code."""
-
-    def __init__(
-        self,
-        reason: str,
-        detail: str | None = None,
-        exit_code: int | None = None,
-        why: str | None = None,
-    ):
-        super().__init__(f"{reason}/{detail}" if detail else reason)
-        self.reason = reason
-        self.detail = detail
-        self.exit_code = exit_code
-        self.why = why
 
 
 class CloneRefused(Refused):
@@ -373,7 +359,7 @@ def prepare(
             owned(cfg, workspace, agent, placement_id)
         found = entries(workspace.path, as_user)
         if found:
-            raise Refused("workspace_in_use", "workspace_not_bare", why=_named(found))
+            raise Refused("workspace_in_use", "workspace_not_bare", why=folder.named(found))
     as_user.mkdir(workspace.path if workspace.folder else workspace.path.parent)
     if not config.repository_url_ok(repository):
         raise Refused("repository_refused")
@@ -418,56 +404,14 @@ def rebind(state_dir: Path, workspace: Workspace, old: str, new: str) -> None:
 
 # --- the workspace folder (§15.3, §15.5) ------------------------------------------------------
 
-# One listing of a workspace folder on the agents' side ($1, absolute): its physical path, its
-# entries (names only, hidden ones included), what REPO is, and each directory from its parent
-# up to `/` that has an entry `.git`, a dangling link included. NUL-separated records.
-_FOLDER = (
-    'cd -P -- "$1" || exit 3; printf "real\\t%s\\0" "$(pwd -P)"; '
-    'for e in "$1"/* "$1"/.[!.]* "$1"/..?*; do '
-    'if [ -e "$e" ] || [ -L "$e" ]; then printf "entry\\t%s\\0" "${e##*/}"; fi; done; '
-    'if [ -L "$1/repo" ]; then printf "repo\\tlink\\0"; '
-    'elif [ -d "$1/repo" ]; then printf "repo\\tdir\\0"; fi; '
-    'p=$(dirname -- "$1"); while :; do '
-    'if [ -e "$p/.git" ] || [ -L "$p/.git" ]; then printf "git\\t%s\\0" "$p"; fi; '
-    '[ "$p" = / ] && break; p=$(dirname -- "$p"); done'
-)
-
-
-@dataclass(frozen=True)
-class Folder:
-    """A workspace folder as found: its real path, its entries, whether REPO is a directory
-    of its own (not a link), and the directories above it that have a `.git`."""
-
-    real: str
-    names: tuple[str, ...]
-    repo_dir: bool
-    in_repository: tuple[str, ...]
+# The listing and the check are the agents' side's (maity.runner.folder): the loop runs the
+# same check before each run. Here they run through the agents' user the runner reaches.
 
 
 def read_folder(path: Path, as_user: AsUser = RUNNER) -> Folder:
-    """`path` as the agents' user sees it, through the one `_FOLDER` listing, whoever runs
-    it: the supervisor before a start, the loop before each run (`check_folder`). OSError
-    when it cannot be read."""
-    try:
-        done = as_user.run(["sh", "-c", _FOLDER, "sh", str(path)])
-    except subprocess.TimeoutExpired:
-        raise OSError(f"listing {path} on the agents' side did not end in time") from None
-    if done.returncode != 0:
-        raise OSError(f"cannot list {path} on the agents' side")
-    real, repo_dir = "", False
-    listed: list[str] = []
-    gits: list[str] = []
-    for item in filter(None, done.stdout.split("\0")):
-        kind, _, value = item.partition("\t")
-        if kind == "real":
-            real = value
-        elif kind == "entry":
-            listed.append(value)
-        elif kind == "repo":
-            repo_dir = value == "dir"
-        elif kind == "git":
-            gits.append(value)
-    return Folder(real, tuple(sorted(listed)), repo_dir, tuple(gits))
+    """`path` as the agents' user sees it (folder.read_folder). OSError when it cannot be
+    read."""
+    return folder.read_folder(path, as_user.run)
 
 
 def entries(path: Path, as_user: AsUser = RUNNER) -> list[str]:
@@ -493,42 +437,9 @@ def beside(place: Workspace, as_user: AsUser = RUNNER) -> list[str] | None:
 
 
 def check_folder(place: Workspace, as_user: AsUser = RUNNER) -> None:
-    """Before every start in a workspace folder (§15.3, §15.5), by the supervisor, and before
-    every run of the supervised loop, as the agents' user: its path is its real path, no
-    directory above it up to `/` has an entry `.git`, and it holds nothing but the clone,
-    a directory REPO. agy would load what is there or above. `Refused` otherwise, with the
-    entries or the directory named for the runner's log only; nothing is deleted."""
+    """Before every start in a workspace folder, by the supervisor, as the agents' user
+    (folder.check_folder, which the supervised loop runs before each run too). `Refused`
+    otherwise; nothing is deleted."""
     if not place.folder:
         return
-    try:
-        found = read_folder(place.path, as_user)
-    except OSError as exc:
-        raise Refused("workspace_in_use", "workspace_not_bare", why=str(exc)) from None
-    if found.real != str(place.path):
-        why = f"{place.path} is not its real path ({_printable(found.real)})"
-        raise Refused("workspace_in_use", "workspace_in_repository", why=why)
-    if found.in_repository:
-        where = ", ".join(_printable(d) for d in found.in_repository)
-        why = f"{place.path} lies inside a git work tree: {where} has an entry .git"
-        raise Refused("workspace_in_use", "workspace_in_repository", why=why)
-    extra = [n for n in found.names if n != REPO or not found.repo_dir]
-    if extra or REPO not in found.names:
-        why = _named(extra) if extra else f"{place.path} holds no clone {REPO}"
-        raise Refused("workspace_in_use", "workspace_not_bare", why=why)
-
-
-def _printable(text: str) -> str:
-    return "".join(ch if ch.isprintable() else "?" for ch in text)
-
-
-def listed(names: list[str], limit: int = 20) -> str:
-    """Names for one log line: printable, each cut to 100 characters, at most `limit` of them
-    and a count of the rest."""
-    shown = [_printable(n)[:100] for n in names[:limit]]
-    more = f" and {len(names) - limit} more" if len(names) > limit else ""
-    return ", ".join(shown) + more
-
-
-def _named(names: list[str], limit: int = 20) -> str:
-    """The entries for the log: names only, printable, at most `limit` of them."""
-    return "the workspace folder holds " + listed(names, limit) + f" besides {REPO}"
+    folder.check_folder(place.path, as_user.run)

@@ -13,9 +13,10 @@ from pathlib import Path
 import fakehub
 import pytest
 from conftest import posix
+from maity_runner import workspace
 
 from maity import cli, clonecheck, inclone
-from maity.runner import scratchop, workspace
+from maity.runner import scratchop
 
 makes_tmp = pytest.mark.skipif(
     not scratchop.supported(), reason="no descriptor-relative scratch here"
@@ -464,7 +465,7 @@ def test_the_agy_scratch_root_is_resolved_so_a_symlinked_temp_dir_still_reads(
     tmp_scratch_of resolves the root, so the recorded scratch path has no link on the way and
     the session's own `--review-file` read (which walks it from `/` refusing any link) works;
     the unresolved spelling, through the link, is refused — which is why resolving matters."""
-    from maity.runner import workspace
+    from maity_runner import workspace
 
     real, link = tmp_path / "real-tmp", tmp_path / "linked-tmp"
     real.mkdir()

@@ -14,8 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
-from maity.runner import installers, tools
+from maity_runner import installers, tools
 
 DATA = Path(__file__).parent / "data" / "claude-code-2.1.325"
 needs_gpgv = pytest.mark.skipif(shutil.which("gpgv") is None, reason="gpgv not installed")
