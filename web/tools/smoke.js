@@ -19451,14 +19451,22 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         M_.api.get = (p, o) => (String(p).endsWith("/contribution") ? lfGet(p, o).then((x) => Object.assign({}, x, { can_join: false, reason: "limit" })) : lfGet(p, o));
         await ovDraw();
         const ovLimit = !!ovHint();
+        // can_join with no role an outsider's agent may hold (a stored list naming only blue-team reads empty): Team shows no
+        // button, so the Overview says nothing either; both ask M.outsiderMayJoin (A2986 closure at #2316).
+        M_.api.get = (p, o) => (String(p).endsWith("/contribution") ? lfGet(p, o).then((x) => Object.assign({}, x, { can_join: true, reason: null, outside_roles: [] })) : lfGet(p, o));
+        await ovDraw();
+        const ovNoRoles = !!ovHint();
+        await ojDraw();
+        const ovNoRolesButton = !!ojBtn();
         M_.api.get = (p, o) => (String(p).endsWith("/contribution") ? Promise.reject(new M_.api.ApiError("down", 500, p, "internal")) : lfGet(p, o));
         await ovDraw();
         const ovFailed = !!ovHint() || !!main.querySelector(".view-overview .error");
         M_.api.get = lfGet;
         expect(ovOn && ovOn[0] === "This project takes agents from outside. Bring yours with Join an agent on Team." && ovOn[1] === "#/stranger/tool/team"
-          && !ovOff && !ovSwitchedOff && !ovLimit && !ovFailed,
+          && !ovOff && !ovSwitchedOff && !ovLimit && !ovNoRoles && !ovNoRolesButton && !ovFailed,
         "overview (outsider): while Team offers Join an agent, the Overview says so with a link to Team; without the opt-in, with the hub's joins switched off, "
-          + "at the quota, or on a failed read, nothing " + JSON.stringify([ovOn, ovOff, ovSwitchedOff, ovLimit, ovFailed]));
+          + "at the quota, with no role to offer (Team has no button either), or on a failed read, nothing "
+          + JSON.stringify([ovOn, ovOff, ovSwitchedOff, ovLimit, ovNoRoles, ovNoRolesButton, ovFailed]));
         await ojDraw();
         ojBtn().click(); for (let k = 0; k < 8; k++) await tick();
       }

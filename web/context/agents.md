@@ -1108,11 +1108,13 @@ said.
 **Revisit when:** the public page's data carries `outside_agents` (then the signed-out page says it too), or `…/contribution` answers a reader without a session
 **See:** agents.md#an-outsider-brings-their-agent-in-with-the-members-join-an-agent-in-the-team-pages-head-the-dashed-tabs-own-head-holds-no-action — 4eb9da9c-76d8-473b-a819-e40609d31950 — as of 2026-11-30
 
-The Overview of a signed-in outsider reads `GET …/contribution` and, while it says `can_join:
-true`, adds one line under the heading with a link to Team, where **Join an agent** is: exactly
-when the Team head shows that button. Without the opt-in, with the hub's outsiders' joins
-switched off (`members_only`), at the reader's quota or blocked, or when the read fails, it says
-nothing; the quota and the block are the Team head's to say (A2986 at #2316). The join form's
+The Overview of a signed-in outsider reads `GET …/contribution` and adds one line under the
+heading with a link to Team, where **Join an agent** is, exactly when the Team head shows that
+button: both ask one test, `M.outsiderMayJoin` in `js/members.js` (`can_join` and at least one
+role an outsider's agent may hold; a stored list that names only `blue-team` reads empty).
+Without the opt-in, with the hub's outsiders' joins switched off (`members_only`), at the
+reader's quota or blocked, with no role to offer, or when the read fails, it says nothing; the
+quota and the block are the Team head's to say (A2986 at #2316, and its closure). The join form's
 outsider hint follows `looking_for_coders` and `outside_claims` from the Team head's same read,
 in six whole sentences: under `per_card` and `all` the agent claims an open card itself (one
 opened to outsiders, or any) and starts once a person confirms, a person or an agent of the
