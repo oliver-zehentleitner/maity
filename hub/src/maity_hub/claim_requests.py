@@ -5,7 +5,11 @@ The claim of an agent with trust `outside` takes no card by itself under
 confirmer of the project confirms or declines it through a checked call. Everything that
 decides about a request lives here, so that every path asks the same rules:
 
-- `confirmers` and `is_confirmer`: who confirms now ("Who confirms");
+- `confirmers` and `is_confirmer`: who confirms now ("Who confirms"); `confirmer_check`, the
+  same check read once per reader, behind `is_confirmer`, a card's `can_confirm` and the
+  lists of what waits for a reader ("What waits for a confirmer"): `confirming`, the same rule
+  for every membership of a human at once, and `waiting_rows` and `waiting_items`, the page
+  chosen in the database and then dressed;
 - `refuse_own_claim`: the two checks of the outsider's own claim and the card's pending
   request, in their order; `refuse_new_request`: a confirmer's decline on the card since it
   was last reopened or reassigned (`reset`), and the cap of the agent's waiting requests
@@ -24,9 +28,12 @@ decides about a request lives here, so that every path asks the same rules:
 
 from __future__ import annotations
 
+import heapq
 import logging
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import timedelta
+from itertools import islice
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Connection, Engine, func, insert, select, update
@@ -200,6 +207,20 @@ def _seats(conn: Connection, project: Any) -> set[int]:
     return seats
 
 
+def _seated(conn: Connection, project: Any, row: Any) -> bool:
+    """`row.id in _seats(conn, project)`, read for one member. A human is never in the
+    coordinator seat (`availability.coordinator_ids` names agent memberships alone), so a human
+    holds it only as the named substitute while it stands in, and only that is asked, and only
+    when it names the human: no statement for a human the project does not name."""
+    if row.agent_id is None:
+        from maity_hub import availability
+
+        return project.coordinator_substitute == row.human_id and bool(
+            availability.substitute_stands_in(conn, project)
+        )
+    return row.id in _seats(conn, project)
+
+
 def confirmers(conn: Connection, project: Any, owner_id: str | None) -> list[Any]:
     """The confirmers of a request by an agent of `owner_id` now (§6.5, "Who confirms"):
     the coordinator seat and the standing-in substitute, and every holder of `tasks:admin`,
@@ -221,15 +242,6 @@ def tokens(conn: Connection, rows: Iterable[Any]) -> list[str]:
     return [f"member:{r.agent_id or r.human_id}" for r in rows]
 
 
-def _owned_by(conn: Connection, mine: Any, owner_id: str | None) -> bool:
-    """The caller is the human who owns the requesting agent, or one of that human's agents."""
-    if owner_id is None:
-        return False
-    if mine.kind == "human":
-        return bool(mine.row.human_id == owner_id)
-    return owner_of(conn, mine.row) == owner_id
-
-
 def not_a_confirmer() -> ApiError:
     return ApiError(
         403,
@@ -239,21 +251,168 @@ def not_a_confirmer() -> ApiError:
     )
 
 
-def is_confirmer(conn: Connection, mine: Any, owner_id: str | None) -> bool:
-    """Whether the calling `Membership` confirms now: never through a bridge, never by
-    `line:lead` alone, and never for its own owner's agent."""
-    if getattr(mine, "bridged", False):
-        return False
-    if _owned_by(conn, mine, owner_id):
-        return False
+@dataclass(frozen=True)
+class Confirms:
+    """Whether one reader confirms a request of an agent of `owner_id` now (`confirmer_check`):
+    `able` holds what depends on the reader alone, `own` is the human behind the reader (the
+    human itself, or an agent's owner), whose own agents' requests it never confirms."""
+
+    able: bool
+    own: str | None = None
+
+    def __call__(self, owner_id: str | None) -> bool:
+        return self.able and (owner_id is None or owner_id != self.own)
+
+
+NEVER = Confirms(False)
+
+
+def confirmer_check(conn: Connection, mine: Any) -> Confirms:
+    """The confirmer check of §6.5 ("Who confirms") for the reader `mine`, read once and then
+    asked per request with the request's `owner_id`: what depends on the reader is decided
+    here in at most a few statements, so a list of cards asks no more per card. Never through
+    a bridge, never by `line:lead` alone, and never for its own owner's agent. The filter runs
+    before `tasks:admin` is asked, so a proxy is refused before its owner's go (which opens
+    that scope to it, §2.3) is looked at: the check spends no go."""
+    if getattr(mine, "bridged", False) or getattr(mine, "row", None) is None:
+        return NEVER
     project = mine.project
     row = next((r for r in _rows(conn, project.id, t.membership.c.id == mine.id)), None)
-    if row is None:
+    if row is None or not _confirms(conn, mine, row):
+        return NEVER
+    return Confirms(True, row.human_id if row.agent_id is None else row.agent_owner)
+
+
+def _confirms(conn: Connection, mine: Any, row: Any) -> bool:
+    """What the reader's own membership `row` decides: the filter first, then `tasks:admin` or
+    the seat, so a proxy is refused before its owner's go is looked at."""
+    if not _passes_filter(row, None, _mode(mine.project)):
         return False
-    admin = mine.may("tasks:admin")
-    if not (admin or row.id in _seats(conn, project)):
-        return False
-    return _passes_filter(row, owner_id, _mode(project))
+    return bool(mine.may("tasks:admin") or _seated(conn, mine.project, row))
+
+
+def is_confirmer(conn: Connection, mine: Any, owner_id: str | None) -> bool:
+    """Whether the calling `Membership` confirms a request of an agent of `owner_id` now."""
+    return confirmer_check(conn, mine)(owner_id)
+
+
+def confirming(conn: Connection, human_id: str | None) -> list[tuple[Any, str]]:
+    """Every project where the human confirms now, as (project, full name), by `confirmer_check`'s
+    rule (`_confirms`) for each of its active memberships (§6.5, "What waits for a confirmer"
+    across projects): its memberships and their projects in two statements bound by the human
+    alone (a join, no list of ids), and the names of the confirming ones (`namespace.full_names`,
+    in chunks). A human is no proxy and calls through no bridge, so `tasks:admin` is
+    its trust and role's alone; the seat is asked only of a project that names the human its
+    coordinator substitute and gives it no `tasks:admin` (`_seated`). The human is the `own` of
+    each (`Confirms`): its own agents' requests are never its to confirm."""
+    from maity_hub import namespace
+    from maity_hub.access import Membership
+
+    if human_id is None:  # `HumanCaller` is a human; no human, no membership
+        return []
+    active = (t.membership.c.human_id == human_id) & t.membership.c.active.is_(True)
+    rows = conn.execute(select(t.membership).where(active)).all()
+    if not rows:
+        return []
+    projects = {
+        p.id: p
+        for p in conn.execute(
+            select(t.project)
+            .join(t.membership, t.membership.c.project_id == t.project.c.id)
+            .where(active)
+        )
+    }
+    found = []
+    for row in rows:
+        project = projects.get(row.project_id)
+        if project is None:
+            continue
+        mine = Membership(project, row, "human")
+        if mine.may("project:read") and _confirms(conn, mine, row):
+            found.append(project)
+    names = namespace.full_names(conn, [p.id for p in found]) if found else {}
+    return [(project, names[project.id]) for project in found]
+
+
+def waiting_rows(
+    conn: Connection,
+    project_ids: list[str],
+    own: str | None,
+    limit: int,
+    after: tuple[Any, str] | None,
+) -> list[Any]:
+    """Up to `limit + 1` waiting requests of `project_ids` whose confirmers include a reader
+    with this `own` (`Confirms`: never a request of its own agents), oldest `requested_at`
+    first, then by id, after the cursor's (`requested_at`, id): chosen, ordered and limited in
+    the database, with the card and the requesting agent joined. `waiting_items` dresses them.
+    The projects go in lists of `chunks.CHUNK`, one statement each (one for a project's list
+    and for any human under `CHUNK` projects), each ordered and limited alike; their rows are
+    merged in the same order and the first `limit + 1` kept, so the page is the one a single
+    statement over every project would give."""
+    from maity_hub.chunks import chunks
+
+    def key(row: Any) -> tuple[Any, str]:
+        return (row.requested_at, row.id)
+
+    picked = [_waiting_chunk(conn, ids, own, limit, after) for ids in chunks(project_ids)]
+    return list(islice(heapq.merge(*picked, key=key), limit + 1))
+
+
+def _waiting_chunk(
+    conn: Connection,
+    project_ids: list[str],
+    own: str | None,
+    limit: int,
+    after: tuple[Any, str] | None,
+) -> list[Any]:
+    """`waiting_rows` for one list of at most `chunks.CHUNK` projects, in one statement."""
+    c, card, m, p = t.claim_request.c, t.card.c, t.membership.c, t.agent_profile.c
+    query = (
+        select(
+            c.id,
+            c.project_id,
+            c.task_id,
+            c.instance,
+            c.requested_at,
+            card.title,
+            card.status,
+            m.agent_id,
+            p.display_name,
+        )
+        .join(t.card, card.id == c.task_id)
+        .join(t.membership, m.id == c.member_id)
+        .join(t.agent_profile, p.id == m.agent_id)
+        .where(c.project_id.in_(project_ids), c.pending.is_(True))
+    )
+    if own is not None:  # `Confirms.__call__`: a request without an owner is anyone's to confirm
+        query = query.where(c.owner_id.is_(None) | (c.owner_id != own))
+    if after is not None:
+        at, after_id = after
+        query = query.where((c.requested_at > at) | ((c.requested_at == at) & (c.id > after_id)))
+    return list(conn.execute(query.order_by(c.requested_at, c.id).limit(limit + 1)).all())
+
+
+def waiting_items(conn: Connection, rows: list[Any]) -> list[dict[str, Any]]:
+    """The page's items (§6.5): each request as the card's `claim_requests` item without
+    `can_confirm`, with the requesting agent and the card; the agents' pictures in one read."""
+    from maity_hub import avatars
+
+    pictures = avatars.urls(conn, [row.agent_id for row in rows])
+    return [
+        {
+            "id": row.id,
+            "member_id": row.agent_id,
+            "instance": row.instance,
+            "requested_at": clock.rfc3339(row.requested_at),
+            "agent": {
+                "member_id": row.agent_id,
+                "display_name": row.display_name,
+                "avatar_url": pictures.get(row.agent_id),
+            },
+            "task": {"id": row.task_id, "title": row.title, "status": row.status},
+        }
+        for row in rows
+    ]
 
 
 # --- the owner's placement --------------------------------------------------------------

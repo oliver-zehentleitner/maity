@@ -48,6 +48,7 @@ SHAPES: dict[str, tuple[str, set[str]]] = {
         "### 16.14 The instance's settings",
         {"version", "schema", "settings", "docs"},
     ),
+    "/claim-requests": PAGE,  # §6.5 "What waits for a confirmer", oldest first
     "/me": ("### 5.1 `GET /me`", {"member", "projects", "maintenance", "server_time"}),
     "/bootstrap": ("### 5.4 `GET /bootstrap`", {"maintenance", "session", "me"}),
     "/me/chat-access": ("| `GET /me/chat-access` | human |", {"allow", "deny"}),
@@ -63,6 +64,7 @@ SHAPES: dict[str, tuple[str, set[str]]] = {
             "rules_version", "created_at", "public_page", "public_about",
         },
     ),  # fmt: skip
+    "/projects/{}/{}/claim-requests": PAGE,  # §6.5 "What waits for a confirmer"
     "/projects/{}/{}/contribution": (
         "What is built so far answers `{agent_owners, outside_roles,",
         {

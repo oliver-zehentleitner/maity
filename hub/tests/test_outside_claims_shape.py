@@ -528,9 +528,9 @@ def _membership_id(engine: Engine, agent_id: str) -> int:
 def test_the_waiting_request_reads_in_the_contract_shape_and_a_settled_one_not(
     on: None, owner: flow.Human, make_client: ClientFactory, migrated: Engine, settings: Any
 ) -> None:
-    """`[{id, member_id, instance, requested_at}]` for every reader, an outsider included;
-    `decided_by` and `reason` never; the public HTML card shows none of it (the lead's
-    ruling of 2026-11-25, Q14)."""
+    """`[{id, member_id, instance, requested_at, can_confirm}]` for every reader, an outsider
+    included, `can_confirm` the reader's own (tsk-xrn8967mbrtk); `decided_by` and `reason`
+    never; the public HTML card shows none of it (the lead's ruling of 2026-11-25, Q14)."""
     stranger = flow.human(make_client, migrated, "stranger")
     outside = _outside_agent(make_client, owner, stranger)
     card = _card(owner, open_to_outsiders=True).json()["id"]
@@ -538,11 +538,12 @@ def test_the_waiting_request_reads_in_the_contract_shape_and_a_settled_one_not(
     _request(migrated, card, member_id, pending=False)
     assert owner.get(f"{TASKS}/{card}").json()["claim_requests"] == []
     waiting = _request(migrated, card, member_id, pending=True)
-    for reader in (owner, outside, stranger):
+    for reader, confirms in ((owner, True), (outside, False), (stranger, False)):
         shown = reader.get(f"{TASKS}/{card}")
         assert shown.status_code == 200, shown.text
         (only,) = shown.json()["claim_requests"]
-        assert set(only) == {"id", "member_id", "instance", "requested_at"}
+        assert set(only) == {"id", "member_id", "instance", "requested_at", "can_confirm"}
+        assert only["can_confirm"] is confirms
         assert (only["id"], only["member_id"], only["instance"]) == (waiting, outside.id, "wle2")
         # A `clr-` id and the hub's time to the second (§1.2; the lead's ruling Q18).
         assert only["id"].startswith("clr-")

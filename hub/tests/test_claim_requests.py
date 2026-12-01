@@ -138,9 +138,14 @@ def test_the_claim_files_one_request_and_takes_nothing(
     assert request["id"].startswith("clr-")
     assert (request["member_id"], request["instance"]) == (agent.id, agent.instance)
     assert (body["status"], body["claim"]) == ("open", None)
-    assert body["claim_requests"] == [request]
+    # The card's item is the object with the reader's `can_confirm` (§6.4).
+    assert body["claim_requests"] == [{**request, "can_confirm": False}]
     shown = owner.get(f"{TASKS}/{card}").json()
-    assert (shown["status"], shown["claim"], shown["claim_requests"]) == ("open", None, [request])
+    assert (shown["status"], shown["claim"], shown["claim_requests"]) == (
+        "open",
+        None,
+        [{**request, "can_confirm": True}],
+    )
     [event] = _events(migrated, "claim_requested")
     assert event.payload == {"task_id": card, "claim_request": request}
     assert f"member:{owner.id}" in event.audience

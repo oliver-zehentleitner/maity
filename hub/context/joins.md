@@ -777,6 +777,52 @@ drift apart.
 The `Evidence` is `inferred`: the behaviour is the contract's and confirmed by the rulings, while
 the module split is this implementation's reading of them.
 
+## Who confirms is asked once per reader, the filter before the scope, and read by two routes
+
+**Id:** 6a31fae8-ca7f-483e-8b05-6afa3ba27924
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-xrn8967mbrtk and the lead's go of 2026-12-01 (answers 1-5: the list as a pair `GET …/claim-requests` and `GET /claim-requests`, as `…/requests` and `/requests`; no confirmer names, no paused flag, `can_confirm: false` for every outside reader in one shape; the check order fixed in this change); `docs/api.md` §6.4 `can_confirm`, §6.5 "What waits for a confirmer"; `claim_requests.confirmer_check`, `confirming`, `waiting_rows`, `waiting_items`; `views._can_confirm`
+**Revisit when:** §6.5 changes who confirms; a proxy is ruled a confirmer; the list gains filters, counts or the request's confirmers; the web half reads the list (after #2312)
+**See:** joins.md#an-outsiders-claim-request-is-decided-in-one-module — ad341f74-978b-4e70-ab73-971ca6a1c080 — as of 2026-12-01
+
+`claim_requests.confirmer_check(conn, mine)` answers once per reader whether it confirms the
+project's requests, and for which owner it does not (its own agents'); `is_confirmer`, the
+card's `can_confirm`, the bell item and both lists all read it, so the confirm route and what a
+reader is shown cannot drift. `can_confirm` is computed for a whole page of cards with that one
+check and one read of the requests' owners, and only when a card shows a waiting request, so a
+board read keeps its statement count. An outside reader is answered `false` with no query.
+
+The filter (`_passes_filter`: no outsider, no isolated member, no proxy, humans only under
+`human`) runs before `mine.may("tasks:admin")`. Asked the other way round, a proxy holding its
+owner's go for that scope spends the go in the `may` and is refused by the filter afterwards: a
+go spent for nothing, no access gained. On main a refused confirm rolls the spend back with the
+call; a successful write that answers with the card (a watch, say) would have committed it once
+the card carries `can_confirm`.
+
+The list lives on its own routes, as a pair: the project's for any member (an empty `200` for
+one who confirms nothing, not `forbidden`, so it tells no more than the cards do) and the
+human's across its memberships. A request is listed exactly when the card shows it with
+`can_confirm: true` to the same caller. Both lists choose, order and limit their page in one
+statement per `chunks.CHUNK` projects (`waiting_rows`: the owner exclusion and the keyset in
+the query, the chunks' rows merged in the same order) and dress only the page
+(`waiting_items`); the human's list reads its memberships and their projects by a join on the
+human, and their names at once (`confirming`), the seat asked only where a project names the
+human its substitute without `tasks:admin` (review A2996: one round per project, a backlog
+loaded and dressed whole for a page of one, and an IN list of every project, past the
+engines' limit on bound parameters, were rejected).
+
+**Reason:** one check keeps the confirm route, the flag and the lists the same rule; the pair
+follows the shape a client already knows from the requests.
+
+**Rejected alternatives:**
+- A `can_confirm` per item computed by calling `is_confirmer` for each card: one reader query
+  per card, and a board read would grow with the board.
+- A filter on `GET …/tasks` (`?awaiting_me`) instead of a route: the card list pages by its own
+  key and cannot answer the cross-project question.
+- Listing a request's confirmers: the lead's answer 2, left out.
+
 ## A failed re-check declines the claim request in the call's own transaction, under its lock
 
 **Id:** 2a8fe954-6383-4321-8344-a5df3068493a
