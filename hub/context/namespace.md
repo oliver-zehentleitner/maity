@@ -331,3 +331,30 @@ project row at all.
 - A jour-fixe filter of its own for archived projects: it broke §20.1 and §20.6, a round open at
   archiving stood still (in `reporting`, for one) and the slots turned into `missed`/`hub_down`
   after unarchiving (review round 2 of the card).
+
+## For 0.1.0 the operator deletes by hand an alias that is `outsiders` or `claim-requests`
+
+**Id:** 5486f02f-487e-44b4-9e21-2a1741e6327d
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's ruling of 2026-12-01 on the 0.1.0 upgrade page; `namespace.reserved_holders` and `maity-hub migrate` at main 35f54f8d (#2317)
+**Verification:** uncorroborated — the reason "the route wins" is the ruling's; the code read for it shows no route that takes the project path `/projects/{owner}/<word>` before `namespace.resolve`, which still resolves an alias there, and no run checked it
+**See:** https://github.com/oliver-zehentleitner/maity — 281820c9-2286-45c4-9389-603b7e8a3923 — as of 2026-12-01
+**Revisit when:** the hub handles reserved aliases itself (migrate drops them, or a rename away from a reserved word writes no alias)
+
+#2317 reserves `claim-requests` beside `outsiders` as a route word. `maity-hub migrate` stops
+while a project's slug or alias holds such a word (`reserved_holders` reads `project_alias`
+too), and a rename away from the word keeps it as an alias, which no API drops. For 0.1.0 the
+upgrade page (`docs/upgrade/0.1.0.md`, "Before you upgrade") has the operator rename the
+project and then delete that alias by hand, only for these two words and only once the project
+no longer carries the word as its slug. This is a narrow exception to "a full name, once used,
+belongs to one project forever" (§6.25, "Uniqueness").
+
+**Reason:** an alias equal to a reserved route word cannot be reached, because the route wins, so
+deleting it loses no reachable name; the rule that a full name stays with its project is about
+names that can be reached. Without the step the upgrade cannot pass migrate.
+
+**Alternatives considered (deferred, not rejected):**
+- A hub change so that migrate drops a reserved alias itself, or a rename away from a reserved
+  word writes no alias: left for a card after the launch, not decided against.
