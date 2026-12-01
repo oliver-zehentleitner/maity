@@ -705,6 +705,9 @@ project = Table(
     Column("looking_for_coders", String(16)),
     Column("outside_claims", String(16)),
     Column("outside_claims_max", Integer),
+    # How many claim requests one outsider's agent may have waiting in the project at once
+    # (§6.1, §6.5), 1 to 100; a project that predates it reads 3.
+    Column("outside_claim_requests_open_max", Integer, nullable=False, server_default="3"),
     Column("claim_policy", String(32), nullable=False),
     Column("done_authority", String(32), nullable=False),
     Column("contract_arbiter", String(ID + 8), nullable=False),  # member id or trust:admin
@@ -1649,6 +1652,12 @@ card = Table(
     # An outsider's agent may claim it under `policy.looking_for_coders: per_card` (§6.4);
     # never set by a caller with trust `outside`.
     Column("open_to_outsiders", Boolean, nullable=False, server_default=false()),
+    # The card's claim generation: raised by one, in SQL under the project lock, each time
+    # the card is reopened or reassigned (`claim_requests.reset`). A confirmer's decline of an
+    # outsider's claim request refuses that agent's next request on the card only while the
+    # generation is still the one its decline recorded (§6.5). An order of writes, not of
+    # times: the pods' clocks differ (A3025).
+    Column("claims_epoch", Integer, nullable=False, server_default="0"),
     # Releases: the version is unique per project; `release_in_flight` is
     # True on the one release card that is neither done nor cancelled and
     # NULL on every other card, so the unique constraint allows one per project.
@@ -2078,6 +2087,11 @@ claim_request = Table(
     Column("lapse_request_id", String(ID)),
     _membership_ref("decided_by"),
     Column("decided_at", UtcDateTime),
+    # A declined request: the card's `claims_epoch` when it was declined, read under the
+    # project lock that also serialises `claim_requests.reset` (§6.5). A confirmer's decline
+    # refuses the agent's next request while the card's epoch still equals it. Null on every
+    # other status.
+    Column("decided_epoch", Integer),
     UniqueConstraint("task_id", "pending", name="uq_claim_request_one_pending"),
     CheckConstraint("pending IS NOT FALSE", name="pending_true_or_null"),
     Index("ix_claim_request_project_status", "project_id", "status"),

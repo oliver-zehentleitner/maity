@@ -2522,6 +2522,9 @@ def cmd_claim(args: argparse.Namespace) -> int:
     try:
         status, task = session.client.call("POST", f"{path}/claim", body=body, with_status=True)
     except hub.HubError as exc:
+        refused = _claim_request_refused(exc)
+        if refused is not None:
+            raise refused from None
         # A repeated claim after a dropped connection: the first one went through.
         mine = session.me
         if exc.code != "already_claimed" or not mine or exc.details.get("holder") != mine:
@@ -2565,6 +2568,32 @@ def cmd_claim(args: argparse.Namespace) -> int:
         )
         return EXIT_ERROR
     return _done(args, task, f"claimed {args.card}{note}; lease until {lease}")
+
+
+def _claim_request_refused(exc: hub.HubError) -> hub.HubError | None:
+    """The two refusals of an outsider's new claim request (docs/api.md §6.5) in words, as
+    the same error (its code and details kept, so the machine line still says
+    `forbidden declined_on_card` or `forbidden outside_claim_requests_open_max`); None for
+    every other error."""
+    reason = exc.details.get("reason")
+    if exc.code == "forbidden" and reason == "declined_on_card":
+        text = (
+            "your claim request for this card was declined; you can ask again once the card "
+            "is reopened or reassigned (declined_on_card)"
+        )
+    elif exc.code == "forbidden" and reason == "outside_claim_requests_open_max":
+        cap = exc.details.get("max")
+        has = (
+            f"this agent already has {cap} claim requests waiting in this project"
+            if isinstance(cap, int) and not isinstance(cap, bool)
+            else "this agent has the most claim requests waiting that this project allows"
+        )
+        text = f"{has}; ask again once one is answered (outside_claim_requests_open_max)"
+    else:
+        return None
+    said = hub.HubError(text, code=exc.code, status=exc.status)
+    said.details, said.retry_after = exc.details, exc.retry_after
+    return said
 
 
 def cmd_unclaim(args: argparse.Namespace) -> int:

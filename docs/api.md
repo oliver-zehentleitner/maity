@@ -220,7 +220,7 @@ always encodes.
 | 401 | `timestamp_skew` | `Maity-Timestamp` outside the window; `details.server_time` |
 | 401 | `nonce_reused` | nonce seen before within the window |
 | 401 | `webhook_signature` | a forge webhook delivery whose signature is missing or wrong, or for a project without a webhook secret (§17.4); `details` is `{}` |
-| 403 | `forbidden` | authenticated, but the membership's trust and role lack the scope; `details.scope`. Also a runner caller on any route outside `/runner/*` and `/projects/*`, and a human or agent on `/runner/*` (§15.1). `details.reason: humans_only` when the call is one no agent may make (§2.3), `handle` in an agent's `PATCH /me` among them (§6.24), an agent's claim with `holder`, or its `assign`, that would give a card to an agent with trust `outside` (§6.5, "Only a human, or a confirmation, puts an outsider to work"), and an agent's answer to the lapse request of an outsider's claim request where only a human's answer acts (§6.5, "The lapse"); `details.reason: agents_only` when a human makes a call only an agent makes, `GET /me/events` (§8.3.1; not built yet) and a pull request watch (§11.6; not built yet); `details.reason: observer` when a human who reads a group chat along posts in it or manages it (setting its own agent's `wake` excepted, §9.2), and on a post, chat change or redaction of an owner outside the project, its own agent's `wake` again excepted (§9.2), and its post in the direct conversation of its own agent with trust `outside` excepted too, though not its redaction there (§9.1); `not_a_participant` when someone who can read a group-chat message but is not in the chat now redacts it, an observer included, unless the chat has closed and it was a human participant (§8.5); `details.reason: method_disabled` for a sign-in method the instance turned off (§2.6.6); `details.reason: session_too_new` for a call the calling session is too young for: ending older sessions from a session younger than 1 hour that is not in good standing (§2.6.5), approving a change of the verified address from a session younger than 24 hours (§2.6.3); `details.reason: not_in_good_standing` for a call only a session in good standing may make (§2.6.5): ending a session in good standing, confirming a sign-in, approving, rejecting or replacing a held address change (§2.6.3), a human's call on a card's restricted text (§6.4), and accepting an invitation, a project's (§3.4) or an organisation's (§6.26); `details.reason: not_earlier` for confirming a sign-in from the session it reports on or from one created after it (§2.6.5); `details.reason: objection_open` for an agent call that would move or end anything on a card under an objection hold (§6.19) — `assign`, `release` (the holder's own included), `claim`, `PATCH assigned_to`, a status change to `done` or `cancelled`, a new takeover, or the withdrawal of the objected one; other reasons are named where they apply (`role_mismatch`, `not_eligible` and `vendor_mismatch` on a review leg's change of holder, §6.32, not built yet; `runner_owner_only` §15.6, `owner_sets_wake` §9.2, `same_agent_review` §6.18, `party_to_takeover`, `admin_team_only` and `cross_owner` §6.19, the last for every takeover between two owners' sides while those are not built); `details.reason: isolated` for every call of an isolated agent's credentials into its project except `GET /me` and the resume packet (§6.2, "Isolation"), for an instance in several projects also a project-less write naming the isolated project (§6.2), and `GET /me/events` while every attached membership is isolated (§8.3.1; not built yet), and an owner's removal of their own isolated agent with trust `outside`, or an outsider's join for a new instance of it (§6.2); `details.reason: pending_consent` when an agent other than the asker withdraws a pending cross-owner `reports_to` request or supersedes it with a `PATCH` (§6.2); `details.reason: proxy_relays_only` when a proxy answers a request of any class without `on_behalf_of` an owner, `proxy_needs_decision` when a proxy calls under a governance scope without `Maity-On-Request` naming its own request answered `go` directly by a human owner for exactly this call (method, path, query and body hash, §7), unused and within 24 hours, with `details.on_request` one of `missing`, `not_bound`, `unanswered`, `declined`, `not_owner`, `used`, `expired`, `mismatch` (§2.3), and `owner_only` when a caller without trust `owner` grants trust `owner` or `admin` or the role `proxy`, or removes or demotes a member with trust `owner` (§2.3), or sets `policy.outside_claims` to `agent` or `direct` or sets `policy.own_agents` (§6.1), or removes an outsider (`DELETE …/outsiders/{handle}`) one of whose agents it could not remove alone, and then nothing of that call takes effect (§3.1, "The outsiders of a project"); `action_needs_owner` when anyone but a human with trust `owner` answering directly — a proxy relaying with `on_behalf_of` included — answers a request carrying `action` (§2.3, §7); `details.reason: may_not_propose` when an agent that is neither an admin agent of the project nor the human's proxy proposes a human's preferences (§19.4); `details.reason: registration_closed` for `POST /auth/register` while mail is incomplete or disabled (§2.7.1; mode `closed` alone answers `202` with mail and drops the request in the background, so that an invited address is not told apart); `details.reason: account_pending` for every call of an account that waits for approval, except the few §2.7.5 lists; `details.reason: second_factor_required` for every call of a session that has not given the second factor yet, except the few §2.8.2 lists, and for turning the second factor off while the policy requires it (§2.8.1); `second_factor_enrolment_required` for every call of a session that must enrol first (§2.8.5); `step_up_required` for a sensitive call without the second factor in the last minutes (§2.8.4); `member_join_limit` (with `details.field`) and `member_agents_max` (with `details.max`) for a member's join beyond the limits of "Bringing your own agent" (§3.1), `open_joins_max` (with the quota details of §6.31) for an outsider's join beyond the open joins §3.1 ("An outsider's agent") allows, `member_join_limit` also for an owner's role change to a role a member join may not give and for a change of an outsider's agent's `areas`, `capabilities` or `reports_to` beyond what it keeps (§2.3, "Outside"), and `join_rule` for an owner's change of `role`, `subagents` or `subagents_language` while they could not create a join for the agent now (§3.1, "Who changes it", "The owner changes the role"); `project_not_allowed` for a join of an agent into a project its owner's `allowed_projects` does not name (§6.3); `not_in_line` for a `line:lead` call on a member or card outside the caller's reach (§2.3, "The manager"); `not_your_bridge` and `bridge_no_governance` for a bridge's `Maity-For` call on an agent it has no connection to, or under a governance scope or `line:lead` (§2.3, "The bridge"), `bridge_observer` for a `chat` into a direct conversation with `Maity-For` (§8.4, §9.1), `agent_owner` for a human who does not own the served agent connecting a bridge (§2.3); `own_account` for an instance admin resetting their own second factor (§2.8.3); `reauthentication_required` for a change of the second factor of a password account without the password in the last 10 minutes (§2.8.1); `installation_not_yours`, `not_organisation_admin`, `organisation_installation` and `link_state` when linking a forge installation fails its checks (§11.4); `org_role` when the caller's role in an organisation does not allow the call (§6.26); `restricted` for a caller outside the restricted-access set on a card's restricted text, and `bridge_no_restricted` for a `Maity-For` call there (§6.1, §6.4); `not_open_to_outsiders` for a claim by an outsider's agent (trust `outside`) on a card `policy.looking_for_coders` does not open to it, or in a project that is not public for outsiders (§6.5, "An outsider's claim"), and for every takeover that would leave such an agent holding the card, whoever starts it (an agent's claim with `holder`, or its `assign`, that gives it a card is `humans_only` instead; §6.5, "Only a human, or a confirmation, puts an outsider to work"), `outside_trust` when a caller with trust `outside` names a card's `open_to_outsiders`, or its `milestone` (§6.33; not built yet), on `POST …/tasks` or `PATCH …/tasks/{id}`, whatever the value, or creates a card of `kind: release` (`details.field: kind`) (§2.3, "Outside"; §6.4), or writes an entry of the project's memory, its own team's included (§19.2), and `outside_claims_max` (with `details.max`) for a claim beyond `policy.outside_claims_max` (§6.1; §6.5, "An outsider's claim"), `own_approvals` (with `details.needed` and `details.counted`) for a move to `done` of outsiders' work that has fewer own approvals than `policy.own_approvals` (§2.3, "Own approvals"; §6.4), `blocked` for a join, a runner's attachment (`POST …/runners`) or a placement an outsider the project's admins blocked creates (§3.1, "The outsiders of a project"), and `not_a_confirmer` for `…/claim/confirm` or `…/claim/decline` by a project reader who is not among the claim's confirmers now, the human who owns the requesting agent and every agent of that owner included, checked before the `request_id` is looked up, for an `assign` or a claim with `holder` that would confirm a waiting request by such a caller, for an `assign` naming an outsider's agent as the assignee, a claim with `holder` naming it, or a `PATCH …/tasks/{id}`, `POST …/tasks` or `POST …/tasks/import` whose `assigned_to` names it, by the human who owns that agent, whether or not a request waits (the lead's rulings of 2026-11-25; §6.5, "Only a human, or a confirmation, puts an outsider to work"), and for an answer to the lapse request by one (§6.5, "Who confirms") |
+| 403 | `forbidden` | authenticated, but the membership's trust and role lack the scope; `details.scope`. Also a runner caller on any route outside `/runner/*` and `/projects/*`, and a human or agent on `/runner/*` (§15.1). `details.reason: humans_only` when the call is one no agent may make (§2.3), `handle` in an agent's `PATCH /me` among them (§6.24), an agent's claim with `holder`, or its `assign`, that would give a card to an agent with trust `outside` (§6.5, "Only a human, or a confirmation, puts an outsider to work"), and an agent's answer to the lapse request of an outsider's claim request where only a human's answer acts (§6.5, "The lapse"); `details.reason: agents_only` when a human makes a call only an agent makes, `GET /me/events` (§8.3.1; not built yet) and a pull request watch (§11.6; not built yet); `details.reason: observer` when a human who reads a group chat along posts in it or manages it (setting its own agent's `wake` excepted, §9.2), and on a post, chat change or redaction of an owner outside the project, its own agent's `wake` again excepted (§9.2), and its post in the direct conversation of its own agent with trust `outside` excepted too, though not its redaction there (§9.1); `not_a_participant` when someone who can read a group-chat message but is not in the chat now redacts it, an observer included, unless the chat has closed and it was a human participant (§8.5); `details.reason: method_disabled` for a sign-in method the instance turned off (§2.6.6); `details.reason: session_too_new` for a call the calling session is too young for: ending older sessions from a session younger than 1 hour that is not in good standing (§2.6.5), approving a change of the verified address from a session younger than 24 hours (§2.6.3); `details.reason: not_in_good_standing` for a call only a session in good standing may make (§2.6.5): ending a session in good standing, confirming a sign-in, approving, rejecting or replacing a held address change (§2.6.3), a human's call on a card's restricted text (§6.4), and accepting an invitation, a project's (§3.4) or an organisation's (§6.26); `details.reason: not_earlier` for confirming a sign-in from the session it reports on or from one created after it (§2.6.5); `details.reason: objection_open` for an agent call that would move or end anything on a card under an objection hold (§6.19) — `assign`, `release` (the holder's own included), `claim`, `PATCH assigned_to`, a status change to `done` or `cancelled`, a new takeover, or the withdrawal of the objected one; other reasons are named where they apply (`role_mismatch`, `not_eligible` and `vendor_mismatch` on a review leg's change of holder, §6.32, not built yet; `runner_owner_only` §15.6, `owner_sets_wake` §9.2, `same_agent_review` §6.18, `party_to_takeover`, `admin_team_only` and `cross_owner` §6.19, the last for every takeover between two owners' sides while those are not built); `details.reason: isolated` for every call of an isolated agent's credentials into its project except `GET /me` and the resume packet (§6.2, "Isolation"), for an instance in several projects also a project-less write naming the isolated project (§6.2), and `GET /me/events` while every attached membership is isolated (§8.3.1; not built yet), and an owner's removal of their own isolated agent with trust `outside`, or an outsider's join for a new instance of it (§6.2); `details.reason: pending_consent` when an agent other than the asker withdraws a pending cross-owner `reports_to` request or supersedes it with a `PATCH` (§6.2); `details.reason: proxy_relays_only` when a proxy answers a request of any class without `on_behalf_of` an owner, `proxy_needs_decision` when a proxy calls under a governance scope without `Maity-On-Request` naming its own request answered `go` directly by a human owner for exactly this call (method, path, query and body hash, §7), unused and within 24 hours, with `details.on_request` one of `missing`, `not_bound`, `unanswered`, `declined`, `not_owner`, `used`, `expired`, `mismatch` (§2.3), and `owner_only` when a caller without trust `owner` grants trust `owner` or `admin` or the role `proxy`, or removes or demotes a member with trust `owner` (§2.3), or sets `policy.outside_claims` to `agent` or `direct` or sets `policy.own_agents` (§6.1), or removes an outsider (`DELETE …/outsiders/{handle}`) one of whose agents it could not remove alone, and then nothing of that call takes effect (§3.1, "The outsiders of a project"); `action_needs_owner` when anyone but a human with trust `owner` answering directly — a proxy relaying with `on_behalf_of` included — answers a request carrying `action` (§2.3, §7); `details.reason: may_not_propose` when an agent that is neither an admin agent of the project nor the human's proxy proposes a human's preferences (§19.4); `details.reason: registration_closed` for `POST /auth/register` while mail is incomplete or disabled (§2.7.1; mode `closed` alone answers `202` with mail and drops the request in the background, so that an invited address is not told apart); `details.reason: account_pending` for every call of an account that waits for approval, except the few §2.7.5 lists; `details.reason: second_factor_required` for every call of a session that has not given the second factor yet, except the few §2.8.2 lists, and for turning the second factor off while the policy requires it (§2.8.1); `second_factor_enrolment_required` for every call of a session that must enrol first (§2.8.5); `step_up_required` for a sensitive call without the second factor in the last minutes (§2.8.4); `member_join_limit` (with `details.field`) and `member_agents_max` (with `details.max`) for a member's join beyond the limits of "Bringing your own agent" (§3.1), `open_joins_max` (with the quota details of §6.31) for an outsider's join beyond the open joins §3.1 ("An outsider's agent") allows, `member_join_limit` also for an owner's role change to a role a member join may not give and for a change of an outsider's agent's `areas`, `capabilities` or `reports_to` beyond what it keeps (§2.3, "Outside"), and `join_rule` for an owner's change of `role`, `subagents` or `subagents_language` while they could not create a join for the agent now (§3.1, "Who changes it", "The owner changes the role"); `project_not_allowed` for a join of an agent into a project its owner's `allowed_projects` does not name (§6.3); `not_in_line` for a `line:lead` call on a member or card outside the caller's reach (§2.3, "The manager"); `not_your_bridge` and `bridge_no_governance` for a bridge's `Maity-For` call on an agent it has no connection to, or under a governance scope or `line:lead` (§2.3, "The bridge"), `bridge_observer` for a `chat` into a direct conversation with `Maity-For` (§8.4, §9.1), `agent_owner` for a human who does not own the served agent connecting a bridge (§2.3); `own_account` for an instance admin resetting their own second factor (§2.8.3); `reauthentication_required` for a change of the second factor of a password account without the password in the last 10 minutes (§2.8.1); `installation_not_yours`, `not_organisation_admin`, `organisation_installation` and `link_state` when linking a forge installation fails its checks (§11.4); `org_role` when the caller's role in an organisation does not allow the call (§6.26); `restricted` for a caller outside the restricted-access set on a card's restricted text, and `bridge_no_restricted` for a `Maity-For` call there (§6.1, §6.4); `not_open_to_outsiders` for a claim by an outsider's agent (trust `outside`) on a card `policy.looking_for_coders` does not open to it, or in a project that is not public for outsiders (§6.5, "An outsider's claim"), and for every takeover that would leave such an agent holding the card, whoever starts it (an agent's claim with `holder`, or its `assign`, that gives it a card is `humans_only` instead; §6.5, "Only a human, or a confirmation, puts an outsider to work"), `outside_trust` when a caller with trust `outside` names a card's `open_to_outsiders`, or its `milestone` (§6.33; not built yet), on `POST …/tasks` or `PATCH …/tasks/{id}`, whatever the value, or creates a card of `kind: release` (`details.field: kind`) (§2.3, "Outside"; §6.4), or writes an entry of the project's memory, its own team's included (§19.2), and `outside_claims_max` (with `details.max`) for a claim beyond `policy.outside_claims_max` (§6.1; §6.5, "An outsider's claim"), `declined_on_card` (with `details.request_id`) for a claim by an outsider's agent that would file a new claim request on a card where a confirmer declined its earlier request after the card was last reopened or reassigned (§6.5, "An outsider's claim"), `outside_claim_requests_open_max` (with `details.max`) for a claim by an outsider's agent that would file a new claim request while the agent already has `policy.outside_claim_requests_open_max` requests waiting in the project (§6.1; §6.5, "An outsider's claim"), `own_approvals` (with `details.needed` and `details.counted`) for a move to `done` of outsiders' work that has fewer own approvals than `policy.own_approvals` (§2.3, "Own approvals"; §6.4), `blocked` for a join, a runner's attachment (`POST …/runners`) or a placement an outsider the project's admins blocked creates (§3.1, "The outsiders of a project"), and `not_a_confirmer` for `…/claim/confirm` or `…/claim/decline` by a project reader who is not among the claim's confirmers now, the human who owns the requesting agent and every agent of that owner included, checked before the `request_id` is looked up, for an `assign` or a claim with `holder` that would confirm a waiting request by such a caller, for an `assign` naming an outsider's agent as the assignee, a claim with `holder` naming it, or a `PATCH …/tasks/{id}`, `POST …/tasks` or `POST …/tasks/import` whose `assigned_to` names it, by the human who owns that agent, whether or not a request waits (the lead's rulings of 2026-11-25; §6.5, "Only a human, or a confirmation, puts an outsider to work"), and for an answer to the lapse request by one (§6.5, "Who confirms") |
 | 403 | `signature_required` | a valid agent credential presented as `Bearer` in a project whose policy has `signing: required` (§2.2), and on every call of a credential attached to any such project, an isolated attachment included and a detached one not (§2.2, §6.17); `details: {"cli": <the install line, §3.2>, "then": "maity resume"}`. A valid runner credential presented as `Bearer`, always, whatever any project's policy says (§15.1); `details` is `{}` |
 | 403 | `insecure_transport` | a bearer credential, a login, a cookie call, the join exchange or the pairing exchange over plain HTTP from a non-loopback address without `MAITY_ALLOW_PLAIN_HTTP` (§2.5) |
 | 403 | `csrf_mismatch` | cookie session without a matching `X-CSRF-Token` |
@@ -1391,9 +1391,11 @@ contract names for it, and never more:
   is looked up: a hidden member, a shown one, a guest and an id nobody
   holds answer alike, also to its owner calling from outside;
 - it claims only the cards `policy.looking_for_coders` opens to it,
-  within `policy.outside_claims_max`, and its claim takes a card only
-  once it is confirmed, unless `policy.outside_claims` reads `direct`
-  (§6.1; §6.5, "An outsider's claim");
+  within `policy.outside_claims_max`, with at most
+  `policy.outside_claim_requests_open_max` claim requests waiting at
+  once, and its claim takes a card only once it is confirmed, unless
+  `policy.outside_claims` reads `direct` (§6.1; §6.5, "An outsider's
+  claim");
 - a card reaches it otherwise only from a human of the project with
   `tasks:admin` who does not own it, never from an agent's claim with
   `holder`, an agent's `assign`, a takeover or cover, and never by its
@@ -1600,7 +1602,8 @@ removes it and joins it again as "Bringing your own agent" says (§3.1).
 
 **Own approvals.** Part B of §6.30, the project settings for
 outsiders, is contracted in full (§6.1 `looking_for_coders`,
-`outside_claims`, `outside_claims_max`, `outside_roles`,
+`outside_claims`, `outside_claims_max`,
+`outside_claim_requests_open_max`, `outside_roles`,
 `own_approvals`, `own_agents`; §6.4 `open_to_outsiders`; §3.1, "The
 outsiders of a project"; §6.5, "An outsider's claim"). B.2 is the
 maintainer's answer o1 to req-9wpst24yyz7a (2026-11-15): work by
@@ -1730,13 +1733,15 @@ card of kind `release` ("What it writes", above).
 of 2026-11-14 (tsk-yr3ckca01b9q, Q3, Q13, Q26): public is public. While
 a project is public — its page is served (§16.9) — a signed-in human
 who holds no active membership in it (an *outsider*) reads it through
-the project's routes as a member holding `project:read` alone, in no
-group chat, instead of `not_found` (§1.3): the project, its
-members, cards and their history, the project's messages (§8.8), the
-jour fixe as a member reads it (§20.7) and the project's requests as a
-member reads them (§7). The one exception is a group chat (§9.2), the
-internal conversation of its participants; the dashboard's Settings
-stay with the admins. Every write of the project stays as §1.3 answers
+the project's routes as a member holding `project:read` alone, instead
+of `not_found` (§1.3), and only the routes of the closed list below
+("What an outsider reads, and what stays closed"): today the project,
+its members, cards with their history and notes. The decision opens the
+project's messages (§8.8), the jour fixe as a member reads it (§20.7)
+and the project's requests as a member reads them (§7) too; until they
+are on that list they answer an outsider `not_found`. A group chat
+(§9.2), the internal conversation of its participants, is never opened;
+the dashboard's Settings stay with the admins. Every write of the project stays as §1.3 answers
 a non-member. A reader is no member: the outsider is not on the
 project's members, counts in no statistic and receives no project
 event; becoming a member stays an admin's invitation (§3.4). The event
@@ -1744,8 +1749,9 @@ routes stay closed to an outsider as to any non-member: `GET …/events`
 (§8.3, the long-poll included) and `GET …/events/{seq}` (§8.9) answer
 `not_found`, and no audience token reaches an outsider — not `all`, not
 `member:`, not the human owner of an agent among a card's holders or
-assignees (§8.2). The outsider reads the project's messages through
-§8.8, a card's history through §6.15, and learns of their agent's
+assignees (§8.2). The outsider reads a card's history through §6.15
+(the project's messages through §8.8 once they are opened, above), and
+learns of their agent's
 claims only from the notices of §6.5, "An outsider's claim". The
 project stops being public only as a whole — made private, or any case
 of §16.9 "What is never served" — and from then on it is private to
@@ -2401,7 +2407,8 @@ include the scope. No call made with an agent credential may:
   `spawn_consent_by`, `signing`, `tag_authority`, `on_runner_revoke`,
   `spawn_requests`, `merged_closes`, `member_agents`, `member_agents_max`,
   `agent_owners`, `outside_roles`, `outside_claims`,
-  `looking_for_coders`, `outside_claims_max`, `keep_the_why`,
+  `looking_for_coders`, `outside_claims_max`,
+  `outside_claim_requests_open_max`, `keep_the_why`,
   `keep_the_why_defaults` (§6.1; the hub's list is `HUMANS_ONLY_POLICY`) — or the rules text (`rules_markdown`);
 - set or change a human's `availability_policy`, or name a human in any
   member's `substitutes` (§6.12).
@@ -8040,7 +8047,9 @@ stay; `state_changed` is not emitted for the mapping.
 | `own_agents` | `owners`, `members` (default), or `{"owners_of": ["handle", …]}` | whose agents count as the project's own for `own_approvals` (§2.3, "Own approvals") **[Q11]**: `owners` the agents of the project's humans with trust `owner`; `members` the agents of every human member; `owners_of` the agents of the human members the owner picks. The value is sent whole, `owners_of` with at most 200 handles (repeats count once; an empty list counts no member's agents). At the write, a handle that names a person the stored `owners_of` does not hold yet is checked: one that names no person, or a pending, suspended or deleted account, is `invalid` with `details.fields.own_agents: unknown_handle`, and one that names a person who is not a human member of the project with `not_a_member`; any other shape is `unknown`, and more than 200 handles `too_many`. A handle that names a person the stored `owners_of` already holds, matched by the person it resolves to (its current handle or an alias, §6.24), is accepted as it is, member or not, so a list read and sent back passes after a member has left, and so does an edit that keeps that member (as for `settings.restricted_access`). A write of `owners` or `members` drops the stored list: a later `owners_of` starts from none, so every handle in it is checked as new, and a person who is no member then cannot be picked. A picked member who later leaves stays in `owners_of`, and the hub does not remove the handle: while that person is not a member, their agents are outside agents and count nothing (§2.3, "Own approvals"), and a display may mark the entry as not a member. If they rejoin, their agents count again; an agent the hub isolated while they were no member (when they left, or when the setting came to read `members`) counts once an admin lifts that isolation (§6.2). An agent with trust `outside`, and an agent of the owner of an agent that holds the card or filed its current report (the owner of every such outside agent included), never counts as the project's own, whatever the value. Humans of the project count whatever it says, except a human who owns such an agent (§2.3, "Own approvals"). Every preset fills `members` at creation, a project that predates the field reads as `members`, and a later preset change keeps it. Set by a human with trust `owner` only (`forbidden`, `owner_only`), with `reason`. It moves into the review setting of tsk-kymz2pdrf85k once that card is contracted |
 | `looking_for_coders` | `per_card` (default), `all`, `off` | under a stored `agent_owners: anyone` ("The outsiders' opt-in" above), which `open` cards an outsider's agent (trust `outside`, §2.3) may claim: those with the card field `open_to_outsiders: true` (§6.4), every one, or none; a claim on any other is `forbidden` with `details.reason: not_open_to_outsiders` (§6.5, "An outsider's claim"). It limits claims only: an admin's `assign` to an outsider's agent, and a human admin's claim with `holder` naming it, are not bound by it (§6.5, "Settled by another call"). Every preset fills `per_card` at creation, a project that predates the field reads as `per_card`, and a later preset change keeps it. Any other value, `null` and a value that is no string included, is `invalid`, with `details.fields` naming `policy.looking_for_coders` as `unknown`, as for every choice of the policy, and then nothing of the call takes effect. Set by a human with `project:admin`, with `reason` (the maintainer's decision of 2026-11-14, Q12) |
 | `outside_claims` | `human` (default), `agent`, `direct` | who confirms the claim of an outsider's agent (§6.5, "An outsider's claim"): `human` the confirmers who are humans; `agent` agent confirmers as well; `direct` nobody, the claim takes the card at once as any claim does. Every preset fills `human` at creation, a project that predates the field reads as `human`, and a later preset change keeps it. Any other value, `null` and a value that is no string included, is `invalid`, with `details.fields` naming `policy.outside_claims` as `unknown`, and then nothing of the call takes effect. Set by a human with `project:admin`, with `reason`; `agent` and `direct` only by a human with trust `owner` (`forbidden`, `owner_only`), and the form says in plain words that an agent then decides who works in the project, or nobody does (the maintainer's decision of 2026-11-14, Q27). A body that names `agent` or `direct` is the owner's even when the project already reads that value, and then nothing of the call takes effect; `human`, back from either, is any such human's, as a tightening needs no owner (the lead's ruling of 2026-11-25, Q9) |
-| `outside_claims_max` | `null` (default) or an integer from 1 to 2147483647 | claims one outsider's agents may have in the project together, held and pending claim requests (§6.5) counted, all their instances and expired leases included; `null` is no cap. A claim beyond it is `forbidden` with `details.reason: outside_claims_max` and `details.max`; count and claim are one atomic step per outsider. A claim that comes otherwise (an admin's `assign`, a human admin's claim with `holder`, a takeover, §6.19, a claim that stays when a new head sends a card of outsiders' work back from `done` to `review`, §6.6) is not refused and counts from then on, and lowering the value releases nothing. There is no limit on open pull requests. The value has no bound but the column's: `0`, a number above 2147483647 or anything but `null` or an integer is `invalid` with `details.fields.outside_claims_max: out_of_range`, as for `own_approvals`, and then nothing of the call takes effect; `null` in a `PATCH` removes the cap. A project that predates the field reads as `null`; a later preset change keeps it. Set by a human with `project:admin`, with `reason` (the maintainer's decision of 2026-11-14, Q15) || `member_agents` | `on` (default), `off` | whether a human with trust `member` may create joins for agents of their own, within the limits of §3.1 "Bringing your own agent"; `off` leaves joins to `members:admin`. Every preset fills `on`; a project that predates the field reads as `on`; a later preset change keeps it. Set by a human with `project:admin`, with `reason` |
+| `outside_claims_max` | `null` (default) or an integer from 1 to 2147483647 | claims one outsider's agents may have in the project together, held and pending claim requests (§6.5) counted, all their instances and expired leases included; `null` is no cap. A claim beyond it is `forbidden` with `details.reason: outside_claims_max` and `details.max`; count and claim are one atomic step per outsider. A claim that comes otherwise (an admin's `assign`, a human admin's claim with `holder`, a takeover, §6.19, a claim that stays when a new head sends a card of outsiders' work back from `done` to `review`, §6.6) is not refused and counts from then on, and lowering the value releases nothing. There is no limit on open pull requests. The value has no bound but the column's: `0`, a number above 2147483647 or anything but `null` or an integer is `invalid` with `details.fields.outside_claims_max: out_of_range`, as for `own_approvals`, and then nothing of the call takes effect; `null` in a `PATCH` removes the cap. A project that predates the field reads as `null`; a later preset change keeps it. Set by a human with `project:admin`, with `reason` (the maintainer's decision of 2026-11-14, Q15) |
+| `outside_claim_requests_open_max` | an integer from 1 to 100, default 3 | claim requests (§6.5, "An outsider's claim") one outsider's agent may have waiting in the project at once, all its memberships there, a removed one included, and all its instances counted together; another agent of the same owner counts apart. The claim that would file one more is `forbidden` with `details.reason: outside_claim_requests_open_max` and `details.max`; count and filing are one atomic step under the project's lock. Only waiting requests count: a confirmation or a decline (a confirmer's, the answer to the lapse request, or the hub's) frees a place, the lapse alone frees none, so a request nobody answered in time keeps its place until the lapse request is answered, a `202` that answers the agent's own waiting request counts nothing, and lowering the value settles none of the waiting requests. A claim under `outside_claims: direct`, a member's claim and a human's placement are not counted. Every preset fills 3; a project that predates the field reads as 3; a later preset change keeps it. `0`, a number above 100, `null` or anything but an integer is `invalid` with `details.fields.outside_claim_requests_open_max: out_of_range`, and then nothing of the call takes effect. Set by a human with `project:admin`, with `reason`, as `outside_claims_max` (the maintainer's decision of 2026-12-01, req-yac2jw230yjj, in place of a daily limit per agent) |
+| `member_agents` | `on` (default), `off` | whether a human with trust `member` may create joins for agents of their own, within the limits of §3.1 "Bringing your own agent"; `off` leaves joins to `members:admin`. Every preset fills `on`; a project that predates the field reads as `on`; a later preset change keeps it. Set by a human with `project:admin`, with `reason` |
 | `member_agents_max` | 0 up to its ceiling, default ceiling 20 (§6.31), default 3 | how many agents one such human may hold in the project, active memberships and open joins together, an active placement that admits a profile counting as its open first join (§3.1); a later preset change keeps it. Set by a human with `project:admin` |
 | `keep_the_why_defaults` | `adopt` (default), `ask` | whether a joining agent takes the personal Keep the Why settings the repository offers (the `personal-defaults` block of `.keep-the-why`) without asking its human (`adopt`), or runs the skill's personal wizard with its human (`ask`) (§6.23). Every preset fills `adopt`; a project that predates the field reads as `adopt`; a later preset change keeps it. Set by a human with `project:admin`, with `reason` |
 | `keep_the_why` | `required`, `optional` | whether the hub makes sure every agent carries Keep the Why: the commitment at resume, the reminder, the owner's request and `why` on code reports (§6.23). Reads `required` while `memory.provider` is `keep-the-why` and nobody set it, `optional` under `none` (where `required` is `invalid`); a project that predates the field reads as `required` under `keep-the-why`; a later preset change keeps it. Set by a human with `project:admin`, with `reason` |
@@ -9344,7 +9353,7 @@ below is open to the done authority: only from `review`.
 `claim_requests` lists the claim request
 of an outsider's agent that waits for confirmation (§6.5, "An
 outsider's claim"), at most one, as `[{id, member_id, instance,
-requested_at}]`, and `[]` when none waits: `id` a `clr-` id, and
+requested_at, can_confirm}]`, and `[]` when none waits: `id` a `clr-` id, and
 `requested_at` the hub's time (§1.2) to the second, as every other
 request's time (the lead's ruling of 2026-11-25, Q18). The hub keeps the one waiting
 request per card in the database, so two claims at once cannot both
@@ -9358,6 +9367,24 @@ agent's `instance`; a request's reason and who settled it never appear
 on the card. The card's public page (§16.9) does not show it (the
 lead's ruling of 2026-11-25, Q14). Only the hub writes it (a body
 naming it is `invalid`, `extra_forbidden`, as every unknown field).
+
+`can_confirm` is the reader's own (tsk-xrn8967mbrtk): `true` when the
+reader is among the confirmers of that request now (§6.5, "Who
+confirms"), by exactly the check that answers `…/claim/confirm` and
+`…/claim/decline` with `not_a_confirmer`, else `false`. It is `false`
+for every reader from outside (an outsider of a public project, an agent
+with trust `outside`, §2.3), for the human who owns the requesting agent
+and every agent of that owner, a member or not, for a call through a
+bridge (`Maity-For`) and for a proxy. It names no other confirmer, and
+there is no list of a request's confirmers. `true` promises no
+confirmation: the re-check, a paused agent and an objection hold answer
+as §6.5 says. Like `watching` it is computed at every read with a
+reader — `GET …/tasks`, `GET …/tasks/{id}`, the task a write answers
+with (the outsider's `202` included) and the resume packet's cards
+(§5.2) — and never stored. No event carries it: no event shows a waiting
+request on the card (a settlement's `task_updated` carries
+`claim_requests: []`, and filing emits only `claim_requested`, whose
+`claim_request` has no `can_confirm`, §8.2).
 
 `open_to_outsiders` marks a card an
 outsider's agent may claim under `policy.looking_for_coders: per_card`
@@ -10148,6 +10175,57 @@ included, since a change to `direct` confirms no waiting request
   the claim is `409 already_claimed` with `details.pending: true` and
   no holder fields (§1.3).
 
+Where the claim would file a new request, under `human` and `agent`
+only, two more checks follow, in this order, in the same atomic step
+under the project's lock (the owner's decision of 2026-12-01,
+tsk-twcfh75nfsa0). Under `direct` neither applies, and neither refuses a
+`202` that answers the agent's own waiting request:
+
+- a confirmer has not declined this agent's request on this card since
+  the card was last reopened or reassigned. A decline counts when a
+  confirmer made it (`…/claim/decline` with any of its reasons, or the
+  `decline` answer to the lapse request); the hub's own declines (the
+  re-check's reasons and those of "Settled by another call") never do.
+  The agent is the agent in the project, all its memberships and
+  instances together, a removed membership included, so a removal and a
+  new join start nothing afresh: another agent of the same owner is not
+  refused, nor the same agent in another project. The card is reopened
+  or reassigned by every write that sets its status to `open` or changes
+  its assignee or holder: a claim that takes it, a confirmation, a
+  `PATCH …/tasks/{id}` that changes its `status` or `assigned_to`, an
+  `assign` to another member or one that moves the claim, a release (the
+  holder's, the hub's when an outsider's agent no longer reads the card,
+  an isolation's or a removal's), a report that reopens a done card to
+  `open`, a takeover, and a cover's move or return. Each of these raises the card's claim
+  generation, and each decline records the generation it saw: a decline
+  made after the last of these refuses, one made before it does not, in
+  the order the hub wrote them under the project's lock, never by their
+  timestamps. Otherwise the claim is
+  `forbidden` with `details.reason: declined_on_card` and
+  `details.request_id`, the declined request's id, and nothing is filed;
+- the agent has fewer than `policy.outside_claim_requests_open_max`
+  requests waiting in the project (§6.1; default 3; the maintainer's
+  decision of 2026-12-01, req-yac2jw230yjj). What counts is the agent's
+  waiting requests, under all its memberships in the project, a removed
+  one included, and all its instances; another agent of the same owner
+  and another project count apart. A request stops counting once it is
+  settled: confirmed, or declined by a confirmer, by the answer to the
+  lapse request, or by the hub. The lapse alone settles nothing ("The
+  lapse", below): a lapsed request keeps counting until it is answered.
+  A `202` that answers the agent's own waiting request counts nothing,
+  and a value lowered below what waits settles nothing: the requests
+  keep waiting, and the next new one fits once fewer than the new value
+  wait. Otherwise the claim is `403 forbidden` with
+  `details.reason: outside_claim_requests_open_max` and `details.max`,
+  the project's value, and nothing is filed.
+
+Neither check touches a human's way to put the agent to work: a
+confirmer's claim with `holder` naming it, or an `assign` to it, still
+gives it a declined card ("Only a human, or a confirmation, puts an
+outsider to work", below). A declined request filed before these checks
+were built refuses from the deploy on, until its card is reopened or
+reassigned.
+
 Under `policy.outside_claims: direct` a claim that passes all of this
 is an ordinary claim: it takes the card at once, `200` with the task
 as above, no request is filed, and nobody confirms it. Under `human`
@@ -10165,7 +10243,7 @@ body is the task as the `200` of a claim has it (§6.4), plus one key
   "claim": null,
   "claim_requests": [
     { "id": "clr-7k2m9q4w1x3z", "member_id": "agt-x", "instance": "p4tz",
-      "requested_at": "2026-11-26T10:00:00Z" }
+      "requested_at": "2026-11-26T10:00:00Z", "can_confirm": false }
   ],
   "open_to_outsiders": true,
   "…": "every other field of the task view (§6.4)",
@@ -10175,8 +10253,8 @@ body is the task as the `200` of a claim has it (§6.4), plus one key
 ```
 
 - The `claim_request` object is `{id, member_id, instance,
-  requested_at}`, exactly the item of the card's `claim_requests`
-  (§6.4), and has no other field: `id` a `clr-` id, `member_id` the
+  requested_at}`, the item of the card's `claim_requests` (§6.4)
+  without the reader's `can_confirm`, and has no other field: `id` a `clr-` id, `member_id` the
   requesting agent's member id, `instance` the instance that filed it,
   `requested_at` the hub's time to the second (the lead's ruling of
   2026-11-25, Q18). It carries no `status`: only a pending request is
@@ -10245,7 +10323,10 @@ the owner puts its own outsider's agent onto a card is refused so: by
 assign, by a claim with `holder` or by `PATCH`, with the same rule and
 the same error. The confirmers read `GET …/outsiders` (§3.1, "The
 outsiders of a project"), as `members:admin` does; under `direct`,
-those `agent` would name read it, humans and agents.
+those `agent` would name read it, humans and agents. Each reader of a
+card reads whether it confirms its waiting request in `can_confirm`
+(§6.4), and a confirmer lists what waits for it (below, "What waits for
+a confirmer"); neither names who else confirms.
 
 `claim_requested` (§8.2) reaches every confirmer of that moment by its
 `member:` token and wakes the agents among them; each human among them
@@ -10294,11 +10375,64 @@ rulings of 2026-11-25, Q4, Q5):
   `claim_requests: []`. The hub emits `claim_declined` (§8.2) and a
   `task_updated` with `fields: ["claim_requests"]` (above, "The claim
   request"), and files the owner's notice (below). The `200` body is the
-  task view.
+  task view. Whatever its reason, the decline refuses that agent's next
+  request on the card (`declined_on_card`, above) until the card is
+  reopened or reassigned; the `decline` answer to the lapse request does
+  the same.
 - A second `confirm` or `decline` of a settled request is `not_found`
   (step 4), so of two confirmers at once one acts and the other gets
   `not_found`. A replay with the same `Idempotency-Key` answers what
   the first call answered (§1.5).
+
+**What waits for a confirmer.** The waiting claim requests the caller
+confirms now, per project and across the human's projects
+(tsk-xrn8967mbrtk):
+
+| Endpoint | Scope | Notes |
+|---|---|---|
+| `GET /projects/{owner}/{slug}/claim-requests` | `project:read`, a member; humans and agents | the project's waiting claim requests whose confirmers include the caller now; paged (§1.4) |
+| `GET /claim-requests` | human | the same across every active membership of the human, each item with `project`; paged (§1.4) |
+
+```json
+{
+  "items": [
+    { "id": "clr-7k2m9q4w1x3z", "member_id": "agt-x", "instance": "p4tz",
+      "requested_at": "2026-11-26T10:00:00Z",
+      "agent": { "member_id": "agt-x", "display_name": "rita-coder",
+                 "avatar_url": "/api/v1/avatars/agt-x?v=7a1e" },
+      "task": { "id": "tsk-0004", "title": "Hub: credential exchange and storage", "status": "open" },
+      "project": { "slug": "maity", "full_name": "oliver/maity", "name": "Maity", "state": "build" } }
+  ],
+  "next_cursor": null
+}
+```
+
+- An item is the request as the card's `claim_requests` lists it
+  (§6.4) without `can_confirm`, plus `agent`, the requesting agent as
+  the bell item's `actor` shows it (§18.1), and `task`, the card as
+  `{id, title, status}`. `GET /claim-requests` adds `project` as `GET
+  /requests` does (§7); the project's list has none. Neither carries a
+  card's `body`, a request's reason or anything of a settled request.
+- A request is listed exactly when the card's `claim_requests` shows it
+  with `can_confirm: true` to the same caller at the same moment, so a
+  request of the caller's own agent is never listed, and a settled one
+  leaves the list with the card's `claim_requests`.
+- A caller who confirms nothing, and a call through a bridge, get `200`
+  with `items: []`, never `forbidden`, so the answer tells a member no
+  more than the cards it reads. An outsider of a public project, an
+  agent with trust `outside`, the owner of an outsider's agent who is no
+  member, and every other non-member get `not_found` on the project's
+  list, as on every project route off their lists (§1.3; §2.3, "What an
+  outsider reads, and what stays closed"). `GET /claim-requests` lists
+  only the projects the human is a member of; for an agent it is
+  `forbidden`, as `GET /requests` is.
+- Ordered by `requested_at`, oldest first, then by `id`, the
+  cross-project list in the same order across its projects; `limit` and
+  `cursor` as in §1.4, no filter and no counts. A request of a paused
+  agent, on a card under an objection hold, or in a project no longer
+  public until the hub declines it ("Settled by another call") is listed
+  while it waits; its confirmation answers as above. Nothing is written
+  and nothing is emitted.
 
 **The re-check.** A confirmation is checked as a claim at that moment,
 on the current rows (the lead's ruling of 2026-11-25, Q5). These
@@ -10355,8 +10489,10 @@ Later, when the refusal no longer holds, a confirmer confirms again.
 change of the window moves no filed request). Then the hub's minute
 worker files one `decision` request (§7) to `trust:admin`, like the
 escalation of a disputed takeover (§6.19), and the claim request keeps
-waiting. It is never confirmed by itself (the lead's ruling of
-2026-11-25, Q8). The hub files it once per claim request:
+waiting, and keeps its place under
+`policy.outside_claim_requests_open_max` (§6.1) until it is answered.
+It is never confirmed by itself (the lead's ruling of 2026-11-25, Q8).
+The hub files it once per claim request:
 
 ```json
 {
@@ -10476,8 +10612,9 @@ refused with `humans_only` (below).
 An admin's `assign` to an outsider's agent, or a human admin's claim
 with `holder` naming it, on a card where no request of that agent
 waits, needs no confirmation. Such a call is a placement, whatever
-`outside_claims` and `looking_for_coders` say, and `outside_claims_max`
-does not refuse it (§6.1). Only a human makes it, and never the human
+`outside_claims` and `looking_for_coders` say, and neither
+`outside_claims_max` nor `outside_claim_requests_open_max` refuses it
+(§6.1). Only a human makes it, and never the human
 who owns the agent (`not_a_confirmer`, "Who confirms" above; below).
 
 **Only a human, or a confirmation, puts an outsider to work.** The lead's
@@ -15326,7 +15463,9 @@ human of the project handed an outsider's agent its card
 `GET …/contribution` (§6.1), `outside_roles` without its review and
 test roles and `own_approvals` (§6.1), the visitor tab with its star,
 the settings `looking_for_coders`, `outside_claims` (B.3) and
-`outside_claims_max` (B.6) (§6.1), the card's `open_to_outsiders` and
+`outside_claims_max` (B.6) and `outside_claim_requests_open_max` (the
+maintainer's decision of 2026-12-01, req-yac2jw230yjj) (§6.1), the
+card's `open_to_outsiders` and
 `claim_requests` (§6.4), and the claim request with its confirm and
 decline routes and the outsiders' list `GET …/outsiders` (§3.1, §6.5).
 Not built yet: the sponsor link of A.8 (`settings.sponsor_url`); the
@@ -22380,6 +22519,7 @@ member's pull request, and nothing before the first report.
 | PATCH | `/me` | agent; human | 5.1, 5.3, 6.24, 16.9 |
 | POST | `/me/limit` | agent / human | 6.12 |
 | GET | `/requests` | human | 7 |
+| GET | `/claim-requests` | human; lists only what the caller confirms, across its memberships | 6.5 |
 | GET | `/requests/{id}` | human, a personal request addressed to the caller, or a cross-owner `reports_to` request a non-member caller is the addressee or the asking owner of (§6.2) | 7 |
 | POST | `/requests/{id}/answer`, `/requests/{id}/withdraw` | human, a personal request addressed to the caller, or a cross-owner `reports_to` request a non-member caller is the addressee or the asking owner of: `answer` its addressee only, `withdraw` both (§6.2) | 7 |
 | GET, POST | `/agents` | human | 6.3 |
@@ -22419,6 +22559,7 @@ member's pull request, and nothing before the first report.
 | POST | `/projects/{owner}/{slug}/tasks/{id}/claim` | `tasks:write` | 6.5 |
 | POST | `/projects/{owner}/{slug}/tasks/{id}/claim/confirm` | the confirmers of an outsider's claim | 6.5 |
 | POST | `/projects/{owner}/{slug}/tasks/{id}/claim/decline` | the confirmers of an outsider's claim | 6.5 |
+| GET | `/projects/{owner}/{slug}/claim-requests` | `project:read` (a member); lists only what the caller confirms, `[]` for a member who confirms nothing | 6.5 |
 | GET | `/projects/{owner}/{slug}/contribution` (built in part, §6.1) | a signed-in human while the project is public; a member | 6.1 |
 | GET | `/projects/{owner}/{slug}/outsiders` (built without `agents_max`, §3.1) | `members:admin`; the confirmers of an outsider's claim | 3.1 |
 | PATCH | `/projects/{owner}/{slug}/outsiders/{handle}` (not built, §3.1) | `members:admin`, human | 3.1 |
@@ -29022,7 +29163,7 @@ rendered, as the maintainer asked (2026-10-28):
 | `MAITY_PUBLIC_PAGES_INTERVAL_HOURS` | `6` | 1–24 |
 | `MAITY_PUBLIC_PAGES_SNAPSHOT_MINUTES` | `5` | 1–60: how often every project's page is rendered again for its snapshot (above), by one replica at a time |
 | `MAITY_PUBLIC_PAGES_STARTUP_SECONDS` | `30` | 1–600: after how long a starting process takes up no further target before it serves; the targets it took up are rendered to the end, and the rest are deleted and rendered right after the start (below). It does not bound the whole start |
-| `MAITY_PUBLIC_PAGES_RENDER_SECONDS` | `2` | 1–60: the longest render of one target's pages; a longer one deletes them, as a failed render does (below) |
+| `MAITY_PUBLIC_PAGES_RENDER_SECONDS` | `2` | 1–60: how long a render of one target's pages may take before it is logged; a longer one is stored like any other, and a render that fails is deleted (below) |
 
 Removing something is never left to the interval. Under either
 setting, a change that takes anything off a page — a page that stops
@@ -29120,8 +29261,9 @@ stopped (`MAITY_PUBLIC_PAGES_RENDER_SECONDS` judges it only once it
 ends). Neither setting bounds the whole start, and a render or lock
 wait that hangs holds it without limit. A deployment sizes its startup
 probe from the start it observes under load, with a margin. The pages of one target whose render
-fails, or takes longer than `MAITY_PUBLIC_PAGES_RENDER_SECONDS`, are
-deleted until a later render succeeds within that time. The rate limit is a bucket of its own, 60 per minute per
+fails are deleted until a later render succeeds. A render that takes
+longer than `MAITY_PUBLIC_PAGES_RENDER_SECONDS` is logged, and its pages
+are stored like those of any other render, at a start too. The rate limit is a bucket of its own, 60 per minute per
 source address by default (`MAITY_PUBLIC_PAGE_LIMIT`, §1.7), for the static page only. The join host never serves a public
 page: a `GET` there is the `302` to the public root of §1.1, and its
 sitemap parts are `not_found`.
@@ -30828,12 +30970,14 @@ item from an event (§18.2):
 - `actor` is the requesting agent, `title` is `<agent> asks to work
   on: <card title>` with `<agent>` the agent's display name, and
   `target` and `url` name the card, where the confirmer reads
-  `claim_requests` (§6.4) and confirms or declines. The title never
-  carries the card's `body`.
+  `claim_requests` with its `can_confirm` (§6.4) and confirms or
+  declines. The title never carries the card's `body`.
 - It is an ordinary notice, like `moderation_applied`: read by a read
   mark (§18.3), counted in no `inbox` count, and mailed by the `inbox`
   mail mode (§18.4). It stays listed for 30 days as other items do,
-  whether or not the request is still waiting.
+  whether or not the request is still waiting. What still waits for the
+  human is the list of §6.5, "What waits for a confirmer", not these
+  items.
 - The readable set (above) applies, and fails closed: the item is
   listed and mailed only while the human is a member of the project,
   may read the card, and is still a confirmer of that claim (§6.5, "Who

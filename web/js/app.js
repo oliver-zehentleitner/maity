@@ -1546,9 +1546,10 @@ window.Maity = window.Maity || {};
     h("button", { type: "submit" }, M.t("board.save")));
   }
 
-  // §6.1 looking_for_coders, outside_claims and outside_claims_max, §6.5 "An outsider's claim":
-  // which cards an outsider's agent may claim, who confirms its claim, and how many one outsider's
-  // agents may hold or ask for. A human with project:admin, with a reason; `agent` and `direct`
+  // §6.1 looking_for_coders, outside_claims, outside_claims_max and outside_claim_requests_open_max,
+  // §6.5 "An outsider's claim": which cards an outsider's agent may claim, who confirms its claim, how
+  // many one outsider's agents may hold or ask for, and how many requests one such agent may have
+  // waiting at once. A human with project:admin, with a reason; `agent` and `direct`
   // only a human owner's (owner_only), and the form says in plain words what they hand over.
   const LOOKING_FOR_CODERS = () => [["per_card", M.t("settings.looking_for_coders.per_card")], ["all", M.t("settings.looking_for_coders.all")],
     ["off", M.t("settings.looking_for_coders.off")]];
@@ -1582,6 +1583,13 @@ window.Maity = window.Maity || {};
     const maxInput = h("input", { id: "outside-claims-max", type: "number", min: "1", max: "2147483647", step: "1", placeholder: M.t("settings.outside_claims_max.none"),
       "aria-describedby": "outside-claims-error" });
     maxInput.value = max === null ? "" : String(max);
+    // §6.1 outside_claim_requests_open_max: how many claim requests one outsider's agent may have
+    // waiting at once, 1 to 100, never empty; 3 for a project that predates it.
+    const openMax = Number.isInteger(pol.outside_claim_requests_open_max) ? pol.outside_claim_requests_open_max : 3;
+    const openInput = h("input", { id: "outside-claim-requests-open-max", type: "number", min: "1", max: "100", step: "1",
+      "aria-describedby": "outside-claim-requests-open-max-hint outside-claims-error" });
+    openInput.value = String(openMax);
+    const openError = () => M.t("settings.outside_claim_requests_open_max.error.out_of_range");
     const reason = h("input", { id: "outside-claims-reason", required: true, placeholder: M.t("settings.reason_placeholder"),
       "aria-describedby": "outside-claims-error" });
     const error = h("p", { class: "field-error", id: "outside-claims-error", role: "alert" });
@@ -1593,6 +1601,7 @@ window.Maity = window.Maity || {};
         e.preventDefault();
         error.textContent = "";
         maxInput.removeAttribute("aria-invalid");
+        openInput.removeAttribute("aria-invalid");
         reason.removeAttribute("aria-invalid");
         const policy = {};
         const typed = maxInput.value.trim();
@@ -1605,9 +1614,19 @@ window.Maity = window.Maity || {};
           maxInput.focus();
           return;
         }
+        // Never empty: there is no "no limit" for the waiting requests.
+        const openTyped = openInput.value.trim();
+        const open = Number(openTyped);
+        if (openTyped === "" || (openInput.validity && openInput.validity.badInput) || !Number.isInteger(open) || open < 1 || open > 100) {
+          error.textContent = openError();
+          openInput.setAttribute("aria-invalid", "true");
+          openInput.focus();
+          return;
+        }
         if (lookingSelect.value !== looking) policy.looking_for_coders = lookingSelect.value;
         if (claimsSelect.value !== claims) policy.outside_claims = claimsSelect.value;
         if (n !== max) policy.outside_claims_max = n;
+        if (open !== openMax) policy.outside_claim_requests_open_max = open;
         if (!Object.keys(policy).length) return;
         // novalidate turns the browser's own `required` off: the form says a missing reason itself.
         if (!reason.value.trim()) {
@@ -1619,10 +1638,12 @@ window.Maity = window.Maity || {};
         save({ policy, reason: reason.value.trim() }, { saved: M.t("settings.outside_claims.saved"), notSaved: M.t("settings.outside_claims.not_saved") }, (err) => {
           const fields = (err.details || {}).fields || {};
           const atMax = fieldError(fields.outside_claims_max || fields["policy.outside_claims_max"]);
-          const said = fieldError((err.details || {}).reason) || atMax;
+          const atOpen = (fields.outside_claim_requests_open_max || fields["policy.outside_claim_requests_open_max"]) === "out_of_range" ? openError() : null;
+          const said = fieldError((err.details || {}).reason) || atMax || atOpen;
           if (!said) return false;
           error.textContent = said;
           if (atMax && said === atMax) maxInput.setAttribute("aria-invalid", "true");
+          if (atOpen && said === atOpen) openInput.setAttribute("aria-invalid", "true");
           return true;
         });
       },
@@ -1634,6 +1655,8 @@ window.Maity = window.Maity || {};
     owner ? null : h("p", { class: "hint" }, M.t("settings.outside_claims.owner_only")),
     warning,
     h("label", { for: "outside-claims-max" }, M.t("settings.outside_claims_max.label")), maxInput,
+    h("label", { for: "outside-claim-requests-open-max" }, M.t("settings.outside_claim_requests_open_max.label")), openInput,
+    h("p", { class: "hint", id: "outside-claim-requests-open-max-hint" }, M.t("settings.outside_claim_requests_open_max.hint")),
     error,
     h("label", { for: "outside-claims-reason" }, M.t("settings.reason")), reason,
     h("button", { type: "submit" }, M.t("board.save")));

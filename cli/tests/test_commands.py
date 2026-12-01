@@ -179,6 +179,94 @@ def test_a_refused_claim_is_exit_1_with_the_hub_code(
     assert "already_claimed" in capsys.readouterr().err
 
 
+def _refuse_claim(
+    fake: fakehub.FakeHub, status: int, code: str, details: dict[str, Any], **headers: str
+) -> None:
+    refusal = {"error": {"code": code, "message": "the hub's own words", "details": details}}
+    fake.routes[("POST", f"{TASK}/claim")] = lambda seen: (status, refusal, headers)
+
+
+def test_a_claim_declined_on_the_card_is_said_in_words(
+    joined: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """docs/api.md §6.5: an outsider's claim of a card a confirmer declined it on, refused
+    before a new request is filed: one line in words with the reason's code, exit 1, nothing
+    else asked of the hub, and the machine line still the hub's code and reason."""
+    nonce = "0" * 32
+    monkeypatch.setenv("MAITY_ERROR_LINE", nonce)
+    _refuse_claim(fake, 403, "forbidden", {"reason": "declined_on_card", "request_id": "clr-1"})
+    assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert (
+        "your claim request for this card was declined; you can ask again once the card is "
+        "reopened or reassigned (declined_on_card)"
+    ) in err
+    assert "owner" not in err  # an admin or an eligible agent may have declined it
+    assert "the hub's own words" not in err
+    assert err.splitlines()[-1] == f"maity-error {nonce}: forbidden declined_on_card"
+    assert [s.method for s in fake.signed()] == ["POST"]  # no GET of the card afterwards
+
+
+def test_the_cap_of_waiting_claim_requests_is_said_with_its_number(
+    joined: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """docs/api.md §6.5: an outsider's agent with the project's
+    `outside_claim_requests_open_max` requests waiting: one line in words with the number,
+    exit 1, and the machine line still the hub's code and reason."""
+    nonce = "0" * 32
+    monkeypatch.setenv("MAITY_ERROR_LINE", nonce)
+    details = {"reason": "outside_claim_requests_open_max", "max": 3}
+    _refuse_claim(fake, 403, "forbidden", details)
+    assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert (
+        "this agent already has 3 claim requests waiting in this project; ask again once one "
+        "is answered (outside_claim_requests_open_max)"
+    ) in err
+    assert "the hub's own words" not in err
+    assert err.splitlines()[-1] == f"maity-error {nonce}: forbidden outside_claim_requests_open_max"
+    assert [s.method for s in fake.signed()] == ["POST"]
+
+
+@pytest.mark.parametrize("cap", ["three", True, 2.5, None])
+def test_the_cap_of_waiting_claim_requests_without_its_number_says_none(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str], cap: Any
+) -> None:
+    details: dict[str, Any] = {"reason": "outside_claim_requests_open_max"}
+    if cap is not None:
+        details["max"] = cap
+    _refuse_claim(fake, 403, "forbidden", details)
+    assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
+    err = capsys.readouterr().err
+    assert (
+        "this agent has the most claim requests waiting that this project allows; ask again "
+        "once one is answered (outside_claim_requests_open_max)"
+    ) in err
+    assert "three" not in err and "True" not in err and "2.5" not in err
+
+
+def test_another_forbidden_or_rate_limited_claim_keeps_the_hubs_words(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The counter-check: a reason of its own, or none, is not said as one of the two."""
+    _refuse_claim(fake, 403, "forbidden", {"reason": "outside_claims_max", "max": 2})
+    assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
+    err = capsys.readouterr().err
+    assert "the hub's own words" in err and "declined" not in err and "waiting" not in err
+    _refuse_claim(fake, 429, "rate_limited", {"reason": "outside_claim_requests_open_max"})
+    assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
+    err = capsys.readouterr().err
+    assert "the hub's own words" in err and "waiting" not in err
+
+
 def test_unclaim_calls_release_on_the_card(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
