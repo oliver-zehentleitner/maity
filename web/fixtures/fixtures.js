@@ -4293,6 +4293,7 @@ window.MAITY_FIXTURES = {
       "member_agents": "on",
       "member_agents_max": 3,
       "on_runner_revoke": "stop",
+      "outside_claim_requests_open_max": 3,
       "outside_claims": "human",
       "outside_claims_max": null,
       "outside_roles": [

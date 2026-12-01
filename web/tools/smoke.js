@@ -6134,6 +6134,40 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(JSON.stringify(ocAnswers) === JSON.stringify(['invalid:{"fields":{"policy.looking_for_coders":"unknown"}}', 'invalid:{"fields":{"policy.outside_claims":"unknown"}}',
     'invalid:{"fields":{"outside_claims_max":"out_of_range"}}', 'invalid:{"fields":{"outside_claims_max":"out_of_range"}}', "ok", "ok"]),
     "fixture hub: an unknown looking_for_coders or outside_claims and a limit of 0 are refused, no limit is taken " + JSON.stringify(ocAnswers));
+  // §6.1 outside_claim_requests_open_max: 1 to 100, never null, 3 by default (req-yac2jw230yjj).
+  const ocOpenAnswers = [];
+  for (const v of [0, 101, null, "3", 1.5, 1, 100, 3]) ocOpenAnswers.push(await oaHub({ outside_claim_requests_open_max: v }));
+  const ocOpenWrong = 'invalid:{"fields":{"outside_claim_requests_open_max":"out_of_range"}}';
+  expect(JSON.stringify(ocOpenAnswers) === JSON.stringify([ocOpenWrong, ocOpenWrong, ocOpenWrong, ocOpenWrong, ocOpenWrong, "ok", "ok", "ok"]),
+    "fixture hub: outside_claim_requests_open_max takes 1 to 100 and refuses 0, 101, null, a string and a fraction " + JSON.stringify(ocOpenAnswers));
+  win.Maity.onWrite("/projects/maintainer/maity");
+  await projectSettings("work");
+  const ocOpen = () => byId("outside-claim-requests-open-max");
+  expect(ocOpen() && ocOpen().value === "3" && ocOpen().attrs.min === "1" && ocOpen().attrs.max === "100"
+    && text(ocForm()).includes("Claim requests one outside agent may have waiting at once"),
+    "outside claims: the cap of waiting claim requests is shown with its stored 3, from 1 to 100");
+  const ocOpenSent = [];
+  win.Maity.api.patch = (p, b) => { ocOpenSent.push(b); return Promise.resolve({}); };
+  for (const wrong of ["0", "101", "", "2.5"]) {
+    ocOpen().value = wrong; byId("outside-claims-reason").value = "fewer";
+    ocForm().dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+    expect(!ocOpenSent.length && text(byId("outside-claims-error")) === "Enter a whole number from 1 to 100."
+      && ocOpen().attrs["aria-invalid"] === "true",
+      "outside claims: a cap of waiting requests of " + JSON.stringify(wrong) + " is refused before it is sent");
+  }
+  ocOpen().value = "3";
+  ocForm().dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+  expect(!ocOpenSent.length, "outside claims: an unchanged cap of waiting requests sends nothing");
+  ocOpen().value = "5";
+  ocForm().dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+  expect(ocOpenSent.length === 1 && JSON.stringify(ocOpenSent[0]) === JSON.stringify({ policy: { outside_claim_requests_open_max: 5 }, reason: "fewer" }),
+    "outside claims: a changed cap of waiting requests is sent alone with its reason " + JSON.stringify(ocOpenSent[0]));
+  win.Maity.api.patch = (p, b) => { ocOpenSent.push(b); return Promise.reject(new win.Maity.api.ApiError("x", 400, p, "invalid", { fields: { outside_claim_requests_open_max: "out_of_range" } })); };
+  ocOpen().value = "7"; byId("outside-claims-reason").value = "fewer";  // the saved form was drawn again
+  ocForm().dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+  expect(ocOpenSent.length === 2 && text(byId("outside-claims-error")) === "Enter a whole number from 1 to 100." && ocOpen().attrs["aria-invalid"] === "true",
+    "outside claims: the hub's out_of_range on the cap of waiting requests is said at its field");
+  win.Maity.api.patch = ocPatch;
   // The fixture hub's own refusals, the caller's trust set in its me.json: an admin who is no owner sets
   // human but not agent or direct (owner_only); a caller with trust outside names no open_to_outsiders on
   // POST or PATCH (outside_trust), and the refused PATCH changes nothing.
@@ -19956,10 +19990,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         && moved.claim.holder === "agt-outer" && text(main).includes("tsk-out02 is assigned to Outer."),
       "claim for: an assign by a human moves an expired claim to the outsider's agent");
       // The hub's refusals, as the hub words them, in the reader's words.
-      const refuse = (details) => (p, b) => (p.endsWith("/claim") ? Promise.reject(new M_.api.ApiError("refused", 403, p, "forbidden", details)) : ocPost(p, b));
+      const refuse = (details, status, code) => (p, b) => (p.endsWith("/claim") ? Promise.reject(new M_.api.ApiError("refused", status, p, code, details)) : ocPost(p, b));
       const refusals = [];
-      for (const details of [{ reason: "not_open_to_outsiders" }, { reason: "humans_only" }, { scope: "tasks:admin" }]) {
-        M_.api.post = refuse(details);
+      // The last two (tsk-twcfh75nfsa0) answer an outsider's agent's own claim: their words are on
+      // the board's map all the same.
+      for (const [details, status = 403, code = "forbidden"] of [[{ reason: "not_open_to_outsiders" }], [{ reason: "humans_only" }], [{ scope: "tasks:admin" }],
+        [{ reason: "declined_on_card", request_id: "clr-1" }], [{ reason: "outside_claim_requests_open_max", max: 3 }],
+        [{ reason: "outside_claim_requests_open_max" }]]) {
+        M_.api.post = refuse(details, status, code);
         await ocPick("tsk-out03", "Claim for @outer");
         const failed = main.querySelectorAll(".send-status.failed").map((e) => text(e)).find((t) => t.startsWith("Claiming failed:")) || "";
         refusals.push(failed);
@@ -19967,8 +20005,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(JSON.stringify(refusals) === JSON.stringify([
         "Claiming failed: This card is not open to agents from outside.",
         "Claiming failed: Only a person can give a card to an agent from outside, not an agent.",
-        "Claiming failed: Only a member who manages the project's cards (tasks:admin) can do this."]),
-      "claim for: not_open_to_outsiders, humans_only and the missing tasks:admin are said in words, not codes " + JSON.stringify(refusals));
+        "Claiming failed: Only a member who manages the project's cards (tasks:admin) can do this.",
+        "Claiming failed: Your claim request for this card was declined; you can ask again once the card is reopened or reassigned.",
+        "Claiming failed: This agent already has 3 claim requests waiting in this project; one must be answered before it asks again.",
+        // Without a whole max the hub's own words, never "undefined claim requests".
+        "Claiming failed: refused"]),
+      "claim for: not_open_to_outsiders, humans_only, the missing tasks:admin, declined_on_card and outside_claim_requests_open_max are said in words, not codes " + JSON.stringify(refusals));
       // The fixture hub's own humans_only: an agent's claim with holder naming an agent with trust outside.
       M_.api.post = ocPost;
       fx["me.json"].member.kind = "agent";

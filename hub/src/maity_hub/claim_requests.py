@@ -11,7 +11,10 @@ decides about a request lives here, so that every path asks the same rules:
   for every membership of a human at once, and `waiting_rows` and `waiting_items`, the page
   chosen in the database and then dressed;
 - `refuse_own_claim`: the two checks of the outsider's own claim and the card's pending
-  request, in their order; `file` files the request (`claim_requested`);
+  request, in their order; `refuse_new_request`: a confirmer's decline on the card since it
+  was last reopened or reassigned (`reset`), and the cap of the agent's waiting requests
+  (`policy.outside_claim_requests_open_max`), before `file` files the request
+  (`claim_requested`);
 - `confirm`: the re-check, then the card for the request's instance (`task_claimed` with
   `confirmed_by`); a failed re-check raises `Declined`, which the caller catches outside the
   savepoint it ran `confirm` in and settles in its own transaction, still under the project
@@ -463,6 +466,99 @@ def refuse_own_claim(conn: Connection, mine: Any, card: Any) -> Any | None:
     )
 
 
+def reset(conn: Connection, card_id: str) -> None:
+    """The card was reopened or reassigned: a confirmer's earlier decline on it no longer
+    refuses the declined agent's next request (`refuse_new_request`). Every write that sets a
+    card's status to `open` or changes its `assigned_to` or claim holder calls it: a claim that
+    takes it, a confirmation, a `PATCH` of its `status` or `assigned_to`, an `assign` to
+    another member or one that moves the claim, a `release`, `release_from_outside`, a report
+    that reopens a done card to `open`, a takeover's transfer, and a cover's move and return.
+    `isolation.release_claims` raises the generation itself, in the statement that clears the
+    holders of all the member's cards, whatever status each keeps.
+
+    The card's claim generation goes up by one in SQL, never read and written back here, and
+    every caller holds the project lock, as `_settle` does when it records the generation a
+    decline saw: the order of the two writes decides, not the pods' clocks (A3025)."""
+    conn.execute(
+        update(t.card).where(t.card.c.id == card_id).values(claims_epoch=t.card.c.claims_epoch + 1)
+    )
+
+
+def _epoch_of(task_id: Any) -> Any:
+    """The card's claim generation, as a scalar subquery read in the caller's statement."""
+    return select(t.card.c.claims_epoch).where(t.card.c.id == task_id).scalar_subquery()
+
+
+def _same_agent(mine: Any) -> Any:
+    """The requests of the calling agent in its project: every membership the agent profile
+    has had there, active or removed, so that a removal and a new join start neither the
+    block nor the count of its waiting requests afresh (review A3026). Another agent of the
+    same owner and another project are other memberships of other agents or projects, never
+    counted."""
+    c = t.claim_request.c
+    if mine.row.agent_id is None:
+        return c.member_id == mine.id
+    m = t.membership.c
+    return c.member_id.in_(
+        select(m.id).where(m.project_id == mine.project.id, m.agent_id == mine.row.agent_id)
+    )
+
+
+def declined_on(conn: Connection, mine: Any, card: Any) -> Any | None:
+    """The latest request of the calling agent (`_same_agent`) on `card` that a confirmer
+    declined (`CONFIRMER_REASONS`, the lapse answer's `declined` included) since the card was
+    last reopened or reassigned: its `decided_epoch` is the card's `claims_epoch` still. None
+    when there is none. The hub's own declines (`taken`, `gone`, `isolated`, `not_public`,
+    `not_open_to_outsiders`, `outside_claims_max`) never count."""
+    c = t.claim_request.c
+    query = select(t.claim_request).where(
+        _same_agent(mine),
+        c.task_id == card.id,
+        c.status == "declined",
+        c.reason.in_(CONFIRMER_REASONS),
+        c.decided_epoch == _epoch_of(card.id),
+    )
+    return conn.execute(query.order_by(c.decided_at.desc(), c.id.desc()).limit(1)).first()
+
+
+def refuse_new_request(conn: Connection, mine: Any, card: Any) -> None:
+    """The two checks before an outsider's agent files a new request (§6.5, "An outsider's
+    claim"), after `refuse_own_claim` and under the project lock, so a count and the filing
+    are one step: a confirmer declined its request on this card since the card was last
+    reopened or reassigned (`forbidden`, `declined_on_card`), then the agent has
+    `policy.outside_claim_requests_open_max` requests waiting in the project, under any of its
+    memberships there (`forbidden`, `outside_claim_requests_open_max`, with `max`). Only
+    waiting requests count: a confirmation or a decline (a confirmer's, the answer to the
+    lapse request, or the hub's) frees a slot; the lapse alone frees none, so a lapsed request
+    keeps its slot until the lapse request is answered. A value lowered below the count
+    releases nothing that waits."""
+    declined = declined_on(conn, mine, card)
+    if declined is not None:
+        raise ApiError(
+            403,
+            "forbidden",
+            "a confirmer declined this agent's claim request for this card; it may ask again "
+            "once the card is reopened or reassigned",
+            {"reason": "declined_on_card", "request_id": declined.id},
+        )
+    cap = int(mine.project.outside_claim_requests_open_max)
+    c = t.claim_request.c
+    waiting = conn.execute(
+        select(func.count())
+        .select_from(t.claim_request)
+        .where(_same_agent(mine), c.pending.is_(True))
+    ).scalar_one()
+    if int(waiting) < cap:
+        return
+    raise ApiError(
+        403,
+        "forbidden",
+        f"this agent has {cap} claim requests waiting in this project; it may ask again once "
+        "one is answered",
+        {"reason": "outside_claim_requests_open_max", "max": cap},
+    )
+
+
 def file(conn: Connection, mine: Any, card: Any, actor: Actor) -> Any:
     """File the waiting request of the calling instance (§6.5, "The claim request") and
     emit `claim_requested` to the confirmers of this moment and the requesting instance."""
@@ -653,6 +749,7 @@ def confirm(
     ).rowcount
     if won != 1:
         raise Declined(req.id, "taken", by.id, actor, None)  # the rollback undoes the settle
+    reset(conn, card.id)  # taken by the requester: an earlier decline refuses no more
     card = task_routes._card(conn, card.id)
     emit(
         conn,
@@ -679,15 +776,21 @@ def confirm(
 def _settle(
     conn: Connection, req: Any, status: str, reason: str | None, decided_by: int | None
 ) -> bool:
+    """Settle `req` once. A decline records the card's claim generation it saw
+    (`decided_epoch`), read in this same statement: every caller holds the project lock,
+    under which `reset` raises it, so a later reopen lifts this decline and a later decline
+    is never hidden by an earlier reopen, whatever the two pods' clocks read (A3025)."""
+    c = t.claim_request.c
     done = conn.execute(
         update(t.claim_request)
-        .where(t.claim_request.c.id == req.id, t.claim_request.c.pending.is_(True))
+        .where(c.id == req.id, c.pending.is_(True))
         .values(
             status=status,
             pending=None,
             reason=reason,
             decided_by=decided_by,
             decided_at=clock.now(),
+            decided_epoch=_epoch_of(c.task_id) if status == "declined" else None,
         )
     ).rowcount
     return done == 1

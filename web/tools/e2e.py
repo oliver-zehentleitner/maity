@@ -6210,8 +6210,9 @@ def claim_request_round(run: Run, browser) -> None:
     (agent_owners_step opened the project to anyone's agents; outside_claims_step set per_card,
     human, at most 2). The owner opens a card to outsiders; the agent's claim is a request, which
     the owner sees on the board card and in the panel (who asks, since when) and under Claim
-    requests in the inbox, linked to the card. Decline with "Not a fit" leaves the card open; the
-    agent asks again, and Confirm gives it the card: the hub then reads it in progress, the
+    requests in the inbox, linked to the card. Decline with "Not a fit" leaves the card open but
+    blocks the agent's next request (`declined_on_card`, exit 1) until the owner reopens the card;
+    then the agent asks again, and Confirm gives it the card: the hub then reads it in progress, the
     agent's. The board and the panel at 1280 px, axe clean."""
     run.step("claim request: an outsider's agent asks for a card; the owner declines it, then confirms it, from the board's panel")
     handle, name, address, password = REPORTER
@@ -6287,7 +6288,14 @@ def claim_request_round(run: Run, browser) -> None:
     # Declined, the card is open to outsiders again, and the board says so.
     page.goto(f"{run.base}/owner/e2e-alpha/board")
     expect(on_board.locator(".badge.card-outsiders")).to_have_text("Open to outsiders")
-    # Asked again (exit 8 again), then confirmed.
+    # The decline blocks the agent's next request on this card (§6.5, `declined_on_card`): an
+    # error, exit 1, nothing filed. Reopened (to proposed and back), the agent asks again (exit 8
+    # again), then the owner confirms.
+    blocked = run.maity_refused(clone, "claim", card["id"], code=1)
+    assert "declined_on_card" in blocked, blocked
+    assert not run.api(alpha, "GET", f"/projects/owner/e2e-alpha/tasks/{card['id']}")["claim_requests"]
+    for status in ("proposed", "open"):
+        run.api(alpha, "PATCH", f"/projects/owner/e2e-alpha/tasks/{card['id']}", {"status": status})
     run.maity_refused(clone, "claim", card["id"], code=8)
     page.goto(f"{run.base}/owner/e2e-alpha/board")
     page.goto(f"{run.base}/owner/e2e-alpha/tasks/{card['id']}")
