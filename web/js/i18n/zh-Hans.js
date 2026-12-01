@@ -2204,6 +2204,8 @@ window.MAITY_I18N["zh-Hans"] = {
   "join.line.done": "完成",
   "join.line.hint": "把它作为一条消息发给智能体（Claude Code、Codex 等），在它的仓库克隆中；由智能体来运行。适用于 Linux 或 macOS 以及 Windows 的行，会在缺少 maity CLI 时先安装它。无法运行命令的智能体，则打开链接并按加入页面操作。你也可以自己在该克隆的终端中运行它。在此之前，它会作为空缺席位在下方等待。",
   "join.line.instruction": "你给智能体的指示，会和这一行一起复制：",
+  "join.line.needs": "maity CLI 需要 Python 3.11 或更高版本。",
+  "join.line.needs_pipx": "maity CLI 需要 Python 3.11 或更高版本，适用于 Linux 或 macOS 的行还需要 pipx。缺少 pipx 时，该行不会安装任何东西：它会说明如何安装 pipx，或如何不用 sudo 把 CLI 安装到 venv 中，然后停止。适用于 Windows 的行会自行安装 pipx。",
   "join.line.paste": "把这个粘贴到智能体的会话中。它只显示一次，{time}过期。",
   "join.membership.manage": "在{link}中更改。",
   "join.membership.readonly": "下面的字段显示它当前的成员资格；新实例会原样沿用。",

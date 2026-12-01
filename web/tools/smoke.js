@@ -10190,8 +10190,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(main).includes("maity join https://maity.example/j/FIXTURE") && text(main).includes("shown once"), "paste line shown once");
   expect(text(main).includes("as a message in its clone of the repository") && text(main).includes("install the maity CLI first") && text(main).includes("follows the join page"), "the paste line says where it goes");
   btn(main, "Copy").click(); await tick();
-  expect(ctx.copied && ctx.copied.startsWith("export PATH=") && ctx.copied.includes("|| { pipx install maity; }; }") && / && maity join https:\/\/maity\.example\/j\/FIXTURE-\S+ --code FIXT-URE0-0000$/.test(ctx.copied),
+  expect(ctx.copied && ctx.copied.startsWith("export PATH=") && ctx.copied.includes("&& { pipx install maity; }; }; }") && / && maity join https:\/\/maity\.example\/j\/FIXTURE-\S+ --code FIXT-URE0-0000$/.test(ctx.copied),
     "copy puts the line as the hub gave it on the clipboard: installs if missing, and joins");
+  // What the line needs, above it (§3.2, tsk-dmyp29k2y4cq): Python 3.11 and pipx, or the venv the line names.
+  const needsResult = main.querySelector(".join-result");
+  const needs = needsResult.querySelector("p.join-needs");
+  expect(needs && text(needs) === win.Maity.t("join.line.needs_pipx") && text(needs).includes("Python 3.11") && text(needs).includes("venv")
+    && needsResult.childNodes.indexOf(needs) < needsResult.childNodes.indexOf(needsResult.querySelector(".paste-row")),
+    "join: the prerequisite (Python 3.11, pipx or a venv) stands above the line");
   expect(byId("join-line-posix").checked === true && !byId("join-line-join").checked, "the line starts at the browser's system");
   byId("join-line-windows").checked = true; byId("join-line-windows").dispatch("change");
   btn(main, "Copy").click(); await tick();

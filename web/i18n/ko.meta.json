@@ -8471,6 +8471,14 @@
     "en": "7d0edfc1e4e18452",
     "text": "e9527ea3290386ea"
   },
+  "join.line.needs": {
+    "en": "da1d8553ff4f94e3",
+    "text": "85ca2906f2ebd574"
+  },
+  "join.line.needs_pipx": {
+    "en": "fcece87dcc1d17d8",
+    "text": "3a071d4a766b7285"
+  },
   "join.line.paste": {
     "en": "467135c1c96f9e6d",
     "text": "a26e611f5c4e2814"
