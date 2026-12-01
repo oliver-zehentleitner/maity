@@ -991,6 +991,7 @@ def main() -> int:
                     chat_phone_views(run, browser)
                     chat_phone_head(run, browser)
                     chat_keyboard_send(run, browser)
+                    chat_send_row_long(run, browser)
                     chat_bubble_width(run, browser)
                     paths_views(run, browser)
                     notification_sessions_layout(run, browser)
@@ -4231,6 +4232,73 @@ def page_over_keyboard(run: Run, page, route: str) -> None:
             assert m["footer"]["bottom"] <= top + height + 0.5, f"{where}: the product line runs past what is seen: {m}"
             assert m["history"]["height"] >= 56, f"{where}: the history is {m['history']['height']:.0f} px tall: {m}"
     run.shot(page, f"fixtures-chat-keyboard-vv-page-{'group' if 'cnv-' in route else 'direct'}")
+
+
+def chat_send_row_long(run: Run, browser) -> None:
+    """Send keeps Attach's row when the row holds more than Attach, the switch and Send (the maintainer
+    on Firefox for Android, 1080 x 2340, German, tsk-jnc2x70t1s1d: under the field only Attach and the
+    meat-proxy switch, no Send). The phone is 412 CSS px wide; the window is then shrunk to 412 x 450,
+    what an open keyboard leaves. In German, with the chat's meat-proxy choice made (Follow my profile
+    beside the switch) and with a status line in the row (Sending… or what failed, which stays until
+    the next send), the row is longer than the phone is wide. With the row wrapping on a phone (the
+    stylesheet before this card), Send, its last part, went to a line of its own under the others, the
+    composer's last line, which the keyboard covers; this fails there on Send not being in Attach's row.
+    The status text is set by the test, as a send under way or failed leaves it: the fixture's sends
+    neither wait nor fail."""
+    run.step("fixtures: Send stays in Attach's row at 412 px in German, with Follow my profile and a status line")
+    index = (WEB / "index.html").as_uri()
+    context = browser.new_context(viewport={"width": 412, "height": 891})
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    try:
+        for route in ("#/maintainer/maity/chat/agt-a", "#/maintainer/maity/chat/cnv-0007"):
+            kind_name = "group" if "cnv-" in route else "direct"
+            for mode in ("page", "full"):
+                for status in (None, "chat.sending", "chat.not_sent"):
+                    where = f"{route} {mode} at 412x450 in German, status {status}"
+                    page.set_viewport_size({"width": 412, "height": 891})
+                    page.goto("about:blank")
+                    page.goto(f"{index}?lang=de{route}")
+                    field = page.locator(".chat-layout.open .chat-pane .compose textarea")
+                    field.wait_for()
+                    page.evaluate("() => { const b = document.querySelector('main .signin-banner'); if (b) b.remove(); }")
+                    toggle = page.locator(".chat-layout.open .chat-pane .compose-actions .meat-chat-toggle")
+                    if kind_name == "direct":
+                        assert toggle.count() == 1, f"{where}: no meat-proxy switch in the direct chat"
+                    if toggle.count():
+                        # The chat's own choice: Follow my profile shows beside the switch until it is taken back.
+                        toggle.click()
+                        page.locator(".chat-layout.open .chat-pane .compose-actions .meat-chat-follow").wait_for()
+                    if mode == "full":
+                        page.locator(".chat-layout.open .chat-pane .chat-full-toggle").click()
+                        page.locator("html.chat-full .chat-pane.chat-full-pane").wait_for()
+                    field.click()
+                    field.fill("Wann ist der Deploy?")
+                    if status:
+                        page.evaluate("""(key) => {
+                          const el = document.querySelector('.chat-layout.open .chat-pane .compose-actions > .send-status');
+                          el.textContent = key === 'chat.not_sent'
+                            ? window.Maity.t(key, { reason: 'Die Verbindung zum Hub wurde unterbrochen.' }) : window.Maity.t(key);
+                          if (key === 'chat.not_sent') el.className = 'send-status failed';
+                        }""", status)
+                    page.set_viewport_size({"width": 412, "height": 450})
+                    page.wait_for_timeout(400)
+                    field.scroll_into_view_if_needed()
+                    page.wait_for_timeout(200)
+                    m = page.evaluate(SEND_IN_VIEW)
+                    right = page.evaluate("""() => { const s = document.querySelector('.chat-layout.open .chat-pane .compose-actions button[type="submit"]');
+                      return s ? { right: s.getBoundingClientRect().right, width: document.documentElement.clientWidth } : null; }""")
+                    assert m["send"], f"{where}: no Send"
+                    assert m["sameRow"] is True, f"{where}: Send is not in Attach's row, or no Attach: {m}"
+                    assert m["send"]["height"] >= 44 and m["send"]["top"] >= -0.5 and m["send"]["bottom"] <= m["vh"] + 0.5, f"{where}: Send at {m}"
+                    assert right and right["right"] <= right["width"] + 0.5, f"{where}: Send past the right edge: {right}"
+                    assert not m["covered"], f"{where}: something covers Send: {m}"
+                    run.shot(page, f"fixtures-chat-send-row-{kind_name}-{mode}-{(status or 'none').replace('.', '-')}")
+                    page.locator('.chat-layout.open .chat-pane .compose-actions button[type="submit"]').click(trial=True)
+        assert not errors, errors
+    finally:
+        context.close()
 
 
 def chat_phone_head(run: Run, browser) -> None:

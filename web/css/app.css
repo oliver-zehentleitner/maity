@@ -1524,8 +1524,8 @@ a.button { display: inline-block; padding: 6px 14px; border-radius: var(--radius
      messages, and the composer's label, which names the field, is read out but not shown. */
   .group-people-line { display: none; }
   .group-chat .compose-head > label[for="chat-text"] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  /* No keys to press on a phone, mostly: the hint goes, the button is laid out as it was. */
-  .compose-actions { flex-wrap: wrap; }
+  /* One row, never wrapped: Send wrapped under the keyboard (tsk-jnc2x70t1s1d). */
+  .compose-actions { flex-wrap: nowrap; }
   /* On a phone the composer folds away for reading; the 2× or 3× chosen on a
      wide screen still sets its rows, so the field is capped here (#824's review). */
   .compose textarea { max-height: 40vh; }

@@ -6544,6 +6544,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && fsCss.includes("html.chat-full .chat-pane.chat-full-pane .compose { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }")
       && fsCss.includes("html.chat-full .chat-pane.chat-full-pane .compose > textarea { flex: 0 1 auto; min-height: 44px; }"),
       "chat full screen: short of room, the history gives up all of it first, then the field down to one line; Send's row keeps its own");
+    // On a phone the composer's action row does not wrap (tsk-jnc2x70t1s1d): Send, its last part, wrapped to a
+    // line of its own under the keyboard once Follow my profile or a status line made the row too long. The
+    // layout itself is measured in the browser (web/tools/e2e.py chat_send_row_long); this keeps the rule.
+    expect(fsPhone.includes(".compose-actions { flex-wrap: nowrap; }") && !/\.compose-actions \{[^}]*flex-wrap: wrap/.test(fsCss)
+      && fsPhone.includes(".compose-actions > button, .compose-actions .send-with-keys > button { flex: 0 0 auto; min-height: 44px; }"),
+      "phone width: the composer's action row stays one row, Send never shrinks or wraps off it");
   }
   {
     // A direct chat offers the members too; a pick keeps the draft and the hint that a mention tells nobody here.
