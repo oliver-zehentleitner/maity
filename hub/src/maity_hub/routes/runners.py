@@ -250,7 +250,10 @@ def _attach_right(conn: Connection, caller: Caller, slug: str) -> Any:
     except ApiError as missing:
         if missing.code != "not_found":
             raise
-        return outsiders.outsider(conn, caller, slug).project
+        outsider = outsiders.outsider(conn, caller, slug)
+        # A person the project's admins blocked attaches nothing (§3.1).
+        outsiders.refuse_blocked(conn, outsider.project.id, outsider.principal_id)
+        return outsider.project
     if not mine.may("members:admin"):
         joins.require_member_rule(mine)
     return mine.project
