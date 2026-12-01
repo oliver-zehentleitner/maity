@@ -464,6 +464,9 @@ window.Maity = window.Maity || {};
     // (`agents_max`, null for none), whether the admins blocked them, and the joins they created.
     // The smoke test sets the states through `fixtureOutsideJoins`.
     joins: { agent_owners: null, outside_roles: ["coder", "writer"], member_agents_max: 3, agents_max: null, blocked: false, items: [] },
+    // §6.1's claims by outside agents as stored, read by an outsider only through …/contribution,
+    // and the claim_policy whose `assign-only` makes its `open_cards` 0.
+    policy: { looking_for_coders: "per_card", outside_claims: "human", claim_policy: "self-claim" },
   };
   // A join's answer (§3.1): the line is made up here and shown once, as the hub would.
   // §3.2 "The install line": only the join, or installs when missing and joins, per platform.
@@ -487,13 +490,18 @@ window.Maity = window.Maity || {};
   }
   const outsideQuota = () => (OUTSIDE_TOOL.joins.agents_max === null ? OUTSIDE_TOOL.joins.member_agents_max : OUTSIDE_TOOL.joins.agents_max);
   // GET …/contribution (§6.1): the reasons in the contract's order, `member` never for an outsider;
-  // `open_cards` 0 while the interim of §6.5 holds. The six keys H1 builds (outsiders.py
-  // `contribution`); `looking_for_coders`, `outside_claims` and `sponsor_url` are not built yet
-  // there. `blocked` is the contract's reason, which H1 does not give yet either.
+  // the keys the hub builds (outsiders.py `contribution`), `looking_for_coders` and
+  // `outside_claims` as the policy reads them (`OUTSIDE_TOOL.policy`, which the outsider's project
+  // view does not carry), `open_cards` the open cards that opens. `sponsor_url` is not built yet
+  // there; `blocked` is the contract's reason, which the hub does not give yet either.
   function outsideContribution() {
     const j = OUTSIDE_TOOL.joins;
+    const looking = OUTSIDE_TOOL.policy.looking_for_coders;
     const reason = j.agent_owners !== "anyone" ? "members_only" : j.blocked ? "blocked" : outsideAgentCount() >= outsideQuota() ? "limit" : null;
-    return { agent_owners: j.agent_owners, outside_roles: j.outside_roles.slice(), open_cards: 0, agents_max: outsideQuota(), can_join: reason === null, reason };
+    const open = OUTSIDE_TOOL.policy.claim_policy === "assign-only" ? []
+      : outsideCards().filter((c) => c.status === "open" && !c.claim && !(c.claim_requests || []).length && (looking === "all" || (looking === "per_card" && c.open_to_outsiders === true)));
+    return { agent_owners: j.agent_owners, outside_roles: j.outside_roles.slice(), looking_for_coders: looking, outside_claims: OUTSIDE_TOOL.policy.outside_claims,
+      open_cards: open.length, agents_max: outsideQuota(), can_join: reason === null, reason };
   }
   // The joins routes for an agent of the outsider's own (§3.1 "An outsider's agent"): `not_found`
   // without the opt-in; otherwise the limits of "Bringing your own agent", trust `outside` the only
@@ -5801,14 +5809,60 @@ window.Maity = window.Maity || {};
       }
       card.assigned_to = body.assignee;
       if (card.claim && card.claim.expired) card.claim = Object.assign({}, card.claim, { holder: body.assignee, expired: false });
+      // §6.5 "Settled by another call": an assign settles a waiting claim request, to another member
+      // as `taken` (the fixture keeps no reason; the request leaves the card either way).
+      if ((card.claim_requests || []).length) card.claim_requests = [];
       card.updated_at = nowIso();
+      return card;
+    }],
+    // §6.5 "The confirmation and the decline": `{request_id}`, and for decline the optional `reason`
+    // of the list, checked in the hub's order (routes/tasks.py `_settle_call`): the card (an outsider
+    // reads none of this route: `not_found`), the caller a confirmer now (`not_a_confirmer`: a human
+    // with tasks:admin, or the human seated as coordinator, never the requesting agent's owner), then
+    // the request (`not_found` for an unknown or settled one), then the reason; `confirm` re-checks
+    // the claim (`taken` first: the card no longer open or held, declining the request with it).
+    ["POST", /^\/projects\/([^/]+)\/tasks\/([^/]+)\/claim\/(confirm|decline)$/, (m, body, path) => {
+      const decline = m[3] === "decline";
+      const extra = Object.keys(body || {}).filter((k) => !(k === "request_id" || (decline && k === "reason")));
+      if (!body || typeof body.request_id !== "string" || extra.length) {
+        fail(400, "invalid", "the request does not validate", path, { fields: Object.fromEntries(
+          (typeof (body || {}).request_id === "string" ? [] : [["request_id", "missing"]]).concat(extra.map((k) => [k, "extra_forbidden"]))) });
+      }
+      if (trustIn(m[1]) === "outside") fail(404, "not_found", "Not found", path);
+      const card = file(m[1], "tasks.json", path).items.find((x) => x.id === m[2]);
+      if (!card) fail(404, "not_found", "no such card", path);
+      const asked = (card.claim_requests || [])[0] || null;
+      const requester = asked ? file(m[1], "members.json", path).items.find((x) => x.id === asked.member_id) : null;
+      const policy = project(m[1], path).policy || {};
+      const seated = tasksAdmin(m[1]) || policy.coordinator === me().member.id;
+      if (me().member.kind !== "human" || !seated || (requester && requester.owner_id === me().member.id)) {
+        fail(403, "forbidden", "only a confirmer of the project confirms or declines an outsider's claim", path, { reason: "not_a_confirmer" });
+      }
+      if (!asked || asked.id !== body.request_id) fail(404, "not_found", "no such claim request", path);
+      if (decline) {
+        if (body.reason != null && !["declined", "not_a_fit", "duplicate"].includes(body.reason)) fail(400, "invalid", "the request does not validate", path, { fields: { reason: "unknown" } });
+        card.claim_requests = [];
+        card.updated_at = nowIso();
+        return card;
+      }
+      if (card.status !== "open" || card.claim) {
+        card.claim_requests = [];
+        fail(409, "conflict", "the claim request is declined: taken", path, { reason: "taken" });
+      }
+      const at = nowIso();
+      card.claim = { holder: asked.member_id, instance: asked.instance || null, session_id: null, since: at,
+        lease_until: new Date(Date.now() + 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z"), expired: false };
+      card.status = "in_progress";
+      card.claim_requests = [];
+      card.updated_at = at;
       return card;
     }],
     // §6.5: a claim, the caller's own or an admin's with `holder` naming a member (by its id, or an
     // instance as `<id>#<instance>`), with the refusals of "Only a human, or a confirmation, puts an
     // outsider to work": the own claim of an agent with trust `outside` is refused here
-    // (`not_open_to_outsiders`), since the dashboard is a human's and files no claim request (that
-    // `202` and its confirmation come with the web's claim-request view, tsk-t4nm0e82aafh PR 2);
+    // (`not_open_to_outsiders`), since the dashboard is a human's and files no claim request (an
+    // agent's `202`; the smoke test puts a waiting request into `claim_requests` itself, and
+    // `…/claim/confirm` and `…/claim/decline` below settle it, tsk-4k179aw0k6e8);
     // `holder` needs tasks:admin (`details.scope`), resolves to a member
     // that is no guest (`invalid`), and gives an outsider's agent a card only from a human
     // (`humans_only`); then the card's state.
@@ -5835,6 +5889,9 @@ window.Maity = window.Maity || {};
       const at = nowIso();
       card.claim = { holder: holderId, instance: instance || null, session_id: null, since: at, lease_until: new Date(Date.now() + 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z"), expired: false };
       card.status = "in_progress";
+      // §6.5: a claim that takes the card settles its waiting request (`taken`, or the confirmation
+      // when `holder` names the requesting agent).
+      card.claim_requests = [];
       card.updated_at = at;
       return card;
     }],
@@ -7315,6 +7372,9 @@ window.Maity = window.Maity || {};
     fixtureOutsideMembers: OUTSIDE_TOOL.members,
     // Its policy for an outsider's agent and the outsider's joins (§6.1, §3.1), set by the smoke test.
     fixtureOutsideJoins: OUTSIDE_TOOL.joins,
+    // Its claims by outside agents (§6.1) and its cards, set by the smoke test.
+    fixtureOutsidePolicy: OUTSIDE_TOOL.policy,
+    fixtureOutsideTasks: OUTSIDE_TOOL.tasks,
     source,
     ApiError,
     // opts: { signal } cancels the read; { quiet } (request, above) tells the page of no 401,

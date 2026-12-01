@@ -951,9 +951,7 @@ def page(kind: str, data: dict[str, Any], path: str) -> str:
     base = base_of(path)
     title = data.get("title") if kind == "card" else data.get("name") or base[1:]
     if kind == "project":
-        inner = (
-            outside_agents(data, base) + team_section(data, base) + recently(data.get("ticker"))
-        )
+        inner = outside_agents(data, base) + team_section(data, base) + recently(data.get("ticker"))
     elif kind == "board":
         inner = board(data, base)
     elif kind == "team":

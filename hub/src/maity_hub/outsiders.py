@@ -15,6 +15,11 @@ Two things live here and nowhere else, so that each is one change (hub/context/j
   `outside` through another's call (§6.5, "Only a human, or a confirmation, puts an outsider
   to work"): only a human member with `tasks:admin` gives it a card, and no takeover does. Its
   own claim is a claim request (`claim_requests`).
+
+The project's block of one outsider (§3.1, "The outsiders of a project") lives here too:
+`blocked` is the one read of it, which the join, the exchange, the placement and its pickup
+(`still_holds`), a runner's attachment (`runners.may_attach`) and `…/contribution` ask;
+`remove_and_block` and `lift_block` are the two writes.
 """
 
 from __future__ import annotations
@@ -22,11 +27,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import Connection, select
+from sqlalchemy import Connection, insert, select, update
 
-from maity_hub import agent_owners, namespace
+from maity_hub import agent_owners, clock, events, namespace
 from maity_hub import tables as t
-from maity_hub.errors import ApiError, humans_only, not_found
+from maity_hub.errors import ApiError, humans_only, invalid, not_found
 from maity_hub.scopes import OUTSIDE
 
 # On by the owner's decision of 2026-11-25, by this one-line change of its own; it shipped off
@@ -97,8 +102,10 @@ def contribution(
     policy reads them, `claim_policy` as stored, `open_cards` (`open_cards` below), the
     caller's `agents_max` (`member_agents_max`; no own quota yet), and `can_join` with
     `reason`: `member` for a member of the project, `members_only` where `joins_open` does not
-    hold (no opt-in, or the join still switched off), `limit` when the caller's agents fill
-    the quota. Not built yet: `sponsor_url` and the reason `blocked`."""
+    hold (no opt-in, or the join still switched off), `blocked` when the project's admins
+    blocked the caller (§3.1, "The outsiders of a project"; only where `joins_open` holds, so
+    a project without the opt-in tells nobody), `limit` when the caller's agents fill the
+    quota. Not built yet: `sponsor_url`."""
     from maity_hub import policy
     from maity_hub.routes import joins  # the member rule's count, one rule for both
 
@@ -108,6 +115,8 @@ def contribution(
         reason = "member"
     elif not joins_open(conn, project):
         reason = "members_only"
+    elif human_id is not None and blocked(conn, project.id, human_id) is not None:
+        reason = "blocked"
     elif human_id is not None and len(joins.agents_held(conn, project.id, human_id)) >= limit:
         reason = "limit"
     return {
@@ -132,9 +141,10 @@ def contribution(
 
 
 def listing(conn: Connection, project: Any) -> list[dict[str, Any]]:
-    """`GET …/outsiders` as built first (§3.1, "The outsiders of a project"): every human who
-    is no member and has an agent, an open first join or a pending claim request in the
-    project, by handle; `agents_max` and `blocked` `null` until those settings are built."""
+    """`GET …/outsiders` (§3.1, "The outsiders of a project"): every human who is no member and
+    has an agent, an open first join or a pending claim request in the project, or whom its
+    admins blocked, by handle; `blocked` `{since, by}` while the block stands, `agents_max`
+    `null` until the outsider's own quota is built."""
     from maity_hub import avatars, clock
     from maity_hub.views import principal_ids
 
@@ -166,12 +176,24 @@ def listing(conn: Connection, project: Any) -> list[dict[str, Any]]:
             )
         ).scalars()
     )
+    s = t.outsider_setting.c
+    blocks = {
+        row.human_id: row
+        for row in conn.execute(
+            select(s.human_id, s.blocked_at, s.blocked_by).where(
+                s.project_id == project.id, s.blocked_at.is_not(None)
+            )
+        )
+    }
     # The owner of every active agent, whatever its trust: a former member's agent keeps the
     # trust it had (`member` or `guest`, §3.1), and its owner is an outsider now all the same.
+    # Every blocked person too, with nothing left in the project; a member whose block stays
+    # stored is no outsider while a member.
     people = (
         {a.owner_id for a in agents}
         | {row.created_by for row in joins}
         | {row.owner_id for row in waiting}
+        | set(blocks)
     ) - members
     if not people:
         return []
@@ -189,7 +211,8 @@ def listing(conn: Connection, project: Any) -> list[dict[str, Any]]:
     items = []
     for human_id in people:
         human = humans.get(human_id)
-        if human is None or human.deleted_at is not None:
+        # Only an active account (a suspended one included), as `person` names one (F3).
+        if human is None or human.deleted_at is not None or human.account_status != "active":
             continue
         mine = sorted((a for a in owned.values() if a.owner_id == human_id), key=lambda a: a.handle)
         claims = [
@@ -231,7 +254,7 @@ def listing(conn: Connection, project: Any) -> list[dict[str, Any]]:
                 "open_joins": sorted(row.id for row in joins if row.created_by == human_id),
                 "claims": sorted(claims, key=lambda x: (x["task_id"], x["member_id"] or "")),
                 "agents_max": None,
-                "blocked": None,
+                "blocked": _blocked_view(blocks.get(human_id)),
             }
         )
     return sorted(items, key=lambda item: item["person"]["handle"])
@@ -324,6 +347,8 @@ def still_holds(conn: Connection, row: Any, project: Any, member: Any) -> str | 
         return "outsider: its creator is a member now"
     if not joins_open(conn, project):
         return "outsider: the project is not open to outsiders' agents now"
+    if blocked(conn, row.project_id, row.created_by) is not None:
+        return "outsider: its creator is blocked in the project"
     owner = conn.execute(
         select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == row.agent_id)
     ).scalar()
@@ -344,3 +369,206 @@ def still_holds(conn: Connection, row: Any, project: Any, member: Any) -> str | 
     if len(held) > joins.member_agents_limit(conn, project).limit:
         return "outsider: member_agents_max reached"
     return None
+
+
+# --- the block (§3.1, "The outsiders of a project") ---------------------------------------
+
+
+def blocked(conn: Connection, project_id: str, human_id: str) -> Any | None:
+    """The project's standing block of `human_id` (its `outsider_setting` row), or None. Read
+    whether or not the person is a member now: a block stays stored while they are one and
+    applies again once they are an outsider (§3.1); every caller asks it of an outsider."""
+    s = t.outsider_setting.c
+    return conn.execute(
+        select(t.outsider_setting).where(
+            s.project_id == project_id, s.human_id == human_id, s.blocked_at.is_not(None)
+        )
+    ).first()
+
+
+def refuse_blocked(conn: Connection, project_id: str, human_id: str) -> None:
+    """`forbidden` with `details.reason: blocked` for a person the project's admins blocked:
+    their join, their runner's attachment and their placement (§3.1). Asked only once the
+    project is found open to outsiders (`joins_open`), so a project without the opt-in answers
+    `not_found` first and tells nobody whether they are blocked there."""
+    if blocked(conn, project_id, human_id) is not None:
+        raise ApiError(
+            403,
+            "forbidden",
+            "the project's admins blocked you from adding agents here",
+            {"reason": "blocked"},
+        )
+
+
+def _blocked_view(row: Any) -> dict[str, Any] | None:
+    """An item's `blocked` (§3.1): `{since, by}`, `by` the id of the human who blocked."""
+    if row is None:
+        return None
+    return {"since": clock.rfc3339(row.blocked_at), "by": row.blocked_by}
+
+
+def person(conn: Connection, project_id: str, handle: str) -> str:
+    """The human `{handle}` names on `…/outsiders/{handle}` (§3.1): by handle or live alias,
+    a signed-up human who is no member of the project now; `not_found` otherwise, for a name
+    that is no human, a deleted account and a member alike."""
+    from maity_hub import handles
+
+    human_id = handles.human_id_of(conn, handle)
+    if human_id is None:
+        raise not_found()
+    h = t.human.c
+    # A suspended account stays one a project may block; a deleted one and an account not yet
+    # active (waiting for approval) answer as no human, as chat_access names a side (review
+    # A2949, F3): a pending handle is neither confirmed nor listed.
+    row = conn.execute(select(h.deleted_at, h.account_status).where(h.id == human_id)).first()
+    if row is None or row.deleted_at is not None or row.account_status != "active":
+        raise not_found()
+    if agent_owners.owner_is_member(conn, project_id, human_id):
+        raise not_found()
+    return human_id
+
+
+def _audience(conn: Connection, project: Any, human_id: str) -> list[str]:
+    """Who reads `outsider_blocked` and `outsider_unblocked` about `human_id`: whoever reads
+    `GET …/outsiders` now, the holders of `members:admin` and the confirmers of an outsider's
+    claim (§6.5); never that person nor an agent of theirs, also one that still holds such a
+    right from a time its owner was a member (§6.2; review A2949, F5)."""
+    from maity_hub import claim_requests
+    from maity_hub.scopes import has_scope
+
+    m = t.membership.c
+    theirs = set(
+        conn.execute(
+            select(t.agent_profile.c.id).where(t.agent_profile.c.owner_id == human_id)
+        ).scalars()
+    )
+    rows = conn.execute(
+        select(m.id, m.agent_id, m.human_id, m.trust, m.role_base).where(
+            m.project_id == project.id, m.active.is_(True)
+        )
+    ).all()
+    admins = [
+        r
+        for r in rows
+        if has_scope(r.trust, r.role_base, "agent" if r.agent_id else "human", "members:admin")
+    ]
+    confirmers = claim_requests.confirmers(conn, project, human_id)
+    found = sorted(
+        (r for r in [*admins, *confirmers] if r.human_id != human_id and r.agent_id not in theirs),
+        key=lambda r: r.id,
+    )
+    return list(dict.fromkeys(claim_requests.tokens(conn, found)))
+
+
+def _handle(conn: Connection, human_id: str) -> str:
+    return str(conn.execute(select(t.human.c.handle).where(t.human.c.id == human_id)).scalar_one())
+
+
+def remove_and_block(conn: Connection, mine: Any, caller: Any, human_id: str) -> None:
+    """`DELETE …/outsiders/{handle}` (§3.1, "The outsiders of a project"), all or nothing,
+    under the project's lock: every check first, then, for the person `human_id`, the
+    attachments of their runners made while they were no member closed as a detach by the
+    hub (placements `detached`, §15.4), every agent of theirs in the project removed as
+    `DELETE …/members/{id}` removes it (its claim requests declined with `gone`, §6.5), the
+    open joins they created revoked, their placements that made no membership yet closed,
+    and the block set. A block already standing is set again by nothing and announced once;
+    the rest finds nothing left to do. `mine` is the caller's `Membership` (a human with
+    `members:admin`), `caller` its `Caller`."""
+    from maity_hub import join_revocation, placements, runners
+    from maity_hub.routes import members as member_routes
+
+    project = events.lock_project(conn, mine.project.id)
+    if agent_owners.owner_is_member(conn, project.id, human_id):  # again, under the lock
+        raise not_found()
+    m, p = t.membership.c, t.agent_profile.c
+    agents = conn.execute(
+        select(t.membership)
+        .join(t.agent_profile, p.id == m.agent_id)
+        .where(m.project_id == project.id, m.active.is_(True), p.owner_id == human_id)
+        .order_by(m.id)
+    ).all()
+    # The checks of removing each one (§2.3, "The owner's rights"), before anything changes.
+    # Trust `owner` is a human's alone, so no agent meets them today. The last-owner check
+    # counts the whole batch: the call may not leave the project with no owner (F6a).
+    removed_owners = sum(1 for row in agents if row.trust == "owner")
+    if removed_owners and mine.trust != "owner":
+        raise member_routes.owner_only("only an owner removes an owner")
+    if removed_owners and member_routes._owners(conn, project.id) - removed_owners < 1:
+        raise invalid({"member": "last_owner"}, "the last owner cannot be removed")
+    change = member_routes.change_of(mine, caller)
+    runners.close_outsider(conn, project.id, human_id, None)
+    for row in agents:
+        current = conn.execute(select(t.membership).where(m.id == row.id)).one()
+        if current.active is not None:
+            member_routes.apply_remove(conn, change, current)
+    j = t.join_link.c
+    join_revocation.revoke(
+        conn,
+        j.project_id == project.id,
+        j.created_by == human_id,
+        j.used_at.is_(None),
+        j.burned_at.is_(None),
+        by=caller.principal_id,
+        actor_in=lambda _project_id: change.actor,
+    )
+    placements.creator_left(conn, project.id, human_id, change.actor, caller.principal_id)
+    s = t.outsider_setting.c
+    stored = conn.execute(
+        select(t.outsider_setting).where(s.project_id == project.id, s.human_id == human_id)
+    ).first()
+    if stored is not None and stored.blocked_at is not None:
+        return  # a second DELETE: the block stands as it was set
+    now = clock.now()
+    if stored is None:
+        conn.execute(
+            insert(t.outsider_setting).values(
+                project_id=project.id,
+                human_id=human_id,
+                blocked_at=now,
+                blocked_by=caller.principal_id,
+            )
+        )
+    else:
+        conn.execute(
+            update(t.outsider_setting)
+            .where(s.project_id == project.id, s.human_id == human_id)
+            .values(blocked_at=now, blocked_by=caller.principal_id)
+        )
+    events.emit(
+        conn,
+        project.id,
+        "outsider_blocked",
+        _audience(conn, project, human_id),
+        {
+            "person": {"handle": _handle(conn, human_id)},
+            "by": caller.principal_id,
+            "since": clock.rfc3339(now),
+        },
+        actor=change.actor,
+    )
+
+
+def lift_block(conn: Connection, mine: Any, caller: Any, human_id: str) -> None:
+    """`DELETE …/outsiders/{handle}/block` (§3.1): the block lifted, nothing restored; a block
+    that is not set changes nothing and is not announced."""
+    project = events.lock_project(conn, mine.project.id)
+    # Again under the lock, as the block does: a person who became a member meanwhile keeps
+    # their stored block and is `not_found` here (review A2949, F5).
+    if agent_owners.owner_is_member(conn, project.id, human_id):
+        raise not_found()
+    s = t.outsider_setting.c
+    lifted = conn.execute(
+        update(t.outsider_setting)
+        .where(s.project_id == project.id, s.human_id == human_id, s.blocked_at.is_not(None))
+        .values(blocked_at=None, blocked_by=None)
+    ).rowcount
+    if lifted != 1:
+        return
+    events.emit(
+        conn,
+        project.id,
+        "outsider_unblocked",
+        _audience(conn, project, human_id),
+        {"person": {"handle": _handle(conn, human_id)}, "by": caller.principal_id},
+        actor=caller.actor(mine.id),
+    )

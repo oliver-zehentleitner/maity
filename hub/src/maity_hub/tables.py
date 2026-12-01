@@ -2087,6 +2087,21 @@ claim_request = Table(
     **MYSQL_TABLE,
 )
 
+# A project's own settings for one outsider (§3.1, "The outsiders of a project"): the block
+# while `blocked_at` is set, and the outsider's own quota (`agents_max`, not built yet: always
+# null). One row per (project, human), kept once made; a lift clears the block's two columns.
+outsider_setting = Table(
+    "outsider_setting",
+    metadata,
+    _ref("project_id", "project.id", primary_key=True),
+    _ref("human_id", "human.id", primary_key=True),
+    Column("blocked_at", UtcDateTime),
+    _ref("blocked_by", "human.id"),
+    Column("agents_max", Integer),
+    Index("ix_outsider_setting_human", "human_id"),
+    **MYSQL_TABLE,
+)
+
 # --- events ----------------------------------------------------------------------------
 
 # Append-only. The one UPDATE allowed is the redaction tombstone, which
