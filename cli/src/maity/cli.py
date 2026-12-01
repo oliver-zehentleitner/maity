@@ -625,6 +625,7 @@ def cmd_join(args: argparse.Namespace) -> int:
             f"command needs it: {_state_dir_line(directory)}",
             file=sys.stderr,
         )
+    shown = False  # whether the block, which ends with the channel paragraph, was printed
     if args.pointer:
         root = pointer.repo_root(Path.cwd())
         if root is not None:
@@ -639,6 +640,7 @@ def cmd_join(args: argparse.Namespace) -> int:
                     file=sys.stderr,
                     end="",
                 )
+                shown = True
     else:
         # AGENTS.md is usually tracked: writing into it unasked dirties the clone, and the
         # next `git add -A` commits it. The block is offered instead (`--pointer` writes it).
@@ -648,7 +650,9 @@ def cmd_join(args: argparse.Namespace) -> int:
             file=sys.stderr,
             end="",
         )
-    print(pointer.PROJECT_CHANNEL, file=sys.stderr)
+        shown = True
+    if not shown:  # a printed block already ended with it, right above (tsk-g63bessexsgp)
+        print(pointer.PROJECT_CHANNEL, file=sys.stderr)
     status = EXIT_OK
     if not args.no_resume:
         try:

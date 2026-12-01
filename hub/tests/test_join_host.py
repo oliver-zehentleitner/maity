@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import logging
 import re
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -362,16 +364,20 @@ def test_the_page_names_the_instances_install_line_and_the_state_directory(
     page = make_client(cli_install="pipx install maity-fork").get(f"/join/{token}").text
     assert (
         'export PATH="$PATH:${PIPX_BIN_DIR:-$HOME/.local/bin}" '
-        "&& { command -v maity >/dev/null 2>&1 || { pipx install maity-fork; }; } "
-        "&& maity join https://hub.example/join/" in page
-    )
+        "&& { command -v maity >/dev/null 2>&1 || { { command -v pipx >/dev/null 2>&1 || "
+    ) in page
+    assert "&& { pipx install maity-fork; }; }; } && maity join https://hub.example/join/" in page
+    assert "~/.local/share/maity-venv/bin/pip install maity-fork" in page
     assert "--code <code>" in page and "pipx ensurepath" in page
-    assert "pip install --user" in page and "Python\n3.11" in page.replace(" 3.11", "\n3.11")
+    # `pip install --user` is no longer offered: Debian and Ubuntu refuse it (PEP 668).
+    assert "`pip install --user` with the same target" not in page and "(PEP 668)" in page
+    assert "Python 3.11 or newer" in page.replace("\n", " ")
+    assert page.index("Python 3.11 or newer") < page.index("```sh\nexport PATH=")
     assert re.search(r'export MAITY_STATE_DIR="\$HOME/\.local/state/maity/[^/"]+/agent-j"', page)
     assert "pipx install maity\n" not in page
     help_text = make_client(cli_install="pipx install maity-fork").get("/api/v1/help").text
     assert "(`pipx install maity-fork`)" in help_text
-    assert "|| { pipx install maity-fork; }; }" in help_text and "pipx ensurepath" in help_text
+    assert "&& { pipx install maity-fork; }; }; }" in help_text and "pipx ensurepath" in help_text
 
 
 # --- a person's invitation (§1.1, §3.4) ---------------------------------------------------------
@@ -487,7 +493,7 @@ def test_the_public_host_has_no_invitation_redirect(make_client: ClientFactory) 
 )
 def test_a_compound_install_line_has_no_windows_line(install: str) -> None:
     assert join_line.windows(install, "U", "C") is None
-    assert f"|| {{ {install}; }}; }}" in join_line.posix(install, "U", "C")  # kept whole
+    assert f"{{ {install}; }}; }}" in join_line.posix(install, "U", "C")  # kept whole
 
 
 def test_an_equals_sign_or_a_tilde_later_in_the_line_keeps_the_windows_line() -> None:
@@ -523,6 +529,93 @@ def test_the_windows_line_installs_pipx_where_it_is_missing() -> None:
     )
     other = join_line.windows("uv tool install maity", "U", "C")
     assert other is not None and "pipx" not in other
+
+
+# --- the POSIX line without pipx (tsk-dmyp29k2y4cq) -------------------------------------------
+
+
+def test_the_hint_without_pipx_names_the_system_pipx_and_a_venv_for_the_same_target() -> None:
+    """`pip install --user pipx` fails under PEP 668 (Debian, Ubuntu, Homebrew), so the hint
+    names the system's pipx and, without sudo, a venv with a link in ~/.local/bin."""
+    hint = join_line.no_pipx_hint("pipx install maity")
+    assert hint[0].startswith("maity: pipx not found.") and "Python 3.11" in hint[0]
+    assert "sudo apt install pipx" in hint[1]
+    assert hint[2].endswith(
+        "python3 -m venv ~/.local/share/maity-venv"
+        " && ~/.local/share/maity-venv/bin/pip install maity"
+        " && mkdir -p ~/.local/bin"
+        " && ln -sf ~/.local/share/maity-venv/bin/maity ~/.local/bin/maity"
+    )
+    assert "sudo apt install python3-venv" in hint[3]
+    assert hint[-1] == "Then run this line again."
+    assert not any("pip install --user" in line for line in hint)
+    fork = join_line.no_pipx_hint("pipx install git+https://x.example/m#subdirectory=cli")
+    assert "/bin/pip install git+https://x.example/m#subdirectory=cli && " in fork[2]
+
+
+@pytest.mark.parametrize(
+    "install", ["pipx install --suffix=-dev maity", "pipx install maity --python python3.12"]
+)
+def test_a_pipx_option_pip_would_misread_gets_no_venv_line(install: str) -> None:
+    hint = join_line.no_pipx_hint(install)
+    assert not any("venv" in line for line in hint)
+    assert "sudo apt install pipx" in hint[1] and hint[-1] == "Then run this line again."
+
+
+def test_only_a_pipx_install_line_checks_for_pipx() -> None:
+    assert "command -v pipx" in join_line.posix("pipx install maity", "U", "C")
+    assert "pipx" not in join_line.posix("uv tool install maity", "U", "C")
+
+
+def _shells() -> list[str]:
+    return [s for s in ("sh", "dash", "bash", "zsh", "busybox") if shutil.which(s)]
+
+
+def _run(shell: str, line: str, home: Path, bin_dir: Path) -> subprocess.CompletedProcess[str]:
+    """The line as an agent's harness runs it, `sh -c`, with only `bin_dir` on the PATH and a
+    fresh HOME, so no pipx or maity of this machine is found."""
+    path = shutil.which(shell)
+    assert path is not None
+    argv = [path, "sh", "-c", line] if shell == "busybox" else [path, "-c", line]
+    env = {"PATH": str(bin_dir), "HOME": str(home)}
+    return subprocess.run(argv, env=env, capture_output=True, text=True, timeout=30, check=False)
+
+
+@pytest.mark.parametrize("shell", _shells())
+def test_without_pipx_the_line_prints_the_hint_and_ends_in_1(shell: str, tmp_path: Path) -> None:
+    """No pipx and no maity on the PATH: the hint on stderr, nothing on stdout, exit 1, and no
+    `maity join`. The line uses only builtins up to there (`command`, `printf`, `false`)."""
+    bin_dir, home = tmp_path / "bin", tmp_path / "home"
+    bin_dir.mkdir()
+    home.mkdir()
+    done = _run(shell, join_line.posix("pipx install maity", "URL", "CODE"), home, bin_dir)
+    assert done.returncode == 1
+    assert done.stdout == ""
+    assert done.stderr == "\n".join(join_line.no_pipx_hint("pipx install maity")) + "\n"
+
+
+def _stub(path: Path, says: str) -> None:
+    path.write_text(f"#!/bin/sh\nprintf '{says} %s\\n' \"$*\"\n", encoding="utf-8")
+    path.chmod(0o755)
+
+
+@pytest.mark.parametrize("shell", _shells())
+def test_with_pipx_the_line_installs_and_with_maity_it_only_joins(
+    shell: str, tmp_path: Path
+) -> None:
+    bin_dir, home = tmp_path / "bin", tmp_path / "home"
+    bin_dir.mkdir()
+    home.mkdir()
+    line = join_line.posix("pipx install maity", "URL", "CODE")
+    _stub(bin_dir / "pipx", "pipx")
+    done = _run(shell, line, home, bin_dir)
+    assert done.stdout == "pipx install maity\n" and done.stderr != ""  # then no maity: 127
+    assert done.returncode == 127
+    (bin_dir / "pipx").unlink()
+    (home / ".local" / "bin").mkdir(parents=True)
+    _stub(home / ".local" / "bin" / "maity", "maity")  # found by the line's own PATH step
+    done = _run(shell, line, home, bin_dir)
+    assert (done.returncode, done.stdout, done.stderr) == (0, "maity join URL --code CODE\n", "")
 
 
 def test_a_public_address_on_the_join_host_keeps_its_path(
