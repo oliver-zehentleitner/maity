@@ -127,7 +127,10 @@ def may_attach(conn: Connection, project: Any, human_id: str) -> bool:
         )
     ).first()
     if row is None:
-        return outsiders.joins_open(conn, project)
+        # Not a person the project's admins blocked (§3.1, "The outsiders of a project").
+        return outsiders.joins_open(conn, project) and (
+            outsiders.blocked(conn, project.id, human_id) is None
+        )
     if has_scope(row.trust, row.role_base, "human", "members:admin"):
         return True
     return bool(row.trust == "member" and project.member_agents == "on")
@@ -139,11 +142,30 @@ def close_outsiders(conn: Connection, project_id: str, actor: Actor | None) -> N
     owner is no member closes, as a detach by the hub, and its placements end the uniform way
     (`detached`): the contract arbiter's ruling of 2026-11-29 on tsk-s80r0zyp5ya3, Q3 (§15.4,
     "A runner whose owner is no member"). A member's attachment stays (stay-plus-check)."""
-    from maity_hub import outsiders, placements
+    from maity_hub import outsiders
 
     project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
     if outsiders.joins_open(conn, project):
         return
+    _close_attached_as_outsider(conn, project_id, actor)
+
+
+def close_outsider(conn: Connection, project_id: str, owner_id: str, actor: Actor | None) -> None:
+    """The project's admins blocked the outsider `owner_id` (§3.1, "The outsiders of a
+    project"): every active attachment of a runner of theirs made while they were no member
+    closes as `close_outsiders` closes them, a detach by the hub with its placements ending
+    `detached`, whether or not the project still takes outsiders' agents (§15.4, "A runner
+    whose owner is no member"). Another owner's attachment is untouched."""
+    _close_attached_as_outsider(conn, project_id, actor, t.runner.c.owner_id == owner_id)
+
+
+def _close_attached_as_outsider(
+    conn: Connection, project_id: str, actor: Actor | None, *where: Any
+) -> None:
+    """Close each active attachment of the project `where` selects whose runner's owner is no
+    member and made it while no member; a member's attachment stays (stay-plus-check)."""
+    from maity_hub import placements
+
     rows = conn.execute(
         select(
             t.runner_attachment.c.runner_id,
@@ -154,6 +176,7 @@ def close_outsiders(conn: Connection, project_id: str, actor: Actor | None) -> N
         .where(
             t.runner_attachment.c.project_id == project_id,
             t.runner_attachment.c.active.is_(True),
+            *where,
         )
         .order_by(t.runner_attachment.c.runner_id)
     ).all()

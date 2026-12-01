@@ -550,6 +550,8 @@ def _outsider_places(
     project = events.lock_project(conn, outsider.project.id)
     if not outsiders.joins_open(conn, project):  # again, as read under the lock
         raise not_found()
+    # A person the project's admins blocked places nothing, before the repository (§3.1).
+    outsiders.refuse_blocked(conn, project.id, human)
     if project.repository_public is not True:
         raise ApiError(
             403,

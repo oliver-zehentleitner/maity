@@ -234,6 +234,8 @@ EXPORT_LEAVES_OUT = {
     "notification_position": _BOOKKEEPING,
     "notification_read": _BOOKKEEPING,
     "notification_recipient": _BOOKKEEPING,
+    "outsider_setting": "a project's block of a person, which the project never tells them "
+    f"(§3.1); {_UNLISTED}",
     "pending_registration": _SECRET,  # the password chosen with it
     "placement": _UNLISTED,
     "preferences_version": f"the current preferences are exported; {_UNLISTED}",
