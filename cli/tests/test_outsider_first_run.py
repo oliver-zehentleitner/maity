@@ -589,7 +589,7 @@ def test_a_replacement_whose_packet_removal_fails_says_so_and_never_serves_the_o
     unlink = Path.unlink
 
     def refused(self: Path, missing_ok: bool = False) -> None:
-        if self.name == cli.LAST_PACKET:
+        if self.name in (cli.LAST_PACKET, cli.OUTAGE_FILE):
             raise PermissionError(13, "Permission denied", str(self))
         unlink(self, missing_ok=missing_ok)
 
@@ -600,7 +600,12 @@ def test_a_replacement_whose_packet_removal_fails_says_so_and_never_serves_the_o
     err = capsys.readouterr().err
     assert free == [True, True]
     assert state.credential_path(directory).read_text() == NEWER
-    assert f"could not remove the revoked identity's {directory / cli.LAST_PACKET}" in err
+    lines = {name: text for text in err.splitlines() for name in (cli.LAST_PACKET, cli.OUTAGE_FILE)
+             if f"could not remove the revoked identity's {directory / name} " in text}  # fmt: skip
+    assert lines[cli.LAST_PACKET].endswith("The new identity does not read it")
+    # Review 9bnr R3, minor 2: the outage clock is read for a minute, and says only that.
+    assert lines[cli.OUTAGE_FILE].endswith("hub was reached, and expires after a minute")
+    assert "does not read it" not in lines[cli.OUTAGE_FILE]
     assert (directory / cli.LAST_PACKET).is_file()  # left behind, as the removal failed
     monkeypatch.setenv("MAITY_STATE_DIR", str(directory))
     calls = len(fake.seen)
@@ -702,6 +707,52 @@ def test_a_wait_cursor_of_the_replaced_identity_is_dropped(
     cli._save_wait_cursor(session, 4301)
     assert state.load_state(joined) == newer_state
     assert capsys.readouterr().err.count("now holds another credential") == 1  # said once
+
+
+def test_a_join_between_the_state_and_the_key_of_a_starting_command_is_refused(
+    joined: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 9bnr R3 of #2324, minor 1: a join that replaced the credential right after the
+    command read the old identity's state.json paired that state with the new credential's
+    generation, and a save wrote it over the new identity's. The start is refused, and
+    nothing is written."""
+    newer_state = {**NEWER_STATE, "hub": state.load_state(joined)["hub"]}
+    load = state.load_state
+
+    def replaced_after(state_dir: Path, name: str = state.STATE_FILE) -> dict[str, Any]:
+        data = load(state_dir, name)
+        if name == state.STATE_FILE and state.credential_path(joined).read_text() != NEWER:
+            state.write_credential(joined, state.Secret(NEWER))  # the join, in between
+            state.save_state(joined, newer_state)
+        return data
+
+    monkeypatch.setattr(state, "load_state", replaced_after)
+    with pytest.raises(state.StateError, match="changed or could not be read"):
+        cli.Session().save()
+    monkeypatch.setattr(state, "load_state", load)
+    assert state.load_state(joined) == newer_state
+    assert state.credential_path(joined).read_text() == NEWER
+
+
+def test_a_credential_without_a_fingerprint_starts_no_command(
+    joined: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No generation to compare (a link, no regular file): refused like a changed one."""
+    before = state.load_state(joined)
+    monkeypatch.setattr(state, "credential_fingerprint", lambda _dir: None)
+    with pytest.raises(state.StateError, match="changed or could not be read"):
+        cli.Session().save()
+    assert state.load_state(joined) == before
+
+
+def test_a_session_read_through_a_placement_reads_no_stored_packet(joined: Path) -> None:
+    """Review 9bnr R3 of #2324, minor 3: a session with no generation to compare
+    (`Session.through`) reads no LAST_PACKET, even one marked for the credential here."""
+    session = cli.Session()
+    assert session.save({"membership": {"trust": "member"}})
+    assert session.stored_packet() == {"membership": {"trust": "member"}}
+    session.guarded = False
+    assert session.stored_packet() == {}
 
 
 def test_a_rejoin_with_the_revoked_directory_still_exported_replaces_it(

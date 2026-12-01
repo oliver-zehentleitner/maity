@@ -534,8 +534,12 @@ before the revoke and the replacement wrote its `state.json` and packet
 back over the new identity's. So everything a command keeps per identity
 is bound to the credential's generation, the same SHA-256 of the
 credential file the join compares (`state.credential_fingerprint`).
-`Session` takes it before reading the credential and checks it again
-after. `Session.save` writes `state.json`, and the packet, only under
+`Session` takes it before it reads `state.json` and the credential and
+checks it again after both, refusing to start when it changed or cannot
+be taken: taken only after `state.json`, a join in between paired the
+old identity's state with the new credential's generation, and a later
+save wrote it over the new identity's (review 9bnr of #2324, round 3,
+reproduced). `Session.save` writes `state.json`, and the packet, only under
 the directory's join lock and only while the directory still holds that
 credential; otherwise it drops the writes and says so once. The packet
 carries the generation it was stored under, and every reader takes it

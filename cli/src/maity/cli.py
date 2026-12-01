@@ -254,6 +254,12 @@ class Session:
             raise state.StateError(
                 "this clone has not joined a project; run `maity join <url> --code <code>`"
             )
+        # The credential's generation: what `save` and `stored_packet` compare, so a command
+        # whose directory a join gave to a newer identity meanwhile writes and reads nothing
+        # of that identity's (review A3019 of #2324). Taken before the state and the key are
+        # read and checked after both, so the state, the key and the generation are of one
+        # credential (review 9bnr R3 of #2324, minor 1).
+        self.fingerprint = state.credential_fingerprint(self.dir)
         self.data = state.load_state(self.dir)
         if hub_url:  # the clone's hub is fixed: the same origin passes and the stored URL stays
             self.data["hub"] = hub_for(self.data.get("hub"), hub_url)
@@ -267,16 +273,11 @@ class Session:
             raise state.StateError(
                 "this clone holds a credential but no hub URL; run `maity resume --hub <url>`"
             )
-        # The credential's generation: what `save` and `stored_packet` compare, so a command
-        # whose directory a join gave to a newer identity meanwhile writes and reads nothing
-        # of that identity's (review A3019 of #2324). Taken before the read and checked after
-        # it, so the key and the generation are of the same bytes.
-        self.fingerprint = state.credential_fingerprint(self.dir)
         key = sign.signing_key(state.read_credential(self.dir))
-        if state.credential_fingerprint(self.dir) != self.fingerprint:
+        if self.fingerprint is None or state.credential_fingerprint(self.dir) != self.fingerprint:
             raise state.StateError(
-                f"{state.credential_path(self.dir)} changed while it was read (a join "
-                "replaced it); run the command again"
+                f"{state.credential_path(self.dir)} changed or could not be read while this "
+                "command started (a join replaced it); run the command again"
             )
         self.guarded = True
         self.client = ProjectClient(
@@ -416,10 +417,13 @@ class Session:
     def stored_packet(self) -> dict[str, Any]:
         """The packet the last resume stored, when it was stored under this credential; empty
         otherwise (none, an older CLI's without a credential mark, or another identity's that a
-        failed removal left behind), as when there is none."""
+        failed removal left behind), as when there is none. A session read through a
+        placement's descriptor (`through`) has no generation to compare and reads none."""
+        if not self.guarded:
+            return {}
         data = state.load_state(self.dir, name=LAST_PACKET)
         mark = data.pop(PACKET_CREDENTIAL, None)
-        if self.guarded and (mark is None or mark != self.fingerprint):
+        if mark is None or mark != self.fingerprint:
             return {}
         return data
 
@@ -850,13 +854,17 @@ def _keep_state(directory: Path, base: str, result: hub.JoinResult, replaced: bo
     was stored with (`Session.stored_packet`), and the outage clock goes stale on its own
     (review A3019 of #2324)."""
     if replaced:
-        for name in (LAST_PACKET, OUTAGE_FILE):
+        left = {
+            LAST_PACKET: "The new identity does not read it",
+            OUTAGE_FILE: "It holds only the times the hub was reached, and expires after a minute",
+        }
+        for name, why in left.items():
             try:
                 (directory / name).unlink(missing_ok=True)
             except OSError as exc:
                 _err(
                     f"could not remove the revoked identity's {directory / name} ({exc}); "
-                    "delete it by hand. The new identity does not read it"
+                    f"delete it by hand. {why}"
                 )
     state.save_state(
         directory,
