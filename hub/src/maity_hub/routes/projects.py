@@ -1439,6 +1439,10 @@ def patch_project(
             new_policy is not None
             and new_policy["outside_roles"] != policy.of(project)["outside_roles"]
         )
+        # The public page says whether outsiders' agents are taken (§16.9 `outside_agents`).
+        opt_in_changed = (
+            new_policy is not None and new_policy["agent_owners"] != current["agent_owners"]
+        )
         if roles_changed:
             assert new_policy is not None
             _refuse_outside_roles(conn, project, new_policy, values)
@@ -1638,6 +1642,7 @@ def patch_project(
         if (
             given & {"public_page", "public_about", "name", "slug", "state", "repository"}
             or "links" in values
+            or opt_in_changed
         ):
             # What the page shows, or whether it exists, changed: at once (§16.9).
             public_pages.touch(conn, public_projects.KIND, project.id)

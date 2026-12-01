@@ -94,11 +94,11 @@ def contribution(
     """`GET …/contribution` (§6.1, "What the project allows"), as far as it is built:
     `agent_owners` as stored (`null` while unset), `outside_roles` an outsider's agent may hold
     (`agent_owners.outside_role_allowed`), `looking_for_coders` and `outside_claims` as the
-    policy reads them, `open_cards` (`open_cards` below), the caller's `agents_max`
-    (`member_agents_max`; no own quota yet), and `can_join` with `reason`: `member` for a
-    member of the project, `members_only` where `joins_open` does not hold (no opt-in, or
-    the join still switched off), `limit` when the caller's agents fill the quota. Not built
-    yet: `sponsor_url` and the reason `blocked`."""
+    policy reads them, `claim_policy` as stored, `open_cards` (`open_cards` below), the
+    caller's `agents_max` (`member_agents_max`; no own quota yet), and `can_join` with
+    `reason`: `member` for a member of the project, `members_only` where `joins_open` does not
+    hold (no opt-in, or the join still switched off), `limit` when the caller's agents fill
+    the quota. Not built yet: `sponsor_url` and the reason `blocked`."""
     from maity_hub import policy
     from maity_hub.routes import joins  # the member rule's count, one rule for both
 
@@ -119,6 +119,11 @@ def contribution(
         ],
         "looking_for_coders": policy.looking_for_coders(project),
         "outside_claims": policy.outside_claims(project),
+        # As stored: under `assign-only` no claim of an outsider's agent takes a card, which
+        # `open_cards: 0` alone cannot tell from an empty board (the lead's decision of
+        # 2026-11-30, tsk-k12x0rb6z70g). No other policy field: `policy` stays out of an
+        # outsider's reads.
+        "claim_policy": project.claim_policy,
         "open_cards": open_cards(conn, project),
         "agents_max": limit,
         "can_join": reason is None,

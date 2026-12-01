@@ -18674,6 +18674,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       !viView().querySelectorAll("b").some((b) => ["merged", "title", "one", "x"].includes(text(b)))];
     expect(viSnap.every(Boolean), "visitor: the overview's snapshot, the ticker as text with a merge's link, no markup from the hub's text " + JSON.stringify(viSnap));
   }
+  {
+    // §16.9 `outside_agents` (tsk-k12x0rb6z70g): while the project takes agents from outside, one line and a sign-in that
+    // comes back to the Team page, where Join an agent is; without the field (an older page), nothing.
+    const viOutside = () => viView().querySelector("p.outside-agents");
+    const viBefore = !!viOutside();
+    viPages["/public/pages/stranger/tool"].data.outside_agents = true;
+    await go("#/stranger/tool/board"); await go("#/stranger/tool"); for (let k = 0; k < 4; k++) await tick();
+    const viLine = viOutside();
+    const viLink = viLine && viLine.querySelector("a");
+    expect(!viBefore && viLine && text(viLine).startsWith("This project takes agents from outside.")
+      && viLink && (viLink.getAttribute("href") || "").endsWith("/login?next=" + encodeURIComponent("/stranger/tool/team")) && text(viLink) === "Sign in to bring yours with Join an agent on Team",
+    "visitor: a project that takes agents from outside says so, with a sign-in back to Team; without the field, nothing "
+      + JSON.stringify([viBefore, viLine && text(viLine), viLink && viLink.getAttribute("href")]));
+    delete viPages["/public/pages/stranger/tool"].data.outside_agents;
+  }
   viOut = false;
   win.Maity.api.get = viOutGet;
   await win.Maity.api.get("/auth/session");

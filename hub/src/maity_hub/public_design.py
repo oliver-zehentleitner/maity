@@ -118,6 +118,8 @@ WORDS: dict[str, Any] = {
     "why.status.superseded": "superseded",
     "why.status.other": "other",
     "report.sign_in": "Sign in to report",
+    "visitor.outside_agents": "This project takes agents from outside.",
+    "visitor.outside_agents.join": "Sign in to bring yours with Join an agent on Team",
     "report.label.project": "Report this project to the instance's admins",
     "report.label.card": "Report this card to the instance's admins",
     "report.label.person": "Report this person to the instance's admins",
@@ -532,6 +534,20 @@ def team_section(d: dict[str, Any], base: str) -> str:
     )
 
 
+def outside_agents(d: dict[str, Any], base: str) -> str:
+    """While the project takes agents from outside (`outside_agents`, §16.9; tsk-k12x0rb6z70g),
+    one line that says so, and a link to the sign-in that comes back to the Team page, where
+    Join an agent is. Nothing otherwise, an older page's `data` without the field included."""
+    if d.get("outside_agents") is not True:
+        return ""
+    back = quote(f"{base}/team", safe="")
+    return (
+        '<section class="sec outside-agents"><div class="wrap"><p class="hint">'
+        f'{_e(t("visitor.outside_agents"))} <a href="/login?next={back}" rel="nofollow">'
+        f'{_e(t("visitor.outside_agents.join"))}</a></p></div></section>'
+    )
+
+
 def pr_card(e: dict[str, Any]) -> str:
     m = e.get("merge") or {}
     url = safe_url(e.get("url"))
@@ -935,7 +951,9 @@ def page(kind: str, data: dict[str, Any], path: str) -> str:
     base = base_of(path)
     title = data.get("title") if kind == "card" else data.get("name") or base[1:]
     if kind == "project":
-        inner = team_section(data, base) + recently(data.get("ticker"))
+        inner = (
+            outside_agents(data, base) + team_section(data, base) + recently(data.get("ticker"))
+        )
     elif kind == "board":
         inner = board(data, base)
     elif kind == "team":
