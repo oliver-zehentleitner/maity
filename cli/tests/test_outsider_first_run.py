@@ -464,6 +464,118 @@ def test_task_show_tells_an_outsider_whether_it_may_ask_now(
         assert "  open to outsiders: set on this card\n" in out
 
 
+LEASE = "2026-11-30T19:00:00Z"
+CLAIM: dict[str, Any] = {
+    "holder": "agt-b", "instance": "wqe2", "lease_until": LEASE, "expired": False
+}  # fmt: skip
+HELD: dict[str, Any] = {
+    "id": "tsk-9", "status": "in_progress", "title": "Mine", "open_to_outsiders": True,
+    "claim": CLAIM, "claim_requests": [],
+}  # fmt: skip
+REVIEW: dict[str, Any] = {
+    **HELD, "status": "review", "report": {"reported_by": "agt-b", "reported_instance": "wqe2"},
+}  # fmt: skip
+
+
+def _instance_of(directory: Path, instance: str | None) -> None:
+    data = state.load_state(directory)
+    data.pop("instance", None)
+    if instance is not None:
+        data["instance"] = instance
+    state.save_state(directory, data)
+
+
+@pytest.mark.parametrize("trust", ["member", "outside"])
+@pytest.mark.parametrize(
+    ("card", "instance", "said"),
+    [
+        (HELD, "wqe2", f"you hold it (lease until {LEASE})"),
+        (HELD, None, f"you hold it (lease until {LEASE})"),  # no instance known: the member's
+        ({**HELD, "claim": {**CLAIM, "instance": None}}, "wqe2",
+         f"you hold it (lease until {LEASE})"),
+        ({**HELD, "claim": {**CLAIM, "expired": True}}, "wqe2",
+         f"you hold it (lease until {LEASE}, expired)"),
+        ({**HELD, "claim": {"holder": "agt-b", "instance": "wqe2"}}, "wqe2", "you hold it"),
+        (REVIEW, "wqe2", "you reported it; it is in review"),
+        # An unknown instance on either side may be a sibling's report: holder wording (A3022).
+        (REVIEW, None, "you hold it; it is in review"),
+        ({**REVIEW, "report": {"reported_by": "agt-b", "reported_instance": None}}, "wqe2",
+         "you hold it; it is in review"),
+        ({**REVIEW, "report": {"reported_by": "agt-b", "reported_instance": None}}, None,
+         "you hold it; it is in review"),
+        # After a takeover the report and the review stay; the holder is another (A3022).
+        ({**REVIEW, "report": {"reported_by": "agt-h", "reported_instance": "wqe2"}}, "wqe2",
+         "you hold it; it is in review"),
+        ({**REVIEW, "report": {"reported_by": "agt-b", "reported_instance": "k7mq"}}, "wqe2",
+         "you hold it; it is in review"),
+        ({**REVIEW, "report": {"summary": "no author"}}, "wqe2", "you hold it; it is in review"),
+        ({**REVIEW, "report": None}, "wqe2", "you hold it; it is in review"),
+        (HELD, "k7mq", "agt-b#wqe2, another instance of this agent, holds it"),
+    ],
+)  # fmt: skip
+def test_task_show_tells_the_holder_it_holds_the_card_or_reported_it(
+    joined: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    trust: str,
+    card: dict[str, Any],
+    instance: str | None,
+    said: str,
+) -> None:
+    """Stranger run 2, finding 4 (tsk-ke41jjxn3v87): its own card said `not open to you to
+    claim now: it is in_progress, not open`. A member and an outsider read the same line."""
+    _instance_of(joined, instance)
+    _last_resume(joined, trust)
+    _show(fake, card, PER_CARD)
+    assert cli.main(["task", "show", card["id"]]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert f"  for you: {said}\n" in out
+    assert "not open to you" not in out and "may ask" not in out
+    assert out.count("for you:") == 1
+
+
+@pytest.mark.parametrize(
+    ("card", "said"),
+    [
+        ({**HELD, "claim": {**CLAIM, "holder": "agt-h"}},
+         "not open to you to claim now: it is in_progress, not open"),
+        ({**HELD, "status": "review", "claim": {**CLAIM, "holder": "agt-h"}},
+         "not open to you to claim now: it is review, not open"),
+        (GATED[0], "not open to you to claim now: agt-h holds it"),
+        (GATED[4], "you may ask to claim it now: `maity claim tsk-8` files a claim request the "
+         "project confirms"),
+    ],
+)  # fmt: skip
+def test_task_show_of_a_card_another_holds_or_open_stays_for_an_outsider(
+    joined: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    card: dict[str, Any],
+    said: str,
+) -> None:
+    _instance_of(joined, "wqe2")
+    _last_resume(joined, "outside")
+    _show(fake, card, PER_CARD)
+    assert cli.main(["task", "show", card["id"]]) == cli.EXIT_OK
+    assert f"  for you: {said}\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "card",
+    [{**HELD, "claim": {**CLAIM, "holder": "agt-h"}}, GATED[4]],
+)
+def test_task_show_of_a_card_another_holds_or_open_says_nothing_for_a_member(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str], card: dict[str, Any]
+) -> None:
+    _instance_of(joined, "wqe2")
+    _show(fake, card, None)
+    assert cli.main(["task", "show", card["id"]]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "for you:" not in out
+    if card["claim"]:
+        assert "  held by: agt-h\n" in out
+
+
 def test_task_show_of_a_card_not_open_to_outsiders_says_nothing_of_it(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:

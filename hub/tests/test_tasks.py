@@ -38,6 +38,7 @@ TASK_KEYS = {
     "related",
     "children",
     "blocked_by_request",
+    "status_before_block",  # §6.4: null unless blocked
     "ktw_ref",
     "jour_fixe",
     "report",

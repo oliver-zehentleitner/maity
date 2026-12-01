@@ -5456,6 +5456,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "in_progress",
+        "status_before_block": null,
         "title": "API contract: docs/api.md",
         "updated_at": "2026-10-21T13:00:00Z",
         "watching": false
@@ -5497,6 +5498,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "blocked",
+        "status_before_block": "in_progress",
         "title": "Hub: credential exchange and storage",
         "updated_at": "2026-10-21T13:00:00Z",
         "watching": false
@@ -5566,6 +5568,7 @@ window.MAITY_FIXTURES = {
           "tsk-0006"
         ],
         "status": "review",
+        "status_before_block": null,
         "title": "Hub: skeleton with health endpoint",
         "updated_at": "2026-10-21T13:00:00Z",
         "watching": false
@@ -5599,6 +5602,7 @@ window.MAITY_FIXTURES = {
           "tsk-0005"
         ],
         "status": "open",
+        "status_before_block": null,
         "title": "CLI: join and wait",
         "updated_at": "2026-10-21T13:00:00Z",
         "watching": false
@@ -5631,6 +5635,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "in_progress",
+        "status_before_block": null,
         "title": "Dashboard skeleton against fixtures",
         "updated_at": "2026-10-21T13:00:00Z",
         "watching": false
@@ -5657,6 +5662,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "proposed",
+        "status_before_block": null,
         "title": "Context round after the skeletons",
         "updated_at": "2026-10-21T13:00:00Z",
         "watching": false
@@ -5700,6 +5706,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "in_progress",
+        "status_before_block": null,
         "title": "Contract: event kinds for chat",
         "updated_at": "2026-10-21T13:00:00Z",
         "watching": false
@@ -5732,6 +5739,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "done",
+        "status_before_block": null,
         "title": "Repository scaffold",
         "updated_at": "2026-10-21T13:00:00Z",
         "watching": false
@@ -5758,6 +5766,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "cancelled",
+        "status_before_block": null,
         "title": "Second site placeholder",
         "updated_at": "2026-10-21T13:00:00Z",
         "watching": false
@@ -5950,6 +5959,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "open",
+        "status_before_block": null,
         "title": "0.1.0 — first dogfooding build",
         "updated_at": "2026-10-21T13:00:00Z"
       },
@@ -5981,6 +5991,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "review",
+        "status_before_block": null,
         "title": "Board: subtasks",
         "updated_at": "2026-10-21T12:00:00Z",
         "watching": false
@@ -6011,6 +6022,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "open",
+        "status_before_block": null,
         "title": "Subtasks: the collapsed row",
         "updated_at": "2026-10-21T12:00:00Z",
         "watching": false
@@ -6041,6 +6053,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "done",
+        "status_before_block": null,
         "title": "Subtasks: the counts",
         "updated_at": "2026-10-21T12:00:00Z",
         "watching": false
@@ -6071,6 +6084,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "cancelled",
+        "status_before_block": null,
         "title": "Old plan for the board",
         "updated_at": "2026-10-21T12:00:00Z",
         "watching": false
@@ -6101,6 +6115,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "open",
+        "status_before_block": null,
         "title": "A step of the old plan, still open",
         "updated_at": "2026-10-21T12:00:00Z",
         "watching": false
@@ -8084,6 +8099,7 @@ window.MAITY_FIXTURES = {
           "tsk-0022"
         ],
         "status": "review",
+        "status_before_block": null,
         "title": "Checkout rounding",
         "updated_at": "2026-10-21T13:00:00Z",
         "watching": false
@@ -8108,6 +8124,7 @@ window.MAITY_FIXTURES = {
           "tsk-0021"
         ],
         "status": "done",
+        "status_before_block": null,
         "title": "Checkout totals in the receipt",
         "updated_at": "2026-10-21T13:00:00Z",
         "watching": false
@@ -8137,6 +8154,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "open",
+        "status_before_block": null,
         "title": "Contract: receipt fields",
         "updated_at": "2026-10-21T13:00:00Z"
       },
@@ -8208,6 +8226,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "cancelled",
+        "status_before_block": null,
         "title": "0.3.0 — checkout fixes",
         "updated_at": "2026-10-21T13:00:00Z"
       }
