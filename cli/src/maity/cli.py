@@ -267,7 +267,18 @@ class Session:
             raise state.StateError(
                 "this clone holds a credential but no hub URL; run `maity resume --hub <url>`"
             )
+        # The credential's generation: what `save` and `stored_packet` compare, so a command
+        # whose directory a join gave to a newer identity meanwhile writes and reads nothing
+        # of that identity's (review A3019 of #2324). Taken before the read and checked after
+        # it, so the key and the generation are of the same bytes.
+        self.fingerprint = state.credential_fingerprint(self.dir)
         key = sign.signing_key(state.read_credential(self.dir))
+        if state.credential_fingerprint(self.dir) != self.fingerprint:
+            raise state.StateError(
+                f"{state.credential_path(self.dir)} changed while it was read (a join "
+                "replaced it); run the command again"
+            )
+        self.guarded = True
         self.client = ProjectClient(
             hub.hub_base(stored), key, on_request=Session.on_request, moved=self._moved
         )
@@ -294,6 +305,7 @@ class Session:
         self = cls.__new__(cls)
         self.dir = root / ".git" / "maity"
         self.data = data
+        self.fingerprint, self.guarded = None, False  # read by descriptor: no path to compare
         self.client = ProjectClient(
             hub.hub_base(stored), sign.signing_key(credential), on_request=Session.on_request
         )
@@ -376,8 +388,40 @@ class Session:
         _err(f"project is now {onboarding.inline(now)}; continuing there")
         return new + path[len(old) :]
 
-    def save(self) -> None:
-        state.save_state(self.dir, self.data)
+    def save(self, packet: dict[str, Any] | None = None) -> bool:
+        """Write `state.json`, and `packet` as LAST_PACKET bound to this credential, only while
+        the directory still holds the credential this command started with: under the
+        directory's join lock (`state.join_lock`, never held across a call), so a join cannot
+        replace the credential between the comparison and the writes. A changed credential
+        (a join gave the directory to a newer identity) drops both writes, says so once, and
+        returns False: this command's state is the old identity's (review A3019 of #2324)."""
+        if not self.guarded:
+            state.save_state(self.dir, self.data)
+            return True
+        with state.join_lock(self.dir):
+            if state.credential_fingerprint(self.dir) != self.fingerprint:
+                if not getattr(self, "dropped", False):
+                    self.dropped = True
+                    _err(
+                        f"{self.dir} now holds another credential (a join replaced it during "
+                        "this command): this command's state was not written there"
+                    )
+                return False
+            state.save_state(self.dir, self.data)
+            if packet is not None:
+                bound = {**packet, PACKET_CREDENTIAL: self.fingerprint}
+                state.save_state(self.dir, bound, name=LAST_PACKET)
+        return True
+
+    def stored_packet(self) -> dict[str, Any]:
+        """The packet the last resume stored, when it was stored under this credential; empty
+        otherwise (none, an older CLI's without a credential mark, or another identity's that a
+        failed removal left behind), as when there is none."""
+        data = state.load_state(self.dir, name=LAST_PACKET)
+        mark = data.pop(PACKET_CREDENTIAL, None)
+        if self.guarded and (mark is None or mark != self.fingerprint):
+            return {}
+        return data
 
 
 SUPERVISOR = re.compile(r"maity-runner/[A-Za-z0-9.+_-]{1,64}", re.ASCII)
@@ -491,9 +535,9 @@ def _resume(session: Session, args: argparse.Namespace, first: bool = False) -> 
         onboarding.get(packet, "keep_the_why", "commitment") == "required"
     )
     session.data["board_empty"] = board_empty  # the board check `--full` cannot repeat
-    session.save()
-    # What `--full` renders again without a second resume, which would open another session.
-    state.save_state(session.dir, packet, name=LAST_PACKET)
+    # With the packet `--full` renders again without a second resume, which would open another
+    # session; both only while the directory still holds this credential (Session.save).
+    session.save(packet)
     model_after = session.data.get("model")
     if text is None:
         _print_json(packet)
@@ -611,7 +655,16 @@ def cmd_join(args: argparse.Namespace) -> int:
         path = state.rescue_credential(result.credential)
         _err(f"{directory} refused the credential after the exchange ({exc}); kept it in {path}")
         directory = path.parent
-        _keep_state(directory, base, result, replaced=False)
+        try:
+            _keep_state(directory, base, result, replaced=False)
+        except (state.StateError, OSError) as kept:
+            # The credential is kept; without state.json a resume needs the hub named once.
+            _err(
+                f"the state of {directory} could not be written ({kept}). To use this "
+                f"credential: `{state.state_dir_line(directory)}`, then `maity resume --hub "
+                f"{onboarding.inline(base)}`"
+            )
+            return EXIT_ERROR
     derived = derived or directory != chosen  # the export line below names where it went
     print(
         f"joined {onboarding.inline(result.project)} as {onboarding.inline(result.member_id)}; "
@@ -665,7 +718,7 @@ def cmd_join(args: argparse.Namespace) -> int:
                 # the way a harness reads both, stdout is buffered and would come after them.
                 # On every way out, so a resume that fails after printing keeps the order too.
                 sys.stdout.flush()
-            _chat_note(state.load_state(session.dir, name=LAST_PACKET))
+            _chat_note(session.stored_packet())
         except hub.HubError as exc:
             _err(
                 f"joined, but the first resume failed: {exc}; run `maity resume`. "
@@ -792,11 +845,19 @@ def _store_joined(
 
 def _keep_state(directory: Path, base: str, result: hub.JoinResult, replaced: bool) -> None:
     """`state.json` for the new credential; after a replacement, without the revoked
-    identity's last packet and outage, which are none of this one's."""
+    identity's last packet and outage, which are none of this one's. A removal that fails is
+    said with the path and keeps the join: the packet is read only under the credential it
+    was stored with (`Session.stored_packet`), and the outage clock goes stale on its own
+    (review A3019 of #2324)."""
     if replaced:
         for name in (LAST_PACKET, OUTAGE_FILE):
-            with contextlib.suppress(OSError):
+            try:
                 (directory / name).unlink(missing_ok=True)
+            except OSError as exc:
+                _err(
+                    f"could not remove the revoked identity's {directory / name} ({exc}); "
+                    "delete it by hand. The new identity does not read it"
+                )
     state.save_state(
         directory,
         {
@@ -899,6 +960,9 @@ def _identity_dir(url: str, target: str, outside: Exception) -> Path:
 
 
 LAST_PACKET = "last-resume.json"
+# The key in LAST_PACKET naming the credential it was stored under (`Session.save`); never
+# shown: `Session.stored_packet` takes it out.
+PACKET_CREDENTIAL = "maity_credential_sha256"
 
 
 def _own_only(command: str) -> None:
@@ -916,7 +980,7 @@ def cmd_resume(args: argparse.Namespace) -> int:
     without one it resumes as usual and prints in full."""
     _own_only("resume")
     session = Session(args.hub)
-    stored = state.load_state(session.dir, name=LAST_PACKET) if args.full else {}
+    stored = session.stored_packet() if args.full else {}
     if not stored:
         return _resume(session, args)
     if args.json:
@@ -3211,7 +3275,7 @@ OUTSIDE_MESSAGES = (
 
 def _outside(session: Session) -> bool:
     """Whether the last resume showed this agent with trust `outside` (§2.3, "Outside")."""
-    packet = state.load_state(session.dir, name=LAST_PACKET)
+    packet = session.stored_packet()
     return bool(onboarding.get(packet, "membership", "trust") == "outside")
 
 

@@ -12,6 +12,13 @@
   second suffix; when the hub names the taken directory's own instance again, the new credential
   is rescued. A `MAITY_STATE_DIR` naming any other directory is never asked about
   (tsk-1cqakrbqsg61).
+- cli: the packet `maity resume --full` shows offline is read only under the credential it was
+  stored with, and a command writes `state.json` and that packet only while its directory still
+  holds the credential it started with (under the join lock), so after a replacement nothing of
+  the revoked identity is shown or written back; a packet stored by an earlier version is ignored
+  once, and `resume --full` then resumes live. A replaced identity's file the join cannot remove
+  is named; when a rescued credential's state cannot be written, the line names the directory
+  and `maity resume --hub` (tsk-1cqakrbqsg61).
 
 ### Added
 

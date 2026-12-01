@@ -107,9 +107,11 @@ named. A message body in the events and an answer's text are cut at 5
 lines or 200 characters, with the usual pointer; requests, the ones to
 answer with their `summary` included, stay whole. Every resume
 stores the packet it received in the state directory (`last-resume.json`,
-0600, overwritten each time); `maity resume --full` renders that packet
-in full without calling the hub, since a second resume would open
-another session. Its first line, `Stored packet of the resume at
+0600, overwritten each time, marked with the credential it was stored
+under); `maity resume --full` renders that packet in full without
+calling the hub, since a second resume would open another session. A
+packet of another credential (a replaced identity's, or one an earlier
+version stored) counts as none. Its first line, `Stored packet of the resume at
 <started_at>; run maity resume for what changed since.`, keeps an old
 `Next:` from being taken as current; the resume's board check for
 an admin is kept beside it, so the same line shows. Without a stored

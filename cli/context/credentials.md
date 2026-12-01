@@ -402,7 +402,7 @@ directory.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** stranger run 2, finding 5 (seq 252555), on the card tsk-1cqakrbqsg61, which offered a takeover of the revoked directory and a pointer from the revoked error and asked for a choice; `docs/api.md` §10 ("A revoked credential answers `credential_revoked` (401) on every call") and the error table of §1 (revoked is reported only after the caller proved possession); reviews of #2324 (9bnr, the race across the exchange, reproduced; A3011, the exported directory) and the project lead's decision on the exported directory (seq 252831)
+**Source:** stranger run 2, finding 5 (seq 252555), on the card tsk-1cqakrbqsg61, which offered a takeover of the revoked directory and a pointer from the revoked error and asked for a choice; `docs/api.md` §10 ("A revoked credential answers `credential_revoked` (401) on every call") and the error table of §1 (revoked is reported only after the caller proved possession); reviews of #2324 (9bnr, the race across the exchange, reproduced; A3011, the exported directory; A3019, the replaced identity's cached packet and late writes) and the project lead's decision on the exported directory (seq 252831)
 **Revisit when:** the hub can bring back a revoked credential, a cheaper or more exact check than `GET /me` names a credential's revocation, or the CLI keeps several instances in one state directory
 **See:** credentials.md#another-instance-of-an-agent-joined-outside-a-clone-gets-handleinstance-beside-the-first — bb201120-1f26-456e-ad30-2d483d4d921d — as of 2026-12-01
 **See:** credentials.md#outside-a-clone-the-refusal-names-the-joined-directory-no-command-takes-it-on-its-own — c5f18239-8210-45ab-9488-418fb5bf6cb4 — as of 2026-12-01
@@ -524,6 +524,43 @@ rescued; review 9bnr of #2324, round 2).
   and the credential file is what gets overwritten.
 - Failing the join on a change: the code is spent by then, so refusing
   would lose this credential too; the sibling keeps both.
+
+**What the replaced identity leaves behind:** dropping the old
+`last-resume.json` was not enough (review A3019 of #2324). The removal
+swallowed every error, so a packet it could not remove stayed, and an
+offline `resume --full` served the revoked identity's briefing to the
+new one; and a command of the old identity whose call returned just
+before the revoke and the replacement wrote its `state.json` and packet
+back over the new identity's. So everything a command keeps per identity
+is bound to the credential's generation, the same SHA-256 of the
+credential file the join compares (`state.credential_fingerprint`).
+`Session` takes it before reading the credential and checks it again
+after. `Session.save` writes `state.json`, and the packet, only under
+the directory's join lock and only while the directory still holds that
+credential; otherwise it drops the writes and says so once. The packet
+carries the generation it was stored under, and every reader takes it
+only under the same generation. A failed removal is said with the path
+and the join goes on, since nothing reads the stale file any more. When
+the rescue directory's `state.json` cannot be written after the
+exchange, the line names the directory and `maity resume --hub`, so the
+spent code's credential stays usable. `outage.json` is not bound: it
+holds only times of the hub's reachability, and it goes stale on its own.
+A packet written before this change carries no generation and is
+ignored once (`resume --full` then resumes live, as with no packet).
+
+**Rejected alternatives for the leftovers:**
+- Failing the join when the packet cannot be removed: the code is spent
+  by then, and the join already stored a working credential; with reads
+  bound to the generation, the file is harmless.
+- Binding to the `credential_id` in `state.json`: the stale writer is
+  the one that writes `state.json`, so it would vouch for itself; the
+  credential file is what the replacement changes.
+- Taking packets with no generation mark as valid: a file an older CLI
+  left behind, or one it writes without a lock, would be served again.
+  Ignoring it costs one live resume after the upgrade.
+- Guarding only `_resume`: every `Session.save` after a call (a
+  `wait`'s cursor, a project rename) writes the whole `state.json` it
+  read at the start, so the guard sits in `Session.save`.
 
 **Rejected alternatives:**
 - Only (b): the stranger would still have to change the

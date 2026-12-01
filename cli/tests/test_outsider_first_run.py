@@ -533,6 +533,177 @@ def test_an_exported_instance_directory_taken_meanwhile_gets_a_single_suffix_sib
     assert cli._named_like_derived(sibling, target, hub.join_target(target))
 
 
+# The re-join's credential: other bytes than the revoked one (the fake hub's exchange always
+# answers the same credential, a real hub a new one).
+NEWER = "mty1.crd-b-0009.0123456789abcdef0123456789abcdef"
+NEWER_STATE = {"hub": "", "project": "maity", "member_id": "agt-b", "credential_id": "crd-b-0009"}
+
+
+def _lock_free(directory: Path) -> bool:
+    """Whether nobody holds `directory`'s join lock right now (asked without waiting)."""
+    import fcntl
+
+    fd = os.open(directory / state.JOIN_LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    else:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return True
+    finally:
+        os.close(fd)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="flock: POSIX; msvcrt.locking on Windows")
+def test_a_replacement_whose_packet_removal_fails_says_so_and_never_serves_the_old_packet(
+    outside: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review A3019 of #2324, P1: the revoked identity's packet stayed when its removal
+    failed (silently), and an offline `resume --full` served it to the new identity. The
+    failure is said with the path, and the packet is read only under its own credential."""
+    import dataclasses
+
+    directory = _first_join(outside, fake, monkeypatch)
+    monkeypatch.setenv("MAITY_STATE_DIR", str(directory))
+    assert cli.main(["resume"]) == cli.EXIT_OK  # the old identity's packet, stored
+    assert (directory / cli.LAST_PACKET).is_file()
+    monkeypatch.delenv("MAITY_STATE_DIR")
+    free: list[bool] = []
+
+    def revoked(seen: fakehub.Seen) -> tuple[Any, ...]:
+        free.append(_lock_free(directory))  # no lock across the check's call
+        return _revoked(seen)
+
+    fake.routes[("GET", "/api/v1/me")] = revoked
+    exchange = hub.exchange
+
+    def newer(*args: Any, **kwargs: Any) -> Any:
+        free.append(_lock_free(directory))  # nor across the exchange
+        return dataclasses.replace(exchange(*args, **kwargs), credential=state.Secret(NEWER))
+
+    monkeypatch.setattr(hub, "exchange", newer)
+    unlink = Path.unlink
+
+    def refused(self: Path, missing_ok: bool = False) -> None:
+        if self.name == cli.LAST_PACKET:
+            raise PermissionError(13, "Permission denied", str(self))
+        unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", refused)
+    capsys.readouterr()
+    line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
+    assert cli.main(line) == cli.EXIT_OK
+    err = capsys.readouterr().err
+    assert free == [True, True]
+    assert state.credential_path(directory).read_text() == NEWER
+    assert f"could not remove the revoked identity's {directory / cli.LAST_PACKET}" in err
+    assert (directory / cli.LAST_PACKET).is_file()  # left behind, as the removal failed
+    monkeypatch.setenv("MAITY_STATE_DIR", str(directory))
+    calls = len(fake.seen)
+    cli.main(["resume", "--full"])  # the fake hub does not know NEWER: the live resume fails
+    out = capsys.readouterr().out
+    assert "Stored packet" not in out
+    assert [s for s in fake.seen[calls:] if s.path == "/api/v1/me/resume"]  # went live
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="flock: POSIX; msvcrt.locking on Windows")
+def test_a_resume_of_the_replaced_identity_writes_nothing_back(
+    outside: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review A3019 of #2324, P1: a resume whose call returned before a join replaced its
+    directory wrote the old identity's state.json and packet over the new identity's. The
+    writes are dropped and said; the join's lock is free during the call."""
+    directory = _first_join(outside, fake, monkeypatch)
+    monkeypatch.setenv("MAITY_STATE_DIR", str(directory))
+    newer_state = {**NEWER_STATE, "hub": fake.url}
+    free: list[bool] = []
+
+    def replaced_meanwhile(seen: fakehub.Seen) -> tuple[Any, ...]:
+        free.append(_lock_free(directory))
+        with state.join_lock(directory):  # the re-join, while this resume's answer travels
+            state.write_credential(directory, state.Secret(NEWER))
+            state.save_state(directory, newer_state)
+        return 200, {**packet(), "events": {"after": 0, "items": [], "cursor": 999}}
+
+    fake.routes[("POST", "/api/v1/me/resume")] = replaced_meanwhile
+    capsys.readouterr()
+    assert cli.main(["resume"]) == cli.EXIT_OK
+    err = capsys.readouterr().err
+    assert free == [True]
+    assert f"{directory} now holds another credential" in err
+    assert state.load_state(directory) == newer_state
+    assert not (directory / cli.LAST_PACKET).exists()
+
+
+def test_a_rescue_whose_state_cannot_be_written_names_how_to_use_the_credential(
+    outside: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review A3019 of #2324, P1: when the state cannot be written after the exchange, the
+    spent code's credential is rescued, and the line names where and how to go on with it."""
+    save = state.save_state
+
+    def full(state_dir: Path, data: dict[str, Any], name: str = state.STATE_FILE) -> Path:
+        if name == state.STATE_FILE:
+            raise OSError(28, "No space left on device")
+        return save(state_dir, data, name)
+
+    monkeypatch.setattr(state, "save_state", full)
+    line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
+    assert cli.main(line) == cli.EXIT_ERROR
+    err = capsys.readouterr().err
+    rescued = [p for p in outside.glob("rescued-*") if state.has_credential(p)]
+    assert len(rescued) == 1
+    assert state.credential_path(rescued[0]).read_text() == fakehub.CREDENTIAL
+    assert f"kept it in {state.credential_path(rescued[0])}" in err
+    assert state.state_dir_line(rescued[0]) in err
+    assert f"maity resume --hub {fake.url}" in err
+
+
+def test_an_unchanged_credential_keeps_saving_its_state_packet_and_cursor(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Lotse on the round-3 plan of #2324: the generation check never refuses a directory
+    whose credential is unchanged, for a resume, a repeated resume, and a wait's cursor."""
+    for _ in range(2):
+        assert cli.main(["resume"]) == cli.EXIT_OK
+    assert "another credential" not in capsys.readouterr().err
+    stored = state.load_state(joined, name=cli.LAST_PACKET)
+    assert stored[cli.PACKET_CREDENTIAL] == state.credential_fingerprint(joined)
+    assert state.load_state(joined)["cursor"] == 4231
+    calls = len(fake.seen)
+    assert cli.main(["resume", "--full"]) == cli.EXIT_OK
+    assert len(fake.seen) == calls  # the stored packet, offline
+    assert capsys.readouterr().out.startswith("Stored packet of the last resume")
+    session = cli.Session()
+    cli._save_wait_cursor(session, 4300)  # what `wait` saves after each answer
+    cli._save_wait_cursor(session, 4301)
+    assert state.load_state(joined)["cursor"] == 4301
+    assert "another credential" not in capsys.readouterr().err
+
+
+def test_a_wait_cursor_of_the_replaced_identity_is_dropped(
+    joined: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    session = cli.Session()
+    newer_state = {**NEWER_STATE, "hub": session.data["hub"]}
+    state.write_credential(joined, state.Secret(NEWER))
+    state.save_state(joined, newer_state)
+    cli._save_wait_cursor(session, 4300)
+    cli._save_wait_cursor(session, 4301)
+    assert state.load_state(joined) == newer_state
+    assert capsys.readouterr().err.count("now holds another credential") == 1  # said once
+
+
 def test_a_rejoin_with_the_revoked_directory_still_exported_replaces_it(
     outside: Path,
     fake: fakehub.FakeHub,
@@ -780,7 +951,9 @@ def test_a_presence_outside_the_contract_is_left_out() -> None:
 
 
 def _last_resume(directory: Path, trust: str) -> None:
-    state.save_state(directory, {"membership": {"trust": trust}}, name=cli.LAST_PACKET)
+    mark = state.credential_fingerprint(directory)  # as Session.save binds it
+    data = {"membership": {"trust": trust}, cli.PACKET_CREDENTIAL: mark}
+    state.save_state(directory, data, name=cli.LAST_PACKET)
 
 
 def test_messages_tells_an_outsider_it_gets_none(
