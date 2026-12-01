@@ -413,6 +413,30 @@ statement, not stated.
 switching to betas or release candidates. No reason beyond the decision
 was stated for rejecting them.
 
+## From 0.1.0, Maity is classified Beta, not Alpha and not Production/Stable
+
+**Id:** 8687720e-abdd-4645-befe-58cdf78a1c21
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's decision, request req-e9d0cmsbr2ws, 2026-12-01
+**Revisit when:** a release is to be classified Production/Stable, or the released rules of `docs/api.md` §6.1 change
+**See:** process.md#after-010-the-hub-the-cli-and-the-runner-package-ship-final-versions-only — 3c7cf11d-3633-4476-9862-71440d25c437 — as of 2026-12-01
+
+From 0.1.0 on, Maity's stated maturity is beta: the `maity` and runner
+packages carry `Development Status :: 4 - Beta`, and the contract's
+passages that said "Maity is alpha" now say it is beta and a released
+project, under the released rules (`docs/api.md` §6.1, "Released";
+§1.6). Beta is the stated maturity, not a version form: the releases
+stay final versions with no `b` suffix, as 3c7cf11d decides.
+
+**Reason:** stated by the maintainer as a decision; no reason beyond it
+was given, so why beta rather than either neighbour is unknown.
+
+**Rejected alternatives:** `Development Status :: 3 - Alpha`, the
+classifier up to 0.1.0, and `Development Status :: 5 -
+Production/Stable`. No reason was stated for rejecting either.
+
 ## The CLI's sdist and wheel are built from hashed, pinned tools in a job apart from the checks
 
 **Id:** a8dd1473-5aff-4f32-a3fe-89c0498a208d

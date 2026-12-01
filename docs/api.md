@@ -14539,10 +14539,14 @@ and a webhook delivery to
 `/projects/{slug}/forge/webhook` answer as any path the hub does not
 know, `not_found` (§1.3), the same whether the segment was ever a slug
 or not; a reserved slug (above)
-keeps every such path from reaching a project. Maity is alpha (§16.11):
-there is no frozen old slug, no redirect and no answer of its own for an
-outdated caller. Aliases from a rename or a transfer (above) are not old
-addresses and stay.
+keeps every such path from reaching a project. These forms were removed
+before the first release (§16.11): there is no frozen old slug, no
+redirect and no answer of its own for an outdated caller. From 0.1.0 on
+Maity is beta and a released project, and the released rules hold
+(§6.1, "Released"; §1.6): an interface changes only with versioning and
+a stated transition period, and migrations stay backward compatible.
+Aliases from a rename or a transfer (above) are not old addresses and
+stay.
 
 **Dashboard paths and handles.** The dashboard's address for a project
 is `/{owner}/{slug}` (§16.11), next to its own top-level routes and the
@@ -28825,8 +28829,8 @@ in the mockup", which took the tab back; card tsk-2t7efzj1p8zt).
 `/{handle}/agents` names nothing: it answers `404` with the app shell
 as an address that can never be a page (§16.11), its visitors' route
 `not_found`, and
-there is no redirect to `/{handle}` (alpha, no old addresses kept, as
-for the removed routes of §16.11). The list is shown whatever the
+there is no redirect to `/{handle}` (removed before the first release,
+no old address kept, as for the removed routes of §16.11). The list is shown whatever the
 person's `public_profile`. It lists the person's agent profiles (§6.3)
 that are not deleted and not hidden by moderation (§16.8), as their
 own `public_agents` says. `PATCH /me` (human only) sets it; any other
@@ -29276,10 +29280,13 @@ organisation goes through a report on one of its projects (§16.8,
 
 The maintainer's decision of 2026-10-29 (`context/routing.md`): the
 dashboard is addressed by paths, as a forge is, and a public page has
-one canonical address, the same one a member opens. Maity is alpha, so
-the old forms are removed rather than carried: the hash routes
+one canonical address, the same one a member opens. The old forms were
+removed before the first release rather than carried: the hash routes
 (`/#/…`), `/app`, `/p/…`, `/u/…` and `/s/…` are not served, and no
-redirect or alias leads from them. This section is the one place for
+redirect or alias leads from them. From 0.1.0 on Maity is beta and a
+released project, and the released rules hold (§6.1, "Released"; §1.6):
+an interface changes only with versioning and a stated transition
+period. This section is the one place for
 the rules; the sections that write a dashboard address point here.
 
 **Hub paths.** On the public host the hub answers these itself, as the
