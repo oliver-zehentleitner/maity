@@ -157,3 +157,33 @@ test that could not fail.
 
 **Rejected alternatives:**
 - The reviewers finding the gaps in round one, as before: the extra rounds above.
+
+## The smoke runs on a clock that starts at a fixed moment, not at the day it runs on
+
+**Id:** 3f9c2e71-8b4d-4a6e-9d15-c7e0a2b4f863
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's order of 2026-12-01 after the red web smoke on #2317 and on main 2036918f
+**Revisit when:** a smoke case needs a later "now" than `CLOCK_START`, for example a fixture dated after it; then move `CLOCK_START` forward with the fixtures, never back to the real date
+
+`web/tools/smoke.js` replaces the host `Date`, before the page's scripts load, with one whose
+`now()` and argument-less `new Date()` read `CLOCK_START` plus the real time elapsed since the run
+began. The page reads that `Date` through the vm context, so every window it measures from now (the
+board's and the Overview's 14 closed days, a session younger than an hour, a credential revoked in
+the last 30 days, "yesterday" in chat, relative times) is measured against the same moment on every
+run. A case that sets `Date.now` itself still does so.
+
+**Reason:** the fixtures carry fixed dates and the windows roll with the real clock, so a check
+passed until its fixture's date left a window and then failed on every branch at once. The
+outsider's done card tsk-t003, closed 2026-11-17T09:00Z, left the 14-day window at
+2026-12-01T09:00Z and blocked every web pull request. The clock still moves with the time elapsed,
+so waits, timeouts and "a minute later" cases behave as before.
+
+**Rejected alternatives:**
+- Fixture dates relative to now (`closed_at` computed when the fixture loads): it fixes only the
+  dates someone thinks of, each the next time one tips over; the fixtures in `js/api.js` are
+  dashboard code under the shell budget; and dates that change on every run break the cases that
+  compare drawn text.
+- A clock pinned around the outsider block alone: the other windows would tip one by one.
+- A clock frozen at one instant: the waits and expiry cases need time to pass.

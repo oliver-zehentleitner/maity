@@ -436,6 +436,7 @@
      "member_agents_max": "number",
      "merged_closes": "string",
      "on_runner_revoke": "string",
+     "outside_claim_requests_open_max": "number",
      "outside_claims": "string",
      "outside_claims_max": "null",
      "outside_roles": {

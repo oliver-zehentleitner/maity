@@ -382,6 +382,9 @@ def _move_card(
         # The substitute's team distribution picks the instance, as on an assignment.
         values.update(assigned_to=sub.id, assigned_instance=_assigned_instance(conn, sub.id))
     conn.execute(update(t.card).where(t.card.c.id == card.id).values(**values))
+    from maity_hub import claim_requests  # claim_requests reaches routes, which read this
+
+    claim_requests.reset(conn, card.id)  # reassigned, or its claim moved, as an `assign` (§6.5)
     _announce_card(conn, project, card.id, actor)
 
 
@@ -520,6 +523,10 @@ def end(conn: Connection, row: Any, actor: Actor | None) -> None:
                 )
         conn.execute(update(t.card).where(t.card.c.id == card.id).values(**values))
         if card.id in returned:
+            if "claim_holder" in values or "assigned_to" in values:
+                from maity_hub import claim_requests  # see `_move_card`
+
+                claim_requests.reset(conn, card.id)  # reassigned, or its claim moved (§6.5)
             _announce_card(conn, project, card.id, actor)
     for request in conn.execute(
         select(t.request)

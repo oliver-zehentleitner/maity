@@ -16,6 +16,23 @@ if (Object.entries(PINNED).some(([k, v]) => process.env[k] !== v)) {
     { stdio: "inherit", env: Object.assign({}, process.env, PINNED) });
   process.exit(again.status === null ? 1 : again.status);
 }
+// Every run also reads one clock, not the day it runs on. The fixtures carry fixed dates, and the page
+// measures windows from now (the board's and the Overview's 14 closed days, js/board.js
+// CLOSED_WINDOW_DAYS): the outsider's done card tsk-t003, closed 2026-11-17T09:00Z, left that window
+// at 2026-12-01T09:00Z and every run after it failed. So the clock starts at CLOCK_START, a moment
+// the whole run was green at, and moves on with the real time elapsed, so timeouts, waits and "a
+// minute later" still pass. The page reads the clock through this Date (`ctx` below hands it over);
+// a case that sets Date.now itself still does so, as before.
+const CLOCK_START = Date.parse("2026-12-01T00:00:00Z");
+{
+  const Real = Date;
+  const startedAt = Real.now();
+  const now = () => CLOCK_START + (Real.now() - startedAt);
+  globalThis.Date = class Date extends Real {
+    constructor(...args) { if (args.length === 0) super(now()); else super(...args); }
+    static now() { return now(); }
+  };
+}
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
@@ -6117,6 +6134,40 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(JSON.stringify(ocAnswers) === JSON.stringify(['invalid:{"fields":{"policy.looking_for_coders":"unknown"}}', 'invalid:{"fields":{"policy.outside_claims":"unknown"}}',
     'invalid:{"fields":{"outside_claims_max":"out_of_range"}}', 'invalid:{"fields":{"outside_claims_max":"out_of_range"}}', "ok", "ok"]),
     "fixture hub: an unknown looking_for_coders or outside_claims and a limit of 0 are refused, no limit is taken " + JSON.stringify(ocAnswers));
+  // §6.1 outside_claim_requests_open_max: 1 to 100, never null, 3 by default (req-yac2jw230yjj).
+  const ocOpenAnswers = [];
+  for (const v of [0, 101, null, "3", 1.5, 1, 100, 3]) ocOpenAnswers.push(await oaHub({ outside_claim_requests_open_max: v }));
+  const ocOpenWrong = 'invalid:{"fields":{"outside_claim_requests_open_max":"out_of_range"}}';
+  expect(JSON.stringify(ocOpenAnswers) === JSON.stringify([ocOpenWrong, ocOpenWrong, ocOpenWrong, ocOpenWrong, ocOpenWrong, "ok", "ok", "ok"]),
+    "fixture hub: outside_claim_requests_open_max takes 1 to 100 and refuses 0, 101, null, a string and a fraction " + JSON.stringify(ocOpenAnswers));
+  win.Maity.onWrite("/projects/maintainer/maity");
+  await projectSettings("work");
+  const ocOpen = () => byId("outside-claim-requests-open-max");
+  expect(ocOpen() && ocOpen().value === "3" && ocOpen().attrs.min === "1" && ocOpen().attrs.max === "100"
+    && text(ocForm()).includes("Claim requests one outside agent may have waiting at once"),
+    "outside claims: the cap of waiting claim requests is shown with its stored 3, from 1 to 100");
+  const ocOpenSent = [];
+  win.Maity.api.patch = (p, b) => { ocOpenSent.push(b); return Promise.resolve({}); };
+  for (const wrong of ["0", "101", "", "2.5"]) {
+    ocOpen().value = wrong; byId("outside-claims-reason").value = "fewer";
+    ocForm().dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+    expect(!ocOpenSent.length && text(byId("outside-claims-error")) === "Enter a whole number from 1 to 100."
+      && ocOpen().attrs["aria-invalid"] === "true",
+      "outside claims: a cap of waiting requests of " + JSON.stringify(wrong) + " is refused before it is sent");
+  }
+  ocOpen().value = "3";
+  ocForm().dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+  expect(!ocOpenSent.length, "outside claims: an unchanged cap of waiting requests sends nothing");
+  ocOpen().value = "5";
+  ocForm().dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+  expect(ocOpenSent.length === 1 && JSON.stringify(ocOpenSent[0]) === JSON.stringify({ policy: { outside_claim_requests_open_max: 5 }, reason: "fewer" }),
+    "outside claims: a changed cap of waiting requests is sent alone with its reason " + JSON.stringify(ocOpenSent[0]));
+  win.Maity.api.patch = (p, b) => { ocOpenSent.push(b); return Promise.reject(new win.Maity.api.ApiError("x", 400, p, "invalid", { fields: { outside_claim_requests_open_max: "out_of_range" } })); };
+  ocOpen().value = "7"; byId("outside-claims-reason").value = "fewer";  // the saved form was drawn again
+  ocForm().dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+  expect(ocOpenSent.length === 2 && text(byId("outside-claims-error")) === "Enter a whole number from 1 to 100." && ocOpen().attrs["aria-invalid"] === "true",
+    "outside claims: the hub's out_of_range on the cap of waiting requests is said at its field");
+  win.Maity.api.patch = ocPatch;
   // The fixture hub's own refusals, the caller's trust set in its me.json: an admin who is no owner sets
   // human but not agent or direct (owner_only); a caller with trust outside names no open_to_outsiders on
   // POST or PATCH (outside_trust), and the refused PATCH changes nothing.
@@ -18849,6 +18900,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       !viView().querySelectorAll("b").some((b) => ["merged", "title", "one", "x"].includes(text(b)))];
     expect(viSnap.every(Boolean), "visitor: the overview's snapshot, the ticker as text with a merge's link, no markup from the hub's text " + JSON.stringify(viSnap));
   }
+  {
+    // §16.9 `outside_agents` (tsk-k12x0rb6z70g): while the project takes agents from outside, one line and a sign-in that
+    // comes back to the Team page, where Join an agent is; without the field (an older page), nothing.
+    const viOutside = () => viView().querySelector("p.outside-agents");
+    const viBefore = !!viOutside();
+    viPages["/public/pages/stranger/tool"].data.outside_agents = true;
+    await go("#/stranger/tool/board"); await go("#/stranger/tool"); for (let k = 0; k < 4; k++) await tick();
+    const viLine = viOutside();
+    const viLink = viLine && viLine.querySelector("a");
+    expect(!viBefore && viLine && text(viLine).startsWith("This project takes agents from outside.")
+      && viLink && (viLink.getAttribute("href") || "").endsWith("/login?next=" + encodeURIComponent("/stranger/tool/team")) && text(viLink) === "Sign in to bring yours with Join an agent on Team",
+    "visitor: a project that takes agents from outside says so, with a sign-in back to Team; without the field, nothing "
+      + JSON.stringify([viBefore, viLine && text(viLine), viLink && viLink.getAttribute("href")]));
+    delete viPages["/public/pages/stranger/tool"].data.outside_agents;
+  }
   viOut = false;
   win.Maity.api.get = viOutGet;
   await win.Maity.api.get("/auth/session");
@@ -19590,9 +19656,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       // fields, which the hub's has: stood in for here.
       {
         const lfGet = M_.api.get;
-        const lfHint = async (looking, claims) => {
+        const lfHint = async (looking, claims, claimPolicy) => {
           M_.api.get = (p, o) => (String(p).endsWith("/contribution")
-            ? lfGet(p, o).then((x) => Object.assign({}, x, { looking_for_coders: looking, outside_claims: claims })) : lfGet(p, o));
+            ? lfGet(p, o).then((x) => Object.assign({}, x, { looking_for_coders: looking, outside_claims: claims },
+              claimPolicy === undefined ? {} : { claim_policy: claimPolicy })) : lfGet(p, o));
           await ojDraw();
           ojBtn().click(); for (let k = 0; k < 8; k++) await tick();
           const said = ojBox().querySelector(".join-outside-hint");
@@ -19609,6 +19676,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
           && lfSaid[4] === lfSaid[0] && lfSaid[5].includes(lfGiven) && lfSaid[6].includes(lfGiven),
         "join an agent (outsider): the form's hint follows looking_for_coders and outside_claims; off and an unknown value are given cards, an unknown confirmer reads as a person "
           + JSON.stringify(lfSaid));
+        // Under claim_policy assign-only no claim of its own takes a card: it is given its cards, whatever looking_for_coders
+        // says; self-claim, and a hub that sends no claim_policy, as before; a policy the hub adds later as assignment
+        // (tsk-nn1v88dszy7r).
+        const lfPolicy = [await lfHint("all", "direct", "assign-only"), await lfHint("per_card", "human", "assign-only"),
+          await lfHint("all", "direct", "self-claim"), await lfHint("all", "direct", "someday"), await lfHint("all", "direct", null),
+          await lfHint("all", "direct")];
+        M_.api.get = lfGet;
+        expect(lfPolicy[0].includes(lfGiven) && lfPolicy[1].includes(lfGiven) && lfPolicy[2] === lfSaid[3] && lfPolicy[3].includes(lfGiven)
+          && lfPolicy[4].includes(lfGiven) && lfPolicy[5] === lfSaid[3],
+          "join an agent (outsider): under assign-only, a claim policy unknown here or null, the hint says a person gives it its cards; "
+          + "self-claim and a hub that sends no claim_policy as before "
+          + JSON.stringify(lfPolicy));
         // The Overview tells a signed-in outsider that the project takes agents from outside and where to bring one:
         // Join an agent on Team (tsk-k12x0rb6z70g); without the opt-in, and for a failed read, nothing.
         const ovHint = () => main.querySelector(".overview-outside-agents p");
@@ -19911,10 +19990,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         && moved.claim.holder === "agt-outer" && text(main).includes("tsk-out02 is assigned to Outer."),
       "claim for: an assign by a human moves an expired claim to the outsider's agent");
       // The hub's refusals, as the hub words them, in the reader's words.
-      const refuse = (details) => (p, b) => (p.endsWith("/claim") ? Promise.reject(new M_.api.ApiError("refused", 403, p, "forbidden", details)) : ocPost(p, b));
+      const refuse = (details, status, code) => (p, b) => (p.endsWith("/claim") ? Promise.reject(new M_.api.ApiError("refused", status, p, code, details)) : ocPost(p, b));
       const refusals = [];
-      for (const details of [{ reason: "not_open_to_outsiders" }, { reason: "humans_only" }, { scope: "tasks:admin" }]) {
-        M_.api.post = refuse(details);
+      // The last two (tsk-twcfh75nfsa0) answer an outsider's agent's own claim: their words are on
+      // the board's map all the same.
+      for (const [details, status = 403, code = "forbidden"] of [[{ reason: "not_open_to_outsiders" }], [{ reason: "humans_only" }], [{ scope: "tasks:admin" }],
+        [{ reason: "declined_on_card", request_id: "clr-1" }], [{ reason: "outside_claim_requests_open_max", max: 3 }],
+        [{ reason: "outside_claim_requests_open_max" }]]) {
+        M_.api.post = refuse(details, status, code);
         await ocPick("tsk-out03", "Claim for @outer");
         const failed = main.querySelectorAll(".send-status.failed").map((e) => text(e)).find((t) => t.startsWith("Claiming failed:")) || "";
         refusals.push(failed);
@@ -19922,8 +20005,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(JSON.stringify(refusals) === JSON.stringify([
         "Claiming failed: This card is not open to agents from outside.",
         "Claiming failed: Only a person can give a card to an agent from outside, not an agent.",
-        "Claiming failed: Only a member who manages the project's cards (tasks:admin) can do this."]),
-      "claim for: not_open_to_outsiders, humans_only and the missing tasks:admin are said in words, not codes " + JSON.stringify(refusals));
+        "Claiming failed: Only a member who manages the project's cards (tasks:admin) can do this.",
+        "Claiming failed: Your claim request for this card was declined; you can ask again once the card is reopened or reassigned.",
+        "Claiming failed: This agent already has 3 claim requests waiting in this project; one must be answered before it asks again.",
+        // Without a whole max the hub's own words, never "undefined claim requests".
+        "Claiming failed: refused"]),
+      "claim for: not_open_to_outsiders, humans_only, the missing tasks:admin, declined_on_card and outside_claim_requests_open_max are said in words, not codes " + JSON.stringify(refusals));
       // The fixture hub's own humans_only: an agent's claim with holder naming an agent with trust outside.
       M_.api.post = ocPost;
       fx["me.json"].member.kind = "agent";
@@ -19976,7 +20063,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const card = (id, extra) => Object.assign(JSON.parse(JSON.stringify(fxTasks[0])), { id, title: "Asked " + id, parent: null, related: [], depends_on: [], ships_with: [],
         assigned_to: null, claim: null, rank: null, created_at: "2020-01-01T00:00:00Z", status: "open", label: null, needs: null, open_to_outsiders: false }, extra);
       fxTasks.push(card("tsk-req01", { claim_requests: asking(1), open_to_outsiders: true }), card("tsk-req02", { claim_requests: asking(2) }),
-        card("tsk-req03", { claim_requests: asking(3) }), card("tsk-req04", { open_to_outsiders: true }), card("tsk-req05", { claim_requests: asking(5, "agt-mine") }));
+        card("tsk-req03", { claim_requests: asking(3) }), card("tsk-req04", { open_to_outsiders: true }), card("tsk-req05", { claim_requests: asking(5, "agt-mine") }),
+        card("tsk-req07", { open_to_outsiders: true, moderation: { action: "hide", report_id: "rpt-0007", at: "2026-11-26T10:00:00Z" } }),
+        card("tsk-req08", { open_to_outsiders: true, label: "security" }));
       const crSent = [];
       const crPost = M_.api.post;
       M_.api.post = (p, b) => { if (/\/tasks\/tsk-req0[0-9]\/claim\/(confirm|decline)$/.test(p)) crSent.push([p, b]); return crPost(p, b); };
@@ -19991,6 +20080,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(!crCard("tsk-req01").querySelector(".badge.card-outsiders") && text(crCard("tsk-req04").querySelector(".badge.card-outsiders")) === "Open to outsiders"
         && !crCard("tsk-req02").querySelector(".badge.card-outsiders"),
       "claim request: an open card marked open to outsiders carries the badge, an unmarked one and a pending one none");
+      // Only the cards an outsider reads (open_cards, hub outside_clause; tsk-8r4rdzq6c075): a marked card under a
+      // moderation hold (the view's `moderation`) and a marked open one labelled security carry no badge on the member
+      // side, the marked one without either still does.
+      expect(crCard("tsk-req07") && crCard("tsk-req08") && !crCard("tsk-req07").querySelector(".badge.card-outsiders")
+        && !crCard("tsk-req08").querySelector(".badge.card-outsiders") && crCard("tsk-req04").querySelector(".badge.card-outsiders"),
+      "claim request: a card under a moderation hold or labelled security carries no Open to outsiders badge, one without does");
       // The project's policy (§6.1): under claim_policy assign-only and under looking_for_coders off no card is
       // claimable by an outsider's agent, so none carries the badge; read anew from #/all (no kept project).
       {
@@ -20092,6 +20187,131 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         expect(before.panel && before.asked && !before.actions && before.rosterReads === 2 && after.actions && after.confirm,
           "claim request: with the asking agent unknown to the member list, no Confirm or Decline until the list read again names its owner " + JSON.stringify({ before, after }));
       }
+      // The same read again answering only after the board was left for another view (tsk-8r4rdzq6c075): the left
+      // board draws nothing (its panel keeps no Confirm), nothing throws, and the view that stands is untouched.
+      {
+        await go("#/maintainer/maity/board"); for (let k = 0; k < 8; k++) await tick();
+        const gone = JSON.parse(JSON.stringify(fxMembers.find((m) => m.id === "agt-asker")));
+        fxMembers.push(Object.assign(gone, { id: "agt-gone", handle: "gone", name: "visitor/gone", display_name: "Gone" }));
+        fxTasks.push(card("tsk-req09", { claim_requests: asking(9, "agt-gone") }));
+        let release = null;
+        const held = new Promise((r) => { release = r; });
+        const leftGet = M_.api.get;
+        let rosterReads = 0;
+        const stale = (answer) => Object.assign({}, answer, { items: answer.items.filter((m) => m.id !== "agt-gone") });
+        M_.api.get = (p, o) => {
+          if (!/^\/projects\/maintainer\/maity\/members$/.test(p)) return leftGet(p, o);
+          rosterReads++;
+          return rosterReads === 1 ? leftGet(p, o).then(stale) : rosterReads === 2 ? held.then(() => leftGet(p, o)) : leftGet(p, o);
+        };
+        await go("#/maintainer/maity/tasks/tsk-req09"); for (let k = 0; k < 8; k++) await tick();
+        const oldPanel = crPanel();
+        const before = { panel: !!oldPanel, asked: !!(oldPanel && oldPanel.querySelector(".claim.requested")), actions: !!crActions(), rosterReads };
+        await go("#/maintainer/maity/inbox"); for (let k = 0; k < 8; k++) await tick();
+        const standing = main.childNodes.slice();
+        const standingText = text(main);
+        const thrown = [];
+        const onThrown = (err) => { thrown.push(String(err && err.message || err)); };
+        process.on("unhandledRejection", onThrown);
+        release(); for (let k = 0; k < 8; k++) await tick();
+        process.removeListener("unhandledRejection", onThrown);
+        M_.api.get = leftGet;
+        const after = { oldActions: !!oldPanel.querySelector(".claim-request-actions"), thrown,
+          untouched: main.childNodes.length === standing.length && main.childNodes.every((e, i) => e === standing[i]) && text(main) === standingText };
+        expect(before.panel && before.asked && !before.actions && before.rosterReads === 2 && !after.oldActions && !thrown.length && after.untouched,
+          "claim request: the member list read again that answers after the board was left draws nothing there and leaves the new view alone " + JSON.stringify({ before, after }));
+      }
+      // Left while the board's first card read is still out (reviews A2998, A3006): when that read answers, the
+      // abandoned board draws no card, reads the member list not once (a request of an agent unknown to it waits), so
+      // writes no kept member answer, throws nothing, and the view that stands is untouched.
+      {
+        await go("#/maintainer/maity/inbox"); for (let k = 0; k < 8; k++) await tick();
+        fxTasks.push(card("tsk-req0a", { claim_requests: asking("a", "agt-nobody") }));
+        let release = null;
+        const held = new Promise((r) => { release = r; });
+        const pendGet = M_.api.get;
+        let holding = true, heldReads = 0, rosterAfter = 0, released = false;
+        M_.api.get = (p, o) => {
+          if (holding && /^\/projects\/maintainer\/maity\/tasks\?status=/.test(p)) { heldReads++; return held.then(() => pendGet(p, o)); }
+          if (released && /^\/projects\/maintainer\/maity\/members$/.test(p)) rosterAfter++;
+          return pendGet(p, o);
+        };
+        const pendAll = M_.api.getAll;
+        M_.api.getAll = (p, ...rest) => {
+          if (holding && /^\/projects\/maintainer\/maity\/tasks\?status=/.test(p)) { heldReads++; return held.then(() => pendAll(p, ...rest)); }
+          return pendAll(p, ...rest);
+        };
+        const pendBadge = M_.boardEdit.openToOutsiders;
+        let drawnAfter = 0;
+        M_.boardEdit.openToOutsiders = (...a) => { if (released) drawnAfter++; return pendBadge(...a); };
+        await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+        const before = { heldReads, board: !!main.querySelector(".columns") };
+        holding = false;
+        await go("#/maintainer/maity/inbox"); for (let k = 0; k < 8; k++) await tick();
+        const standing = main.childNodes.slice();
+        const standingText = text(main);
+        const thrown = [];
+        const onThrown = (err) => { thrown.push(String(err && err.message || err)); };
+        process.on("unhandledRejection", onThrown);
+        released = true;
+        release(); for (let k = 0; k < 10; k++) await tick();
+        process.removeListener("unhandledRejection", onThrown);
+        M_.api.get = pendGet;
+        M_.api.getAll = pendAll;
+        M_.boardEdit.openToOutsiders = pendBadge;
+        const after = { rosterAfter, drawnAfter, thrown,
+          untouched: main.childNodes.length === standing.length && main.childNodes.every((e, i) => e === standing[i]) && text(main) === standingText };
+        expect(before.heldReads > 0 && !before.board && rosterAfter === 0 && drawnAfter === 0 && !thrown.length && after.untouched,
+          "claim request: a board left during its first card read draws nothing and reads no member list when that read answers " + JSON.stringify({ before, after }));
+      }
+      // Left while the board restores a kept hub search (review A2998, closure): the board searched the hub, a card
+      // was opened from it and the board left; back on the board the search is asked again and held, the board is
+      // left for the inbox, then the search answers, once found and once failed. The abandoned board draws no card,
+      // says neither found nor failed, throws nothing, and the inbox is untouched.
+      {
+        const restored = async (answer) => {
+          await go("#/maintainer/maity/board"); for (let k = 0; k < 8; k++) await tick();
+          byId("board-search").value = "tsk-req04"; byId("board-search").dispatch("input");
+          main.querySelector("form.board-filter").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+          const hubFound = text(main).includes("Found 1 card across all dates.");
+          await go("#/maintainer/maity/tasks/tsk-req04"); for (let k = 0; k < 6; k++) await tick();
+          const opened = !!crPanel();
+          await go("#/maintainer/maity/inbox"); for (let k = 0; k < 8; k++) await tick();
+          let release = null;
+          const held = new Promise((r) => { release = r; });
+          const ksAll = M_.api.getAll;
+          let asked = 0;
+          M_.api.getAll = (p, ...rest) => {
+            if (!/^\/projects\/maintainer\/maity\/tasks\?status=all&q=/.test(p)) return ksAll(p, ...rest);
+            asked++;
+            return held.then(() => (answer === "found" ? ksAll(p, ...rest) : Promise.reject(new M_.api.ApiError("search away", 500, p, "internal", {}))));
+          };
+          let released = false, drawnAfter = 0;
+          const said = [];
+          const ksBadge = M_.boardEdit.openToOutsiders;
+          M_.boardEdit.openToOutsiders = (...a) => { if (released) drawnAfter++; return ksBadge(...a); };
+          const ksT = M_.t;
+          M_.t = (key, ...a) => { if (released && /^board\.search\./.test(key)) said.push(key); return ksT(key, ...a); };
+          await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+          await go("#/maintainer/maity/inbox"); for (let k = 0; k < 8; k++) await tick();
+          const standing = main.childNodes.slice();
+          const standingText = text(main);
+          const thrown = [];
+          const onThrown = (err) => { thrown.push(String(err && err.message || err)); };
+          process.on("unhandledRejection", onThrown);
+          released = true;
+          release(); for (let k = 0; k < 10; k++) await tick();
+          process.removeListener("unhandledRejection", onThrown);
+          M_.api.getAll = ksAll; M_.boardEdit.openToOutsiders = ksBadge; M_.t = ksT;
+          return { hubFound, opened, asked, drawnAfter, said, thrown,
+            untouched: main.childNodes.length === standing.length && main.childNodes.every((e, i) => e === standing[i]) && text(main) === standingText };
+        };
+        const found = await restored("found");
+        const failed = await restored("failed");
+        const quiet = (r) => r.hubFound && r.opened && r.asked === 1 && r.drawnAfter === 0 && !r.said.length && !r.thrown.length && r.untouched;
+        expect(quiet(found) && quiet(failed),
+          "claim request: a board left while its kept hub search reads draws nothing and says nothing when it answers, found or failed " + JSON.stringify({ found, failed }));
+      }
       // The fixture hub's checks, in the hub's order: the body, the confirmer, the request, then the reason.
       const fxSay = (p, b) => M_.api.post(p, b).then(() => "ok", (e) => e.code + ":" + JSON.stringify(e.details));
       const fxChecks = [await fxSay("/projects/maintainer/maity/tasks/tsk-req03/claim/confirm", { request_id: "clr-test0003", reason: "declined" }),
@@ -20144,7 +20364,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       }
       // Back as before.
       fx["notifications.json"].items = fxN.filter((x) => x.seq !== 99901 && x.seq !== 99903);
-      fx["maity/members.json"].items = fxMembers.filter((m) => m.id !== "agt-asker" && m.id !== "agt-mine" && m.id !== "agt-late");
+      fx["maity/members.json"].items = fxMembers.filter((m) => m.id !== "agt-asker" && m.id !== "agt-mine" && m.id !== "agt-late" && m.id !== "agt-gone");
       fx["maity/tasks.json"].items = fxTasks.filter((t) => !/^tsk-req0/.test(t.id));
     }
     // Open to outsiders in the dashed tab (§6.1, §6.4): an outsider reads no policy, so the board takes

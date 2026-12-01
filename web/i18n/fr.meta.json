@@ -3095,6 +3095,10 @@
     "en": "d232ab81847962cb",
     "text": "853d332f4bb19228"
   },
+  "cards.refused.declined_on_card": {
+    "en": "392a08468d72b9ec",
+    "text": "34fd9363615e63b8"
+  },
   "cards.refused.dependencies_open": {
     "en": "5dbecb696e153ff0",
     "text": "f41ea11137012c05"
@@ -3134,6 +3138,10 @@
   "cards.refused.objection_open": {
     "en": "ab0a0aa3c84940df",
     "text": "a36f985f43812683"
+  },
+  "cards.refused.outside_claim_requests_open_max": {
+    "en": "c74c00803e6106dd",
+    "text": "eca9b7d685f30381"
   },
   "cards.refused.outside_trust": {
     "en": "8b0aad0293d43b82",
@@ -19142,6 +19150,18 @@
   "settings.onboarding.version": {
     "en": "1a911130bbaf4eb5",
     "text": "1a911130bbaf4eb5"
+  },
+  "settings.outside_claim_requests_open_max.error.out_of_range": {
+    "en": "ecfda8fde751fb8e",
+    "text": "143def8df379facc"
+  },
+  "settings.outside_claim_requests_open_max.hint": {
+    "en": "2c1ffe086de33ec4",
+    "text": "ece3ced96e5b24d4"
+  },
+  "settings.outside_claim_requests_open_max.label": {
+    "en": "2dab20167e52242c",
+    "text": "8e08dc5b3092626d"
   },
   "settings.outside_claims.agent": {
     "en": "ad4ae7159ccc9077",

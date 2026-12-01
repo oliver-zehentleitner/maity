@@ -44,6 +44,9 @@ window.Maity = window.Maity || {};
     // nothing now (the requesting agent's owner included), and a card under an objection hold.
     not_a_confirmer: () => M.t("cards.refused.not_a_confirmer"),
     objection_open: () => M.t("cards.refused.objection_open"),
+    // §6.5 "An outsider's claim": a confirmer declined this agent's request on the card since it
+    // was last reopened or reassigned.
+    declined_on_card: () => M.t("cards.refused.declined_on_card"),
   };
   function forbidden(err) {
     const d = (err.code === "forbidden" && err.details) || null;
@@ -54,6 +57,14 @@ window.Maity = window.Maity || {};
 
   function said(err) {
     if (forbidden(err)) return { message: forbidden(err) };
+    // §6.5: an outsider's agent with as many claim requests waiting as the project's
+    // `outside_claim_requests_open_max` allows.
+    const cap = err.code === "forbidden" && err.details && err.details.reason === "outside_claim_requests_open_max";
+    // The sentence names the number; without a whole `max` the hub's own words stand instead.
+    if (cap && Number.isInteger(err.details.max)) {
+      return { message: M.t("cards.refused.outside_claim_requests_open_max", { max: err.details.max }) };
+    }
+    if (cap && err.message) return { message: err.message };
     // A parent waits for its subtasks (§6.4): the open ones by id.
     const kids = err.code === "dependencies_open" && err.details && err.details.children;
     if (kids && kids.length) {
@@ -307,9 +318,13 @@ window.Maity = window.Maity || {};
   // …/contribution into ctx.outsideContribution: its `looking_for_coders`, and its `open_cards` 0
   // (which `assign-only` gives too) marks none. Without that answer (a failed read) no card is
   // marked: the badge never says a card is open that the hub may not open. The hub decides the
-  // claim; this only marks the card.
+  // claim; this only marks the card. open_cards counts only cards an outsider reads (hub
+  // public_cards.py outside_clause), so neither is marked here: one under a moderation hold (the
+  // card view's `moderation`, §16.8, which a member reads and an outsider never sees) nor an open
+  // one labelled `security` (§16.9).
   function openToOutsiders(ctx, c) {
     if (c.status !== "open" || c.claim || claimRequest(c) || c.kind === "release") return false;
+    if (c.moderation || String(c.label || "").toLowerCase() === "security") return false;
     let looking;
     if (ctx.outsider) {
       const allows = ctx.outsideContribution;

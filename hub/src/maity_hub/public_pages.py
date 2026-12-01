@@ -59,8 +59,9 @@ BY_ADDRESS = Limiter(60, 60, name="public_pages.BY_ADDRESS")
 # row of a later format is never replaced by this process, and a row of an earlier one is
 # rendered again (`refresh`; hub/context/public-pages.md). 2: the project pages in the dashboard's
 # design; 3: the person and agent pages as well; 4: the crumb of a project's page, `owner / slug`,
-# as two links (tsk-d0ktrdakakhp).
-FORMAT = 4
+# as two links (tsk-d0ktrdakakhp); 5: a project's page says when it takes agents from outside
+# (`outside_agents`, tsk-nn1v88dszy7r), so a page stored before the field shows it once rendered.
+FORMAT = 5
 # What `public_page.inputs` holds (hub/src/maity_hub/tables.py).
 INPUTS_LENGTH = 64
 
@@ -501,11 +502,13 @@ def refresh(
     changed is replaced, as is one an earlier version rendered (`FORMAT`); one that is no
     longer rendered is deleted, and so is every page of the target when a later version
     rendered one of them, which this process never replaces. A render that fails takes
-    the target's pages off: nothing stale is served for the sake of a bug. `fresh`: also
-    replaced when only the HTML differs, as after a new version rendering the same inputs
-    (`startup`). Under a lock per target (`_target_lock`), so two processes or threads rendering
-    it together (every pod at its start, a change, the worker and the snapshot thread) write it
-    one after the other, and a takedown waits for a render that read the target before it."""
+    the target's pages off: nothing stale is served for the sake of a bug. A render over
+    `public_pages_render_seconds` is logged and stored like any other, at a start too.
+    `fresh`: also replaced when only the HTML differs, as after a new version rendering the
+    same inputs (`startup`). Under a lock per target (`_target_lock`), so two processes or
+    threads rendering it together (every pod at its start, a change, the worker and the
+    snapshot thread) write it one after the other, and a takedown waits for a render that read
+    the target before it."""
     _target_lock(conn, f"public_page:{kind}:{target_id}")
     existing = {
         row.path: row
@@ -538,17 +541,17 @@ def refresh(
         return
     took = time.monotonic() - started
     if took > hub.public_pages_render_seconds:
-        # A render that runs that long is treated as one that failed: the next one would
-        # take as long again (§16.9).
+        # Logged, and stored like any other render (§16.9): it returned every page, read the
+        # current state under the target's lock, and its cost is spent. Deleting would serve the
+        # app shell, keeping the old page whatever only a render finds taken off since
+        # (hub/context/public-pages.md 5fef8a4f).
         log.warning(
-            "rendering the public pages of %s %s took %.1f s, over the limit of %d s; taken off",
+            "rendering the public pages of %s %s took %.1f s, over the limit of %d s; stored",
             kind,
             target_id,
             took,
             hub.public_pages_render_seconds,
         )
-        remove(conn, kind, target_id)
-        return
     for page in rendered:
         stored = existing.get(page.path)
         inputs = stamped(page.inputs)
