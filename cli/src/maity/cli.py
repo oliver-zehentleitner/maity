@@ -318,14 +318,16 @@ class Session:
     def _refuse_split(self, credential_id: str, stored_hub: str) -> None:
         """Refuse a `state.json` written for another credential than the one beside it: a join
         still writing (a writer without the lock), or one interrupted between the credential
-        and `state.json` (review 9bnr R4 of #2324). By its mark (STATE_CREDENTIAL); without
-        one (an older CLI's state.json, marked at its next save), by the `credential_id` it
-        names against the credential's own id. A state.json naming neither passes, as before.
-        The text names only the directory, never the credential."""
+        and `state.json` (review 9bnr R4 of #2324). By its mark (STATE_CREDENTIAL) and, when
+        it names one, by its `credential_id` against the credential's own id: a mark never
+        vouches for a state.json naming another credential (review A3031 of #2324). Without a
+        mark (an older CLI's state.json, marked at its next save), by the `credential_id`
+        alone. A state.json naming neither passes, as before. The text names only the
+        directory, never the credential."""
         mark = self.data.pop(STATE_CREDENTIAL, None)
         recorded = self.data.get("credential_id")
         if mark is not None:
-            split = mark != self.fingerprint
+            split = mark != self.fingerprint or (recorded is not None and recorded != credential_id)
         else:
             split = isinstance(recorded, str) and recorded != credential_id
         if split:
@@ -917,11 +919,11 @@ def _keep_state(directory: Path, base: str, result: hub.JoinResult, replaced: bo
         "member_id": result.member_id,
         "credential_id": result.credential_id,
     }
-    # Marked with the credential written just before, read back as `Session` reads it, so a
-    # command refuses this state.json beside any other credential (`Session._refuse_split`).
-    fingerprint = state.credential_fingerprint(directory)
-    if fingerprint is not None:
-        data[STATE_CREDENTIAL] = fingerprint
+    # Marked with the credential this join exchanged and wrote, as `Session` fingerprints the
+    # file, never read back: a writer without the lock may have replaced the file meanwhile,
+    # and then the mark names another credential than the file, and a command refuses this
+    # state.json beside it (`Session._refuse_split`, review A3031 of #2324).
+    data[STATE_CREDENTIAL] = state.written_fingerprint(result.credential)
     state.save_state(directory, data)
 
 

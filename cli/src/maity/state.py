@@ -622,12 +622,30 @@ def write_credential(state_dir: Path, value: Secret) -> Path:
     The same file the page-driven join writes with `curl -o` (docs/api.md §3.3), so a curl
     config built from it with `cat` stays valid. Returns the path, never the value.
     """
+    path = credential_path(state_dir)
+    _atomic_write(path, _stored_text(value))
+    return path
+
+
+def _stored_text(value: Secret) -> str:
+    """The text `write_credential` puts in the credential file for `value`."""
     text = value.reveal().strip()
     if not text or any(ch.isspace() for ch in text):
         raise StateError("refusing to store an empty credential or one containing whitespace")
-    path = credential_path(state_dir)
-    _atomic_write(path, text)
-    return path
+    return text
+
+
+def written_fingerprint(value: Secret) -> str:
+    """The fingerprint `credential_fingerprint` reads from the file `write_credential` writes
+    for `value`, taken from `value` itself: a join marks its state.json with the credential it
+    exchanged, never with whatever file a writer without the lock put there meanwhile
+    (review A3031 of #2324). No value is returned, only the digest."""
+    return _fingerprint(_stored_text(value).encode("utf-8"))
+
+
+def _fingerprint(data: bytes) -> str:
+    """The digest of a credential's bytes: one function for a file and for a given value."""
+    return hashlib.sha256(data).hexdigest()
 
 
 JOIN_LOCK_FILE = "join.lock"  # in the state directory; never removed, so never raced over
@@ -761,7 +779,7 @@ def credential_fingerprint(state_dir: Path) -> str | None:
         os.close(fd)
     if len(data) > CREDENTIAL_FINGERPRINT_MAX:
         return None
-    return hashlib.sha256(data).hexdigest()
+    return _fingerprint(data)
 
 
 def _refuse_links(*paths: Path) -> None:

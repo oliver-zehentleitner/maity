@@ -582,7 +582,13 @@ a line that says how to go on (run again; if it stays, delete
 `state.json` and `maity resume --hub`). A `state.json` of an older CLI
 has no mark: it is checked by its `credential_id` against the id inside
 the credential (`mty1.<credential_id>.<secret>`, the id the join stored)
-and marked at its next save; one naming neither passes as before. (2)
+and marked at its next save; one naming neither passes as before. A
+join takes the mark from the credential it exchanged and wrote, never
+from the file read back, which a writer without the lock may have
+replaced meanwhile; and a marked `state.json` that names a
+`credential_id` must name the credential's own too, so a matching mark
+never vouches for another credential's identity (review A3031 of
+#2324). (2)
 `Session` reads the fingerprint, `state.json` and the credential under
 the join lock held for reading (`state.read_lock`), so a lock-aware
 join's two writes are never seen half done. That lock is opened

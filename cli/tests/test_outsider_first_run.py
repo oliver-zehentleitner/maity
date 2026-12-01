@@ -9,6 +9,7 @@ plain directory a clone: they run wherever the suite runs."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import stat
@@ -911,6 +912,55 @@ def test_a_state_json_is_marked_with_its_credential_and_an_older_one_on_its_next
     cli._save_wait_cursor(again, 4300)
     assert state.load_state(joined)["cursor"] == 4300
     assert state.load_state(joined)[cli.STATE_CREDENTIAL] == fingerprint
+
+
+def test_a_matching_mark_never_vouches_for_a_state_json_naming_another_credential(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review A3031 of #2324: a state.json marked with the credential beside it but naming
+    another credential_id is of two joins all the same; refused, nothing sent or written."""
+    hub_url = state.load_state(joined)["hub"]
+    other = {"hub": hub_url, "project": "maity", "member_id": "agt-b"}
+    other["credential_id"] = "crd-b-0009"  # NEWER's, not the credential's here
+    other[STATE_MARK] = state.credential_fingerprint(joined)
+    state.save_state(joined, other)
+    with pytest.raises(state.StateError, match="belong to different joins"):
+        cli.Session()
+    capsys.readouterr()
+    calls = len(fake.seen)
+    assert cli.main(["resume"]) != cli.EXIT_OK
+    assert "belong to different joins" in capsys.readouterr().err
+    assert len(fake.seen) == calls  # nothing sent
+    assert state.load_state(joined) == other
+
+
+def test_a_join_marks_its_state_with_the_credential_it_exchanged_not_the_file_found_after(
+    outside: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review A3031 of #2324: a writer without the lock replaces the credential between the
+    join's credential and its state.json. The mark is the exchanged credential's, so it names
+    another credential than the file, and the next start is refused."""
+    keep = cli._keep_state
+
+    def swapped(directory: Path, *args: Any, **kwargs: Any) -> None:
+        state.write_credential(directory, state.Secret(NEWER))  # takes no lock
+        keep(directory, *args, **kwargs)
+
+    monkeypatch.setattr(cli, "_keep_state", swapped)
+    line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
+    assert cli.main(line) == cli.EXIT_OK
+    directory = outside / state.host_dir(fake.url.removeprefix("http://")) / "agent-b"
+    exchanged = hashlib.sha256(fakehub.CREDENTIAL.encode()).hexdigest()
+    assert state.load_state(directory)[STATE_MARK] == exchanged
+    assert state.credential_fingerprint(directory) != exchanged
+    capsys.readouterr()
+    calls = len(fake.seen)
+    assert cli.main(["resume"]) != cli.EXIT_OK
+    assert f"in {directory} belong to different joins" in capsys.readouterr().err
+    assert len(fake.seen) == calls  # nothing sent
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes")
