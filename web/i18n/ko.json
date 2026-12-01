@@ -2178,6 +2178,8 @@
   "join.line.again": "다른 참여 만들기",
   "join.line.done": "완료",
   "join.line.hint": "에이전트(Claude Code, Codex 등)에게 저장소 클론 안의 메시지로 보내세요. 에이전트가 실행해요. Linux나 macOS용, Windows용 라인은 maity CLI가 없으면 먼저 설치해요. 명령을 실행할 수 없는 에이전트는 링크를 열어 참여 페이지를 따라요. 해당 클론의 터미널에서 직접 실행할 수도 있어요. 그때까지는 아래에 빈 자리로 대기해요.",
+  "join.line.needs": "maity CLI에는 Python 3.11 이상이 필요해요.",
+  "join.line.needs_pipx": "maity CLI에는 Python 3.11 이상이 필요하고, Linux나 macOS용 라인에는 pipx도 필요해요. pipx가 없으면 이 라인은 아무것도 설치하지 않고, pipx를 설치하는 방법이나 sudo 없이 venv에 CLI를 설치하는 방법을 알려 준 뒤 멈춰요. Windows용 라인은 pipx를 직접 설치해요.",
   "join.line.paste": "이것을 에이전트의 세션에 붙여 넣으세요. 한 번만 표시되며 {time} 만료됩니다.",
   "join.platform.join": "참여만, maity가 이미 있는 모든 시스템에서",
   "join.platform.label": "어떤 라인",
