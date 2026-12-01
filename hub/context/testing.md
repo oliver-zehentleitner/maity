@@ -95,11 +95,15 @@ is what such a race exercises.
 **Revisit when:** the placement stops taking `events.lock_project` before the handle's lock, the rename's events stop locking the project through `events.lock_project`, or `tests/concurrency.py` gains a helper that waits for a lock wait in the database
 
 The rename-against-placement test holds the rename after its handle lock
-(`paused` on `handles.announce`) and lets it go only once the placement's
+(a wrapper on `handles.announce`) and lets it go only once the placement's
 `events.lock_project` has returned, seen through a wrapper the test puts on
-that function. Both sides then hold their first lock before either reaches
-for the second, so the database must find the cycle, and the test keeps
-asserting that a retry was logged.
+that function. That wrapper counts only a lock taken on another connection
+than the held rename's, before `go`; and a hold whose ten-second wait
+expires raises before the rename's own `announce` runs, so a rename that was
+never let go cannot take the project's lock and pass for the placement (the
+shared `paused` would run it on after the timeout). Both sides then hold
+their first lock before either reaches for the second, so the database must
+find the cycle, and the test keeps asserting that a retry was logged.
 
 **Reason:** before, the rename was let go once `waiting` saw the placement
 still running after 0.5 s. That also holds for a placement slowed down
@@ -110,7 +114,8 @@ outcome, `retries == []`, after `waiting` had passed), inferred from the
 code; the run itself shows only the empty retry list. The seam is a function
 both the fixed and the unfixed placement call, so without the placement's
 handle lock the test still fails: the placement does not wait, and either
-`waiting` or the outcome check catches it.
+`waiting` or the retry assertion, which comes before the outcome checks,
+catches it.
 
 **Rejected alternatives:**
 - Check only the invariant (one wins, the other `taken`) and assert the

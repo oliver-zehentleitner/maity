@@ -67,6 +67,44 @@ def _no_agent_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(limits, "for_account", for_account)
 
 
+def _held_until_go(
+    monkeypatch: pytest.MonkeyPatch, owner: Any, name: str, timeout: float = FINISH_WITHIN
+) -> tuple[threading.Event, threading.Event, list[Any]]:
+    """`paused` for a call whose first argument is its connection, failing when `go` never
+    comes: an expired wait raises before the original runs, so the held side never goes on
+    to locks of its own the test did not let it take. The list gets each held connection."""
+    reached, go = threading.Event(), threading.Event()
+    held_on: list[Any] = []
+    original = getattr(owner, name)
+
+    def held(conn: Any, *args: Any, **kwargs: Any) -> Any:
+        held_on.append(conn)
+        reached.set()
+        if not go.wait(timeout):
+            raise AssertionError(f"{name} was held {timeout} s and never let go")
+        return original(conn, *args, **kwargs)
+
+    monkeypatch.setattr(owner, name, held)
+    return reached, go, held_on
+
+
+def test_a_held_call_whose_wait_expires_fails_before_it_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The rename test below counts a project lock while the rename is held as the
+    # placement's; a rename that ran on after an expired wait could take one itself.
+    ran: list[Any] = []
+    monkeypatch.setattr(handles, "announce", lambda conn, *rest: ran.append(conn))
+    reached, go, held_on = _held_until_go(monkeypatch, handles, "announce", timeout=0.01)
+    conn: Any = object()
+    with pytest.raises(AssertionError, match="never let go"):
+        handles.announce(conn, None, "subject", None, "old", "new")
+    assert (reached.is_set(), go.is_set(), held_on, ran) == (True, False, [conn], [])
+    go.set()
+    handles.announce(conn, None, "subject", None, "old", "new")
+    assert ran == [conn]
+
+
 def test_a_join_naming_the_handle_waits_for_a_new_profiles_placement_and_finds_it_reserved(
     setup: Setup,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
@@ -155,17 +193,19 @@ def test_a_rename_and_a_new_profiles_placement_of_one_handle_deadlock_and_one_wi
     # a fixed wait: `waiting` alone (still running after 0.5 s) also holds for a slow
     # placement that has not reached the project's lock yet; the rename then takes it first,
     # commits, and no deadlock comes (the likely reading of CI run 46551664855, retries=[]).
-    # With both locks held before `go`, the cycle forms whatever the timing. Nothing else
-    # locks a project between `reached` and `go`: the rename is paused, its own `emit`
-    # reaches `lock_project` only after `go`, and a human's authentication locks none.
+    # With both locks held before `go`, the cycle forms whatever the timing. Only a lock on
+    # another connection than the held rename's counts, and the rename never runs on past an
+    # expired hold (`_held_until_go` raises first), so its own `emit` reaches `lock_project`
+    # only after `go`; a human's authentication locks no project.
     caplog.set_level(logging.WARNING, logger="maity_hub.db")
-    reached, go = paused(monkeypatch, handles, "announce")  # the handle locked, no event yet
+    reached, go, held_on = _held_until_go(monkeypatch, handles, "announce")  # no event yet
     holds_project = threading.Event()
     lock_project = events.lock_project
 
     def placement_locks_project(conn: Any, project_id: str) -> Any:
         row = lock_project(conn, project_id)
-        if reached.is_set() and not go.is_set():  # the placement's, while the rename waits
+        rename = held_on[0] if held_on else None
+        if rename is not None and conn is not rename and not go.is_set():  # the placement's
             holds_project.set()
         return row
 
