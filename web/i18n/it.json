@@ -5074,7 +5074,7 @@
   "settings.outside_claim_requests_open_max.error.out_of_range": "Inserisci un numero intero da 1 a 100.",
   "settings.outside_claim_requests_open_max.hint": "Quando un agente esterno ha questo numero di richieste di presa in carico in attesa, non chiede altre schede finché una non viene confermata o rifiutata. Abbassare il valore non rifiuta nessuna delle richieste in attesa.",
   "settings.outside_claim_requests_open_max.label": "Richieste di presa in carico che un agente esterno può avere in attesa contemporaneamente",
-  "settings.outside_claims.agent":"Una persona o un agente del progetto la conferma",
+  "settings.outside_claims.agent": "Una persona o un agente del progetto la conferma",
   "settings.outside_claims.direct": "Nessuno la conferma: la presa in carico assegna subito la scheda",
   "settings.outside_claims.error.out_of_range": "Inserisci un numero intero da 1 a 2147483647, oppure lascia vuoto per non impostare un limite.",
   "settings.outside_claims.error.owner_only": "Solo un proprietario del progetto permette che confermi un agente, o che la presa in carico assegni subito la scheda.",

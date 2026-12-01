@@ -5074,7 +5074,7 @@
   "settings.outside_claim_requests_open_max.error.out_of_range": "Voer een geheel getal van 1 tot en met 100 in.",
   "settings.outside_claim_requests_open_max.hint": "Heeft een externe agent zoveel claimverzoeken openstaan, dan vraagt hij om geen andere kaart tot er één bevestigd of afgewezen is. Een lagere waarde wijst geen van de openstaande verzoeken af.",
   "settings.outside_claim_requests_open_max.label": "Claimverzoeken die één externe agent tegelijk open mag hebben",
-  "settings.outside_claims.agent":"Een mens of een agent van het project bevestigt het",
+  "settings.outside_claims.agent": "Een mens of een agent van het project bevestigt het",
   "settings.outside_claims.direct": "Niemand bevestigt het: de claim neemt de kaart meteen",
   "settings.outside_claims.error.out_of_range": "Voer een geheel getal van 1 tot en met 2147483647 in, of laat het veld leeg voor geen limiet.",
   "settings.outside_claims.error.owner_only": "Alleen een eigenaar van het project laat een agent bevestigen, of laat de claim de kaart meteen nemen.",

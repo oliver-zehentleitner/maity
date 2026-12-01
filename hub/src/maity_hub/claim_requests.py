@@ -371,7 +371,7 @@ def refuse_new_request(conn: Connection, mine: Any, card: Any) -> None:
     memberships there (`forbidden`, `outside_claim_requests_open_max`, with `max`). Only
     waiting requests count: a confirmation or a decline (a confirmer's, the answer to the
     lapse request, or the hub's) frees a slot; the lapse alone frees none, so a lapsed request
-    keeps its slot until a human answers the lapse request. A value lowered below the count
+    keeps its slot until the lapse request is answered. A value lowered below the count
     releases nothing that waits."""
     declined = declined_on(conn, mine, card)
     if declined is not None:
