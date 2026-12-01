@@ -2933,7 +2933,7 @@ def step_up_with_totp(run: Run, browser) -> tuple[str, int]:
     run.shot(pairing, "second-hub-step-up-runner")
     pairing.locator("#step-up-step_up_required").fill(enrolled["recovery_codes"][0])
     asked.get_by_role("button", name="Confirm", exact=True).click()
-    expect(pairing.locator(".pair-steps")).to_contain_text("maity runner pair")
+    expect(pairing.locator(".pair-steps")).to_contain_text("maity-runner pair")
     expect(pairing.locator("form.step-up")).to_have_count(0)
     pairing_context.close()
     # What the question answers: the first refusal and the wrong code, both expected here.
@@ -5453,12 +5453,12 @@ def pairing_of(line: str) -> tuple[str, str]:
     at = words.index("printf")
     assert words[at + 1] == "%s\\n" and words[at + 3] == "|" and "--code-file" in words, words
     command = next(i for i, w in enumerate(words) if w in ("pair", "install") and i > at)
-    assert words[command - 2 : command] == ["maity", "runner"], words
+    assert words[command - 1] == "maity-runner", words
     return words[command + 1], words[at + 2]
 
 
 def pair_exchange(run: Run, pair_line: str) -> tuple[int, dict, str]:
-    """What `maity runner pair` does on the runner host: the exchange of §15.2."""
+    """What `maity-runner pair` does on the runner host: the exchange of §15.2."""
     url, code = pairing_of(pair_line)
     token = url.rstrip("/").rsplit("/", 1)[-1]
     request = urllib.request.Request(
@@ -5503,14 +5503,14 @@ def runners_step(run: Run, page: Page) -> None:
     expect(page.get_by_label("As a service on Linux (recommended)", exact=True)).to_be_checked()
     expect(service).to_be_visible()
     expect(terminal).to_be_hidden()
-    expect(service).to_contain_text("sudo pipx install --global maity")
+    expect(service).to_contain_text("sudo pipx install --global maity-runner && sudo pipx install --global maity")
     install_line = service.locator("pre.paste-line").nth(3).inner_text()
-    assert install_line.startswith("printf '%s\\n' '") and " | sudo maity runner install " in install_line, install_line
+    assert install_line.startswith("printf '%s\\n' '") and " | sudo maity-runner install " in install_line, install_line
     assert install_line.endswith(" --code-file -"), install_line
     # The check comes after the tool's and the forge's login (review A2144), the last line.
     lines = service.locator("pre.paste-line").all_inner_texts()
     assert lines[-1] == (
-        "cd / && sudo -u maity-runner -H maity runner check --config /etc/maity-runner/runner.toml"
+        "cd / && sudo -u maity-runner -H maity-runner check --config /etc/maity-runner/runner.toml"
     ), lines
     service_config = service.locator(".runner-config").inner_text()
     assert 'state_dir = "/var/lib/maity-runner/state"' in service_config, service_config
@@ -5525,13 +5525,13 @@ def runners_step(run: Run, page: Page) -> None:
     page.get_by_label("In a terminal, to try it out (the only way on macOS)", exact=True).check()
     expect(terminal).to_be_visible()
     expect(service).to_be_hidden()
-    expect(terminal).to_contain_text("maity runner pair")
+    expect(terminal).to_contain_text("maity-runner pair")
     config = terminal.locator(".runner-config").inner_text()
     assert f'url = "{run.base}"' in config and '"owner/e2e-alpha"' in config and '"owner/e2e-beta"' in config, (
         config
     )
     pair_line = terminal.locator("pre.paste-line").nth(1).inner_text()
-    assert " | maity runner pair " in pair_line and pair_line not in config, pair_line
+    assert " | maity-runner pair " in pair_line and pair_line not in config, pair_line
     # The install line and the pair line carry the same pairing: the URL and code of one enrollment.
     assert pairing_of(pair_line) == pairing_of(install_line), (pair_line, install_line)
     run.shot(page, "runners-pairing")
@@ -5564,7 +5564,7 @@ def runners_step(run: Run, page: Page) -> None:
     # A re-pair offers the service's way first: pair again as maity-runner with install's file.
     expect(page.locator(".pair-way-service")).to_be_visible()
     repair = page.locator(".pair-way-service .pair-line-step pre.paste-line").inner_text()
-    assert " | sudo -u maity-runner -H maity runner pair " in repair, repair
+    assert " | sudo -u maity-runner -H maity-runner pair " in repair, repair
     assert repair.endswith(" --config /etc/maity-runner/runner.toml"), repair
     status, headers2, _ = pair_exchange(run, repair)
     assert status == 201 and headers2["maity-runner-id"] == headers["maity-runner-id"], headers2

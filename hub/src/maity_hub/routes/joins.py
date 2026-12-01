@@ -1399,6 +1399,7 @@ def render_page(
         "cli_install": settings.cli_install,
         "join_command": join_command,
         "ensurepath": join_line.ENSUREPATH,
+        "prerequisite": join_line.prerequisite(settings.cli_install),
         "takes_over": _takes_over_sentence(conn, row),
         "subagents": _subagents_quote(conn, row),
         "restricted_texts": _restricted_sentence(conn, row, project),

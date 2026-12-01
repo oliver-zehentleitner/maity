@@ -693,6 +693,8 @@ window.Maity = window.Maity || {};
         j.instruction ? h("div", { class: "join-instruction" },
           h("p", null, M.t("join.line.instruction")),
           h("blockquote", { class: "join-instruction-text" }, j.instruction)) : null,
+        // What the line needs, above it (§3.2); pipx only where the hub's line installs with it.
+        h("p", { class: "join-needs" }, /command -v pipx /.test(lines.posix) ? M.t("join.line.needs_pipx") : M.t("join.line.needs")),
         h("div", { class: "paste-row" }, line, copy),
         h("p", { class: "first-hint" }, M.t("join.line.hint")),
         h("div", { class: "actions" }, again, h("button", { type: "button", class: "primary", onclick: () => close(true) }, M.t("join.line.done")))));

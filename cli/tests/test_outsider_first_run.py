@@ -21,7 +21,7 @@ import fakehub
 import pytest
 from test_onboarding import packet
 
-from maity import cli, onboarding, state
+from maity import cli, onboarding, pointer, state
 
 P = "/api/v1/projects/oliver/maity"
 
@@ -155,6 +155,11 @@ def test_join_outside_a_clone_ends_with_the_export_line_and_the_hint_works(
     nxt = lines[-2]
     assert nxt.startswith("Next, outside a clone: every later maity command needs")
     assert state.state_dir_line(directory) in nxt
+    # The tester's fresh join (tsk-g63bessexsgp): the channel paragraph came once in the
+    # printed block and once again right after it. Once, as the block's last paragraph.
+    assert err.count(pointer.PROJECT_CHANNEL) == 1
+    assert err.count("Maity is the project's main channel") == 1
+    assert err.index(pointer.PROJECT_CHANNEL) < err.index(pointer.END)
     # A later command in a new shell: the variable is gone, the refusal names the directory.
     monkeypatch.delenv("MAITY_STATE_DIR")
     assert cli.main(["resume"]) == cli.EXIT_ERROR

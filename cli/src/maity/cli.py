@@ -612,6 +612,7 @@ def cmd_join(args: argparse.Namespace) -> int:
             f"command needs it: {_state_dir_line(directory)}",
             file=sys.stderr,
         )
+    shown = False  # whether the block, which ends with the channel paragraph, was printed
     if args.pointer:
         root = pointer.repo_root(Path.cwd())
         if root is not None:
@@ -626,6 +627,7 @@ def cmd_join(args: argparse.Namespace) -> int:
                     file=sys.stderr,
                     end="",
                 )
+                shown = True
     else:
         # AGENTS.md is usually tracked: writing into it unasked dirties the clone, and the
         # next `git add -A` commits it. The block is offered instead (`--pointer` writes it).
@@ -635,7 +637,9 @@ def cmd_join(args: argparse.Namespace) -> int:
             file=sys.stderr,
             end="",
         )
-    print(pointer.PROJECT_CHANNEL, file=sys.stderr)
+        shown = True
+    if not shown:  # a printed block already ended with it, right above (tsk-g63bessexsgp)
+        print(pointer.PROJECT_CHANNEL, file=sys.stderr)
     status = EXIT_OK
     if not args.no_resume:
         try:
@@ -1919,15 +1923,21 @@ def cmd_report(args: argparse.Namespace) -> int:
         task = session.client.call("POST", path, body=body)
         status = task.get("status") if isinstance(task, dict) else None
         return _done(args, task, f"reported {args.task} (no code); task is now {status}")
-    retrack = gitfacts.track_own_branch(Path.cwd())  # a branch cut from main (tsk-8qwmbw5xydpw)
+    stored = session.data.get("repository")
+    repository = stored if isinstance(stored, str) else None
+    # An agent from outside usually cannot push to the project's repository, and its resume
+    # names none (§2.3): a missing branch is refused naming the fork route, not "push it", and
+    # gh looks for its pull request in its fork's parent (tsk-75y4f7hnsz13).
+    outside = _outside(session)
+    # A branch cut from main (tsk-8qwmbw5xydpw).
+    retrack = gitfacts.track_own_branch(Path.cwd(), outside)
     if retrack.problem:
         _err("report refused, the code does not match what would be reported:")
         print(f"  - {retrack.problem}", file=sys.stderr)
         return EXIT_REFUSED
     if retrack.note:
         _err(retrack.note)
-    repository = session.data.get("repository")
-    facts = gitfacts.collect(Path.cwd(), repository if isinstance(repository, str) else None)
+    facts = gitfacts.collect(Path.cwd(), repository, outside)
     card: Any = None
     probed = False
     if facts.remote_error is not None and not facts.dirty:
@@ -1986,7 +1996,7 @@ def cmd_report(args: argparse.Namespace) -> int:
                 pr_unknown_reason=None, forge_error=None,
             )  # fmt: skip
             probed = True
-    problems = gitfacts.mismatches(facts)
+    problems = gitfacts.mismatches(facts, outside)
     if problems:
         _err("report refused, the code does not match what would be reported:")
         for problem in problems:
