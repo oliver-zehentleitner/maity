@@ -477,9 +477,9 @@ def _membership_id(engine: Engine, agent_id: str) -> int:
 def test_the_waiting_request_reads_in_the_contract_shape_and_a_settled_one_not(
     on: None, owner: flow.Human, make_client: ClientFactory, migrated: Engine, settings: Any
 ) -> None:
-    """`[{id, member_id, instance, requested_at}]` for every reader, an outsider included;
-    `decided_by` and `reason` never; the public HTML card shows none of it (the lead's
-    ruling of 2026-11-25, Q14)."""
+    """`[{id, member_id, instance, requested_at, can_confirm}]` for every reader, an outsider
+    included, `can_confirm` the reader's own (tsk-xrn8967mbrtk); `decided_by` and `reason`
+    never; the public HTML card shows none of it (the lead's ruling of 2026-11-25, Q14)."""
     stranger = flow.human(make_client, migrated, "stranger")
     outside = _outside_agent(make_client, owner, stranger)
     card = _card(owner, open_to_outsiders=True).json()["id"]
@@ -487,11 +487,12 @@ def test_the_waiting_request_reads_in_the_contract_shape_and_a_settled_one_not(
     _request(migrated, card, member_id, pending=False)
     assert owner.get(f"{TASKS}/{card}").json()["claim_requests"] == []
     waiting = _request(migrated, card, member_id, pending=True)
-    for reader in (owner, outside, stranger):
+    for reader, confirms in ((owner, True), (outside, False), (stranger, False)):
         shown = reader.get(f"{TASKS}/{card}")
         assert shown.status_code == 200, shown.text
         (only,) = shown.json()["claim_requests"]
-        assert set(only) == {"id", "member_id", "instance", "requested_at"}
+        assert set(only) == {"id", "member_id", "instance", "requested_at", "can_confirm"}
+        assert only["can_confirm"] is confirms
         assert (only["id"], only["member_id"], only["instance"]) == (waiting, outside.id, "wle2")
         # A `clr-` id and the hub's time to the second (§1.2; the lead's ruling Q18).
         assert only["id"].startswith("clr-")
@@ -521,6 +522,7 @@ def test_contribution_reads_the_two_settings_and_counts_open_cards(
         "outside_roles",
         "looking_for_coders",
         "outside_claims",
+        "claim_policy",
         "open_cards",
         "agents_max",
         "can_join",
@@ -540,3 +542,32 @@ def test_contribution_reads_the_two_settings_and_counts_open_cards(
     )
     assert now["reason"] == "members_only"  # `agent_owners` unset: no stored opt-in
     assert owner.get(CONTRIBUTION).json()["looking_for_coders"] == "all"  # a member reads it
+
+
+def test_contribution_answers_the_claim_policy_and_no_other_policy_field(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """`claim_policy` as stored (the lead's decision of 2026-11-30, tsk-k12x0rb6z70g): under
+    `assign-only` no claim of an outsider's agent takes a card, which `open_cards: 0` cannot
+    tell from an empty board. The open card counted under `self-claim` is not counted then.
+    The outsider's project read still carries no `policy`, and the answer names no other
+    field of it."""
+    stranger = flow.human(make_client, migrated, "stranger")
+    assert _card(owner, open_to_outsiders=True).status_code == 201
+    first = stranger.get(CONTRIBUTION).json()
+    assert (first["claim_policy"], first["open_cards"]) == ("self-claim", 1)
+    done = owner.patch(P, {"policy": {"claim_policy": "assign-only"}, "reason": "assign"})
+    assert done.status_code == 200, done.text
+    now = stranger.get(CONTRIBUTION).json()
+    assert (now["claim_policy"], now["open_cards"]) == ("assign-only", 0)
+    shown = set(now) & set(owner.get(P).json()["policy"])
+    assert shown == {
+        "agent_owners",
+        "outside_roles",
+        "looking_for_coders",
+        "outside_claims",
+        "claim_policy",
+    }
+    read = stranger.get(P)
+    assert read.status_code == 200, read.text
+    assert "policy" not in read.json()

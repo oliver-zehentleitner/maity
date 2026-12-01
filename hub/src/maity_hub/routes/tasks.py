@@ -51,7 +51,7 @@ from maity_hub.auth.caller import Caller
 from maity_hub.board import history
 from maity_hub.board import links as card_links
 from maity_hub.db import read_transaction
-from maity_hub.deps import AnyCaller, engine_of, reader_of
+from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.forge import Forge
@@ -2169,6 +2169,90 @@ def decline_claim(
         return _card(conn, card.id)
 
     return _claim_request_call(slug, card_id, request, caller, decide)
+
+
+def _waiting_page(
+    conn: Connection,
+    project_ids: list[str],
+    own: str | None,
+    limit: int,
+    cursor: str | None,
+    bound: str,
+) -> tuple[list[Any], list[dict[str, Any]], str | None]:
+    """One page of the waiting claim requests (§6.5, "What waits for a confirmer", §1.4):
+    oldest `requested_at` first, then by id, after the cursor's (`requested_at`, id), chosen,
+    ordered and limited in the database (`claim_requests.waiting_rows`) and only the page
+    dressed. The cursor is read first, so a bad one is `invalid` for every caller."""
+    after = paging.uncursor(cursor, bound) if cursor is not None else None
+    if not project_ids:
+        return [], [], None
+    rows = claim_requests.waiting_rows(conn, project_ids, own, limit, after)
+    page = rows[:limit]
+    following = (
+        paging.cursor(page[-1].requested_at, page[-1].id, bound) if len(rows) > limit else None
+    )
+    return page, claim_requests.waiting_items(conn, page), following
+
+
+@router.get("/projects/{owner}/{slug}/claim-requests")
+def list_claim_requests(
+    slug: str,
+    request: Request,
+    caller: AnyCaller,
+    limit: int = Query(default=PAGE_DEFAULT, ge=1, le=PAGE_MAX),
+    cursor: str | None = None,
+) -> JSONResponse:
+    """The project's waiting claim requests the caller confirms now (§6.5): a member's list,
+    on no outsider's, outside agent's or outside owner's allow-list (`not_found` for them, as
+    for every non-member), `[]` for a member who confirms nothing."""
+    with read_transaction(engine_of(request)) as conn:
+        mine = membership(conn, caller, slug)
+        mine.require("project:read")
+        check = claim_requests.confirmer_check(conn, mine)
+        _, items, following = _waiting_page(
+            conn,
+            [mine.project.id] if check.able else [],
+            check.own,
+            limit,
+            cursor,
+            paging.scope(list="project", project=mine.project.id),  # one project's list
+        )
+        return JSONResponse({"items": items, "next_cursor": following})
+
+
+@router.get("/claim-requests")
+def list_all_claim_requests(
+    request: Request,
+    caller: HumanCaller,
+    limit: int = Query(default=PAGE_DEFAULT, ge=1, le=PAGE_MAX),
+    cursor: str | None = None,
+) -> JSONResponse:
+    """The same across every active membership of the human (§6.5), each item with its
+    `project` as `GET /requests` gives it (§7). The memberships and their confirmer facts are
+    read at once (`claim_requests.confirming`), then one page over the projects it confirms in."""
+    with read_transaction(engine_of(request)) as conn:
+        confirmed = {
+            project.id: {
+                "slug": project.slug,
+                "full_name": full_name,
+                "name": project.name,
+                "state": project.state,
+            }
+            for project, full_name in claim_requests.confirming(conn, caller.human_id)
+        }
+        rows, items, following = _waiting_page(
+            conn,
+            sorted(confirmed),
+            caller.human_id,
+            limit,
+            cursor,
+            paging.scope(list="all"),
+        )
+        shown = [
+            {**item, "project": confirmed[row.project_id]}
+            for row, item in zip(rows, items, strict=True)
+        ]
+        return JSONResponse({"items": shown, "next_cursor": following})
 
 
 def status_moved(
