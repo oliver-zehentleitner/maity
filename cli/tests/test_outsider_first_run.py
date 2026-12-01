@@ -755,6 +755,188 @@ def test_a_session_read_through_a_placement_reads_no_stored_packet(joined: Path)
     assert session.stored_packet() == {}
 
 
+# Review 9bnr R4 of #2324 (Probe E): a join writes the credential, then state.json. A command
+# starting between the two read the new key beside the old identity's state.json, passed
+# every fingerprint check, and its save wrote the old identity over the new one.
+STATE_MARK = "maity_credential_sha256"  # cli.STATE_CREDENTIAL, spelled out for the counter-check
+
+
+def _old_state(directory: Path, hub_url: str, marked: bool) -> dict[str, Any]:
+    """The replaced identity's state.json: as this CLI writes it (`marked`), or as an older
+    CLI did, naming only its `credential_id`."""
+    old = {"hub": hub_url, "project": "maity", "member_id": "agt-old", "cursor": 111}
+    old["credential_id"] = fakehub.CREDENTIAL_ID
+    if marked:
+        old[STATE_MARK] = state.credential_fingerprint(directory)
+    state.save_state(directory, old)
+    return old
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="flock: POSIX; msvcrt.locking on Windows")
+@pytest.mark.parametrize("marked", [True, False], ids=["marked", "legacy"])
+def test_a_command_starting_while_a_join_writes_waits_and_reads_one_identity(
+    joined: Path, marked: bool
+) -> None:
+    """Probe E with a join that takes the lock: the start waits for the join's writes and
+    then reads the new identity's state and key together; its save keeps that identity."""
+    import threading
+
+    hub_url = state.load_state(joined)["hub"]
+    _old_state(joined, hub_url, marked)
+    newer_state = {**NEWER_STATE, "hub": hub_url}
+    written, go = threading.Event(), threading.Event()
+
+    def join() -> None:  # `_store_joined`, paused between the credential and state.json
+        with state.join_lock(joined):
+            state.write_credential(joined, state.Secret(NEWER))
+            written.set()
+            go.wait(10)
+            state.save_state(joined, newer_state)
+
+    started: list[Any] = []
+
+    def start() -> None:
+        try:
+            started.append(cli.Session())
+        except Exception as exc:  # noqa: BLE001 - reported below
+            started.append(exc)
+
+    writer = threading.Thread(target=join)
+    writer.start()
+    assert written.wait(10)
+    command = threading.Thread(target=start)
+    command.start()
+    command.join(0.5)
+    waited = command.is_alive()
+    go.set()
+    writer.join(10)
+    command.join(10)
+    assert waited  # held off while the join wrote
+    session = started[0]
+    assert isinstance(session, cli.Session), session
+    assert session.data["member_id"] == "agt-b" and session.data["credential_id"] == "crd-b-0009"
+    assert session.fingerprint == state.credential_fingerprint(joined)
+    assert session.save()
+    assert state.load_state(joined)["member_id"] == "agt-b"
+
+
+@pytest.mark.parametrize("marked", [True, False], ids=["marked", "legacy"])
+def test_a_credential_beside_another_joins_state_starts_no_command(
+    joined: Path, marked: bool
+) -> None:
+    """Probe E with a writer that takes no lock (an older CLI's join, `curl -o`): the new
+    credential beside the old identity's state.json is refused at the start, by the mark or,
+    for an older CLI's state.json, by its credential_id; nothing is written."""
+    hub_url = state.load_state(joined)["hub"]
+    old = _old_state(joined, hub_url, marked)
+    state.write_credential(joined, state.Secret(NEWER))  # the join, before its state.json
+    with pytest.raises(state.StateError, match="belong to different joins") as refused:
+        cli.Session()
+    assert str(joined / state.STATE_FILE) in str(refused.value)
+    assert NEWER not in str(refused.value) and "crd-" not in str(refused.value)
+    assert state.load_state(joined) == old
+    assert not (joined / cli.LAST_PACKET).exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="flock: POSIX; msvcrt.locking on Windows")
+@pytest.mark.parametrize("marked", [True, False], ids=["marked", "legacy"])
+def test_a_replacement_interrupted_before_its_state_starts_no_command_there(
+    outside: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    marked: bool,
+) -> None:
+    """The crash variant of Probe E: state.json cannot be written after the replacing
+    credential was. The directory stays split, and every later command there is refused with
+    how to go on, instead of pairing the new key with the revoked identity's state."""
+    import dataclasses
+
+    directory = _first_join(outside, fake, monkeypatch)
+    old = state.load_state(directory)
+    if marked:
+        assert old[STATE_MARK] == state.credential_fingerprint(directory)
+    else:  # as an older CLI wrote it
+        old.pop(STATE_MARK, None)
+        state.save_state(directory, old)
+    fake.routes[("GET", "/api/v1/me")] = _revoked
+    exchange = hub.exchange
+
+    def newer(*args: Any, **kwargs: Any) -> Any:
+        return dataclasses.replace(exchange(*args, **kwargs), credential=state.Secret(NEWER))
+
+    monkeypatch.setattr(hub, "exchange", newer)
+    save = state.save_state
+
+    def full(state_dir: Path, data: dict[str, Any], name: str = state.STATE_FILE) -> Path:
+        if name == state.STATE_FILE:
+            raise OSError(28, "No space left on device")
+        return save(state_dir, data, name)
+
+    monkeypatch.setattr(state, "save_state", full)
+    line = ["join", f"{fake.url}/join/{fakehub.TOKEN}", "--code", fakehub.CODE, "--no-resume"]
+    assert cli.main(line) == cli.EXIT_ERROR
+    monkeypatch.setattr(state, "save_state", save)
+    assert state.credential_path(directory).read_text() == NEWER  # the split
+    assert state.load_state(directory) == old
+    monkeypatch.setenv("MAITY_STATE_DIR", str(directory))
+    capsys.readouterr()
+    calls = len(fake.seen)
+    assert cli.main(["resume"]) != cli.EXIT_OK
+    err = capsys.readouterr().err
+    assert f"the credential and state.json in {directory} belong to different joins" in err
+    assert f"delete {directory / state.STATE_FILE} and run `maity resume --hub {fake.url}`" in err
+    assert len(fake.seen) == calls  # nothing sent
+    assert state.load_state(directory) == old
+    (directory / state.STATE_FILE).unlink()  # the way out the line names
+    assert cli.Session(fake.url).data["hub"] == fake.url
+
+
+def test_a_state_json_is_marked_with_its_credential_and_an_older_one_on_its_next_save(
+    joined: Path,
+) -> None:
+    """An unchanged credential starts and saves as before; the save marks state.json, and an
+    older CLI's state.json whose credential_id is this credential's is accepted and marked."""
+    hub_url = state.load_state(joined)["hub"]
+    fingerprint = state.credential_fingerprint(joined)
+    legacy = {"hub": hub_url, "project": "maity", "member_id": "agt-b"}
+    state.save_state(joined, {**legacy, "credential_id": fakehub.CREDENTIAL_ID})
+    session = cli.Session()
+    assert cli.STATE_CREDENTIAL == STATE_MARK
+    assert cli.STATE_CREDENTIAL not in session.data
+    assert session.save()
+    assert state.load_state(joined)[cli.STATE_CREDENTIAL] == fingerprint
+    again = cli.Session()
+    assert cli.STATE_CREDENTIAL not in again.data  # never handed on as state
+    cli._save_wait_cursor(again, 4300)
+    assert state.load_state(joined)["cursor"] == 4300
+    assert state.load_state(joined)[cli.STATE_CREDENTIAL] == fingerprint
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes")
+@pytest.mark.parametrize("lock_file", [True, False], ids=["lock-file", "no-lock-file"])
+def test_a_read_only_state_directory_still_starts(joined: Path, lock_file: bool) -> None:
+    """A state directory of 0500 with files of 0400: the start's read lock is opened
+    read-only and never created, so the command starts as before."""
+    if lock_file:
+        with state.join_lock(joined):
+            pass
+    else:
+        assert not state.has_join_lock(joined)
+    files = [p for p in joined.iterdir() if p.is_file()]
+    for path in files:
+        path.chmod(0o400)
+    joined.chmod(0o500)
+    try:
+        session = cli.Session()
+    finally:
+        joined.chmod(0o700)
+        for path in files:
+            path.chmod(0o600)
+    assert session.data["member_id"] == "agt-b"
+    assert state.has_join_lock(joined) is lock_file
+
+
 def test_a_rejoin_with_the_revoked_directory_still_exported_replaces_it(
     outside: Path,
     fake: fakehub.FakeHub,

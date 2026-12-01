@@ -243,6 +243,7 @@ class Session:
     for_target: str | None = None
     # Under `task restricted` an unknown `--for` name is refused without repeating it (§13).
     for_quiet: bool = False
+    fingerprint: str | None  # the credential's generation; None for `through`
 
     def __init__(self, hub_url: str | None = None) -> None:
         self.dir = state.resolve_state_dir()
@@ -258,9 +259,10 @@ class Session:
         # whose directory a join gave to a newer identity meanwhile writes and reads nothing
         # of that identity's (review A3019 of #2324). Taken before the state and the key are
         # read and checked after both, so the state, the key and the generation are of one
-        # credential (review 9bnr R3 of #2324, minor 1).
-        self.fingerprint = state.credential_fingerprint(self.dir)
-        self.data = state.load_state(self.dir)
+        # credential (review 9bnr R3 of #2324, minor 1), all under the directory's join lock
+        # held for reading, so a join's credential is never read beside the state.json of the
+        # identity it replaces (review 9bnr R4 of #2324).
+        self.fingerprint, self.data, credential = self._snapshot()
         if hub_url:  # the clone's hub is fixed: the same origin passes and the stored URL stays
             self.data["hub"] = hub_for(self.data.get("hub"), hub_url)
         stored = self.data.get("hub")
@@ -273,12 +275,8 @@ class Session:
             raise state.StateError(
                 "this clone holds a credential but no hub URL; run `maity resume --hub <url>`"
             )
-        key = sign.signing_key(state.read_credential(self.dir))
-        if self.fingerprint is None or state.credential_fingerprint(self.dir) != self.fingerprint:
-            raise state.StateError(
-                f"{state.credential_path(self.dir)} changed or could not be read while this "
-                "command started (a join replaced it); run the command again"
-            )
+        key = sign.signing_key(credential)
+        self._refuse_split(key.credential_id, stored)
         self.guarded = True
         self.client = ProjectClient(
             hub.hub_base(stored), key, on_request=Session.on_request, moved=self._moved
@@ -292,6 +290,49 @@ class Session:
                 self.client.for_member = target
             else:
                 self.client.for_resolve = lambda: _for_member_id(self, target)
+
+    def _snapshot(self) -> tuple[str, dict[str, Any], state.Secret]:
+        """The credential's fingerprint, `state.json` and the credential, read under the
+        directory's join lock held for reading (`state.read_lock`): a lock-aware join writes
+        both under it, so they are of one join. Without a lock file they are read unlocked and
+        read again under the lock when one appeared meanwhile. The fingerprint is checked again
+        after both, against a writer that takes no lock (an older CLI, a hand-run `curl -o`).
+        No call is made here; the lock is released before anything is sent."""
+        for _ in range(2):
+            with state.read_lock(self.dir) as held:
+                fingerprint = state.credential_fingerprint(self.dir)
+                data = state.load_state(self.dir)
+                credential = state.read_credential(self.dir)
+                after = state.credential_fingerprint(self.dir)
+            if held or not state.has_join_lock(self.dir):
+                break
+        if fingerprint is None or after != fingerprint:
+            raise state.StateError(
+                f"{state.credential_path(self.dir)} changed or could not be read while this "
+                "command started (a join replaced it); run the command again"
+            )
+        return fingerprint, data, credential
+
+    def _refuse_split(self, credential_id: str, stored_hub: str) -> None:
+        """Refuse a `state.json` written for another credential than the one beside it: a join
+        still writing (a writer without the lock), or one interrupted between the credential
+        and `state.json` (review 9bnr R4 of #2324). By its mark (STATE_CREDENTIAL); without
+        one (an older CLI's state.json, marked at its next save), by the `credential_id` it
+        names against the credential's own id. A state.json naming neither passes, as before.
+        The text names only the directory, never the credential."""
+        mark = self.data.pop(STATE_CREDENTIAL, None)
+        recorded = self.data.get("credential_id")
+        if mark is not None:
+            split = mark != self.fingerprint
+        else:
+            split = isinstance(recorded, str) and recorded != credential_id
+        if split:
+            raise state.StateError(
+                f"the credential and {state.STATE_FILE} in {self.dir} belong to different joins "
+                "(a join is running there or was interrupted): run the command again; if this "
+                f"stays, delete {self.dir / state.STATE_FILE} and run "
+                f"`maity resume --hub {onboarding.inline(stored_hub)}`"
+            )
 
     @classmethod
     def through(cls, root: Path, top: int) -> Session:
@@ -390,7 +431,8 @@ class Session:
         return new + path[len(old) :]
 
     def save(self, packet: dict[str, Any] | None = None) -> bool:
-        """Write `state.json`, and `packet` as LAST_PACKET bound to this credential, only while
+        """Write `state.json` and `packet` as LAST_PACKET, each marked with this credential
+        (STATE_CREDENTIAL, PACKET_CREDENTIAL), only while
         the directory still holds the credential this command started with: under the
         directory's join lock (`state.join_lock`, never held across a call), so a join cannot
         replace the credential between the comparison and the writes. A changed credential
@@ -408,7 +450,7 @@ class Session:
                         "this command): this command's state was not written there"
                     )
                 return False
-            state.save_state(self.dir, self.data)
+            state.save_state(self.dir, {**self.data, STATE_CREDENTIAL: self.fingerprint})
             if packet is not None:
                 bound = {**packet, PACKET_CREDENTIAL: self.fingerprint}
                 state.save_state(self.dir, bound, name=LAST_PACKET)
@@ -848,7 +890,8 @@ def _store_joined(
 
 
 def _keep_state(directory: Path, base: str, result: hub.JoinResult, replaced: bool) -> None:
-    """`state.json` for the new credential; after a replacement, without the revoked
+    """`state.json` for the new credential, written after it and marked with it; after a
+    replacement, without the revoked
     identity's last packet and outage, which are none of this one's. A removal that fails is
     said with the path and keeps the join: the packet is read only under the credential it
     was stored with (`Session.stored_packet`), and the outage clock goes stale on its own
@@ -866,15 +909,18 @@ def _keep_state(directory: Path, base: str, result: hub.JoinResult, replaced: bo
                     f"could not remove the revoked identity's {directory / name} ({exc}); "
                     f"delete it by hand. {why}"
                 )
-    state.save_state(
-        directory,
-        {
-            "hub": base,
-            "project": result.project,
-            "member_id": result.member_id,
-            "credential_id": result.credential_id,
-        },
-    )
+    data: dict[str, Any] = {
+        "hub": base,
+        "project": result.project,
+        "member_id": result.member_id,
+        "credential_id": result.credential_id,
+    }
+    # Marked with the credential written just before, read back as `Session` reads it, so a
+    # command refuses this state.json beside any other credential (`Session._refuse_split`).
+    fingerprint = state.credential_fingerprint(directory)
+    if fingerprint is not None:
+        data[STATE_CREDENTIAL] = fingerprint
+    state.save_state(directory, data)
 
 
 def _named_like_derived(directory: Path, url: str, target: str) -> bool:
@@ -971,6 +1017,10 @@ LAST_PACKET = "last-resume.json"
 # The key in LAST_PACKET naming the credential it was stored under (`Session.save`); never
 # shown: `Session.stored_packet` takes it out.
 PACKET_CREDENTIAL = "maity_credential_sha256"
+# The same key in state.json: the credential it was written for (`_keep_state`, `Session.save`),
+# so a directory whose credential and state.json are of two joins is refused at the start
+# (`Session._refuse_split`, review 9bnr R4 of #2324). Taken out of `Session.data` there.
+STATE_CREDENTIAL = PACKET_CREDENTIAL
 
 
 def _own_only(command: str) -> None:

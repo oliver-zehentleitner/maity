@@ -670,6 +670,64 @@ def join_lock(state_dir: Path) -> Iterator[None]:
         os.close(fd)
 
 
+@contextlib.contextmanager
+def read_lock(state_dir: Path) -> Iterator[bool]:
+    """Hold `state_dir`'s join lock for reading, so a command's start reads the credential and
+    `state.json` of one join, never the credential of a join still writing beside the state of
+    the one before (review 9bnr R4 of #2324). Opened read-only and never created, so a
+    read-only state directory (0500, files 0400) starts as before: a shared `flock` on POSIX;
+    on Windows `msvcrt.locking` on the same read-only descriptor, which locks exclusively, so
+    two starts wait for each other for the moment of their reads; it gives up after about ten
+    seconds, so it is tried once more before a StateError (a join holds the lock only while
+    it writes, never across a call). Yields whether the lock is held: False when there is no
+    lock file, which a lock-aware join makes before it writes and never removes, so the caller
+    reads again under the lock if one appeared meanwhile (cli/context/credentials.md)."""
+    path = state_dir / JOIN_LOCK_FILE
+    _refuse_links(state_dir, path)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
+        yield False
+        return
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise StateError(f"{path} is no regular file; delete it and join again")
+        if sys.platform == "win32":
+            import msvcrt
+
+            try:
+                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            except OSError:  # a join writes for a moment; ten seconds more, then refused
+                try:
+                    msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+                except OSError as exc:
+                    raise StateError(
+                        f"{state_dir} stayed locked by a join for twenty seconds ({exc}); "
+                        "run the command again"
+                    ) from None
+            try:
+                yield True
+            finally:
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_SH)
+            try:
+                yield True
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+def has_join_lock(state_dir: Path) -> bool:
+    """Whether `state_dir` holds the join lock file (`read_lock`)."""
+    return os.path.lexists(state_dir / JOIN_LOCK_FILE)
+
+
 CREDENTIAL_FINGERPRINT_MAX = 4096  # bytes of a credential file read for its fingerprint
 
 

@@ -402,7 +402,7 @@ directory.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** stranger run 2, finding 5 (seq 252555), on the card tsk-1cqakrbqsg61, which offered a takeover of the revoked directory and a pointer from the revoked error and asked for a choice; `docs/api.md` §10 ("A revoked credential answers `credential_revoked` (401) on every call") and the error table of §1 (revoked is reported only after the caller proved possession); reviews of #2324 (9bnr, the race across the exchange, reproduced; A3011, the exported directory; A3019, the replaced identity's cached packet and late writes) and the project lead's decision on the exported directory (seq 252831)
+**Source:** stranger run 2, finding 5 (seq 252555), on the card tsk-1cqakrbqsg61, which offered a takeover of the revoked directory and a pointer from the revoked error and asked for a choice; `docs/api.md` §10 ("A revoked credential answers `credential_revoked` (401) on every call") and the error table of §1 (revoked is reported only after the caller proved possession); reviews of #2324 (9bnr, the race across the exchange, reproduced; A3011, the exported directory; A3019, the replaced identity's cached packet and late writes; 9bnr round 4, a command starting between a join's two writes, reproduced) and the project lead's decisions on the exported directory (seq 252831) and on binding `state.json` to its credential plus a read lock at the start (seq 253633, plan approved seq 253639)
 **Revisit when:** the hub can bring back a revoked credential, a cheaper or more exact check than `GET /me` names a credential's revocation, or the CLI keeps several instances in one state directory
 **See:** credentials.md#another-instance-of-an-agent-joined-outside-a-clone-gets-handleinstance-beside-the-first — bb201120-1f26-456e-ad30-2d483d4d921d — as of 2026-12-01
 **See:** credentials.md#outside-a-clone-the-refusal-names-the-joined-directory-no-command-takes-it-on-its-own — c5f18239-8210-45ab-9488-418fb5bf6cb4 — as of 2026-12-01
@@ -565,6 +565,55 @@ ignored once (`resume --full` then resumes live, as with no packet).
 - Guarding only `_resume`: every `Session.save` after a call (a
   `wait`'s cursor, a project rename) writes the whole `state.json` it
   read at the start, so the guard sits in `Session.save`.
+
+**A command starting while a join writes, or after one was
+interrupted:** the join writes the credential, then `state.json`. A
+command that started between the two read the new credential twice and
+the old identity's `state.json`, so every fingerprint comparison passed
+and its save wrote the old identity over the new one; and a
+`state.json` write that failed after the credential's left the
+directory split for good (review 9bnr of #2324, round 4, reproduced;
+the project lead asked for both parts below together, seq 253633). So
+(1) `state.json` names the credential it was written for, the same
+SHA-256 under the same key as the packet (`_keep_state` after writing
+the credential, `Session.save`), and `Session` refuses a `state.json`
+whose mark is another credential's, writing and sending nothing, with
+a line that says how to go on (run again; if it stays, delete
+`state.json` and `maity resume --hub`). A `state.json` of an older CLI
+has no mark: it is checked by its `credential_id` against the id inside
+the credential (`mty1.<credential_id>.<secret>`, the id the join stored)
+and marked at its next save; one naming neither passes as before. (2)
+`Session` reads the fingerprint, `state.json` and the credential under
+the join lock held for reading (`state.read_lock`), so a lock-aware
+join's two writes are never seen half done. That lock is opened
+read-only and never created, so a read-only state directory (0500,
+files 0400) starts as before: a shared `flock` on POSIX; on Windows
+`msvcrt.locking` on the read-only descriptor, which is exclusive (two
+starts wait for each other for the moment of their reads) and gives up
+after about ten seconds, so it is tried once more before refusing.
+Without a lock file the reads are unlocked and done again under the
+lock when one appeared meanwhile (a lock-aware join makes it before it
+writes, and nothing removes it). No call is made while it is held.
+
+**Rejected alternatives for the start:**
+- The lock alone: it cannot tell a split left by a failed write, and a
+  writer that takes no lock (an older CLI, `curl -o`) is not held off.
+- The mark alone: the live window would be refused rather than waited
+  out, so a command run during a normal re-join would fail for nothing;
+  with the lock it reads the finished join.
+- Accepting an unmarked `state.json` until its next save: the revoked
+  directory a join replaces is exactly an older CLI's unmarked one, so
+  its split would pass. The `credential_id` check refuses it, because a
+  new credential always has a new id. (Not the rejected binding of the
+  leftovers above: there the id stood in for the generation of a
+  writer; here it only refuses a pairing at the start, beside the
+  fingerprint.)
+- Writing `state.json` before the credential: it only turns the split
+  around (the old key beside the new identity's state during the
+  window, and the new state beside the old credential when the
+  credential write fails); the mark refuses either order.
+- An exclusive lock for reading: it needs a writable lock file and
+  fails in a read-only state directory.
 
 **Rejected alternatives:**
 - Only (b): the stranger would still have to change the

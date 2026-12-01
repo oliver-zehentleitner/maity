@@ -19,6 +19,13 @@
   once, and `resume --full` then resumes live. A replaced identity's file the join cannot remove
   is named; when a rescued credential's state cannot be written, the line names the directory
   and `maity resume --hub` (tsk-1cqakrbqsg61).
+- cli: `state.json` now names the credential it was written for, and a command reads its
+  directory's credential and `state.json` under the join lock (shared, opened read-only, so a
+  read-only state directory still works). A command whose credential and `state.json` are of two
+  joins (one running, or one interrupted between the two) is refused with "the credential and
+  state.json in … belong to different joins" and nothing is written or sent; a `state.json` of an
+  earlier version is checked by its `credential_id` and marked at its next save
+  (tsk-1cqakrbqsg61).
 
 ### Added
 
