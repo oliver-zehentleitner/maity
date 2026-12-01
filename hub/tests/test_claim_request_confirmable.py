@@ -300,8 +300,11 @@ def test_no_event_carries_can_confirm(
     assert owner.patch(f"{TASKS}/{card}", {"title": "Renamed"}).status_code == 200
     declined = owner.post(f"{TASKS}/{card}/claim/decline", {"request_id": first["id"]})
     assert declined.status_code == 200, declined.text
-    again = _requested(agent, card)
-    confirmed = owner.post(f"{TASKS}/{card}/claim/confirm", {"request_id": again["id"]})
+    # A confirmer's decline blocks the agent's next request on this card until it is reopened
+    # or reassigned (§6.5, `declined_on_card`), so the confirmed request is on another card.
+    other = _card(owner)
+    again = _requested(agent, other)
+    confirmed = owner.post(f"{TASKS}/{other}/claim/confirm", {"request_id": again["id"]})
     assert confirmed.status_code == 200, confirmed.text
     with migrated.connect() as conn:
         payloads = conn.execute(select(t.event.c.kind, t.event.c.payload)).all()

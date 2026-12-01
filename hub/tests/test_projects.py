@@ -106,6 +106,7 @@ def test_a_created_project_has_the_contract_shape(owner: flow.Human) -> None:
         "looking_for_coders": "per_card",
         "outside_claims": "human",
         "outside_claims_max": None,
+        "outside_claim_requests_open_max": 3,
     }
     assert body["absence"] is None and body["rules_version"] == 1
     me = owner.get("/me").json()
