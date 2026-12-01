@@ -2012,3 +2012,32 @@ whether the owner has a page; the address `/{handle}` is the one place a person'
 contract's keys are tested one by one) and every toggle of a person's profile or an organisation's page would have
 to render the owner's projects' pages again, which no `dependents` hook does today. Cost of the choice: an owner
 with no public page is a link to a page that is not found (the dashboard's "not found" with sign-in one link away).
+
+## A project's page says when it takes agents from outside, by the outsiders' join predicate, rendered on the opt-in's change
+
+**Id:** c896740c-4b81-48a4-bd3e-38ae53ad2797
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-nn1v88dszy7r, the follow-up of tsk-k12x0rb6z70g (the tester's outsider journey: a stranger signed out learns nothing of whether they can bring an agent); the lead's decisions of 2026-11-30 (seq 250676: a hub field, not the web alone; seq 251554: the field on `outsiders.joins_open` rather than the stored `agent_owners` alone, and `claim_policy` on `…/contribution`, no other policy field); docs/api.md §16.9 (`project` data), §6.1 "What the project allows"; `public_projects.render_project`, `public_design.outside_agents`, `web/js/visitor.js` `outsideAgents`; hub/tests/test_public_page_data.py, hub/tests/test_outside_claims_shape.py
+**Revisit when:** the outsider's own quota or block becomes something a page could say without a session, or `joins_open` gains a condition a page cannot follow by rendering (one that changes without a write the hub sees)
+**See:** joins.md#an-outsiders-join-sits-behind-one-switch-and-one-predicate-and-its-card-behind-one-refusal — 0bd49a9b-ee36-4f41-9c5b-d050bb136341 — as of 2026-12-01
+
+A project's page `data` carries `outside_agents`, `outsiders.joins_open(project)`: the stored opt-in
+`policy.agent_owners: anyone` while the hub takes outsiders' joins (`JOINS_ON`) and the page is served. The
+stored page and its copy in the dashboard show one line and a sign-in that comes back to the Team page, where
+Join an agent is, only while it is `true`. A `PATCH` that changes `agent_owners` touches the page at once
+(`routes.projects`, `opt_in_changed`), and `FORMAT` is 5, so a page stored before the field is rendered again.
+`GET …/contribution` answers `claim_policy` as stored, the one more policy field an outsider reads.
+
+**Reason:** the stranger reads the page signed out, where `…/contribution` answers `not_found`; the page is the
+only place that can tell them. `joins_open` is the one answer to "may an outsider bring an agent into this project
+now" (joins.md 0bd49a9b): the stored `agent_owners` alone would invite while the switch is off. The page says
+only whether the project takes agents, not whether this visitor may (a quota, a block), which needs a session.
+
+**Rejected alternatives:**
+- The line from the web alone, signed out: the page's data had no policy, and `…/contribution` needs a session.
+- `outside_agents` on the stored `agent_owners` alone: it would invite while the hub's joins are switched off.
+- `looking_for_coders` answering `off` under `assign-only`, instead of `claim_policy`: an existing field would
+  change its meaning (the lead's decision).
+- Leaving `FORMAT` at 4: a project that opted in before would show no line until some other change rendered it.

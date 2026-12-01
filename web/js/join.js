@@ -38,9 +38,10 @@ window.Maity = window.Maity || {};
   // the project allows"; §6.5, "An outsider's claim"; tsk-k12x0rb6z70g, A2986 at #2316): under
   // `looking_for_coders` `per_card` or `all` it claims an open card itself, and `outside_claims`
   // says who confirms the claim (`human`, `agent` too) or that it takes the card at once
-  // (`direct`). Otherwise a person gives it its cards. A value the hub adds later reads as the
-  // narrowest: `off`, and `human` for who confirms. (`claim_policy: assign-only`, where no claim
-  // of its own takes a card, comes once …/contribution answers it, the lead's order of 251554.)
+  // (`direct`). Otherwise, and under `claim_policy: assign-only`, where no claim of its own takes
+  // a card (tsk-nn1v88dszy7r), a person gives it its cards. A value the hub adds later reads as
+  // the narrowest: `off`, `human` for who confirms, and assignment for a claim policy other than
+  // `self-claim`; a hub that does not send `claim_policy` yet reads as before.
   const OUTSIDER_HINTS = {
     per_card: {
       human: () => M.t("join.field.outsider_hint.per_card.human"),
@@ -55,7 +56,8 @@ window.Maity = window.Maity || {};
   };
   function outsiderHint(o) {
     const which = Object.hasOwn(OUTSIDER_HINTS, o.lookingForCoders || "") ? OUTSIDER_HINTS[o.lookingForCoders] : null;
-    if (!which) return M.t("join.field.outsider_hint");
+    const claims = o.claimPolicy === undefined || o.claimPolicy === null || o.claimPolicy === "self-claim";
+    if (!which || !claims) return M.t("join.field.outsider_hint");
     return (Object.hasOwn(which, o.outsideClaims || "") ? which[o.outsideClaims] : which.human)();
   }
 

@@ -19480,9 +19480,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       // fields, which the hub's has: stood in for here.
       {
         const lfGet = M_.api.get;
-        const lfHint = async (looking, claims) => {
+        const lfHint = async (looking, claims, claimPolicy) => {
           M_.api.get = (p, o) => (String(p).endsWith("/contribution")
-            ? lfGet(p, o).then((x) => Object.assign({}, x, { looking_for_coders: looking, outside_claims: claims })) : lfGet(p, o));
+            ? lfGet(p, o).then((x) => Object.assign({}, x, { looking_for_coders: looking, outside_claims: claims },
+              claimPolicy === undefined ? {} : { claim_policy: claimPolicy })) : lfGet(p, o));
           await ojDraw();
           ojBtn().click(); for (let k = 0; k < 8; k++) await tick();
           const said = ojBox().querySelector(".join-outside-hint");
@@ -19499,6 +19500,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
           && lfSaid[4] === lfSaid[0] && lfSaid[5].includes(lfGiven) && lfSaid[6].includes(lfGiven),
         "join an agent (outsider): the form's hint follows looking_for_coders and outside_claims; off and an unknown value are given cards, an unknown confirmer reads as a person "
           + JSON.stringify(lfSaid));
+        // Under claim_policy assign-only no claim of its own takes a card: it is given its cards, whatever looking_for_coders
+        // says; self-claim, and a hub that sends no claim_policy, as before; a policy the hub adds later as assignment
+        // (tsk-nn1v88dszy7r).
+        const lfPolicy = [await lfHint("all", "direct", "assign-only"), await lfHint("per_card", "human", "assign-only"),
+          await lfHint("all", "direct", "self-claim"), await lfHint("all", "direct", "someday")];
+        M_.api.get = lfGet;
+        expect(lfPolicy[0].includes(lfGiven) && lfPolicy[1].includes(lfGiven) && lfPolicy[2] === lfSaid[3] && lfPolicy[3].includes(lfGiven),
+          "join an agent (outsider): under assign-only, or a claim policy unknown here, the hint says a person gives it its cards; self-claim as before "
+          + JSON.stringify(lfPolicy));
         // The Overview tells a signed-in outsider that the project takes agents from outside and where to bring one:
         // Join an agent on Team (tsk-k12x0rb6z70g); without the opt-in, and for a failed read, nothing.
         const ovHint = () => main.querySelector(".overview-outside-agents p");
