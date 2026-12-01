@@ -684,7 +684,10 @@ def read_lock(state_dir: Path) -> Iterator[bool]:
     reads again under the lock if one appeared meanwhile (cli/context/credentials.md)."""
     path = state_dir / JOIN_LOCK_FILE
     _refuse_links(state_dir, path)
+    # O_NONBLOCK: a FIFO there would hang the open; it opens and the S_ISREG check refuses it.
+    # `flock` ignores O_NONBLOCK, so the shared lock below still waits for a join (9bnr R5).
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    flags |= getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(path, flags)
     except FileNotFoundError:

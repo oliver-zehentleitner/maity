@@ -937,6 +937,34 @@ def test_a_read_only_state_directory_still_starts(joined: Path, lock_file: bool)
     assert state.has_join_lock(joined) is lock_file
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a FIFO: POSIX")
+def test_a_fifo_at_the_join_lock_refuses_the_start_at_once(joined: Path) -> None:
+    """A FIFO at join.lock (review 9bnr R5 of #2324): the read lock opens it without waiting
+    for a writer and refuses it as no regular file, instead of the start hanging in the open."""
+    import threading
+
+    lock = joined / state.JOIN_LOCK_FILE
+    os.mkfifo(lock, 0o600)
+    started: list[Any] = []
+
+    def start() -> None:
+        try:
+            started.append(cli.Session())
+        except Exception as exc:  # noqa: BLE001 - reported below
+            started.append(exc)
+
+    command = threading.Thread(target=start, daemon=True)
+    command.start()
+    command.join(5)
+    hung = command.is_alive()
+    if hung:  # a writer releases the open, so the thread ends either way
+        os.close(os.open(lock, os.O_WRONLY | os.O_NONBLOCK))
+        command.join(5)
+    assert not hung, "the start hung in the open of a FIFO at join.lock"
+    assert isinstance(started[0], state.StateError), started
+    assert f"{lock} is no regular file" in str(started[0])
+
+
 def test_a_rejoin_with_the_revoked_directory_still_exported_replaces_it(
     outside: Path,
     fake: fakehub.FakeHub,

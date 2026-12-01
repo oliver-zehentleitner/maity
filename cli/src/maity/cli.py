@@ -261,7 +261,9 @@ class Session:
         # read and checked after both, so the state, the key and the generation are of one
         # credential (review 9bnr R3 of #2324, minor 1), all under the directory's join lock
         # held for reading, so a join's credential is never read beside the state.json of the
-        # identity it replaces (review 9bnr R4 of #2324).
+        # identity it replaces (review 9bnr R4 of #2324). A loose or foreign directory is
+        # refused first, before its join lock is waited on (review 9bnr R5 of #2324).
+        state.check_private(self.dir)
         self.fingerprint, self.data, credential = self._snapshot()
         if hub_url:  # the clone's hub is fixed: the same origin passes and the stored URL stays
             self.data["hub"] = hub_for(self.data.get("hub"), hub_url)
