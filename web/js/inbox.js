@@ -786,8 +786,12 @@ window.Maity = window.Maity || {};
     // browser test waits for it too).
     const claimsBox = h("div", { class: "claim-requests-box", "aria-busy": claimsRead ? "true" : "false" });
     const claimsStatus = M.statusLine();
-    // The next page, its rows after the ones shown (an id already shown once is not drawn twice);
-    // the focus goes to the first new row's card, or stays on Show more when the page brought none.
+    // The next page, its rows after the ones shown (an id already shown once is not drawn twice).
+    // The redraw takes the focused Show more away, so the focus is put back each time
+    // (context/inbox.md): on a failed page to Show more again, which retries it; on a read one to
+    // the first new row the project filter shows, else to Show more, else to the box's heading,
+    // else to the view's title. A read page also ends what a failed one had said: the box is
+    // complete again, and the list's "No open requests" comes back where nothing else waits.
     async function moreClaims() {
       if (claimsMoreReading || !claimsNext) return;
       claimsMoreReading = true;
@@ -801,6 +805,8 @@ window.Maity = window.Maity || {};
         claimsTrouble = true;
         claimsStatus.fail(M.t("inbox.claims.more_failed"), err);
         drawClaims();
+        const retry = claimsBox.querySelector("button.claims-more");
+        if (retry) retry.focus();
         return;
       }
       if (left) return;
@@ -809,10 +815,15 @@ window.Maity = window.Maity || {};
       const fresh = page.items.filter((r) => !have.has(r.id));
       claims = claims.concat(fresh);
       claimsNext = page.next;
+      // Show more is offered only after a first page that was read, so a failure before this
+      // one was a failed Show more, which this page replaces.
+      claimsTrouble = false;
       claimsStatus.done();
-      drawClaims();
-      const first = fresh.length ? Array.from(claimsBox.querySelectorAll("li.claim-entry")).find((li) => li.getAttribute("data-request") === fresh[0].id) : null;
-      const target = (first && first.querySelector("a.claim-card")) || claimsBox.querySelector("button.claims-more");
+      if (ordered().length) drawClaims(); else draw();
+      const seen = fresh.find((r) => !projectFilter() || passes({ slug: r.slug }));
+      const row = seen ? Array.from(claimsBox.querySelectorAll("li.claim-entry")).find((li) => li.getAttribute("data-request") === seen.id) : null;
+      const target = (row && row.querySelector("a.claim-card")) || claimsBox.querySelector("button.claims-more")
+        || claimsBox.querySelector('h3[id="inbox-claims-title"]') || viewTitle;
       if (target) target.focus();
     }
     function drawClaims() {
@@ -821,7 +832,7 @@ window.Maity = window.Maity || {};
       if (!shownClaims.length && !claimsNext) { append(claimsBox, claimsStatus.el); return; }
       const here = ctx.scope === "project";
       append(claimsBox, h("section", { class: "claim-requests", "aria-labelledby": "inbox-claims-title" },
-        h("h3", { id: "inbox-claims-title" }, M.t("inbox.claims.title"), h("span", { class: "count" }, String(shownClaims.length))),
+        h("h3", { id: "inbox-claims-title", tabindex: "-1" }, M.t("inbox.claims.title"), h("span", { class: "count" }, String(shownClaims.length))),
         shownClaims.length ? h("ol", { class: "entries claim-entries" }, shownClaims.map((r) => {
           const agent = r.agent || {};
           const who = here && ctx.memberById && ctx.memberById[r.member_id]
@@ -1029,9 +1040,11 @@ window.Maity = window.Maity || {};
     // The project's banner (docs/api.md §11.2) heads its landing page.
     const banner = ctx.scope === "project" && M.api.imageUrl(ctx.slug, "banner", ctx.project.banner);
     if (banner) append(root, h("img", { class: "project-banner", src: banner, alt: "" }));
+    // tabindex -1: where Show more puts the focus when nothing of the claims box is left to take it.
+    const viewTitle = h("h2", { tabindex: "-1" }, ctx.scope === "all" ? M.t("inbox.title.all") : M.t("inbox.title"));
     append(root,
       h("div", { class: "toolbar" },
-        h("h2", null, ctx.scope === "all" ? M.t("inbox.title.all") : M.t("inbox.title")),
+        viewTitle,
         h("label", { for: "inbox-sort" }, M.t("inbox.sort_by")), sortSelect,
         showSelect ? [h("label", { for: "inbox-show" }, M.t("inbox.show")), showSelect] : null,
         projectSelect ? [h("label", { for: "inbox-project" }, M.t("inbox.filter.project")), projectSelect,

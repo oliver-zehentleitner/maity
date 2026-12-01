@@ -416,7 +416,7 @@ request waiting behind one failed read.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the card tsk-ab61bm1fbev6 (the web half of tsk-xrn8967mbrtk, PR 2317); docs/api.md §6.4 `can_confirm`, §6.5 "What waits for a confirmer"; web/js/inbox.js `claimRequestsPage`, web/js/board-edit.js `mayConfirm`
+**Source:** the card tsk-ab61bm1fbev6 (the web half of tsk-xrn8967mbrtk, PR 2317); docs/api.md §6.4 `can_confirm`, §6.5 "What waits for a confirmer"; web/js/inbox.js `claimRequestsPage`, web/js/board-edit.js `mayConfirm`; review A3080 of PR 2344 (focus after Show more, the fixture's cursor)
 **See:** inbox.md#an-outsiders-claim-request-stands-in-the-inbox-from-the-bells-item-while-its-card-says-it-still-waits — 3c9e4560-5b0f-4589-b572-2122b51088be — as of 2026-12-01
 **Revisit when:** the hub lists claim requests with counts or a filter, or a confirmer is told by a request of §7 rather than a bell item
 
@@ -428,10 +428,19 @@ outsider in the dashed tab asks nothing), `GET /claim-requests` across
 projects (a human's). The list comes oldest first with the requesting agent,
 the card and, across projects, the project, so no card is read for it. The
 first page is 50; **Show more (N loaded)** reads the next one by its
-`next_cursor` and puts its rows after the ones shown, the focus on the first
-new row's card. A failed first read says so and the list's "No open requests"
-is left out; a failed further page keeps the rows read and says the list may
-lack some. In the card's panel, Confirm and Decline stand exactly when the
+`next_cursor` and puts its rows after the ones shown. A failed first read says
+so and the list's "No open requests" is left out; a failed further page keeps
+the rows read and says the list may lack some. Show more's redraw takes the
+focused button away, so the focus is put back each time: after a failed page
+on the new Show more, which retries it; after a read one on the first new row
+the project filter shows, else on Show more, else on the box's heading, else
+on the view's title (the last page under a filter that hides all of its rows
+leaves neither). A read page also ends what a failed one said: the box counts
+as complete again, and "No open requests" returns where nothing else waits. In
+the fixture hub the cursor is the hub's own form (the last row's
+`requested_at` and id, bound to its list), so a request settled between two
+pages does not shift the rest of the list out of reach, as an offset did. In
+the card's panel, Confirm and Decline stand exactly when the
 request's `can_confirm` is `true`; the web no longer works out who confirms
 from `tasks:admin`, the coordinator seat and the agent's owner.
 
@@ -455,6 +464,11 @@ stand, so the list stays there rather than in a place of its own.
   notices, and the Overview leads to the inbox for what needs the reader.
 - Keeping the web's check of who confirms beside `can_confirm`: two rules for
   one decision, and the narrower one would hide buttons the hub would honour.
+- Leaving the focus where the redraw put it (on the page), or always on Show
+  more: a keyboard reader would lose their place after a failure, and on the
+  last page there is no Show more to land on (review A3080).
+- An offset as the fixture's cursor: a row settled between two reads made the
+  next page skip waiting rows, and an offset fits any list (review A3080).
 
 The board still reads the member list again when a request names an agent the
 kept list does not know (js/board.js `knowRequesters`), now only so that the

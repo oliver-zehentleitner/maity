@@ -20381,9 +20381,32 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         M_.api.get = pgGet;
         expect(JSON.stringify(first.rows) === JSON.stringify(crWaiting.slice(0, 2)) && first.more === "Show more (2 loaded)"
           && JSON.stringify(second.rows) === JSON.stringify(crWaiting) && !second.more && second.focus
-          && pgReads.includes("/projects/maintainer/maity/claim-requests?limit=50&cursor=2")
-          && pgReads.every((p) => ["/projects/maintainer/maity/claim-requests?limit=50", "/projects/maintainer/maity/claim-requests?limit=50&cursor=2"].includes(p)),
+          && pgReads.length === 2 && pgReads[0] === "/projects/maintainer/maity/claim-requests?limit=50"
+          && /^\/projects\/maintainer\/maity\/claim-requests\?limit=50&cursor=[A-Za-z0-9_%-]+$/.test(pgReads[1]),
         "claim request: the waiting list pages by next_cursor, Show more appending the next page and focusing its first row " + JSON.stringify({ first, second, pgReads }));
+      }
+      // The fixture hub's cursor is the hub's (paging.cursor, review A3080): after the last row's (requested_at, id) and
+      // bound to its list, so a request settled between two reads leaves the rest of the list where it was, and a
+      // cursor of the other list, or an offset, is invalid.
+      {
+        const csSay = (p) => M_.api.get(p).then((r) => r, (e) => e.code + ":" + JSON.stringify(e.details));
+        const csHere = "/projects/maintainer/maity/claim-requests";
+        const csOne = await M_.api.get(csHere + "?limit=2");
+        const csAll = await M_.api.get("/claim-requests?limit=2");
+        const csCard = fxTasks.find((t) => t.id === "tsk-req03");
+        const csKept = csCard.claim_requests;
+        csCard.claim_requests = [];
+        const csTwo = await csSay(csHere + "?limit=2&cursor=" + encodeURIComponent(csOne.next_cursor));
+        csCard.claim_requests = csKept;
+        const csRefused = [await csSay("/claim-requests?limit=2&cursor=" + encodeURIComponent(csOne.next_cursor)),
+          await csSay(csHere + "?limit=2&cursor=" + encodeURIComponent(csAll.next_cursor)),
+          await csSay(csHere + "?limit=2&cursor=2")];
+        const csInvalid = 'invalid:{"fields":{"cursor":"invalid"}}';
+        expect(JSON.stringify(csOne.items.map((x) => x.task.id)) === JSON.stringify(crWaiting.slice(0, 2)) && csOne.next_cursor
+          && csTwo.items && JSON.stringify(csTwo.items.map((x) => x.task.id)) === JSON.stringify(crWaiting.slice(2)) && csTwo.next_cursor === null
+          && csRefused.every((x) => x === csInvalid),
+        "fixture hub: the waiting list's next page resumes after its last row when one before it was settled, and a cursor of the other list or an offset is invalid "
+          + JSON.stringify({ csOne, csTwo, csRefused }));
       }
       // Across projects, GET /claim-requests, each row with its project's badge.
       await go("#/all"); for (let k = 0; k < 10; k++) await tick();
@@ -20403,17 +20426,66 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
           empty: !!main.querySelector("ol.entries li.empty") };
         M_.api.get = (p, o) => (/claim-requests.*cursor=/.test(p) ? Promise.reject(new M_.api.ApiError("page read failed", 500, p, "internal", {}))
           : /claim-requests\?limit=50/.test(p) ? flGet(p.replace("limit=50", "limit=2"), o) : flGet(p, o));
+        // The redraw takes the focused Show more away: a failed page puts the focus on the new one, which retries,
+        // and a read retry on its first new row, with the failure no longer said (review A3080).
+        const flProto = Object.getPrototypeOf(main);
+        const flFocus = flProto.focus;
+        flProto.focus = function () { document.activeElement = this; };
+        const isMore = (e) => !!(e && e.getAttribute && /\bclaims-more\b/.test(e.getAttribute("class") || "") && main.querySelector(".claim-requests button.claims-more") === e);
         await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
         const laterMore = main.querySelector(".claim-requests button.claims-more");
         if (laterMore) laterMore.click();
         for (let k = 0; k < 10; k++) await tick();
         const box2 = main.querySelector(".claim-requests-box");
         const later = { rows: crRowsNow().length, said: box2.querySelectorAll(".send-status.failed").map((e) => text(e))[0] || "",
-          more: !!main.querySelector(".claim-requests button.claims-more") };
+          more: !!main.querySelector(".claim-requests button.claims-more"), focus: isMore(document.activeElement) };
+        const pagesOk = (p, o) => (/claim-requests\?limit=50/.test(p) ? flGet(p.replace("limit=50", "limit=2"), o) : flGet(p, o));
+        M_.api.get = pagesOk;
+        const retryMore = main.querySelector(".claim-requests button.claims-more");
+        if (retryMore) retryMore.click();
+        for (let k = 0; k < 10; k++) await tick();
+        const retried = { rows: crRowsNow().map((r) => r.attrs["data-card"]), said: main.querySelectorAll(".claim-requests-box .send-status.failed").length,
+          focus: !!(document.activeElement && document.activeElement.getAttribute && document.activeElement.getAttribute("class") === "claim-card"
+            && text(document.activeElement) === "Asked tsk-req09") };
+        // Across projects, filtered to a project with nothing open and no claim request of its own: the box offers
+        // Show more alone, and no "No open requests" stands while it does or while a failed page is said; the read
+        // retry, the last page, shows none of its rows under the filter, so the focus goes to the view's title and the
+        // empty state comes back.
+        const flSample = fx["sample/requests.json"].items;
+        const flPersonal = (fx["personal-requests.json"] || { items: [] }).items;
+        fx["sample/requests.json"].items = [];
+        if (fx["personal-requests.json"]) fx["personal-requests.json"].items = [];
+        M_.api.get = (p, o) => (/claim-requests.*cursor=/.test(p) ? Promise.reject(new M_.api.ApiError("page read failed", 500, p, "internal", {})) : pagesOk(p, o));
+        await go("#/all"); for (let k = 0; k < 10; k++) await tick();
+        const flFilter = byId("inbox-project");
+        const flWas = flFilter.value;
+        flFilter.value = "maintainer/sample"; flFilter.dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+        const emptyNow = () => !!main.querySelector("ol.entries li.empty");
+        const filtered = { rows: crRowsNow().length, more: !!main.querySelector(".claim-requests button.claims-more"), empty: emptyNow() };
+        const fMore = main.querySelector(".claim-requests button.claims-more");
+        if (fMore) fMore.click();
+        for (let k = 0; k < 10; k++) await tick();
+        const fFailed = { empty: emptyNow(), focus: isMore(document.activeElement) };
+        M_.api.get = pagesOk;
+        const fRetry = main.querySelector(".claim-requests button.claims-more");
+        if (fRetry) fRetry.click();
+        for (let k = 0; k < 10; k++) await tick();
+        const fDone = { empty: emptyNow(), more: !!main.querySelector(".claim-requests button.claims-more"),
+          focus: !!(document.activeElement && document.activeElement.tagName && document.activeElement.tagName.toLowerCase() === "h2"
+            && document.activeElement.getAttribute("tabindex") === "-1") };
+        flFilter.value = flWas; flFilter.dispatch("change"); await tick();
+        fx["sample/requests.json"].items = flSample;
+        if (fx["personal-requests.json"]) fx["personal-requests.json"].items = flPersonal;
+        flProto.focus = flFocus; document.activeElement = undefined;
         M_.api.get = flGet;
         expect(failed.rows === 0 && failed.busy === "false" && !failed.empty && failed.said === "The claim requests waiting for you could not be read: list read failed"
-          && later.rows === 2 && later.more && later.said === "Not every claim request waiting for you could be read, so this list may lack some: page read failed",
-        "claim request: a failed read of the waiting list is said, a failed further page keeps the rows and says the list may lack some " + JSON.stringify({ failed, later }));
+          && later.rows === 2 && later.more && later.focus && later.said === "Not every claim request waiting for you could be read, so this list may lack some: page read failed"
+          && JSON.stringify(retried.rows) === JSON.stringify(crWaiting) && !retried.said && retried.focus,
+        "claim request: a failed read of the waiting list is said, a failed further page keeps the rows, says the list may lack some and focuses Show more, and its read retry focuses the first new row "
+          + JSON.stringify({ failed, later, retried }));
+        expect(filtered.rows === 0 && filtered.more && !filtered.empty && fFailed.focus && !fFailed.empty && fDone.empty && !fDone.more && fDone.focus,
+          "claim request: filtered to a project none of them is in, a failed Show more keeps the focus on Show more and no empty state, and the read retry brings the empty state back and focuses the title "
+            + JSON.stringify({ filtered, fFailed, fDone }));
       }
       // A member who confirms nothing (trust member, no coordinator seat): the hub's can_confirm is false, so the panel
       // shows the request and no Confirm or Decline, whatever the page last knew of the reader's trust; the waiting

@@ -1022,15 +1022,30 @@ window.Maity = window.Maity || {};
           task: { id: c.id, title: c.title, status: c.status } };
       });
   }
-  // Oldest requested_at first, then by id, across projects too; `limit` as §1.4, the cursor the
-  // offset of the next page (a test reads a short page with limit=).
-  function waitingPage(items, query, path) {
+  // Oldest requested_at first, then by id, across projects too; `limit` as §1.4 (a test reads a
+  // short page with limit=). The cursor is the hub's (routes/tasks.py _waiting_page, paging.cursor):
+  // the last row's (requested_at, id) and the list's scope, `project <slug>` or `all`, so the next
+  // page resumes after that row however many before it were settled meanwhile, and a cursor of
+  // another list, or none this list gave, is `invalid` (read before the list, as the hub does).
+  function waitingPage(items, query, path, scope) {
     const limit = pageLimit(query, path);
-    const sorted = items.slice().sort((a, b) => (a.requested_at < b.requested_at ? -1 : a.requested_at > b.requested_at ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const given = query.get("cursor");
-    if (given !== null && !/^\d+$/.test(given)) fail(400, "invalid", "not a cursor of this list", path, { fields: { cursor: "invalid" } });
-    const from = given === null ? 0 : Number(given);
-    return { items: sorted.slice(from, from + limit), next_cursor: from + limit < sorted.length ? String(from + limit) : null };
+    let after = null;
+    if (given !== null) {
+      try {
+        after = JSON.parse(atob(given.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (given.length % 4)) % 4)));
+      } catch (e) { after = null; }
+      if (!Array.isArray(after) || after.length !== 3 || after[2] !== scope || typeof after[0] !== "string" || typeof after[1] !== "string") {
+        fail(400, "invalid", "not a cursor of this list", path, { fields: { cursor: "invalid" } });
+      }
+    }
+    const key = (r) => [r.requested_at, r.id];
+    const before = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
+    const sorted = items.slice().sort((a, b) => (before(key(a), key(b)) ? -1 : before(key(b), key(a)) ? 1 : 0));
+    const rest = after ? sorted.filter((r) => before(after, key(r))) : sorted;
+    const page = rest.slice(0, limit);
+    const last = page[page.length - 1];
+    return { items: page, next_cursor: rest.length > limit ? cursorText(last.requested_at, last.id, scope) : null };
   }
   // §6.4 can_confirm: the reader's own, put on every item of a card's claim_requests in an answer
   // (a card, or a page of cards), computed at the read and never stored. From outside (fromOutside)
@@ -5921,7 +5936,7 @@ window.Maity = window.Maity || {};
     // same across the human's memberships with each item's `project` (an agent `forbidden`).
     ["GET", /^\/projects\/([^/]+)\/claim-requests$/, (m, body, path, query) => {
       if (!trustIn(m[1]) || trustIn(m[1]) === "outside") fail(404, "not_found", "Not found", path);
-      return waitingPage(waitingIn(m[1], path), query, path);
+      return waitingPage(waitingIn(m[1], path), query, path, "project " + m[1]);
     }],
     ["GET", /^\/claim-requests$/, (m, body, path, query) => {
       if (me().member.kind !== "human") fail(403, "forbidden", "only a human lists this", path, { reason: "humans_only" });
@@ -5930,7 +5945,7 @@ window.Maity = window.Maity || {};
           const pr = (fixtures()[p.slug + "/project.json"] || {});
           return waitingIn(p.slug, path).map((x) => Object.assign(x, { project: { slug: p.slug, full_name: p.full_name, name: pr.name || p.name || p.slug, state: pr.state || "build" } }));
         });
-      return waitingPage(all, query, path);
+      return waitingPage(all, query, path, "all");
     }],
     // §6.5: a claim, the caller's own or an admin's with `holder` naming a member (by its id, or an
     // instance as `<id>#<instance>`), with the refusals of "Only a human, or a confirmation, puts an
