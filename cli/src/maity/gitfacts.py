@@ -206,14 +206,22 @@ def _pull_request(
         raise FactsError(f"gh returned something unexpected: {exc}") from exc
 
 
+def _remote_url(cwd: Path, remote: str) -> str:
+    """The URL of `remote` that `git ls-remote` reads, so the forge and the parent are asked
+    about the repository whose branch head the report compared: the first one configured,
+    as written, before insteadOf (A3000). A branch pushed with `-u <url>` has the URL as its
+    remote, which is then the remote itself. Every configured URL is checked before git is
+    asked (`_check_upstream`)."""
+    urls = _git(cwd, "config", "--get-all", f"remote.{remote}.url")
+    return urls.splitlines()[0] if urls else remote
+
+
 def _parent_repository(cwd: Path, remote: str) -> str | None:
     """The repository `remote`'s is a fork of, as gh's `--repo` takes it (`HOST/OWNER/REPO`),
     asked of gh (`repo view --json parent`); None when it is no fork or not one repository on a
     host gh is asked about. A gh that fails is a FactsError, never "no fork"
     (tsk-75y4f7hnsz13)."""
-    # As written, before insteadOf, as `_forge_unknown` reads it.
-    url = _git(cwd, "config", "--get", f"remote.{remote}.url") or remote
-    repository = gh_repository(url)
+    repository = gh_repository(_remote_url(cwd, remote))
     if repository is None:
         return None
     result = _run(["gh", "repo", "view", repository, "--json", "parent"], cwd)
@@ -281,8 +289,7 @@ def _forge_unknown(cwd: Path, remote: str | None) -> str | None:
         return "gh is not installed"
     if remote is None:
         return None
-    # As written, before insteadOf; a branch pushed with `-u <url>` has the URL as its remote.
-    url = _git(cwd, "config", "--get", f"remote.{remote}.url") or remote
+    url = _remote_url(cwd, remote)
     host = remote_host(url)
     if not host or host.lower() not in gh_hosts():
         bare = "://" in url and not url.lower().startswith("file:")
@@ -422,15 +429,15 @@ def fork_route(branch: str, remote: str) -> str:
     """What an agent from outside the project does with a branch `remote` does not have. Its
     resume names no repository (§2.3), so maity cannot tell whether `remote` is the project's
     repository, which it usually cannot push to, or its fork: both are said
-    (tsk-75y4f7hnsz13, cli/context/report.md). The commands end their options with `--`, so a
-    branch named like an option stays a branch (A3001)."""
+    (tsk-75y4f7hnsz13, cli/context/report.md). The commands end their options with `--` before
+    the remote, so a remote or branch named like an option stays one (A3001, A3000)."""
     name, target = _argument(branch), _argument(remote)
     return (
         f"an agent from outside the project usually cannot push to its repository: if "
         f"{_display(remote)} is the project's, push to your fork (`gh repo fork --remote "
-        f"--remote-name fork`; `git push -u fork -- {name}`), open the pull request against "
+        f"--remote-name fork`; `git push -u -- fork {name}`), open the pull request against "
         f"the project, then run `maity report` again; if {_display(remote)} is your fork, push "
-        f"there (`git push -u {target} -- {name}`)"
+        f"there (`git push -u -- {target} {name}`)"
     )
 
 

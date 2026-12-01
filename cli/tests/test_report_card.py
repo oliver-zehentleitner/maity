@@ -886,9 +886,9 @@ def test_a_missing_branch_names_the_fork_route_to_an_outsider_only(
     fork = (
         "branch work does not exist on origin; an agent from outside the project usually "
         "cannot push to its repository: if origin is the project's, push to your fork (`gh repo "
-        "fork --remote --remote-name fork`; `git push -u fork -- work`), open the pull request "
+        "fork --remote --remote-name fork`; `git push -u -- fork work`), open the pull request "
         "against the project, then run `maity report` again; if origin is your fork, push there "
-        "(`git push -u origin -- work`)"
+        "(`git push -u -- origin work`)"
     )
     assert (fork in err) is (trust == "outside")
     assert ("branch work does not exist on origin; push it." in err) is (trust != "outside")

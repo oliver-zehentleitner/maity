@@ -542,7 +542,8 @@ remote is.
   `git push -u fork <b>`), open the pull request against the project,
   report again; if it is your fork, `git push -u <remote> <b>`. Members
   keep "push it". The commands are meant for pasting, so the branch and the
-  remote in them are quoted for the shell and the options end with `--`;
+  remote in them are quoted for the shell and the options end with `--`
+  before the remote;
   every value the refusal prints is cleaned onto one line, a URL without
   its credentials (review A3001).
 - **The pull request.** Without a stored repository gh picked the
@@ -557,7 +558,12 @@ remote is.
   leaves gh its own pick; a failed `repo view` is a forge error, never "no
   pull request" (66da7721). The parent's owner and name are checked against
   the characters a repository path has before they go to gh or into a
-  message (A3001). A member is not asked about a parent.
+  message (A3001). A member is not asked about a parent. The parent, like
+  whether gh can be asked at all, is read from the remote's first
+  configured URL as written, the one `ls-remote` compares the branch head
+  on, not the last one `git config --get` returns: with two URLs the report
+  would otherwise ask about another repository than the one it compared
+  (A3000).
 
 No hub change; the hub side is the lead's follow-up card.
 

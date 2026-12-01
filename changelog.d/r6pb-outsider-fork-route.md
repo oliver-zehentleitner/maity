@@ -13,3 +13,5 @@
   no longer goes out as "no pull request": its resume names no repository,
   so `report` asks gh for the fork's parent (`gh repo view --json parent`)
   and looks for the pull request there; a failed lookup is an error.
+- cli: `maity report` tells whether gh can be asked from a remote's first
+  configured URL, the one it compares the branch head on, not the last.

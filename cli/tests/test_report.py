@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -568,10 +569,19 @@ def fork_route(remote: str, branch: str = "work") -> str:
     return (
         "an agent from outside the project usually cannot push to its repository: if "
         f"{remote} is the project's, push to your fork (`gh repo fork --remote --remote-name "
-        f"fork`; `git push -u fork -- {branch}`), open the pull request against the project, "
+        f"fork`; `git push -u -- fork {branch}`), open the pull request against the project, "
         f"then run `maity report` again; if {remote} is your fork, push there "
-        f"(`git push -u {remote} -- {branch}`)"
+        f"(`git push -u -- {remote} {branch}`)"
     )
+
+
+def test_git_takes_the_push_the_fork_route_names(clone: Path) -> None:
+    """The form the refusal prints, `--` before the remote, is one git accepts and sets the
+    upstream with (A3000)."""
+    git(clone, "switch", "--quiet", "-c", "named")
+    git(clone, "push", "--quiet", "-u", "--", "origin", "named")
+    assert git(clone, "config", "branch.named.remote") == "origin"
+    assert git(clone, "config", "branch.named.merge") == "refs/heads/named"
 
 
 @pytest.mark.parametrize(
@@ -579,6 +589,7 @@ def fork_route(remote: str, branch: str = "work") -> str:
     [
         ("work;$(id)", "origin", "'work;$(id)'", "origin"),  # shell metacharacters: quoted
         ("-work", "origin", "-work", "origin"),  # an option's look: `--` keeps it a branch
+        ("work", "-fork", "work", "-fork"),  # and a remote, `--` before it
         ("work", "my fork", "work", "'my fork'"),
         ("work\nnext", "origin", "'work\\nnext'", "origin"),  # one line
     ],
@@ -589,8 +600,8 @@ def test_the_fork_route_quotes_what_it_hands_to_the_shell(
     """A3001: the commands are for pasting, so the branch and the remote are quoted for the
     shell, the options end with `--`, and every value is printed cleaned on one line."""
     text = gitfacts.fork_route(branch, remote)
-    assert f"`git push -u fork -- {name}`" in text
-    assert f"`git push -u {target} -- {name}`" in text
+    assert f"`git push -u -- fork {name}`" in text
+    assert f"`git push -u -- {target} {name}`" in text
     assert "\n" not in text
 
 
@@ -635,6 +646,57 @@ def test_the_parent_of_a_fork_is_read_from_gh(
 ) -> None:
     fake_gh(bin_dir, answer)
     assert gitfacts._parent_repository(clone, "https://github.com/someone/widget") == expected
+
+
+def _logging_gh(bin_dir: Path, stdout: str) -> Path:
+    """A gh that answers every call with `stdout` and logs its arguments; returns the log."""
+    if sys.platform == "win32":
+        pytest.skip("Windows starts only an .exe by a bare name, and this gh is a shell script")
+    assert "'" not in stdout
+    log = bin_dir / "gh.log"
+    script = bin_dir / "gh"
+    script.write_text(f"#!/bin/sh\necho \"$*\" >> \"{log}\"\nprintf '%s\\n' '{stdout}'\n")
+    script.chmod(0o755)
+    return log
+
+
+def test_with_two_urls_the_parent_is_asked_of_the_first_as_ls_remote_reads(
+    clone: Path, bin_dir: Path
+) -> None:
+    """A3000: `ls-remote` reads a remote's first URL, so the branch head the report compares
+    is that repository's; the parent is asked about the same one, never the last URL."""
+    git(clone, "config", "--add", "remote.origin.url", "https://github.com/other/thing")
+    log = _logging_gh(bin_dir, '{"parent": null}')
+    assert gitfacts._parent_repository(clone, "origin") is None
+    assert log.read_text().splitlines() == ["repo view github.com/acme/widget --json parent"]
+    facts = gitfacts.collect(clone, None, outside=True)  # the whole report path, too
+    assert facts.remote_head == facts.head
+    assert "repo view github.com/acme/widget --json parent" in log.read_text().splitlines()
+    assert all("other/thing" not in call for call in log.read_text().splitlines())
+
+
+@pytest.mark.parametrize(
+    ("second", "first_host", "askable"),
+    [
+        ("https://gitlab.com/other/thing", None, True),  # first on GitHub: gh is asked
+        (None, "gitlab.com", False),  # first off GitHub, the last on it: gh is not asked
+    ],
+)
+def test_with_two_urls_the_forge_is_told_from_the_first(
+    clone: Path, bin_dir: Path, second: str | None, first_host: str | None, askable: bool
+) -> None:
+    """A3000: whether gh can be asked is read from the URL `ls-remote` reads, the first."""
+    fake_gh(bin_dir, "[]")
+    if second is not None:
+        git(clone, "config", "--add", "remote.origin.url", second)
+    else:
+        github = git(clone, "config", "--get", "remote.origin.url")
+        git(clone, "config", "remote.origin.url", "https://gitlab.com/other/thing")
+        git(clone, "config", "--add", "remote.origin.url", github)
+    unknown = gitfacts._forge_unknown(clone, "origin")
+    assert (unknown is None) is askable
+    if first_host is not None:
+        assert unknown is not None and first_host in unknown
 
 
 def test_a_remote_off_the_gh_hosts_is_not_asked_for_a_parent(clone: Path, bin_dir: Path) -> None:
