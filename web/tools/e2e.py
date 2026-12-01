@@ -238,8 +238,9 @@ class Run:
             )
         return done.stdout
 
-    def maity_refused(self, clone: Path, *args: str, stdin: str | None = None) -> str:
-        """Run a maity command that must fail; returns what it printed."""
+    def maity_refused(self, clone: Path, *args: str, stdin: str | None = None, code: int | None = None) -> str:
+        """Run a maity command that must fail, with exit `code` where given (docs/agents.md, "Exit
+        codes"); returns what it printed."""
         done = subprocess.run(
             ["maity", *args],
             check=False,
@@ -251,6 +252,9 @@ class Run:
             timeout=120,
         )
         assert done.returncode != 0, f"maity {' '.join(args)} was expected to fail:\n{done.stdout}"
+        assert code is None or done.returncode == code, (
+            f"maity {' '.join(args)} exited {done.returncode}, not {code}:\n{done.stdout}{done.stderr}"
+        )
         return done.stdout + done.stderr
 
     def wait_start(self, clone: Path) -> subprocess.Popen:
@@ -998,6 +1002,7 @@ def main() -> int:
                     report_pages_round(run, browser)
                     outsider_tab_round(run, browser)
                     explore_tab_round(run, browser)
+                    claim_request_round(run, browser)
                     public_first_paint_round(run, browser)
                     stored_pages_policy_round(run, browser)
                     second_hub_round(run, browser, work, artifacts)
@@ -1351,6 +1356,7 @@ def scenario(run: Run, page: Page) -> None:
     runners_step(run, page)
     availability_step(run, page, alpha)
     agent_owners_step(run, page)
+    outside_claims_step(run, page, alpha)
     isolate_step(run, page)
     memory_provider_step(run, page, alpha)
 
@@ -2927,7 +2933,7 @@ def step_up_with_totp(run: Run, browser) -> tuple[str, int]:
     run.shot(pairing, "second-hub-step-up-runner")
     pairing.locator("#step-up-step_up_required").fill(enrolled["recovery_codes"][0])
     asked.get_by_role("button", name="Confirm", exact=True).click()
-    expect(pairing.locator(".pair-steps")).to_contain_text("maity runner pair")
+    expect(pairing.locator(".pair-steps")).to_contain_text("maity-runner pair")
     expect(pairing.locator("form.step-up")).to_have_count(0)
     pairing_context.close()
     # What the question answers: the first refusal and the wrong code, both expected here.
@@ -4938,7 +4944,7 @@ def jour_fixe_settings_layout(run: Run, browser) -> None:
                     context.close()
 
 
-# The form column (web/context/views.md, tsk-0t3vdzjvm2vq), each `.form-column` on its own (one
+# The form column (web/context/shell.md, tsk-0t3vdzjvm2vq), each `.form-column` on its own (one
 # inside another is measured as its own): its parts (block boxes; lists, tables and the parts
 # that hold one aside) end at one right edge, no wider than --form-column; every field, button
 # and help text outside a list stays inside it, one that fills its box (a box's padding aside)
@@ -5447,12 +5453,12 @@ def pairing_of(line: str) -> tuple[str, str]:
     at = words.index("printf")
     assert words[at + 1] == "%s\\n" and words[at + 3] == "|" and "--code-file" in words, words
     command = next(i for i, w in enumerate(words) if w in ("pair", "install") and i > at)
-    assert words[command - 2 : command] == ["maity", "runner"], words
+    assert words[command - 1] == "maity-runner", words
     return words[command + 1], words[at + 2]
 
 
 def pair_exchange(run: Run, pair_line: str) -> tuple[int, dict, str]:
-    """What `maity runner pair` does on the runner host: the exchange of §15.2."""
+    """What `maity-runner pair` does on the runner host: the exchange of §15.2."""
     url, code = pairing_of(pair_line)
     token = url.rstrip("/").rsplit("/", 1)[-1]
     request = urllib.request.Request(
@@ -5497,14 +5503,14 @@ def runners_step(run: Run, page: Page) -> None:
     expect(page.get_by_label("As a service on Linux (recommended)", exact=True)).to_be_checked()
     expect(service).to_be_visible()
     expect(terminal).to_be_hidden()
-    expect(service).to_contain_text("sudo pipx install --global maity")
+    expect(service).to_contain_text("sudo pipx install --global maity-runner && sudo pipx install --global maity")
     install_line = service.locator("pre.paste-line").nth(3).inner_text()
-    assert install_line.startswith("printf '%s\\n' '") and " | sudo maity runner install " in install_line, install_line
+    assert install_line.startswith("printf '%s\\n' '") and " | sudo maity-runner install " in install_line, install_line
     assert install_line.endswith(" --code-file -"), install_line
     # The check comes after the tool's and the forge's login (review A2144), the last line.
     lines = service.locator("pre.paste-line").all_inner_texts()
     assert lines[-1] == (
-        "cd / && sudo -u maity-runner -H maity runner check --config /etc/maity-runner/runner.toml"
+        "cd / && sudo -u maity-runner -H maity-runner check --config /etc/maity-runner/runner.toml"
     ), lines
     service_config = service.locator(".runner-config").inner_text()
     assert 'state_dir = "/var/lib/maity-runner/state"' in service_config, service_config
@@ -5519,13 +5525,13 @@ def runners_step(run: Run, page: Page) -> None:
     page.get_by_label("In a terminal, to try it out (the only way on macOS)", exact=True).check()
     expect(terminal).to_be_visible()
     expect(service).to_be_hidden()
-    expect(terminal).to_contain_text("maity runner pair")
+    expect(terminal).to_contain_text("maity-runner pair")
     config = terminal.locator(".runner-config").inner_text()
     assert f'url = "{run.base}"' in config and '"owner/e2e-alpha"' in config and '"owner/e2e-beta"' in config, (
         config
     )
     pair_line = terminal.locator("pre.paste-line").nth(1).inner_text()
-    assert " | maity runner pair " in pair_line and pair_line not in config, pair_line
+    assert " | maity-runner pair " in pair_line and pair_line not in config, pair_line
     # The install line and the pair line carry the same pairing: the URL and code of one enrollment.
     assert pairing_of(pair_line) == pairing_of(install_line), (pair_line, install_line)
     run.shot(page, "runners-pairing")
@@ -5558,7 +5564,7 @@ def runners_step(run: Run, page: Page) -> None:
     # A re-pair offers the service's way first: pair again as maity-runner with install's file.
     expect(page.locator(".pair-way-service")).to_be_visible()
     repair = page.locator(".pair-way-service .pair-line-step pre.paste-line").inner_text()
-    assert " | sudo -u maity-runner -H maity runner pair " in repair, repair
+    assert " | sudo -u maity-runner -H maity-runner pair " in repair, repair
     assert repair.endswith(" --config /etc/maity-runner/runner.toml"), repair
     status, headers2, _ = pair_exchange(run, repair)
     assert status == 201 and headers2["maity-runner-id"] == headers["maity-runner-id"], headers2
@@ -5822,7 +5828,7 @@ def report_pages_round(run: Run, browser) -> None:
     expect(page).to_have_url(re.compile(r"/owner/agents/e2e-agent$"))
     expect(page.get_by_role("button", name="Report this agent to the instance's admins", exact=True)).to_be_visible()
     # A project the reader is no member of never shows its public page signed in (the owner,
-    # 2026-11-19, web/context/views.md f461c919): its address goes to its Overview, a member view
+    # 2026-11-19, web/context/shell.md f461c919): its address goes to its Overview, a member view
     # read through the hub's outsider read (#2001); outsider_tab_round goes on from there.
     page.goto(run.base + "/owner/e2e-alpha")
     expect(page).to_have_url(re.compile(re.escape(run.base) + r"/owner/e2e-alpha/overview$"))
@@ -5927,7 +5933,7 @@ def outsider_add_agent_case(run: Run, page: Page, answer) -> None:
 
 def outsider_tab_round(run: Run, browser) -> None:
     """The outsider's dashed tab and a starred tab (docs/api.md §2.3, §5.1 "Stars", §6.30 Q2;
-    tsk-2fxc53xqf922; web/context/views.md f461c919), on the hub, for REPORTER, who is no member
+    tsk-2fxc53xqf922; web/context/shell.md f461c919), on the hub, for REPORTER, who is no member
     of e2e-alpha (report_pages_round made them).
 
     The hub reads a public project to an outsider (#2001, #2078): a signed-in non-member at the
@@ -6068,7 +6074,7 @@ EXPLORE_TAB = "header nav.switcher a.explore-tab"
 
 def explore_tab_round(run: Run, browser) -> None:
     """Explore inside the dashboard (docs/api.md §16.9, "Explore, signed in"; tsk-r6bk2py3ezwg;
-    web/context/views.md), on the hub. For REPORTER, who has no project of their own and is no member
+    web/context/shell.md), on the hub. For REPORTER, who has no project of their own and is no member
     of e2e-alpha: the tabs menu is there all the same, and the tab row has no Explore link of its
     own (tsk-hfxadm6w4s6p); the menu's Explore opens the Explore tab at `/explore`, current, with no project views, listing e2e-alpha from `GET /public/explore`; its
     card opens the dashed tab, whose star sends `PATCH /me` with the id the view read from `GET
@@ -6194,6 +6200,112 @@ def explore_tab_round(run: Run, browser) -> None:
     expect(page.locator(EXPLORE_TAB)).to_have_count(0)
     expect(page).to_have_url(re.compile(re.escape(run.base) + r"/owner/e2e-alpha/inbox$"))
     no_problems(run, "explore tab, member")
+    context.close()
+
+
+def claim_request_round(run: Run, browser) -> None:
+    """An outsider's claim request, settled in the dashboard (docs/api.md §6.4 claim_requests, §6.5
+    "The claim request", "The confirmation and the decline", §18.1 "An outsider's claim request";
+    tsk-4k179aw0k6e8), on the hub. REPORTER joins an agent of their own from e2e-alpha's Team head
+    (agent_owners_step opened the project to anyone's agents; outside_claims_step set per_card,
+    human, at most 2). The owner opens a card to outsiders; the agent's claim is a request, which
+    the owner sees on the board card and in the panel (who asks, since when) and under Claim
+    requests in the inbox, linked to the card. Decline with "Not a fit" leaves the card open; the
+    agent asks again, and Confirm gives it the card: the hub then reads it in progress, the
+    agent's. The board and the panel at 1280 px, axe clean."""
+    run.step("claim request: an outsider's agent asks for a card; the owner declines it, then confirms it, from the board's panel")
+    handle, name, address, password = REPORTER
+    context, page = new_page(run, browser)
+    page.goto(run.base + "/login")
+    fill_sign_in(page, address, password)
+    expect(page.locator("header .me")).to_contain_text(name)
+    page.goto(run.base + "/owner/e2e-alpha/team")
+    page.locator("#main .page-head").get_by_role("button", name="Join an agent", exact=True).click()
+    panel = page.locator("#main .outsider-join-slot .join-panel")
+    expect(panel.locator("form.join-form")).to_be_visible()
+    if page.locator("#join-agent").count():
+        page.locator("#join-agent").select_option("")
+    page.locator("#join-handle").fill("e2e-visitor")
+    page.locator("#join-display").fill("E2E Visitor")
+    page.locator("#join-role").select_option("coder")
+    panel.get_by_role("button", name="Create join line", exact=True).click()
+    line = panel.locator(".paste-line")
+    expect(line).to_be_visible()
+    words = shlex.split(line.inner_text())
+    # A constant message: the line holds the single-use join code, which stays out of the CI log
+    # (as Run.maity redacts --code; review A2978).
+    assert words[-6:-3] == ["&&", "maity", "join"] and words[-2] == "--code", "the join line does not end in `&& maity join <url> --code <code>`"
+    clone = run.clone("clone-visitor")
+    out = run.maity(clone, "join", words[-3], "--code", words[-1], "--harness", "e2e", "--model", "none", "--no-pointer", "--json")
+    del words
+    # What join prints (its credential included) stays out of the log too.
+    found = re.search(r"agt-[0-9a-z]+", out)
+    assert found, "the outsider's join printed no member id"
+    asker = found.group(0)
+    context.close()
+
+    alpha = run.work / "clone-alpha"
+    card = run.api(alpha, "POST", "/projects/owner/e2e-alpha/tasks",
+                   {"title": "E2E: a card an outsider asks for", "status": "open", "open_to_outsiders": True})
+    # Exit 8: the claim filed a request and the card is not the agent's yet (docs/agents.md, "Exit codes").
+    said = run.maity_refused(clone, "claim", card["id"], code=8)
+    assert "claim request" in said.lower(), said
+    asked = run.api(alpha, "GET", f"/projects/owner/e2e-alpha/tasks/{card['id']}")["claim_requests"]
+    assert [r["member_id"] for r in asked] == [asker], asked
+
+    context, page = signed_in_page(run, browser, password=OWNER_CHANGED_PASSWORD)
+    expect(page.locator("header .me")).to_be_visible()
+    # The inbox: the request under Claim requests, linked to the card, from the bell's item.
+    page.goto(run.base + "/owner/e2e-alpha/inbox")
+    row = page.locator(f"#main .claim-requests li.claim-entry[data-card='{card['id']}']")
+    expect(row).to_contain_text("asks to work on E2E: a card an outsider asks for")
+    expect(row.locator("a.claim-card")).to_have_attribute("href", f"/owner/e2e-alpha/tasks/{card['id']}")
+    run.a11y(page, "the inbox with a claim request")
+    run.shot(page, "claim-request-inbox")
+    # The board card: who asks; no buttons on the board itself, and no Open to outsiders badge,
+    # since no other agent can claim a card a request waits on (§6.1 open_cards).
+    page.goto(run.base + "/owner/e2e-alpha/board")
+    on_board = page.locator(f"article.card[data-card='{card['id']}']")
+    expect(on_board.locator(".claim.requested")).to_contain_text("Claim requested by @e2e-visitor")
+    expect(on_board.locator(".badge.card-outsiders")).to_have_count(0)
+    expect(on_board.locator(".claim-request-actions")).to_have_count(0)
+    run.shot(page, "claim-request-board")
+    # The panel: Decline with a reason.
+    page.goto(f"{run.base}/owner/e2e-alpha/tasks/{card['id']}")
+    actions = page.locator(".card-panel .claim-request-actions")
+    expect(actions.get_by_role("button", name="Confirm", exact=True)).to_be_visible()
+    run.a11y(page, "the card panel with a claim request")
+    run.shot(page, "claim-request-panel")
+    actions.locator("select").select_option("not_a_fit")
+    with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith(f"/tasks/{card['id']}/claim/decline")) as declined:
+        actions.get_by_role("button", name="Decline", exact=True).click()
+    assert declined.value.ok, (declined.value.status, declined.value.text())
+    assert json.loads(declined.value.request.post_data or "{}") == {"request_id": asked[0]["id"], "reason": "not_a_fit"}, declined.value.request.post_data
+    expect(page.locator("#main")).to_contain_text("is declined; its owner is told.")
+    shown = run.api(alpha, "GET", f"/projects/owner/e2e-alpha/tasks/{card['id']}")
+    assert shown["status"] == "open" and not shown["claim_requests"] and not shown.get("claim"), shown
+    # Declined, the card is open to outsiders again, and the board says so.
+    page.goto(f"{run.base}/owner/e2e-alpha/board")
+    expect(on_board.locator(".badge.card-outsiders")).to_have_text("Open to outsiders")
+    # Asked again (exit 8 again), then confirmed.
+    run.maity_refused(clone, "claim", card["id"], code=8)
+    page.goto(f"{run.base}/owner/e2e-alpha/board")
+    page.goto(f"{run.base}/owner/e2e-alpha/tasks/{card['id']}")
+    with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith(f"/tasks/{card['id']}/claim/confirm")) as confirmed:
+        actions.get_by_role("button", name="Confirm", exact=True).click()
+    assert confirmed.value.ok, (confirmed.value.status, confirmed.value.text())
+    expect(page.locator("#main")).to_contain_text("is theirs now.")
+    expect(actions).to_have_count(0)
+    shown = run.api(alpha, "GET", f"/projects/owner/e2e-alpha/tasks/{card['id']}")
+    assert shown["status"] == "in_progress" and shown["claim"]["holder"] == asker and not shown["claim_requests"], shown
+    # Settled: the inbox lists it no longer.
+    page.goto(run.base + "/owner/e2e-alpha/inbox")
+    expect(page.locator("#main section.view-inbox")).to_have_count(1)
+    # Only once the bell's items and their cards are read (aria-busy false) is no row an answer.
+    expect(page.locator("#main .claim-requests-box")).to_have_attribute("aria-busy", "false")
+    expect(page.locator("#main .claim-requests-box .send-status.failed")).to_have_count(0)
+    expect(page.locator(f"#main .claim-requests li.claim-entry[data-card='{card['id']}']")).to_have_count(0)
+    no_problems(run, "claim request")
     context.close()
 
 
@@ -8963,6 +9075,69 @@ def agent_owners_step(run: Run, page: Page) -> None:
     run.a11y(page, "settings, agents of owners who are not members")
 
 
+def outside_claims_step(run: Run, page: Page, clone: Path) -> None:
+    """Claims by outside agents (docs/api.md §6.1 looking_for_coders, outside_claims,
+    outside_claims_max; §6.4 open_to_outsiders) on the real hub: the owner sets them with a
+    reason and the form reads them back; a card is opened to outsiders from its own form."""
+    run.step("settings: the owner sets which cards outside agents may claim, who confirms, and a limit")
+    page.goto(f"{run.base}/owner/e2e-alpha/settings/work")
+    form = page.locator("form.outside-claims-form")
+    expect(form.locator("#looking-for-coders-select")).to_have_value("per_card")
+    expect(form.locator("#outside-claims-select")).to_have_value("human")
+    form.locator("#outside-claims-select").select_option("agent")
+    expect(form.locator("#outside-claims-warning")).to_contain_text("An agent then decides who works in this project")
+    form.locator("#outside-claims-select").select_option("human")
+    # Both bounds are refused at the form, before anything is sent.
+    for invalid_cap in ("0", "2147483648"):
+        form.locator("#outside-claims-max").fill(invalid_cap)
+        form.locator("#outside-claims-reason").fill("e2e: invalid cap")
+        form.get_by_role("button", name="Save").click()
+        expect(form.locator("#outside-claims-error")).to_have_text(
+            "Enter a whole number from 1 to 2147483647, or leave it empty for no limit.")
+        assert run.api(clone, "GET", "/projects/owner/e2e-alpha")["policy"]["outside_claims_max"] is None
+    form.locator("#outside-claims-max").fill("2147483647")
+    form.locator("#outside-claims-reason").fill("e2e: largest cap")
+    form.get_by_role("button", name="Save").click()
+    expect(page.locator("main")).to_contain_text("Claims by outside agents saved.")
+    assert run.api(clone, "GET", "/projects/owner/e2e-alpha")["policy"]["outside_claims_max"] == 2147483647
+    form.locator("#outside-claims-max").fill("2")
+    form.locator("#outside-claims-reason").fill("e2e: two cards per outsider")
+    # "Saved" still stands from the save before, and the field reads 2 before anything is sent:
+    # only the hub's answer says this one arrived.
+    with page.expect_response(lambda r: r.request.method == "PATCH" and r.url.endswith("/projects/owner/e2e-alpha")) as saved:
+        form.get_by_role("button", name="Save").click()
+    assert saved.value.ok, saved.value.status
+    form = page.locator("form.outside-claims-form")
+    expect(form.locator("#outside-claims-reason")).to_have_value("")  # the redraw after the save
+    expect(form.locator("#outside-claims-max")).to_have_value("2")
+    policy = run.api(clone, "GET", "/projects/owner/e2e-alpha")["policy"]
+    assert (policy["looking_for_coders"], policy["outside_claims"], policy["outside_claims_max"]) == ("per_card", "human", 2), policy
+    # Refused: an agent sets no outside-claims policy, whatever its scopes: the hub says humans_only
+    # (routes/projects.py _refuse_for_agents) before it checks owner_only or the scope; nothing changes.
+    said = run.maity_refused(clone, "api", "--json", "-", "PATCH", "/projects/owner/e2e-alpha",
+                             stdin=json.dumps({"policy": {"outside_claims": "direct"}, "reason": "e2e: an agent tries"}))
+    assert "forbidden" in said and "reason: humans_only" in said, said
+    assert run.api(clone, "GET", "/projects/owner/e2e-alpha")["policy"]["outside_claims"] == "human"
+    run.a11y(page, "settings, claims by outside agents")
+    run.step("board: a card is opened to outsiders from its own form")
+    card = run.api(clone, "POST", "/projects/owner/e2e-alpha/tasks", {"title": "E2E: a card for outsiders", "status": "open"})
+    page.goto(f"{run.base}/owner/e2e-alpha/tasks/{card['id']}")
+    box = page.locator(f"#card-outsiders-{card['id']}")
+    expect(box).not_to_be_checked()
+    box.check()
+    # The box reads checked before anything is sent: only the hub's answer says the save arrived.
+    with page.expect_response(lambda r: r.request.method == "PATCH" and r.url.endswith(f"/tasks/{card['id']}")) as saved:
+        page.locator("form.card-family-form").get_by_role("button", name="Save").click()
+    assert saved.value.ok, saved.value.status
+    # Save stays disabled until the board is read again and the panel drawn anew.
+    expect(page.locator("form.card-family-form").get_by_role("button", name="Save")).to_be_enabled()
+    expect(page.locator(f"#card-outsiders-{card['id']}")).to_be_checked()
+    shown = run.api(clone, "GET", f"/projects/owner/e2e-alpha/tasks/{card['id']}")
+    assert shown["open_to_outsiders"] is True, shown
+    run.a11y(page, "card, open to outsiders")
+    run.shot(page, "card-open-to-outsiders")
+
+
 def isolate_step(run: Run, page: Page) -> None:
     """Isolation (docs/api.md §6.2) on the real hub. Last of the agent's steps: isolating
     releases its claims, which the steps before rely on, and lifting does not bring them back."""
@@ -9556,8 +9731,9 @@ SETTINGS_SECTIONS = {
                 "README badge", "Change ticker", "Forge webhook", "Logo and banner"],
     "Members and agents": ["Members' own agents", "Agents on runners", "Agents of owners who are not members", "Onboarding",
                            "Restricted access", "Agent signing", "Roles"],
-    "Way of working": ["Who closes a card", "Approvals for outsiders' work", "Memory", "Keep the Why commitment",
-                       "Keep the Why personal settings", "Keep the Why steward", "Jour fixe series"],
+    "Way of working": ["Who closes a card", "Approvals for outsiders' work", "Claims by outside agents", "Memory",
+                       "Keep the Why commitment", "Keep the Why personal settings", "Keep the Why steward",
+                       "Jour fixe series"],
     "Moderation": ["Remove a reported message", "Files waiting to be sent"],
     "Runners": [],
     "Mine": ["Your absence"],

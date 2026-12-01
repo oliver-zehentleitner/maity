@@ -20,7 +20,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, Response
 from markdown_it import MarkdownIt
 from pydantic import Field
@@ -46,9 +46,6 @@ from maity_hub import (
     invitations,
     join_line,
     join_revocation,
-    landing,
-    landing_stats,
-    legal,
     limits,
     line,
     mentions,
@@ -74,7 +71,7 @@ from maity_hub.codes import code_matches, digest, new_code, new_token, normalise
 from maity_hub.config import Settings
 from maity_hub.db import retrying
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, origin_of, settings_of
-from maity_hub.errors import ApiError, forbidden, invalid, not_found, rate_limited
+from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found, rate_limited
 from maity_hub.events import Actor, emit, lock_project, newest_seq
 from maity_hub.ids import new_id
 from maity_hub.models import HANDLE_PATTERN, GitIdentity, Name, Strict, markdown, title
@@ -329,6 +326,7 @@ def _outsider_join(
     existing = _active_member(conn, SimpleNamespace(project_id=project.id, agent_id=agent_id))
     if not outsiders.joins_open(conn, project):  # again, as read under the lock
         raise not_found()
+    outsiders.refuse_blocked(conn, project.id, human)  # §3.1, "The outsiders of a project"
     values = _outside_values(conn, project, body, outsider.principal_id, existing)
     if body.takes_over is not None and not _owns(conn, body.takes_over, outsider.principal_id):
         raise member_join_limit("takes_over")
@@ -960,13 +958,26 @@ def _recheck_member_rule(conn: Connection, row: Any, project: Any, member: Any) 
         raise _gone("member rule: member_agents_max reached", row)
 
 
-def _recheck_creator(conn: Connection, row: Any) -> None:
+def _recheck_creator(conn: Connection, row: Any, member: Any) -> None:
     """A join made with `members:admin` at the exchange, under the project lock (§3.3):
     its creator still an active member who may give what it carries, as an invitation's
     issuer (§3.4): `members:admin`, and trust `owner` for trust `admin` or the role
     `proxy`. Areas and capabilities need no more than `members:admin`. Otherwise it
-    answers as a revoked join. A runner's pickup has its own check."""
-    if not invitations.issuer_holds(conn, row):
+    answers as a revoked join. A runner's pickup has its own check.
+
+    For an agent that is a member, `member`, the join adds an instance to the membership as
+    it is now: what it carries is the member's current trust and role, not the copy the
+    join took at its creation. Raised since, the creator needs what the raise needs; lowered
+    since, no more than the lowered values (§3.1, as `admission_holds` for a pickup)."""
+    gives = row
+    if member is not None:
+        gives = SimpleNamespace(
+            project_id=row.project_id,
+            created_by=row.created_by,
+            trust=member.trust,
+            role=member.role,
+        )
+    if not invitations.issuer_holds(conn, gives):
         raise _gone("its creator may no longer give it (issuer_holds)", row)
 
 
@@ -1102,6 +1113,65 @@ def contribution(slug: str, request: Request, caller: AnyCaller) -> JSONResponse
         member = isinstance(mine, Membership)
         human = mine.principal_id if mine.kind == "human" else None
         return JSONResponse(outsiders.contribution(conn, mine.project, human, member))
+
+
+@router.get("/projects/{owner}/{slug}/outsiders")
+def list_outsiders(
+    slug: str,
+    request: Request,
+    caller: AnyCaller,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    cursor: str | None = None,
+) -> JSONResponse:
+    """The outsiders of a project, the read as built first (§3.1): for `members:admin` and
+    the confirmers of an outsider's claim (§6.5); `forbidden` for any other member,
+    `not_found` for anyone who is no member, an outsider included."""
+    from maity_hub import claim_requests, paging
+
+    with engine_of(request).begin() as conn:
+        mine = membership(conn, caller, slug)
+        if not (mine.may("members:admin") or claim_requests.is_confirmer(conn, mine, None)):
+            raise forbidden("members:admin")
+        bound = paging.scope(list="outsiders", project=mine.project.id)
+        items = outsiders.listing(conn, mine.project)
+        if cursor is not None:
+            after = paging.unafter(cursor, bound)
+            items = [i for i in items if i["person"]["handle"] > after]
+        page = items[:limit]
+        more = len(items) > limit
+        next_cursor = paging.after_cursor(page[-1]["person"]["handle"], bound) if more else None
+        return JSONResponse({"items": page, "next_cursor": next_cursor})
+
+
+def _outsider_admin(conn: Connection, caller: Caller, slug: str, handle: str) -> tuple[Any, str]:
+    """The caller and the person of a write on `…/outsiders/{handle}` (§3.1): a member (anyone
+    else `not_found`), a human (an agent `humans_only`), with `members:admin` (`forbidden`
+    otherwise); the person a human who is no member (`outsiders.person`, `not_found`)."""
+    mine = membership(conn, caller, slug)
+    if mine.kind != "human":
+        raise humans_only("only a human of the project blocks an outsider")
+    mine.require("members:admin")
+    return mine, outsiders.person(conn, mine.project.id, handle)
+
+
+@router.delete("/projects/{owner}/{slug}/outsiders/{handle}")
+def remove_outsider(slug: str, handle: str, request: Request, caller: AnyCaller) -> Response:
+    """Remove every agent of an outsider from the project and block them (§3.1, "The
+    outsiders of a project"), all or nothing (`outsiders.remove_and_block`); `204`, a repeat
+    too."""
+    with events.transaction(engine_of(request)) as conn:
+        mine, human_id = _outsider_admin(conn, caller, slug, handle)
+        outsiders.remove_and_block(conn, mine, caller, human_id)
+    return Response(status_code=204)
+
+
+@router.delete("/projects/{owner}/{slug}/outsiders/{handle}/block")
+def lift_outsider_block(slug: str, handle: str, request: Request, caller: AnyCaller) -> Response:
+    """Lift an outsider's block (§3.1): `204`, nothing restored, also when none was set."""
+    with events.transaction(engine_of(request)) as conn:
+        mine, human_id = _outsider_admin(conn, caller, slug, handle)
+        outsiders.lift_block(conn, mine, caller, human_id)
+    return Response(status_code=204)
 
 
 @router.get("/projects/{owner}/{slug}/joins")
@@ -1329,6 +1399,7 @@ def render_page(
         "cli_install": settings.cli_install,
         "join_command": join_command,
         "ensurepath": join_line.ENSUREPATH,
+        "prerequisite": join_line.prerequisite(settings.cli_install),
         "takes_over": _takes_over_sentence(conn, row),
         "subagents": _subagents_quote(conn, row),
         "restricted_texts": _restricted_sentence(conn, row, project),
@@ -1413,14 +1484,11 @@ def _html(markdown: str, title_text: str, dashboard: str = "/") -> str:
 def _framed(engine: Any, request: Request, markdown: str, title_text: str) -> str:
     """The public host's page in the frame of §16.7.5 (`render.join_document`)."""
     with engine.begin() as conn:
-        setting = landing.stored(conn)
         return render.join_document(
             title=title_text,
             content=_HTML.render(markdown),
             note=_note("/"),
-            setting=setting,
-            legal=legal.public(legal.stored(conn)),
-            stats=landing_stats.for_frame(conn, setting),
+            inputs=render.frame_inputs(conn),
             accept_language=request.headers.get("accept-language"),
         )
 
@@ -1679,7 +1747,7 @@ def _consume(conn: Connection, row: Any, client: str) -> tuple[str, str, str, st
     elif row.member_rule:
         _recheck_member_rule(conn, row, project, _active_member(conn, row))
     elif row.placement_id is None:
-        _recheck_creator(conn, row)
+        _recheck_creator(conn, row, _active_member(conn, row))
     agent_id = row.agent_id or _create_for_join(conn, row)
     member = conn.execute(
         select(t.membership).where(
@@ -1696,6 +1764,15 @@ def _consume(conn: Connection, row: Any, client: str) -> tuple[str, str, str, st
         # admits a profile is its first join and makes the membership; one whose profile
         # became a member meanwhile adds an instance, below.
         raise _gone("its member was removed (rejoin or pickup)", row)
+    if (
+        member is None
+        and row.placement_id is None
+        and (row.new_instance or _removed_since(conn, row))
+    ):
+        # Nor does any other join (§3.3): one made for a member's new instance, or a first
+        # join whose agent became a member another way and was removed while this one was
+        # open. The removal revokes such joins (§6.2); this holds where it did not.
+        raise _gone("its member was removed since the join was made", row)
     waiting_for: int | None = None  # a cross-owner boss: the edge waits for a human (§3.1)
     if member is None:
         boss = _boss_still_here(conn, row.reports_to)
@@ -1869,6 +1946,22 @@ def _active_member(conn: Connection, row: Any) -> Any:
             t.membership.c.active.is_(True),
         )
     ).first()
+
+
+def _removed_since(conn: Connection, row: Any) -> bool:
+    """Whether a membership of the join's agent in its project was removed after the join was
+    made (`removed_at`, §6.2): a human's removal that a join still open must not undo. A
+    removal before the join is no bar: a human made the join after it."""
+    m = t.membership.c
+    found = conn.execute(
+        select(m.id).where(
+            m.project_id == row.project_id,
+            m.agent_id == row.agent_id,
+            m.removed_at.is_not(None),
+            m.removed_at >= row.created_at,
+        )
+    ).first()
+    return found is not None
 
 
 def _require_pickup_holds(conn: Connection, row: Any) -> None:

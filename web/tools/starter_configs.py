@@ -4,13 +4,13 @@
 For each case of tools/starter-configs.js, in a throwaway HOME and under
 umask 002: the page's "copy as a command" writes
 ~/.config/maity-runner/runner.toml (owner-only, exactly the configuration),
-a second run refuses to overwrite it, and `maity runner check --offline`
+a second run refuses to overwrite it, and `maity-runner check --offline`
 loads it without a word about the file. The service way's command runs
 without sudo on a stand-in for install's 0644 file, twice, and must leave it
 0644, with install's own kept beside it from the first run. What check says about the machine
 (no state_dir before pairing, no tmux) is not this test's business.
 
-Needs node, bash and `maity` (Python 3.11+, from cli/) on PATH.
+Needs node, bash and `maity-runner` (Python 3.11+, from cli/runner/) on PATH.
 Exit 0 = every case passed.
 """
 
@@ -26,7 +26,7 @@ from pathlib import Path
 
 WEB = Path(__file__).resolve().parent.parent
 CONFIG = Path(".config/maity-runner/runner.toml")
-# `maity runner install`'s fixed paths (cli/src/maity/runner/install.py: CONFIG, STATE_DIR,
+# `maity-runner install`'s fixed paths (cli/runner/src/maity_runner/install.py: CONFIG, STATE_DIR,
 # WORKSPACES): the service way's file must keep them, or serve looks for the credential
 # somewhere install did not pair.
 SERVICE_CONFIG = "/etc/maity-runner/runner.toml"
@@ -43,13 +43,13 @@ def run(args: list[str], home: Path) -> subprocess.CompletedProcess:
 
 
 def checked_by_runner(name: str, path: Path, home: Path, extra: list[str]) -> list[str]:
-    checked = run(["maity", "runner", "check", "--offline", *extra], home)
+    checked = run(["maity-runner", "check", "--offline", *extra], home)
     said = checked.stdout + checked.stderr
     if not LOADED.search(said):
-        return [f"{name}: maity runner check did not load it:\n{said}"]
+        return [f"{name}: maity-runner check did not load it:\n{said}"]
     about_file = [ln for ln in said.splitlines() if str(path) in ln and not LOADED.match(ln)]
     if about_file:
-        return [f"{name}: maity runner check objects to the file:\n" + "\n".join(about_file)]
+        return [f"{name}: maity-runner check objects to the file:\n" + "\n".join(about_file)]
     return []
 
 

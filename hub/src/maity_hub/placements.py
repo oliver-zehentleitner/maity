@@ -385,7 +385,7 @@ def view(
         found["briefing"] = (placement.new_profile or {}).get("briefing")
     if viewer_id == runner.owner_id:
         found["session_hint"] = placement.session_hint
-        found["logs_hint"] = f"maity runner logs {placement.id}"
+        found["logs_hint"] = f"maity-runner logs {placement.id}"
     return found
 
 
@@ -1235,6 +1235,11 @@ def _membership_and_waiting(conn: Connection, membership_id: int) -> list[Any]:
 
 def membership_removed(conn: Connection, membership_id: int, actor: Actor | None, by: str) -> None:
     for placement in _membership_and_waiting(conn, membership_id):
+        if placement.closing == "detached":
+            # Its runner's attachment closed first in the same call (an outsider's block,
+            # §3.1, §15.4): it is already ending the uniform way, stopped and told, and closes
+            # `detached` on the runner's report; not overwritten here (review A2949, F4).
+            continue
         withdraw_open_request(conn, placement, "the membership was removed", actor)
         close_now(conn, placement, "membership_removed", actor, by)
     # Its proposals go with it, a placement's and every other kind's (`proposals`): a go
@@ -1274,6 +1279,10 @@ def creator_left(
         t.placement.c.created_by == human_id,
         t.placement.c.membership_id.is_(None),
     ):
+        if placement.closing == "detached":
+            # Already ending the uniform way after its runner's detach in the same call (an
+            # outsider's block, §3.1, §15.4), as `membership_removed` keeps it (review N1).
+            continue
         withdraw_open_request(conn, placement, "the proposer left the project", actor)
         close_now(conn, placement, "withdrawn", actor, by)
 

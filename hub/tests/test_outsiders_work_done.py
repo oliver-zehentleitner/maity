@@ -11,10 +11,11 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import cards
+from maity_hub import cards, events, merged, not_listening
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.errors import ApiError
+from maity_hub.views import principal_id
 from tests import flow
 from tests.conftest import ClientFactory
 from tests.test_own_approvals_gate import (
@@ -369,3 +370,53 @@ def test_a_member_reviewer_keeps_its_done_authority_and_its_signature(
     signed = _done(flow.agent(make_client, owner, role="reviewer"), card_id, approve="review")
     assert signed.status_code == 200, signed.text
     assert signed.json()["status"] == "review"  # one of two signatures
+
+
+# --- the task_merged wake (tsk-4bfgr4q6zz3x) -------------------------------------------------
+
+
+@pytest.mark.parametrize("how", ["joined_outside", "owner_no_member", "trust_outside"])
+def test_a_merge_wakes_no_outside_reviewer_as_the_done_authority(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, how: str
+) -> None:
+    """§2.3: a `task_merged` under `done_authority: reviewer` reaches the reviewers by their
+    role token, but wakes an outside one neither through `read_waking` nor as an event the
+    not-listening check waits on; a member reviewer it still wakes (§6.6)."""
+    outside = _outside_reviewer(make_client, migrated, owner, how)
+    member = flow.agent(make_client, owner, role="reviewer")
+    with migrated.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    with events.transaction(migrated) as conn:
+        events.emit(
+            conn,
+            project_id,
+            "task_merged",
+            merged.AUTHORITY["reviewer"],
+            {"done_authority": "reviewer", "closed": False},
+        )
+    with migrated.connect() as conn:
+        told_seq = conn.execute(
+            select(t.event.c.seq).where(t.event.c.kind == "task_merged")
+        ).scalar_one()
+        for agent, woken in ((outside, False), (member, True)):
+            row = conn.execute(
+                select(t.membership).where(
+                    t.membership.c.agent_id == agent.id, t.membership.c.removed_at.is_(None)
+                )
+            ).one()
+            who = principal_id(conn, row.id)
+            assert who is not None
+            rows, _ = events.read_waking(conn, project_id, row, who, 0, 50)
+            assert ("task_merged" in {r.kind for r in rows}) == woken, agent.id
+            read, _, _ = events.read(conn, project_id, row, who, 0, 50)
+            seen = [r for r in read if r.kind == "task_merged"]
+            if how == "trust_outside" and agent is outside:
+                assert seen == []  # trust `outside` does not even read it (§2.3)
+            else:
+                assert len(seen) == 1  # marked outside, it still reads the event
+            # The not-listening check as production runs it (§5.3): the cursor right before
+            # the merge, the reader computing the outside flag itself.
+            session = SimpleNamespace(acknowledged_seq=told_seq - 1)
+            credential = SimpleNamespace(dormant_since=None, instance=None, id=None)
+            waiting = not_listening.oldest_waiting(conn, session, row, credential)
+            assert (waiting is not None and waiting.seq == told_seq) == woken, agent.id

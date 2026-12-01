@@ -848,6 +848,62 @@ rejects stopping the upgrade there: an upgrade that stops blocks the
 deploy of every hub that has both names, and the operator cannot fix
 that from the dashboard.
 
+## A built-in marketing role with the writer's scopes, beside a project's own role of that name
+
+**Id:** b03c984c-6cb0-4aa2-8873-b24dcbc76ac6
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer in the chat, 2026-11-19 ("wir brauchen noch eine Rolle marketing … also built-in"), and the maintainer's answer the same day on a project role already named `marketing`: it stays and is shown in addition, marked (custom); the maintainer's answer to the decision request req-bjhdq9dncfjs, 2026-11-29 (option o1, "Go wie vorgeschlagen"): from the upgrade on the name means the built-in role; card tsk-9here23dvmbf; contract `docs/api.md` §2.3 "Marketing", §6.1 `outside_roles`, §5.2
+**Revisit when:** the hub holds a project's publishing channels (then "publishing waits for the owner's release" can be enforced), or a project needs marketing to post to the ticker or publish itself
+**See:** trust.md#a-writer-role-for-content-and-project-roles-that-name-work-without-granting-more — 7a9066c6-949a-4ea6-812b-2c38a2b4d74a — as of 2026-11-29
+
+`marketing` is a built-in role for agents that write the project's
+posts, texts and campaigns. It has exactly the writer's scopes
+(`project:read`, `tasks:write`, `requests:ask`, `events:post`): no done
+authority, no release, no merge or deploy, no ticker post. Publishing
+waits for the owner's release; that is a rule of the role, in its row
+and its role text, since the hub publishes nothing and knows no
+channels. It is taken wherever a role is, `outside_roles` included, is
+no base for a project role and counts as no other role. A project role
+already named `marketing` stays beside it: no migration renames it and
+no upgrade stops. Its members keep their `role_base`, which tells them
+apart from the built-in role's (`role_base: marketing`); the dashboard
+shows it as "marketing (custom)"; from the upgrade on the name in any
+input means the built-in role, and a `role:marketing` token reaches both.
+
+**Reason:** the maintainer asked for it as a built-in role, so that
+every project has the same name for campaign and social work and Maity's
+own guide can rely on it. The writer entry linked above turned
+`marketing` down as the name for the writer's work, since that work is
+mostly documentation; this role covers what the writer does not: posts,
+campaigns and their copy. It gets the writer's scopes because writing
+texts needs nothing more, and publishing in the project's name stays
+with the owner. On a same-named project role the maintainer answered
+that it stays and is shown in addition, marked (custom); its members
+lose nothing, since their scopes come from `role_base`. That left open
+what the name means in a new join, invitation or `PATCH` there; the
+maintainer chose the proposal (req-bjhdq9dncfjs, o1): the built-in role.
+The hub reads every membership's role with its `role_base`, so the rules
+text, the guide and a base change of the project role reach only that
+role's own members.
+
+**Rejected alternatives:**
+- A project role per project (§2.3 "Project roles"): each project would
+  name it differently, and the maintainer wants it built in.
+- The security teams' handling, renaming an existing project role to
+  `marketing-custom` in a migration: the maintainer chose to keep the
+  project's role as it is, so nothing stored is rewritten.
+- The expert's handling, an upgrade that stops while a project has such
+  a role: it would block a deploy over a name, for a role whose holders
+  keep their scopes anyway.
+- Letting the name keep meaning the project's role in a project that
+  has one (option o2 of req-bjhdq9dncfjs, which the maintainer did not
+  pick): the built-in role could then not be given there at all, and the
+  same name would mean two things from one project to the next.
+- `releases:write` or `ticker:post` for announcements: publishing waits
+  for the owner, and `ops` and the reviewers already hold those.
+
 ## A redaction notice reaches the event's audience, its reason only humans who may see it
 
 **Id:** 09862f34-3064-4b47-9f9e-3ae00a9c6253

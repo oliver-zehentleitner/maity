@@ -1375,6 +1375,23 @@ window.MAITY_FIXTURES = {
         "role": "coder",
         "trust": "member"
       },
+      "standing-xxxxxxxxxxxx9": {
+        "address_bound": false,
+        "expires_at": "2030-01-01T12:00:00Z",
+        "invited_by": {
+          "display_name": "Maintainer",
+          "handle": "maintainer"
+        },
+        "note": null,
+        "project": {
+          "full_name": "maintainer/maity",
+          "name": "Maity",
+          "slug": "maity"
+        },
+        "registration": "sign_in_or_register",
+        "role": "coder",
+        "trust": "member"
+      },
       "void-xxxxxxxxxxxxxxxx6": {
         "address_bound": false,
         "expires_at": "2030-01-01T12:00:00Z",
@@ -1424,6 +1441,14 @@ window.MAITY_FIXTURES = {
           "reason": "account_pending"
         },
         "message": "your account waits for approval",
+        "status": 403
+      },
+      "standing-xxxxxxxxxxxx9": {
+        "code": "forbidden",
+        "details": {
+          "reason": "not_in_good_standing"
+        },
+        "message": "confirm this session's sign-in, or sign in with your password, to accept",
         "status": 403
       },
       "void-xxxxxxxxxxxxxxxx6": {
@@ -3884,7 +3909,7 @@ window.MAITY_FIXTURES = {
         "harness": "claude-code",
         "id": "plc-0001",
         "instance": "wme2",
-        "logs_hint": "maity runner logs plc-0001",
+        "logs_hint": "maity-runner logs plc-0001",
         "mode": "interactive",
         "model": "opus",
         "project": "maintainer/maity",
@@ -3945,7 +3970,7 @@ window.MAITY_FIXTURES = {
         "generation": 2,
         "harness": "codex",
         "id": "plc-0002",
-        "logs_hint": "maity runner logs plc-0002",
+        "logs_hint": "maity-runner logs plc-0002",
         "mode": "supervised",
         "model": null,
         "project": "maintainer/maity",
@@ -4005,7 +4030,7 @@ window.MAITY_FIXTURES = {
         "generation": 3,
         "harness": "claude-code",
         "id": "plc-0003",
-        "logs_hint": "maity runner logs plc-0003",
+        "logs_hint": "maity-runner logs plc-0003",
         "mode": "supervised",
         "model": null,
         "project": "maintainer/maity",
@@ -4065,7 +4090,7 @@ window.MAITY_FIXTURES = {
         "generation": 1,
         "harness": "claude-code",
         "id": "plc-0004",
-        "logs_hint": "maity runner logs plc-0004",
+        "logs_hint": "maity-runner logs plc-0004",
         "mode": "interactive",
         "model": null,
         "project": "maintainer/maity",

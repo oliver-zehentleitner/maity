@@ -141,7 +141,9 @@ def test_runner_pair_prints_the_exchange_headers_cleaned(
 
     monkeypatch.setattr(hub, "pair_exchange", pair)
     url = f"{fake.url}/r/{fakehub.PAIR_TOKEN}"
-    assert cli.main(["runner", "pair", url, "--code", fakehub.PAIR_CODE]) == cli.EXIT_OK
+    from maity_runner import cli as runner_cli
+
+    assert runner_cli.main(["pair", url, "--code", fakehub.PAIR_CODE]) == cli.EXIT_OK
     out = output(capsys)
     assert_clean(out)
     assert "paired as runner a\\x1b[2J" in out and "\\x07f, sample" in out
@@ -343,6 +345,7 @@ def test_join_pointer_prints_the_block_when_opening_the_file_fails(
     err = capsys.readouterr().err
     assert code == cli.EXIT_OK, err
     assert "not written" in err and "Permission denied" in err and pointer.BLOCK in err
+    assert err.count(pointer.PROJECT_CHANNEL) == 1  # the block's own, not again after it
 
 
 @posix

@@ -151,8 +151,11 @@ def needs_consent(
     del conn
     project = mine.project
     sensitive = target.role_base in SENSITIVE_ROLES or _is_arbiter(project, target)
+    # `role_base` too: a project role that kept a built-in role's name (§2.3 "Marketing") and
+    # the built-in role share the name, and moving between them changes the member's rights.
     touches = (
-        any(f in values and values[f] != getattr(target, f) for f in ("trust", "role")) or pause[0]
+        any(f in values and values[f] != getattr(target, f) for f in ("trust", "role", "role_base"))
+        or pause[0]
     )
     cover_seat = sensitive or _is_coordinator(project, target)
     return bool((sensitive and touches) or (cover_seat and "availability_policy" in values))
@@ -277,8 +280,16 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
     ).first()
     _still_allowed(conn, proposer, target, proposal)
     project = conn.execute(select(t.project).where(t.project.c.id == request.project_id)).one()
+    values = dict(proposal["values"]) if proposal["action"] == "patch" else {}
+    if "role" in values:
+        # The role as it resolves now, not the base stored when the request was filed: a name
+        # that a built-in role took since means that role (§2.3 "Marketing").
+        base = project_roles.base_of(project, values["role"])
+        if base is None:
+            raise ApiError(409, "role_unknown", "the role of this change no longer exists")
+        values["role_base"] = base
     if proposal["action"] == "patch":  # the limits of an outsider's agent as they are now (§6.2)
-        agent_owners.check_assignment(conn, project, target, dict(proposal["values"]))
+        agent_owners.check_assignment(conn, project, target, dict(values))
     agent = principal_id(conn, request.asked_by)
     assert agent is not None
     change = members.Change(project, s.proposer, agent, s.approver, None, None)
@@ -286,7 +297,6 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
         members.apply_remove(conn, change, target)
         announce(conn, change, target, "removed", target.role, None, request.id)
         return
-    values = dict(proposal["values"])
     if "reports_to" in values:  # a pair filed while this waited ends here (§6.2 "Pending")
         cross_owner.withdraw_open(conn, target.id, change.actor, "superseded")
     boss = values.get("reports_to")

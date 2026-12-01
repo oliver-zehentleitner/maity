@@ -12,11 +12,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from maity_runner import adapters, config
+from maity_runner.asuser import Ssh
 from test_adapters import context
 from test_runner import minimal, parse, problems
 
-from maity.runner import adapters, config, plaincall
-from maity.runner.asuser import Ssh
+from maity.runner import plaincall
 
 REPO = "github.com/oliver-zehentleitner/maity"
 

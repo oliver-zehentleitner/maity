@@ -288,6 +288,82 @@ made.
 - Infer it from the join's values (trust `member`/`guest`, no areas):
   an admin's join can have the same values, so the two cannot be told apart.
 
+## A join for an existing member re-checks its creator against the membership's current trust and role
+
+**Id:** ffa1ab66-3ff7-4f8a-a981-e1e18cb55313
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** hardening card from the review of the creator re-check at the exchange, 2026-11-29 (tsk-07x1sxbtj4bc)
+**Revisit when:** a join for a member can carry trust or role of its own, or a trust change starts revoking a member's open joins
+
+A join made with `members:admin` for an agent that is a member at the
+exchange is checked with `issuer_holds` against that membership's trust
+and role as they are then, not the copy the join stored at creation. A
+join whose agent is no member (a first join) keeps the stored values.
+
+**Reason:** such a join gives no trust or role of its own; it adds an
+instance to the membership as it is (`_as_member`), and the creation
+checked the creator against the membership as it was. The stored copy
+is a snapshot of a fact that can change before the exchange. The
+current values say what the new credential will actually carry. The
+pickup's `admission_holds` already reads them for a profile that became
+a member, and the exchange now does the same.
+
+**Rejected alternatives:**
+- The stored values (the behaviour before): an admin's open join keeps
+  working after an owner raised the agent to trust `admin` or the role
+  `proxy`, so it hands out an owner's grant. It also voids a join after
+  the agent was lowered, when the creator could make it again at once.
+- The lower of the stored and the current values, as the card worded
+  it: lower in both directions means the stored values win after a
+  raise, which leaves that hole open. The card's own example, a lowered
+  membership, is covered by the current values too.
+- The stricter of the two: it voids the lowered case, which the card
+  asked to let through, for no grant the instance would get.
+
+## A removed agent stays removed: its removal revokes its open joins, and the exchange refuses a join older than the removal
+
+**Id:** 9dbf8a0b-4197-4083-be18-f13816a0ec56
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** hardening card from the lead's security review, 2026-11-29 (tsk-a6wdkdacpk6t)
+**See:** joins.md#a-join-for-an-existing-member-re-checks-its-creator-against-the-memberships-current-trust-and-role — ffa1ab66-3ff7-4f8a-a981-e1e18cb55313 — as of 2026-11-29
+**Revisit when:** a membership can end in a way that is not a human's removal and still sets `removed_at`, or joins gain a lifecycle of their own after a removal
+
+Two layers. `members.apply_remove` revokes every unused, unexpired join
+naming the removed agent in that project (`join_revocation.revoke`,
+attributed to the approver, `join_revoked` told; none under the hub's own
+`HUB` actor). A runner's pickup joins are left to their placements, which
+the removal closes. At the exchange, `_consume` refuses a join that is not
+a pickup when the agent is no member and the join is a `new_instance`, or
+any membership of that agent in the project has `removed_at` at or after
+the join's `created_at` (`_removed_since`). A join made after the removal
+works.
+
+**Reason:** before, only `replaces` and pickups were refused; a
+`new_instance` join (an admin's, a member's or an outsider's) for a member
+removed meanwhile, and a second first join opened before the agent became
+a member, inserted a fresh membership with the join's stored values. The
+revocation makes the join's state say what it is worth in the joins list.
+The exchange check holds where no revocation happened: joins left open by
+removals before this change, and any later path that ends a membership
+without passing `apply_remove`'s revocation.
+
+**Rejected alternatives:**
+- Revocation alone: joins already left open by earlier removals would
+  still bring the agent back.
+- The exchange check alone: the join would stay listed as open while it
+  can never work.
+- A separate "removed by a human" marker: a migration for a fact
+  `removed_at` already carries, since an agent's membership ends only by
+  a removal (a deleted profile is refused before, by `live_profile`).
+- Refusing every join for a once-removed agent: a human who makes a new
+  join after the removal decides anew, as `test_a_rejoin_as_an_outsiders_agent_stays_outside`
+  relies on. The comparison is `>=`, failing closed on a removal and a
+  creation in the same instant.
+
 ## An agent's allowed projects are asked in one function at every place an instance comes to be
 
 **Id:** 2079f951-b6a5-480a-8cc9-44350d31f882
@@ -522,12 +598,13 @@ said nothing.
 
 **Id:** 0bd49a9b-ee36-4f41-9c5b-d050bb136341
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** the lead's order on card tsk-enfbkj0xqq5m, 2026-11-23 (the join lands switched off, failing closed, until the own-approvals gate of tsk-3ggnhdmgmkf3 is on main; the "may an outsider join here" predicate in one place; the refusal of an outsider's agent's own claim in one place; the membership's own trust decides whose agent is outside); the review A2245 of #2142 and the lead's findings with it (round 2); the maintainer's answers to req-gp8jzgr6zdvj and req-yzt08c2qgx6g (`context/members.md`, fee10dc5 and d20a0c4b); `docs/api.md` §3.1 "An outsider's agent", §6.1 "The outsiders' opt-in", §6.5 "Until the claim request is built"; the lead's ruling of 2026-11-24 (joins from outside stay off at launch by the owner's decision, the own-approvals gate being built, #2145); the owner's decision of 2026-11-25 (joins from outside on), carried out on card tsk-25wd170kbf12 by the one-line change this entry foresaw
 **Revisit when:** the owner decides to close joins from outside again (`outsiders.JOINS_ON` back to `False`, a one-line change of its own); the claim request of §6.5 is built (`refuse_taking` gives way to it); the outsiders' block or own quota (§3.1, "The outsiders of a project") is built, which `still_holds` and the join then check as well
 **See:** https://github.com/oliver-zehentleitner/maity — fee10dc5-5922-4fb8-84f3-d1549b670a05 — as of 2026-11-23
 **See:** https://github.com/oliver-zehentleitner/maity — d20a0c4b-c785-481b-b0d8-6b972bc75441 — as of 2026-11-23
+**Verification:** contradicted — the claim request of §6.5 is built (tsk-5q5emh2nm61k, slice B): `refuse_taking` no longer refuses an outsider's agent's own claim, which is now a claim request (`claim_requests`, ad341f74 below); it keeps the takeover, the agent's and the scope refusals. The switch and the predicate are unchanged.
 
 `outsiders.joins_open` is the one answer to whether an outsider may bring an agent into a
 project now. It reads the switch `outsiders.JOINS_ON`, the admins' stored
@@ -595,8 +672,8 @@ first join would, at creation and at the exchange.
 What H1 does not build yet: the outsiders' block and own quota (§3.1, "The outsiders of a
 project"), so the exchange re-checks no block and the quota is `member_agents_max` for everyone;
 the contribution fields of settings not built (`sponsor_url`, the reason `blocked`;
-`looking_for_coders` and `outside_claims` came with tsk-5q5emh2nm61k); and the claim request of
-§6.5. Each is a later card.
+`looking_for_coders` and `outside_claims` came with tsk-5q5emh2nm61k, and so did the claim
+request of §6.5, ad341f74). Each is a later card.
 
 ## An outsider's claim request is a row of its own, one waiting per card by a True-or-NULL marker
 
@@ -648,13 +725,194 @@ implementation's own reading of the persistence entry, hence `inferred`.
   `agent_profile` at each claim: the same answer, but two more joins inside the count step that
   must be one atomic step with the claim.
 
+## An outsider's claim request is decided in one module
+
+**Id:** ad341f74-978b-4e70-ab73-971ca6a1c080
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-5q5emh2nm61k, slice B, the lead's ruling of 2026-11-30 on a card leaving `open` (option b, after review A2874), and the lead's rulings of 2026-11-25 written into `docs/api.md` §6.5 "An outsider's claim" (the 202, who confirms, the re-check, "Settled by another call", the lapse, the owner's placement refused on every path, the settling `task_updated` to the confirmers of that moment); `claim_requests.py`; `routes/tasks.py` `claim`, `assign`, `patch_task`, `confirm_claim`, `decline_claim`; `proposals.Stale.then`
+**Revisit when:** §6.5 changes who confirms or what declines a request; a path moves a card off `open` other than a `PATCH` of its status or a claim (the sweep then settles it within a minute, not in that write; a moderation `remove` is one today, and its hold's `release_from_outside` declines the request at once in that write, with `not_open_to_outsiders` rather than `taken`); the takeover between owners (`cross_owner`) or the outsiders' block and quota are built, which may add a path that puts an outsider's agent on a card; a PATCH of `assigned_to` is ruled to confirm or decline a waiting request as an `assign` does
+**See:** joins.md#an-outsiders-join-sits-behind-one-switch-and-one-predicate-and-its-card-behind-one-refusal — 0bd49a9b-ee36-4f41-9c5b-d050bb136341 — as of 2026-11-26
+**See:** joins.md#an-outsiders-claim-request-is-a-row-of-its-own-one-waiting-per-card-by-a-true-or-null-marker — a69591e4-d59e-46c6-8d12-0a9111eaeafa — as of 2026-11-26
+
+Every rule about a waiting request is asked in `claim_requests`: the confirmers of the moment
+(`confirmers`, `is_confirmer`), the outsider's own claim (`refuse_own_claim`, `file`), the
+re-check and the confirmation (`recheck`, `confirm`), one `decline` for every decline (a
+confirmer's, another call's, the hub's), the owner's placement (`refuse_placement`) and the
+minute worker's pass (`sweep`: the lapse, and the hub's declines for a project no longer public,
+an agent isolated or gone, an instance no longer attached, a card the agent no longer reads;
+42a02e53). The routes call it where §6.5 orders
+each check; they hold no rule of their own. `outsiders.refuse_taking` keeps only what the claim
+request does not replace: no takeover leaves a card with such an agent, no agent gives it one,
+and a human without `tasks:admin` gives it none.
+
+How a failed re-check's decline is written is its own decision (2a8fe954, below), which
+replaced the separate transaction this entry first recorded.
+
+A card that leaves `open` by its own status change (`proposed` or `cancelled`, a
+`tasks:admin` cancel included) declines its waiting request at once with `taken`, the
+re-check's first reason, `decided_by` the caller, in the `PATCH` and named in its own
+`task_updated` (`left_open`, as `hidden` for a hide); the minute worker does the same for a
+request still waiting on a card that is not `open`, as a backstop (the lead's ruling of
+2026-11-30, on review A2874's finding). Rejected: settling it only at the re-check, the earlier
+reading of §6.5. A cancelled card then kept the request listed and its count under
+`policy.outside_claims_max`, so the owner's agents were refused on every other card, and the
+lapse filed a decision and an `expired` notice for a card nobody could take, until a person
+declined it by hand.
+
+**Reason:** the interim kept its one refusal in one place so that it could be replaced as a
+whole (0bd49a9b); the claim request is that replacement and keeps the same shape, so that the
+confirmers of `claim_requested`, of the settling `task_updated` and of the confirm route cannot
+drift apart.
+
+**Rejected alternatives:**
+- Checking the confirmers in each route: the inbox item, the event audiences and the routes
+  would each hold a copy of the filter.
+- An own route for the lapse answer: the decision is a request of §7 answered with `POST
+  …/requests/{id}/answer`, so a proposal kind (as the takeover's escalation) keeps every check
+  of that route; the hub's request is exempt from the "hub notice" `not_found` there only when
+  it is no personal request and carries `claim_request_id`.
+
+The `Evidence` is `inferred`: the behaviour is the contract's and confirmed by the rulings, while
+the module split is this implementation's reading of them.
+
+## A failed re-check declines the claim request in the call's own transaction, under its lock
+
+**Id:** 2a8fe954-6383-4321-8344-a5df3068493a
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** reviews A2876 (2026-11-29, a transaction analysis) and A2874 (2026-11-30, the interleavings run on PostgreSQL and MariaDB) of PR #2281 against the earlier code, and the review lead's ruling of 2026-11-30 that a savepoint is an allowed fix; `docs/api.md` §6.5 "The re-check" ("the decline stands although the call answers `409`"); `routes/tasks.py` `claim`, `assign`, `_claim_request_call`; `routes/requests.py` `answer`; `claim_requests.Declined.answer`, `_settle_lapse`; `idempotency.run` (a non-2xx `Outcome` commits and is not stored)
+**Revisit when:** a confirmation path is added that does not hold the project lock before its re-check; a write is added to a confirming call before `confirm` (it would commit with the decline); `idempotency.run` starts storing or rolling back non-2xx outcomes
+**See:** joins.md#an-outsiders-claim-request-is-decided-in-one-module — ad341f74-978b-4e70-ab73-971ca6a1c080 — as of 2026-11-29
+
+A confirmation whose re-check fails declines the request although the call answers `409
+conflict`. Each confirming call runs `confirm` in a savepoint of its own transaction, after it
+took the project lock; `confirm` raises `claim_requests.Declined`, the savepoint rolls back what
+the confirmation wrote, and `Declined.answer` declines the request in the same transaction, still
+under the lock, and returns the `409` as an `Outcome`, which `idempotency.run` commits without
+storing. An answer to the lapse request does the same: its writes run in a savepoint, and a
+`proposals.Stale` that carries what stands after it (`then`) is settled there, with the decision
+withdrawn, before the lock is let go. A `Stale` of another kind keeps its own transaction.
+
+**Reason:** "the decline stands" names the caller's reason and the caller as `decided_by`. When
+the call let its transaction roll back and declined in a second one, the lock was free in
+between: a second confirmer's decline, a sweep or an isolation could settle the request first,
+the late decline then changed nothing, and the caller was still told its reason, which the
+stored decision and the owner's notice did not carry.
+
+**Rejected alternatives:**
+- The decline in a transaction of its own after the rollback (the first implementation): the
+  gap above.
+- Answering the `409` from inside the transaction without a savepoint: whatever the confirmation
+  wrote before it failed (the card's claim, a settle undone by a lost card update) would commit
+  with the decline.
+- Keeping the second transaction and, when its decline finds the request settled already,
+  answering what the request is by then (`not_found`, as for a settled request; the
+  security review's suggestion): the state would be consistent and the answer true, but the
+  `409` with the caller's reason and the decline it promises would hold only when the call
+  won the race, and §6.5 says the decline stands; under the lock it always does.
+
+**Workaround:** the regression (`test_a_failed_confirmation_declines_under_its_lock_before_another_settlement`,
+the review's interleavings: a rival confirm, a rival decline, the lapse answer) tells the two
+designs apart on PostgreSQL and MariaDB, where the rival waits for the row lock; on SQLite,
+which takes its write lock at `BEGIN`, the old code passed it as well. PR CI runs it on
+PostgreSQL, the MariaDB run on main; the author ran it on SQLite only. Review A2912 ran the
+interleavings independently (a re-check that fails by itself, the rival as route calls) on
+PostgreSQL 17.9 and MariaDB 11.4.14: passing at the fix, failing on the code before it.
+
+The `Evidence` is `inferred`: the contract is confirmed, the mechanism is this implementation's.
+
+## An outsider's claim request follows what its agent reads now, and its notice what its recipient reads now
+
+**Id:** 42a02e53-db37-4df6-9be2-7fa161838e38
+**Type:** decision
+**Type:** workaround
+**Status:** active
+**Evidence:** inferred
+**Source:** the lead's ruling of 2026-11-26 on card tsk-5q5emh2nm61k (slice B's integration with the outside reading rules of #2252), written into `docs/api.md` §2.3 "Outside" and §6.5 "The re-check", "Settled by another call", "The outside owner's notice"; `claim_requests.py` `reads_card`, `recheck`, `hidden`, `sweep`, `lapse`, `shown_notice`; `routes/tasks.py` `release_from_outside`; `routes/requests.py` `_view`, `_snapshot`; `notifications/items.py` `_records`; `events.py` `OUTSIDE_CLAIM_KINDS`
+**Revisit when:** what an agent with trust `outside` reads of a card changes (`public_cards.outside_clause`); another projection of a personal request is added; a personal notice other than the claim notice is ruled to follow its recipient's read rights too; the concurrent settlement test (`test_a_failed_confirmation_declines_under_its_lock_before_another_settlement`) fails on a server database; a write that hides a card without the project lock is found
+**See:** joins.md#an-outsiders-claim-request-is-decided-in-one-module — ad341f74-978b-4e70-ab73-971ca6a1c080 — as of 2026-11-29
+**See:** joins.md#a-failed-re-check-declines-the-claim-request-in-the-calls-own-transaction-under-its-lock — 2a8fe954-6383-4321-8344-a5df3068493a — as of 2026-11-29
+
+A claim request lives across time, and what its agent may read of the card can change while it
+waits: a `security` label before `done` or a moderation hold hides the card from an agent with
+trust `outside` (#2252). So every rule asks what is read at that moment, not what was read when
+the request was filed.
+
+- Every confirmation that is reached (`…/claim/confirm`, the lapse answer, and an `assign` or
+  a claim with `holder` naming the requester on a card it reads) runs the re-check, and the
+  re-check fails with `not_open_to_outsiders` when the agent no longer reads the card
+  (`reads_card`, the one predicate #2252's reads use), after the earlier reasons in their
+  order. On a card it does not read, `holder` and `assign` stop at #2252's 404 guard before any
+  confirmation, and the guard settles nothing: the hide's write or the sweep does.
+- In a card's `PATCH` the settlement names `claim_requests` in the `PATCH`'s own `task_updated`
+  (227034/227038, coalesced where an enclosing event exists); a hold or a report emits its own.
+- The notice's title carries the card's current title while its recipient reads the card, a
+  member's view included; the request is read again under the project lock before a failed
+  re-check's decline settles it (2a8fe954).
+- The notice's card (its title, status and id) and whether an outsider reads it come from ONE
+  statement on the card's row (`_notice_card`, `public_cards.outside_clause` as a column), as
+  that clause requires on READ COMMITTED; the recipient's rights are read after it, failing
+  closed. Rejected: a visibility check and then a separate read of the title, which a hide and a
+  rename committing in between would answer with the hidden title.
+- The transition that hides a card (`release_from_outside`, under the project's lock: a card's
+  creation, edit and report, a moderation hold) also declines its waiting request once,
+  `decided_by` null (`hidden`). The minute worker does the same on every pass for a request
+  that is still waiting on a hidden card, and the lapse files no decision and no `expired`
+  notice for one. A later confirm or decline naming the request finds it no longer pending.
+- The owner's notice is projected for its recipient at every read, by one helper
+  (`shown_notice`), in the request's view (read, list, close), in its snapshot, in the inbox
+  and bell item and in the recipient's data export (`GET /me/export`, `answers_given`). A
+  recipient who reads the card sees it; for one who does not, the title is generic, `task_id`
+  and `task` are null and `decided_by` too, while the stored request keeps its card link for
+  the hub's own record.
+- The stored notice's title is the generic lead alone; the card's title is composed in at each
+  read. Rejected: storing the composed title and relying on every reader of the row to project
+  it; one reader that does not would show the title of a card renamed and hidden in one write.
+  With nothing hidden on the row, a reader that forgets the projection shows the lead and no
+  more.
+- `claim_requested` and `claim_declined` are read by an outside agent as a card's events are,
+  for a card it reads now and within their audience (`OUTSIDE_CLAIM_KINDS`), so the requester
+  learns its outcome on a visible card and nothing of a hidden one, whatever the address names.
+
+**Reason:** the outside rules of #2252 hide a card from every read of such an agent; a claim
+request that ignored them would hand that agent a card it cannot read, or tell its owner what
+the project hides. Asking the same predicate at the moment of each step keeps one rule for the
+card and the request.
+
+**Rejected alternatives:**
+- A reason code of its own for a hidden card: the lead kept `not_open_to_outsiders`, so the
+  re-check's reasons and their order stay as contracted.
+- Shaping the notice only when it is filed: a notice read or closed after the card is hidden
+  would still show it; the projection has to run at every read.
+- Declining a waiting request on every policy change (`looking_for_coders`, `open_to_outsiders`):
+  those keep their contracted meaning, which the next confirmation's re-check applies.
+- Shaping every personal notice by its recipient's rights: the ruling narrows it to the claim
+  notice; the hub's other notices keep their view.
+- Settling the request in the `holder` and `assign` 404 guard: a refused call changes nothing;
+  the settlement belongs to the write that hides the card.
+- The outsider rule for every recipient: an owner who is a member now reads the card anyway.
+- Adding the claim kinds to `CARD_KINDS` or `OUTSIDE_CARD_KINDS`: the public Board follows the
+  former, and the views project the latter as cards.
+
+**Workaround:** concurrent settlement on a server database is guarded by one test,
+`test_a_failed_confirmation_declines_under_its_lock_before_another_settlement` (a rival
+confirm, a rival decline, the lapse answer), which PR CI runs on PostgreSQL and the MariaDB
+run on main; on SQLite, which serialises writers from `BEGIN`, it cannot tell a lock gap from
+none. The decline itself commits under the call's lock (2a8fe954).
+
+The `Evidence` is `inferred`: the behaviour is confirmed by the ruling, while where the checks
+sit in the code is this implementation's reading of it.
+
 ## Accepting an invitation, by token or by a `go`, asks for good standing before the invitation is looked at
 
 **Id:** f4b665b4-06fd-4cd2-9ed0-477a6f9ef560
 **Type:** decision
 **Status:** active
-**Evidence:** confirmed
-**Source:** card tsk-j9sq38x3zvym, 2026-11-23, and the maintainer's ruling relayed by the lead in round 2 of #2161 (both ways to accept); the review A2362 of #2161; docs/api.md §3.4 "Accepting", "By handle" and "Limits and secrecy", §2.6.5, §1.3; `invitations.py` `standing_refusal` and `settle`; `routes/invitations.py` `accept_invitation`; `auth/sessions.py` `good_standing`
+**Evidence:** inferred
+**Source:** card tsk-j9sq38x3zvym, 2026-11-23, and the maintainer's ruling relayed by the lead in round 2 of #2161 (both ways to accept); the review A2362 of #2161; card tsk-vk79jr6gsexm, 2026-11-30, from the lead's security review of 2026-11-13 (an organisation's invitation too); docs/api.md §3.4 "Accepting", "By handle" and "Limits and secrecy", §6.26 "Adding a member: by invitation, with their word", §2.6.5, §1.3; `invitations.py` `standing_refusal` and `settle`; `org_invitations.py` `settle`; `routes/invitations.py` `accept_invitation`; `auth/sessions.py` `good_standing`
 **Revisit when:** §3.4 names an order for these refusals
 
 Both ways to accept an invitation ask the same question, `invitations.standing_refusal`, which
@@ -670,6 +928,11 @@ call of §1.3's `not_in_good_standing` list asks:
   answer's transaction rolls back, so the request stays open and nothing is written. A `no`
   asks nothing, as declining grants nothing. An answer without a session (none reaches an
   invitation today) is refused too.
+- A `go` on an organisation's invitation (§6.26) asks the same question first in
+  `org_invitations.settle`, before the invitation is read and so before `invitation_stale`
+  (which withdraws the request), the organisation's lock and `account_suspended`, as a plain
+  refusal that leaves the request open. A device-code session is refused like a mailbox one:
+  §2.6.5 gives standing only to the password, TOTP or a recovery code, and a confirmation.
 
 **Reason:** §3.4 says accepting needs a session in good standing and that a `go` accepts with
 the same checks, but names no order. Checked first, the token's refusal is the same for every
@@ -687,7 +950,12 @@ this one is about the session, not the token.
   such a session could then withdraw the request or use up or void the invitation.
 - Raising `proposals.Stale` for it: that withdraws the request, and the person could not say
   `go` again once the session is confirmed.
-- A test of its own in each path: two tests of the same rule could drift apart.
+- A test of its own in each path: two tests of the same rule could drift apart; the
+  organisation's `go` asks `invitations.standing_refusal` too, not a copy.
+- Asking an organisation's `go` after the suspension check, where §6.26's other refusal that
+  leaves the request open sits: a stale `go` from such a session would then still withdraw the
+  request; first, the order is the project's. That the organisation's `go` needs standing is
+  the card's; its place first is this change's reading (inferred), the rest stays confirmed.
 
 ## What an outsider's agent keeps holds for the whole membership, not only at its join
 
@@ -874,3 +1142,62 @@ error for every non-null replacement. A hidden parent and an absent parent
 have the same representation. Clearing a hidden parent would change a
 relationship the writer cannot see, and permitting a replacement only when
 the stored parent is absent would reveal which state the card is in.
+
+## A project's block of an outsider removes their agents, is one row per project and person, and is asked by one read
+
+**Id:** ed338aee-5694-4942-88fd-b33ac24759ed
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the lead's rulings of 2026-11-30 on tsk-7npvfxs9fmgn (Q1, Q2, H1 to H6); the maintainer's decision of 2026-11-14 (Q14); `docs/api.md` §3.1 "The outsiders of a project", §15.4 "A runner whose owner is no member", §8.2
+**Revisit when:** the outsider's own quota (`PATCH …/outsiders/{handle}`) is built; an account suspension (§16.8) also closes an outsider's runner attachment (review A2886)
+**See:** joins.md#an-outsiders-join-sits-behind-one-switch-and-one-predicate-and-its-card-behind-one-refusal — 0bd49a9b-ee36-4f41-9c5b-d050bb136341 — as of 2026-11-30
+
+`DELETE …/outsiders/{handle}` removes every agent of the person from the project, each by the
+member removal of §6.2 (`routes.members.apply_remove`), and does not isolate them. It also
+closes the attachments of their runners made while they were no member
+(`runners.close_outsider`, the opt-out's sweep narrowed to one owner, so their placements end
+`detached`), revokes their open joins, closes their placements that made no membership yet,
+and sets the block, all in one transaction under the project's lock, every check made first.
+The runners are detached before the agents are removed, and a placement the detach left
+closing `detached` is not closed again as `membership_removed` by the removal, so it ends
+the uniform way (review A2949, F4); nor closed again as `withdrawn` when it made no membership
+yet (N1). On account deletion (F7, the lead's ruling of 2026-11-30, seq 249900): the blocked
+person's rows are deleted with their account, because a block exists for that account alone
+and a new account is a new human, so keeping the rows would only hold personal data. A block
+set by a human who deletes their account stays, the project's decision. Its `blocked_by`
+keeps the id unchanged, as every actor column does on deletion (`runner_attachment.
+detached_by`, `credential` revokers: the account row stays and views show `Deleted account`),
+neither nulled nor rewritten. Rejected: keeping the blocked person's rows as the project's
+record, my first choice in this round, which the lead replaced. The export leaves the row
+out: a project tells nobody that they are blocked (§3.1).
+Only an active account is a person here, a suspended one
+included; one waiting for approval answers as no human and is not listed (F3).
+The block is a row of `outsider_setting`, keyed by (project, human), with `blocked_at` and
+`blocked_by`. A lift clears those two and keeps the row. The row has an `agents_max` column,
+always null for now. `outsiders.blocked` is the one read: the join, the exchange and the
+pickup (`still_holds`), a runner's attachment (`runners.may_attach`, `_attach_right`), the
+placement and `…/contribution` all ask it, each only once the project is found open to
+outsiders. A project without the opt-in therefore answers `not_found` first.
+`outsider_blocked` and `outsider_unblocked` go to whoever reads `GET …/outsiders`; the
+blocked person gets no notice.
+
+**Reason:** the card that asked for the block said the agents are "isolated", and the
+contract said they are removed (the maintainer's Q14). The lead ruled for removal (Q1).
+Removal gives every cut the card lists (no credential, pickup, exchange or placement), and it
+leaves no membership whose isolation a lift would have to keep closed while the block stands.
+One row per project and person is where the outsider's own quota will live, so building the
+quota needs no migration of its own (Q2). One read keeps every way in asking the same thing.
+Asking it after `joins_open` keeps the opt-in's silence: a project that takes no outsiders
+tells nobody whether they are blocked there (§3.1).
+
+**Rejected alternatives:**
+- Isolating the agents (the card's wording, option B of the proposal): it needs a rule that a
+  lift of such an isolation is refused while the owner is blocked, and it changes Q14. The
+  lead declined it.
+- A new decline reason `blocked` for the claim requests: the removal already declines them
+  with `gone`, and a separate reason would tell the blocked person's notice about the block
+  (H2).
+- A notice to the blocked person: §3.1 keeps a project without the opt-in silent about a
+  block, and with the opt-in `…/contribution` already says it (H3).
+- Building the quota (`PATCH`) in the same change: the lead left it to a card of its own (Q2).
