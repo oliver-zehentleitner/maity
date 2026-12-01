@@ -139,6 +139,7 @@ The reviews of `es`, `fr`, `it` and `pt` found the same classes of error one lan
 | lead | Lead | responsable | responsable | responsabile | responsável | lead | リード | 리드 | 负责人 |
 | arbiter (a position, whoever holds it) | Schiedsinstanz | arbitre | árbitro | arbitro | árbitro | arbiter | 調停者 | 중재자 | 仲裁者 |
 | subtask | Teilaufgabe | sous-tâche | subtarea | sottoattività | subtarefa | deeltaak | サブタスク | 하위 작업 | 子任务 |
+| milestone | Meilenstein | jalon | hito | milestone | marco | mijlpaal | マイルストーン | 마일스톤 | 里程碑 |
 | Keep the Why, Meat Proxy, harness, resume | unchanged | unchanged | unchanged | unchanged | unchanged | unchanged | unchanged | unchanged | unchanged |
 
 `resume` stays as it is where it names the command or the agent's step; as an ordinary verb ("when they resume") it is translated.

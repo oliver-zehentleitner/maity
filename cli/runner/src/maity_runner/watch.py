@@ -46,7 +46,7 @@ CAUSES = (
 # The causes whose reaction is a restart: only they count toward `auto_restarts` (§15.14,
 # "The second failure stops").
 RESTART_CAUSES = ("harness_exited", "wait_deaf", "never_joined", "unknown")
-PANE_CODES = ("usage_limit", "login_prompt")
+PANE_CODES = ("usage_limit", "login_prompt", "question_prompt")
 PROCESS = ("alive", "gone")
 BELOW = ("waiting", "working", "idle", "unknown")
 LOGIN = ("ok", "needed", "unknown")
@@ -185,19 +185,32 @@ def trigger(
 
 @dataclass(frozen=True)
 class PaneSignature:
-    """A text that shows a pane code in one harness's pane, verified on a real run of each of
-    `versions`."""
+    """Lines that together show a pane code in one harness's pane, verified on a real run of
+    each of `versions`. Every one of `lines` must be on the screen as a whole line of its own
+    (`Tmux.pane_lines`), so the same words quoted in source, a diff or a log, which share their
+    line with other characters, never match (review A3053)."""
 
     harness: str
     versions: tuple[str, ...]
     code: str
-    text: str
+    lines: tuple[str, ...]
 
 
-# None verified yet (the lead's ruling on tsk-bzmd0avm4yhb): a code is matched only on a
-# signature verified on a real run of that harness and version, and a harness without one
-# matches nothing. A pane match is a signal only; it never decides a cause.
-PANE_SIGNATURES: tuple[PaneSignature, ...] = ()
+# Only signatures verified on a real run of that harness and version (the lead's ruling on
+# tsk-bzmd0avm4yhb): a harness or version without one matches nothing. A pane match is a signal
+# only; it never decides a cause.
+# - codex 0.172.0, `login_prompt`: the sign-in onboarding of a codex-home with no login, read
+#   by ops from `tmux capture-pane -p` on a host, 2026-12-01 (tsk-c1jqteyv1wza). Three lines
+#   of its menu that no selection moves: the question, the last option's description and the
+#   footer. Not the welcome, which another screen could repeat, nor an option's own line,
+#   which the cursor's `>` changes.
+PANE_SIGNATURES: tuple[PaneSignature, ...] = (
+    PaneSignature(
+        "codex", ("0.172.0",), "login_prompt",
+        ("Choose how you want to use Codex.", "Use an API key or another provider",
+         "Press enter to continue"),
+    ),
+)  # fmt: skip
 
 
 def _signatures_for(
@@ -211,8 +224,9 @@ def _signatures_for(
 def pane_texts(
     harness: str, version: str | None, signatures: Sequence[PaneSignature] = PANE_SIGNATURES
 ) -> tuple[str, ...]:
-    """The texts to look for in this harness's pane at this version (`Tmux.pane_has`)."""
-    return tuple(dict.fromkeys(s.text for s in _signatures_for(harness, version, signatures)))
+    """The lines to look for in this harness's pane at this version (`Tmux.pane_lines`)."""
+    found = _signatures_for(harness, version, signatures)
+    return tuple(dict.fromkeys(line for s in found for line in s.lines))
 
 
 def pane_match(
@@ -221,12 +235,16 @@ def pane_match(
     shown: Iterable[str] | None,
     signatures: Sequence[PaneSignature] = PANE_SIGNATURES,
 ) -> list[str]:
-    """The pane codes the shown texts stand for, each once, in the contract's order; `[]`
-    when the pane could not be read (`shown` None) or nothing matched."""
+    """The pane codes the shown lines stand for, each once, in the contract's order: a code
+    whose signature has every one of its lines shown. `[]` when the pane could not be read
+    (`shown` None) or nothing matched."""
     if shown is None:
         return []
     seen = set(shown)
-    codes = {s.code for s in _signatures_for(harness, version, signatures) if s.text in seen}
+    codes = {
+        s.code for s in _signatures_for(harness, version, signatures)
+        if all(line in seen for line in s.lines)
+    }  # fmt: skip
     return [code for code in PANE_CODES if code in codes]
 
 

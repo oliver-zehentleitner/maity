@@ -164,6 +164,20 @@ it) and merges only on 0 findings. Its green CI ran against an older main
 and does not count for this. Why: `web/context/rendering.md`, "A missing
 translation is a note until the release; a wrong one fails at once".
 
+## The web shell's size ceiling
+
+`make -C web check` holds the script and style files the dashboard shell
+loads to `web/tools/shell-budget.json`. Their bytes, as stored and gzipped,
+have ceilings with headroom; a pull request under them does not touch the
+file, and each run prints how much is left. A pull request that goes over
+either makes the shell smaller or raises the ceiling on purpose: a commit of
+its own that changes only `web/tools/shell-budget.json`, to about 10 % over
+the new size, with the reason in its message. Pull requests are
+squash-merged, so the description repeats that reason. `files` is the exact
+count; a pull request that adds or drops a file in the shell sets it. Why:
+`web/context/stack.md`, "The shell's script and style files are held to a
+committed budget".
+
 ## Evidence for tests and reports
 
 These checks come from errors encountered during development: a green test

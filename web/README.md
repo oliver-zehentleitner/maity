@@ -1890,6 +1890,16 @@ file; what check says about the machine is ignored. It needs `node`,
 `bash` and `maity-runner` from `cli/runner/` (Python 3.11+); CI runs it in the
 `web-e2e` job, where the runner is installed.
 
+`make check` also runs `tools/shell_budget.py`: the script and style files
+`index.html` loads, with their `@import`s, against `tools/shell-budget.json`.
+`bytes` and `gzip_bytes` are ceilings about 10 % over the size when they
+were set, and the check fails only above them; each run prints the measured
+size, the ceiling and what is left. An ordinary pull request does not touch
+the file. A ceiling is raised only on purpose, in a commit of its own whose
+message says why. `files` is the count itself: a pull request that adds or
+drops a file in the shell sets it. Why: `context/stack.md`, "The shell's
+script and style files are held to a committed budget".
+
 `make smoke` runs `tools/smoke.js`: the page's scripts against a minimal
 DOM shim, walking every view in fixture mode and against a fake hub in
 API mode (`context/stack.md`). CI runs both in the `web` job of
