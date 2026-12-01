@@ -1898,8 +1898,8 @@ alternative; an edit that drops the check, or a new job that checks out `inputs.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-wq507j34fthg, from the jour fixe of 2026-11-09 (round jfx-6h6k3m2q5sdg), and the team lead's order for it (a path filter in the workflow, not every pull request, main's runs as they are); lead's decision 2026-11-30 on the four points the implementing agent had proposed (advisory outside `ci-ok`, the wide rule-derived list, the pull request's merge commit, the 300-file limit accepted)
-**Revisit when:** MariaDB faults still reach main through files the list does not name, the run is made a required check or moved into `ci-ok`, rented runners take pull requests again, or a hub pull request changes more than 300 files often
+**Source:** card tsk-wq507j34fthg, from the jour fixe of 2026-11-09 (round jfx-6h6k3m2q5sdg), and the team lead's order for it (a path filter in the workflow, not every pull request, main's runs as they are); lead's decision 2026-11-30 on the four points the implementing agent had proposed (advisory outside `ci-ok`, the wide rule-derived list, the pull request's merge commit, the 300-file limit accepted); the first run, hub-mariadb-pr 46733946835 at c94bdc83 (the 11.4 suite in one hosted job cancelled at 90 minutes, the 11.8 subset green in 6), and lotse's decision of 2026-12-01 to shard it (option A of three)
+**Revisit when:** MariaDB faults still reach main through files the list does not name, the run is made a required check or moved into `ci-ok`, rented runners take pull requests again, a hub pull request changes more than 300 files often, a shard nears its 90 minutes or the four take very different times, or main's `hub-mariadb` is sharded itself
 **See:** process.md#mariadb-checks-main-after-every-ci-run-and-every-hour-not-every-pull-request-postgresql-and-sqlite-stay-in-the-gate — 75a2382c-6a3d-450d-873e-8aade80d6e3b — as of 2026-11-30
 **See:** process.md#the-mariadb-suites-check-out-only-a-validated-commit-of-main-and-a-test-holds-every-checkout-step-to-it — c4c37421-e251-4f98-840b-4754000692d9 — as of 2026-11-30
 **See:** process.md#only-a-push-to-main-goes-to-the-rented-runner-pull-requests-stay-hosted — 2f1a3417-3e68-4241-a9b2-c113b7d2b93b — as of 2026-11-30
@@ -1915,7 +1915,13 @@ the run's form: `pull_request` with `paths` only, a literal `ubuntu-*` runner in
 repository variable anywhere, no cache, the default checkout without credentials, and each job equal to
 `hub-mariadb.yml`'s as a whole (its ordered steps in full, services, variables, defaults, timeout and conditions, and
 the top-level defaults and env) but for the runner, main's `decide` condition and the checkout's `ref`, which the test
-names as the only intended differences. It is not in `ci.yml` and not in `ci-ok`: advisory, read before
+names as the only intended differences, and one named exception: the 11.4 suite runs here in four shards side by side,
+as `hub-postgresql` does (a matrix `shard: [1, 2, 3, 4]` with `fail-fast: false`, `MAITY_TEST_SHARD: ${{ matrix.shard }}/4`,
+`hub/tests/conftest.py` keeping a shard's test files by `hub/tests/shard.py`), each leg with its own MariaDB and main's
+90 minutes on its own. Only that test selection (the job's `strategy` and its shard variable) may differ from main's
+job; its steps, its other variables, its services and its timeout stay main's. The test runs `shard.py`'s function, the
+one conftest selects by, over the tree: every test file the full suite collects is in exactly one leg and no leg is
+empty, so the legs together run what main's one job runs. It is not in `ci.yml` and not in `ci-ok`: advisory, read before
 asking for a merge. A PostgreSQL-only lock (`pg_advisory_xact_lock` in `shared_counts.py`) is not a reason: MariaDB
 keeps those counters per process.
 
@@ -1930,6 +1936,14 @@ reads it as a merge check instead: when the run went red on the exact head of a 
 merged. The wide list was chosen over a short one because it is exact and cannot go stale silently, and hosted minutes on
 this public repository are not the bottleneck; the merge commit is what `ci.yml` tests too.
 
+The shards (lotse's decision of 2026-12-01): the first run's 11.4 job, a copy of main's with its 90 minutes, was cancelled
+after exactly 90 on a hosted runner (hub-mariadb-pr 46733946835); main's job fits in 90 on the rented runner, where it
+took up to 29 (the entry on job timeouts). The same coverage in shards beats a longer job or a subset, and hosted minutes
+are not the constraint on a public repository. Four legs rather than `hub-postgresql`'s three because the cancel says
+only that the suite runs past 90, not by how much, while each leg keeps main's 90; the split is the one `hub-postgresql`
+and `hub-sqlite` use, by test file. The first sharded run is on the push that added the shards; its leg times are not
+known yet.
+
 **Rejected alternatives:**
 - A `pull_request` trigger in `hub-mariadb.yml`: its `decide` refuses any commit outside main, its suites may run on the
   self-hosted machine, and the checkout guarantee (and the code-scanning findings dismissed on it) would have to be
@@ -1941,6 +1955,12 @@ this public repository are not the bottleneck; the merge commit is what `ci.yml`
 - Only the central lock helpers (`db.py`, `events.py`, `write_guard.py`): a short list, but a new `with_for_update` in
   any other module would change locks without the run; the rule-derived list is longer and cannot go stale silently.
 - Every pull request that touches `hub/`: the lead asked for a filter, not every pull request.
+- The 11.4 suite in one job with a longer timeout than main's 90 (option B): a pull request would wait for one long job,
+  and the timeout would no longer be main's; the shards give the same coverage sooner.
+- Only a subset on 11.4, as on 11.8 (option C): the faults this run is for (deadlocks, snapshots, a refused migration)
+  are not confined to a few test files, and a subset would cover less than main's run.
+- The same three shards as `hub-postgresql`: the cancel at 90 gives no upper bound for the whole suite on a hosted
+  runner, so the fourth leg is the margin.
 
 GitHub reads at most the first 300 changed files for a `paths` filter (its documentation), so a larger pull request
 may miss the run. The lead accepted that limit (2026-11-30); it rests on the documentation and has not been seen here

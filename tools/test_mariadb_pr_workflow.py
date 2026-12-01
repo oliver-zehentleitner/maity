@@ -15,7 +15,11 @@ start for exactly the paths the entry names. This test holds:
   request's merge commit) without credentials and without another ref or repository;
 - the jobs mirror hub-mariadb.yml: the same two jobs, each equal to main's as a whole (the ordered
   steps in full, services, variables, defaults, timeout, conditions) but for the differences
-  HERE_ONLY, MAIN_ONLY and MAIN_CHECKOUT_ONLY name, and the same top-level defaults and env.
+  HERE_ONLY, MAIN_ONLY and MAIN_CHECKOUT_ONLY name, and the same top-level defaults and env;
+- the one named exception, SHARDED: the 11.4 suite runs here in shards (`strategy` and the
+  `MAITY_TEST_SHARD` variable, nothing else), and hub/tests/shard.py, the function conftest.py
+  selects by, puts every test file the full suite runs in exactly one of the matrix's legs and
+  leaves no leg empty.
 
 hub-mariadb.yml's own rule (its checkouts are commits of main) is tools/test_mariadb_workflow.py's;
 this workflow is a file of its own and leaves that one untouched. The rules for the path list:
@@ -33,9 +37,11 @@ Standard library only, PyYAML optional:
 from __future__ import annotations
 
 import copy
+import importlib.util
 import re
 import sys
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -164,15 +170,86 @@ MAIN_ONLY = {"needs": "decide", "if": "needs.decide.outputs.run == 'true'"}
 # - the checkout's ref: main checks out the commit decide names; here the default ref, the pull request's merge
 #   commit (runner_problems allows no ref and no input but persist-credentials: false here).
 MAIN_CHECKOUT_ONLY = {"ref": "${{ needs.decide.outputs.sha }}"}
+# - SHARDED, the one named exception beyond those three (lotse's decision of 2026-12-01, context/process.md, the
+#   entry on this run): the 11.4 suite in one hosted job was cancelled at main's 90 minutes (run 46733946835), so here
+#   it runs in shards like hub-postgresql, each leg with the 90 on its own. Only the test selection differs: the job's
+#   `strategy` (the matrix of legs) and its `MAITY_TEST_SHARD` variable, which conftest.py reads; the steps, the other
+#   variables, the services and the timeout stay main's. shard_problems holds that the legs cover the suite.
+SHARDED = "hub-mariadb"
+SHARD_VAR = "MAITY_TEST_SHARD"
+SHARD_VALUE = re.compile(r"\$\{\{ matrix\.shard \}\}/([0-9]{1,4})")
+HUB = ROOT / "hub"
+SHARD_MODULE = HUB / "tests" / "shard.py"
 
 
-def without_intended(job: dict[str, Any], main_side: bool) -> tuple[dict[str, Any], list[str]]:
+def load_shard_index() -> Callable[[str, int], int]:
+    """hub/tests/shard.py's shard_index, the function conftest.py selects a shard's files by (standard library only,
+    so it loads without the hub's dependencies)."""
+    spec = importlib.util.spec_from_file_location("hub_tests_shard", SHARD_MODULE)
+    assert spec is not None and spec.loader is not None, SHARD_MODULE
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.shard_index  # type: ignore[no-any-return]
+
+
+def suite_files(hub: Path) -> list[str]:
+    """Every test file the full suite collects, as its node id names it: hub/pyproject.toml's testpaths `tests`,
+    pytest's default file names (no `python_files` there; test_the_suite_is_what_the_guard_counts holds both)."""
+    tests = hub / "tests"
+    found = set(tests.rglob("test_*.py")) | set(tests.rglob("*_test.py"))
+    return sorted(p.relative_to(hub).as_posix() for p in found if "__pycache__" not in p.parts)
+
+
+def shard_problems(workflow: dict[str, Any], files: list[str], shard_index: Callable[[str, int], int]) -> list[str]:
+    """The sharded job's legs run every file of the suite exactly once, and each leg runs at least one."""
+    job = (workflow.get("jobs") or {}).get(SHARDED)
+    if not isinstance(job, dict):
+        return ["%s: missing" % SHARDED]
+    problems = []
+    strategy = job.get("strategy")
+    legs = strategy.get("matrix", {}).get("shard") if isinstance(strategy, dict) and isinstance(strategy.get("matrix"), dict) else None
+    if not isinstance(strategy, dict) or sorted(strategy) != ["fail-fast", "matrix"] or strategy["fail-fast"] is not False:
+        # fail-fast would cancel the other legs at the first red one, and their files would not run
+        problems.append("%s: strategy %r, not fail-fast: false and a matrix alone" % (SHARDED, strategy))
+    if not isinstance(strategy, dict) or not isinstance(strategy.get("matrix"), dict) or list(strategy["matrix"]) != ["shard"]:
+        problems.append("%s: matrix %r, not a shard list alone (no include, exclude or other axis)" % (SHARDED, strategy and strategy.get("matrix")))
+    if not isinstance(legs, list) or not legs or not all(isinstance(k, int) and not isinstance(k, bool) for k in legs):
+        return problems + ["%s: shard legs %r, not a list of numbers" % (SHARDED, legs)]
+    value = (job.get("env") or {}).get(SHARD_VAR)
+    match = SHARD_VALUE.fullmatch(value) if isinstance(value, str) else None
+    if not match:
+        return problems + ["%s: %s %r, not ${{ matrix.shard }}/<n>" % (SHARDED, SHARD_VAR, value)]
+    n = int(match[1])
+    for k in legs:
+        if not 1 <= k <= n:
+            problems.append("%s: leg %d is outside 1..%d (conftest.py refuses it)" % (SHARDED, k, n))
+    if not files:
+        problems.append("%s: no test files found" % SHARDED)
+    by_leg: dict[int, list[str]] = {k: [] for k in legs}
+    for path in files:
+        runs_in = [k for k in legs if shard_index(path, n) == k - 1]
+        if len(runs_in) != 1:
+            problems.append("%s: %s runs in %d legs (%r), not exactly one" % (SHARDED, path, len(runs_in), runs_in))
+        for k in runs_in:
+            by_leg[k].append(path)
+    for k, mine in by_leg.items():
+        if not mine:
+            problems.append("%s: leg %d of %d runs no test file" % (SHARDED, k, n))
+    return problems
+
+
+def without_intended(job: dict[str, Any], main_side: bool, name: str = "") -> tuple[dict[str, Any], list[str]]:
     """The job with the intended differences taken out, and what on main's side no longer matches them."""
     job = copy.deepcopy(job)
     problems = []
     for key in HERE_ONLY:
         job.pop(key, None)
     if not main_side:
+        if name == SHARDED:
+            # the shards, held by shard_problems; main's side keeps both, so a strategy or shard there is red
+            job.pop("strategy", None)
+            if isinstance(job.get("env"), dict):
+                job["env"].pop(SHARD_VAR, None)
         return job, problems
     for key, want in MAIN_ONLY.items():
         if job.get(key) != want:
@@ -201,7 +278,7 @@ def mirror_problems(workflow: dict[str, Any], main: dict[str, Any]) -> list[str]
         if not isinstance(ours, dict) or not isinstance(theirs, dict):
             problems.append("%s: missing here or in hub-mariadb.yml" % name)
             continue
-        ours, _ = without_intended(ours, main_side=False)
+        ours, _ = without_intended(ours, main_side=False, name=name)
         theirs, drift = without_intended(theirs, main_side=True)
         problems += ["%s: %s" % (name, p) for p in drift]
         for key in sorted(set(ours) | set(theirs), key=str):
@@ -217,8 +294,19 @@ def mirror_problems(workflow: dict[str, Any], main: dict[str, Any]) -> list[str]
     return problems
 
 
-def all_problems(workflow: dict[str, Any], main: dict[str, Any], want: set[str]) -> list[str]:
-    return trigger_problems(workflow, want) + runner_problems(workflow) + mirror_problems(workflow, main)
+def all_problems(
+    workflow: dict[str, Any],
+    main: dict[str, Any],
+    want: set[str],
+    files: list[str],
+    shard_index: Callable[[str, int], int],
+) -> list[str]:
+    return (
+        trigger_problems(workflow, want)
+        + runner_problems(workflow)
+        + mirror_problems(workflow, main)
+        + shard_problems(workflow, files, shard_index)
+    )
 
 
 class MariadbOnPullRequests(unittest.TestCase):
@@ -227,9 +315,11 @@ class MariadbOnPullRequests(unittest.TestCase):
         self.workflow = Yaml(self.text).parse()
         self.main = Yaml(MAIN_WORKFLOW.read_text(encoding="utf-8")).parse()
         self.want = expected_paths(ROOT)
+        self.files = suite_files(HUB)
+        self.shard_index = load_shard_index()
 
     def test_the_workflow_keeps_every_rule(self) -> None:
-        self.assertEqual(all_problems(self.workflow, self.main, self.want), [])
+        self.assertEqual(all_problems(self.workflow, self.main, self.want, self.files, self.shard_index), [])
 
     def test_the_fixed_entries_exist(self) -> None:
         for path in FIXED:
@@ -272,7 +362,7 @@ class MariadbOnPullRequests(unittest.TestCase):
         def mutant(change: Any) -> list[str]:
             workflow = copy.deepcopy(self.workflow)
             change(workflow)
-            return all_problems(workflow, self.main, self.want)
+            return all_problems(workflow, self.main, self.want, self.files, self.shard_index)
 
         jobs = lambda w: w["jobs"]  # noqa: E731
         paths = lambda w: w["on"]["pull_request"]["paths"]  # noqa: E731
@@ -334,7 +424,13 @@ class MariadbOnPullRequests(unittest.TestCase):
             "a step shell": lambda w: steps(w)[-1].update({"shell": "sh"}),
             "a step allowed to fail": lambda w: steps(w)[-1].update({"continue-on-error": True}),
             "a job allowed to fail": lambda w: job(w).update({"continue-on-error": True}),
-            "a matrix": lambda w: job(w).update({"strategy": {"matrix": {"py": ["3.12"]}}}),
+            # the shard exception is the 11.4 job's alone, and only its strategy and shard variable
+            "a matrix on 11.8": lambda w: w["jobs"]["hub-mariadb-11-8"].update({"strategy": {"matrix": {"shard": [1, 2]}}}),
+            "a shard variable on 11.8": lambda w: w["jobs"]["hub-mariadb-11-8"]["env"].update({"MAITY_TEST_SHARD": "1/2"}),
+            "the shard variable on the test step": lambda w: steps(w)[-1].update({"env": {"MAITY_TEST_SHARD": "${{ matrix.shard }}/4"}}),
+            "another variable beside the shard": lambda w: job(w)["env"].update({"PYTEST_ADDOPTS": "-k nothing"}),
+            "a selection in the test command": lambda w: steps(w)[-1].update({"run": "make test PYTEST_ARGS='-n auto tests/test_app.py'"}),
+            "main's database URL changed here": lambda w: job(w)["env"].update({"MAITY_TEST_DATABASE_URL": "mariadb://maity:ci-only@127.0.0.1:3306/other"}),
             "a container": lambda w: job(w).update({"container": "python:3.12"}),
             "a step dropped": lambda w: steps(w).pop(3),
             "a step added": lambda w: steps(w).append({"run": "true"}),
@@ -348,12 +444,89 @@ class MariadbOnPullRequests(unittest.TestCase):
             "main's condition changed": lambda m: m["jobs"]["hub-mariadb"].update({"if": "always()"}),
             "main's checkout ref changed": lambda m: m["jobs"]["hub-mariadb-11-8"]["steps"][1]["with"].update({"ref": "main"}),
             "main's test step gained a condition": lambda m: m["jobs"]["hub-mariadb"]["steps"][-1].update({"if": "success()"}),
+            # main sharding its own job is a change this run must look at again, not one it absorbs silently
+            "main gained a strategy": lambda m: m["jobs"]["hub-mariadb"].update({"strategy": {"fail-fast": False, "matrix": {"shard": [1, 2, 3, 4]}}}),
+            "main gained a shard variable": lambda m: m["jobs"]["hub-mariadb"]["env"].update({"MAITY_TEST_SHARD": "${{ matrix.shard }}/4"}),
         }
         for what, change in main_red.items():
             with self.subTest(mutant=what):
                 self.assertNotEqual(mutant(change, side="main"), [])
         # the intended difference alone stays green: another hosted label
         self.assertEqual(mutant(lambda w: job(w).update({"runs-on": "ubuntu-24.04"})), [])
+
+    def test_the_legs_run_every_test_file_once_and_none_is_empty(self) -> None:
+        # shard_problems alone, over the tree with conftest.py's own function
+        self.assertEqual(shard_problems(self.workflow, self.files, self.shard_index), [])
+        legs = self.workflow["jobs"][SHARDED]["strategy"]["matrix"]["shard"]
+        n = int(SHARD_VALUE.fullmatch(self.workflow["jobs"][SHARDED]["env"][SHARD_VAR])[1])  # type: ignore[index]
+        self.assertEqual(legs, list(range(1, n + 1)))
+        counted = [sum(1 for f in self.files if self.shard_index(f, n) == k - 1) for k in legs]
+        self.assertEqual(sum(counted), len(self.files))
+        self.assertNotIn(0, counted)
+
+        def mutant(change: Any, files: list[str] | None = None, index: Callable[[str, int], int] | None = None) -> list[str]:
+            workflow = copy.deepcopy(self.workflow)
+            change(workflow)
+            return shard_problems(workflow, self.files if files is None else files, index or self.shard_index)
+
+        job = lambda w: w["jobs"][SHARDED]  # noqa: E731
+        matrix = lambda w: job(w)["strategy"]["matrix"]  # noqa: E731
+        first = self.files[0]
+        red = {
+            # a file dropped: a leg missing, the count above the legs, a leg outside the count, a selection losing one
+            "a leg dropped": lambda w: matrix(w).update({"shard": [1, 2, 3]}),
+            "one more shard than legs": lambda w: job(w)["env"].update({SHARD_VAR: "${{ matrix.shard }}/5"}),
+            "a leg outside the count": lambda w: matrix(w).update({"shard": [1, 2, 3, 5]}),
+            # a file in two legs
+            "a leg twice": lambda w: matrix(w).update({"shard": [1, 2, 3, 4, 4]}),
+            # a leg the count leaves empty (the empty shard of a selection is below)
+            "fewer shards than legs": lambda w: job(w)["env"].update({SHARD_VAR: "${{ matrix.shard }}/3"}),
+            # the matrix and the variable in any other form
+            "no strategy": lambda w: job(w).pop("strategy"),
+            "fail-fast": lambda w: job(w)["strategy"].update({"fail-fast": True}),
+            "fail-fast left at its default": lambda w: job(w)["strategy"].pop("fail-fast"),
+            "one leg at a time": lambda w: job(w)["strategy"].update({"max-parallel": 1}),
+            "an include": lambda w: matrix(w).update({"include": [{"shard": 1, "extra": True}]}),
+            "an exclude": lambda w: matrix(w).update({"exclude": [{"shard": 2}]}),
+            "a second axis": lambda w: matrix(w).update({"db": ["a", "b"]}),
+            "legs as strings": lambda w: matrix(w).update({"shard": ["1", "2", "3", "4"]}),
+            "no legs": lambda w: matrix(w).update({"shard": []}),
+            "no shard variable": lambda w: job(w)["env"].pop(SHARD_VAR),
+            "a fixed shard": lambda w: job(w)["env"].update({SHARD_VAR: "1/4"}),
+            "the job removed": lambda w: w["jobs"].pop(SHARDED),
+        }
+        for what, change in red.items():
+            with self.subTest(mutant=what):
+                self.assertNotEqual(mutant(change), [])
+        unchanged = lambda w: None  # noqa: E731
+        selection_red = {
+            "a selection that drops a file": (None, lambda path, n: n if path == first else self.shard_index(path, n)),
+            "a selection with an empty shard": (None, lambda path, n: 0),
+            "no test files": ([], None),
+        }
+        for what, (files, index) in selection_red.items():
+            with self.subTest(mutant=what):
+                self.assertNotEqual(mutant(unchanged, files=files, index=index), [])
+        # a new test file lands in one leg, whichever hash it has
+        self.assertEqual(mutant(unchanged, files=self.files + ["tests/test_new_thing.py"]), [])
+
+    def test_the_selection_is_the_one_conftest_uses(self) -> None:
+        conftest = (HUB / "tests" / "conftest.py").read_text(encoding="utf-8")
+        self.assertIn("from tests.shard import shard_index", conftest)
+        self.assertIn("shard_index(path, n) == k - 1", conftest)
+        self.assertNotIn("crc32", conftest)  # no second copy of the selection beside shard.py
+
+    def test_the_suite_is_what_the_guard_counts(self) -> None:
+        # suite_files reads pytest's defaults: hub/pyproject.toml must not move the suite or rename its files
+        pyproject = (HUB / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn('testpaths = ["tests"]', pyproject)
+        for key in ("python_files", "rootdir", "--ignore", "--deselect", "collect_ignore"):
+            with self.subTest(key=key):
+                self.assertNotIn(key, pyproject)
+        self.assertIn("tests/test_app.py", self.files)
+        self.assertIn("tests/test_test_shard.py", self.files)
+        self.assertNotIn("tests/shard.py", self.files)
+        self.assertNotIn("tests/concurrency.py", self.files)
 
     def test_a_new_locking_file_needs_its_entry(self) -> None:
         self.assertNotEqual(trigger_problems(self.workflow, self.want | {"hub/src/maity_hub/new_locks.py"}), [])
