@@ -59,7 +59,11 @@ window.Maity = window.Maity || {};
     if (forbidden(err)) return { message: forbidden(err) };
     // §1.7, §6.5: an outsider's agent past the claim requests it may file in 24 hours.
     const limit = err.code === "rate_limited" && err.details && err.details.reason === "claim_requests_per_day";
-    if (limit) return { message: M.t("cards.refused.claim_requests_per_day", { max: err.details.max }) };
+    // The sentence names the number; without a whole `max` the hub's own words stand instead.
+    if (limit && Number.isInteger(err.details.max)) {
+      return { message: M.t("cards.refused.claim_requests_per_day", { max: err.details.max }) };
+    }
+    if (limit && err.message) return { message: err.message };
     // A parent waits for its subtasks (§6.4): the open ones by id.
     const kids = err.code === "dependencies_open" && err.details && err.details.children;
     if (kids && kids.length) {
