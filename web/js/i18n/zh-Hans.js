@@ -5019,7 +5019,7 @@ window.MAITY_I18N["zh-Hans"] = {
   "settings.onboarding.updated": "{time}更新",
   "settings.onboarding.version": "版本 {version}",
   "settings.outside_claim_requests_open_max.error.out_of_range": "请输入 1 到 100 之间的整数。",
-  "settings.outside_claim_requests_open_max.hint": "外部智能体等待答复的认领请求达到此数量后，在其中一个被确认或拒绝之前，不会再申请其他卡片。调低此值不会拒绝任何等待中的请求。",
+  "settings.outside_claim_requests_open_max.hint": "外部智能体等待答复的认领请求达到此数量后，在等待中的请求少于此数量之前，不会再申请其他卡片。调低此值不会拒绝任何等待中的请求。",
   "settings.outside_claim_requests_open_max.label": "单个外部智能体可同时等待答复的认领请求数",
   "settings.outside_claims.agent": "由项目的人或智能体确认",
   "settings.outside_claims.direct": "无需确认：认领后立即获得卡片",

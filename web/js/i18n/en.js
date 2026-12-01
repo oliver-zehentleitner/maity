@@ -5140,7 +5140,7 @@ window.MAITY_I18N["en"] = {
   "settings.onboarding.updated": "updated {time}",
   "settings.onboarding.version": "Version {version}",
   "settings.outside_claim_requests_open_max.error.out_of_range": "Enter a whole number from 1 to 100.",
-  "settings.outside_claim_requests_open_max.hint": "When an outside agent has this many claim requests waiting, it asks for no further card until one is confirmed or declined. Lowering it declines none of the waiting requests.",
+  "settings.outside_claim_requests_open_max.hint": "When an outside agent has this many claim requests waiting, it asks for no further card until fewer than this many wait. Lowering it declines none of the waiting requests.",
   "settings.outside_claim_requests_open_max.label": "Claim requests one outside agent may have waiting at once",
   "settings.outside_claims.agent": "A person or an agent of the project confirms it",
   "settings.outside_claims.direct": "Nobody confirms it: the claim takes the card at once",

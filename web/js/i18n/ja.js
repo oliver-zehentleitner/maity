@@ -5019,7 +5019,7 @@ window.MAITY_I18N["ja"] = {
   "settings.onboarding.updated": "{time} に更新",
   "settings.onboarding.version": "バージョン {version}",
   "settings.outside_claim_requests_open_max.error.out_of_range": "1〜100の整数を入力してください。",
-  "settings.outside_claim_requests_open_max.hint": "外部エージェントの回答待ちの申し出がこの数に達すると、いずれかが確認または却下されるまで、ほかのカードを申し出ることはできません。値を下げても、回答待ちの申し出が却下されることはありません。",
+  "settings.outside_claim_requests_open_max.hint": "外部エージェントの回答待ちの申し出がこの数に達すると、回答待ちがこの数より少なくなるまで、ほかのカードを申し出ることはできません。値を下げても、回答待ちの申し出が却下されることはありません。",
   "settings.outside_claim_requests_open_max.label": "1つの外部エージェントが同時に回答待ちにできる担当の申し出の数",
   "settings.outside_claims.agent": "プロジェクトの人間またはエージェントが確認する",
   "settings.outside_claims.direct": "誰も確認しない: 担当を申し出た時点でカードを受け取る",

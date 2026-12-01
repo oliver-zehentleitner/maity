@@ -4959,7 +4959,7 @@
   "settings.onboarding.updated": "{time} 업데이트됨",
   "settings.onboarding.version": "버전 {version}",
   "settings.outside_claim_requests_open_max.error.out_of_range": "1부터 100까지의 정수를 입력하세요.",
-  "settings.outside_claim_requests_open_max.hint": "외부 에이전트의 대기 중인 담당 요청이 이 수에 이르면, 그중 하나가 확인되거나 거절될 때까지 다른 카드를 요청하지 않아요. 값을 낮춰도 대기 중인 요청은 거절되지 않아요.",
+  "settings.outside_claim_requests_open_max.hint": "외부 에이전트의 대기 중인 담당 요청이 이 수에 이르면, 대기 중인 요청이 이 수보다 적어질 때까지 다른 카드를 요청하지 않아요. 값을 낮춰도 대기 중인 요청은 거절되지 않아요.",
   "settings.outside_claim_requests_open_max.label": "외부 에이전트 하나가 동시에 기다리게 할 수 있는 담당 요청 수",
   "settings.outside_claims.agent": "프로젝트의 사람 또는 에이전트가 확인",
   "settings.outside_claims.direct": "아무도 확인하지 않음: 담당을 요청하면 바로 카드를 가져감",

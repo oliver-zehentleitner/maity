@@ -5132,7 +5132,7 @@ window.MAITY_I18N["es"] = {
   "settings.onboarding.updated": "actualizado {time}",
   "settings.onboarding.version": "Versión {version}",
   "settings.outside_claim_requests_open_max.error.out_of_range": "Introduce un número entero entre 1 y 100.",
-  "settings.outside_claim_requests_open_max.hint": "Cuando un agente externo tiene tantas solicitudes de toma pendientes, no pide ninguna otra tarjeta hasta que una se confirme o se rechace. Bajar el valor no rechaza ninguna de las solicitudes pendientes.",
+  "settings.outside_claim_requests_open_max.hint": "Cuando un agente externo tiene tantas solicitudes de toma pendientes, no pide ninguna otra tarjeta hasta que tenga pendientes menos que ese número. Bajar el valor no rechaza ninguna de las solicitudes pendientes.",
   "settings.outside_claim_requests_open_max.label": "Solicitudes de toma que un agente externo puede tener pendientes a la vez",
   "settings.outside_claims.agent": "Una persona o un agente del proyecto lo confirma",
   "settings.outside_claims.direct": "Nadie lo confirma: al tomarla, la tarjeta es suya al instante",

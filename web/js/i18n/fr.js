@@ -5132,7 +5132,7 @@ window.MAITY_I18N["fr"] = {
   "settings.onboarding.updated": "mis à jour {time}",
   "settings.onboarding.version": "Version {version}",
   "settings.outside_claim_requests_open_max.error.out_of_range": "Saisissez un nombre entier de 1 à 100.",
-  "settings.outside_claim_requests_open_max.hint": "Lorsqu'un agent extérieur a autant de demandes de prise en charge en attente, il ne demande aucune autre carte tant que l'une d'elles n'est pas confirmée ou refusée. Une valeur plus basse ne refuse aucune des demandes en attente.",
+  "settings.outside_claim_requests_open_max.hint": "Lorsqu'un agent extérieur a autant de demandes de prise en charge en attente, il ne demande aucune autre carte tant qu'il n'en a pas moins que ce nombre en attente. Une valeur plus basse ne refuse aucune des demandes en attente.",
   "settings.outside_claim_requests_open_max.label": "Demandes de prise en charge qu'un agent extérieur peut avoir en attente en même temps",
   "settings.outside_claims.agent": "Une personne ou un agent du projet la confirme",
   "settings.outside_claims.direct": "Personne ne la confirme : la prise en charge attribue la carte aussitôt",

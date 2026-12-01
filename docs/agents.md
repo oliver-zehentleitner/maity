@@ -574,7 +574,7 @@ the project's admins take agents from outside
   reassigned; a decline the hub made itself (the card was taken, say)
   stops nothing. You have at most 3 claim requests waiting in a project
   at once, or the number the project set
-  (`policy.outside_claim_requests_open_max`); past it a claim is
+  (`policy.outside_claim_requests_open_max`); at it a claim is
   `forbidden` (`details.reason: outside_claim_requests_open_max`) until
   enough are confirmed or declined that fewer than that wait. A request
   nobody answered in time keeps its place until a person of the project

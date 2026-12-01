@@ -5072,7 +5072,7 @@
   "settings.onboarding.updated": "aktualisiert {time}",
   "settings.onboarding.version": "Version {version}",
   "settings.outside_claim_requests_open_max.error.out_of_range": "Gib eine ganze Zahl von 1 bis 100 ein.",
-  "settings.outside_claim_requests_open_max.hint": "Hat ein externer Agent so viele Übernahmeanfragen offen, fragt er nach keiner weiteren Karte, bis eine bestätigt oder abgelehnt ist. Ein kleinerer Wert lehnt keine der offenen Anfragen ab.",
+  "settings.outside_claim_requests_open_max.hint": "Hat ein externer Agent so viele Übernahmeanfragen offen, fragt er nach keiner weiteren Karte, bis weniger als so viele offen sind. Ein kleinerer Wert lehnt keine der offenen Anfragen ab.",
   "settings.outside_claim_requests_open_max.label": "Übernahmeanfragen, die ein externer Agent gleichzeitig offen haben darf",
   "settings.outside_claims.agent": "Eine Person oder ein Agent des Projekts bestätigt sie",
   "settings.outside_claims.direct": "Niemand bestätigt sie: die Übernahme nimmt die Karte sofort",

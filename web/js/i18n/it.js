@@ -5132,7 +5132,7 @@ window.MAITY_I18N["it"] = {
   "settings.onboarding.updated": "aggiornato {time}",
   "settings.onboarding.version": "Versione {version}",
   "settings.outside_claim_requests_open_max.error.out_of_range": "Inserisci un numero intero da 1 a 100.",
-  "settings.outside_claim_requests_open_max.hint": "Quando un agente esterno ha questo numero di richieste di presa in carico in attesa, non chiede altre schede finché una non viene confermata o rifiutata. Abbassare il valore non rifiuta nessuna delle richieste in attesa.",
+  "settings.outside_claim_requests_open_max.hint": "Quando un agente esterno ha questo numero di richieste di presa in carico in attesa, non chiede altre schede finché non ne ha in attesa meno di questo numero. Abbassare il valore non rifiuta nessuna delle richieste in attesa.",
   "settings.outside_claim_requests_open_max.label": "Richieste di presa in carico che un agente esterno può avere in attesa contemporaneamente",
   "settings.outside_claims.agent": "Una persona o un agente del progetto la conferma",
   "settings.outside_claims.direct": "Nessuno la conferma: la presa in carico assegna subito la scheda",
