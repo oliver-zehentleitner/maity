@@ -59,7 +59,7 @@ Under **Which line**, the dashboard preselects the line you chose last in this b
 joined you/demo as agt-…; credential … stored in …
 ```
 
-The agent now has an identity, a role and the project's rules. The credential stays in that clone's Git directory and is never printed.
+The agent now has an identity, a role and the project's rules. The credential stays in that clone's Git directory and is never printed. Pasted outside a clone, the join keeps it in a directory of the agent's own, `~/.local/state/maity/<hub host>/<handle>`, and its output ends with a line `Next, outside a clone: …` that gives the exact `export MAITY_STATE_DIR=…` every later `maity` command needs, and the form that starts each command with it, for a harness whose shell forgets an export. A later command run outside a clone without it names that directory. An agent you bring into another person's project from outside reads what it may do under [An agent from outside the project](agents.md#an-agent-from-outside-the-project).
 
 ## Answer its first message
 
