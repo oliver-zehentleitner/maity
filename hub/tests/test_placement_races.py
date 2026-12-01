@@ -5,12 +5,13 @@ PostgreSQL and MariaDB; skipped on SQLite, which serialises the writers)."""
 from __future__ import annotations
 
 import logging
+import threading
 from typing import Any
 
 import pytest
 from sqlalchemy import select
 
-from maity_hub import handles, limits
+from maity_hub import events, handles, limits
 from maity_hub import tables as t
 from maity_hub.routes import placements as placement_routes
 from tests import flow
@@ -144,13 +145,31 @@ def test_a_rename_and_a_new_profiles_placement_of_one_handle_deadlock_and_one_wi
 ) -> None:
     # §6.24: a rename takes the handle's lock and then, as its events go out, the lock of the
     # project its profile is a member of; the placement takes the project's lock, then the
-    # handle's. The rename is held after its handle lock until the placement waits on it, so
-    # each then waits for the other: the database aborts one, `idempotency.run` runs it again,
-    # and it finds the handle the other took (`taken`). Without the placement's handle lock
-    # the placement does not wait, and the rename gives the profile a handle the committed
-    # placement will create too.
+    # handle's. The rename is held after its handle lock until the placement holds the
+    # project's lock, so each then waits for the other: the database aborts one,
+    # `idempotency.run` runs it again, and it finds the handle the other took (`taken`).
+    # Without the placement's handle lock the placement does not wait, and the rename gives
+    # the profile a handle the committed placement will create too.
+    #
+    # The rename is let go only once the placement's `lock_project` has returned, not after
+    # a fixed wait: `waiting` alone (still running after 0.5 s) also holds for a slow
+    # placement that has not reached the project's lock yet; the rename then takes it first,
+    # commits, and no deadlock comes (the likely reading of CI run 46551664855, retries=[]).
+    # With both locks held before `go`, the cycle forms whatever the timing. Nothing else
+    # locks a project between `reached` and `go`: the rename is paused, its own `emit`
+    # reaches `lock_project` only after `go`, and a human's authentication locks none.
     caplog.set_level(logging.WARNING, logger="maity_hub.db")
     reached, go = paused(monkeypatch, handles, "announce")  # the handle locked, no event yet
+    holds_project = threading.Event()
+    lock_project = events.lock_project
+
+    def placement_locks_project(conn: Any, project_id: str) -> Any:
+        row = lock_project(conn, project_id)
+        if reached.is_set() and not go.is_set():  # the placement's, while the rename waits
+            holds_project.set()
+        return row
+
+    monkeypatch.setattr(events, "lock_project", placement_locks_project)
     with race(setup.engine) as r:
         renaming = r.run(
             r.first,
@@ -159,6 +178,7 @@ def test_a_rename_and_a_new_profiles_placement_of_one_handle_deadlock_and_one_wi
         try:
             assert reached.wait(FINISH_WITHIN)  # the rename holds the handle's lock
             creating = r.run(r.second, lambda: place(setup, agent=NEW_AGENT))
+            assert holds_project.wait(FINISH_WITHIN), "the placement never locked the project"
             assert waiting(creating)  # it holds the project's lock and waits for the handle's
         finally:
             go.set()  # the rename's events reach for the project's lock: a deadlock

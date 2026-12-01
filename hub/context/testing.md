@@ -82,6 +82,46 @@ is what such a race exercises.
   connection: it shows the comparison, never the waiting on a lock.
 - Run the race on SQLite as well: a green result there means nothing.
 
+## A deadlock test lets the held side go once the other holds its first lock, not after a timed wait
+
+**Id:** dc82b42f-215b-43d4-a456-7bbad411f251
+**Type:** decision
+**Type:** incident
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-rzrhrjt0c7rj, from PR CI of #2311 (run 46551664855, PostgreSQL shard 1), where `test_a_rename_and_a_new_profiles_placement_of_one_handle_deadlock_and_one_wins` failed with no retry logged; the test came with #2132 (tsk-gt0htv1xp3p9)
+**See:** testing.md#races-are-tested-on-two-real-connections-on-postgresql-and-mariadb-only — 0326b02f-c73b-44c5-88dd-98fe9fd19710 — as of 2026-12-01
+**See:** placements.md#a-new-profiles-placement-reads-its-handle-under-the-handles-lock-after-the-projects — af889d2e-167b-449a-87d2-83f31f04eb51 — as of 2026-12-01
+**Revisit when:** the placement stops taking `events.lock_project` before the handle's lock, the rename's events stop locking the project through `events.lock_project`, or `tests/concurrency.py` gains a helper that waits for a lock wait in the database
+
+The rename-against-placement test holds the rename after its handle lock
+(`paused` on `handles.announce`) and lets it go only once the placement's
+`events.lock_project` has returned, seen through a wrapper the test puts on
+that function. Both sides then hold their first lock before either reaches
+for the second, so the database must find the cycle, and the test keeps
+asserting that a retry was logged.
+
+**Reason:** before, the rename was let go once `waiting` saw the placement
+still running after 0.5 s. That also holds for a placement slowed down
+before it locks the project at all; the rename's events then take the
+project's lock first, the rename commits, the placement is refused `taken`,
+and no deadlock comes. That is the reading of the failure on #2311 (a valid
+outcome, `retries == []`, after `waiting` had passed), inferred from the
+code; the run itself shows only the empty retry list. The seam is a function
+both the fixed and the unfixed placement call, so without the placement's
+handle lock the test still fails: the placement does not wait, and either
+`waiting` or the outcome check catches it.
+
+**Rejected alternatives:**
+- Check only the invariant (one wins, the other `taken`) and assert the
+  retry only when the deadlock happened: the outcome alone does not tell a
+  placement that serialised behind the rename from one that deadlocked, so
+  the test would no longer show the cycle that #2132 guards.
+- Poll the database for a lock wait (`pg_locks`, `INNODB_TRX`): exact, but
+  dialect-specific SQL in one test, and a server-wide view on MariaDB, where
+  parallel workers' databases share it.
+- A longer `BLOCKED_FOR`: makes the miss rarer, never impossible.
+
 ## The suite runs in parallel, one database per worker, and the wheel job runs a marked subset
 
 **Id:** 081792e2-758e-4202-84f7-c2957459665e
