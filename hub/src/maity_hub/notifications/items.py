@@ -14,7 +14,16 @@ from typing import Any
 from sqlalchemy import Connection, String, and_, cast, func, or_, select
 from sqlalchemy.orm import aliased
 
-from maity_hub import avatars, catalog, clock, events, inbox, invitations, namespace
+from maity_hub import (
+    avatars,
+    catalog,
+    clock,
+    events,
+    inbox,
+    invitations,
+    namespace,
+    request_sql,
+)
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.notifications import records
@@ -35,6 +44,7 @@ EVENT_KINDS = (
 )
 NOT_MESSAGES = tuple(kind for kind in EVENT_KINDS if kind != "message")
 ADDRESSED = ("request_created", "request_forwarded")  # one item per request, the latest
+OUTCOMES = ("request_answered", "request_withdrawn")  # an item of the asker alone
 TITLE_MAX = 200
 
 
@@ -262,10 +272,22 @@ def derive_page(
             )
             .exists()
         )
+        # An answer or a withdrawal is an item of the asker alone (`_request_concerns`), and a
+        # human's own actions none (`_items_of`): both in SQL too, so a long history of
+        # requests the human answered, or that were addressed to them and closed by someone
+        # else, is not read in chunks and dropped (review A3078 of #2340). `may_concern_member`
+        # stays the wider look `listing.quietly_moved` shares.
+        asked_here = (
+            select(t.request.c.id)
+            .where(t.request.c.id == t.event.c.subject_id, request_sql.asked(mine))
+            .exists()
+        )
         others: tuple[Any, ...] = (
             t.event.c.kind.in_(NOT_MESSAGES),
             or_(t.event.c.kind.notin_(REQUEST_EVENTS), concerned),
             or_(t.event.c.kind.notin_(ADDRESSED), ~superseded),
+            or_(t.event.c.kind.notin_(OUTCOMES), asked_here),
+            or_(t.event.c.actor_membership.is_(None), t.event.c.actor_membership != mine.id),
         )
         if unread:
             others = (

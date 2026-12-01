@@ -7,11 +7,12 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine
+from sqlalchemy import Engine, select
 
+from maity_hub import tables as t
 from maity_hub.events import transaction
 from maity_hub.routes.requests import close_request
-from tests import flow
+from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.test_notifications import _statements
 from tests.test_personal_requests import _file
@@ -141,24 +142,41 @@ def test_an_unread_page_costs_the_same_for_more_closed_personal_requests(
 def test_an_unread_page_costs_the_same_for_more_answered_project_requests(
     make_client: ClientFactory, owner: flow.Human, migrated: Engine
 ) -> None:
-    """The same for a project's requests: an answered request's `asks` event is left out of
-    an unread page in SQL; the asker's `answered` item still is a candidate (review A3065)."""
+    """The same for a project's requests, past a whole chunk (`items.CHUNK`): a closed
+    request's `asks` event is left out of an unread page in SQL, and so are its outcome
+    events, an item of the asker alone, whoever closed it: the human, another admin or the
+    asking agent (reviews A3065, A3078)."""
     agent = flow.agent(make_client, owner)
+    admin = flow.human(make_client, migrated, "an-admin")
+    with migrated.connect() as conn:
+        project_id = str(conn.execute(select(t.project.c.id)).scalar_one())
+    factory.membership(migrated, project_id, "admin", human_id=admin.id)
     older = _ask(agent, "Still open?")
 
-    def answer(n: int) -> None:
+    def close(n: int) -> None:
         for i in range(n):
             request_id = _ask(agent, f"q{i}")
-            answered = owner.post(f"{R}/{request_id}/answer", {"text": "done"})
-            assert answered.status_code == 200, answered.text
+            if i % 3 == 0:  # answered by the human
+                done = owner.post(f"{R}/{request_id}/answer", {"text": "done"})
+            elif i % 3 == 1:  # withdrawn by the asking agent
+                done = agent.post(f"{R}/{request_id}/withdraw", {"reason": "settled"})
+            else:  # handed to the admins, answered by another admin
+                opened = owner.post(
+                    f"{R}/{request_id}/forward", {"to": "trust:admin", "reason": "yours"}
+                )
+                assert opened.status_code == 200, opened.text
+                claimed = admin.post(f"{R}/{request_id}/claim", {})
+                assert claimed.status_code == 200, claimed.text
+                done = admin.post(f"{R}/{request_id}/answer", {"text": "done"})
+            assert done.status_code == 200, done.text
 
     def read() -> None:
         assert owner.get(N, params={"unread": "true", "limit": 20}).status_code == 200
 
-    answer(30)
+    close(40)
     read()  # the first read of a session does one-time work; it is not a cost per item
     few = _statements(migrated, read)
-    answer(120)
+    close(200)
     many = _statements(migrated, read)
     assert many == few, (few, many)
     assert [i["target"]["id"] for i in _unread_page(owner)] == [older]

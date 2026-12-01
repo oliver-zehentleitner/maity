@@ -1632,13 +1632,18 @@ mark. The request row is already loaded for the item (the batch `Lookup`, `reque
 the rule costs no statement. The asker's `answered` and `withdrew` items, mentions and chats keep
 their marks alone: those are news to read, not something waiting.
 
-An unread page (`unread=true`, what the web bell asks when it opens) repeats the rule in SQL
-(`_still_open`): a closed request's `request_created`/`request_forwarded` rows and its
-`personal_request_created` record are left out of the candidates, not read and dropped after.
-Without it the page walked every closed request of the window in growing chunks to return few or
-no items (review A3065 of #2340; the regression counts statements for 40 against 240 closed
-requests). The full listing, `count_items` and the read call still derive every item and apply
-`settled` in Python.
+An unread page (`unread=true`, which the web bell sends once the "unread only" filter is
+switched on) repeats the rule in SQL (`_still_open`): a closed request's
+`request_created`/`request_forwarded` rows and its `personal_request_created` record are left
+out of the candidates, not read and dropped after. Without it the page walked every closed
+request of the window in growing chunks to return few or no items (review A3065 of #2340). The
+outcome rows (`request_answered`, `request_withdrawn`) of a request the human did not ask, and the
+human's own events, are left out in SQL on every page (`request_sql.asked`, `actor_membership`),
+as `_request_concerns` and `_items_of` drop them anyway; the asker's own outcome rows stay
+(review A3078). `may_concern_member` keeps its wider test, which `listing.quietly_moved` shares.
+Both regressions count the statements of an unread page for 40 against 240 closed requests,
+above a whole chunk (`CHUNK`). The full listing applies `settled` in Python, the read call too,
+and the counts are not touched: `inbox` counts open requests (`open_requests`, `_open_personal`).
 
 **Reason:** a request closes along many paths: the answer and withdraw routes, and some thirty
 places that call `close_request` or `withdraw_hub_notice` (a takeover, a removed proposer, a member
