@@ -4243,59 +4243,77 @@ def chat_send_row_long(run: Run, browser) -> None:
     the next send), the row is longer than the phone is wide. With the row wrapping on a phone (the
     stylesheet before this card), Send, its last part, went to a line of its own under the others, the
     composer's last line, which the keyboard covers; this fails there on Send not being in Attach's row.
+    In the one row the status line is narrow, so a failure's unbroken error token, wider than that, must
+    break inside the status line and not spill behind Send; the switch's own failure (meat-proxy.js) must
+    not widen the switch past the row (review A3072): no part of the row is wider than its box, at 412
+    and at 360 px (the narrowest common phone), and the page does not scroll sideways.
     The status text is set by the test, as a send under way or failed leaves it: the fixture's sends
     neither wait nor fail."""
-    run.step("fixtures: Send stays in Attach's row at 412 px in German, with Follow my profile and a status line")
+    run.step("fixtures: Send stays in Attach's row at 360 and 412 px in German, with Follow my profile and a status line")
     index = (WEB / "index.html").as_uri()
     context = browser.new_context(viewport={"width": 412, "height": 891})
     page = context.new_page()
     errors: list[str] = []
     page.on("pageerror", lambda err: errors.append(str(err)))
     try:
-        for route in ("#/maintainer/maity/chat/agt-a", "#/maintainer/maity/chat/cnv-0007"):
+        cases = [(w, r, mo, s) for w in (360, 412) for r in ("#/maintainer/maity/chat/agt-a", "#/maintainer/maity/chat/cnv-0007")
+                 for mo in ("page", "full") for s in (None, "chat.sending", "chat.not_sent", "meat.chat.not_saved")]
+        for width, route, mode, status in cases:
             kind_name = "group" if "cnv-" in route else "direct"
-            for mode in ("page", "full"):
-                for status in (None, "chat.sending", "chat.not_sent"):
-                    where = f"{route} {mode} at 412x450 in German, status {status}"
-                    page.set_viewport_size({"width": 412, "height": 891})
-                    page.goto("about:blank")
-                    page.goto(f"{index}?lang=de{route}")
-                    field = page.locator(".chat-layout.open .chat-pane .compose textarea")
-                    field.wait_for()
-                    page.evaluate("() => { const b = document.querySelector('main .signin-banner'); if (b) b.remove(); }")
-                    toggle = page.locator(".chat-layout.open .chat-pane .compose-actions .meat-chat-toggle")
-                    if kind_name == "direct":
-                        assert toggle.count() == 1, f"{where}: no meat-proxy switch in the direct chat"
-                    if toggle.count():
-                        # The chat's own choice: Follow my profile shows beside the switch until it is taken back.
-                        toggle.click()
-                        page.locator(".chat-layout.open .chat-pane .compose-actions .meat-chat-follow").wait_for()
-                    if mode == "full":
-                        page.locator(".chat-layout.open .chat-pane .chat-full-toggle").click()
-                        page.locator("html.chat-full .chat-pane.chat-full-pane").wait_for()
-                    field.click()
-                    field.fill("Wann ist der Deploy?")
-                    if status:
-                        page.evaluate("""(key) => {
-                          const el = document.querySelector('.chat-layout.open .chat-pane .compose-actions > .send-status');
-                          el.textContent = key === 'chat.not_sent'
-                            ? window.Maity.t(key, { reason: 'Die Verbindung zum Hub wurde unterbrochen.' }) : window.Maity.t(key);
-                          if (key === 'chat.not_sent') el.className = 'send-status failed';
-                        }""", status)
-                    page.set_viewport_size({"width": 412, "height": 450})
-                    page.wait_for_timeout(400)
-                    field.scroll_into_view_if_needed()
-                    page.wait_for_timeout(200)
-                    m = page.evaluate(SEND_IN_VIEW)
-                    right = page.evaluate("""() => { const s = document.querySelector('.chat-layout.open .chat-pane .compose-actions button[type="submit"]');
-                      return s ? { right: s.getBoundingClientRect().right, width: document.documentElement.clientWidth } : null; }""")
-                    assert m["send"], f"{where}: no Send"
-                    assert m["sameRow"] is True, f"{where}: Send is not in Attach's row, or no Attach: {m}"
-                    assert m["send"]["height"] >= 44 and m["send"]["top"] >= -0.5 and m["send"]["bottom"] <= m["vh"] + 0.5, f"{where}: Send at {m}"
-                    assert right and right["right"] <= right["width"] + 0.5, f"{where}: Send past the right edge: {right}"
-                    assert not m["covered"], f"{where}: something covers Send: {m}"
-                    run.shot(page, f"fixtures-chat-send-row-{kind_name}-{mode}-{(status or 'none').replace('.', '-')}")
-                    page.locator('.chat-layout.open .chat-pane .compose-actions button[type="submit"]').click(trial=True)
+            where = f"{route} {mode} at {width}x450 in German, status {status}"
+            page.set_viewport_size({"width": width, "height": 891})
+            page.goto("about:blank")
+            page.goto(f"{index}?lang=de{route}")
+            field = page.locator(".chat-layout.open .chat-pane .compose textarea")
+            field.wait_for()
+            page.evaluate("() => { const b = document.querySelector('main .signin-banner'); if (b) b.remove(); }")
+            toggle = page.locator(".chat-layout.open .chat-pane .compose-actions .meat-chat-toggle")
+            # The maintainer is a human participant of both chats, so both draw the switch (meat-proxy.js).
+            assert toggle.count() == 1, f"{where}: no meat-proxy switch in the {kind_name} chat"
+            # The chat's own choice: Follow my profile shows beside the switch until it is taken back.
+            toggle.click()
+            page.locator(".chat-layout.open .chat-pane .compose-actions .meat-chat-follow").wait_for()
+            if mode == "full":
+                page.locator(".chat-layout.open .chat-pane .chat-full-toggle").click()
+                page.locator("html.chat-full .chat-pane.chat-full-pane").wait_for()
+            field.click()
+            field.fill("Wann ist der Deploy?")
+            if status:
+                # A failure's reason as the browser or a proxy words it: one unbroken token, far wider
+                # than what the row leaves the status line, so it has to break inside its own part. The
+                # switch's own failure stands in the switch (meat-proxy.js), the send's in the row.
+                page.evaluate("""(key) => {
+                  const M = window.Maity;
+                  const el = document.querySelector(key === 'meat.chat.not_saved'
+                    ? '.chat-layout.open .chat-pane .compose-actions .meat-chat > .send-status'
+                    : '.chat-layout.open .chat-pane .compose-actions > .send-status');
+                  el.textContent = key === 'chat.sending' ? M.t(key) : M.t(key, { reason: 'NS_ERROR_CONNECTION_REFUSED@hub.example.org' });
+                  if (key !== 'chat.sending') el.className = 'send-status failed';
+                }""", status)
+            page.set_viewport_size({"width": width, "height": 450})
+            page.wait_for_timeout(400)
+            field.scroll_into_view_if_needed()
+            page.wait_for_timeout(200)
+            m = page.evaluate(SEND_IN_VIEW)
+            right = page.evaluate("""() => { const s = document.querySelector('.chat-layout.open .chat-pane .compose-actions button[type="submit"]');
+              return s ? { right: s.getBoundingClientRect().right, width: document.documentElement.clientWidth } : null; }""")
+            assert m["send"], f"{where}: no Send"
+            assert m["sameRow"] is True, f"{where}: Send is not in Attach's row, or no Attach: {m}"
+            assert m["send"]["height"] >= 44 and m["send"]["top"] >= -0.5 and m["send"]["bottom"] <= m["vh"] + 0.5, f"{where}: Send at {m}"
+            assert right and right["right"] <= right["width"] + 0.5, f"{where}: Send past the right edge: {right}"
+            assert not m["covered"], f"{where}: something covers Send: {m}"
+            # Nothing between Attach and Send runs past its own box (a long word spilling behind Send),
+            # the row holds what it lays out, and the page does not scroll sideways.
+            spill = page.evaluate("""() => [
+                '.compose-actions', '.compose-actions > .send-status', '.compose-actions .meat-chat', '.compose-actions .meat-chat > .send-status']
+              .map((sel) => { const el = document.querySelector('.chat-layout.open .chat-pane ' + sel);
+                return el && el.getClientRects().length ? { sel, scroll: el.scrollWidth, client: el.clientWidth, text: el.textContent.length } : null; })
+              .filter((x) => x && x.scroll > x.client + 1)
+              .concat(document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
+                ? [{ sel: 'html', scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }] : [])""")
+            assert not spill, f"{where}: wider than its box: {spill}"
+            run.shot(page, f"fixtures-chat-send-row-{width}-{kind_name}-{mode}-{(status or 'none').replace('.', '-')}")
+            page.locator('.chat-layout.open .chat-pane .compose-actions button[type="submit"]').click(trial=True)
         assert not errors, errors
     finally:
         context.close()

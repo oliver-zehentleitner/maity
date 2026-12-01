@@ -6550,6 +6550,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(fsPhone.includes(".compose-actions { flex-wrap: nowrap; }") && !/\.compose-actions \{[^}]*flex-wrap: wrap/.test(fsCss)
       && fsPhone.includes(".compose-actions > button, .compose-actions .send-with-keys > button { flex: 0 0 auto; min-height: 44px; }"),
       "phone width: the composer's action row stays one row, Send never shrinks or wraps off it");
+    // In that one row the parts between Attach and Send break a long word (an error, a URL, German) inside
+    // themselves: the status line would spill behind Send, and the switch's own failure would widen it past the edge.
+    expect(/\.compose-actions > \.send-status \{[^}]*min-width: 0;[^}]*overflow-wrap: anywhere;/.test(fsCss)
+      && /\.meat-chat \{[^}]*overflow-wrap: anywhere;/.test(fsCss),
+      "composer row: the status line and the meat-proxy switch break a long word inside themselves");
   }
   {
     // A direct chat offers the members too; a pick keeps the draft and the hint that a mention tells nobody here.
