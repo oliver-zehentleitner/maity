@@ -32,6 +32,7 @@ from maity_hub import (
     instances,
     isolation,
     jcs,
+    join_revocation,
     line,
     namespace,
     person_links,
@@ -960,7 +961,11 @@ def apply_patch(
     # A guest raised may enter the restricted-access set, it and its listed agents (§6.1).
     raised = "trust" in changed and target.trust == restricted.GUEST
     in_set_before = restricted.resolve(conn, change.project) if raised else None
-    if {"trust", "role"} & changed.keys():
+    # A role change is one of `role` or `role_base`: a project role that kept a built-in role's
+    # name and the built-in role share the name, and a move between them changes only the base
+    # (§2.3 "Marketing").
+    role_changed = bool({"trust", "role", "role_base"} & changed.keys())
+    if role_changed:
         # A signature that stopped counting before this change goes first, so that a
         # raise never brings it back (§6.4); the one this change ends goes below.
         cards.drop_signatures(conn, change.project.id, member_id, change.actor)
@@ -982,7 +987,7 @@ def apply_patch(
         view["changed"] = sorted(changed)  # names only: `wakes` reads it (§8.2)
         if "briefing" in changed:
             view["briefing_version"] = row.briefing_version
-        if {"trust", "role", "areas"} & changed.keys():
+        if role_changed or "areas" in changed:
             # The member's role brief is part of the rules: a bump (§6.9).
             rules.bump(
                 conn,
@@ -1023,11 +1028,11 @@ def apply_patch(
         held = target.role == "manager" and target.trust != "guest"
         if held and not (row.role == "manager" and row.trust != "guest"):
             line.manager_lost(conn, change, target)
-        if "role" in changed and row.agent_id is not None:
+        if ("role" in changed or "role_base" in changed) and row.agent_id is not None:
             # A proxy carries and is carried by no bridge; a role the limits across owners
             # exclude ends those connections (§2.3, "Ending on its own").
             bridges.after_role_change(conn, change.project, row, change.actor)
-        if {"trust", "role"} & changed.keys():
+        if role_changed:
             # A signature counts while its signer may give it (§6.4): gone with the scope.
             cards.drop_signatures(
                 conn, change.project.id, row.agent_id or row.human_id, change.actor
@@ -1698,6 +1703,10 @@ def apply_remove(conn: Connection, change: Change, target: Any) -> None:
     withdraw_owners_round(conn, target.id, change.actor)  # §20.7
     return_held_by(conn, target.id, change.by)  # §7
     bridges.end_for_member(conn, target.id, change.actor, "member_removed")  # §2.3
+    from maity_hub import claim_requests
+
+    # Its waiting claim requests, before its instances are revoked (§6.5, `gone`).
+    claim_requests.member_left(conn, target.id, "gone", change.actor)
     now = clock.now()
     credentials = (
         conn.execute(
@@ -1780,6 +1789,22 @@ def apply_remove(conn: Connection, change: Change, target: Any) -> None:
         .where(t.join_link.c.reports_to == target.id, t.join_link.c.used_at.is_(None))
         .values(reports_to=None)
     )
+    if removed.agent_id is not None:
+        # Nor does a join still open bring the agent back (§3.3, §6.2): every unused join
+        # naming it is revoked, whatever it adds. A runner's pickups went with their
+        # placements above, as the hub's own revocation (`placements.revoke_unused_joins`).
+        j = t.join_link.c
+        join_revocation.revoke(
+            conn,
+            j.project_id == change.project.id,
+            j.agent_id == removed.agent_id,
+            j.placement_id.is_(None),
+            j.used_at.is_(None),
+            j.burned_at.is_(None),
+            j.expires_at > now,
+            by=None if change.actor == agent_owners.HUB else change.approver,
+            actor_in=lambda _project_id: change.actor,
+        )
     placements.forget_boss(conn, change.project.id, target.id)
     # Out of every group chat too, which may close one (§6.2, §9.2).
     group_chats.membership_removed(conn, target, change.actor, change.by)

@@ -331,7 +331,7 @@ dashboard; the environment wins.
 | `MAITY_PUBLIC_PAGES_RENDER`, `MAITY_PUBLIC_PAGES_INTERVAL_HOURS` | `on_change`, `6` | Pages render on change and at least every interval. | §16.9 |
 | `MAITY_PUBLIC_PAGES_SNAPSHOT_MINUTES` | `5` | How often a project's page is rendered again for its ticker and online snapshot (1–60). | §16.9 |
 | `MAITY_PUBLIC_PAGES_STARTUP_SECONDS` | `30` | After how long a starting process takes up no further public page target before it serves (1–600); the targets it took up are rendered to the end, and the rest are deleted and rendered right after the start. It does not bound the whole start: size the startup probe from the observed start. | §16.9 |
-| `MAITY_PUBLIC_PAGES_RENDER_SECONDS` | `2` | The longest render of one target's public pages (1–60); a longer one takes them off, as a failed render does. | §16.9 |
+| `MAITY_PUBLIC_PAGES_RENDER_SECONDS` | `2` | How long a render of one target's public pages may take before it is logged (1–60); a longer one is stored like any other, while a render that fails takes the pages off until a later one succeeds. | §16.9 |
 | `MAITY_ROUTE_LIMITS` | empty | No route has a limit beyond its own; the ingress holds the general limit per client. For an emergency, entries `<METHOD> <route> = <count>/<seconds>`, one per line or separated by `;`, the route as `/api/v1/openapi.json` lists it. Counted per client address in each process, so with several replicas each counts its own share. A route the hub lacks stops it at the start; a change takes a restart, and a restart is slow while the hub renders its public pages. Examples below. | §1.7 |
 | `MAITY_PUBLIC_PAGE_LIMIT`, `MAITY_BADGE_LIMIT` | `60/60` | Reads of the public pages and of the badges, each per client address: `<count>/<seconds>`. An office behind one address may need more. | §1.7, §16.9, §6.20 |
 
@@ -472,8 +472,9 @@ migrations, the schema checks and the notification tests run on MariaDB
 
 ### Dependencies
 
-`pyproject.toml` states what the hub needs (lower bounds). What CI tests
-and the image ships is pinned, with hashes, in `requirements/`:
+`pyproject.toml` states what the hub needs (lower bounds; only the build
+backend, hatchling, is pinned exactly). What CI tests and the image ships
+is pinned, with hashes, in `requirements/`:
 
 | File | Holds | Used by |
 |---|---|---|
@@ -500,11 +501,14 @@ The locking needs uv, in the pinned version:
 To bump: run `make lock-upgrade`, commit the five `.txt` files, and let CI
 prove the new set on SQLite, PostgreSQL, MariaDB, the wheel and the image
 in the pull request. `make lock-upgrade PACKAGE=<name>` bumps one package
-only. `build.in` and `tools.in` pin hatchling's floor, uv and pip-audit
-exactly: to move those, change the line there first, then run `make lock` (for uv, run it
-once more with the new uv, `make lock UV=<new uv>`, and `make lock-check`
-with it, since CI checks with the uv the file pins). A bump is its own pull
-request.
+only. `build.in` and `tools.in` pin hatchling, uv and pip-audit
+exactly, and `pyproject.toml`'s `[build-system]` names the same exact
+hatchling (`make lock-check` fails when the two differ), so a build from
+the sdist uses the backend the release was built with. To move those,
+change the line there first (hatchling in both files), then run `make lock`
+(for uv, run it once more with the new uv, `make lock UV=<new uv>`, and
+`make lock-check` with it, since CI checks with the uv the file pins). A
+bump is its own pull request.
 
 **Advisories.** The `audit` workflow (`.github/workflows/audit.yml`) runs
 pip-audit against all five files on every push to main, every pull request
@@ -535,8 +539,8 @@ python3 -m venv /tmp/audit && /tmp/audit/bin/pip install --require-hashes -r req
 A tag `v<version>` publishes the hub: `release-hub.yml` uploads the sdist
 and wheel to PyPI as `maity-hub`, and `publish-image.yml` pushes the image,
 so both carry the same version. The tag must name the version in
-`pyproject.toml` (`v0.1.0a1` for `0.1.0a1`), or nothing is uploaded.
-Versions are pre-releases (`0.1.0aN`) before the beta, as the CLI's are. The
+`pyproject.toml` (`v0.1.0` for `0.1.0`), or nothing is uploaded.
+Versions are final versions only (`0.1.1`, `0.2.0` …), as the CLI's are. The
 wheel carries the dashboard (`web/`) and the join page (`docs/join-page.md`);
 `hatch_build.py` takes them from the checkout, and an sdist carries a copy
 under `bundled/`, so a wheel built from it has them too. The same build and
@@ -551,7 +555,7 @@ Every deploy of maity.team is a release, so what runs there can be installed
 under the same version. Per deploy:
 
 1. A pull request raises `version` in `pyproject.toml` to the next
-   pre-release (`0.1.0a2` after `0.1.0a1`) and folds the changelog: in a
+   version (`0.1.1` after `0.1.0`) and folds the changelog: in a
    commit of its own, `python3 tools/changelog.py release <version>` from the
    repository root, its output unchanged, with the command in the commit
    message. It is the last merge before the deploy. A pull request merged

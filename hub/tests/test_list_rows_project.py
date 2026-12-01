@@ -130,6 +130,37 @@ def test_joins_cost_the_same_for_3_and_for_30(owner: flow.Human, migrated: Engin
     same_for_3_and_30(migrated, "/projects/{}/{}/joins", lambda: owner.get(f"{P}/joins"), grow)
 
 
+@flat_rows("/projects/{}/{}/outsiders")
+def test_outsiders_cost_the_same_for_3_and_for_30(owner: flow.Human, migrated: Engine) -> None:
+    """Each row an outsider: a human who is no member, with an open first join in the
+    project (§3.1, "The outsiders of a project"); the owner's own join names no outsider."""
+    flow.join(owner, "maity")
+    with migrated.connect() as conn:
+        first = conn.execute(select(t.join_link.c.id)).scalar_one()
+    made = count(1)
+
+    def by(human_id: str) -> Callable[[int], dict[str, Any]]:
+        def change(i: int) -> dict[str, Any]:
+            return {
+                "token_hash": secrets.token_hex(32),
+                "created_by": human_id,
+                "created_at": clock.now() + timedelta(seconds=i),
+            }
+
+        return change
+
+    def grow(n: int) -> None:
+        for _ in range(n):
+            _copies(migrated, t.join_link, first, 1, by(factory.human(migrated, f"o-{next(made)}")))
+
+    same_for_3_and_30(
+        migrated,
+        "/projects/{}/{}/outsiders",
+        lambda: owner.get(f"{P}/outsiders?limit=200"),
+        grow,
+    )
+
+
 def _round(owner: flow.Human, make_client: ClientFactory) -> tuple[str, list[flow.Agent]]:
     """A started round of a series moderated by an admin agent, and the agents present."""
     lead = flow.agent(make_client, owner, role="admin")

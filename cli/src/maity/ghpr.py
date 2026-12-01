@@ -274,7 +274,7 @@ def visited(path: str) -> tuple[list[str], str]:
     the real path it ends in. A link's target is taken component by component too, so every
     directory and link on the way is listed, never only the end. RuntimeError on a loop."""
     pending = list(Path(path).parts)
-    current = pending.pop(0)  # the root
+    current = _anchor(pending.pop(0), "")  # the root
     passed: list[str] = []
     hops = 0
     while pending:
@@ -293,13 +293,25 @@ def visited(path: str) -> tuple[list[str], str]:
                 raise RuntimeError(f"{path}: too many links")
             target = list(Path(os.readlink(candidate)).parts)
             if target and os.path.isabs(target[0]):
-                current = target.pop(0)
+                current = _anchor(target.pop(0), current)
             pending = target + pending
         else:
             current = candidate
     if not os.path.exists(current):
         raise FileNotFoundError(current)
     return passed, current
+
+
+def _anchor(root: str, current: str) -> str:
+    """A path's root as the kernel reads it (review A2174 of #2125): pathlib keeps a POSIX
+    leading `//` as a root of its own, which the kernel reads as `/`, so `//<clone>/gh` would
+    not count as inside the clone. On Windows a root without a drive (`\\ws\\clone\\gh`) keeps
+    the drive of the path it was reached from."""
+    if os.sep == "/":
+        return "/" if root == "//" else root
+    if not os.path.splitdrive(root)[0]:
+        return os.path.splitdrive(current)[0] + root
+    return root
 
 
 def lead_granted(root: Path, dot_git: int | None = None) -> None:
@@ -428,7 +440,10 @@ def command(
         if not NUMBER.fullmatch(args.selector):
             raise Refused(f"{args.selector!r}: a merge names the pull request by its number")
         if not SHA.fullmatch(args.head_commit):
-            raise Refused(f"--match-head-commit {args.head_commit!r}: the head's full sha")
+            raise Refused(
+                f"--match-head-commit {args.head_commit!r}: the head's full sha, "
+                "40 lowercase hex characters"
+            )
         if not args.subject.strip() or not args.subject.isprintable():
             raise Refused("--subject: one line of text")
         argv += ["--squash", f"--match-head-commit={args.head_commit}",
@@ -580,7 +595,9 @@ def _run_command(args: argparse.Namespace, argv: list[str]) -> list[str]:
     """`run list --commit <sha>` and `run view <id> [--job <id>] [--log-failed]`, read only."""
     if args.gh_command == "list":
         if not SHA.fullmatch(args.commit):
-            raise Refused(f"--commit {args.commit!r}: the commit's full sha")
+            raise Refused(
+                f"--commit {args.commit!r}: the commit's full sha, 40 lowercase hex characters"
+            )
         return [*argv, f"--commit={args.commit}", f"--json={','.join(RUN_FIELDS)}",
                 "--limit=50"]  # fmt: skip
     if not RUN_ID.fullmatch(args.selector):

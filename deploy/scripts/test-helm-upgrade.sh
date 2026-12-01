@@ -424,10 +424,15 @@ key_control control_single "'image'"
 # that answers reads and refuses every write. With the caller's --install it renders with no write and
 # reaches cosign; a caller's --dry-run=false is refused before Helm runs. The control shows that the same
 # Helm makes a write when --dry-run=false comes last, so "no write" above is not a quiet stand-in.
-# REAL_HELM names a Helm 3 binary; without one (or without python3) this part is skipped.
+# REAL_HELM names a Helm 3 or 4 binary; without one (or without python3) this part is skipped, unless
+# REQUIRE_REAL_HELM=1 (set in CI), which makes the skip a failure: a runner image that drops Helm or
+# moves to a major the gate does not know must not quietly stop the only real-Helm check of --dry-run.
 real_helm=${REAL_HELM:-$(command -v helm || true)}
-if [ -z "$real_helm" ] || ! "$real_helm" version --short 2>/dev/null | grep -q '^v3\.' || ! command -v python3 >/dev/null; then
-  echo "skip real_helm: no Helm 3 binary (REAL_HELM or helm on PATH) or no python3; the stub cases above still run"
+if [ -z "$real_helm" ] || ! "$real_helm" version --short 2>/dev/null | grep -Eq '^v[34]\.' || ! command -v python3 >/dev/null; then
+  if [ "${REQUIRE_REAL_HELM:-}" = 1 ]; then
+    echo "FAIL real_helm: REQUIRE_REAL_HELM=1, but there is no Helm 3 or 4 binary (REAL_HELM or helm on PATH) or no python3"; exit 1
+  fi
+  echo "skip real_helm: no Helm 3 or 4 binary (REAL_HELM or helm on PATH) or no python3; the stub cases above still run"
 else
   cat > "$work/fakeapi.py" <<'FAKEAPI'
 import json, sys

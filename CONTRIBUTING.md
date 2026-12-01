@@ -54,7 +54,7 @@ checks (a touched package, a linted project's `context/` and
 `.keep-the-why`) has uncommitted changes. `git push
 --no-verify` skips it; `git config --unset core.hooksPath` turns it off.
 `tools/pre_push.py` has the details.
-Not in a clone a maity runner manages: the runner's clone check refuses
+Not in a clone a Maity runner manages: the runner's clone check refuses
 a clone whose `.git/config` sets `core.hooksPath`.
 
 ## The overlap check before a push
@@ -132,9 +132,10 @@ URL, head, title). Exit 1 means it refused, with the reason; exit 2 means it cou
 git, gh or reading GitHub's answer failed), and it never ends in 0 then.
 Owner, repository and host are origin's, read only from
 `[user@]host:owner/repo`, `ssh://`, `https://` or `http://` with exactly
-owner/repo after the host, or the loopback proxy's `/git/owner/repo`;
-any other origin URL (a query, a fragment, other path segments, `.` or
-`..`) is refused before GitHub is called. Opening a
+owner/repo after the host, or, on the loopback, only the proxy's
+`/git/owner/repo`; any other origin URL (a query, a fragment, other path
+segments, `.` or `..`) is refused before GitHub is called, and the refusal
+prints it without its user and password part. Opening a
 pull request for a cloud session is no longer the lead's job: open your
 own and send the lead its number.
 
@@ -316,7 +317,7 @@ does not name the exception; which wording holds is open there.
   with a fresh fit, as `chat_height_views` in `web/tools/e2e.py` does;
   where observers are involved, it counts their targets after N switches
   (tsk-e4dk3hs41vfz).
-- Before stacking in shared web files (`inbox.js`, `views.md`, `e2e.py`),
+- Before stacking in shared web files (`inbox.js`, a `web/context/` topic file, `e2e.py`),
   agree the merge order with the other open pull requests and write it on
   the card before the stack's first push (tsk-qymtmpkp43jq).
 - For a finding that something must never happen, list every path by

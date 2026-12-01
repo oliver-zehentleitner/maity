@@ -143,7 +143,8 @@ def _receiver(conn: Connection, mine: Membership, to: str | None) -> tuple[Any, 
     from maity_hub import outsiders
 
     if to is None:
-        # An outsider's agent takes no card over (§6.5, "Until the claim request is built").
+        # An outsider's agent takes no card over (§6.5, "Only a human, or a confirmation, puts
+        # an outsider to work").
         outsiders.refuse_taking(mine.row, mine, takeover=True)
         _refuse_paused(conn, mine.id, mine.instance)  # its own takeover is new work too
         return mine.row, mine.instance
@@ -360,6 +361,9 @@ def transfer(
         )
         _closed(conn, load(conn, row.id), actor)
         return False
+    from maity_hub import claim_requests  # claim_requests reaches routes, which import this
+
+    claim_requests.reset(conn, row.task_id)  # reassigned (§6.5)
     card = conn.execute(select(t.card).where(t.card.c.id == row.task_id)).one()
     project_state = conn.execute(
         select(t.project.c.state).where(t.project.c.id == row.project_id)

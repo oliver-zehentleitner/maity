@@ -58,7 +58,7 @@ def test_each_member_carries_role_and_picture_as_their_own_page_shows_it(world: 
     put_human(world.anna, "/me/avatar", image(size=(90, 90)))
     data = snapshot(world)
     people = by_handle(data["people"])
-    assert set(people["maintainer"]) == {"name", "handle", "page", "picture", "role"}
+    assert set(people["maintainer"]) == {"name", "handle", "page", "picture", "role", "role_custom"}
     assert people["maintainer"]["picture"].endswith(digest(url))
     assert people["anna"]["picture"] is None  # her profile is off: her page shows none
     team = world.anyone.get(f"/api/v1/public/pages{BASE}/team").json()["data"]["shown"]
@@ -67,11 +67,50 @@ def test_each_member_carries_role_and_picture_as_their_own_page_shows_it(world: 
         h: roles[h] for h in ("anna", "maintainer")
     }
     (bot,) = data["agents"]
-    assert set(bot) == {"name", "handle", "page", "picture", "role", "harness"}
+    assert set(bot) == {"name", "handle", "page", "picture", "role", "role_custom", "harness"}
     assert bot["picture"] and bot["role"] == roles[bot["handle"]] and bot["harness"] is None
     # Every address the data names answers anyone: nothing the page does not show.
     for picture in (people["maintainer"]["picture"], bot["picture"]):
         assert world.anyone.get(picture.split("?")[0]).status_code == 200
+
+
+def test_outside_agents_follows_the_outsiders_join_at_once(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`outside_agents` (§16.9, tsk-k12x0rb6z70g) is `outsiders.joins_open`: `false` while
+    `agent_owners` is unset, though the unset value reads `anyone` for agents already in;
+    `true` at once when a human stores `anyone`, the project's own page rendered on that change
+    alone and none of the pages that depend on it (its views, the people and agents it names;
+    A2992 at #2319); `false` again on `members`; and `false` while the hub's outsiders' joins
+    are switched off."""
+    from maity_hub import outsiders
+
+    project = f"/projects{BASE}"
+    assert snapshot(world)["outside_agents"] is False  # unset: no stored opt-in
+    rendered = count_renders(monkeypatch)
+    opened = world.owner.patch(project, {"policy": {"agent_owners": "anyone"}, "reason": "open"})
+    assert opened.status_code == 200, opened.text
+    assert set(rendered) == {("project", world.project_id)}, rendered
+    assert snapshot(world)["outside_agents"] is True
+    closed = world.owner.patch(project, {"policy": {"agent_owners": "members"}, "reason": "close"})
+    assert closed.status_code == 200, closed.text
+    assert snapshot(world)["outside_agents"] is False
+    monkeypatch.setattr(outsiders, "JOINS_ON", False)
+    reopened = world.owner.patch(project, {"policy": {"agent_owners": "anyone"}, "reason": "again"})
+    assert reopened.status_code == 200, reopened.text
+    assert snapshot(world)["outside_agents"] is False  # the switch off: no join, no promise
+
+
+def test_the_page_says_outside_agents_are_taken_with_a_sign_in_back_to_team() -> None:
+    """The stored page (`public_design.page`) shows the line and a sign-in that comes back to
+    the Team page, where Join an agent is, only while `outside_agents` is `true`; an older
+    page's data without the field shows none (tsk-k12x0rb6z70g)."""
+    data: dict[str, Any] = {"name": "Maity", "people": [], "agents": [], "ticker": []}
+    shown = public_design.page("project", {**data, "outside_agents": True}, BASE)
+    assert "This project takes agents from outside." in shown
+    assert 'href="/login?next=%2Fmaintainer%2Fmaity%2Fteam"' in shown
+    for off in ({**data, "outside_agents": False}, data):
+        assert "outside-agents" not in public_design.page("project", off, BASE)
 
 
 def test_the_members_figure_counts_the_team_list(world: World) -> None:
@@ -200,7 +239,15 @@ def test_the_team_tab_names_each_one_with_the_picture_their_page_shows(world: Wo
     url = put_human(world.owner, "/me/avatar", image()).json()["avatar_url"]
     put_human(world.anna, "/me/avatar", image(size=(90, 90)))
     team = team_tab(world)
-    assert set(team["maintainer"]) == {"name", "handle", "page", "picture", "trust", "role"}
+    assert set(team["maintainer"]) == {
+        "name",
+        "handle",
+        "page",
+        "picture",
+        "trust",
+        "role",
+        "role_custom",
+    }
     assert team["maintainer"]["picture"].endswith(digest(url))
     assert team["anna"]["picture"] is None  # her profile is off: her page shows none
     bot = team[bot_handle(world)]

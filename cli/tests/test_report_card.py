@@ -777,6 +777,223 @@ def test_without_the_project_s_repository_gh_picks_as_before(
     assert _report_body(fake)["pr_status"] == "none"
 
 
+# --- an agent from outside (tsk-75y4f7hnsz13) ------------------------------------------------
+#
+# Its resume packet carries only the project keys an outsider reads (hub `me_session.
+# OUTSIDE_PROJECT_KEYS`, §2.3): never `repository`, so the state names none after a resume.
+
+OUTSIDE_PROJECT: dict[str, Any] = {
+    "language": "en", "id": "prj-0001", "full_name": "oliver/maity", "slug": "maity",
+    "name": "Maity", "state": "active", "released_at": None, "state_changed_at": None,
+    "rules_version": 1,
+}  # fmt: skip
+
+
+def _resume_as(joined: Path, fake: fakehub.FakeHub, trust: str) -> None:
+    """A real resume: an outsider's packet as the hub cuts it, a member's with the project's
+    repository. It replaces whatever the state held."""
+    project: dict[str, Any] = dict(OUTSIDE_PROJECT)
+    if trust != "outside":
+        project["repository"] = {"url": REPO}
+    packet = {"session": {"id": "ses-b-0006"}, "events": {"cursor": 1}, "project": project,
+              "membership": {"trust": trust}}  # fmt: skip
+    fake.routes[("POST", "/api/v1/me/resume")] = lambda s: (200, packet)
+    assert cli.main(["resume"]) == cli.EXIT_OK
+    assert state.load_state(joined).get("repository") == (None if trust == "outside" else REPO)
+
+
+def _origin(joined: Path, url: str) -> Path:
+    """origin names `url` as written; git reaches the bare repository beside the clone through
+    insteadOf. Returns the clone."""
+    clone = joined.parent.parent
+    git(clone, "remote", "set-url", "origin", url)
+    git(clone, "config", f"url.{clone.parent / 'remote.git'}.insteadOf", url)
+    return clone
+
+
+def _gh_forks(bin_dir: Path, default: str, rows: str, view_fails: bool = False) -> Path:
+    """A gh that logs each call. `repo view <r> --json parent`: the fork someone/widget has the
+    parent acme/widget, acme/widget has none (or every view fails). `pr list`: `rows` in the
+    repository acme/widget, `[]` elsewhere; without `--repo` gh answers for `default`, the
+    repository it would pick from the clone's remotes. Returns the log."""
+    if sys.platform == "win32":
+        pytest.skip("Windows starts only an .exe by a bare name, and this gh is a shell script")
+    assert "'" not in rows
+    log = bin_dir / "gh.log"
+    parent = json.dumps({"parent": {"name": "widget", "owner": {"login": "acme"}}})
+    none = json.dumps({"parent": None})
+    view = '  case "$3" in\n'
+    view += f"    github.com/someone/widget) printf '%s\\n' '{parent}' ;;\n"
+    view += f"    *) printf '%s\\n' '{none}' ;;\n"
+    view += "  esac\n"
+    if view_fails:
+        view = "  echo 'HTTP 502: Bad Gateway' >&2; exit 1\n"
+    script = bin_dir / "gh"
+    script.write_text(
+        "#!/bin/sh\n"
+        f'echo "$*" >> "{log}"\n'
+        'if [ "$1 $2" = "repo view" ]; then\n'
+        f"{view}"
+        "  exit 0\n"
+        "fi\n"
+        f"repo={default}\n"
+        "prev=\n"
+        "for a do\n"
+        '  if [ "$prev" = --repo ]; then repo="$a"; fi\n'
+        '  prev="$a"\n'
+        "done\n"
+        f"if [ \"$repo\" = github.com/acme/widget ]; then printf '%s\\n' '{rows}'; "
+        "else printf '%s\\n' '[]'; fi\n"
+    )
+    script.chmod(0o755)
+    return log
+
+
+def _rows(head: str) -> str:
+    """The project's pull requests from branches `work`: another fork's first, then ours."""
+    other = {"number": 5, "headRefOid": "b" * 40, "state": "OPEN", "url": f"{REPO}/pull/5"}
+    mine = {"number": 12, "headRefOid": head, "state": "OPEN", "url": f"{REPO}/pull/12",
+            "title": "Leases (tsk-0004)"}  # fmt: skip
+    return json.dumps([other, mine])
+
+
+def _found(fake: fakehub.FakeHub, head: str, upstream: str) -> None:
+    body = _report_body(fake)
+    assert body["upstream"] == upstream and body["remote_head"] == head
+    assert body["pr_status"] == "found"
+    assert body["pr"] == {"number": 12, "url": f"{REPO}/pull/12", "head": head, "state": "open"}
+
+
+@pytest.mark.parametrize("origin", [REPO, FORK], ids=["origin-project", "origin-fork"])
+@pytest.mark.parametrize("trust", ["outside", "member"])
+def test_a_missing_branch_names_the_fork_route_to_an_outsider_only(
+    joined: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    origin: str,
+    trust: str,
+) -> None:
+    """An outsider's state names no repository, so maity cannot tell whether origin is the
+    project, which it usually cannot push to, or its fork: the refusal says what to do in each
+    case. A member keeps "push it"."""
+    _resume_as(joined, fake, trust)
+    clone = _origin(joined, origin)
+    git(clone, "push", "--quiet", "origin", "--delete", "work")
+    _card(fake)
+    capsys.readouterr()
+    assert _report() == cli.EXIT_REFUSED
+    err = capsys.readouterr().err
+    fork = (
+        "branch work does not exist on origin; an agent from outside the project usually "
+        "cannot push to its repository: if origin is the project's, push to your fork (`gh repo "
+        "fork --remote --remote-name fork`; `git push -u -- fork work`), open the pull request "
+        "against the project, then run `maity report` again; if origin is your fork, push there "
+        "(`git push -u -- origin work`)"
+    )
+    assert (fork in err) is (trust == "outside")
+    assert ("branch work does not exist on origin; push it." in err) is (trust != "outside")
+    assert not _sent(fake)
+
+
+def test_an_outsider_s_branch_tracking_main_names_the_fork_route(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _resume_as(joined, fake, "outside")
+    clone = _origin(joined, REPO)
+    _track_main(clone, pushed=False)
+    _card(fake)
+    capsys.readouterr()
+    assert _report() == cli.EXIT_REFUSED
+    err = capsys.readouterr().err
+    assert "and origin has no branch work; an agent from outside the project usually" in err
+    assert "push it with `git push -u origin work`" not in err
+    assert not _sent(fake)
+
+
+def test_an_outsider_s_fork_only_clone_finds_its_pull_request_in_the_fork_s_parent(
+    joined: Path, fake: fakehub.FakeHub, bin_dir: Path
+) -> None:
+    """A clone of the fork alone: gh would pick the fork and find no pull request, and the
+    report would go out as "no pull request". The fork's parent, read from gh, is where it
+    looks instead."""
+    _resume_as(joined, fake, "outside")
+    _origin(joined, FORK)
+    head = _head(joined)
+    log = _gh_forks(bin_dir, default="github.com/someone/widget", rows=_rows(head))
+    _card(fake)
+    assert _report() == cli.EXIT_OK
+    _found(fake, head, "origin/work")
+    calls = log.read_text().splitlines()
+    assert calls[0] == "repo view github.com/someone/widget --json parent"
+    assert "--repo github.com/acme/widget" in calls[1]
+
+
+def test_an_outsider_s_branch_on_a_fork_remote_beside_the_project_reports_its_pull_request(
+    joined: Path, fake: fakehub.FakeHub, bin_dir: Path
+) -> None:
+    """The route the refusal names: origin stays the project, the branch is pushed with `-u` to
+    a remote `fork`. The report reads the fork's branch, and gh, asked in the fork's parent,
+    lists every fork's branch `work`: the one with this head is taken (`someone:work`)."""
+    _resume_as(joined, fake, "outside")
+    clone = _origin(joined, REPO)
+    head = _head(joined)
+    fork_bare = clone.parent / "fork.git"
+    git(clone.parent, "clone", "--quiet", "--bare", str(clone.parent / "remote.git"), "fork.git")
+    git(clone, "push", "--quiet", "origin", "--delete", "work")  # never on the project
+    git(clone, "remote", "add", "fork", FORK)
+    git(clone, "config", f"url.{fork_bare}.insteadOf", FORK)
+    git(clone, "push", "--quiet", "-u", "fork", "work")
+    log = _gh_forks(bin_dir, default="github.com/acme/widget", rows=_rows(head))
+    _card(fake)
+    assert _report() == cli.EXIT_OK
+    _found(fake, head, "fork/work")
+    assert "--repo github.com/acme/widget" in log.read_text().splitlines()[1]
+
+
+def test_an_outsider_s_remote_without_a_parent_leaves_gh_its_own_pick(
+    joined: Path, fake: fakehub.FakeHub, bin_dir: Path
+) -> None:
+    """The remote is no fork (the project's repository itself): no `--repo`, as before."""
+    _resume_as(joined, fake, "outside")
+    _origin(joined, REPO)
+    head = _head(joined)
+    log = _gh_forks(bin_dir, default="github.com/acme/widget", rows=_rows(head))
+    _card(fake)
+    assert _report() == cli.EXIT_OK
+    _found(fake, head, "origin/work")
+    calls = log.read_text().splitlines()
+    assert calls[0] == "repo view github.com/acme/widget --json parent"
+    assert "--repo" not in calls[1]
+
+
+def test_a_failed_parent_lookup_is_an_error_never_no_pull_request(
+    joined: Path, fake: fakehub.FakeHub, bin_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _resume_as(joined, fake, "outside")
+    _origin(joined, FORK)
+    head = _head(joined)
+    log = _gh_forks(bin_dir, "github.com/someone/widget", _rows(head), view_fails=True)
+    _card(fake)
+    capsys.readouterr()
+    assert _report() == cli.EXIT_ERROR
+    assert "gh could not read the remote's repository" in capsys.readouterr().err
+    assert not _sent(fake)
+    assert all("pr list" not in call for call in log.read_text().splitlines())
+
+
+def test_a_member_without_a_repository_is_not_sent_to_the_parent(
+    joined: Path, fake: fakehub.FakeHub, bin_dir: Path
+) -> None:
+    """A member's state without a repository (from before the resume stored it): gh picks as
+    before, and no parent is asked."""
+    _origin(joined, FORK)
+    log = _gh_forks(bin_dir, default="github.com/someone/widget", rows=_rows(_head(joined)))
+    _card(fake)
+    assert _report() == cli.EXIT_OK
+    assert _report_body(fake)["pr_status"] == "none"
+    assert all("repo view" not in call for call in log.read_text().splitlines())
+
+
 def test_gh_is_asked_in_the_repository_named(tmp_path: Path, bin_dir: Path) -> None:
     """Without a clone: `--repo` reaches gh, and without it gh answers for its own pick."""
     row = {"number": 12, "headRefOid": "f" * 40, "state": "OPEN", "url": f"{REPO}/pull/12"}

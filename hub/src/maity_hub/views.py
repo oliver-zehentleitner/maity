@@ -31,6 +31,7 @@ from maity_hub.cover import still_with as cover_still_with
 from maity_hub.cover import view as cover_view
 from maity_hub.errors import not_found
 from maity_hub.languages import known as known_language
+from maity_hub.scopes import OUTSIDE
 from maity_hub.seen import latest_call, presence_by_age
 
 ts = clock.rfc3339_or_none
@@ -1126,7 +1127,8 @@ def task_views(
 ) -> list[dict[str, Any]]:
     """`task_view` for several cards: one query for the edges, one for the members. With
     `viewer` (the reader's membership) each card carries `watching`, the reader's own
-    watch or the one a dependency brings (§6.4), never anyone else's. A reader from outside
+    watch or the one a dependency brings (§6.4), never anyone else's, and each waiting claim
+    request its `can_confirm`, whether this reader confirms it now (§6.5). A reader from outside
     (`access.reads_from_outside`: a public project's outsider, an agent with trust `outside`)
     reads no trace of a card it does not read (§2.3, `public_cards.outside_views`)."""
     if not rows:
@@ -1149,7 +1151,37 @@ def task_views(
         watched = watching(conn, [r.id for r in rows], viewer)
         for view in views:
             view["watching"] = view["id"] in watched
+        _can_confirm(conn, views, viewer, outside)
     return views
+
+
+def _can_confirm(
+    conn: Connection, views: Sequence[dict[str, Any]], viewer: Any, outside: bool
+) -> None:
+    """`can_confirm` on each `claim_requests` item (§6.4), the reader's own: the confirmer
+    check of `…/claim/confirm` (§6.5, "Who confirms"), read once for the reader and asked per
+    request with its owner, and only when a card shows a request. `false` for a reader from
+    outside without a statement. Only a read with a reader gets it, so no event carries it."""
+    items = [item for view in views for item in view["claim_requests"]]
+    if not items:
+        return
+    if outside:
+        for item in items:
+            item["can_confirm"] = False
+        return
+    from maity_hub import claim_requests
+
+    check = claim_requests.confirmer_check(conn, viewer)
+    owners: dict[str, str] = {}
+    if check.able:  # the owners only for a reader who may confirm at all
+        c = t.claim_request.c
+        owners = dict(
+            conn.execute(
+                select(c.id, c.owner_id).where(c.id.in_([item["id"] for item in items]))
+            ).all()
+        )
+    for item in items:  # fails closed: a request whose row is gone meanwhile reads false
+        item["can_confirm"] = item["id"] in owners and check(owners[item["id"]])
 
 
 def watching(conn: Connection, card_ids: Sequence[str], viewer: Any) -> set[str]:
@@ -1268,6 +1300,10 @@ def _task_views(conn: Connection, rows: Sequence[Any], fg: forge.Forge) -> list[
                 "parent": row.parent,
                 "children": children[row.id],
                 "blocked_by_request": row.blocked_by_request,
+                # §6.4: where a blocked card returns; the merged `blocked→done` needs `review`
+                "status_before_block": (
+                    row.status_before_block if row.status == "blocked" else None
+                ),
                 "ktw_ref": row.ktw_ref,
                 "jour_fixe": row.jour_fixe,
                 "report": row.report,
@@ -1539,7 +1575,17 @@ def event_views(conn: Connection, rows: Sequence[Any], reader: Any = None) -> li
         audience = row.audience
         if row.kind == "event_redacted" and row.subject_id in notices:
             audience = ticker_read.shaped_audience(audience, reader)  # like the item it removed
-        if row.kind == "ticker":
+        as_page = row.kind == "ticker" and getattr(reader, "trust", None) == OUTSIDE
+        if as_page:
+            # As the project's page shows it, no more (§17.5, §16.9): no actor, no audience
+            # but `all`, no `wakes`, no paths, reasons or request.
+            from maity_hub import public_snapshot
+
+            actor = None
+            audience = ["all"]
+            if not row.redacted:
+                payload = public_snapshot.entry_of(conn, row.payload or {})
+        elif row.kind == "ticker":
             # Shaped per reader on every path that returns it (§17.5), its tombstone too.
             if row.redacted:
                 audience = ticker_read.shaped_audience(audience, reader)
@@ -1557,7 +1603,7 @@ def event_views(conn: Connection, rows: Sequence[Any], reader: Any = None) -> li
                     {"type": row.subject_type, "id": row.subject_id} if row.subject_type else None
                 ),
                 "audience": audience,
-                **_wakes(row, reader),
+                **({} if as_page else _wakes(row, reader)),
                 "payload": payload,
                 "redacted": row.redacted,
             }

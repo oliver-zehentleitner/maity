@@ -21,6 +21,7 @@ from maity_hub import (
     availability,
     bridges,
     ceilings,
+    claim_requests,
     clock,
     commitment,
     contract_text,
@@ -123,6 +124,8 @@ class PolicyIn(Strict):
     looking_for_coders: Any = None
     outside_claims: Any = None
     outside_claims_max: Any = None
+    # §6.1: an integer from 1 to 100, never null, checked in `_apply_policy` as the cap above.
+    outside_claim_requests_open_max: Any = None
 
 
 # Choices of the policy whose `null` in a body is `unknown` (§6.1 rows), checked atomically
@@ -518,6 +521,7 @@ def archive_by_moderation(conn: Connection, project_id: str, reason: str, actor:
         actor=actor,
     )
     placements.project_archived(conn, project_id, actor, None)
+    claim_requests.not_public(conn, lock_project(conn, project_id))  # §6.5, `not_public`
     public_pages.touch(conn, public_projects.KIND, project_id)  # an archived project has no page
 
 
@@ -736,6 +740,19 @@ def _apply_policy(
             errors["outside_claims_max"] = "out_of_range"  # named plain, as own_approvals
         else:
             proposed["outside_claims_max"] = cap
+    if "outside_claim_requests_open_max" in change.model_fields_set:
+        waiting = change.outside_claim_requests_open_max
+        # An integer from 1 to 100, never null; a bool is no number (§6.1).
+        if (
+            isinstance(waiting, bool)
+            or not isinstance(waiting, int)
+            or not policy.OUTSIDE_CLAIM_REQUESTS_OPEN_MIN
+            <= waiting
+            <= policy.OUTSIDE_CLAIM_REQUESTS_OPEN_MAX
+        ):
+            errors["outside_claim_requests_open_max"] = "out_of_range"  # plain, as the cap above
+        else:
+            proposed["outside_claim_requests_open_max"] = waiting
     if change.on_runner_revoke == "keep" and instance_rule == "stop_floor":
         # The operator made stop a floor (§15.3, §16): no project keeps its agents.
         errors["policy.on_runner_revoke"] = "stop_floor"
@@ -1437,6 +1454,10 @@ def patch_project(
             new_policy is not None
             and new_policy["outside_roles"] != policy.of(project)["outside_roles"]
         )
+        # The public page says whether outsiders' agents are taken (§16.9 `outside_agents`).
+        opt_in_changed = (
+            new_policy is not None and new_policy["agent_owners"] != current["agent_owners"]
+        )
         if roles_changed:
             assert new_policy is not None
             _refuse_outside_roles(conn, project, new_policy, values)
@@ -1629,12 +1650,20 @@ def patch_project(
             # Every way the page stops being served may make the setting read `members`:
             # agents of owners who are none go (§6.2). The way back lifts nothing.
             agent_owners.reconcile(conn, project.id, actor)
+        if "public_page" in values or (state_changes and body.state == "archived"):
+            # No longer public for outsiders: their waiting claim requests are declined at
+            # once, in this transaction (§6.5, `not_public`).
+            claim_requests.not_public(conn, _load(conn, project.id))
         if (
             given & {"public_page", "public_about", "name", "slug", "state", "repository"}
             or "links" in values
         ):
             # What the page shows, or whether it exists, changed: at once (§16.9).
             public_pages.touch(conn, public_projects.KIND, project.id)
+        elif opt_in_changed:
+            # Only the project's own page shows `outside_agents`: its cards, views and the
+            # people it names are not taken off and rendered again for it (A2992 at #2319).
+            public_pages.touch(conn, public_projects.KIND, project.id, dependents=False)
         return idempotency.Outcome(
             200, "project", project.id, _view(conn, _load(conn, project.id), request)
         )
@@ -1774,6 +1803,7 @@ HUMANS_ONLY_POLICY = {
     "looking_for_coders",
     "outside_claims",
     "outside_claims_max",
+    "outside_claim_requests_open_max",
     "keep_the_why",  # whether the project requires Keep the Why (§6.23)
     "keep_the_why_defaults",
 }
@@ -1929,6 +1959,7 @@ def get_rules(slug: str, request: Request, caller: AnyCaller) -> Response:
             supervised=supervised,
             # An agent that serves others reads the bridge's guide here too (§2.3).
             bridging=bool(bridges.views(conn, [mine.id])[mine.id]["bridging_for"]),
+            base=mine.role_base,
         )
     return Response(
         text,
