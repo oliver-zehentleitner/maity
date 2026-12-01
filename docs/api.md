@@ -352,7 +352,10 @@ session of the same credential replays the same key — and kept for
 24 hours. Under the credential, a bridge's call with `Maity-For` and a call with
 `Maity-On-Request` (§2.3) keep their keys apart per served member and per request: the
 same key and body for another served member, or on another go, is a call of its own and
-runs, while a repeat for the same member on the same go replays:
+runs, while a repeat for the same member on the same go replays. A key the credential holds
+without a served member or go — its own call, or any call stored before this rule — is
+`idempotency_mismatch` for a call with `Maity-For` or `Maity-On-Request` until it expires
+(24 hours): that call does not run, and the stored call is neither replayed nor shown:
 
 - Only a successful first call (2xx) is stored; a call that ended in an
   error changed nothing and may simply be repeated. A repeat with the same

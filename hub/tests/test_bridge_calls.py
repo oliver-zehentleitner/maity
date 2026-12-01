@@ -490,6 +490,77 @@ def test_one_key_and_body_for_two_served_agents_runs_both(
     assert again.json() == for_first.json()
 
 
+def _stored_as_before_the_scope(
+    engine: Engine, bridge: factory.Agent, key: str, age: timedelta
+) -> None:
+    """The stored call of `key` as the hub before the served-member scope kept it: under the
+    bridge's credential alone, `age` ago."""
+    with engine.begin() as conn:
+        moved = conn.execute(
+            update(t.idempotency_key)
+            .where(t.idempotency_key.c.idem_key == key)
+            .values(caller=bridge.credential_id, created_at=clock.now() - age)
+        )
+        assert moved.rowcount == 1
+
+
+@pytest.mark.parametrize("held", [True, False])
+def test_a_retry_across_the_upgrade_of_a_key_stored_without_the_scope(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, held: bool
+) -> None:
+    """§1.5: a bridge's write stored before the served-member scope, retried with the same key
+    after the upgrade, neither runs again nor shows the stored call while the key is held; once
+    it expired the retry is a call of its own (review A3057 P2)."""
+    served, bridge, _ = _pair(migrated, owner)
+    client = make_client()
+    body = {"kind": "message", "type": "notice", "to": "all", "body": "before the upgrade"}
+    headers = {
+        "Authorization": f"Bearer {bridge.value}",
+        "Idempotency-Key": "pending-across-the-upgrade",
+        "Maity-For": served.agent_id,
+    }
+    first = client.post(f"{API}{PROJECT}/events", json=body, headers=headers)
+    assert first.status_code == 201, first.text
+    age = timedelta(hours=23) if held else timedelta(hours=25)
+    _stored_as_before_the_scope(migrated, bridge, "pending-across-the-upgrade", age)
+    retry = client.post(f"{API}{PROJECT}/events", json=body, headers=headers)
+    messages = owner.get(f"{PROJECT}/messages").json()["items"]
+    if held:
+        assert retry.status_code == 409, retry.text
+        assert retry.headers["Maity-Error"] == "idempotency_mismatch"
+        assert "Idempotent-Replayed" not in retry.headers
+        assert list(retry.json()) == ["error"] and "before the upgrade" not in retry.text
+        assert first.json()["actor"]["session_id"] not in retry.text
+        assert len(messages) == 1
+    else:
+        assert retry.status_code == 201, retry.text
+        assert "Idempotent-Replayed" not in retry.headers
+        assert len(messages) == 2
+
+
+def test_a_key_without_the_scope_replays_and_holds_against_a_served_call(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§1.5: the bridge's own call replays under its key as before; the same key for a served
+    member is refused while it is held, and a fresh key for the served member runs."""
+    served, bridge, _ = _pair(migrated, owner)
+    client = make_client()
+    body = {"kind": "message", "type": "notice", "to": "all", "body": "the bridge's own"}
+    own = {"Authorization": f"Bearer {bridge.value}", "Idempotency-Key": "the-bridges-own-key"}
+    first = client.post(f"{API}{PROJECT}/events", json=body, headers=own)
+    again = client.post(f"{API}{PROJECT}/events", json=body, headers=own)
+    assert first.status_code == again.status_code == 201, again.text
+    assert again.headers["Idempotent-Replayed"] == "true" and again.json() == first.json()
+    carried = client.post(
+        f"{API}{PROJECT}/events", json=body, headers={**own, "Maity-For": served.agent_id}
+    )
+    assert carried.status_code == 409 and carried.headers["Maity-Error"] == "idempotency_mismatch"
+    fresh = {**own, "Idempotency-Key": "a-fresh-key-for-served", "Maity-For": served.agent_id}
+    assert client.post(f"{API}{PROJECT}/events", json=body, headers=fresh).status_code == 201
+    senders = [m["from"] for m in owner.get(f"{PROJECT}/messages").json()["items"]]
+    assert sorted(senders) == sorted([bridge.agent_id, served.agent_id])
+
+
 def test_a_bridge_calls_under_no_governance_scope(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:

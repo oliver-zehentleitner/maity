@@ -123,7 +123,35 @@ leaves at least 22 hex digits of the hash under the longest credential id.
 A call with neither header keeps the bare credential id, so keys stored
 before stay valid.
 
+The transition (review A3057, P2): a bridge's write stored before the
+scope sits under the bare credential id, so after the upgrade its retry
+with the same key and `Maity-For` would find nothing under the scoped
+caller and run a second time. A scoped call that finds nothing under its
+own scope therefore also looks for an unexpired row with the same key
+under the bare credential id (`idempotency._replay`, same transaction as
+the main lookup) and, if there is one, answers `idempotency_mismatch`
+without running and without replaying or showing the stored call; the
+client takes a new key. The old row names no served member, so whose
+call it was cannot be told. Consequences: the rule outlives the 24-hour
+window harmlessly (old rows expire, and then only a plain call of the
+credential holds a bare row); a plain call and a scoped call reusing one
+key on one credential now meet the same refusal, which is a client error
+anyway. Not covered: a plain call and a scoped call with one key racing
+each other (or an old-version process during a rolling deploy writing
+the bare row while the new code checks) are two different `caller`
+values, so the unique key does not serialise them; under READ COMMITTED
+both may run. A plain call after a scoped one with the same key still
+runs, as no bare row exists for it.
+
 **Rejected alternatives:**
+- For the transition, rewriting the legacy rows to an owner's scope in a
+  migration: the old rows store no served member, so ownership cannot be
+  established.
+- For the transition, replaying the legacy row's stored outcome to the
+  scoped call: it may be another served member's call, and the replay
+  would show that member's resource across scopes.
+- For the transition, ignoring legacy rows: a write that succeeded before
+  the upgrade runs twice on a retry within its 24 hours.
 - The served member and the request in the fingerprint: a second member's
   call would then be `idempotency_mismatch`, not run, and the bridge would
   need a key per member it serves, which the card's done-when rules out.
