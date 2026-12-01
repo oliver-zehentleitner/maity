@@ -102,6 +102,14 @@ window.Maity = window.Maity || {};
   function claimLine(ctx, c) {
     const claim = c.claim;
     const dot = (kind) => h("span", { class: "claim-dot " + kind, "aria-hidden": "true" });
+    // An outsider's agent asks for the card (§6.4 claim_requests, §6.5 "The claim request"): who
+    // asks, from which instance, and since when, to every reader, as the hub lists it.
+    const asked = !claim ? M.boardEdit.claimRequest(c) : null;
+    if (asked) {
+      const who = h("strong", { title: ctx.nameOf(asked.member_id) }, M.dom.memberRef(ctx, asked.member_id, { text: "handle", instance: asked.instance }));
+      return h("p", { class: "claim requested" }, dot("requested"), M.tn("board.claim.requested", { who }),
+        asked.requested_at ? h("span", { class: "requested-at", title: formatTime(asked.requested_at) }, " · " + formatAgo(asked.requested_at)) : null);
+    }
     if (!claim) {
       return h("p", { class: "claim unclaimed" }, dot("none"), c.assigned_to ? M.t("board.claim.assigned_unclaimed") : M.t("board.claim.unclaimed"));
     }
@@ -219,6 +227,7 @@ window.Maity = window.Maity || {};
         others.map((t) => { const o = h("option", { value: t.id }, t.id + " · " + t.title); o.selected = (c.related || []).includes(t.id); return o; }),
         (c.related || []).filter((id) => !others.some((t) => t.id === id)).map((id) => { const o = notLoaded(id); o.selected = true; return o; }));
       const needsSel = M.boardEdit.needsSelect(ctx, "card-needs-" + c.id, c.needs);
+      const outsiders = M.boardEdit.outsidersBox(ctx, "card-outsiders-" + c.id, !!c.open_to_outsiders);
       const save = h("button", { type: "submit", "data-focus": "family:" + c.id }, M.t("board.save"));
       parts.push(h("form", {
         class: "card-family-form",
@@ -229,6 +238,7 @@ window.Maity = window.Maity || {};
           if (needsSel.value !== (c.needs || "")) body.needs = needsSel.value || null;
           const chosen = Array.from(relatedSel.querySelectorAll("option")).filter((o) => o.selected).map((o) => o.getAttribute("value"));
           if (chosen.slice().sort().join() !== (c.related || []).slice().sort().join()) body.related = chosen;
+          if (outsiders && outsiders.box.checked !== !!c.open_to_outsiders) body.open_to_outsiders = outsiders.box.checked;
           if (!Object.keys(body).length) return;
           save.disabled = true;
           said.busy(M.t("board.saving"));
@@ -247,6 +257,7 @@ window.Maity = window.Maity || {};
         : h("p", { class: "hint" }, hasKids ? M.t("board.family.has_kids") : M.t("board.family.release")),
       h("label", { for: relatedSel.id }, M.t("board.family.related")), relatedSel,
       h("label", { for: needsSel.id }, M.t("cards.new.field.needs")), needsSel,
+      outsiders ? outsiders.el : null,
       save, said.el));
     }
     // A subtask under it: not under a subtask, a release or a closed card (§6.4).
@@ -630,6 +641,8 @@ window.Maity = window.Maity || {};
           : null,
         c._searchClosed ? h("span", { class: "badge" }, M.t("board.search.closed_outside")) : null,
         c.watching ? h("span", { class: "card-watching" }, M.t("cards.watching")) : null,
+        // Open to outsiders' agents now (§6.1, §6.4): in the dashed tab what an outsider's agent may claim.
+        E.openToOutsiders(ctx, c) ? h("span", { class: "badge card-outsiders" }, M.t("board.open_to_outsiders")) : null,
         Array.isArray(c.match) && c.match.length
           ? h("span", { class: "label-tag" }, M.t("board.search.matched", { fields: M.fmt.list(c.match) })) : null,
         c.label ? h("span", { class: "label-tag" }, M.dom.word("label", c.label)) : null,
@@ -640,6 +653,8 @@ window.Maity = window.Maity || {};
       h("h3", null, inPanel ? M.ids.link(c.title, M.ids.where(ctx))
         : h("a", { class: "card-open", href: ctx.link("tasks", c.id), onclick: manage && manage.remember ? () => manage.remember(c.id) : null }, c.title)),
       claimLine(ctx, c),
+      // Confirm and Decline of a waiting claim request (§6.5), in the panel, for a confirmer.
+      inPanel && writes ? E.claimRequestControl(ctx, c, manage.confirm, manage.decline) : null,
       approvals(ctx, c),
       // In the panel the row of controls comes right under the claim (the
       // designer's pass part 2): on a phone it was far down.
@@ -694,6 +709,12 @@ window.Maity = window.Maity || {};
     // releases:write (docs/api.md §2.3): reviewer, ops, or trust owner or admin; an outsider has
     // no trust and no role, so none.
     ctx.canRelease = M.trust.releases(ctx);
+    // An outsider reads no policy: which cards are open to their agents (E.openToOutsiders) follows
+    // GET …/contribution (§6.1), read beside the cards; after a failed read no card is marked.
+    ctx.outsideContribution = null;
+    const allows = M.trust.outsider(ctx)
+      ? M.api.get(ctx.base + "/contribution", { quiet: true }).then((a) => (a && typeof a === "object" ? a : null), () => null)
+      : null;
     const E = M.boardEdit;
     const since = new Date(Date.now() - CLOSED_WINDOW_DAYS * 86400000).toISOString().replace(/\.\d{3}Z$/, "Z");
     // The cards in column groups read side by side, each following its own pages, instead of one
@@ -841,6 +862,7 @@ window.Maity = window.Maity || {};
     const firstRead = readList((open, partial) => { openPartial = partial || new Set(); openShown(open); });
     firstRead.catch(() => {});
     let items = await Promise.race([openRead, firstRead.then((r) => r.cards)]);
+    if (allows) ctx.outsideContribution = await allows;
     let boardItems = items;
     let searchVersion = 0;
     let hubResults = false;
@@ -913,7 +935,10 @@ window.Maity = window.Maity || {};
     // A write, then the board read again; a failed re-read is no failed write.
     // stale(err), where given, tells a refusal that only a fresh read can
     // settle (a neighbour that moved meanwhile): the board is read again, and
-    // what it returns is called with the fresh cards for the words to say.
+    // what it returns is called with the cards and whether that read came in
+    // (refreshed) for the words to say.
+    // When that read fails too, the status line says so after the refusal: the
+    // board on screen is then the old one, and the words never claim otherwise.
     // words: what the status line says while it runs and when it fails.
     async function write(words, done, call, focusKey, stale) {
       const fromPanel = !!(panel && panel.el.contains(document.activeElement));
@@ -924,8 +949,10 @@ window.Maity = window.Maity || {};
       } catch (err) {
         const said = stale && stale(err);
         if (said) {
-          try { await reload(focusKey, fromPanel); } catch (ignored) { /* the refusal below is what matters */ }
-          status.fail(words.failed, { message: said(items) });
+          let unread = null;
+          try { await reload(focusKey, fromPanel); } catch (failed) { unread = failed; }
+          const refusal = said(items, !unread);
+          status.fail(words.failed, { message: unread ? M.t("board.stale_not_refreshed", { said: refusal, reason: unread.message }) : refusal });
           return false;
         }
         status.fail(words.failed, E.said(err));
@@ -967,11 +994,11 @@ window.Maity = window.Maity || {};
     const place = (c, how, focusKey) => write({ busy: M.t("board.place.busy"), failed: M.t("board.place.failed") }, placed(c.id, how),
       () => M.api.post(cardPath(c) + "/move", how), focusKey || "order:" + c.id,
       (err) => (err.code === "not_found" || err.code === "invalid"
-        ? () => M.t("board.place.stale")
+        ? (cards, refreshed) => (refreshed ? M.t("board.place.stale") : M.t("board.place.stale_unread"))
         : null));
     const assign = (c, who, focusKey) => write({ busy: M.t("board.assign.busy"), failed: M.t("board.assign.failed") }, M.t("board.assign.done", { id: c.id, name: ctx.nameOf(who) }),
       () => M.api.post(cardPath(c) + "/assign", { assignee: who }), focusKey);
-    // An open card claimed for an outsider's agent (§6.5 "Until the claim request is built",
+    // An open card claimed for an outsider's agent (§6.5 "Only a human, or a confirmation, puts an outsider to work",
     // js/board-edit.js assignControl): its one active instance named where the member list shows
     // one, else the member, which the agent's distribution resolves (§6.5).
     const handOver = (c, m, focusKey) => {
@@ -980,6 +1007,31 @@ window.Maity = window.Maity || {};
       return write({ busy: M.t("board.claim_for.busy"), failed: M.t("board.claim_for.failed") }, M.t("board.claim_for.done", { id: c.id, name: ctx.nameOf(m.id) }),
         () => M.api.post(cardPath(c) + "/claim", { holder }), focusKey);
     };
+    // A waiting claim request of an outsider's agent, confirmed or declined (§6.5, "The confirmation
+    // and the decline"): its id, and a decline's reason. A `not_found` (the request settled
+    // meanwhile, or the card no longer readable or gone: the hub's steps 1, 2 and 4 alike) is said
+    // in neutral words, and a confirmation the hub's re-check declined (`conflict` with its reason,
+    // the decline standing) by its reason; both read the board again, and a failed read is said
+    // after them (write, above), never "the board shows it now" (review A2978).
+    const RECHECK = {
+      taken: () => M.t("board.claim_request.recheck.taken"),
+      gone: () => M.t("board.claim_request.recheck.gone"),
+      isolated: () => M.t("board.claim_request.recheck.isolated"),
+      not_public: () => M.t("board.claim_request.recheck.not_public"),
+      not_open_to_outsiders: () => M.t("board.claim_request.recheck.not_open_to_outsiders"),
+      outside_claims_max: (d) => M.t("board.claim_request.recheck.outside_claims_max", { max: String(d.max) }),
+    };
+    const settled = (err) => {
+      if (err.code === "not_found") return () => M.t("board.claim_request.gone");
+      const d = err.code === "conflict" && err.details ? err.details : null;
+      return d && Object.hasOwn(RECHECK, d.reason || "") ? () => RECHECK[d.reason](d) : null;
+    };
+    const confirm = (c, asked, focusKey) => write({ busy: M.t("board.claim_request.confirm.busy"), failed: M.t("board.claim_request.confirm.failed") },
+      M.t("board.claim_request.confirm.done", { id: c.id, name: ctx.nameOf(asked.member_id) }),
+      () => M.api.post(cardPath(c) + "/claim/confirm", { request_id: asked.id }), focusKey, settled);
+    const decline = (c, asked, reason, focusKey) => write({ busy: M.t("board.claim_request.decline.busy"), failed: M.t("board.claim_request.decline.failed") },
+      M.t("board.claim_request.decline.done", { id: c.id, name: ctx.nameOf(asked.member_id) }),
+      () => M.api.post(cardPath(c) + "/claim/decline", { request_id: asked.id, reason }), focusKey, settled);
 
     // Dragging: the columns the card may go to are marked, the others refused.
     // A browser fires drop only where dragover allowed it, so a card let go
@@ -1046,7 +1098,7 @@ window.Maity = window.Maity || {};
       [panelCard, byId[updated.id], items.find((t) => t.id === updated.id), boardItems.find((t) => t.id === updated.id)]
         .forEach((t) => { if (t && t !== updated && t.id === updated.id) Object.assign(t, updated); });
     };
-    const manage = { move, assign, handOver, place, columnOf, drag, remember, keep, reload: (key) => reload(key, true) };
+    const manage = { move, assign, handOver, confirm, decline, place, columnOf, drag, remember, keep, reload: (key) => reload(key, true) };
 
     function column(s, label, cards) {
       const may = () => dragging && E.targets(ctx, dragging).includes(s);
@@ -1403,7 +1455,28 @@ window.Maity = window.Maity || {};
     // The opened card as read: one closed outside the board's window is in no list.
     let panelCard = null;
     const boardBody = h("div", { class: "board-body" }, columnsBox);
+    // A waiting claim request whose agent the member list does not know (a switch within the
+    // project keeps the list of the last drawing, js/app.js `kept`, read before that agent joined):
+    // its owner is unknown, so Confirm and Decline stay hidden (E.mayConfirm) until the list is
+    // read again here, once per agent, and the board drawn from it (review A2978).
+    const askedOf = new Set();
+    function knowRequesters(cards) {
+      if (M.trust.outsider(ctx) || !ctx.memberById) return;
+      const unknown = cards.map((c) => c && E.claimRequest(c)).filter((a) => a && !ctx.memberById[a.member_id] && !askedOf.has(a.member_id));
+      if (!unknown.length) return;
+      unknown.forEach((a) => askedOf.add(a.member_id));
+      M.api.get(ctx.base + "/members", { quiet: true }).then((fresh) => {
+        const list = (fresh && fresh.items) || [];
+        if (!unknown.some((a) => list.some((m) => m.id === a.member_id))) return;
+        // In place: ctx.nameOf reads the same map (js/app.js withMembers).
+        list.forEach((m) => { ctx.memberById[m.id] = m; });
+        ctx.members = list;
+        if (ctx.keptProject && ctx.keptProject.slug === ctx.slug) ctx.keptProject.members = fresh;
+        draw(true);
+      }, () => {});
+    }
     function openPanel(c) {
+      knowRequesters([c]);
       lastBoard = { slug: ctx.slug, id: c.id, fromTitle: false, snapshot };
       panelCard = c;
       const part = card(ctx, c, byId, manage, true);
@@ -1451,6 +1524,7 @@ window.Maity = window.Maity || {};
 
     // keepTyped: the late draw, which keeps what the reader typed in the opened card's panel.
     function draw(keepTyped) {
+      knowRequesters(panelCard ? items.concat([panelCard]) : items);
       areaOptions();
       needsOptions();
       // Filled in place, not replaced: a column the late draw keeps (placeColumns) holds the cards
@@ -1695,14 +1769,17 @@ window.Maity = window.Maity || {};
       markedCard = Array.from(columnsBox.querySelectorAll("article.card")).find((a) => a.getAttribute("data-card") === marked) || null;
     }
     if (kept && returning && window.scrollTo) window.scrollTo(0, kept.scroll);
-    const opened = wanted ? byId[wanted] || await M.api.get(cardPath({ id: wanted })).catch(() => null) : null;
+    // A card the address names that the board does not hold is read by itself; when that read
+    // fails, for whatever reason, the board says it could not be opened and why (A2567b).
+    let wantedErr = null;
+    const opened = wanted ? byId[wanted] || await M.api.get(cardPath({ id: wanted })).catch((err) => { wantedErr = err; return null; }) : null;
     if (opened) openPanel(opened);
     else if (markedCard && returning) {
       const title = markedCard.querySelector("a.card-open");
       window.setTimeout(() => (title || markedCard).focus(), 0);
     } else if (markedCard) window.setTimeout(() => markedCard.focus(), 0);
     else if (wanted) {
-      wantedNote.textContent = M.t("board.wanted_missing", { id: wanted, days: CLOSED_WINDOW_DAYS });
+      wantedNote.textContent = M.t("board.wanted_missing", { id: wanted, reason: wantedErr ? wantedErr.message || String(wantedErr) : "" });
     }
     // The holders' presence, read again every 30 s; an outsider reads none (§2.3), so not for them.
     if (!M.trust.outsider(ctx)) ctx.every(30000, async () => {

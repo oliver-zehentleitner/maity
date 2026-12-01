@@ -931,6 +931,26 @@ def test_area_routing_sends_no_card_to_a_substitute_that_became_an_expert(
     assert routed["cover"] is None
 
 
+def test_area_routing_sends_no_card_to_a_substitute_that_became_a_steward(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, now: list[datetime]
+) -> None:
+    """§2.3 "The steward", §6.12: a steward is never a card's routed owner. The role change
+    to steward waits for no cover, so `cover.routed` checks it: the card goes to the covered
+    member, as without cover (A2648 P3-1)."""
+    covered = flow.agent(make_client, owner, areas=["hub/"])
+    sub = flow.agent(make_client, owner)
+    for agent in (covered, sub):
+        agent.resume()
+    policy(owner, covered.id, on_unavailable="substitute", substitutes=[sub.id], grace_minutes=0)
+    limit(covered, now[0] + timedelta(hours=1))
+    assert events(migrated, "cover_started")
+    changed = owner.patch(f"/projects/maintainer/maity/members/{sub.id}", {"role": "steward"})
+    assert changed.status_code == 200, changed.text
+    routed = task(owner, area="hub/")
+    assert routed["assigned_to"] == covered.id
+    assert routed["cover"] is None
+
+
 def test_a_covered_claim_does_not_go_back_to_a_member_that_became_an_expert(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine, now: list[datetime]
 ) -> None:
@@ -979,3 +999,123 @@ def test_a_covered_claim_does_not_go_back_to_a_member_that_became_a_guest(
     [ended] = events(migrated, "cover_ended")
     assert ended.payload["kept"] == [card["id"]] and ended.payload["returned"] == []
     assert card_of(owner, card["id"])["claim"]["holder"] == sub.id
+
+
+# --- substitute and return target, checked again at use (§6.12) ------------------------------
+
+
+@pytest.mark.parametrize("change", ["guest", "proxy", "isolated", "dropped"])
+def test_area_routing_sends_no_card_to_a_substitute_that_is_no_valid_target_any_more(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    now: list[datetime],
+    change: str,
+) -> None:
+    """While a cover runs, `cover.routed` asks the rules the cover started with again at
+    each new card: a substitute lowered to `guest`, made a `proxy`, isolated, or no longer
+    named by the policy gets none, through the routes that make those changes during the
+    running cover. The card goes to the covered member, as without cover."""
+    covered = flow.agent(make_client, owner, areas=["hub/"])
+    sub = flow.agent(make_client, owner)
+    other = flow.agent(make_client, owner)  # never resumed: offline
+    for agent in (covered, sub):
+        agent.resume()
+    policy(owner, covered.id, on_unavailable="substitute", substitutes=[sub.id], grace_minutes=0)
+    limit(covered, now[0] + timedelta(hours=1))
+    assert events(migrated, "cover_started")
+    assert task(owner, area="hub/")["assigned_to"] == sub.id  # valid: the substitute's
+    base = f"/projects/maintainer/maity/members/{sub.id}"
+    if change == "guest":
+        changed = owner.patch(base, {"trust": "guest"})
+    elif change == "proxy":
+        changed = owner.patch(base, {"trust": "admin", "role": "proxy"})
+    elif change == "isolated":
+        changed = owner.post(f"{base}/isolate", {"reason": "a test"})
+    else:
+        changed = owner.patch(
+            f"/projects/maintainer/maity/members/{covered.id}",
+            {"availability_policy": {"substitutes": [other.id]}},
+        )
+    assert changed.status_code == 200, changed.text
+    routed = task(owner, area="hub/")
+    assert routed["assigned_to"] == covered.id
+    assert routed["cover"] is None
+
+
+def test_area_routing_keeps_the_substitute_through_a_role_change_that_leaves_it_valid(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, now: list[datetime]
+) -> None:
+    """The check is the start's rules, not "no change at all": a substitute named by id
+    that becomes a reviewer still covers."""
+    covered = flow.agent(make_client, owner, areas=["hub/"])
+    sub = flow.agent(make_client, owner)
+    for agent in (covered, sub):
+        agent.resume()
+    policy(owner, covered.id, on_unavailable="substitute", substitutes=[sub.id], grace_minutes=0)
+    limit(covered, now[0] + timedelta(hours=1))
+    changed = owner.patch(f"/projects/maintainer/maity/members/{sub.id}", {"role": "reviewer"})
+    assert changed.status_code == 200, changed.text
+    routed = task(owner, area="hub/")
+    assert routed["assigned_to"] == sub.id
+    assert routed["cover"] == {"for": covered.id, "by": sub.id, "since": z(now[0])}
+
+
+def test_a_covered_claim_goes_back_to_a_member_whose_new_role_still_takes_cards(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, now: list[datetime]
+) -> None:
+    """The return asks `cover.takes_cards` of the member as it is then: a role change
+    during the cover to one that holds cards (a steward) gives the claim back, while one
+    that takes none (the tests above: an expert, a guest) leaves it with the substitute."""
+    covered = flow.agent(make_client, owner)
+    sub = flow.agent(make_client, owner)
+    for agent in (covered, sub):
+        agent.resume()
+    card = task(owner)
+    covered.post(f"/projects/maintainer/maity/tasks/{card['id']}/claim", {})
+    policy(owner, covered.id, on_unavailable="substitute", substitutes=[sub.id], grace_minutes=0)
+    limit(covered, now[0] + timedelta(hours=2))
+    assert card_of(owner, card["id"])["claim"]["holder"] == sub.id
+    changed = owner.patch(f"/projects/maintainer/maity/members/{covered.id}", {"role": "steward"})
+    assert changed.status_code == 200, changed.text
+    now[0] += timedelta(minutes=30)
+    covered.resume()
+    [ended] = events(migrated, "cover_ended")
+    assert ended.payload["returned"] == [card["id"]] and ended.payload["kept"] == []
+    assert card_of(owner, card["id"])["claim"]["holder"] == covered.id
+
+
+def test_a_request_moves_only_to_a_substitute_that_may_answer_it(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, now: list[datetime]
+) -> None:
+    """A transfer's consent is answered by its receiver alone (`project_names`): a human
+    admin substitute holds `requests:answer` but would answer it `403 not_the_receiver`, so
+    the cover leaves it with the covered owner (`left`) instead of moving it."""
+    from tests import factory
+
+    with migrated.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    anna = flow.human(make_client, migrated, "anna")
+    factory.membership(migrated, project_id, "owner", human_id=anna.id, last_seen_at=clock.now())
+    admin_human = flow.human(make_client, migrated, handle="adm")
+    factory.membership(
+        migrated, project_id, role="admin", human_id=admin_human.id, last_seen_at=clock.now()
+    )
+    asker = flow.agent(make_client, owner)
+    asker.resume()
+    plain = ask(asker, anna.id)  # a decision the admin may answer for anna
+    filed = owner.post("/projects/maintainer/maity/transfer", {"to": anna.id})
+    assert filed.status_code == 202, filed.text
+    consent = filed.json()
+    policy(
+        owner, anna.id, on_unavailable="substitute", substitutes=[admin_human.id], grace_minutes=0
+    )
+    admin_human.get("/me")  # present
+    limited = anna.post("/me/limit", {"until": z(now[0] + timedelta(hours=2))})
+    assert limited.status_code == 200, limited.text
+    [started] = events(migrated, "cover_started")
+    assert started.payload["substitute_id"] == admin_human.id
+    assert started.payload["requests"] == [plain["id"]]
+    assert started.payload["left"] == [consent["id"]]
+    shown = owner.get(f"/projects/maintainer/maity/requests/{consent['id']}").json()
+    assert shown["cover"] is None

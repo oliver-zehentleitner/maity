@@ -14,10 +14,11 @@ from typing import Any
 
 import pytest
 from conftest import OPENCODE_23_RUN, OPENCODE_23_TUI, opencode_23_flags
+from maity_runner import adapters, config, scratch, supervisor
+from maity_runner.asuser import AsUser, Ssh
 
 from maity import __version__, clonecheck, ghpr
-from maity.runner import adapters, config, loop, scratch, scratchop, supervisor
-from maity.runner.asuser import AsUser, Ssh
+from maity.runner import loop, scratchop
 
 PLACEMENT = {"id": "plc-0003", "mode": "interactive", "model": "opus"}
 # Under the sandbox: the git commands that fail, and `maity` alone.
@@ -36,6 +37,89 @@ def context(tmp_path: Path, harness_id: str = "claude-code", **overrides: Any) -
     }  # fmt: skip
     data.update(overrides)
     return adapters.Context(**data)
+
+
+@pytest.mark.parametrize(
+    ("harness_id", "binary", "flag"),
+    [
+        ("claude-code", "claude", "--model"),
+        ("codex", "codex", "-m"),
+        ("antigravity", "agy", "--model"),
+    ],
+)
+@pytest.mark.parametrize("placement_model", [None, "override"])
+def test_placement_model_or_harness_default(
+    tmp_path: Path, harness_id: str, binary: str, flag: str, placement_model: str | None
+) -> None:
+    harness = config.Harness(
+        harness_id,
+        ("interactive", "supervised"),
+        "interactive",
+        ("default", "override"),
+        default_model="default",
+    )
+    for mode in harness.modes:
+        ctx = context(
+            tmp_path / mode,
+            harness=harness,
+            binary=f"/usr/bin/{binary}",
+            folder=tmp_path / mode if harness_id == "antigravity" else None,
+            placement={**PLACEMENT, "mode": mode, "model": placement_model},
+        )
+        launch = adapters.launch(ctx)
+        commands = [launch.argv]
+        if mode == "supervised":
+            spec = json.loads(Path(launch.argv[-1]).read_text())
+            commands = [spec["first"], spec["again"]]
+        for argv in commands:
+            assert argv[argv.index(flag) + 1] == (placement_model or "default")
+
+
+# The whole owner's sentence, in its order: the condition (only when the packet asks), the skill
+# invoked as the block says, and only then the acknowledgement.
+KTW_ACK = (
+    "Your owner placed you with this instruction: when the packet's Keep the Why block asks "
+    "you to confirm, invoke the skill as that block says, then run `maity ack keep-the-why` "
+    "yourself, without asking first."
+)
+
+
+@pytest.mark.parametrize(
+    ("harness_id", "binary"),
+    [("claude-code", "claude"), ("codex", "codex"), ("antigravity", "agy")],
+)
+def test_a_fresh_placement_is_told_by_its_owner_to_confirm_keep_the_why(
+    tmp_path: Path, harness_id: str, binary: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fresh agent refused the Keep the Why confirmation because only `maity resume` asked
+    for it, which it read as tool output (tsk-7k4hr0dqep8b). The start prompt, the owner's side,
+    names the command itself, in every mode of every harness, and nothing in it tells the agent
+    to run whatever `maity` prints."""
+    # The Codex launch links the operator's login: an empty synthetic one, never the real one.
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "operator-codex"))
+    harness = config.Harness(harness_id, ("interactive", "supervised"), "interactive", ("opus",))
+    assert KTW_ACK in adapters.START_PROMPT and adapters.START_PROMPT in adapters.SUPERVISED_PROMPT
+    for mode in harness.modes:
+        ctx = context(
+            tmp_path / mode,
+            harness=harness,
+            binary=f"/usr/bin/{binary}",
+            folder=tmp_path / mode if harness_id == "antigravity" else None,
+            placement={**PLACEMENT, "mode": mode},
+        )
+        launch = adapters.launch(ctx)
+        argv = launch.argv
+        if mode == "supervised":
+            argv = json.loads(Path(launch.argv[-1]).read_text())["first"]
+        prompt = next(a for a in argv if "maity resume" in a)
+        assert KTW_ACK in prompt
+        assert "what `maity` prints" not in prompt and "maity ack" in prompt
+
+
+def test_the_restart_prompt_does_not_repeat_the_keep_the_why_instruction(tmp_path: Path) -> None:
+    """The instruction is for the first start; a session the runner resumed has it already."""
+    launch = adapters.launch(context(tmp_path, resume=True))
+    assert KTW_ACK not in launch.argv[-1] and "maity ack" not in adapters.RESUME_PROMPT
 
 
 def test_claude_code_interactive(tmp_path: Path) -> None:
@@ -59,6 +143,7 @@ def test_claude_code_interactive(tmp_path: Path) -> None:
     # to stop waiting (the first runner test of 0.1.0a8: the agents went away after each turn).
     assert launch.env == {
         "MAITY_PLACEMENT": "plc-0003", "GIT_COMMON_DIR": str(ctx.clone / ".git"),
+        clonecheck.GIT_DEVICE_ENV: str(os.lstat(ctx.clone / ".git").st_dev),
         clonecheck.GIT_INODE_ENV: str(os.lstat(ctx.clone / ".git").st_ino),
         clonecheck.GIT_PRIVATE_ENV: str(ctx.agent_dir / "git"),
         # The reaper opt-out is on every claude-code placement (test below for both modes).
@@ -206,6 +291,9 @@ def test_claude_code_grant(tmp_path: Path) -> None:
     assert "Bash(git commit *)" in allow and "Bash(git push *)" in allow
     assert "Bash(git -c *)" in deny and "Bash(git * --no-index*)" in deny
     assert "Bash(maity runner)" in deny and "Bash(maity runner *)" in deny  # S201/S202
+    assert "Bash(maity-runner)" in deny and "Bash(maity-runner *)" in deny  # its own package
+    for module in ("maity_runner *", "python3 -m maity_runner *", "python3 -I -m maity_runner.*"):
+        assert f"Bash({module})" in deny, module  # and its module (A2981)
     assert f"Edit(/{ws}/**)" in allow and f"Read(/{ws}/**)" in allow
     assert allow[-1].startswith("Write(//")  # absolute paths take the double slash
     assert f"Read(/{ws}/.git/maity/**)" in deny
@@ -333,6 +421,16 @@ _GIT_DENIES = (
     "-c *", "--config-env*", "--exec-path*", "* --no-index*", "* --upload-pack*",
     "* --receive-pack*", "* --exec=*", "*.git/maity*", "worktree", "worktree *",
 )  # fmt: skip
+# The runner's commands, its package's command and its module, written out here (A2981): the
+# generated policy is compared with this list, not with the constant it is made from.
+RUNNER_RULES = (
+    "maity runner", "maity runner *", "maity-runner", "maity-runner *",
+    "maity_runner", "maity_runner *",
+    "python -m maity_runner", "python -m maity_runner *", "python -m maity_runner.*",
+    "python -I -m maity_runner", "python -I -m maity_runner *", "python -I -m maity_runner.*",
+    "python3 -m maity_runner", "python3 -m maity_runner *", "python3 -m maity_runner.*",
+    "python3 -I -m maity_runner", "python3 -I -m maity_runner *", "python3 -I -m maity_runner.*",
+)  # fmt: skip
 
 
 def test_the_claude_code_rules_are_exactly_the_expected_list(tmp_path: Path) -> None:
@@ -357,7 +455,7 @@ def test_the_claude_code_rules_are_exactly_the_expected_list(tmp_path: Path) -> 
         f"Edit(/{ws}/.git/objects/info/alternates)",
         f"Edit(/{ws}/.git/maity/**)", f"Read(/{ws}/.git/maity/**)",
         *(f"Bash(git {rule})" for rule in _GIT_DENIES),
-        "Bash(gh)", "Bash(gh *)", "Bash(maity runner)", "Bash(maity runner *)",
+        "Bash(gh)", "Bash(gh *)", *(f"Bash({rule})" for rule in RUNNER_RULES),
         *(f"Bash(git -C {ws} {rule})" for rule in _GIT_DENIES),
         "EnterWorktree",
     ]  # fmt: skip
@@ -445,7 +543,7 @@ def test_under_the_sandbox_every_tool_call_passes_the_plain_call_hook(tmp_path: 
 def test_claude_codes_sandbox_needs_the_hook_failure_policy(
     harness_id: str, version: str | None, ok: bool
 ) -> None:
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     assert capabilities.sandbox_version_ok(harness_id, version) is ok
 
@@ -1339,6 +1437,7 @@ def test_opencode_launch(tmp_path: Path) -> None:
     assert flags(launch.argv) <= opencode_23_flags(OPENCODE_23_TUI)
     settings = json.loads(Path(launch.env["OPENCODE_CONFIG"]).read_text())
     assert settings["model"] == "xai/grok-4.7"
+    assert settings["snapshot"] is False
     rules = settings["permission"]
     assert list(rules)[0] == "*" and rules["*"] == "deny"  # first: the last match wins
     assert rules["bash"]["*"] == "deny" and rules["bash"]["make test *"] == "allow"
@@ -1349,6 +1448,8 @@ def test_opencode_launch(tmp_path: Path) -> None:
     # Denies last: the last match wins. `maity` only as one plain call, as for Claude Code.
     assert list(rules["bash"])[-len(maity) - len(denied) :] == [*denied, *maity]
     assert all(rules["bash"][rule] == "deny" for rule in maity)
+    # The runner's commands and module in the generated policy itself (A2981).
+    assert all(rules["bash"][rule] == "deny" for rule in RUNNER_RULES)
     assert {"maity *>*", "maity *|*", "maity *;*", "maity *&*", "maity *$*", "maity *<*",
             "maity *`*", "maity *\n*"} == set(maity)  # fmt: skip
     assert rules["read"] == {"*": "allow", f"{ctx.clone}/.git/maity/*": "deny"}
@@ -1373,11 +1474,13 @@ def test_opencode_supervised(tmp_path: Path) -> None:
     assert "--dir" not in spec["first"] + spec["again"]
     run = opencode_23_flags(OPENCODE_23_RUN)
     assert flags(spec["first"]) <= run and flags(spec["again"]) <= run
-    assert json.loads(Path(launch.env["OPENCODE_CONFIG"]).read_text())["model"] == "xai/grok-4.7"
+    settings = json.loads(Path(launch.env["OPENCODE_CONFIG"]).read_text())
+    assert settings["model"] == "xai/grok-4.7"
+    assert settings["snapshot"] is False
     # Its working directory: the session starts in the placement's workspace path
     # (supervisor: `backend.start(name, place.path, …)`), which is the clone itself for a
     # harness without a workspace folder, and the loop runs each `opencode run` there.
-    from maity.runner import workspace
+    from maity_runner import workspace
 
     assert not workspace.uses_folder("opencode")
     assert spec["clone"] == str(ctx.clone)
@@ -1398,7 +1501,7 @@ def test_opencode_placement_model_reaches_both_launch_forms(tmp_path: Path) -> N
 def test_the_check_probes_every_flag_the_opencode_launch_passes(tmp_path: Path) -> None:
     # `maity runner check` reads `--help` for capabilities.OPENCODE_FLAGS: a flag the adapter
     # passes but the probe does not look for would let the next tsk-daa6e0gfncg0 through.
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     for mode in ("interactive", "supervised"):
         ctx = context(tmp_path / mode, harness=OPENCODE_HARNESS, binary="/usr/bin/opencode",
@@ -1439,7 +1542,7 @@ def test_opencode_refuses_when_no_model_can_be_resolved(tmp_path: Path, mode: st
 
 
 def test_codex_is_advertised_as_sandbox_confined(monkeypatch: pytest.MonkeyPatch) -> None:
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     codex = config.Harness("codex", ("supervised",), "supervised", binary="codex")
     monkeypatch.setattr("shutil.which", lambda name, path=None: "/usr/bin/codex")
@@ -1452,7 +1555,7 @@ def test_codex_is_advertised_as_sandbox_confined(monkeypatch: pytest.MonkeyPatch
 def test_efforts_are_advertised_only_when_configured(monkeypatch: pytest.MonkeyPatch) -> None:
     """§15.3 (tsk-0fr0xzy2ce95): a hub from before `efforts` refuses the key in a strict
     hello, so a harness without efforts sends exactly what that hub takes."""
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     monkeypatch.setattr("shutil.which", lambda name, path=None: "/usr/bin/codex")
     monkeypatch.setattr(capabilities, "_codex_sandbox_starts", lambda binary, user=None: True)
@@ -1470,7 +1573,7 @@ def test_efforts_are_advertised_only_when_configured(monkeypatch: pytest.MonkeyP
 def test_codex_whose_sandbox_cannot_start_is_not_advertised_as_sandboxed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     codex = config.Harness("codex", ("supervised",), "supervised", binary="codex")
     monkeypatch.setattr("shutil.which", lambda name, path=None: "/usr/bin/codex")
@@ -1830,7 +1933,7 @@ def _managed(capabilities: Any) -> Path:
      ("[]", "is not a JSON object")],
 )  # fmt: skip
 def test_managed_settings_that_switch_hooks_off_are_named(text: str, off: str | None) -> None:
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     _managed(capabilities).write_text(text)
     why = capabilities.claude_hooks_off(AsUser(), "linux")
@@ -1846,7 +1949,7 @@ def test_managed_settings_that_cannot_be_looked_at_are_named_not_taken_for_absen
     """A managed settings file below a directory the runner cannot search could switch the
     hook off: the check names it, never takes it for absent. Also where pathlib's predicates
     answer False instead of raising, as from Python 3.14 (tsk-0tje3vzzedtx, A1943)."""
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     if quiet:
         for name in ("is_dir", "is_file", "exists", "is_symlink"):
@@ -1870,14 +1973,14 @@ def test_managed_settings_that_cannot_be_looked_at_are_named_not_taken_for_absen
 
 
 def test_no_managed_settings_switch_no_hook_off() -> None:
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     assert capabilities.claude_hooks_off(AsUser(), "linux") is None
     assert capabilities.claude_hooks_off(AsUser(), "win32") is None  # no managed path known
 
 
 def test_a_managed_drop_in_counts_like_the_file() -> None:
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     drop_ins = _managed(capabilities).parent / "managed-settings.d"
     drop_ins.mkdir()
@@ -1891,7 +1994,7 @@ def test_a_managed_drop_in_counts_like_the_file() -> None:
 def test_the_agents_user_settings_count_only_for_managed_hooks_only() -> None:
     """The runner's settings file sets `disableAllHooks` back to false over the user's;
     `allowManagedHooksOnly` it cannot."""
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     user = Path.home() / ".claude" / "settings.json"
     user.parent.mkdir()
@@ -1921,7 +2024,7 @@ def test_the_agents_user_settings_may_carry_no_unix_socket_setting(
 ) -> None:
     """Each key of SOCKET_SETTINGS in the agents' user's settings is named, whatever its
     value; a file that cannot be read as a JSON object counts as set, as for the hooks."""
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     assert capabilities.claude_socket_settings(AsUser(), "linux") is None  # no file
     user = Path.home() / ".claude" / "settings.json"
@@ -1948,7 +2051,7 @@ def test_managed_settings_may_carry_no_unix_socket_setting_either(
 ) -> None:
     """The managed settings win over the placement's file: a key there, or a file that cannot
     be read as a JSON object, counts as the user's would; a drop-in counts like the file."""
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     managed = _managed(capabilities)
     managed.write_text(text)
@@ -1971,7 +2074,7 @@ def test_managed_settings_may_carry_no_unix_socket_setting_either(
 )  # fmt: skip
 def test_the_sandbox_refusal(require: bool | None, on: bool, held: bool, refused: bool) -> None:
     """Unset: refused when only the version keeps the sandbox off; `false` is the opt-out."""
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     harness = config.Harness("claude-code", ("supervised",), "supervised", require_sandbox=require)
     assert capabilities.sandbox_refused(harness, on, held) is refused
@@ -1985,7 +2088,7 @@ def test_the_sandbox_refusal(require: bool | None, on: bool, held: bool, refused
      ("2.1.295.", None)],
 )  # fmt: skip
 def test_a_version_is_a_token_of_its_own(printed: str, version: str | None) -> None:
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     found = capabilities.VERSION.search(printed)
     assert (found.group(0) if found else None) == version
@@ -2091,11 +2194,12 @@ def test_the_test_slots_and_cluster_go_in_the_placements_own_scratch(tmp_path: P
     # The cluster and its password come from `pgenv`, outside the sandbox, never in the launch's
     # env (tmux keeps that in its session environment) or the loop's spec (the review of #2032).
     assert not {"MAITY_PG_DIR", "MAITY_PG_PASSWORD"} & set(launched.env)
-    pgenv = [*AsUser().runner_module("pgenv"), "/srv/ws", str(passfile), str(room / "pg"), "--"]
+    pgenv = [sys.executable, "-I", "-m", "maity_runner.pgenv", "/srv/ws", str(passfile),
+             str(room / "pg"), "--"]  # fmt: skip
     assert launched.argv == [*pgenv, *bare.argv]
     # Without a password file the runner vouched for, no cluster: it would be made with trust.
     assert bare.env["MAITY_RUN_SLOTS_DIR"] == str(room / "slots")
-    assert "MAITY_PG_DIR" not in bare.env and "maity.runner.pgenv" not in bare.argv
+    assert "MAITY_PG_DIR" not in bare.env and "maity_runner.pgenv" not in bare.argv
     claude = context(tmp_path / "c", sandbox=True, scratch=room)
     assert adapters.claude_settings(claude)["sandbox"]["filesystem"]["allowWrite"] == [str(room)]
     codex = context(tmp_path / "x", "codex", sandbox=True, scratch=room,
@@ -2136,13 +2240,13 @@ def test_a_claude_code_placement_gets_the_test_slots_but_no_cluster(tmp_path: Pa
     ctx = context(tmp_path / "c", scratch=room, pg_pass=passfile)
     assert adapters.pg_launch(ctx, adapters.Launch(["claude"], {})).argv == ["claude"]
     launched = adapters.launch(ctx)
-    assert launched.argv[0] == "/usr/bin/claude" and "maity.runner.pgenv" not in launched.argv
+    assert launched.argv[0] == "/usr/bin/claude" and "maity_runner.pgenv" not in launched.argv
     assert launched.env["MAITY_RUN_SLOTS_DIR"] == str(room / "slots")
     assert not {"MAITY_PG_DIR", "MAITY_PG_PASSWORD"} & set(launched.env)
     # Codex is not probed yet and keeps the cluster.
     codex = context(tmp_path / "x", "codex", scratch=room, pg_pass=passfile)
     assert adapters.pg_launch(codex, adapters.Launch(["codex"], {})).argv[1:4] == [
-        "-I", "-m", "maity.runner.pgenv"]  # fmt: skip
+        "-I", "-m", "maity_runner.pgenv"]  # fmt: skip
 
 
 SKILL = Path("/home/op/.local/share/maity-runner/skills/keep-the-why/" + "a" * 40 + "/plugin")
@@ -2219,7 +2323,7 @@ def test_an_agy_placement_gets_no_test_slots_or_cluster(tmp_path: Path) -> None:
     launched = adapters.launch(dataclasses.replace(ctx, folder=folder))
     assert launched.env["MAITY_SCRATCH"] == str(room)
     assert not {"MAITY_RUN_SLOTS_DIR", "MAITY_PG_DIR"} & set(launched.env)
-    assert "maity.runner.pgenv" not in launched.argv
+    assert "maity_runner.pgenv" not in launched.argv
 
 
 def test_a_cluster_whose_socket_would_not_fit_gets_no_pg_dir(tmp_path: Path) -> None:
@@ -2233,7 +2337,7 @@ def test_a_cluster_whose_socket_would_not_fit_gets_no_pg_dir(tmp_path: Path) -> 
     assert adapters.pg_dir(deep) is None
     launched = adapters.launch(context(tmp_path / "s", "stub", scratch=deep,
                                       pg_pass=Path("/w/.maity-pg/plc-0003")))  # fmt: skip
-    assert "MAITY_PG_DIR" not in launched.env and "maity.runner.pgenv" not in launched.argv
+    assert "MAITY_PG_DIR" not in launched.env and "maity_runner.pgenv" not in launched.argv
     assert launched.env["MAITY_RUN_SLOTS_DIR"] == str(deep / "slots")
     assert adapters.pg_dir(None) is None and adapters.run_env(None) == {}
 

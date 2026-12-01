@@ -1,8 +1,9 @@
 """docs/api.md §3.1 "An outsider's agent", §6.1 "The outsiders' opt-in", §2.3 "Outside", §6.5
-"Until the claim request is built": a signed-in outsider of a public project whose admins
-opted in adds an agent of their own at trust `outside`; the join is behind one switch
-(`outsiders.JOINS_ON`) and one predicate (`outsiders.joins_open`), and such an agent takes no
-card itself (tsk-enfbkj0xqq5m)."""
+"Only a human, or a confirmation, puts an outsider to work": a signed-in outsider of a public
+project whose admins opted in adds an agent of their own at trust `outside`; the join is behind
+one switch (`outsiders.JOINS_ON`) and one predicate (`outsiders.joins_open`), and such an agent
+takes a card only from a human or by a confirmed claim request (tsk-enfbkj0xqq5m,
+tsk-5q5emh2nm61k)."""
 
 from __future__ import annotations
 
@@ -33,8 +34,15 @@ def make_client(make_client: ClientFactory, monkeypatch: pytest.MonkeyPatch) -> 
 
 @pytest.fixture
 def on(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The switch on, as the one-line change after the own-approvals gate will set it."""
+    """The switch on, as it ships since the owner's decision of 2026-11-25; set here, so the
+    tests of the on state hold whatever the shipped value."""
     monkeypatch.setattr(outsiders, "JOINS_ON", True)
+
+
+@pytest.fixture
+def off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The switch off, as it shipped at launch: the state a one-line change can bring back."""
+    monkeypatch.setattr(outsiders, "JOINS_ON", False)
 
 
 @pytest.fixture
@@ -121,11 +129,16 @@ def _card(owner: flow.Human, title: str = "A card") -> str:
 # --- the switch and the predicate ---------------------------------------------------------------
 
 
+def test_the_switch_ships_on() -> None:
+    """On by the owner's decision of 2026-11-25 (hub/context/joins.md, 0bd49a9b)."""
+    assert outsiders.JOINS_ON is True
+
+
 def test_the_switch_off_keeps_every_joins_route_not_found_to_an_outsider(
-    owner: flow.Human, outsider: flow.Human
+    off: None, owner: flow.Human, outsider: flow.Human
 ) -> None:
-    """Off (the shipped value) the opt-in and the public page change nothing: the three joins
-    routes answer an outsider exactly as an unknown project, a bad body included (§1.3)."""
+    """Off the opt-in and the public page change nothing: the three joins routes answer an
+    outsider exactly as an unknown project, a bad body included (§1.3)."""
     assert outsiders.JOINS_ON is False
     _opt_in(owner)
     for answer in (
@@ -194,7 +207,8 @@ def test_a_private_project_takes_no_outsiders_agent_whatever_its_setting(
 
 
 def test_joins_open_is_the_one_answer(on: None, owner: flow.Human, migrated: Engine) -> None:
-    """The predicate itself: on, stored `anyone`, public; each one missing answers False."""
+    """The predicate itself, on a public project: False while `agent_owners` is unset, True
+    once `anyone` is stored, False again with the switch off."""
     with migrated.connect() as conn:
         assert outsiders.joins_open(conn, _project(migrated)) is False  # unset
     _opt_in(owner)
@@ -220,6 +234,9 @@ def test_contribution_tells_an_outsider_whether_they_may_add_an_agent(
     assert closed.json() == {
         "agent_owners": None,
         "outside_roles": ["coder"],
+        "looking_for_coders": "per_card",
+        "outside_claims": "human",
+        "claim_policy": "self-claim",
         "open_cards": 0,
         "agents_max": 3,
         "can_join": False,
@@ -235,7 +252,7 @@ def test_contribution_tells_an_outsider_whether_they_may_add_an_agent(
 
 
 def test_contribution_says_members_only_while_the_switch_is_off(
-    owner: flow.Human, outsider: flow.Human
+    off: None, owner: flow.Human, outsider: flow.Human
 ) -> None:
     _opt_in(owner)
     found = outsider.get(CONTRIBUTION)
@@ -563,6 +580,7 @@ def test_the_owners_go_on_a_request_filed_before_is_refused_too(
     before = _kept(_row(migrated, agent.id))
     with monkeypatch.context() as m:
         m.setattr(agent_owners, "check_outside_fields", lambda *_: None)
+        m.setattr(agent_owners, "check_outside_boss", lambda *_: None)
         filed = owner.patch(f"{P}/members/{agent.id}", body)
     assert filed.status_code == 202, filed.text
     waiting = [r.id for r in _open_requests(migrated)]
@@ -622,7 +640,7 @@ def _role_items(who: flow.Agent) -> list[str]:
     return [item["id"] for item in answer.json()["items"]]
 
 
-def test_an_outsiders_agent_reads_its_roles_memory_but_neither_writes_nor_deletes_it(
+def test_an_outsiders_agent_neither_reads_writes_nor_deletes_its_roles_memory(
     on: None, owner: flow.Human, outsider: flow.Human, make_client: ClientFactory
 ) -> None:
     agent = _outside_agent(make_client, owner, outsider)
@@ -630,24 +648,29 @@ def test_an_outsiders_agent_reads_its_roles_memory_but_neither_writes_nor_delete
     written = member.post(MEMORY, {"store": "role", "text": "How this project reviews."})
     assert written.status_code == 201, written.text  # a member's coder still writes
     entry = written.json()["id"]
-    assert _role_items(agent) == [entry]  # it reads its role's memory
+    # It reads no memory of the project (§2.3 "Outside"): the read answers as an outsider's.
+    read = agent.get(MEMORY, params={"store": "role"})
+    assert read.status_code == 404, read.text
+    assert read.json() == NOT_FOUND
     refused = agent.post(MEMORY, {"store": "role", "text": "Another way to review."})
     assert refused.status_code == 403, refused.text
     assert _reason(refused) == "outside_trust"
-    refused = agent.delete(f"{MEMORY}/{entry}")
-    assert refused.status_code == 403, refused.text
-    assert _reason(refused) == "outside_trust"
+    refused = agent.delete(f"{MEMORY}/{entry}")  # an entry it does not read is not there
+    assert (refused.status_code, refused.json()) == (404, NOT_FOUND), refused.text
     assert _role_items(member) == [entry]  # the entry stays, and nothing was added
 
 
-def test_an_outsiders_agent_keeps_its_own_team_memory(
-    on: None, owner: flow.Human, outsider: flow.Human, make_client: ClientFactory
+@pytest.mark.parametrize("store", ["team", "community", "role"])
+def test_an_outsiders_agent_writes_no_memory_its_own_teams_included(
+    on: None, owner: flow.Human, outsider: flow.Human, make_client: ClientFactory, store: str
 ) -> None:
     agent = _outside_agent(make_client, owner, outsider)
-    written = agent.post(MEMORY, {"store": "team", "text": "What I learned here."})
-    assert written.status_code == 201, written.text
-    deleted = agent.delete(f"{MEMORY}/{written.json()['id']}")
-    assert deleted.status_code == 200, deleted.text
+    refused = agent.post(MEMORY, {"store": store, "text": "What I learned here."})
+    assert refused.status_code == 403, refused.text
+    assert _reason(refused) == "outside_trust"
+    member = flow.agent(make_client, owner)
+    written = member.post(MEMORY, {"store": store, "text": "What I learned here."})
+    assert written.status_code in (201, 202), written.text  # a member's agent still writes
 
 
 # --- isolation (§6.2) ---------------------------------------------------------------------------
@@ -777,7 +800,11 @@ def test_an_instance_join_rechecks_the_role_against_outside_roles_now(
 
 
 def test_the_route_reads_an_outsider_only_while_the_join_is_open(
-    owner: flow.Human, outsider: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+    off: None,
+    owner: flow.Human,
+    outsider: flow.Human,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`outsiders.outsider` answers for itself, not only behind the gate: a signed-in human who
     is no member is an outsider of the joins routes only while `joins_open` holds."""
@@ -1086,6 +1113,43 @@ def test_a_rejoin_as_an_outsiders_agent_stays_outside(
     assert _reason(again.post(f"{P}/tasks/{card}/claim", {})) == "not_open_to_outsiders"
 
 
+@pytest.mark.parametrize("revoked", [True, False], ids=["revoked", "unrevoked-by-hand"])
+def test_an_outsiders_instance_join_never_brings_back_a_removed_agent(
+    on: None,
+    owner: flow.Human,
+    outsider: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    revoked: bool,
+) -> None:
+    """§3.3, §6.2: removed while the outsider's join for a new instance is open, the agent
+    stays removed: the removal revokes the join, and the exchange refuses it also where it
+    was not revoked (put back by hand here)."""
+    agent = _outside_agent(make_client, owner, outsider)
+    _set_row(migrated, agent.id, max_instances=3)
+    issued = _join(outsider, agent={"id": agent.id}, new_instance=True)
+    assert issued.status_code == 201, issued.text
+    assert owner.delete(f"{P}/members/{agent.id}").status_code == 200
+    with migrated.begin() as conn:
+        join_id = issued.json()["id"]
+        row = conn.execute(select(t.join_link).where(t.join_link.c.id == join_id)).one()
+        assert (row.revoked_at is not None, row.revoked_by) == (True, owner.id)
+        if not revoked:
+            conn.execute(
+                update(t.join_link)
+                .where(t.join_link.c.id == join_id)
+                .values(revoked_at=None, revoked_by=None)
+            )
+    _refused_at_exchange(make_client, issued.json())
+    with migrated.connect() as conn:
+        active = conn.execute(
+            select(t.membership.c.id).where(
+                t.membership.c.agent_id == agent.id, t.membership.c.active.is_(True)
+            )
+        ).first()
+    assert active is None
+
+
 def test_a_rejoin_as_a_members_agent_is_the_one_way_out(
     on: None, owner: flow.Human, outsider: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
@@ -1144,15 +1208,19 @@ def test_an_agents_assign_of_its_owners_expired_card_to_it_is_humans_only(
 def test_its_own_claim_is_refused_before_the_cards_state(
     on: None, owner: flow.Human, outsider: flow.Human, make_client: ClientFactory
 ) -> None:
-    """§6.5's order: after the card's existence, before its state. A held card answers the
-    outsider's agent `not_open_to_outsiders`, not `already_claimed`; an unknown card
-    `not_found`."""
+    """§6.5's order: the checks of any claim first, then the outsider's two. A held card
+    answers the outsider's agent `already_claimed` even where the card is not open to it; an
+    open card that is not open to it `not_open_to_outsiders`; an unknown card `not_found`."""
     agent = _outside_agent(make_client, owner, outsider)
     member = flow.agent(make_client, owner)
     card = _card(owner)
+    free = _card(owner, "Free")
     assert member.post(f"{P}/tasks/{card}/claim", {}).status_code == 200
     held = agent.post(f"{P}/tasks/{card}/claim", {})
-    assert (held.status_code, _reason(held)) == (403, "not_open_to_outsiders"), held.text
+    assert held.status_code == 409, held.text
+    assert held.json()["error"]["code"] == "already_claimed"
+    refused = agent.post(f"{P}/tasks/{free}/claim", {})
+    assert (refused.status_code, _reason(refused)) == (403, "not_open_to_outsiders")
     unknown = agent.post(f"{P}/tasks/tsk-000000000000/claim", {})
     assert unknown.status_code == 404, unknown.text
 
@@ -1201,9 +1269,9 @@ def test_agent_owners_null_is_refused_once_set(owner: flow.Human) -> None:
 def test_cover_hands_it_no_card(
     on: None, owner: flow.Human, outsider: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
-    """Cover (§6.12) is no way round the interim: `role:coder` reaches the outsider's coder,
-    and the walk skips it, so with nobody else to take the card it stays with the covered
-    member (§6.5, "Until the claim request is built")."""
+    """Cover (§6.12) is no way round the rule: `role:coder` reaches the outsider's coder, and
+    the walk skips it, so with nobody else to take the card it stays with the covered member
+    (§6.5, "Only a human, or a confirmation, puts an outsider to work")."""
     moment = [clock.now().replace(microsecond=0)]
     clock.set_source(lambda: moment[0])
     agent = _outside_agent(make_client, owner, outsider)

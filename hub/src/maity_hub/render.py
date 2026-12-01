@@ -1,12 +1,17 @@
-"""The landing page and the legal pages as static HTML (docs/api.md §16.7, §16.7.1).
+"""The pages the hub renders itself as static HTML (docs/api.md §16.7, §16.7.1, §16.7.5, §16.9):
+the landing page, the legal pages, the other pages in the landing page's frame (a mail link's
+door, the join page, `/explore`, a stored public page around its content) and the stored public
+pages themselves.
 
-The hub renders them itself. The legal pages carry one `<style>` element and no script
-(`default-src 'none'; style-src 'unsafe-inline'`); the landing page adds the hub's own
-stylesheet, fonts and script (`landing_files`), all the same for every instance and none of
-them needed to read it. Everything the operator wrote is text: it is escaped, and the Markdown is
-turned into elements by the small renderer below, which knows exactly the constructs the
-validator allows (`landing.markdown_problem`): headings, paragraphs, emphasis, lists, quotes,
-fenced code and links whose target passes `landing.safe_target`.
+The frame's pages load the hub's own stylesheets and fonts (`landing_files`, `frame_sheets`),
+all the same for every instance and none of them needed to read a page; the landing page, and a
+framed page whose policy allows it, also the landing page's one script. No page has a script of
+its own. `STYLE` is the inline fallback while a stylesheet is missing. Each route answers with
+its own policy (`routes/pages.py`, `public_pages.FRAMED_CSP`, `DOOR_CSP`). Everything the
+operator wrote is text: it is escaped, and the Markdown is turned into elements by the small
+renderer below, which knows exactly the constructs the validator allows
+(`landing.markdown_problem`): headings, paragraphs, emphasis, lists, quotes, fenced code and
+links whose target passes `landing.safe_target`.
 """
 
 # ruff: noqa: E501  (the markup is written as strings, one element per line)
@@ -18,7 +23,7 @@ import hashlib
 import re
 from collections.abc import Callable, Iterable
 from html import escape, unescape
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 from urllib.parse import quote, urlsplit
 
 from maity_hub import catalog, landing_files
@@ -30,6 +35,10 @@ from maity_hub.landing import (
     LANGUAGES,
     safe_target,
 )
+from maity_hub.legal import ADDRESS as LEGAL_ADDRESS
+
+if TYPE_CHECKING:
+    from sqlalchemy import Connection
 
 # --- the visitor's language (§16.7) ----------------------------------------------------------
 
@@ -250,8 +259,6 @@ def markdown(source: str, *, ugc: bool = False, depth: int = 0) -> str:
 
 # --- the words of the pages' own frame ------------------------------------------------------------
 
-LEGAL_ADDRESS = {"imprint": "impressum", "privacy": "privacy", "terms": "terms"}
-
 STYLE = """
 :root{color-scheme:light dark;--fg:#1c1d21;--muted:#5d6068;--bg:#fff;--card:#f4f5f7;--line:#dcdee3;
 --accent:#3b5bdb;--accent-fg:#fff}
@@ -335,7 +342,8 @@ def _document(
 
 def _language_link(tag: str, query: str = "") -> str:
     """A language of the footer: this page with `?lang=<tag>`, after `query` where the page's
-    address needs one to stay itself (a stored page's `as=public`)."""
+    address needs one to stay itself (a stored page's `as=public`, or any other query the
+    request already had)."""
     name = LANGUAGE_NAMES.get(tag, tag)
     href = f"?{query}&lang={tag}" if query else f"?lang={tag}"
     return f'<a href="{escape(href, quote=True)}" lang="{escape(tag)}">{escape(name)}</a>'
@@ -702,15 +710,26 @@ def _column(title: str, items: list[str]) -> str:
     return f'<nav class="foot-col" aria-label="{escape(title, quote=True)}"><h3>{escape(title)}</h3><ul>{rows}</ul></nav>'
 
 
-def _site_header(model: dict[str, Any], nav: str, cta: str, theme: str | None) -> str:
+def _site_header(
+    model: dict[str, Any], nav: str, cta: str, theme: str | None, *, hidden_switch: bool = True
+) -> str:
     """The landing page's header from the frame's model (§16.7.5); the theme switch only on a page
-    with the landing page's script."""
-    switch = (
-        f'<button type="button" class="theme-toggle" data-lp-theme hidden aria-pressed="false" '
-        f'aria-label="{escape(theme, quote=True)}">◐</button>'
-        if theme is not None
-        else ""
-    )
+    that asks for it. `hidden_switch` is for a page whose own script unhides the button
+    (landing.js). The app shell leaves it visible and disabled, so a visitor without script
+    still has the same layout slot, without a focusable control that does nothing
+    (tsk-d0ktrdakakhp)."""
+    if theme is None:
+        switch = ""
+    elif hidden_switch:
+        switch = (
+            f'<button type="button" class="theme-toggle" data-lp-theme hidden aria-pressed="false" '
+            f'aria-label="{escape(theme, quote=True)}">◐</button>'
+        )
+    else:
+        switch = (
+            f'<button type="button" class="theme-toggle" data-lp-theme disabled aria-disabled="true" '
+            f'aria-label="{escape(theme, quote=True)}">◐</button>'
+        )
     sign_in = model["header"]["sign_in"]
     return (
         '<header class="site-header dz"><div class="wrap">'
@@ -757,6 +776,27 @@ def _landing_footer(model: dict[str, Any], *, on_landing: bool = True, query: st
 
 
 # --- the frame of the public pages (§16.7.5) ---------------------------------------------------
+
+
+class FrameInputs(NamedTuple):
+    """What the frame of the pages without a session is drawn from (§16.7.5): the landing
+    setting, the legal pages served (`legal.public`) and the counters its sections name
+    (`landing_stats.for_frame`)."""
+
+    setting: dict[str, Any]
+    legal: dict[str, Any]
+    stats: dict[str, Any] | None
+
+
+def frame_inputs(conn: Connection, legal_setting: dict[str, Any] | None = None) -> FrameInputs:
+    """The frame's inputs as they are now, read in `conn`. `legal_setting` is the stored legal
+    setting (`legal.stored`) where the caller has already read it, so it is not read twice."""
+    # Here, not at the top: landing_stats reads the public projects, which render pages here.
+    from maity_hub import landing, landing_stats, legal
+
+    setting = landing.stored(conn)
+    served = legal.public(legal.stored(conn) if legal_setting is None else legal_setting)
+    return FrameInputs(setting, served, landing_stats.for_frame(conn, setting))
 
 
 def _is_me(item: dict[str, Any]) -> bool:
@@ -915,6 +955,17 @@ def chrome(
     return _frame(setting, legal, chosen, drawn, tags)
 
 
+def _model(inputs: FrameInputs, lang: str | None, accept_language: str | None) -> dict[str, Any]:
+    """`chrome`'s model from the frame's inputs."""
+    return chrome(
+        inputs.setting,
+        inputs.legal,
+        lang=lang,
+        accept_language=accept_language,
+        stats=inputs.stats,
+    )
+
+
 def frame_sheets() -> str:
     """The `<link>`s of the frame's stylesheets (§16.7.5), by their versioned addresses: every page
     in the frame links them, and so does the app shell carrying a stored page (`shell`), which
@@ -949,21 +1000,31 @@ class Frame(NamedTuple):
 
 
 def public_frame(
-    model: dict[str, Any], lang: str, *, theme: bool = False, query: str = ""
+    model: dict[str, Any],
+    lang: str,
+    *,
+    theme: bool = False,
+    query: str = "",
+    theme_script: bool | None = None,
 ) -> Frame:
     """The frame for a page in `lang`, from `chrome`'s model. The mark comes without its
     `style` attributes, which a policy without inline styles would block: `public-pages.css`
     colours it. Where the frame's words are in another language than the page (the landing page
     has no `lang`), header and footer say theirs. With `theme`, the header has the landing
-    page's light/dark switch and the head its script (`landing.js`), for a page whose policy
-    allows the hub's own script; `query` goes before `lang=` in the footer's language links."""
+    page's light/dark switch; `theme_script` (default: the same as `theme`) also puts
+    `landing.js` in the head, which unhides the button, for a page whose policy allows the
+    hub's own script (a stored page with `?as=public`). The app shell already has its own
+    script, so it asks for the button without `landing.js`, visible and disabled, and a visitor
+    without script still has the same layout slot, without a focusable control that does
+    nothing (tsk-d0ktrdakakhp). `query` goes before `lang=` in the footer's language links."""
     nav = "".join(
         f'<a href="{escape(item["href"], quote=True)}">{escape(item["label"])}</a>'
         for item in model["header"]["nav"]
     )
     cta = _button(model["header"]["cta"], "btn-primary") if model["header"]["cta"] else ""
     switch = catalog.section("frame", model["language"])["theme"] if theme else None
-    header = _site_header(model, nav, cta, switch)
+    include_script = theme if theme_script is None else theme_script
+    header = _site_header(model, nav, cta, switch, hidden_switch=include_script)
     footer = _landing_footer(model, on_landing=False, query=query)
     mark = landing_files.svg("mark.svg")
     header = header.replace(mark, re.sub(r'\s+style="[^"]*"', "", mark), 1)
@@ -972,7 +1033,7 @@ def public_frame(
         footer = footer.replace("<footer ", f'<footer lang="{escape(model["language"])}" ', 1)
     sheets = _frame_sheet_urls()
     head = frame_sheets()
-    script = landing_files.url("landing.js") if theme else None
+    script = landing_files.url("landing.js") if include_script else None
     if script:
         head += f'<script src="{escape(script, quote=True)}" defer></script>'
     return Frame(header, footer, head, "" if all(sheets) else STYLE)
@@ -987,16 +1048,15 @@ def legal_document(
     version: str | None,
     current: str | None,
     languages: list[str],
-    legal: dict[str, Any],
-    setting: dict[str, Any],
+    inputs: FrameInputs,
     public_url: str,
-    stats: dict[str, Any] | None = None,
 ) -> str:
     """One legal page in one language: its text and its version; no list of earlier versions.
     `version` is `None` for a draft; `current` is the served version when this is an earlier one.
     Header and footer are the landing page's, from the frame's model (§16.7.5), in the design of
-    `landing_assets/public-pages.css`; the footer lists the page's own languages. `stats` are the
-    landing page's counters, which decide whether a `stats` section is a header link."""
+    `landing_assets/public-pages.css`; the footer lists the page's own languages. The counters of
+    `inputs` decide whether a `stats` section is a header link."""
+    legal = inputs.legal
     words = catalog.section("frame", lang)
     stamp = words["draft"] if version is None else words["as_of"].format(version=version)
     address = f"/{LEGAL_ADDRESS[page]}"
@@ -1005,7 +1065,7 @@ def legal_document(
         if current is not None and version is not None and version != current
         else ""
     )
-    model = chrome(setting, legal, lang=lang, accept_language=None, stats=stats)
+    model = _model(inputs, lang, None)
     model["footer"]["languages"] = (
         [{"tag": tag, "name": LANGUAGE_NAMES.get(tag, tag)} for tag in languages]
         if len(languages) > 1
@@ -1056,9 +1116,7 @@ def framed_document(
     section: str,
     page: Callable[[str, dict[str, str]], tuple[str, str]],
     canonical: str,
-    setting: dict[str, Any],
-    legal: dict[str, Any],
-    stats: dict[str, Any] | None,
+    inputs: FrameInputs,
     lang: str | None,
     accept_language: str | None,
 ) -> str:
@@ -1070,7 +1128,7 @@ def framed_document(
     page's light/dark switch with its script, as a stored page's frame does, so the page's
     policy is `public_pages.FRAMED_CSP`. `page(lang, words)` gives the title and the content
     (HTML of escaped text and elements) in that language."""
-    model = chrome(setting, legal, lang=lang, accept_language=accept_language, stats=stats)
+    model = _model(inputs, lang, accept_language)
     chosen = model["language"] if catalog.speaks(section, model["language"]) else "en"
     title, content = page(chosen, catalog.section(section, chosen))
     frame = public_frame(model, chosen, theme=True)
@@ -1090,9 +1148,7 @@ def door_document(
     lang: str,
     title: str,
     content: str,
-    setting: dict[str, Any],
-    legal: dict[str, Any],
-    stats: dict[str, Any] | None,
+    inputs: FrameInputs,
     accept_language: str | None,
 ) -> str:
     """A page a mail link opens, in the frame of the pages without a session (§16.7.5): the
@@ -1101,7 +1157,7 @@ def door_document(
     No product line: the frame's footer stands in its place, as on the framed `/login`
     (req-5k1gvfsmcg9k). The footer has no language switch, since the page's language is the
     person's, not the address's. `content` is HTML of escaped text and elements."""
-    model = chrome(setting, legal, lang=lang, accept_language=accept_language, stats=stats)
+    model = _model(inputs, lang, accept_language)
     model["footer"]["languages"] = []
     frame = public_frame(model, lang)
     # The panel without a pitch, as the dashboard draws it for its own pages of this kind
@@ -1128,9 +1184,7 @@ def join_document(
     title: str,
     content: str,
     note: str,
-    setting: dict[str, Any],
-    legal: dict[str, Any],
-    stats: dict[str, Any] | None,
+    inputs: FrameInputs,
     accept_language: str | None,
 ) -> str:
     """The join page (§3.2) in a browser on the public host, in the frame of §16.7.5: the
@@ -1138,7 +1192,7 @@ def join_document(
     English like the page. No language switch: the page has one language. `content` and `note`
     are HTML of escaped text and elements; the join host keeps its own page, as it serves none
     of the frame's stylesheets (§1.1)."""
-    model = chrome(setting, legal, lang="en", accept_language=accept_language, stats=stats)
+    model = _model(inputs, "en", accept_language)
     model["footer"]["languages"] = []
     frame = public_frame(model, "en")
     body = (
@@ -1165,17 +1219,37 @@ STORED_PAGE = re.compile(
     r"<main class=\"wrap\">(?P<main>.*)</main></body>",
     re.DOTALL,
 )
-_STORED_LANG = re.compile(r'<html lang="(?P<lang>[^"]*)">')
+STORED_LANG = re.compile(r'<html lang="(?P<lang>[^"]*)">')
+
+
+_EMPTY_CTA_SLOT = '<span class="cta-slot"></span>'
+
+
+def with_hero_cta(html: str, model: dict[str, Any]) -> str:
+    """Fill the hero's empty call-to-action slot from the frame's model (tsk-d0ktrdakakhp):
+    the same link `js/visitor.js` puts there, a plain `<a>` in the served HTML, so a visitor
+    without script can follow it. Unchanged when the landing page has no CTA or the page has
+    no slot (a person, an agent, an organisation). The label is `frame.hero_try` in the
+    frame's language; the address is the header's CTA."""
+    cta = (model.get("header") or {}).get("cta")
+    if not cta or _EMPTY_CTA_SLOT not in html:
+        return html
+    label = catalog.section("frame", model.get("language") or "en")["hero_try"]
+    filled = (
+        '<span class="cta-slot">'
+        f'<a class="btn btn-primary" href="{escape(cta["href"], quote=True)}">{escape(label)}</a>'
+        "</span>"
+    )
+    return html.replace(_EMPTY_CTA_SLOT, filled)
 
 
 def stored_in_frame(
     stored: str,
     *,
-    setting: dict[str, Any],
-    legal: dict[str, Any],
-    stats: dict[str, Any] | None,
+    inputs: FrameInputs,
     lang: str | None,
     accept_language: str | None,
+    query: str = "as=public",
 ) -> str | None:
     """A stored public page in the frame of §16.7.5, put around it when it is served: the
     landing page's header and footer in the visitor's language (`?lang`, else the reader's),
@@ -1183,24 +1257,27 @@ def stored_in_frame(
     its own language, and the frame says its own where that differs. The frame is the landing
     page's in full (the maintainer's decision req-q34v0gr2rbw2): the footer's language switch,
     whose links (`?as=public&lang=`) change the frame's language and never the content's, and
-    the header's light/dark switch with the landing page's script. No `hreflang` links: the page
+    the header's light/dark switch with the landing page's script. `query` is the state the
+    footer's language links keep (`as=public` and any other pair the request already had).
+    No `hreflang` links: the page
     exists in one language, its content's. None when `stored` is not of the shape
     `page_document` writes: the caller serves it bare."""
     found = STORED_PAGE.search(stored)
-    tagged = _STORED_LANG.search(stored)
+    tagged = STORED_LANG.search(stored)
     if found is None or tagged is None:
         return None
     page_lang = unescape(tagged["lang"])
-    model = chrome(setting, legal, lang=lang, accept_language=accept_language, stats=stats)
-    frame = public_frame(model, page_lang, theme=True, query="as=public")
+    model = _model(inputs, lang, accept_language)
+    frame = public_frame(model, page_lang, theme=True, query=query)
     # The stored head parts are already escaped; only the title passes `_document`'s escape.
     head = (found["meta"] or "") + found["canonical"] + (found["robots"] or "") + frame.head
+    main = with_hero_cta(framed_main(found["main"]), model)
     return _document(
         lang=page_lang,
         title=unescape(found["title"]),
         description="",
         head=head,
-        body=frame.header + f"<main>{_framed_main(found['main'])}</main>" + frame.footer,
+        body=frame.header + f"<main>{main}</main>" + frame.footer,
         languages=[],
         style=frame.style,
     )
@@ -1217,7 +1294,7 @@ def designed(main: str) -> bool:
     return _DESIGNED.match(main) is not None
 
 
-def _framed_main(main: str) -> str:
+def framed_main(main: str) -> str:
     """The stored content as `<main>` holds it in the frame: a page in the dashboard's design as
     it is, where the dashboard puts it too; any other in the stored pages' column."""
     if designed(main):

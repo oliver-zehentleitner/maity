@@ -699,6 +699,12 @@ project = Table(
     # §2.3 "Own approvals"). `own_agents` keeps `owners_of` as human ids, shown as handles.
     Column("own_approvals", Integer),
     Column("own_agents", JSON_VALUE),
+    # An outsider's claim (§6.1, §6.5): which open cards an outsider's agent may claim, null
+    # for `per_card`; who confirms it, null for `human`; and how many claims one outsider's
+    # agents may have together, null for no cap.
+    Column("looking_for_coders", String(16)),
+    Column("outside_claims", String(16)),
+    Column("outside_claims_max", Integer),
     Column("claim_policy", String(32), nullable=False),
     Column("done_authority", String(32), nullable=False),
     Column("contract_arbiter", String(ID + 8), nullable=False),  # member id or trust:admin
@@ -878,7 +884,8 @@ membership = Table(
     Column("subagents_by", String(ID)),
     # An expert's fields (§2.3 "The expert", §6.2): what it answers about, plain text of at
     # most 120 characters, and the path prefixes it learned, at most 20; null for no text
-    # and no sources, and both null whenever the role is not `expert`.
+    # and no sources, and both null whenever the role is not `expert` or `steward` (§2.3
+    # "The steward").
     Column("expert_for", String(480)),
     Column("expert_sources", JSON_VALUE),
     Column("onboarded_at", UtcDateTime),
@@ -1639,6 +1646,9 @@ card = Table(
     # `{for, by, since}` while the card moved to a substitute (§6.12), with what moved
     # (`claim`, `assignment`) and whether the substitute has touched it since.
     Column("cover", JSON_VALUE),
+    # An outsider's agent may claim it under `policy.looking_for_coders: per_card` (§6.4);
+    # never set by a caller with trust `outside`.
+    Column("open_to_outsiders", Boolean, nullable=False, server_default=false()),
     # Releases: the version is unique per project; `release_in_flight` is
     # True on the one release card that is neither done nor cancelled and
     # NULL on every other card, so the unique constraint allows one per project.
@@ -1818,6 +1828,11 @@ request = Table(
     # The instance admin's request about a new abuse report (§16.8): the report it stands for,
     # whose resolution or expiry withdraws it; null for every other request.
     _ref("report_id", "abuse_report.id", index=True),
+    # An outsider's claim request (§6.5): the `clr-` id on the `decision` request its lapse
+    # files to `trust:admin`; the owner's notice carries `{claim_request_id, reason,
+    # decided_by}` as `claim_notice` instead. Hub only, null on every other request.
+    Column("claim_request_id", String(ID)),
+    Column("claim_notice", JSON_VALUE),
     Column("status", String(16), nullable=False),
     Column("answer", JSON_VALUE),
     _membership_ref("answered_by"),
@@ -2035,6 +2050,55 @@ takeover = Table(
     Column("created_at", UtcDateTime, nullable=False),
     Column("closed_at", UtcDateTime),
     Index("ix_takeover_project_status", "project_id", "status"),
+    **MYSQL_TABLE,
+)
+
+# The claim of an outsider's agent that waits for a confirmation (§6.5, "An outsider's
+# claim"): `pending`, then `confirmed` or `declined`, with the reason and who decided.
+# `pending` is True while it waits and NULL once settled, under a unique key with the card:
+# one waiting request per card, on every engine (hub/context/persistence.md 6f948103).
+# `owner_id` is the requesting agent's owner when it was filed, which `outside_claims_max`
+# counts by. `lapse_request_id` names the request filed to `trust:admin` once it waited past
+# `lapses_at`; no foreign key, as for `takeover.request_id`.
+claim_request = Table(
+    "claim_request",
+    metadata,
+    _id(primary_key=True),
+    _ref("project_id", "project.id", nullable=False),
+    _ref("task_id", "card.id", nullable=False),
+    _membership_ref("member_id", nullable=False),
+    Column("instance", String(INSTANCE), nullable=False),
+    _ref("owner_id", "human.id", nullable=False),
+    Column("status", String(16), nullable=False),
+    Column("pending", Boolean),
+    Column("reason", String(32)),
+    Column("requested_at", UtcDateTime, nullable=False),
+    Column("lapses_at", UtcDateTime, nullable=False),
+    Column("lapsed_at", UtcDateTime),
+    Column("lapse_request_id", String(ID)),
+    _membership_ref("decided_by"),
+    Column("decided_at", UtcDateTime),
+    UniqueConstraint("task_id", "pending", name="uq_claim_request_one_pending"),
+    CheckConstraint("pending IS NOT FALSE", name="pending_true_or_null"),
+    Index("ix_claim_request_project_status", "project_id", "status"),
+    Index("ix_claim_request_member_status", "member_id", "status"),
+    Index("ix_claim_request_owner_status", "owner_id", "status"),
+    Index("ix_claim_request_status_lapses", "status", "lapses_at"),
+    **MYSQL_TABLE,
+)
+
+# A project's own settings for one outsider (§3.1, "The outsiders of a project"): the block
+# while `blocked_at` is set, and the outsider's own quota (`agents_max`, not built yet: always
+# null). One row per (project, human), kept once made; a lift clears the block's two columns.
+outsider_setting = Table(
+    "outsider_setting",
+    metadata,
+    _ref("project_id", "project.id", primary_key=True),
+    _ref("human_id", "human.id", primary_key=True),
+    Column("blocked_at", UtcDateTime),
+    _ref("blocked_by", "human.id"),
+    Column("agents_max", Integer),
+    Index("ix_outsider_setting_human", "human_id"),
     **MYSQL_TABLE,
 )
 
@@ -3012,9 +3076,17 @@ forge_link = Table(
     Column("account_login", String(HANDLE), nullable=False),
     Column("account_type", String(16), nullable=False),
     Column("repository_selection", String(16), nullable=False),  # all, selected
-    Column("status", String(16), nullable=False),  # active, suspended, removed
+    Column("status", String(16), nullable=False),  # active, suspended, removed, not_admin
     Column("linked_at", UtcDateTime, nullable=False),
+    # The last check, whatever came of it; for an installation on a forge organisation the
+    # last owner check, which runs at most every 10 minutes from it.
     Column("checked_at", UtcDateTime, nullable=False),
+    # An installation on a forge organisation only, NULL on a user account's: the forge user
+    # who linked it, re-checked by id (never by a stored login), and the last owner check that
+    # succeeded, apart from `checked_at`, so a refused mint or an unanswered check never makes
+    # the link fresh. It serves while `active` and that check is under 10 minutes old.
+    Column("forge_user_id", BIG_ID),
+    Column("owner_ok_at", UtcDateTime),
     UniqueConstraint("forge", "installation_id"),
     **MYSQL_TABLE,
 )
@@ -3111,6 +3183,22 @@ public_page = Table(
     Column("data", JSON_VALUE),  # its `data`, from the render that made `body`
     Column("indexed", Boolean, nullable=False, server_default=true()),  # false: `noindex`
     Index("ix_public_page_target", "kind", "target_id"),
+    **MYSQL_TABLE,
+)
+
+# The lock of one target's public pages on MySQL/MariaDB (hub/context/public-pages.md,
+# tsk-pwqhg0d0tznn): a render, a takedown and the cleanup lock the target's row here
+# (`SELECT … FOR UPDATE`, made if absent) until their transaction ends, as PostgreSQL holds an
+# advisory lock. Only a lock, no data; on PostgreSQL and SQLite the table stays empty. A row is
+# never deleted: one persistent row per target ever locked. The digest holds no raw id, but it is
+# an unsalted, deterministic sha256 of the lock's name, so it can be compared with a known kind
+# and id and linked to that target (for `person`, the human id the tombstone keeps).
+public_page_lock = Table(
+    "public_page_lock",
+    metadata,
+    # The sha256 of the lock's name (`public_page:{kind}:{target_id}`), a fixed length; linkable to
+    # a known kind and id, see above.
+    Column("digest", String(64), primary_key=True),
     **MYSQL_TABLE,
 )
 

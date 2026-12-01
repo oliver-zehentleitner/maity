@@ -30,7 +30,7 @@ Status as of **2026-11-18**, maity **0.1.0a15**. Environments are named by OS an
 
 Sources for the Ubuntu cells: the lab's notes on tsk-gw1e87ev707f, tsk-5b5x3k5zvg7x, tsk-66zyvc4xnhtv and tsk-hv7jbgy75zjt. "PR via `maity gh`" ✓ is lead report 162561, that two Claude Code coders on that runner used `maity gh pr view` successfully after the repository grant was added; `pr create` is not covered by it.
 
-Without the host fix, every sandboxed Claude Code command fails on the seccomp step (tsk-5b5x3k5zvg7x). `maity runner check` reports that as an error.
+Without the host fix, every sandboxed Claude Code command fails on the seccomp step (tsk-5b5x3k5zvg7x). `maity-runner check` reports that as an error.
 
 ### Debian 13
 
@@ -43,14 +43,14 @@ Without the host fix, every sandboxed Claude Code command fails on the seccomp s
 
 On Debian, Start for claude-code and antigravity is the hub's placement state after a runner upgrade; antigravity's "namespaces start" is the runner's `runner check` output after the 0.1.0a15 upgrade (chat 160741: `ok harness antigravity: the namespaces agy's terminal sandbox needs start`); the nested namespace is from the lab's note on tsk-5b5x3k5zvg7x; opencode's start is from its model card. Everything else there is not tested yet, and the codex cell is an expectation, marked so.
 
-The test cycle after each CLI release: start · `maity resume` · `maity wait` · a subagent with Bash · read and open a PR with `maity gh` · stop · a runner restart that takes the session over · `maity runner check` without false greens. Results go on the lab card (tsk-gw1e87ev707f) and into this page.
+The test cycle after each CLI release: start · `maity resume` · `maity wait` · a subagent with Bash · read and open a PR with `maity gh` · stop · a runner restart that takes the session over · `maity-runner check` without false greens. Results go on the lab card (tsk-gw1e87ev707f) and into this page.
 
 ## Install the harnesses
 
 Everything runs as the agents' user (in the `single` layout, the runner's own user, here `maity-runner`). The service's `PATH` is systemd's default, so tools in `~/.local/bin` need `agent_path` (below).
 
-- **maity:** `pipx install maity`. Upgrade with `pipx upgrade maity`, then restart the service.
-- **Claude Code and Codex:** let the runner manage them: `install = true` and `update = "daily"` under `[harness.claude-code]` and `[harness.codex]` ([Keeping Claude Code and Codex current](runners.md#keeping-claude-code-and-codex-current)). Claude Code's update stops at the sandbox-checked version unless `track = "newest"` is set. Sign in once as the agents' user: for Claude Code, the `claude` the runner installed, which is not on `PATH` (`<tools_dir>/claude-code/versions/<version>/bin/claude`, as in [Keeping Claude Code and Codex current](runners.md#keeping-claude-code-and-codex-current)), and for Codex the `codex login` of the version `maity runner tools` lists.
+- **maity and maity-runner:** `pipx install maity-runner && pipx install maity` (one call per package: an older pipx fails on several in one call, or skips one already installed). Upgrade both together with `pipx upgrade maity-runner && pipx upgrade maity`, then restart the service. A runner from before the split moves over as [Upgrading from a maity that carried the runner](runners.md#upgrading-from-a-maity-that-carried-the-runner) says.
+- **Claude Code and Codex:** let the runner manage them: `install = true` and `update = "daily"` under `[harness.claude-code]` and `[harness.codex]` ([Keeping Claude Code and Codex current](runners.md#keeping-claude-code-and-codex-current)). Claude Code's update stops at the sandbox-checked version unless `track = "newest"` is set. Sign in once as the agents' user: for Claude Code, the `claude` the runner installed, which is not on `PATH` (`<tools_dir>/claude-code/versions/<version>/bin/claude`, as in [Keeping Claude Code and Codex current](runners.md#keeping-claude-code-and-codex-current)), and for Codex the `codex login` of the version `maity-runner tools` lists.
 - **Antigravity:** `agy` in `~/.local/bin` and signed in as the agents' user ([Antigravity (agy)](runners.md#antigravity-agy)).
 - **OpenCode:** from the GitHub release of `sst/opencode`:
   1. Download `opencode-linux-x64.tar.gz` and `SHA256SUMS` of the release, for example with `gh release download v2.3.0 -R sst/opencode -p opencode-linux-x64.tar.gz -p SHA256SUMS`.
@@ -61,7 +61,7 @@ Everything runs as the agents' user (in the `single` layout, the runner's own us
 
 ## Configure the runner
 
-`~/.config/maity-runner/runner.toml` (or, after `sudo maity runner install`, the configuration file that command names), besides the `[hub]` and state directory `pair` writes. Replace `<agents-home>` with the home of the user the agents run as:
+`~/.config/maity-runner/runner.toml` (or, after `sudo maity-runner install`, the configuration file that command names), besides the `[hub]` and state directory `pair` writes. Replace `<agents-home>` with the home of the user the agents run as:
 
 ```toml
 [limits]
@@ -102,11 +102,11 @@ pull_requests = true
 ```
 
 - **`default_model`** is meant for a placement that names no model. In 0.1.0a15 it does not apply to opencode yet: such a placement runs opencode's own default model (tsk-kf2kp09d6qew). Name the model on the placement on 0.1.0a15. From 0.1.0a16 the runner applies `default_model` and refuses a placement without a model it can use (#1969); the lab has not re-run this yet.
-- **A repository grant** gives agents its `allow` commands and, with `pull_requests = true`, `maity gh` ([Letting agents run a repository's checks](runners.md#letting-agents-run-a-repositorys-checks)). Without a grant for a repository, its agents get neither. A Codex placement gets no pull-request grant while its sandbox is on, and `check` warns about that.
-- **The service.** Either `sudo maity runner install`, or a systemd unit of your own for an existing user (`maity runner unit` prints one). After changing `runner.toml`, restart the service. Running placements are taken over (`running adopted`), not restarted.
-- **Check with the service's `PATH`**, not your shell's. Read the `PATH` the running service actually has: `tr '\0' '\n' < /proc/$(systemctl show maity-runner -p MainPID --value)/environ | grep ^PATH=` (as the service's user). Then start `maity` by its absolute path, since pipx puts it in `~/.local/bin`, which that `PATH` usually lacks: `env -i HOME=$HOME PATH=<the service's PATH> ~/.local/bin/maity runner check`. Your login shell may find tools that the service does not.
+- **A repository grant** gives a Claude Code placement its `allow` commands and, with `pull_requests = true`, `maity gh` ([Letting agents run a repository's checks](runners.md#letting-agents-run-a-repositorys-checks)); opencode gets only the plain commands of the list. Without a grant for a repository, its agents get neither. With its sandbox on, Codex runs every command in that sandbox, listed or not, and gets neither `pull_requests` nor `lead`; without its sandbox, such a grant refuses the start. agy gets no command grant. `check` names what Codex starts without and each agy entry it leaves out, but not an entry with a `*` other than a closing ` *` (such as `npm run test:*`), which agy leaves out without a word.
+- **The service.** Either `sudo maity-runner install`, or a systemd unit of your own for an existing user (`maity-runner unit` prints one). After changing `runner.toml`, restart the service. Running placements are taken over (`running adopted`), not restarted.
+- **Check with the service's `PATH`**, not your shell's. Read the `PATH` the running service actually has: `tr '\0' '\n' < /proc/$(systemctl show maity-runner -p MainPID --value)/environ | grep ^PATH=` (as the service's user). Then run the check with that `PATH`, the `maity-runner` that the service's `ExecStart` names, by its absolute path, and the `--config` that the `ExecStart` passes: `env -i HOME="$HOME" PATH='<the PATH printed above>' /usr/local/bin/maity-runner check --config /etc/maity-runner/runner.toml` for the shipped unit. For a pipx install the `maity-runner` is, for example, `~/.local/bin/maity-runner`, which the service's `PATH` usually lacks. Your login shell may find tools that the service does not.
 
-### What `maity runner check` warnings mean
+### What `maity-runner check` warnings mean
 
 | Warning | Meaning |
 |---|---|
@@ -116,7 +116,7 @@ pull_requests = true
 | `allow '…' is left out for antigravity` | agy does not match command grants the way Claude Code does; such commands run in agy's sandbox like any other. |
 | `the namespaces agy's terminal sandbox needs are refused here, but an AppArmor profile named for agy is loaded` | AppArmor restricts unprivileged user namespaces on this host, and a profile for agy may grant agy its own; the runner cannot verify it without root. On the Ubuntu lab host agy's own sandbox was seen starting under such a profile (tsk-xjy2d5617sar). |
 | `agy's terminal sandbox cannot start on this host: the user namespace's uid_map, gid_map or setgroups write is refused` (an error) | AppArmor refuses the namespace's mapping and nothing lifts that: agy runs commands unsandboxed. With `require_sandbox = true` under `[harness.antigravity]` agy starts are refused (on every host for now, as the `sandbox reported off` row says); unset or `false`, they start and the log says so at every start. Either way it stays an error until the namespaces start for the agents' user; on Ubuntu that is an AppArmor profile named `agy` that allows `userns`, loaded, and the runner restarted ([Antigravity (agy)](runners.md#antigravity-agy)). |
-| `agy's terminal sandbox cannot start on this host: the kernel or a container refuses user namespaces` (an error) | The unshare call itself is refused (a sysctl such as `kernel.unprivileged_userns_clone = 0`, or a container's seccomp): agy runs commands unsandboxed, and starts follow `require_sandbox` as above. A profile for agy does not clear it; allowing unprivileged user namespaces for the agents' user does. |
+| `agy's terminal sandbox cannot start on this host: the kernel or a container refuses user namespaces` (an error) | The unshare call itself is refused (a sysctl such as `kernel.unprivileged_userns_clone = 0`, or a container's seccomp): agy runs commands unsandboxed, and starts follow `require_sandbox` as above. A profile for agy does not clear it; allowing unprivileged user namespaces for the agents' user does, then a restart of the runner. |
 | `sandbox reported off … sandbox_unavailable` | agy's sandbox is reported off until the runner has seen it start, on every host for now, so `require_sandbox = true` under `[harness.antigravity]` refuses agy starts on every host. |
 | `~/.claude/settings.json allows N rule(s) of its own` | Every Claude Code agent the runner starts inherits them; use a user of its own for the runner. |
 | `could not tell whether a user namespace starts inside bubblewrap` | The nesting probe did not answer; it blames nothing. Run it by hand ([Ubuntu: nested user namespaces](runners.md#ubuntu-nested-user-namespaces)). |
@@ -136,6 +136,7 @@ pull_requests = true
 | An OpenCode placement without a model runs OpenCode's own default model. Fixed in maity 0.1.0a16 (#1969: `default_model` used, fails closed); not re-run in the lab yet | both | tsk-kf2kp09d6qew |
 | Coders cannot build the project's dev venv or run its full checks in a placement. Addressed by `[backend.local] clone_venvs` (the runner builds the venvs, Claude Code in the `single` layout; docs/runners.md); not re-run in the lab yet | both | tsk-kshmb8vc92rr |
 | The clone check refuses the empty read-only `.git/config.lock` the Claude sandbox leaves behind. Fixed in maity 0.1.0a16 (#1954); not re-run in the lab yet | both | tsk-estwtzbae972, #1954 |
+| Five OpenCode placements stopped at the plain-clone check with `core.worktree` in their local configurations. The placement configuration now disables automatic snapshot capture. A fresh placement and restart with the updated runner still need a host check. | OpenCode 2.3.0 and 2.4.0 | tsk-27rm0ay2ntnx |
 | A supervised agent shows as offline or away on the team page while its placement runs (green on **Managed agents**) | both | tsk-hv7jbgy75zjt (note nte-w7bwz93q1vnx) |
 | Claude Code without its sandbox as an opt-in where the host cannot allow it | – | tsk-yp2bprwv9whv |
 | `runner check` does not probe the nested user namespace on ssh hosts | ssh backend | tsk-5b5x3k5zvg7x (follow-up) |

@@ -191,7 +191,8 @@ by the substitute that covers.
 
 **Id:** 4a789780-f18f-42fd-b51a-e2aa846eaf2c
 **Type:** decision
-**Status:** active
+**Status:** superseded
+**Superseded by:** dfa74947-71ea-4a17-b4ce-880bb7f7fbe8
 **Evidence:** confirmed
 **Source:** the review of #285 by a reviewer (a delegated decision stalled at a substitute that got 403)
 **Revisit when:** a proposal kind's answer rule depends on more than a scope and `humans_only`
@@ -251,6 +252,57 @@ holds one holds the other.
   never held the card.
 - Gating every takeover call while the coordinator is out: a holder
   could then not answer or object to one that was already open.
+
+## A cover's substitute and return target are checked again at use, by the start's rules
+
+**Id:** dfa74947-71ea-4a17-b4ce-880bb7f7fbe8
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the security team's pass over availability and cover (tsk-2sbdgtpma33j); the choice between the two return outcomes was left to the coder by the card
+**See:** availability.md#a-substitute-is-chosen-by-the-answer-rule-of-a-proposals-kind-not-by-requestsanswer-alone — 4a789780-f18f-42fd-b51a-e2aa846eaf2c — as of 2026-11-30
+**Revisit when:** area routing on card create changes (a held decision on whether it stays, is limited to agents or goes), or a role change gains a wait for running covers it does not have today
+
+`cover.py` has one rule for who cover may hand work to:
+`takes_cards` (active, not a guest, an expert or isolated) and, built on
+it, `may_substitute` (also not an outsider's agent, a proxy or a
+steward). The cover order applies `may_substitute` when a cover starts.
+- Area routing during a cover (`routed`) checks the substitute again at
+  each new card: still in the cover order as it stands now (named by
+  the policy, `may_substitute`) and `may_take_card`. If that fails, the
+  card goes to the covered member, as without cover. Availability is
+  not checked again.
+- The return gives a card back only to a member that `takes_cards`.
+  Otherwise the substitute keeps it (`kept`, `cover` cleared).
+- A request moves only to an entry for which `inbox.may_answer`, the
+  answer route's own test, holds on the request as if it were already
+  handed over. That test includes a proposal kind's own rule, a
+  placement's runner owner and the gate's `held`, not only scope and
+  `humans_only`.
+
+**Reason:** most changes to trust, role, isolation and the policy wait
+for no running cover (only the change to expert does). Before this,
+routing asked only about expert and steward, so a substitute lowered to
+guest, made a proxy, isolated or dropped from the policy still got new
+cards. Requests were checked against a summary of the answer rules that
+missed a kind's own rule, so a substitute could get a request it would
+then answer with `403`. Reusing one rule, and the answer's own test,
+keeps start, use and return from drifting apart.
+
+**Rejected alternatives:**
+- On return, leave a card unassigned when the member takes no cards. The
+  substitute was a valid target when the card moved and has been
+  holding it. Dropping the claim would throw away a lease in progress
+  and leave the work with nobody, which §2.3 already ruled out for a
+  guest or an isolated member.
+- When the substitute is no longer valid, walk the cover order for a new
+  card, as is done for a removed substitute. That would hand work to
+  members the cover never started with, while the card asked for the
+  normal routing. The removed case keeps its walk, which is already in
+  the contract.
+- Checking the substitute's availability at each card too. That would
+  scatter the new cards of one cover across the order on every brief
+  outage of the substitute, while the moved cards stay with it.
 
 ## A cover does not chain; `covering` comes from the items each substitute holds
 

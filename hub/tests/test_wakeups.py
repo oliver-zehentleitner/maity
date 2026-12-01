@@ -258,9 +258,17 @@ def test_a_failed_announcement_holds_nothing(
 # --- the bell and the device codes (point 5) -----------------------------------------------
 
 
+# The fallback a held bell test waits under: far beyond the ring's 0.1 s, so a loaded runner
+# cannot carry the ring past it (2.06 s against 2 s on CI, tsk-ywdwd6w93rx4), and a pause that
+# ends before it was ended by the ring or the event, never by the timer.
+_SLOW_FALLBACK = 30.0
+
+
 def test_a_ring_on_another_replica_wakes_a_held_bell(
-    postgres: Engine, listener: wakeups.Listener
+    postgres: Engine, listener: wakeups.Listener, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(wakeups, "FALLBACK_SECONDS", _SLOW_FALLBACK)
+
     async def hold_and_wait() -> float:
         hold = wakeups.held(postgres, "bell", wait_key="s-1", ring_key="hum-1", poll=0.5)
         try:
@@ -271,17 +279,19 @@ def test_a_ring_on_another_replica_wakes_a_held_bell(
                     wakeups.ring(conn, "bell", "hum-1")
 
             threading.Timer(0.1, other_replica).start()
-            await hold.pause(5)
+            await hold.pause(_SLOW_FALLBACK)
             return time.monotonic() - began
         finally:
             hold.close()
 
-    assert asyncio.run(hold_and_wait()) < wakeups.FALLBACK_SECONDS  # the ring, not the fallback
+    assert asyncio.run(hold_and_wait()) < _SLOW_FALLBACK  # the ring, not the fallback
 
 
 def test_an_event_in_its_projects_wakes_a_held_bell(
-    postgres: Engine, listener: wakeups.Listener
+    postgres: Engine, listener: wakeups.Listener, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(wakeups, "FALLBACK_SECONDS", _SLOW_FALLBACK)
+
     async def hold_and_wait() -> float:
         hold = wakeups.held(
             postgres,
@@ -294,12 +304,12 @@ def test_an_event_in_its_projects_wakes_a_held_bell(
         try:
             began = time.monotonic()
             threading.Timer(0.1, _notify, args=(postgres, "prj-bell:9")).start()
-            await hold.pause(5)
+            await hold.pause(_SLOW_FALLBACK)
             return time.monotonic() - began
         finally:
             hold.close()
 
-    assert asyncio.run(hold_and_wait()) < wakeups.FALLBACK_SECONDS
+    assert asyncio.run(hold_and_wait()) < _SLOW_FALLBACK  # the event, not the fallback
 
 
 def test_a_ring_names_only_a_hash_and_comes_at_commit(postgres: Engine) -> None:
@@ -440,10 +450,10 @@ def test_only_ids_go_through_the_channel_and_at_commit(postgres: Engine) -> None
     github_app._tokens[("app-1", 7)] = ("a secret token", time.time() + 3000)
     with psycopg.connect(_url(postgres).replace("+psycopg", ""), autocommit=True) as watch:
         watch.execute(f"LISTEN {wakeups.FORGET}")
-        with pytest.raises(RuntimeError, match="abort"), postgres.begin() as conn:
+        with pytest.raises(RuntimeError, match="abort"), events.transaction(postgres) as conn:
             wakeups.forget_token_everywhere(conn, app, 9)  # type: ignore[arg-type]
             raise RuntimeError("abort")
-        with postgres.begin() as conn:
+        with events.transaction(postgres) as conn:
             wakeups.forget_token_everywhere(conn, app, 7)  # type: ignore[arg-type]
         payloads = [n.payload for n in watch.notifies(timeout=2, stop_after=2)]
     assert payloads == ["token:app-1:7"]
@@ -459,6 +469,23 @@ def test_elsewhere_the_token_goes_and_nothing_is_announced(migrated: Engine) -> 
     if migrated.dialect.name == "postgresql":
         pytest.skip("PostgreSQL announces")
     github_app._tokens[("app-1", 7)] = ("a token", time.time() + 3000)
-    with migrated.begin() as conn:
+    with events.transaction(migrated) as conn:
         wakeups.forget_token_everywhere(conn, SimpleNamespace(app_id="app-1"), 7)  # type: ignore[arg-type]
     assert ("app-1", 7) not in github_app._tokens
+
+
+@pytest.mark.parametrize("forget", ["repository", "token"])
+def test_a_forget_on_a_plain_begin_raises_and_forgets_nothing(
+    migrated: Engine, monkeypatch: pytest.MonkeyPatch, forget: str
+) -> None:
+    """Review A2595 P3-1: the second forget runs only after an `events.transaction` commits, so a
+    forget on a plain `engine.begin()` fails loudly instead of forgetting only before it."""
+    forgotten: list[object] = []
+    monkeypatch.setattr(ktw.CACHE, "forget", forgotten.append)
+    monkeypatch.setattr(github_app, "forget_token", lambda *ids: forgotten.append(ids))
+    with pytest.raises(RuntimeError, match="outside events.transaction"), migrated.begin() as conn:
+        if forget == "repository":
+            wakeups.forget_repository_everywhere(conn, "prj-x")
+        else:
+            wakeups.forget_token_everywhere(conn, SimpleNamespace(app_id="app-1"), 7)  # type: ignore[arg-type]
+    assert forgotten == []

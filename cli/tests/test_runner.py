@@ -14,10 +14,12 @@ from typing import Any
 import fakehub
 import pytest
 from conftest import fake_opencode, posix
+from maity_runner import adapters, capabilities, commands, config, tools, workspace
+from maity_runner import cli as runner_cli
+from maity_runner.asuser import RUNNER, AsUser
 
 from maity import cli, state
-from maity.runner import adapters, capabilities, commands, config, tools, workspace
-from maity.runner.asuser import RUNNER, AsUser
+from maity.runner import internal
 
 MINIMAL = """\
 [hub]
@@ -436,7 +438,7 @@ def mode(path: Path) -> int:
 def test_pair_without_configuration_writes_one_and_never_prints_the_credential(
     home: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    code = cli.main(["runner", "pair", pair_url(fake), "--code", fakehub.PAIR_CODE])
+    code = runner_cli.main(["pair", pair_url(fake), "--code", fakehub.PAIR_CODE])
     assert code == 0
     out = capsys.readouterr()
     assert fakehub.SECRET not in out.out + out.err
@@ -462,7 +464,7 @@ def test_pair_refuses_a_hub_url_off_the_pair_host(
     home: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake.hub_header = "https://evil.example"
-    code = cli.main(["runner", "pair", pair_url(fake), "--code", fakehub.PAIR_CODE])
+    code = runner_cli.main(["pair", pair_url(fake), "--code", fakehub.PAIR_CODE])
     assert code == cli.EXIT_ERROR
     assert "nothing was stored" in capsys.readouterr().err
     assert not (home / ".config").exists() and not (home / ".local").exists()
@@ -474,7 +476,7 @@ def test_pair_reads_the_code_from_stdin(
     import io
 
     monkeypatch.setattr(sys, "stdin", io.StringIO(fakehub.PAIR_CODE + "\n"))
-    assert cli.main(["runner", "pair", pair_url(fake), "--code-file", "-"]) == 0
+    assert runner_cli.main(["pair", pair_url(fake), "--code-file", "-"]) == 0
 
 
 def test_pair_uses_the_configured_state_dir(
@@ -482,8 +484,8 @@ def test_pair_uses_the_configured_state_dir(
 ) -> None:
     path = tmp_path / "runner.toml"
     path.write_text(MINIMAL.format(url=fake.url, state_dir=tmp_path / "st"))
-    code = cli.main(
-        ["runner", "pair", pair_url(fake), "--code", fakehub.PAIR_CODE, "--config", str(path)]
+    code = runner_cli.main(
+        ["pair", pair_url(fake), "--code", fakehub.PAIR_CODE, "--config", str(path)]
     )
     assert code == 0
     assert (tmp_path / "st" / "credential").read_text() == fakehub.RUNNER_CREDENTIAL
@@ -495,8 +497,8 @@ def test_pair_refuses_a_configuration_for_another_hub(
 ) -> None:
     path = tmp_path / "runner.toml"
     path.write_text(MINIMAL.format(url="https://other.example", state_dir=tmp_path / "st"))
-    code = cli.main(
-        ["runner", "pair", pair_url(fake), "--code", fakehub.PAIR_CODE, "--config", str(path)]
+    code = runner_cli.main(
+        ["pair", pair_url(fake), "--code", fakehub.PAIR_CODE, "--config", str(path)]
     )
     assert code == cli.EXIT_USAGE
     assert "--config" in capsys.readouterr().err
@@ -509,15 +511,15 @@ def test_pair_refuses_an_existing_credential(
     path = tmp_path / "runner.toml"
     path.write_text(MINIMAL.format(url=fake.url, state_dir=tmp_path / "st"))
     state.write_credential(tmp_path / "st", state.Secret(fakehub.RUNNER_CREDENTIAL))
-    code = cli.main(
-        ["runner", "pair", pair_url(fake), "--code", fakehub.PAIR_CODE, "--config", str(path)]
+    code = runner_cli.main(
+        ["pair", pair_url(fake), "--code", fakehub.PAIR_CODE, "--config", str(path)]
     )
     assert code == cli.EXIT_USAGE
     assert not fake.pair_used
 
 
 def test_wrong_code_writes_nothing(home: Path, fake: fakehub.FakeHub) -> None:
-    code = cli.main(["runner", "pair", pair_url(fake), "--code", "AAAA-BBBB-CCCC"])
+    code = runner_cli.main(["pair", pair_url(fake), "--code", "AAAA-BBBB-CCCC"])
     assert code == cli.EXIT_ERROR
     assert not (home / ".config").exists()
     assert not (home / ".local").exists()
@@ -541,7 +543,7 @@ def test_pair_token_accepts_both_forms() -> None:
 
 
 def test_pair_refuses_plain_http_off_loopback(home: Path) -> None:
-    assert cli.main(["runner", "pair", "http://hub.example/r/x", "--code", "c"]) == cli.EXIT_ERROR
+    assert runner_cli.main(["pair", "http://hub.example/r/x", "--code", "c"]) == cli.EXIT_ERROR
 
 
 def test_pair_accepts_a_config_directory_the_operator_made(
@@ -550,7 +552,7 @@ def test_pair_accepts_a_config_directory_the_operator_made(
     directory = home / ".config" / "maity-runner"
     directory.mkdir(parents=True)
     directory.chmod(0o775)  # noqa: S103 - an operator's directory, no secret in it
-    assert cli.main(["runner", "pair", pair_url(fake), "--code", fakehub.PAIR_CODE]) == 0
+    assert runner_cli.main(["pair", pair_url(fake), "--code", fakehub.PAIR_CODE]) == 0
     assert mode(directory / "runner.toml") == 0o600 and mode(directory) == 0o775
 
 
@@ -561,8 +563,8 @@ def test_pair_refuses_a_loose_state_dir_before_sending(
     path.write_text(MINIMAL.format(url=fake.url, state_dir=tmp_path / "st"))
     (tmp_path / "st").mkdir(mode=0o775)
     (tmp_path / "st").chmod(0o775)  # noqa: S103 - the loose mode is the point
-    code = cli.main(
-        ["runner", "pair", pair_url(fake), "--code", fakehub.PAIR_CODE, "--config", str(path)]
+    code = runner_cli.main(
+        ["pair", pair_url(fake), "--code", fakehub.PAIR_CODE, "--config", str(path)]
     )
     assert code == cli.EXIT_USAGE
     err = capsys.readouterr().err
@@ -579,8 +581,8 @@ def test_pair_refuses_a_state_dir_it_cannot_create(
     path = tmp_path / "runner.toml"
     path.write_text(MINIMAL.format(url=fake.url, state_dir=locked / "st"))
     try:
-        code = cli.main(
-            ["runner", "pair", pair_url(fake), "--code", fakehub.PAIR_CODE, "--config", str(path)]
+        code = runner_cli.main(
+            ["pair", pair_url(fake), "--code", fakehub.PAIR_CODE, "--config", str(path)]
         )
     finally:
         locked.chmod(0o700)
@@ -597,7 +599,7 @@ def test_a_config_that_cannot_be_written_keeps_the_credential(
         raise PermissionError(13, "Permission denied")
 
     monkeypatch.setattr(state, "write_file", fail)
-    code = cli.main(["runner", "pair", pair_url(fake), "--code", fakehub.PAIR_CODE])
+    code = runner_cli.main(["pair", pair_url(fake), "--code", fakehub.PAIR_CODE])
     assert code == cli.EXIT_ERROR
     credential = home / ".local" / "state" / "maity-runner" / "credential"
     assert credential.read_text() == fakehub.RUNNER_CREDENTIAL
@@ -618,8 +620,8 @@ def paired(tmp_path: Path, home: Path, fake: fakehub.FakeHub) -> Path:
     )
     path.chmod(0o644)  # whatever the umask: the operator's file, writable by them only
     assert (
-        cli.main(
-            ["runner", "pair", pair_url(fake), "--code", fakehub.PAIR_CODE, "--config", str(path)]
+        runner_cli.main(
+            ["pair", pair_url(fake), "--code", fakehub.PAIR_CODE, "--config", str(path)]
         )
         == 0
     )
@@ -648,7 +650,7 @@ def test_check_passes_on_a_paired_runner(
     fake_tool(bin_dir, "tmux")
     fake_tool(bin_dir, "maity")
     capsys.readouterr()
-    code = cli.main(["runner", "check", "--config", str(paired)])
+    code = runner_cli.main(["check", "--config", str(paired)])
     out = lines(capsys)
     assert code == 0, out
     assert all(line.startswith("ok") for line in out), out
@@ -660,7 +662,7 @@ def test_check_reports_every_problem_and_exits_1(
 ) -> None:
     paired.write_text(paired.read_text() + '\n[harness.codex]\nbinary = "codex-missing"\n')
     capsys.readouterr()
-    assert cli.main(["runner", "check", "--config", str(paired), "--offline"]) == 1
+    assert runner_cli.main(["check", "--config", str(paired), "--offline"]) == 1
     out = lines(capsys)
     assert any(line.startswith("error  tmux is not installed") for line in out)
     assert any("codex-missing" in line and line.startswith("error") for line in out)
@@ -674,7 +676,7 @@ def test_check_finds_the_harness_and_its_version(
     fake_tool(bin_dir, "codex", "codex-cli 0.40.0")
     paired.write_text(paired.read_text() + "\n[harness.codex]\n")
     capsys.readouterr()
-    assert cli.main(["runner", "check", "--config", str(paired), "--offline"]) == 0
+    assert runner_cli.main(["check", "--config", str(paired), "--offline"]) == 0
     assert any("(0.40.0)" in line for line in lines(capsys))
 
 
@@ -689,7 +691,7 @@ def test_check_finds_opencode_and_its_version(
     fake_opencode(bin_dir / "opencode", "0.5.3")
     paired.write_text(paired.read_text() + '\n[harness.opencode]\nmodels = ["xai/grok"]\n')
     capsys.readouterr()
-    assert cli.main(["runner", "check", "--config", str(paired), "--offline"]) == 0
+    assert runner_cli.main(["check", "--config", str(paired), "--offline"]) == 0
     out = lines(capsys)
     assert any("opencode" in line and "(0.5.3)" in line for line in out), out
     assert not any(line.startswith("error") for line in out), out
@@ -708,7 +710,7 @@ def test_check_warns_opencode_is_unsandboxed_under_single_layout(
     fake_opencode(bin_dir / "opencode", "0.5.3")
     paired.write_text(paired.read_text() + '\n[harness.opencode]\nmodels = ["xai/grok"]\n')
     capsys.readouterr()
-    assert cli.main(["runner", "check", "--config", str(paired), "--offline"]) == 0
+    assert runner_cli.main(["check", "--config", str(paired), "--offline"]) == 0
     out = lines(capsys)
     assert any(
         line.startswith("ok") and "harness opencode" in line and "(0.5.3)" in line for line in out
@@ -848,7 +850,7 @@ def test_check_warns_about_inherited_claude_settings(
         + '\n[harness.claude-code]\n\n[git]\nname = "Your Team"\nemail = "team@example.org"\n'
     )
     capsys.readouterr()
-    assert cli.main(["runner", "check", "--config", str(paired), "--offline"]) == 0
+    assert runner_cli.main(["check", "--config", str(paired), "--offline"]) == 0
     warnings = [line for line in lines(capsys) if line.startswith("warn")]
     assert len(warnings) == 2, warnings
 
@@ -858,7 +860,7 @@ def test_check_says_the_worktree_guard_is_configured_and_names_a_leftover(
 ) -> None:
     """`check` says what the runner's settings configure, not that it was seen working, and
     names a recorded clone that holds a worktree; it removes nothing."""
-    from maity.runner import workspace
+    from maity_runner import workspace
 
     fake_tool(bin_dir, "tmux")
     fake_tool(bin_dir, "maity")
@@ -870,7 +872,7 @@ def test_check_says_the_worktree_guard_is_configured_and_names_a_leftover(
     (clone / ".claude" / "worktrees" / "agent-x").mkdir(parents=True)
     workspace.record(tmp_path / "st", workspace.Workspace(clone, "prj-1", "agent-3"), "a", "p")
     capsys.readouterr()
-    assert cli.main(["runner", "check", "--config", str(paired), "--offline"]) == 0  # no block
+    assert runner_cli.main(["check", "--config", str(paired), "--offline"]) == 0  # no block
     out = lines(capsys)
     assert f"ok     {commands.WORKTREES_OFF}" in out, out
     assert "not confirmed on this Claude Code version" in commands.WORKTREES_OFF
@@ -968,7 +970,7 @@ def test_check_tells_a_registered_worktree_from_a_leftover_directory(
     """A registration stops maity's git; the start clears it only when its working tree is
     under `.claude/worktrees/` (worktree.registrations), else a person removes it. A bare
     directory there does not stop git. A link as `.claude` counts as none. Read-only."""
-    from maity.runner import workspace
+    from maity_runner import workspace
 
     cfg = dataclasses.replace(parse(minimal()), state_dir=tmp_path / "st")
     clone = tmp_path / "ws" / "prj-1" / "agent-3"
@@ -1006,7 +1008,7 @@ def test_check_warns_when_claude_code_is_not_the_checked_version(
     fake_tool(bin_dir, "socat")
     paired.write_text(paired.read_text() + "\n[harness.claude-code]\n")
     capsys.readouterr()
-    assert cli.main(["runner", "check", "--config", str(paired), "--offline"]) == 0  # no block
+    assert runner_cli.main(["check", "--config", str(paired), "--offline"]) == 0  # no block
     checked = capabilities.CHECKED["claude-code"]
     found = [line for line in lines(capsys) if f"sandbox was checked with {checked}" in line]
     assert bool(found) is warned, found
@@ -1034,7 +1036,7 @@ def test_check_only_notes_a_newer_claude_code_the_operator_chose(
     fake_tool(bin_dir, "socat")
     paired.write_text(paired.read_text() + f'\n[harness.claude-code]\ntrack = "{track}"\n')
     capsys.readouterr()
-    assert cli.main(["runner", "check", "--config", str(paired), "--offline"]) == 0
+    assert runner_cli.main(["check", "--config", str(paired), "--offline"]) == 0
     found = [line for line in lines(capsys) if "2.1.325" in line and version in line]
     assert len(found) == 1 and found[0].startswith(level), found
     if level == "note":
@@ -1068,7 +1070,7 @@ def test_check_requires_the_sandbox_when_configured(
     fake_tool(bin_dir, "claude", "2.1.308")
     paired.write_text(paired.read_text() + "\n[harness.claude-code]\nrequire_sandbox = true\n")
     capsys.readouterr()
-    assert cli.main(["runner", "check", "--config", str(paired), "--offline"]) == 1
+    assert runner_cli.main(["check", "--config", str(paired), "--offline"]) == 1
     assert any("no OS sandbox" in line and line.startswith("error") for line in lines(capsys))
 
 
@@ -1088,7 +1090,7 @@ def test_check_refuses_a_required_sandbox_on_a_claude_code_older_than_its_hook_p
     fake_tool(bin_dir, "claude", f"{version} (Claude Code)")
     paired.write_text(paired.read_text() + "\n[harness.claude-code]\nrequire_sandbox = true\n")
     capsys.readouterr()
-    assert cli.main(["runner", "check", "--config", str(paired), "--offline"]) == code
+    assert runner_cli.main(["check", "--config", str(paired), "--offline"]) == code
     said = [line for line in lines(capsys) if "is older than 2.1.295 or unknown" in line]
     assert [line.split()[0] for line in said] == (["error"] if code else [])
 
@@ -1124,7 +1126,7 @@ def test_check_names_claude_codes_sandbox_for_the_platform(
     paired.write_text(paired.read_text() + "\n[harness.claude-code]\nrequire_sandbox = true\n")
     monkeypatch.setattr(sys, "platform", platform)
     capsys.readouterr()
-    assert cli.main(["runner", "check", "--config", str(paired), "--offline"]) == code
+    assert runner_cli.main(["check", "--config", str(paired), "--offline"]) == code
     found = [line for line in lines(capsys) if "sandbox" in line and "checked" not in line]
     assert found == [said], found
 
@@ -1167,7 +1169,7 @@ def test_check_starts_a_nested_user_namespace_inside_bubblewrap(
     bwrap.chmod(0o755)
     paired.write_text(paired.read_text() + "\n[harness.claude-code]\n")
     capsys.readouterr()
-    assert cli.main(["runner", "check", "--config", str(paired), "--offline"]) == code
+    assert runner_cli.main(["check", "--config", str(paired), "--offline"]) == code
     said = [line for line in lines(capsys) if "inside bubblewrap" in line]
     assert [line.split()[0] for line in said] == [level], said
     if level == "error":
@@ -1183,7 +1185,7 @@ def test_the_nested_probe_runs_with_the_agents_path_not_the_runners(
 ) -> None:
     """The runner's own PATH may hold other tools, or none: the probe looks every command up
     on the agents' PATH, starts it by its absolute path and passes that PATH on."""
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     agents = tmp_path / "agents-bin"
     agents.mkdir()
@@ -1205,8 +1207,8 @@ def test_the_nested_probe_names_missing_tools_and_cannot_tell_on_a_launch_error(
     is `inconclusive`, never `refused`."""
     import subprocess
 
-    from maity.runner import capabilities
-    from maity.runner.asuser import AsUser
+    from maity_runner import capabilities
+    from maity_runner.asuser import AsUser
 
     path = str(bin_dir)
     found = capabilities.claude_nested_userns(path)
@@ -1245,7 +1247,7 @@ def test_check_runs_no_bubblewrap_probe_under_seatbelt(
     paired.write_text(paired.read_text() + "\n[harness.claude-code]\n")
     monkeypatch.setattr(sys, "platform", "darwin")
     capsys.readouterr()
-    assert cli.main(["runner", "check", "--config", str(paired), "--offline"]) == 0
+    assert runner_cli.main(["check", "--config", str(paired), "--offline"]) == 0
     assert not any("inside bubblewrap" in line for line in lines(capsys))
     assert not (bin_dir / "bwrap.ran").exists()
 
@@ -1293,7 +1295,7 @@ def test_the_seccomp_preflight_reads_the_machine_and_the_kernels_seccomp(
     `inconclusive`, never `ok`."""
     import platform
 
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     proc = tmp_path / "status"
     if status is not None:
@@ -1314,8 +1316,8 @@ def test_the_seccomp_preflight_asks_the_agents_side_in_one_call(
     a call that fails is `inconclusive`."""
     import subprocess
 
-    from maity.runner import capabilities
-    from maity.runner.asuser import AsUser
+    from maity_runner import capabilities
+    from maity_runner.asuser import AsUser
 
     calls: list[list[str]] = []
     answer = {"code": 0, "out": "aarch64\n6.12.0\n" + FILTERING}
@@ -1339,7 +1341,7 @@ def test_the_agents_side_status_read_replaces_bytes_outside_ascii(tmp_path: Path
     with bytes that are no UTF-8 leaves the keys readable, never an exception."""
     import subprocess
 
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     status = tmp_path / "status"
     status.write_bytes(b"Name:\tc\xc3\xa4t\xff\nSeccomp:\t0\nSeccomp_filters:\t0\n")
@@ -1369,7 +1371,7 @@ def test_check_reports_the_seccomp_preflight_under_bubblewrap(
     code: int,
 ) -> None:
     """Every answer but `ok` is an error, as the supervisor refuses the start on it."""
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     answers = {
         "ok": capabilities.ClaudeSeccomp("ok", "x64"),
@@ -1384,7 +1386,7 @@ def test_check_reports_the_seccomp_preflight_under_bubblewrap(
     paired.write_text(paired.read_text() + "\n[harness.claude-code]\n")
     monkeypatch.setattr(sys, "platform", "linux")
     capsys.readouterr()
-    assert cli.main(["runner", "check", "--config", str(paired), "--offline"]) == code
+    assert runner_cli.main(["check", "--config", str(paired), "--offline"]) == code
     said = marked(capsys, "seccomp")
     assert [line.split()[0] for line in said] == [level], said
     if outcome == "ok":
@@ -1424,9 +1426,8 @@ def test_the_socket_probe_reads_the_runtimes_lines_and_fails_closed_otherwise(
     import subprocess
 
     from conftest import REAL_SOCKET_PROBE
-
-    from maity.runner import capabilities
-    from maity.runner.asuser import AsUser
+    from maity_runner import capabilities
+    from maity_runner.asuser import AsUser
 
     calls: list[tuple[list[str], dict[str, str]]] = []
 
@@ -1471,7 +1472,7 @@ def test_check_runs_the_socket_probe_after_an_ok_preflight(
 ) -> None:
     """Under bubblewrap with an `ok` preflight, `check` runs the probe with the probed binary
     and the agents' PATH; anything but `ok` is an error."""
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     asked: list[tuple[str, str]] = []
 
@@ -1489,7 +1490,7 @@ def test_check_runs_the_socket_probe_after_an_ok_preflight(
     paired.write_text(paired.read_text() + "\n[harness.claude-code]\n")
     monkeypatch.setattr(sys, "platform", "linux")
     capsys.readouterr()
-    assert cli.main(["runner", "check", "--config", str(paired), "--offline"]) == code
+    assert runner_cli.main(["check", "--config", str(paired), "--offline"]) == code
     assert [binary for binary, _ in asked] == [str(bin_dir / "claude")]
     said = marked(capsys, "probe run")
     assert [line.split()[0] for line in said] == [level], said
@@ -1498,7 +1499,7 @@ def test_check_runs_the_socket_probe_after_an_ok_preflight(
 def test_check_runs_no_socket_probe_when_the_preflight_refuses(
     paired: Path, bin_dir: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     def probe(*args: object) -> object:
         raise AssertionError("not asked")
@@ -1514,7 +1515,7 @@ def test_check_runs_no_socket_probe_when_the_preflight_refuses(
     fake_tool(bin_dir, "claude", "2.1.325")
     paired.write_text(paired.read_text() + "\n[harness.claude-code]\n")
     monkeypatch.setattr(sys, "platform", "linux")
-    assert cli.main(["runner", "check", "--config", str(paired), "--offline"]) == 1
+    assert runner_cli.main(["check", "--config", str(paired), "--offline"]) == 1
 
 
 @pytest.mark.parametrize(
@@ -1536,7 +1537,7 @@ def test_check_reports_unix_socket_settings_in_the_agents_user_settings(
     why: str | None,
 ) -> None:
     """Every start refuses on them, so `check` names them as an error; a clean file is ok."""
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     monkeypatch.setattr(
         capabilities, "claude_seccomp", lambda as_user: capabilities.ClaudeSeccomp("ok", "x64")
@@ -1550,7 +1551,7 @@ def test_check_reports_unix_socket_settings_in_the_agents_user_settings(
     user.write_text(text)
     monkeypatch.setattr(sys, "platform", "linux")
     capsys.readouterr()
-    assert cli.main(["runner", "check", "--config", str(paired), "--offline"]) == (
+    assert runner_cli.main(["check", "--config", str(paired), "--offline"]) == (
         0 if why is None else 1
     )
     said = marked(capsys, "Unix socket setting")
@@ -1566,7 +1567,7 @@ def test_check_reports_a_unix_socket_setting_in_the_managed_settings(
 ) -> None:
     """The managed settings win over the placement's file, so a socket key there is an error
     as well, naming the managed file."""
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     monkeypatch.setattr(
         capabilities, "claude_seccomp", lambda as_user: capabilities.ClaudeSeccomp("ok", "x64")
@@ -1580,7 +1581,7 @@ def test_check_reports_a_unix_socket_setting_in_the_managed_settings(
     managed.write_text('{"sandbox": {"network": {"allowUnixSockets": ["/x"]}}}')
     monkeypatch.setattr(sys, "platform", "linux")
     capsys.readouterr()
-    assert cli.main(["runner", "check", "--config", str(paired), "--offline"]) == 1
+    assert runner_cli.main(["check", "--config", str(paired), "--offline"]) == 1
     said = marked(capsys, "Unix socket setting")
     assert [s.split()[0] for s in said] == ["error"], said
     assert str(managed) in said[0] and "sets sandbox.network.allowUnixSockets" in said[0]
@@ -1591,8 +1592,9 @@ def test_check_keeps_the_passed_probe_version_and_warns_on_another(
 ) -> None:
     """A passing probe keeps the installed version for the target in the state directory; a
     failing one forgets it and says, as an error, what a start will warn about."""
+    from maity_runner import capabilities
+
     from maity import state
-    from maity.runner import capabilities
 
     answer = {"outcome": "ok"}
     monkeypatch.setattr(
@@ -1613,13 +1615,13 @@ def test_check_keeps_the_passed_probe_version_and_warns_on_another(
     # compared, so no line about the probe's version and exit 0.
     state.save_state(state_dir, {"local": "2.1.324"}, name=capabilities.PROBE_FILE)
     capsys.readouterr()
-    assert cli.main(["runner", "check", "--config", str(paired), "--offline"]) == 0
+    assert runner_cli.main(["check", "--config", str(paired), "--offline"]) == 0
     assert marked(capsys, "probe last passed") == []
     found = state.load_state(state_dir, name=capabilities.PROBE_FILE)
     assert found == {"local": "2.1.325"}
     answer["outcome"] = "inconclusive"
     capsys.readouterr()
-    assert cli.main(["runner", "check", "--config", str(paired), "--offline"]) == 1
+    assert runner_cli.main(["check", "--config", str(paired), "--offline"]) == 1
     assert state.load_state(state_dir, name=capabilities.PROBE_FILE) == {}
     said = marked(capsys, "probe has not passed")
     assert [s.split()[0] for s in said] == ["error"], said
@@ -1630,7 +1632,7 @@ def test_check_keeps_the_passed_probe_version_and_warns_on_another(
         "claude_seccomp",
         lambda as_user: capabilities.ClaudeSeccomp("no_seccomp", "x64", "no Seccomp line"),
     )
-    assert cli.main(["runner", "check", "--config", str(paired), "--offline"]) == 1
+    assert runner_cli.main(["check", "--config", str(paired), "--offline"]) == 1
     said = marked(capsys, "probe last passed with 2.1.324, installed 2.1.325")
     assert [s.split()[0] for s in said] == ["error"], said
     assert state.load_state(state_dir, name=capabilities.PROBE_FILE) == {"local": "2.1.324"}
@@ -1643,8 +1645,9 @@ def test_check_reads_the_settings_before_it_runs_and_keeps_the_probe(
     """Locally as on a host: the hook and socket settings come first, and the headless probe
     runs, and its pass is kept, only while they are clean; otherwise an older pass is
     forgotten and the stale-version error follows."""
+    from maity_runner import capabilities, commands
+
     from maity import state
-    from maity.runner import capabilities, commands
 
     order: list[str] = []
     monkeypatch.setattr(capabilities, "claude_sandbox_tools", lambda: ("bwrap", "socat"))
@@ -1697,7 +1700,7 @@ def test_check_reads_the_settings_before_it_runs_and_keeps_the_probe(
 def test_check_runs_no_seccomp_preflight_under_seatbelt(
     paired: Path, bin_dir: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     def preflight(as_user: object) -> object:
         raise AssertionError("not asked")
@@ -1710,7 +1713,7 @@ def test_check_runs_no_seccomp_preflight_under_seatbelt(
     paired.write_text(paired.read_text() + "\n[harness.claude-code]\n")
     monkeypatch.setattr(sys, "platform", "darwin")
     capsys.readouterr()
-    assert cli.main(["runner", "check", "--config", str(paired), "--offline"]) == 0
+    assert runner_cli.main(["check", "--config", str(paired), "--offline"]) == 0
     assert marked(capsys, "seccomp") == []
 
 
@@ -1721,7 +1724,7 @@ def test_check_refuses_a_loose_state_dir(
     fake_tool(bin_dir, "maity")
     os.chmod(tmp_path / "st", 0o755)  # noqa: S103 - the loose mode is the point
     capsys.readouterr()
-    assert cli.main(["runner", "check", "--config", str(paired), "--offline"]) == 1
+    assert runner_cli.main(["check", "--config", str(paired), "--offline"]) == 1
     assert any("chmod 700" in line for line in lines(capsys))
 
 
@@ -1732,7 +1735,7 @@ def test_check_warns_about_a_config_others_can_change(
     fake_tool(bin_dir, "maity")
     paired.chmod(0o664)
     capsys.readouterr()
-    assert cli.main(["runner", "check", "--config", str(paired), "--offline"]) == 0
+    assert runner_cli.main(["check", "--config", str(paired), "--offline"]) == 0
     assert any("chmod go-w" in line and line.startswith("warn") for line in lines(capsys))
 
 
@@ -1741,14 +1744,14 @@ def test_check_lists_configuration_problems(
 ) -> None:
     path = tmp_path / "runner.toml"
     path.write_text('[hub]\nurl = "https://h"\ntypo = 1\n')
-    assert cli.main(["runner", "check", "--config", str(path)]) == 1
+    assert runner_cli.main(["check", "--config", str(path)]) == 1
     out = lines(capsys)
     assert "error  hub.typo: unknown key" in out
     assert "error  limits: required" in out
 
 
 def test_check_explain_names_every_default(capsys: pytest.CaptureFixture[str]) -> None:
-    assert cli.main(["runner", "check", "--explain"]) == 0
+    assert runner_cli.main(["check", "--explain"]) == 0
     out = capsys.readouterr().out
     for key in ("stop_grace_max", "log_keep_bytes", "tmux_socket", "agent_path", "workspaces"):
         assert key in out
@@ -1767,7 +1770,7 @@ def test_missing_default_config_names_the_services(
     # tsk-2k0jcaxfd0ja: on a host set up by `maity runner install`, `maity runner tools` or
     # `check` without --config looked for ~/.config/... and said only "no such file". With the
     # service's file there, the message names it and how to pass it; it is never read instead.
-    from maity.runner import install
+    from maity_runner import install
 
     assert config.SERVICE_PATH == install.CONFIG
     service = tmp_path / "etc-runner.toml"
@@ -1781,7 +1784,7 @@ def test_missing_default_config_names_the_services(
     with pytest.raises(config.ConfigError) as named:
         config.load(config.path_of(None))
     assert named.value.problems[0].endswith(
-        f"; the service of `maity runner install` reads {service}: pass --config {service}, "
+        f"; the service of `maity-runner install` reads {service}: pass --config {service}, "
         "as its user (sudo -u maity-runner -H)"
     )
     # A path given by hand is the person's: its absence is said plainly.
@@ -1882,7 +1885,7 @@ def test_check_names_the_sessions_shell_and_refuses_one_that_runs_no_command(
 ) -> None:
     """tsk-fjq2k0sx1n3r: the sessions' SHELL is named, and one that is or links to nologin or
     false is an error, here and on an ssh host."""
-    from maity.runner import tmux
+    from maity_runner import tmux
 
     shell = tmux.BASH if os.access(tmux.BASH, os.X_OK) else tmux.SH
     report = commands.Report()
@@ -1967,8 +1970,9 @@ def test_check_looks_at_the_agents_side_as_the_agents_user(
     """agent_user layout (reviews A2159/A2160 of #2125): the runner's own user may not enter
     the agents' home, so the gh login, the granted programs and the agent_path entries are
     looked up as the agents' user (sudo), never with pathlib as the runner."""
+    from maity_runner import capabilities
+
     from maity import proc
-    from maity.runner import capabilities
 
     local = {"layout": "agent_user", "agent_user": "agents", "agent_path": "/home/agents/bin"}
     raw = dict(GRANT_RAW, backend={"kind": "local", "local": local})
@@ -2282,7 +2286,7 @@ def test_a_nul_in_the_git_email_fails_when_the_file_is_loaded(tmp_path: Path) ->
     "argv",
     [["scratchop", "remove", "--under", "/", "/maity/.scratch/plc-0003"],
      ["limitread", "--under", "/", "/etc/hostname"], ["trust", "/h", "/c"], ["status"],
-     ["gc"], ["check"]],
+     ["gc"], ["check"], ["codexd", "end-updater", "/r", "/r/h"]],
 )  # fmt: skip
 def test_the_runner_commands_are_refused_in_a_placed_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
@@ -2296,6 +2300,42 @@ def test_the_runner_commands_are_refused_in_a_placed_session(
     assert cli.main(["runner", *argv]) == cli.EXIT_REFUSED
     assert "does not run for a placed agent" in capsys.readouterr().err
     assert called == []
+
+
+@pytest.mark.parametrize("placement", ["plc-0003", ""])
+@pytest.mark.parametrize("argv", [["status"], ["gc"], ["check"], ["serve"]])
+def test_maity_runner_is_refused_in_a_placed_session(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    placement: str, argv: list[str],
+) -> None:  # fmt: skip
+    """`maity-runner` is the operator's command: under `MAITY_PLACEMENT`, even empty, it
+    refuses every command before its handler runs."""
+    monkeypatch.setenv("MAITY_PLACEMENT", placement)
+    called: list[str] = []
+
+    def reached(args: object) -> int:
+        called.append("handler")
+        return 0
+
+    for name in ("cmd_check", "cmd_status", "cmd_serve"):
+        monkeypatch.setattr(commands, name, reached)
+    assert runner_cli.main(argv) == cli.EXIT_REFUSED
+    assert "does not run for a placed agent" in capsys.readouterr().err
+    assert called == []
+
+
+@pytest.mark.parametrize("name", internal.MOVED)
+def test_the_operator_commands_through_maity_name_the_runner_package(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    """`maity runner <command>` for an operator command says where it went, with any old
+    arguments, and `serve` exits 78, which the runner's unit does not restart."""
+    monkeypatch.delenv("MAITY_PLACEMENT", raising=False)
+    code = cli.main(["runner", name, "--config", "/etc/maity-runner/runner.toml", "x"])
+    assert code == (78 if name == "serve" else cli.EXIT_REFUSED)
+    err = capsys.readouterr().err
+    assert "moved to the maity-runner package" in err
+    assert "pipx install maity-runner" in err and f"maity-runner {name}" in err
 
 
 IN_SESSION_ARGV = {
@@ -2333,7 +2373,7 @@ def test_only_what_runs_in_a_placed_session_gets_past_the_refusal(
     own = _runner_home(monkeypatch, tmp_path)  # loop and logcap take only the runner's file
     argv = _in_session_argv(name, str(own[name])) if name in own else IN_SESSION_ARGV[name]
     code = cli.main(["runner", *argv])
-    if name in commands.IN_SESSION:
+    if name in internal.IN_SESSION:
         assert code == 0 and reached == [f"maity.runner.{name}"]
     else:
         assert code == cli.EXIT_REFUSED and reached == []
@@ -2345,7 +2385,7 @@ def test_pgenv_is_no_maity_command(monkeypatch: pytest.MonkeyPatch, placed: str 
     """The review of #2032: pgenv reads a placement's password and starts any command, and an
     agent's `maity` runs outside its sandbox, so `maity runner pgenv` does not exist, under a
     placement (its own or another's MAITY_PLACEMENT) or without one; nothing is started."""
-    from maity.runner import pgenv
+    from maity_runner import pgenv
 
     reached: list[object] = []
 
@@ -2362,7 +2402,7 @@ def test_pgenv_is_no_maity_command(monkeypatch: pytest.MonkeyPatch, placed: str 
     with pytest.raises(SystemExit) as usage:
         cli.main(argv)
     assert usage.value.code == 2 and reached == []
-    assert "pgenv" not in commands.IN_SESSION
+    assert "pgenv" not in internal.IN_SESSION
 
 
 def test_the_runner_calls_on_the_agents_side_carry_no_placement(
@@ -2372,7 +2412,7 @@ def test_the_runner_calls_on_the_agents_side_carry_no_placement(
     the refusal never meets them: sudo passes only the variables named, ssh none but those."""
     import subprocess
 
-    from maity.runner.asuser import AsUser, Ssh
+    from maity_runner.asuser import AsUser, Ssh
 
     monkeypatch.setenv("MAITY_PLACEMENT", "plc-0003")  # even were it the runner's own
     seen: list[tuple[list[str], object]] = []
@@ -2406,7 +2446,7 @@ def _runner_home(monkeypatch: pytest.MonkeyPatch, root: Path) -> dict[str, Path]
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("{}")
         path.chmod(0o600)
-    monkeypatch.setattr(commands, "_own_home", lambda: home)
+    monkeypatch.setattr(internal, "_own_home", lambda: home)
     return files
 
 
@@ -2439,7 +2479,7 @@ WRONG_FILES = [
 
 
 @pytest.mark.parametrize("placed", [True, False])
-@pytest.mark.parametrize("name", sorted(commands.IN_SESSION_FILE))
+@pytest.mark.parametrize("name", sorted(internal.IN_SESSION_FILE))
 @pytest.mark.parametrize("where", WRONG_FILES)
 def test_an_in_session_command_takes_only_the_file_the_runner_wrote_for_it(
     monkeypatch: pytest.MonkeyPatch,
@@ -2529,7 +2569,7 @@ def test_an_in_session_command_takes_only_the_file_the_runner_wrote_for_it(
 
 
 @pytest.mark.parametrize("placed", [True, False])
-@pytest.mark.parametrize("name", sorted(commands.IN_SESSION_FILE))
+@pytest.mark.parametrize("name", sorted(internal.IN_SESSION_FILE))
 def test_the_runners_own_file_gets_through(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str, placed: bool
 ) -> None:
@@ -2552,17 +2592,17 @@ def test_under_a_placement_only_that_placements_file_gets_through(
     other.write_text("{}")
     other.chmod(0o600)
     monkeypatch.setenv("MAITY_PLACEMENT", "plc-0003")
-    assert commands.runner_own_file("loop", str(own["loop"]))
-    assert not commands.runner_own_file("loop", str(other))
+    assert internal.runner_own_file("loop", str(own["loop"]))
+    assert not internal.runner_own_file("loop", str(other))
     monkeypatch.delenv("MAITY_PLACEMENT")  # the runner's own calls carry none
-    assert commands.runner_own_file("loop", str(other))
+    assert internal.runner_own_file("loop", str(other))
 
 
 PLACEMENT_VALUES = [None, "", " ", "plc-0003", "plc-0003\n", "PLC-0003", "../plc-0003", "plc-0004"]
 
 
 @pytest.mark.parametrize("value", PLACEMENT_VALUES)
-@pytest.mark.parametrize("name", sorted(commands.IN_SESSION_FILE))
+@pytest.mark.parametrize("name", sorted(internal.IN_SESSION_FILE))
 def test_a_placed_session_owns_only_its_own_placements_file(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str, value: str | None
 ) -> None:
@@ -2576,7 +2616,7 @@ def test_a_placed_session_owns_only_its_own_placements_file(
     else:
         monkeypatch.setenv("MAITY_PLACEMENT", value)
     allowed = value in (None, "plc-0003")
-    assert commands.runner_own_file(name, str(own[name])) is allowed
+    assert internal.runner_own_file(name, str(own[name])) is allowed
     reached = _reaching(monkeypatch)
     code = cli.main(["runner", *_in_session_argv(name, str(own[name]))])
     assert (code == 0) is allowed
@@ -2641,8 +2681,8 @@ def test_without_a_home_in_the_user_database_nothing_gets_through(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     own = _runner_home(monkeypatch, tmp_path)
-    monkeypatch.setattr(commands, "_own_home", lambda: None)
-    assert not commands.runner_own_file("loop", str(own["loop"]))
+    monkeypatch.setattr(internal, "_own_home", lambda: None)
+    assert not internal.runner_own_file("loop", str(own["loop"]))
 
 
 def test_the_home_comes_from_the_user_database_not_from_home(
@@ -2655,15 +2695,22 @@ def test_the_home_comes_from_the_user_database_not_from_home(
     fake.write_text("{}")
     fake.chmod(0o600)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    assert commands._own_home() == Path(pwd.getpwuid(os.getuid()).pw_dir)
-    assert not commands.runner_own_file("loop", str(fake))
+    assert internal._own_home() == Path(pwd.getpwuid(os.getuid()).pw_dir)
+    assert not internal.runner_own_file("loop", str(fake))
 
 
 def test_no_harness_lets_an_agent_run_maity_runner_from_its_shell(tmp_path: Path) -> None:
     """Claude Code and opencode deny `maity runner` in their command rules, agy in its
-    command list; the boundary stays runner_own_file, these keep the call from starting."""
-    assert {"maity runner", "maity runner *"} <= set(adapters.MAITY_RUNNER_DENIED)
-    assert "maity runner" in adapters.AGY_DENIED_COMMANDS
+    command list; the boundary stays runner_own_file, these keep the call from starting. The
+    operator's commands are `maity-runner` since the split, denied the same way: without it an
+    agent whose PATH finds that command could run what `maity runner` was denied for."""
+    assert {
+        "maity runner", "maity runner *", "maity-runner", "maity-runner *",
+        "maity_runner *", "python3 -m maity_runner *", "python3 -m maity_runner.*",
+    } <= set(adapters.MAITY_RUNNER_DENIED)  # fmt: skip
+    assert {"maity runner", "maity-runner", "maity_runner", "python3 -m maity_runner"} <= set(
+        adapters.AGY_DENIED_COMMANDS
+    )
 
 
 @posix  # a link, which needs rights on Windows; the runner is POSIX anyway

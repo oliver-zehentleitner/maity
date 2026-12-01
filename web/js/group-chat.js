@@ -402,7 +402,8 @@ window.Maity = window.Maity || {};
               () => M.api.del(base + "/participants/" + encodeURIComponent(p.member_id)));
           } }, M.t("group.manage.remove"))))));
       }
-      const lastHuman = view.participants.filter((p) => p.kind === "human").length === 1;
+      // A jour fixe round's thread does not close when its last human leaves (§20.5): no warning there.
+      const lastHuman = !view.jour_fixe && view.participants.filter((p) => p.kind === "human").length === 1;
       append(box, h("button", { type: "button", class: "danger", onclick: () => {
         if (!window.confirm(lastHuman ? M.t("group.manage.leave_confirm_last") : M.t("group.manage.leave_confirm"))) return;
         act(M.t("group.manage.leaving"), M.t("group.manage.leave_failed"), M.t("group.manage.left"),
@@ -425,11 +426,11 @@ window.Maity = window.Maity || {};
       text = h("textarea", { id: "chat-text", rows: "3", placeholder: M.t("group.compose.placeholder") });
       text.value = parts.drafts.get(key) || "";
       const hint = h("p", { class: "hint mention-hint", "aria-live": "polite", hidden: true });
-      const MENTIONED = /(^|[^A-Za-z0-9_.@/+-])@([a-z0-9-]*[a-z0-9])(?![A-Za-z0-9_])/g;
+      // A short @handle only: a global name (@owner/agent) is not checked here, the hub resolves it (§8.6).
       // Read from the view each time: someone added in place is reachable at once.
       hintMention = () => {
         const handles = new Set(view.participants.map((p) => p.handle));
-        const outside = [...parts.withoutCode(text.value).matchAll(MENTIONED)].map((x) => x[2]).filter((hd) => !handles.has(hd));
+        const outside = parts.shortMentions(text.value).filter((hd) => !handles.has(hd));
         clear(hint);
         hint.hidden = !outside.length;
         if (outside.length) append(hint, M.t("group.compose.outside", { handle: outside[0] }));
@@ -532,7 +533,7 @@ window.Maity = window.Maity || {};
     // From outside the project no event says a message was removed, so the
     // newest page is read again; a 404 means the access has ended.
     if (observer && ctx.outsider) {
-      ctx.every(30000, async () => {
+      ctx.every(parts.LIST_MS, async () => {
         try {
           // The newest page again, never the whole history (tsk-r1adgwp0a5dr):
           // what it holds replaces what is shown in its range, what is older stays.
@@ -570,7 +571,7 @@ window.Maity = window.Maity || {};
         }
       });
     } else if (observer) {
-      ctx.every(30000, async () => {
+      ctx.every(parts.LIST_MS, async () => {
         try {
           const fresh = await M.api.get(path + "?after=" + encodeURIComponent(cursor));
           fresh.items.forEach(add);

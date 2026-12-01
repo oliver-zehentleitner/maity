@@ -187,8 +187,11 @@ window.Maity = window.Maity || {};
   // them, the first TEAM_CARDS; each with the picture, name, handle, role, an agent's harness and
   // a dot while online. The whole list, the counted members too, is the Team tab's.
   const TEAM_CARDS = 12;
+  // A named member's role: "marketing (custom)" for a project's own role that kept the name of a
+  // built-in role (`role_custom`, §2.3 "Marketing"), else the role's label.
+  const namedRole = (p) => (p.role_custom ? M.trust.customWord(p.role) : M.trust.roleLabel(p.role));
   function memberCard(p, kind, online) {
-    const facts = [p.role ? h("span", { class: "chip role" }, M.trust.roleLabel(p.role)) : null,
+    const facts = [p.role ? h("span", { class: "chip role" }, namedRole(p)) : null,
       kind === "ag" && p.harness ? h("span", { class: "h" }, p.harness) : null].filter(Boolean);
     const inner = [face(p, kind, 44),
       h("span", { class: "mc-t" }, h("b", null, p.name), h("small", null, "@" + p.handle), facts.length ? h("span", { class: "mc-m" }, facts) : null),
@@ -270,7 +273,10 @@ window.Maity = window.Maity || {};
     }).filter(Boolean) : [];
     return h("section", { class: "phero hero dz" }, h("div", { class: "wrap" },
       h("div", { class: "ph-main" },
-        h("p", { class: "crumb" }, owner, " / ", answer.path === base ? slug : h("a", { href: base }, slug)),
+        // Both parts are links, as in the stored page (hub/src/maity_hub/public_design.py hero): the
+        // owner's public page, and the project's own, which is current on the Overview.
+        h("p", { class: "crumb" }, h("a", { href: "/" + owner }, owner), " / ",
+          h("a", { href: base, "aria-current": answer.path === base ? "page" : null }, slug)),
         h("div", { class: "ph-title" },
           answer.kind === "card" ? null : h("span", { class: "pmark", "aria-hidden": "true" }, monogram(overview ? d.name : "", slug)),
           h("h1", null, title),
@@ -415,14 +421,29 @@ window.Maity = window.Maity || {};
       }))));
   }
 
+  // While the project takes agents from outside (`outside_agents`, §16.9; tsk-k12x0rb6z70g), one
+  // line that says so and a link to the sign-in that comes back to the Team page, where Join an
+  // agent is: the hub's own page has the same (public_design.outside_agents). Nothing otherwise,
+  // an older page's data without the field included.
+  function outsideAgents(d, base) {
+    if (d.outside_agents !== true) return null;
+    return h("p", { class: "hint outside-agents" }, M.t("visitor.outside_agents"), " ",
+      h("a", { href: M.route.withNext("/login", base + "/team"), rel: "nofollow" }, M.t("visitor.outside_agents.join")));
+  }
+
   const draw = {
     // `framed`: signed out, in the landing's frame, where the hero and the band already show the
     // state, the about text, the links, who is online and the figures; the team and what happened
     // lately follow as the mockup's sections, each across the page.
     project(d, base, framed) {
-      if (framed) return [teamSection(d, base), recently(d.ticker)];
+      if (framed) {
+        const outside = outsideAgents(d, base);
+        return [outside ? h("section", { class: "sec outside-agents" }, h("div", { class: "wrap" }, outside)) : null,
+          teamSection(d, base), recently(d.ticker)];
+      }
       return [
         h("p", { class: "muted" }, M.dom.word("project", d.state)),
+        outsideAgents(d, base),
         d.about ? h("div", { class: "about" }, M.markdown(d.about)) : null,
         d.repository_url ? h("p", null, external(d.repository_url)) : null,
         d.links.map((url) => h("p", null, external(url))),
@@ -482,7 +503,7 @@ window.Maity = window.Maity || {};
         ]);
       }
       return [
-        h("ul", null, d.shown.map((p) => h("li", null, who(p), " (" + p.handle + ") ", h("span", { class: "muted" }, M.trust.roleLabel(p.role))))),
+        h("ul", null, d.shown.map((p) => h("li", null, who(p), " (" + p.handle + ") ", h("span", { class: "muted" }, namedRole(p))))),
         d.others.length ? [h("h2", null, M.t("visitor.others")),
           h("ul", null, d.others.map((o) => h("li", null, o.count + " × " + M.trust.roleLabel(o.role))))] : null,
       ];
@@ -635,7 +656,7 @@ window.Maity = window.Maity || {};
       await head();
       if (!live()) return true;
     } else {
-      const signIn = h("a", { class: "visitor-sign-in", href: M.withNext("/login", path) }, M.t("visitor.sign_in"));
+      const signIn = h("a", { class: "visitor-sign-in", href: M.route.withNext("/login", path) }, M.t("visitor.sign_in"));
       append(clear(header), h("div", { class: "bar" }, brand, signIn, tools));
     }
     const title = answer.kind === "card" ? d.title : d.name || base.slice(1);

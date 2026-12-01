@@ -796,9 +796,9 @@ writable surface and no write that leaves the scratch.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-n6sajs3gyh8h (ops, agents03, 2026-11-23); the lead's rulings on the plan: build slice 1, log only on ssh; the review of #2175 (A2463) and the lead's ruling on it: no signal fallback in slice 1, one deadline over the whole stop
+**Source:** card tsk-n6sajs3gyh8h (ops, agents03, 2026-11-23); the lead's rulings on the plan: build slice 1, log only on ssh; the review of #2175 (A2463) and the lead's ruling on it: no signal fallback in slice 1, one deadline over the whole stop; ops' measurement on Codex 0.171.0 and 0.172.0 (2026-11-24: `daemon stop` exits 0 in every case; the updater loop outlives it; Codex's record of the loop and its identity) and the lead's go on slice 2 with its rulings (the loop before the daemon; the pid only from Codex's record, checked through a pidfd; TERM only; also at close)
 **See:** runner.md#codexs-codex_home-lives-inside-the-placement-scratch-not-the-runners-state-directory — 9084b0ed-985d-41ea-906d-cd9cc6e18879 — as of 2026-11-23
-**Revisit when:** ops reports the daemon command's real form or a no-daemon switch, or slice 2 (the stop at placement stop and close, and a fallback for a daemon that does not stop) lands, or the follow-up card tsk-p69g2w9ang28, which reads the agents' home again on a reconnect or an account change, lands
+**Revisit when:** Codex gives a command or switch that ends the updater loop, or changes its record of the loop (`app-server-daemon/daemon-updater.pid`); or a stop when a placement only stops, or a fallback for a daemon that does not stop, is built; or the follow-up card tsk-p69g2w9ang28, which reads the agents' home again on a reconnect or an account change, lands
 
 At every Codex start, interactive or supervised, first or restart, the
 runner stops the app-server daemon that an earlier start left in the
@@ -832,9 +832,36 @@ them, is a home that cannot be checked, and is not stopped either. The
 check and the stop are not atomic: the path is named again to an external
 binary. A stop that exits non-zero,
 does not answer, cannot run or is skipped is one log line, and the start
-goes on. The runner signals no process itself. That the command is
-`codex app-server daemon stop`, with these exit codes, is as the card
-names it and not yet checked on a host; ops is checking.
+goes on. Ops checked the command on Codex 0.171.0: it exits 0 in every
+case, and only its JSON status tells them apart, which the runner neither
+reads nor logs.
+
+**The updater loop (slice 2).** `daemon stop` leaves Codex's
+`app-server daemon pid-update-loop` running (ops: alive 120 s after the
+stop on 0.171.0 and 0.172.0, ended by TERM within 2 s). At a package update
+that loop starts a replacement app-server itself, with the environment of
+the start that made it. So between the home check and the daemon stop,
+within the same deadline, the runner ends the loop (`codexd.end_updater`).
+It goes first so it cannot relaunch the daemon in between. The pid comes
+only from Codex's own record in this home, `app-server-daemon/daemon-updater.pid`,
+read with no link below the home. The pid is opened as a pidfd, and the
+process must show this boot's id, the start ticks Codex recorded, the
+agents' user, the loop's argv and this `CODEX_HOME` in its environment.
+Then signal 0 through the pidfd, which shows the checked process is still
+the one opened, then TERM, and then a wait on the pidfd, up to 3 s, until the
+loop has exited: a loop still running at the daemon stop could still start
+the replacement. Never KILL, never a pattern, nothing outside the home; a
+loop that has not exited in time, and anything else, is one log line, and
+the daemon stop goes on. The record is reached from the runner's root one
+directory at a time with no link at any step, and all four of the
+process's uids must be the agents' user's. Off the
+runner's own user it runs as the agents' user (`maity runner codexd`), and
+a host whose `maity` lacks it logs and goes on. On a system without pidfds
+nothing is signalled. When a Codex placement is closed, the same steps
+(loop, then daemon) run for its scratch in either layout, before its TMPDIR
+leaf and the scratch with its `CODEX_HOME` are removed, or both would run on
+without their home. Where the host's layout is unknown, nothing is asked of
+it that pass, the stop included.
 
 A stop that fails, does not answer or is skipped leaves the
 old daemon running, so the new session may still reach it and fail as it
@@ -860,8 +887,12 @@ sandboxed command of the restarted session panicked.
 - A signal fallback by CODEX_HOME in the environment or arguments, for the
   processes of the agents' uid: no proof of ownership against another
   process of that uid, a stale group snapshot or a reused pid (review of
-  #2175); deferred to slice 2 with an identity Codex records, checked with
-  a pidfd.
+  #2175). Slice 2 uses the identity Codex records instead, checked with a
+  pidfd.
+- Ending the loop after the daemon stop: the loop could start a
+  replacement app-server between the two (ops, the lead).
+- Leaving the loop running because it only updates: it relaunches the
+  daemon with a stale environment at every package update (ops).
 
 ## agy's scratch lives under the host's shared temp directory, not beside the clone
 
@@ -1245,7 +1276,7 @@ exists, the code follows the contract and reports `off`.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** tsk-xjy2d5617sar, 2026-11-22: ops 3yc2's live check on the Ubuntu runner (note nte-vhg5zfwsje6h: agy 1.5.14's own `clone` of user, mount, pid and net namespaces succeeds there under its AppArmor profile, while plain `unshare` fails at `uid_map`); the four-host table (notes nte-dty526f7nv5s, nte-w7et0ds1eb3h); 3yc2's checks (a)–(c) on the same host; the lead's rulings on the warn-or-refuse question and on the fallback; the third review round of #2119, 2026-11-22 (the refused unshare call, the one-line refusal)
+**Source:** tsk-xjy2d5617sar, 2026-11-22: ops 3yc2's live check on the Ubuntu runner (note nte-vhg5zfwsje6h: agy 1.5.14's own `clone` of user, mount, pid and net namespaces succeeds there under its AppArmor profile, while plain `unshare` fails at `uid_map`); the four-host table (notes nte-dty526f7nv5s, nte-w7et0ds1eb3h); 3yc2's checks (a)–(c) on the same host; the lead's rulings on the warn-or-refuse question and on the fallback; the third review round of #2119, 2026-11-22 (the refused unshare call, the one-line refusal); its fourth round, 2026-11-23 (the refusal only with unshare's failure status 1, the EACCES sentence)
 **See:** runner.md#agys-sandbox-is-reported-off-until-the-runner-sees-agys-own-sandbox-start — 7b878d0c-623f-4aa9-97d5-8b3ecc23c2d6 — as of 2026-11-22
 **Revisit when:** an unprivileged process can run under, or read the attachment and rules of, a loaded AppArmor profile; agy gains a bounded start of its sandbox alone; the maintainer overrules the start-anyway rule below
 
@@ -1265,8 +1296,8 @@ run, a timeout, a failure that is no permission refusal, the profile list
 unreadable or read only in part, agy's path not resolvable): "not
 checked", a warning. A refusal counts only with unshare's own failure
 status 1 (a signal, sudo's or ssh's status tells nothing) and stderr that
-is exactly one line, `Operation not permitted` on one of those writes or on the unshare
-call (read under `LC_ALL=C`); a refusal beside any other line tells
+is exactly one line, `Operation not permitted` on one of those writes or
+on the unshare call (read under `LC_ALL=C`); a refusal beside any other line tells
 nothing. "cannot start" on the write needs every profile name read, and
 the agents'-side listing tells a missing part under a directory it can
 search (no AppArmor) from one it cannot reach (unreadable), and reads
@@ -1799,6 +1830,30 @@ real boundary. Rejected because the owner chose to accept the residual risk
 and offer the harness now, with the separate-OS-user mitigation, rather than
 block every opencode placement until that work lands.
 
+## OpenCode placements disable automatic snapshots
+
+**Id:** 2c9195fa-ddc0-485e-b083-754bc0db14f0
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Verification:** uncorroborated
+**Source:** card tsk-27rm0ay2ntnx, operator journal diagnosis and the OpenCode 2.3.0 and 2.4.0 snapshot and Git source
+**Revisit when:** OpenCode isolates snapshot initialization from a placement's pinned Git common directory
+
+The runner sets `snapshot: false` for interactive and supervised OpenCode
+placements. Five stopped placements had `core.worktree` in their local
+configuration. OpenCode's snapshot capture initializes a separate Git store
+with the placement's working tree and inherits the runner's pinned
+`GIT_COMMON_DIR`. Git initialization can therefore write the working-tree
+setting into the placement's common configuration. The journal establishes
+the refused key; the writer is inferred from the source.
+
+Disabling automatic snapshot capture gives up OpenCode's snapshot-based
+undo for placement changes. Clearing `core.worktree` automatically would
+edit a clone an agent wrote and hide the evidence when its value points
+somewhere unexpected. Operators can correct the confirmed self-reference
+in a stopped clone. The runner continues to refuse the key.
+
 ## The opencode adapter fails closed on the model
 
 **Id:** 7c23704d-d02f-4cbf-80ca-494119f8fa5c
@@ -2175,7 +2230,7 @@ plain clone's top-level entries, each a file or a directory as git
 makes it (so no `commondir`, `config.worktree`, submodules or object
 alternates, nothing in `info/` but `exclude` and `refs` (an empty
 `config.worktree`, `config.lock` or alternates file, and empty
-`glab-cli`, `modules`, `remotes` and `worktrees` directories that Claude
+`glab-cli`, `modules`, `remotes`, `worktrees` and `NOTES_MERGE_WORKTREE` directories that Claude
 Code's sandbox leaves, pass as placeholders), and no symlink anywhere,
 since git follows them past every check) and `.git/config`, at most
 64 KiB, holds nothing but a plain clone's keys (core basics, origin, branch tracking,
@@ -2846,6 +2901,66 @@ files and credentials; separating them needs one user per agent (ssh
   there, and leaves a half-written file when it fails.
 - `mv -T` or other GNU-only guards against a directory at the path: the
   same portability problem as `install -D`.
+
+## The agents' side lists with POSIX `find` alone, capped as the runner's own walk, and calls `realpath` with no option
+
+**Id:** ea729cc9-b134-41e0-945f-f16e51ed13de
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-1xv8fjfzbh93 (the clean-up audit's finding 21: the remote listing used GNU's `find -printf`, and walked a `.git` whole before clonecheck counted it); card tsk-3kzcxy6j37xw (found while checking a review on #1933: busybox's `realpath` refuses `--`, so a start that needs agy's or Codex's sandbox failed on such a host); tests with a `find` and a `realpath` that refuse GNU's options and with busybox's `find`, `printf` and `realpath`, 2026-11-29; not run on a BSD or macOS host
+**See:** runner.md — 3edc329a-6a10-427d-a0a3-733127f14b20 — as of 2026-11-29
+**Revisit when:** clonecheck decides on an exact file size from the listing, a target host's `find` lacks `-exec … {} +` or `-size Nc`, the agents' side gets a listing op of the host's own `maity`, or a host's `realpath` resolves a path whose result then does not exist
+
+Where the agents run as another user or on an ssh host, the runner uses
+only what GNU's, BSD's, macOS's and busybox's userlands share.
+`AsUser.tree` and `AsUser.entries` there run one `find` with no `-printf`. Each entry is printed by
+printf(1) through `-exec … {} +` as kind, size and path, NUL-ended, in
+branches joined by `-o` without parentheses. A file's size is only known as
+empty or not (`-size 0c`), so the listing gives 0 or 1. `tree` takes no
+`-mindepth` and drops the start itself; `entries` keeps `-mindepth` and
+`-maxdepth`, which GNU, BSD, macOS and busybox all have. The direct side is
+clonecheck's `bounded_tree`, one walker for both. On the agents' side the
+runner reads the output as it comes and ends the command once one entry
+more than the cap (clonecheck's `TREE_MAX`) has come. A path is resolved
+there by one script in two forms: `realpath` with no option, a name that
+starts with `-` given as `./-…`. `REALPATHS` takes what the host's `realpath`
+takes (the workspaces root and a clone that may not be there yet, as the
+direct side resolves the clone without `strict`); `REALPATHS_STRICT`, for
+agy's binary, also refuses a result that does not exist (`[ -e ]`).
+
+**Reason:** `-printf` is GNU's own: BSD's, macOS's and busybox's `find`
+refuse it, so every start on such a host was refused as no plain clone.
+Busybox's `realpath` reads `--` as a path and has no `-e`; BSD's and macOS's
+take `--` but no `-e`. A resolved path that exists has every part existing,
+so `[ -e ]` asks what `realpath -e` and `os.path.realpath(strict=True)` ask.
+The strict form is not used for the credential listing: GNU's `realpath --`
+took a clone not yet made, and a strict check refused such a start
+(seen in a test of the agents' deny lists).
+POSIX `find` prints no size, and clonecheck needs only whether a
+placeholder file is empty: it reads `.git/config` again with its own bound
+and the same refusal wording. Busybox's `find` runs the last batch of an
+`-exec … +` only for one outside parentheses, so a version with
+parentheses printed nothing but the last branch there (seen in the test).
+A cap read on the runner's side is what a remote `find` can give: POSIX has
+no `-quit`.
+
+**Rejected alternatives:**
+- One `find` per entry type (`-type d`, `-type f`, `-type l`), the audit's
+  proposal: three or four walks, and still no way to tell an empty file.
+- `-exec … \;` per entry, or `stat` for the size: a process per entry,
+  and `stat`'s format options differ between GNU and BSD.
+- A listing op of the host's own `maity`, as the limit file has: an ssh
+  host's older `maity` would lack it, and the gain is the exact size,
+  which nothing decides on.
+- `realpath -m`, or `readlink -f` for the resolution: not every userland
+  has `-m`, and `readlink -f` answers for a missing last part as well.
+- clonecheck's `LOCAL` made the runner's `AsUser`, the audit's other
+  proposal: clonecheck runs in every `maity` command, on Windows too, and
+  would import the runner's modules for it; `Local.read` and `AsUser.read`
+  already share limitread, so only the walk was duplicated, and that is
+  one function now.
 
 ## On the ssh backend each host is a target that runs its own `maity`
 
@@ -3620,11 +3735,11 @@ message says are no boundary.
 **Id:** b4a8030d-3b24-4b76-81cc-a84b0ca84c11
 **Type:** decision
 **Status:** needs-review
-**Evidence:** confirmed
-**Source:** CLI hardening task, the boundary and the clone root chosen by the coordinator, 2026-11-04; a prefixed `maity` call (a command, a variable, `PYTHONPATH`, PATH before it) checked with Claude Code 2.1.318 and git 2.47.3 on the maintainer's laptop, 2026-11-04 (`claude -p` in a temporary clone with the runner's settings, no hub; markers in a `denyWrite` directory): refused by the runner's permission rules, kept in the sandbox with permissions open, and `excludedCommands` matched the plain command only; a placement refused at its next start over `.git/config.worktree`, 2026-11-10, and the lead's choice to accept the sandbox's placeholders while empty, with the runner deleting nothing in the clone, 2026-11-10; Claude Code 2.1.321's sandbox (bubblewrap) leaving them in a scratch clone, 2026-11-10 (`ls -la .git` of a plain clone of the same repository before, of the clone after a session that wrote none of them); the `.git/glab-cli`, `.git/modules` and `.git/worktrees` guards read in the list of protected paths of Claude Code 2.1.321's binary and seen empty after every session start with 2.1.323 on the runner's host (tsk-ydxv7x37fg08, 2026-11-13); card tsk-estwtzbae972 (an empty `.git/config.lock` the sandbox holds to keep `.git/config` unwritable, which refused a placement's own `maity report`/`checkpoint`; the lock's mechanism confirmed by `test_adapters.py` and `test_session_identity.py`, which leave an empty `config.lock`), 2026-11-18; PR #1954 review, 2026-11-18, correcting the reason: git never reads, adopts or commits a pre-existing `config.lock` (it writes `.git/config` through a lock it creates itself with `O_CREAT|O_EXCL` and renames only that one into place), so refusing a non-empty lock is a fail-safe default — accept only the known-inert placeholder shape — not a guard against git applying the lock; card tsk-rasfq0wt751a (security rating S226), 2026-11-20: one helper decides whether a session is placed, an empty or malformed id refused
+**Evidence:** inferred
+**Source:** CLI hardening task, the boundary and the clone root chosen by the coordinator, 2026-11-04; a prefixed `maity` call (a command, a variable, `PYTHONPATH`, PATH before it) checked with Claude Code 2.1.318 and git 2.47.3 on the maintainer's laptop, 2026-11-04 (`claude -p` in a temporary clone with the runner's settings, no hub; markers in a `denyWrite` directory): refused by the runner's permission rules, kept in the sandbox with permissions open, and `excludedCommands` matched the plain command only; a placement refused at its next start over `.git/config.worktree`, 2026-11-10, and the lead's choice to accept the sandbox's placeholders while empty, with the runner deleting nothing in the clone, 2026-11-10; Claude Code 2.1.321's sandbox (bubblewrap) leaving them in a scratch clone, 2026-11-10 (`ls -la .git` of a plain clone of the same repository before, of the clone after a session that wrote none of them); the `.git/glab-cli`, `.git/modules` and `.git/worktrees` guards read in the list of protected paths of Claude Code 2.1.321's binary and seen empty after every session start with 2.1.323 on the runner's host (tsk-ydxv7x37fg08, 2026-11-13); card tsk-estwtzbae972 (an empty `.git/config.lock` the sandbox holds to keep `.git/config` unwritable, which refused a placement's own `maity report`/`checkpoint`; the lock's mechanism confirmed by `test_adapters.py` and `test_session_identity.py`, which leave an empty `config.lock`), 2026-11-18; PR #1954 review, 2026-11-18, correcting the reason: git never reads, adopts or commits a pre-existing `config.lock` (it writes `.git/config` through a lock it creates itself with `O_CREAT|O_EXCL` and renames only that one into place), so refusing a non-empty lock is a fail-safe default — accept only the known-inert placeholder shape — not a guard against git applying the lock; card tsk-rasfq0wt751a (security rating S226), 2026-11-20: one helper decides whether a session is placed, an empty or malformed id refused; card tsk-c55vrwabp6wc and its note, 2026-11-28: two placements on a runner host refused over an empty `.git/NOTES_MERGE_WORKTREE` directory, removed by hand, and seen made again empty (mode 0700, born in the same second as the session's `info/exclude`) by the next session start in one of those clones (`stat` and `ls -la .git` from inside that session); the Claude Code binary was not readable from that session, so its list of protected paths was not checked
 **See:** runner.md#sandboxed-agents-git-redirects-are-pinned-other-clones-and-secrets-unreadable — ea36c196-f8e6-43ae-bc47-49c8d5379a65 — as of 2026-11-04
 **See:** report.md#what-maity-hands-to-git-and-gh-is-checked-first-and-gits-transports-are-fixed — 4f4e8ada-9e3b-47bc-8a9e-d44daf025512 — as of 2026-11-04
-**Revisit when:** agents under the runner need a git configuration key a plain clone has not, the runner starts sessions without `GIT_COMMON_DIR` or `.git/maity`, someone needs submodules, Git LFS, worktrees, sparse checkout, partial clones or other repository format extensions under the runner, a maity command under the runner starts to show what git reads from the clone's objects to someone other than the agent, a sandbox stops denying the agent `.git/maity` or leaves other entries in a clone, or puts anything in the ones it leaves, maity's git under the runner needs to write, a harness's sandbox starts maity outside it when a command line sets variables or a PATH in front of it, or the runner's git moves after a session started
+**Revisit when:** agents under the runner need a git configuration key a plain clone has not, the runner starts sessions without `GIT_COMMON_DIR` or `.git/maity`, someone needs submodules, Git LFS, worktrees, sparse checkout, partial clones or other repository format extensions under the runner, a maity command under the runner starts to show what git reads from the clone's objects to someone other than the agent, a sandbox stops denying the agent `.git/maity` or leaves other entries in a clone, or puts anything in the ones it leaves, Claude Code's list of protected `.git` paths is read in a binary and does or does not name `NOTES_MERGE_WORKTREE` (or names `NOTES_MERGE_PARTIAL` or `NOTES_MERGE_REF`), maity's git under the runner needs to write, a harness's sandbox starts maity outside it when a command line sets variables or a PATH in front of it, or the runner's git moves after a session started
 
 In a session the runner started (`MAITY_PLACEMENT` set), every git
 maity itself starts first checks the clone the same way `gc` does
@@ -3714,7 +3829,20 @@ and the next start (tsk-ydxv7x37fg08). `modules/` is accepted from the
 list without having been seen: it is the same guard, and the check
 should not hang on which of the listed paths one release happens to
 make. With anything in them, `modules/` is refused as submodules and
-`worktrees/` as worktrees, as before. Empty means an empty regular
+`worktrees/` as worktrees, as before. It accepts an empty
+`NOTES_MERGE_WORKTREE/` as well. On 2026-11-28 two Claude Code placements
+on a runner host failed to start (`workspace_in_use / not_a_plain_clone`)
+over an empty `.git/NOTES_MERGE_WORKTREE` directory, mode 0700, next to the
+known placeholders. After it was removed by hand, it came back empty at the
+next session start, in the same second as that start's `info/exclude`
+(tsk-c55vrwabp6wc). It has not been read in a Claude Code binary: the
+binary was out of reach of the session that made the change. That it is
+one more protected path's guard is inferred from its shape and timing.
+Only that observed shape is accepted, an empty directory at that one name.
+An empty file named `NOTES_MERGE_WORKTREE` is refused, and so are
+`NOTES_MERGE_PARTIAL` and `NOTES_MERGE_REF`, which were never seen. With
+anything in it, `NOTES_MERGE_WORKTREE/` is a `git notes merge` in progress
+and is refused as no plain clone's. Empty means an empty regular
 file or directory: a symbolic link, a FIFO, a socket or a device anywhere
 in `.git` is refused, under any name, and so is a directory in `.git` that
 cannot be listed, since unlisted it would look empty. Any of them with
@@ -3732,7 +3860,11 @@ nothing git does: an empty `config.worktree` is not even read without
 an `extensions.worktreeConfig` the configuration check refuses, an
 empty `alternates` names no object store, and an empty `remotes/` names
 no remote, and empty `glab-cli/`, `modules/` and `worktrees/` hold no
-glab configuration, no submodule and no linked worktree. The check also
+glab configuration, no submodule and no linked worktree. An empty
+`NOTES_MERGE_WORKTREE/` holds no note: without `NOTES_MERGE_PARTIAL` and
+`NOTES_MERGE_REF`, which the check refuses, no notes merge is in progress
+(inferred from what a notes merge writes; git's own handling of the empty
+directory was not run). The check also
 accepts, while empty, a `config.lock`: Claude Code's sandbox holds an
 empty, read-only `.git/config.lock` so that `.git/config` stays
 unwritable — it is the lockfile git makes to write `.git/config`, and
@@ -3778,6 +3910,12 @@ every call can run that way.
 - Deleting the sandbox's `config.lock` before a start: as with the other
   placeholders, the runner changes nothing in an agent's clone, and the
   sandbox makes the lock again on the next session.
+- Accepting `NOTES_MERGE_PARTIAL` and `NOTES_MERGE_REF` too, or
+  `NOTES_MERGE_WORKTREE` in either shape, on the guess that the sandbox
+  guards the whole notes-merge state: only the empty
+  `NOTES_MERGE_WORKTREE/` was seen (tsk-c55vrwabp6wc), and the check
+  accepts only shapes the sandbox is known to leave. A name it is later
+  seen to leave is added then, as `NOTES_MERGE_WORKTREE` was.
 - Accepting any `config.lock` content (tolerating a non-empty lock): git
   never reads, adopts or commits a pre-existing `config.lock` (it writes
   `.git/config` through a lock it creates itself with `O_CREAT|O_EXCL`
@@ -3821,14 +3959,47 @@ every call can run that way.
 - A copy of the check in the CLI beside the runner's: two lists of
   allowed keys drift apart.
 
+## A `REBASE_HEAD` a finished rebase left is a plain clone's entry
+
+**Id:** 0c10f470-b17b-4afa-89c2-69236e28eed9
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-mqetv83r9y9c (a placement on 2026-11-19 whose finished rebase left `.git/REBASE_HEAD`, refused as not plain, `report` and `checkpoint` blocked, the file not removable from the sandbox; its options a to c); `cli/src/maity/clonecheck.py` (`GIT_FILES`)
+**See:** runner.md#under-the-runner-maitys-own-git-runs-only-in-the-runners-clone-and-only-while-it-is-plain — b4a8030d-3b24-4b76-81cc-a84b0ca84c11 — as of 2026-11-29
+**Revisit when:** git starts reading anything but a commit from `REBASE_HEAD`, or maity's own git starts copying pseudo-refs from the clone
+
+`REBASE_HEAD` is in the list of top-level files a plain clone's `.git`
+may hold, beside `ORIG_HEAD` and `CHERRY_PICK_HEAD`, as a regular file
+only: a directory or a link in its place is refused as before. It is
+taken whether or not a rebase directory exists, since `rebase-merge/` and
+`rebase-apply/` were already a plain clone's entries.
+
+**Reason:** it is a pseudo-ref, a commit id git reads for `git show
+REBASE_HEAD` and the like, never configuration, a path or a program, and
+maity's own git copies only HEAD and the refs, so it does not read it at
+all. Refusing it blocked reporting over a file the agent could not remove.
+
+**Rejected alternatives:**
+- Taking it only while no `rebase-merge/` or `rebase-apply/` exists (the
+  card's option a): those directories are already taken, so the condition
+  would refuse the same harmless file only mid-rebase, with no gain.
+- The runner removing it at the placement's start (option b): a session
+  stays blocked until its next start, and the runner would delete one
+  more thing in the clone, where it removes only leftover worktrees today.
+- Allowing `git update-ref -d REBASE_HEAD` in the session's grant
+  (option c): a new git write for every placement, to clear a file that
+  is harmless where it is.
+
 ## A placement's leftover subagent worktree is removed, not tolerated, and only when it is the clone's own
 
 **Id:** a01035af-a4c1-4ab7-83a7-91670439fa50
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-gqk2gdxb4g73, 2026-11-19 (a Claude Code subagent's worktree-isolation leaves a git worktree at `.claude/worktrees/agent-<id>` inside the placement's clone, which registers its admin data so the clone reads as unsupported — "Worktrees are" — and refuses `maity report` and the next start before git runs; inside the harness sandbox the agent can remove neither the worktree nor `.claude/worktrees/*`, a protected path, so without help a session is stuck until a person cleans the host; a current Claude Code empties the worktree registration at session start, but a worktree a subagent makes mid-session lasts that session); the dispatcher's decision to remove rather than tolerate (option (a) over (b)), 2026-11-19
+**Source:** card tsk-gqk2gdxb4g73, 2026-11-19 (a Claude Code subagent's worktree-isolation leaves a git worktree at `.claude/worktrees/agent-<id>` inside the placement's clone, which registers its admin data so the clone reads as unsupported — "Worktrees are" — and refuses `maity report` and the next start before git runs; inside the harness sandbox the agent can remove neither the worktree nor `.claude/worktrees/*`, a protected path, so without help a session is stuck until a person cleans the host; a current Claude Code empties the worktree registration at session start, but a worktree a subagent makes mid-session lasts that session); the dispatcher's decision to remove rather than tolerate (option (a) over (b)), 2026-11-19; card tsk-9352edeh9r09 (audit round 3: the prune's own walk raised on a read-only directory a build tool leaves, so the supervisor logged "worktree prune skipped" and the clone stayed refused), reproduced in `tests/test_worktree.py` with 0555, 0500 and 0000 directories, 2026-11-29; card tsk-h4jdwqvpa2cx (a follow-up of #2288: the log lines named the prune's entries raw and unbounded), asking for the workspace refusal's form of names, 2026-11-30
 **See:** runner.md#under-the-runner-maitys-own-git-runs-only-in-the-runners-clone-and-only-while-it-is-plain — b4a8030d-3b24-4b76-81cc-a84b0ca84c11 — as of 2026-11-19
+**See:** runner.md#a-placements-scratch-lives-beside-its-clone-one-per-placement-and-is-never-kept — 03fee927-492a-4983-a4cc-738d192e26f0 — as of 2026-11-29
 **Verification:** corroborated
 **Revisit when:** the clone check starts tolerating a present worktree, a harness places a subagent's worktree somewhere other than the clone's own `.claude/worktrees/`, in-session self-service clearing of a leftover worktree is required, or the runner starts running git in an existing clone for anything
 
@@ -3854,7 +4025,18 @@ refusing the start. Having no git it cannot read whether a leftover holds
 uncommitted changes, so a restart's prune discards whatever is in the
 leftover worktree, including work a
 subagent did not merge; there is no in-session save, and a leftover found at
-a start is a past session's, with nobody to ask.
+a start is a past session's, with nobody to ask. A directory is removed by
+the same walk that removes a placement's scratch (`scratchop._empty`): the
+owner's access is given back to each directory before it is emptied, so a
+read-only cache a build tool left inside a worktree (Go's module cache is
+0555) does not stop it, and the name is checked against the emptied
+directory before it goes. One that still cannot be removed is left, named in
+the prune's `left` and in the runner's log beside what was removed, and the
+rest is pruned. Both log lines name their entries as the workspace folder
+refusal does (`workspace.listed`): each name made printable, a control
+character shown as `?`, cut to 100 characters, at most 20 names and a count
+of the rest, since the names come from directories the agent's session
+wrote and a newline in one would otherwise forge a line of the runner's log.
 
 When the clone check refuses over a worktree under `.claude/worktrees/`, the
 refusal tells the operator a restart clears it — but only when there is such
@@ -3897,6 +4079,13 @@ non-directory in that place, and anything else, is left.
 - The supervisor running git to clear the worktree: that is git in an
   existing clone, which runs the agent's code as the runner — the invariant
   the whole clone check rests on.
+- A walk of the prune's own (`os.fwalk` and `unlink`, as it had first): it
+  did not widen a read-only directory and raised out of the prune, the
+  stuck clone the prune exists to clear; two tree removals behaved
+  differently where one was already proven on the scratch.
+- A form of its own for the prune's log lines (`repr()` of each name, or a
+  new cap): the runner's log would then show agent-written names in two
+  forms; the workspace refusal's form was already there and capped.
 
 ## maity takes the clone's `.git` only as the directory the runner recorded
 
@@ -3904,15 +4093,17 @@ non-directory in that place, and anything else, is left.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** review of #1663, round 5 (a `.git` exchanged with a decoy under bwrap with the runner's deny list); review of #1683 (a learned private name and a decoy's clean filter under bwrap); reproduction on main 5abda036 for tsk-er1nymh4te1h, 2026-11-12: a decoy `.git` whose `maity/git` named a script made maity run it outside the sandbox (7 calls on `maity checkpoint`'s path); under Claude Code 2.1.322's own sandbox `mv .git` failed with EBUSY, because Claude Code bind-mounts the clone's `.git` itself
+**Source:** review of #1663, round 5 (a `.git` exchanged with a decoy under bwrap with the runner's deny list); review of #1683 (a learned private name and a decoy's clean filter under bwrap); reproduction on main 5abda036 for tsk-er1nymh4te1h, 2026-11-12: a decoy `.git` whose `maity/git` named a script made maity run it outside the sandbox (7 calls on `maity checkpoint`'s path); under Claude Code 2.1.322's own sandbox `mv .git` failed with EBUSY, because Claude Code bind-mounts the clone's `.git` itself; card tsk-er1nymh4te1h, the lead's decision of 2026-11-25 (the device added to the pin, the `.git` entry left writable), after a code reading of main e0ea4cf5 found the pin comparing the inode alone
 **See:** runner.md#under-the-runner-maitys-own-git-runs-only-in-the-runners-clone-and-only-while-it-is-plain — b4a8030d-3b24-4b76-81cc-a84b0ca84c11 — as of 2026-11-12
-**Revisit when:** a harness's sandbox denies renaming the clone's `.git` through a setting the runner sets, the runner starts sessions without setting `MAITY_GIT_INODE` or `MAITY_GIT_PRIVATE`, Codex's maity starts running outside its sandbox, maity's state directory starts reading `.git` through a descriptor, or git can be given a repository by descriptor instead of by path
+**Revisit when:** a harness's sandbox denies renaming the clone's `.git` through a setting the runner sets, the runner starts sessions without setting `MAITY_GIT_DEVICE`, `MAITY_GIT_INODE` or `MAITY_GIT_PRIVATE`, Codex's maity starts running outside its sandbox, maity's state directory starts reading `.git` through a descriptor, or git can be given a repository by descriptor instead of by path
 
-At a session's start the runner records the inode of the clone's `.git`
-(`MAITY_GIT_INODE`, read on the agents' side with `ls -di` where the
-runner cannot read it itself). Before maity starts git there, it opens
-the clone's root, then `.git` from it once, without following a link,
-and refuses a directory with another inode. It copies the refs (and,
+At a session's start the runner records the device and inode of the
+clone's `.git` (`MAITY_GIT_DEVICE`, `MAITY_GIT_INODE`; read on the
+agents' side with `stat`, GNU's `-c` or else BSD's and macOS's `-f`,
+where the runner cannot read them itself). Before maity starts git
+there, it opens the clone's root, then `.git` from it once, without
+following a link, and refuses a directory with another device or
+inode. It copies the refs (and,
 for Codex, reads the recorded git; for the others it is read from the
 runner's directory since 818828af) through that descriptor, so a `.git` renamed after
 the check is not read. git's own repository for the run (its
@@ -3921,10 +4112,13 @@ directory for the agent, which the sandbox hides (`MAITY_GIT_PRIVATE`);
 for Codex, whose maity runs inside its sandbox with the agent's own
 rights, the runner sets the value `clone`, and it stays in `.git/maity`,
 made through the descriptor. A directory inside the clone, a link or a
-relative path is refused. Without the inode or that variable maity runs
-no git: a session started by an older runner needs a restart. On
-Windows (local mode) no directory opens, so the inode is compared by
-name. The check of the clone (`_inspect`) and the objects
+relative path is refused. Without the device, the inode or that
+variable maity runs no git: a session started by an older runner needs
+a restart. A `.git` renamed or replaced is a different case: the pair is
+compared at every call, so maity refuses only as long as it stays so,
+and runs git again without a restart once the original directory is
+back. On Windows (local mode) no directory opens, so device and
+inode are compared by name. The check of the clone (`_inspect`) and the objects
 and index git reads still go through the name `.git`: under an exchange
 the check reads the replacement and passes on only a plain clone's keys,
 none of which starts a program, and objects and the index are data.
@@ -3936,14 +4130,30 @@ writable. A directory of the session's own named `.git` then held a
 rename today with a mount of its own, which the runner neither asks for
 nor checks, so an update of Claude Code could reopen it unnoticed.
 
+The device is compared too since tsk-er1nymh4te1h: an inode number names
+a directory only on its own file system, and the rest of maity already
+compares the pair where it checks that a name still holds the file it
+opened (`inclone`, the scratch operations, the log capture). The child
+card that brought the pin (tsk-g779xysypp4c) had named device and inode;
+the inode alone shipped because `ls -di` prints no device. `stat` prints
+both, at the cost of two spellings (GNU's `-c`, BSD's and macOS's `-f`).
+
 **Rejected alternatives:**
 - Denying writes to `.git`: the whole directory turns read-only, and
   commit, fetch and push write refs, the index, objects and logs there.
+- Denying writes to the `.git` entry itself, in the clone's root
+  (tsk-er1nymh4te1h), so that it cannot be renamed: a recursive deny on
+  `.git` blocks writes to everything under it, which breaks commit and
+  fetch (the alternative above), but a deny of the entry alone was never
+  tried in a real sandbox, so its effect on git is unknown
+  (unverified). Not chosen now for that reason; the pin already keeps
+  maity outside the sandbox off a renamed or replaced `.git`.
 - Making `.git` a mount point in the sandbox settings (a rename then
   fails with EBUSY): the settings cannot ask for it.
-- Recording the device too: `ls -di` prints only the inode on every
-  system, and a decoy cannot come from another file system, since a
-  directory cannot be renamed across one.
+- Recording the inode without the device (as shipped with #1683, until
+  tsk-er1nymh4te1h): `ls -di` prints only the inode on every system, and
+  a directory cannot be renamed across file systems. Given up because
+  the pair is what identifies a directory, and `stat` reads it.
 - Falling back to the name when the variable is missing: the fallback
   would be the hole again, for every session older than the runner.
 - git's own repository under a random name in `.git/maity`: git opens
@@ -4300,6 +4510,15 @@ the hub is unchanged: `clone_failed`, the exit code, no detail.
   tool's message, which is outside the contract.
 - Rejected: logging nothing, as before. `clone_failed` without an exit code
   covers several unrelated causes, so nobody could tell which one it was.
+
+An existing clone refused before start is a different case. Five OpenCode
+placements filed identical owner requests with no finding while each
+service journal identified `core.worktree` (tsk-27rm0ay2ntnx). The runner
+can safely report its own clone-check wording and a fixed list of known
+Git metadata names. Arbitrary keys can contain private subsection names
+and arbitrary entry names may contain private paths, so those are
+represented by placeholders. The owner request directs the reader to
+the access-controlled finding.
 
 ## A refused join says its code, reason and why in the runner's log, in code form only
 
@@ -4805,7 +5024,8 @@ Rejected as well: `MAITY_*` as a wildcard (the eighth round's first list,
 message 162185; review A1269 and message 162361). The runner, its
 supervisor and the placement set `MAITY_` variables that decide what
 maity trusts: `MAITY_PLACEMENT` switches on the placed session's rules,
-`MAITY_GIT_INODE` names the `.git` maity accepts, `MAITY_GIT_PRIVATE`
+`MAITY_GIT_DEVICE` and `MAITY_GIT_INODE` name the `.git` maity accepts
+(the device since tsk-er1nymh4te1h), `MAITY_GIT_PRIVATE`
 where git's private repository and the runner's records are,
 `MAITY_STATE_DIR` the state directory and with it the credential and the
 identity, `MAITY_SUPERVISOR` the session's mode at the hub,
@@ -5107,8 +5327,9 @@ last name with `O_NOFOLLOW` and `O_NONBLOCK` and reads only a regular file
 with one link. Reason: maity runs outside the sandbox, and any name maity
 looks up twice can point elsewhere the second time. This covers every
 directory and file below the clone's root. `.git` itself is the one
-`clonecheck.opened_git` checked against the inode the runner recorded at
-the start (#1683): the walk compares with that descriptor, and the
+`clonecheck.opened_git` checked against the device and inode the runner
+recorded at the start (#1683 pinned the inode, tsk-er1nymh4te1h added
+the device): the walk compares with that descriptor, and the
 runner's record is read through it, never through the name `.git` again
 (round 5 had exchanged `.git` for a decoy). Round 3 swapped a
 directory between a check and an open by name. Round 4 exchanged a
@@ -5144,8 +5365,10 @@ own `PATH`, where `maity gh` looks it up at each call (the entry
 Closed gap (review of #1663, round 5): under the harness's sandbox, code
 that can write the clone's root could exchange `.git` with a directory
 of its own, and with it the record that names gh. Since #1683
-(tsk-er1nymh4te1h) the runner records `.git`'s inode at launch and maity
-opens `.git` once from the root's descriptor, refusing a different one;
+(tsk-er1nymh4te1h) the runner records `.git`'s inode at launch (and its
+device since a later change on the same card), and maity opens `.git`
+once from the root's descriptor, refusing a directory with another
+device or inode;
 `maity gh` reads the record and compares the walk through that
 descriptor.
 
@@ -5406,7 +5629,7 @@ avatar`, `memory add --soul`, `task restricted set --file` and
 `join --join-file`; `maity gh`'s body file already did. It must be a
 regular file in the clone, outside `.git`, reached without a link, whose
 opened inode has exactly one link, of at most 10 MiB (1 MiB for an
-avatar). A refusal is a usage error before any call; the one of
+avatar, 65536 bytes for `maity gh`'s body file, `ghpr.BODY_MAX`). A refusal is a usage error before any call; the one of
 `task restricted set` names no part of the path, as its other refusals
 do not. stdin (`-`) stays where an option takes it. Text is decoded as
 before: UTF-8, newlines as `read_text` gives them, a leading byte order
@@ -5455,7 +5678,6 @@ directory of that other name.
 
 **Id:** 0bab0087-a0f1-4809-9e5c-31c878f35d11
 **Type:** decision
-**Type:** incident
 **Status:** active
 **Evidence:** inferred
 **Source:** cards tsk-x6wvgna4w95x and tsk-vt5hye6a6k6v; reviews A1715 and A1716 of PR #2053; live probe A1718 in a Codex placement on maity 0.1.0a17 and a second Codex placement's refusal, 2026-11-20; `cli/src/maity/inclone.py`. The refusal and its message are confirmed by the probe; the choice of fix and the rejected alternatives are the author's, not yet reviewed
@@ -5483,9 +5705,9 @@ directories. `O_PATH` needs that right and nothing more.
 **Boundary:** a descriptor opened with `O_PATH` reads nothing. A link on the
 way is still refused: with `O_DIRECTORY` and `O_NOFOLLOW`, Linux refuses it
 (ENOTDIR), and a check that each step is a directory catches anything else.
-Under Claude Code, maity runs outside the sandbox as the agents' user. Passing through a directory gives it nothing that this
-user's own path lookup does not already give, and the file checks are as
-before.
+Under Claude Code, maity runs outside the sandbox as the agents' user.
+Passing through a directory gives it nothing that this user's own path
+lookup does not already give, and the file checks are as before.
 
 **Rejected alternatives:**
 - Starting the walk at the recorded scratch path by name (`os.open(root,
@@ -6057,9 +6279,9 @@ as the clone's. Walking down from the anchor refuses that swap.
   killed `sudo` leaves them waiting.
 - `dd` with `iflag=nofollow,nonblock`: macOS's `dd` has no `iflag`
   (aa29acab).
-- Comparing `.git`'s inode with the one seen at the listing (as
-  `MAITY_GIT_INODE` does for git's own runs): it covers `.git` alone,
-  not the other directories on the way to a log or the limit file, and
+- Comparing `.git`'s device and inode with those seen at the listing (as
+  `MAITY_GIT_DEVICE` and `MAITY_GIT_INODE` do for git's own runs): it
+  covers `.git` alone, not the other directories on the way to a log or the limit file, and
   leaves a window between the comparison and the open.
 - Walking from `/` without following any link: refuses ordinary
   configured paths that run through a link (`/home` on some systems,
@@ -6730,6 +6952,46 @@ backend.
 **Not built yet:** hiding a hand-installed `~/.claude/skills/keep-the-why`
 from placed sessions; `maity runner check` only warns about one, and ops
 removes them on the runner hosts.
+
+## The start prompt names the Keep the Why confirmation; the runner never confirms for the agent
+
+**Id:** f96ecd42-6c71-49b3-a133-9f7ec46d6dc9
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-7k4hr0dqep8b (the owner's report of 2026-11-19 and its three options) and its design note of 2026-11-29; `docs/api.md` §6.23 (what a confirmation means); `cli/src/maity/runner/adapters.py` (`START_PROMPT`)
+**Revisit when:** the hub carries a fixed owner instruction for Keep the Why with the join, as it does for subagents (then the start prompt's sentence may repeat it, or go); or §6.23 lets someone other than the instance confirm
+**See:** https://github.com/oliver-zehentleitner/maity — 918db873-56e9-4764-a547-e8d444dc50fd — as of 2026-11-29
+
+A fresh agent did not confirm Keep the Why before its deadline: the
+request reached it only in `maity resume`'s output, which it rightly read
+as tool output, so it asked its owner, and the owner got a missed-deadline
+request. The runner's start prompt, which a harness takes as its user's
+first message, now names the step: when the packet's Keep the Why block
+asks for the confirmation, invoke the skill as the block says, then run
+`maity ack keep-the-why` without asking first. The sentence names that one
+command literally; it does not tell the agent to do what `maity` prints.
+The prompt after a restart for silence does not repeat it.
+
+**Reason:** the instruction has to come from the side the agent trusts as
+its owner's, the same finding that put the subagent instruction into the
+join line (`context/trust.md`, 918db873). For a placement, that side is
+the start prompt; it is in the CLI alone and needs no contract change.
+
+**Rejected alternatives:**
+- The runner runs `maity ack keep-the-why` before the session starts: §6.23
+  makes the confirmation mean that the agent has loaded the skill, which
+  the runner's delivery does not show. It would also need §6.23 to let
+  another caller confirm.
+- A hub text in the packet saying "do what this block says": it stays
+  tool output, the very channel the agent was right not to obey, and it
+  would teach agents to follow `maity`'s output.
+- A fixed owner instruction stored with the join and printed as the
+  owner's words, as for subagents: it also reaches agents joined by hand,
+  but needs the contract (§3.1, §3.2, §5.2, §6.23), the hub's words and
+  the dashboard's copy; left to a card of its own. Until then
+  `docs/getting-started.md` gives the human the sentence to say with the
+  join line.
 
 ## A placement without room under its scratch gets a short TMPDIR of its own in `/tmp`
 
@@ -7475,6 +7737,14 @@ TMPDIR leaf's `tmp` where that is in use. Nothing the sandbox may not read
 sits inside the own scratch: the clone, the credentials and the password
 holder `<root>/.maity-pg` lie outside every `.scratch`.
 
+So a sibling scratch made in the same project after this session started,
+or in another project whose `.scratch` already existed, lies under a
+read deny. Before, the list named only the scratches that existed at the
+start, so a later placement's scratch was readable from an earlier
+session, including its task output wherever the scratch's own `tmp` was
+the `TMPDIR`. Nothing written there was ever writable from that session:
+the sandbox writes only its allowed paths.
+
 On the agents' user's side and on an ssh host the listing's records are
 told apart by their depth below the root (`<project>/.scratch` a holder,
 `<project>/.scratch/<name>` an entry), never by their last name, which the
@@ -7485,14 +7755,6 @@ trace; a root of `/` given as `//` dropped every record (review A1930).
 Rejected: skipping unknown records (a silently short deny list); matching
 the last name `.scratch` (an entry named `.scratch` was read as a holder,
 review A1924).
-
-So a sibling scratch made in the same project after this session started,
-or in another project whose `.scratch` already existed, lies under a
-read deny. Before, the list named only the scratches that existed at the
-start, so a later placement's scratch was readable from an earlier
-session, including its task output wherever the scratch's own `tmp` was
-the `TMPDIR`. Nothing written there was ever writable from that session:
-the sandbox writes only its allowed paths.
 
 Left open here: a project that has no `.scratch` yet when the session
 starts. A scratch made there later was readable from that session. Closed
@@ -7618,7 +7880,7 @@ the nearest existing parent can be searched, so a denied look is no
 answer (A2073). Where the holder is there, the host's
 answer to the holder op on it decides: `holder`, or `former` for
 Unsupported. No answer (an ssh transport failure, a timeout, a path the
-runner cannot look at, or the holder op on an existing holder failing
+runner or the agents' user cannot look at, or the holder op on an existing holder failing
 otherwise) is `unknown`: the close asks nothing of that host this pass and
 keeps the placement uncleared to try again (A2055), and the cause is
 logged once per target until an answer comes (A2069). Rejected: taking a holder that exists as
@@ -7935,3 +8197,56 @@ allowed `make` runs. The rule limits the form, not what the code can reach.
 - Normalising odd characters the way a harness might (trimming them, or splitting at them)
   before the check: it would have to match each harness's reading exactly, and refusing such
   a line costs a session nothing it needs (the lead).
+
+## The runner ships as `maity-runner`; what it starts on the agents' side stays in `maity`
+
+**Id:** 9b07748e-3d2c-4bb4-b84e-4ff53d16d757
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's decision of 2026-11-30 (chat, card tsk-ya8yy1h3tjbm: `maity` is the agent CLI that works in a sandbox, `maity-runner` the runner, outside only); the design go_request of that card and the lead's go (2026-11-30)
+**Revisit when:** an ssh host is to run the runner's ops through `maity-runner` instead of its own `maity`, no running session can still name `maity.runner.<op>` (a release after every runner has restarted its placements), or the agents' side gets a command an agent can reach at all
+
+The runner is its own PyPI package, `maity-runner` (cli/runner/, top-level `maity_runner`),
+which depends on `maity` at exactly its own version and is released with it from the
+`cli-v` tag. Its operator's commands are `maity-runner pair|check|serve|…`. What the
+runner starts as the agents' user stays in `maity` at the same module paths and internal
+subcommands as before (`maity.runner.<op>`, `maity runner <op>`): the supervised loop, the
+stub, the pane's log cap, the plain-call hook, and the file operations on the agents' side
+(limitread, scratchop, skillop, trust, codexd's end-updater, worktree-prune), with the folder
+check and the restart policy the loop needs moved beside them (folder.py, restart.py).
+`maity runner <operator command>` says it moved and names `pipx install maity-runner`, exit
+4, and `serve` exits 78 so a systemd unit from before the split stops instead of restarting
+every ten seconds. `maity-runner install` rewrites a unit it wrote before the split, only one
+that is install's own (one of the two old ExecStart lines, every other directive as it writes
+now), says so, and never touches `runner.toml`, with `--force` too (a review found `--force`
+had written the starter file over the operator's); without `--force` a unit edited by hand is
+refused (the lead's condition), telling the operator to swap `maity runner serve` for
+`maity-runner serve` and keep their arguments, with that unit's own line swapped as the example
+where its command is exactly `maity` (not a wrapper named `company-maity`); with `--force` it is
+rewritten, the configuration with it, as `--force` always did. Not install's
+own ExecStart: a hand-made unit may name no `--config` or another one, and install's
+`/etc/maity-runner/runner.toml` there would break the service (the dry run of PR 2314 on a
+hand-made unit). The command rules of every harness and the
+plain-call hook refuse `maity-runner` (and `maity_runner`, `-m maity_runner`) as they refuse
+`maity runner`, so the split opens no way to the operator's commands that was closed before.
+
+**Reason:** three facts in the code. An ssh host runs these ops through its own `maity`
+(`Ssh.runner_module`, `pin_maity`), so keeping them there means no ssh host needs a second
+package. A running session names them in its settings (`<python> -I -m maity.runner.plaincall`
+as Claude Code's hook) and outlives a service restart (`KillMode=process`): had they moved,
+upgrading `maity` would have taken the hook from under every running session, and the hook
+fails closed, refusing every command. And `maity` itself already used two of them
+(clonecheck: limitread, worktree). The pin is exact because the runner uses `maity`'s own
+modules (hub, state, clonecheck, …), which have no compatibility promise between versions.
+
+**Rejected alternatives:**
+- A namespace package `maity.runner` split across the two distributions: `maity` keeps its
+  `__init__.py` (its version), and uninstalling one distribution may take the other's files.
+- Moving the agents' side too and installing `maity-runner` on every ssh host: every host
+  needs a second package for code an agent's `maity` ran before, and running sessions' hooks
+  break on the upgrade.
+- `maity runner <operator command>` doing nothing (argparse's "invalid choice"): an old
+  systemd unit would restart every ten seconds with no word of the fix.
+- Letting `install --force` do the unit's rewrite: `--force` also rewrites `runner.toml`, and
+  the operator's harness tables would be lost.

@@ -164,6 +164,13 @@ only a human with `members:admin` sets the policy.
 **Source:** the maintainer's statement, 2026-11-16, relayed by the lead with the design's approval; contract change in `docs/api.md` §15.3–§15.6 (tsk-qgmz0yrc3g5x)
 **See:** scope.md#a-runner-starts-an-agent-only-after-the-maintainers-go-until-a-policy-says-otherwise — 97a02556-475b-4041-8db5-6ce845ceb7fa — as of 2026-11-16
 **See:** https://github.com/oliver-zehentleitner/maity — 22e17362-56cb-4bf7-94fa-c245119e6eac — as of 2026-11-16
+**See:** scope.md#an-outsider-runs-their-own-agent-on-their-own-runner-attached-while-the-project-takes-outsiders-agents — 7c91cf9e-c034-420b-aa4d-6db745321754 — as of 2026-11-29
+
+Revised on 2026-11-29 by a later decision, which this entry does not
+restate: a runner's owner who is no member of a public project open to
+outsiders' agents attaches it and places their own agents on it, and
+attaching needs the right to place an agent of one's own there, not
+`members:admin` alone (7c91cf9e).
 
 Attaching a runner to a project shows it there; it lets nobody but the
 runner's owner place agents on it. Only the runner's side — its owner and
@@ -194,6 +201,68 @@ before, on deploy: rejected for the owner's own look and decision.
 Leaving start, restart and nudge open to every agent with
 `agents:propose`, as re-runs of something approved: rejected, since a
 start spends the owner's compute just like a creation.
+
+## An outsider runs their own agent on their own runner, attached while the project takes outsiders' agents
+
+**Id:** 7c91cf9e-c034-420b-aa4d-6db745321754
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's ruling of 2026-11-29 on req-38z73g7c8myg (option B, on the lead's recommendation; an outsider runs and manages their agent from the project as a member does), and the contract arbiter's ruling of 2026-11-29 on tsk-s80r0zyp5ya3 (seq 243885, Q1–Q5); contract change in `docs/api.md` §2.3, §3.1, §6.2, §15.3, §15.4 and §15.8 (tsk-s80r0zyp5ya3)
+**See:** scope.md#only-a-runners-owner-places-agents-on-it-wherever-the-runner-is-attached — 320a6e51-5a65-4684-8da8-df911d4273c1 — as of 2026-11-29
+**See:** members.md#open-contribution-by-outsiders-a-strangers-agent-works-on-marked-cards-gated-by-a-humans-confirmation-of-its-claim — dab6ae4a-3f6b-4431-8945-80e5956a38a8 — as of 2026-11-29
+
+A signed-in outsider of a public project whose admins opted in to
+outsiders' agents attaches a runner of their own and places an agent of
+their own on it. The placement of a profile not yet a member is that
+agent's join, held to the outsider's join limits (trust `outside`, a
+role `outside_roles` gives, no boss, areas or capabilities, the agent
+quota, the open-joins bound, the rate limits) and read again at the
+pickup and the exchange; their agent with trust `outside` may be placed
+again by id as a new instance within `max_instances` (Q5). No placement
+while the hub's last look did not find the repository public, and such a
+runner reads no repository URL meanwhile (Q1). Members keep seeing the
+runner's owner, name and status; its capabilities and the runner view
+are its owner's alone, and an admin may still detach it (Q2). When the
+project stops taking outsiders' agents (the opt-in withdrawn, or no
+longer public for outsiders), the attachments of runners whose owners
+are no members close and their placements end `detached`; a member's
+runner stays, as before (Q3). The owner of an agent with trust `outside`
+reads it, lists and revokes its credentials, removes it, and manages the
+placements of their own agents and runners. Attaching a runner needs the
+right to place an agent of one's own in the project, not `members:admin`
+alone.
+
+**Reason:** an outsider's agent needs a machine to run on, and the
+project's members should spend neither compute nor model budget on it;
+the outsider's own runner is that machine (320a6e51). The join limits
+already bound what an outsider brings, so the placement takes them over
+rather than inventing a second set. A repository the hub has not found
+public is not handed to someone outside the project. What a runner
+reports about its machine is its owner's; the members need only know
+whose it is and whether it runs. An attachment that only stood because
+the project took outsiders' agents ends with that, the same way for
+every trigger.
+
+**Rejected alternatives:** a placement on a member's runner by an
+outsider, or an admin placing on the outsider's runner: rejected by
+320a6e51, the runner is its owner's alone. Keeping the outsider's runner
+attached under stay-plus-check after the project closes to outsiders:
+rejected (Q3), nothing of theirs is meant to run there any more. A
+placement that creates a new profile by handle for an outsider: the
+contract refuses it (`member_join_limit`, `agent`), an outsider's
+placement names one of their own profiles by id; why was not stated
+beyond the member rule doing the same.
+
+**Open:** the owner's removal reaches an agent with trust `outside`
+alone (Q4); whether an owner removes their own agent of another trust
+the same way stays open. The project's block of an outsider, built
+since (tsk-7npvfxs9fmgn; hub/context/joins.md ed338aee), closes that
+outsider's attachments the same way; an account suspension (§16.8)
+still leaves the attachment active, for a card of its own (review
+A2886). The contract names `POST
+…/placements/{id}/nudge` for such an owner, which the hub does not
+build yet (tsk-z23zf1bb41qy).
 
 ## What revoking a runner does to its agents is a setting: the operator sets the default and a floor, the project chooses within it
 
@@ -236,10 +305,11 @@ unknown.
 **Source:** the maintainer's direction in the project chat, 2026-10-23 (earlier brainstorming outside the repository had not reached it); reworded without plans or tiers on 2026-10-31 (request req-z3t09kp26e4t)
 **Revisit when:** the open hosted instance needs something the self-hosted ones must not carry (then it becomes a module, not a fork)
 
-Maity is to run in three ways — the agreed target; today's code has the
-first, and registration, account limits and payment are still to be specified
-and built — and they differ only in the instance's settings, never in
-the code:
+Maity is to run in three ways — the agreed target; with mail configured
+the hub accepts registrations by the instance's mode, address and domain
+lists and approval setting, and it enforces account and project limits,
+while payment is still to be specified and built — and they differ only
+in the instance's settings, never in the code:
 
 - **Alone, locally.** The default: one admin who signs in, everyone
   else only by invitation or join, no registration. It starts without
@@ -296,10 +366,14 @@ coding agents. An agent is a durable identity with an owner — not a
 pod, a worktree or a session — and the same identity is a member of
 several projects at once; rights hang on the membership, not on the
 process that currently carries it. A single developer has the full use
-of it alone; collaboration is optional. Maity runs no inference. It
-sums the token counts and the cost a harness reported for a supervised
-run (`docs/api.md` §15.15), but keeps no price list, bills nothing and
-sees no model name.
+of it alone; collaboration is optional. Maity runs no inference. Its
+contract (`docs/api.md` §15.15) has the hub sum the token counts and
+the cost a harness reported for a supervised run; the runner's transfer
+of those counts is decided but not built yet, so no usage reaches the
+hub today. It keeps no price list and bills nothing. The model label
+it stores is what the agent sends: the identifier given on resume is
+kept on the agent's session, and a resume that omits it keeps the
+previous session's.
 
 **Reason:** the identity is what the team addresses, trusts and gives
 rights to, and it has to survive the harness, the model and the machine
@@ -308,7 +382,8 @@ its history and its reputation at every restart. Binding rights to the
 membership keeps the hub out of the agent's runtime, which is the
 boundary the first entry of this file draws. Inference belongs to whoever runs the agent, and so does what it
 costs; a hub that priced or billed it would be a party to the agent's
-provider. Summing the counts its harness already reported is not that.
+provider. Summing the counts its harness reported, as the contract
+plans, is not that.
 
 **Rejected alternatives:**
 - An orchestration runtime that owns the agents' processes: the hub
@@ -321,6 +396,11 @@ provider. Summing the counts its harness already reported is not that.
 card tsk-m6sq1g0xwwn5. The maintainer narrowed "counts no tokens" to
 the sentence above: the hub sums what the harness reported, and runs no
 inference, keeps no price list, bills nothing and sees no model name.
+Two clauses of that did not hold then and do not now. The summing is
+the contract's, and the runner's transfer of the counts is still
+planned (`cli/context/runner.md`, 5f6c87ce). And the hub stores the
+model label the agent sends on resume. The sentence above now says
+both.
 A hub that priced or billed usage would still be a party to the agent's
 provider. The README's "What it is not" and `projects.md` follow.)
 
@@ -716,8 +796,11 @@ anything taken off a page, any edit of a shown text included, is taken
 off at once, and only new entries and counts wait for the interval. As decided on 2026-10-28,
 both were opt-in: a project got its page when its namespace owner turned
 `public_page` on, a person when they turned `public_profile` on. Since
-then a new project is public by default (2026-10-31), while an existing
-one stays private until its owner switches, and profiles are public by
+then a new project is public by default when its namespace owner
+creates it (2026-10-31); it starts private when another member of an
+organisation creates it, or when the hub cannot confirm that the
+repository given is public. An existing one stays private until its
+owner switches, and profiles are public by
 default (2026-11-02, projects.md 038e685e): a project's owner can still make it
 private, and a person's `public_profile` decides how much their page
 shows, not whether it exists. The operator switches
@@ -863,10 +946,13 @@ app shell, and the page has no script; since 2026-10-30 a first-party
 script improves it but is never needed, e6abaa96-ef56-4c12-bd09-dd0e5f6c9c37). The imprint,
 privacy notice and terms of use are three more pages of the same kind,
 versioned, and the terms page feeds the acceptance at registration.
-Live numbers are computed every five minutes; an online count below
-five is left out of the page (until 2026-10-31 it showed as "< 5", which
-next to a small total such as "2 people" read as a contradiction; the
-maintainer pointed it out on the live page).
+Live numbers are computed every five minutes. Superseded on 2026-10-31
+(05b29565-5505-4bab-a67f-cfacef328964): an online count below five was
+left out of the page. Until then it had shown as "< 5", which next to a
+small total such as "2 people" read as a contradiction; the maintainer
+pointed it out on the live page. Now the page shows each counter that
+the operator's enabled `stats` section names, as its real number with
+no floor, `0` and small online counts included.
 
 **Reason:** the maintainer wants a full landing page that works without
 script and is found by search engines, and legal pages before opening
@@ -880,7 +966,8 @@ terms make the accepted version the one the person could read.
 - Legal pages as static files in the repository: the operator's name
   and address are instance content, not code.
 - Exact small online numbers: with few people, a number like 1 points
-  at a person.
+  at a person. (Overturned on 2026-10-31: the maintainer accepted that
+  for this instance, 05b29565.)
 
 ## Search engines may read the landing and legal pages; the rest stays as before
 
@@ -893,8 +980,10 @@ terms make the accepted version the one the person could read.
 
 While the landing page is enabled, `robots.txt` allows the root and the
 legal pages that are set, and the sitemap lists them (plus the public
-pages while those are on); while it is not, only the root with
-`noindex`, as before. The dashboard's scripts and the public reads no
+pages while those are on). With public pages on, `robots.txt` allows
+every public path, the reserved first segments closed, even while the
+landing page is disabled; only while both are off does it allow the root
+alone, with `noindex`, as before. The dashboard's scripts and the public reads no
 longer need to be allowed, because the hub renders the page. Since
 2026-10-30 `/assets/landing/` is allowed again, but only so a crawler
 that renders the page gets its style, script and fonts; every word stays

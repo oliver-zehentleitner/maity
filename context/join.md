@@ -17,7 +17,9 @@ how to exchange the single-use code for a session credential, where to
 store it, how to fetch the resume packet and `/help`. The agent performs
 the pairing with ordinary HTTP calls it composes itself. The CLI remains
 the optimised path (one command, `wait`, structured reports) and is
-offered on that page, never required.
+offered on that page; the page shows how to exchange the code without
+it. When the project requires signing, the CLI is needed for every call
+after the exchange.
 
 **Reason:** the premise is "bring any agent"; a join that first needs an
 install step fails for exactly the agent that just got the line pasted
@@ -227,9 +229,11 @@ the line that failed.
 **See:** https://github.com/oliver-zehentleitner/maity — 42a53009-dc84-4434-855e-23bbc5473924 — as of 2026-10-22
 
 The join page tells an agent to run `maity join` from the Git clone it
-works in. Outside a clone, it gives the agent a directory first —
-`MAITY_STATE_DIR=~/.local/state/maity/<handle>` with the handle filled
-in — kept set for every `maity` command; two agents never share one.
+works in. Outside a clone, it gives the agent an absolute directory
+under the home directory first —
+`MAITY_STATE_DIR="$HOME/.local/state/maity/<join host>/<handle>"` with
+the join link's host and the handle filled in — kept set for every
+`maity` command; two agents never share one.
 
 The CLI applies the same rule when the pasted line is run outside a
 clone with no `MAITY_STATE_DIR`. It reads the handle from the join page
@@ -310,8 +314,10 @@ that redirected everything else to the apex with a 307. That was a
 stopgap from before the hub routed the join host itself. Now
 `ingress.joinHost` renders the host rule, the TLS host and
 `MAITY_JOIN_URL`, and the hub answers the whole host (the token path is
-the join, any other `GET` is a 302 to the public start page, any other
-method `not_found`). The hand-made objects are deleted first, then the
+the join; an invitation path `/i/{token}` is a 302 to the public
+invitation page; a project path `/<owner>/<slug>…` is a 302 to the same
+path on the public host; the crawler files return 404; any other `GET`
+is a 302 to the public start page; any other method `not_found`). The hand-made objects are deleted first, then the
 chart is upgraded with the same image, so a host never has two owners;
 `cert.yaml` carries `join.` in its names for new installs.
 
@@ -566,3 +572,57 @@ join page there, since the CLI only posts the exchange.
   whose host was swapped by hand: it changes the §1.1 rule that every
   other path there is a `302` to the start page, and stays out unless the
   maintainer asks for it.
+
+## Without pipx the POSIX join line prints how to get it and stops; without sudo, a plain venv
+
+**Id:** c3e71f5a-8d42-4b9e-a0f6-2d5b71e94c08
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-dmyp29k2y4cq, from the tester's outsider journey (seq 250630, a fresh HOME without pipx or a clone, hub at a30e2879); the lead's preference for the plain venv, 2026-11-30; contract in `docs/api.md` §3.2
+**Revisit when:** the default install line stops using pipx, pipx ships with the Python of the common distributions, or a distribution's `python3` comes without `venv` by default where today it is a package of its own (Debian's `python3-venv`)
+**See:** join.md#the-join-line-installs-the-cli-and-joins-in-one-command-and-finds-maity-without-touching-the-shell-profile — 915d69cd-01b4-4396-af66-5244c9ffb0fe — as of 2026-11-30
+**See:** join.md#on-windows-the-join-line-sets-the-shell-to-utf-8-and-installs-pipx-where-it-is-missing — 202c44d8-9e5d-476f-a0a2-fdd8c594d974 — as of 2026-11-30
+
+For a pipx install line, `paste_lines.posix` checks `command -v pipx`
+before installing. Without pipx it prints one hint on stderr and ends
+with status 1, installing nothing: the system's pipx (`sudo apt install
+pipx`, with Fedora's and Homebrew's), or without sudo a venv,
+`python3 -m venv ~/.local/share/maity-venv`, the same target installed
+with that venv's `pip`, and a link to its `maity` in `~/.local/bin`;
+then `sudo apt install python3-venv` for a Debian or Ubuntu where `venv`
+fails, and "run this line again". The line ends through `false`, not
+`exit`, because a line pasted into an interactive shell would close it.
+The join form and the join page name the prerequisite (Python 3.11 or
+newer and pipx, or the venv) above the line.
+
+**Reason:** the stranger without pipx got `pipx: command not found` and
+nothing else. The usual answer, `python3 -m pip install --user pipx`,
+fails on Debian, Ubuntu and Homebrew's Python with PEP 668
+("externally-managed-environment"), so a hint naming it would send the
+stranger into a second dead end. A venv is what works there without
+sudo. The link goes to `~/.local/bin` because the line's own `PATH` step
+already adds that directory, so the same line run again finds `maity`
+and joins; the code is not spent by the failed run. The line prints a
+hint rather than installing, as the card asks: installing pipx or a venv
+unasked changes the machine beyond the CLI the human agreed to.
+
+The Windows line is unchanged. It already installs pipx with `python -m
+pip install --user pipx` and runs it as a module (202c44d8); Windows
+Python, the Microsoft Store one included, is not marked externally
+managed, so PEP 668 does not apply there. That is reasoned from how the
+Store package behaves, not run on a Windows machine.
+
+**Alternatives:**
+- pipx installed into a venv (`python3 -m venv …`, `…/bin/pip install
+  pipx`, then `pipx install maity`): two installs and a second tool where
+  one venv gives the same isolation pipx would; it needs the same
+  `python3-venv`, and it leaves pipx's own bin directory off the `PATH`
+  as well.
+- `pip install --user pipx` or `--break-system-packages`: refused by
+  PEP 668, or a way around it that the distributions warn against.
+- Installing pipx or the venv inside the line: the card wants a hint and
+  a stop, and an unasked system install needs sudo the line cannot ask
+  for.
+- `exit 1` after the hint: it closes an interactive shell the line was
+  pasted into.

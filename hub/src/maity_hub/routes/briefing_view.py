@@ -138,6 +138,25 @@ def _credential(conn: Connection, membership_id: int, instance: str | None) -> A
     return found
 
 
+def _supervised(conn: Connection, membership_id: int, credential: Any) -> bool:
+    """Whether a resume of this instance would come from a session a runner supervises
+    (§15.11), as the runner decides it: it sends the supervisor only for a placement that is
+    not `interactive` (cli runner/adapters.py, `headless`). Only the instance viewed counts, a
+    sibling's placement never; without `?instance=` the view names no instance, so no runner
+    session, and gets the duty of a session that waits for itself."""
+    if credential is None:
+        return False
+    placed = conn.execute(
+        select(t.placement.c.id).where(
+            t.placement.c.membership_id == membership_id,
+            t.placement.c.credential_id == credential.id,
+            t.placement.c.active.is_(True),
+            t.placement.c.mode != "interactive",
+        )
+    ).first()
+    return placed is not None
+
+
 def _view(
     conn: Connection,
     project: Any,
@@ -185,13 +204,9 @@ def _view(
     if reader is None:  # what §6.2 lets an owner outside read of the agent
         return {**head, "membership": outside}
     bridging = bool(bridges.views(conn, [told.id])[told.id]["bridging_for"])
-    placed = conn.execute(
-        select(t.placement.c.id).where(
-            t.placement.c.membership_id == told.id, t.placement.c.active.is_(True)
-        )
-    ).first()
+    supervised = _supervised(conn, told.id, credential)
     waiting = setup_cards.waiting(conn, project.id)
-    check_in = onboarding.hint(conn, project, target)
+    check_in = onboarding.hint(conn, project, target, supervised=supervised)
     loading = ktw_skill.loading_block(project, settings, credential)
     return {
         **head,
@@ -203,6 +218,7 @@ def _view(
                 project,
                 told.trust,
                 told.role,
+                base=told.role_base,
                 bridging=bridging,
                 restricted=told.id in restricted.resolve(conn, project),
             ),
@@ -216,8 +232,9 @@ def _view(
                 told.trust,
                 told.role,
                 arbiter_text(conn, project),
-                supervised=placed is not None,
+                supervised=supervised,
                 bridging=bridging,
+                base=told.role_base,
             ),
         },
         "preferences": _preferences(texts, caller),

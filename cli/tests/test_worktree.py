@@ -17,10 +17,11 @@ import shutil
 from pathlib import Path
 
 import pytest
-from conftest import git
+from conftest import git, posix
 
 from maity import clonecheck
-from maity.runner import commands, worktree
+from maity.runner import internal as commands
+from maity.runner import scratchop, worktree
 
 pytestmark = pytest.mark.skipif(
     not worktree.supported(), reason="no descriptor-relative, no-follow paths here"
@@ -39,6 +40,7 @@ def placed(clone: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("MAITY_PLACEMENT", "plc-0003")
     monkeypatch.setenv("GIT_COMMON_DIR", str(clone / ".git"))
     monkeypatch.setenv(clonecheck.GIT_INODE_ENV, str(os.lstat(clone / ".git").st_ino))
+    monkeypatch.setenv(clonecheck.GIT_DEVICE_ENV, str(os.lstat(clone / ".git").st_dev))
     private = clone.parent / "agent-dir" / "git"
     private.mkdir(parents=True)
     monkeypatch.setenv(clonecheck.GIT_PRIVATE_ENV, str(private))
@@ -125,6 +127,58 @@ def test_prune_orphans_touches_nothing_outside_claude_worktrees(clone: Path) -> 
     assert not leftover.exists()
     assert (victim / "keep.txt").exists()  # the link was not followed, the victim untouched
     assert victim.is_dir()
+
+
+@posix
+# Evaluated at import, which Windows collection does too: no geteuid there.
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0, reason="root removes below any mode"
+)
+@pytest.mark.parametrize("mode", [0o555, 0o500, 0o000], ids=["0555", "0500", "0000"])
+def test_prune_orphans_clears_a_leftover_holding_a_read_only_cache(placed: Path, mode: int) -> None:
+    """tsk-9352edeh9r09: a build tool leaves read-only directories (Go's module cache is 0555),
+    and the plain walk raised on them, so the prune was skipped and the clone stayed refused.
+    The scratch removal's walk gives the owner its access back first: the leftover and its
+    registration go and the clone reads plain again."""
+    if mode == 0o000 and not scratchop._WIDEN_LOCKED:
+        pytest.skip("a 0000 directory is widened only through a path descriptor (Linux)")
+    left_tree = _worktree(placed, "agent-go")
+    cache = left_tree / "pkg" / "mod" / "golang.org" / "x@v0.1.0"
+    cache.mkdir(parents=True)
+    (cache / "go.mod").write_text("module x\n")
+    (cache / "go.mod").chmod(0o444)
+    for directory in (cache, cache.parent, cache.parent.parent):
+        directory.chmod(mode)
+    try:
+        removed, left = _lists(worktree.prune_orphans(str(placed)))
+    finally:  # a failed prune leaves the tree for pytest's own cleanup
+        for directory in (cache.parent.parent, cache.parent, cache):
+            if directory.exists():
+                directory.chmod(0o755)
+    assert sorted(removed) == [".claude/worktrees/agent-go", ".git/worktrees/agent-go"], left
+    assert left == [] and not left_tree.exists()
+    assert clonecheck.not_inspectable(placed) is None
+
+
+def test_prune_orphans_goes_on_past_a_leftover_it_cannot_remove(
+    clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One leftover that cannot be removed is left and named; the others still go, and nothing
+    raises out of the prune (the supervisor used to log "worktree prune skipped")."""
+    scope = clone / ".claude" / "worktrees"
+    (scope / "agent-a").mkdir(parents=True)
+    (scope / "agent-b" / "stuck").mkdir(parents=True)
+    real_rmdir = os.rmdir
+
+    def refuse(path: str, *, dir_fd: int | None = None) -> None:
+        if path == "stuck":
+            raise PermissionError(13, "Permission denied", path)
+        real_rmdir(path, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "rmdir", refuse)
+    removed, left = _lists(worktree.prune_orphans(str(clone)))
+    assert removed == [".claude/worktrees/agent-a"]
+    assert left == [".claude/worktrees/agent-b"] and (scope / "agent-b").is_dir()
 
 
 def test_prune_orphans_blocked_by_a_symlinked_claude_leaves_the_registration(clone: Path) -> None:

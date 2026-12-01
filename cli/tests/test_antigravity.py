@@ -20,22 +20,24 @@ from typing import Any
 
 import pytest
 from conftest import git
-from test_supervisor import FakeTmux
-
-from maity import cli, clonecheck, proc
-from maity.runner import (
+from maity_runner import (
     adapters,
+    asuser,
     capabilities,
     commands,
     config,
-    loop,
     operate,
     skills,
     supervisor,
     targets,
     workspace,
 )
-from maity.runner.asuser import AsUser
+from maity_runner import cli as runner_cli
+from maity_runner.asuser import AsUser
+from test_supervisor import FakeTmux
+
+from maity import clonecheck, proc
+from maity.runner import loop
 
 PLACEMENT = {"id": "plc-0003", "mode": "interactive", "model": "gemini-3-pro"}
 REPO = "https://github.com/oliver-zehentleitner/maity"
@@ -191,6 +193,11 @@ def test_the_settings_profile(tmp_path: Path) -> None:
                 *(f"write_file({git_dir / name})" for name in adapters.GIT_PROTECTED),
                 "command(git -c)", "command(git --config-env)", "command(git --exec-path)",
                 "command(gh)", "command(maity runner)",  # S201/S202: not from an agent's shell
+                "command(maity-runner)",  # the same commands, since the runner's own package
+                # and its module, by name and through python (A2981)
+                "command(maity_runner)", "command(python -m maity_runner)",
+                "command(python -I -m maity_runner)", "command(python3 -m maity_runner)",
+                "command(python3 -I -m maity_runner)",
             ],
         },
     }  # fmt: skip
@@ -1007,8 +1014,8 @@ def test_a_profile_named_after_agys_real_path_counts_when_agy_is_a_symlink(
 @pytest.mark.parametrize(
     "real, expected",
     [
-        ((0, "/opt/agy/agy\n"), "profile"),
-        ((0, "/opt/other\n"), "cannot"),
+        ((0, "/opt/agy/agy\0"), "profile"),
+        ((0, "/opt/other\0"), "cannot"),
         ((1, ""), "unknown"),  # realpath failed there: its profile not looked for
     ],
 )
@@ -1020,24 +1027,25 @@ def test_agys_path_is_resolved_as_the_agents_user(
     user whose PATH found it."""
     calls: list[list[str]] = []
 
+    resolving = ["sh", "-c", asuser.REALPATHS_STRICT, "sh"]
+
     def run(self: AsUser, argv: Sequence[str], env: Any = None, **kw: Any) -> Any:
         argv = list(argv)
         calls.append(argv)
-        if argv[0] == "realpath":  # a realpath of the agents' would name any path (#2119)
+        if argv[:4] == resolving:  # a realpath of the agents' would name any path (#2119)
             assert env is not None and env["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin"
+            return subprocess.CompletedProcess(argv, real[0], real[1], "")
         if argv[:2] == ["sh", "-c"] and argv[2] == capabilities._PROFILE_NAMES:
             return subprocess.CompletedProcess(argv, 0, "bwrap\n/opt/agy/agy\n", "")
         if argv[:2] == ["sh", "-c"]:  # capabilities.which
             return subprocess.CompletedProcess(argv, 0, "/usr/bin/unshare\n", "")
-        if argv[0] == "realpath":
-            return subprocess.CompletedProcess(argv, real[0], real[1], "")
         return subprocess.CompletedProcess(argv, 1, "", UID_MAP)
 
     monkeypatch.setattr(AsUser, "run", run)
     found = capabilities.agy_sandbox(AsUser("agents"), "/usr/local/bin/agy")
     assert found == expected
-    # -e: a missing last part is no path, as on the direct side (the review of #2119).
-    assert ["realpath", "-e", "--", "/usr/local/bin/agy"] in calls
+    # Every part must exist, as on the direct side (the review of #2119): `[ -e ]` in the script.
+    assert [*resolving, "/usr/local/bin/agy"] in calls
 
 
 @pytest.mark.usefixtures("real_agy_sandbox")
@@ -1830,23 +1838,40 @@ def test_an_unsearchable_project_refuses_the_scratch_listing_where_pathlib_keeps
         (ws / "maity").chmod(0o700)
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root searches any directory")
-@pytest.mark.parametrize("linked", sorted(SLOTS))
-def test_the_check_needs_no_realpath_option_a_host_may_lack(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: str
-) -> None:
-    """A host's `realpath` may take no option but `--` (BSD, macOS): the listing still
-    finds and still refuses what the runner's own side does."""
-    shim = tmp_path / "bin"
-    shim.mkdir()
-    real = shutil.which("realpath")
-    assert real is not None
-    (shim / "realpath").write_text(
-        "#!/bin/sh\nfor a; do case $a in --) break ;; -*) exit 64 ;; esac; done\n"
-        f'exec {real} "$@"\n'
-    )
+# A host's `realpath` that takes no option but `--` (BSD, macOS), or none at all (busybox's, which
+# reads `--` as a path: tsk-3kzcxy6j37xw); and busybox's own where the host has it.
+REALPATH_SHIMS = {
+    "dashdash-only": "for a; do case $a in --) break ;; -*) exit 64 ;; esac; done\n",
+    "no-option": "for a; do case $a in -*) echo \"realpath: $a: no such file\" >&2; exit 1 ;; "
+                 "esac; done\n",
+    "busybox": "",
+}  # fmt: skip
+
+
+def realpath_shim(shim: Path, kind: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    shim.mkdir(exist_ok=True)
+    if kind == "busybox":
+        real = shutil.which("busybox")
+        if real is None:
+            pytest.skip("no busybox on this host")
+        real += " realpath"
+    else:
+        real = shutil.which("realpath")
+        assert real is not None
+    (shim / "realpath").write_text(f'#!/bin/sh\n{REALPATH_SHIMS[kind]}exec {real} "$@"\n')
     (shim / "realpath").chmod(0o755)
     monkeypatch.setenv("PATH", f"{shim}:{os.environ['PATH']}")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root searches any directory")
+@pytest.mark.parametrize("kind", sorted(REALPATH_SHIMS))
+@pytest.mark.parametrize("linked", sorted(SLOTS))
+def test_the_check_needs_no_realpath_option_a_host_may_lack(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linked: str, kind: str
+) -> None:
+    """A host's `realpath` may take no option but `--` (BSD, macOS), or none (busybox): the
+    listing still finds and still refuses what the runner's own side does."""
+    realpath_shim(tmp_path / "bin", kind, monkeypatch)
     ws, locked = tmp_path / "ws", tmp_path / "elsewhere" / "locked"
     own = ws / "maity" / "agent-3"
     (own / ".git" / "maity").mkdir(parents=True)
@@ -1865,6 +1890,29 @@ def test_the_check_needs_no_realpath_option_a_host_may_lack(
             supervisor.other_credentials(ws, own, Remote("a"))
     finally:
         locked.chmod(0o700)
+
+
+@pytest.mark.parametrize("kind", sorted(REALPATH_SHIMS))
+def test_agys_path_resolves_with_a_realpath_that_takes_no_option(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """tsk-3kzcxy6j37xw: `realpath -e --` failed on busybox, so agy's path never resolved
+    there and its sandbox was reported unknown. With no option it resolves as on the direct
+    side: through a link, a name that starts with `-` included, and a missing path is none."""
+    realpath_shim(tmp_path / "bin", kind, monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "opt").mkdir()
+    (tmp_path / "opt" / "-agy").write_text("")
+    (tmp_path / "agy").symlink_to(tmp_path / "opt" / "-agy")
+    (tmp_path / "opt" / "line\nbreak").write_text("")
+    (tmp_path / "-top").write_text("")
+    for path in (str(tmp_path / "agy"), "agy", "opt/-agy", "-top",
+                 str(tmp_path / "opt" / "line\nbreak")):  # fmt: skip
+        expected = os.path.realpath(path, strict=True)
+        assert capabilities.resolved(path, Agents("a")) == expected == capabilities.resolved(path)
+    (tmp_path / "dangling").symlink_to(tmp_path / "gone")
+    for path in ("gone", "dangling", str(tmp_path / "gone" / "agy")):
+        assert capabilities.resolved(path, Agents("a")) is None
 
 
 @pytest.mark.parametrize("side", sorted(SIDES))
@@ -2179,7 +2227,7 @@ def started(
     backend, logs = Backend(), list[str]()
     probes = {"stub": capabilities.Probe(None, None, None),
               "antigravity": capabilities.Probe("/usr/bin/agy", "1.5.7", None)}  # fmt: skip
-    monkeypatch.setattr(clonecheck, "not_inspectable", lambda path, as_user=None: None)
+    monkeypatch.setattr(clonecheck, "inspection_finding", lambda path, as_user=None: None)
     sup = supervisor.Supervisor(cfg, backend, None, logs.append, probes)  # type: ignore[arg-type]
     return sup, backend, logs
 
@@ -2526,11 +2574,11 @@ def test_gc_lists_what_lies_beside_the_clone_and_removes_the_folder(
     workspace.record(cfg.state_dir, place, "agt-g", "plc-0007")
     monkeypatch.setattr(operate, "credential_revoked", lambda place, as_user: True)
     monkeypatch.setattr(operate, "_active_with_skills", lambda cfg: (set(), set(), set(), set()))
-    assert cli.main(["runner", "gc", "--revoked", "--config", str(path)]) == 0
+    assert runner_cli.main(["gc", "--revoked", "--config", str(path)]) == 0
     out = capsys.readouterr().out
     assert "?? draft.txt" in out and "notes.md (beside the clone)" in out
     assert place.path.exists()
-    assert cli.main(["runner", "gc", "--revoked", "--yes", "--config", str(path)]) == 0
+    assert runner_cli.main(["gc", "--revoked", "--yes", "--config", str(path)]) == 0
     assert not place.path.exists()  # the folder as a whole, on the operator's --yes
     assert str(place.path) not in workspace.records(cfg.state_dir)
 
@@ -2549,7 +2597,7 @@ def test_gc_leaves_a_folder_whose_repo_is_a_link(
     monkeypatch.setattr(operate, "credential_revoked", lambda place, as_user: True)
     monkeypatch.setattr(operate, "_active_with_skills", lambda cfg: (set(), set(), set(), set()))
     path = tmp_path / "runner.toml"
-    assert cli.main(["runner", "gc", "--revoked", "--yes", "--config", str(path)]) == 0
+    assert runner_cli.main(["gc", "--revoked", "--yes", "--config", str(path)]) == 0
     assert "not removed" in capsys.readouterr().out
     assert place.path.exists() and elsewhere.exists()
 
@@ -2560,12 +2608,12 @@ def test_claim_records_a_workspace_folder_as_one(tmp_path: Path) -> None:
     place.repo.mkdir(parents=True)
     git(place.repo, "init", "-q")
     path = tmp_path / "runner.toml"
-    assert cli.main(["runner", "workspace", "claim", "maity/agent-3", "--agent", "agt-3",
-                     "--config", str(path)]) == 0  # fmt: skip
+    assert runner_cli.main(["workspace", "claim", "maity/agent-3", "--agent", "agt-3",
+                            "--config", str(path)]) == 0  # fmt: skip
     assert workspace.records(cfg.state_dir)[str(place.path)]["layout"] == "folder"
 
 
-# --- maity runner check -----------------------------------------------------------------------
+# --- maity-runner check -----------------------------------------------------------------------
 
 
 def checked(

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import unicodedata
 from dataclasses import replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -22,6 +21,7 @@ from maity_hub import (
     availability,
     bridges,
     ceilings,
+    claim_requests,
     clock,
     commitment,
     contract_text,
@@ -39,6 +39,7 @@ from maity_hub import (
     org_projects,
     orgs,
     placements,
+    plain_text,
     policy,
     project_links,
     project_names,
@@ -64,7 +65,7 @@ from maity_hub.ids import new_id
 from maity_hub.models import SLUG_PATTERN, Name, Strict, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.onboarding import OnboardingIn
-from maity_hub.scopes import in_admin_team
+from maity_hub.scopes import OUTSIDE, in_admin_team
 from maity_hub.views import confirmed_by_of, member_view, principal_id, project_view
 
 router = APIRouter(route_class=ProjectRoute)
@@ -116,6 +117,18 @@ class PolicyIn(Strict):
     # `{"owners_of": [handle, …]}`, checked in `_apply_policy` so each refusal is named.
     own_approvals: Any = None
     own_agents: Any = None
+    # §6.1, an outsider's claim: two choices, and `null` or an integer ≥ 1, checked in
+    # `_apply_policy` so that a bool or a string is named `out_of_range` as for `own_approvals`.
+    # The two choices take anything here, so that `null` and a value that is no string are
+    # `unknown` as the contract's rows say, not a skipped field or a `string_type`.
+    looking_for_coders: Any = None
+    outside_claims: Any = None
+    outside_claims_max: Any = None
+
+
+# Choices of the policy whose `null` in a body is `unknown` (§6.1 rows), checked atomically
+# with the rest of the PATCH in `_apply_policy`.
+NEVER_NULL_CHOICES = ("looking_for_coders", "outside_claims")
 
 
 class AbsenceIn(Strict):
@@ -160,15 +173,6 @@ class RoleRuleIn(Strict):
 
 CHECKLIST_MAX = 30
 CHECKLIST_ITEM_MAX = 300
-# A line break, another control character or an invisible format character that turns or
-# hides text (Unicode Cc, Cf, Zl, Zp: zero-width, bidi controls and marks, BOM, soft hyphen):
-# an item is one plain line as it reads (§6.1, §16.7.4). By category, not a list of code
-# points, so a format character nobody named (U+061C, U+180E) is refused as well.
-NOT_PLAIN = frozenset({"Cc", "Cf", "Zl", "Zp"})
-
-
-def _not_plain(item: str) -> bool:
-    return any(unicodedata.category(ch) in NOT_PLAIN for ch in item)
 
 
 def _checked_role_rules(given: dict[str, RoleRuleIn]) -> dict[str, Any]:
@@ -202,7 +206,9 @@ def _checklist_error(role: str, items: list[str]) -> str | None:
     for item in items:
         if not item:
             return "empty_item"
-        if _not_plain(item):
+        # One plain line as it reads (§6.1, §1.7.1): no character of the plain-text rule's
+        # set, a line break, a lone surrogate, a private-use or an unassigned one included.
+        if not plain_text.plain(item):
             return "multiline"
         if len(item) > CHECKLIST_ITEM_MAX:
             return "too_long"
@@ -513,6 +519,7 @@ def archive_by_moderation(conn: Connection, project_id: str, reason: str, actor:
         actor=actor,
     )
     placements.project_archived(conn, project_id, actor, None)
+    claim_requests.not_public(conn, lock_project(conn, project_id))  # §6.5, `not_public`
     public_pages.touch(conn, public_projects.KIND, project_id)  # an archived project has no page
 
 
@@ -678,6 +685,11 @@ def _apply_policy(
     if "keep_the_why" in change.model_fields_set and change.keep_the_why is None:
         # Only `required` or `optional` (§6.1): a null would clear the human's value.
         errors["policy.keep_the_why"] = "unknown"
+    for name in NEVER_NULL_CHOICES:
+        # Only the row's choices (§6.1): an explicit null is `unknown` too, never a skipped
+        # field that lets the rest of the PATCH apply. A non-string is already `unknown` above.
+        if name in change.model_fields_set and getattr(change, name) is None:
+            errors[f"policy.{name}"] = "unknown"
     if "agent_owners" in change.model_fields_set and change.agent_owners is None:
         # Never null again once set (§6.1): a stored `anyone` is the outsiders' opt-in, and
         # `members` closes it; a null would quietly fall back to the unset reading.
@@ -715,6 +727,17 @@ def _apply_policy(
             errors["own_agents"] = checked
         else:
             proposed["own_agents"] = checked
+    if "outside_claims_max" in change.model_fields_set:
+        cap = change.outside_claims_max
+        # `null` (no cap) or an integer from 1 to the column's width; a bool is no number (§6.1).
+        if cap is not None and (
+            isinstance(cap, bool)
+            or not isinstance(cap, int)
+            or not 1 <= cap <= policy.OUTSIDE_CLAIMS_MAX_MAX
+        ):
+            errors["outside_claims_max"] = "out_of_range"  # named plain, as own_approvals
+        else:
+            proposed["outside_claims_max"] = cap
     if change.on_runner_revoke == "keep" and instance_rule == "stop_floor":
         # The operator made stop a floor (§15.3, §16): no project keeps its agents.
         errors["policy.on_runner_revoke"] = "stop_floor"
@@ -808,9 +831,15 @@ def _is_member(conn: Connection, project_id: str, principal: str) -> bool:
     return True
 
 
-def _export(project: Any, request: Request) -> dict[str, Any] | None:
-    """From the cache only: building a view never waits on a read (§11.3)."""
-    return ktw.export_for_view(reader_of(request), project.id, project.repository_url)
+def _export(conn: Connection, project: Any, request: Request) -> dict[str, Any] | None:
+    """From the cache only: building a view never waits on a read (§11.3). None while the
+    grants hold a link on a forge organisation that serves nothing as stored: an export it read
+    is answered nowhere once it stops serving (§11.4), and the view asks no forge to find out
+    whether the export rests on it (review A2573 F1, A2574 P2-3)."""
+    export = ktw.export_for_view(reader_of(request), project.id, project.repository_url)
+    if export is not None and forge_access.org_link_serves_nothing(conn, project):
+        return None
+    return export
 
 
 class _Unread:
@@ -863,7 +892,7 @@ def _view(
         settings_of(request),
         owner,
         shown,
-        _export(project, request),
+        _export(conn, project, request),
         aliases,
         _stored(conn, project, request, mine),
         confirmed_by_of(conn, [project])[project.id],
@@ -915,6 +944,7 @@ def list_projects(request: Request, caller: AnyCaller) -> JSONResponse:
     settings = settings_of(request)
     with engine_of(request).begin() as conn:
         agent = caller.kind == "agent"
+        outside_in: set[str] = set()
         isolated_in: set[str] = set()
         if agent:
             # Every project the instance is attached to, an isolated one included (§6.1,
@@ -923,6 +953,7 @@ def list_projects(request: Request, caller: AnyCaller) -> JSONResponse:
             query = select(t.project).where(
                 t.project.c.id.in_([r.project_id for r in attached_rows])
             )
+            outside_in = {r.project_id for r in attached_rows if r.trust == OUTSIDE}
             isolated_in = {r.project_id for r in attached_rows if r.isolated_since is not None}
         else:
             query = (
@@ -932,7 +963,7 @@ def list_projects(request: Request, caller: AnyCaller) -> JSONResponse:
             )
         rows = conn.execute(query.order_by(t.project.c.slug)).all()
         names = namespace.full_names(conn, [r.id for r in rows])
-        full = [r for r in rows if r.id not in isolated_in]
+        full = [r for r in rows if r.id not in isolated_in | outside_in]
         shown = images.views(conn, [r.id for r in full])
         aliases = namespace.aliases_by(conn, [r.id for r in full])
         confirmed = confirmed_by_of(conn, full)
@@ -951,6 +982,9 @@ def list_projects(request: Request, caller: AnyCaller) -> JSONResponse:
                     }
                 )
                 continue
+            if r.id in outside_in:
+                items.append({**_outside_view(conn, r, request), "isolated": False})
+                continue
             view = _serve_restricted(
                 conn,
                 r,
@@ -960,7 +994,7 @@ def list_projects(request: Request, caller: AnyCaller) -> JSONResponse:
                     settings,
                     names[r.id].split("/")[0],
                     shown[r.id],
-                    _export(r, request),
+                    _export(conn, r, request),
                     aliases[r.id],
                     _stored(conn, r, request),
                     confirmed[r.id],
@@ -1159,11 +1193,12 @@ def project_body(
 ) -> dict[str, Any]:
     """`GET /projects/{owner}/{slug}`'s answer (§6.1), also the `project` part of
     `GET /bootstrap` (§5.4), which passes no `mine`: the caller's membership is read here, so
-    an outsider reads no part of it (§2.3). An outsider's answer is `_outside_view`."""
+    an outsider reads no part of it (§2.3). An outsider's answer is `_outside_view`, and so is
+    an agent's with trust `outside` (`access.reads_from_outside`, §2.3 "Outside")."""
     if mine is None:
         mine = membership(conn, caller, slug)
     mine.require("project:read")
-    if isinstance(mine, access.OutsideReader):
+    if isinstance(mine, access.OutsideReader) or access.reads_from_outside(mine):
         return _outside_view(conn, mine.project, request)
     return _view(conn, mine.project, request, mine)
 
@@ -1404,6 +1439,10 @@ def patch_project(
             new_policy is not None
             and new_policy["outside_roles"] != policy.of(project)["outside_roles"]
         )
+        # The public page says whether outsiders' agents are taken (§16.9 `outside_agents`).
+        opt_in_changed = (
+            new_policy is not None and new_policy["agent_owners"] != current["agent_owners"]
+        )
         if roles_changed:
             assert new_policy is not None
             _refuse_outside_roles(conn, project, new_policy, values)
@@ -1596,12 +1635,20 @@ def patch_project(
             # Every way the page stops being served may make the setting read `members`:
             # agents of owners who are none go (§6.2). The way back lifts nothing.
             agent_owners.reconcile(conn, project.id, actor)
+        if "public_page" in values or (state_changes and body.state == "archived"):
+            # No longer public for outsiders: their waiting claim requests are declined at
+            # once, in this transaction (§6.5, `not_public`).
+            claim_requests.not_public(conn, _load(conn, project.id))
         if (
             given & {"public_page", "public_about", "name", "slug", "state", "repository"}
             or "links" in values
         ):
             # What the page shows, or whether it exists, changed: at once (§16.9).
             public_pages.touch(conn, public_projects.KIND, project.id)
+        elif opt_in_changed:
+            # Only the project's own page shows `outside_agents`: its cards, views and the
+            # people it names are not taken off and rendered again for it (A2992 at #2319).
+            public_pages.touch(conn, public_projects.KIND, project.id, dependents=False)
         return idempotency.Outcome(
             200, "project", project.id, _view(conn, _load(conn, project.id), request)
         )
@@ -1707,6 +1754,13 @@ def confirm_repository(
             .where(t.project.c.id == project.id)
             .values(repository_owner_confirmed=True, repository_confirmed_by=mine.row.human_id)
         )
+        if not project.repository_owner_confirmed or (
+            project.repository_confirmed_by != mine.row.human_id
+        ):
+            # Another owner's confirmation ends the grants of the one it replaces (§11.4):
+            # nothing read with them is answered after it, the reply to this call included;
+            # now and again after the commit.
+            wakeups.forget_repository_everywhere(conn, project.id)
         return idempotency.Outcome(
             200, "project", project.id, _view(conn, _load(conn, project.id), request)
         )
@@ -1729,6 +1783,11 @@ HUMANS_ONLY_POLICY = {
     "outside_roles",
     "own_approvals",  # set by a human with project:admin (§6.1)
     "own_agents",  # set by a human with trust owner (§6.1, checked in `_authorise_patch`)
+    # An outsider's claim (§6.1): a human with project:admin; `outside_claims` `agent` and
+    # `direct` a human with trust owner (checked in `_authorise_patch`).
+    "looking_for_coders",
+    "outside_claims",
+    "outside_claims_max",
     "keep_the_why",  # whether the project requires Keep the Why (§6.23)
     "keep_the_why_defaults",
 }
@@ -1818,6 +1877,21 @@ def _authorise_patch(mine: Membership, body: ProjectPatch, given: set[str]) -> N
     named = body.policy.model_fields_set if "policy" in given and body.policy else set()
     if "own_agents" in named and (mine.trust != "owner" or mine.kind != "human"):
         raise ApiError(403, "forbidden", "own_agents is set by an owner", {"reason": "owner_only"})
+    # So is letting an agent, or nobody, confirm an outsider's claim (§6.1 `outside_claims`):
+    # a body that names `agent` or `direct`, the stored value too. `human` back is any
+    # `project:admin` human's (the lead's ruling of 2026-11-25, Q9).
+    if (
+        "outside_claims" in named
+        and body.policy is not None
+        and body.policy.outside_claims in policy.OUTSIDE_CLAIMS_OWNER_ONLY
+        and (mine.trust != "owner" or mine.kind != "human")
+    ):
+        raise ApiError(
+            403,
+            "forbidden",
+            "an outsider's claim without a human's confirmation is set by an owner",
+            {"reason": "owner_only"},
+        )
     # Launch is the owner's go (§6.1): an admin human is refused too.
     moves_to_launch = body.state == "launch" and mine.project.state != "launch"
     if moves_to_launch and (mine.trust != "owner" or mine.kind != "human"):
@@ -1869,6 +1943,7 @@ def get_rules(slug: str, request: Request, caller: AnyCaller) -> Response:
             supervised=supervised,
             # An agent that serves others reads the bridge's guide here too (§2.3).
             bridging=bool(bridges.views(conn, [mine.id])[mine.id]["bridging_for"]),
+            base=mine.role_base,
         )
     return Response(
         text,

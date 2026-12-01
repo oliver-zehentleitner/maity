@@ -16,15 +16,11 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-
-from maity import __version__, clonecheck, hub, proc, state
-from maity.runner import (
+from maity_runner import (
     adapters,
     capabilities,
     config,
-    restart,
     scratch,
-    scratchop,
     serve,
     skills,
     supervisor,
@@ -32,7 +28,10 @@ from maity.runner import (
     tools,
     workspace,
 )
-from maity.runner.asuser import RUNNER, AsUser, Ssh
+from maity_runner.asuser import RUNNER, AsUser, Ssh
+
+from maity import __version__, clonecheck, hub, proc, state
+from maity.runner import restart, scratchop
 
 REPO = "https://github.com/oliver-zehentleitner/maity"
 CONFIG = """\
@@ -92,6 +91,8 @@ class FakeTmux:
     typed: list[tuple[str, str]] = field(default_factory=list)
     answer: str | None = None  # what the harness shows on Enter; None: it does not react
     submitted: int = 0
+    # The directory each session was started in (`tmux new-session -c`), by session name.
+    cwd: dict[str, Path] = field(default_factory=dict)
 
     def sessions(self) -> dict[str, tmux.Session]:
         return dict(self.live)
@@ -120,6 +121,7 @@ class FakeTmux:
     def start(self, name: str, cwd: Path, argv: Sequence[str], env: dict[str, str],
               placement: str, generation: int) -> None:  # fmt: skip
         self.started.append((name, list(argv), env))
+        self.cwd[name] = cwd
         self.live[name] = tmux.Session(name, False, None, 4242, placement, generation)
 
     def terminate(self, session: tmux.Session) -> None:
@@ -216,6 +218,7 @@ def test_a_stub_placement_starts_and_runs(world: Any) -> None:
     assert name == "maity_maity_agent-3"
     assert env == {
         "MAITY_PLACEMENT": "plc-0003", "GIT_COMMON_DIR": str(clone / ".git"),
+        clonecheck.GIT_DEVICE_ENV: str(os.lstat(clone / ".git").st_dev),
         clonecheck.GIT_INODE_ENV: str(os.lstat(clone / ".git").st_ino),
         clonecheck.GIT_PRIVATE_ENV: env[clonecheck.GIT_PRIVATE_ENV],
         "MAITY_SUPERVISOR": f"maity-runner/{__version__}",
@@ -238,12 +241,12 @@ def test_a_stub_placement_starts_and_runs(world: Any) -> None:
     passfile = root / ".maity-pg" / "plc-0003"
     assert stat.S_IMODE(passfile.parent.stat().st_mode) == 0o700
     if (pg := adapters.pg_dir(scratch)) is None:
-        assert not passfile.exists() and "maity.runner.pgenv" not in argv
+        assert not passfile.exists() and "maity_runner.pgenv" not in argv
     else:  # started through pgenv
         assert stat.S_IMODE(passfile.stat().st_mode) == 0o600
         assert re.fullmatch(r"[0-9a-f]{64}\n", passfile.read_text())
         assert passfile.read_text().strip() not in " ".join(argv)  # never on a command line
-        assert argv[1:4] == ["-I", "-m", "maity.runner.pgenv"]
+        assert argv[1:4] == ["-I", "-m", "maity_runner.pgenv"]
         assert argv[4:8] == [str(root), str(passfile), str(pg), "--"]
         argv = argv[8:]  # the stub's own argv, as without pgenv
     private = Path(env[clonecheck.GIT_PRIVATE_ENV])  # the runner's directory for the agent
@@ -262,6 +265,31 @@ def test_a_stub_placement_starts_and_runs(world: Any) -> None:
     hint = "tmux -S /run/maity/tmux.sock attach -t '=maity_maity_agent-3'"
     assert second["session_hint"] == hint
     assert second["target"] == "local" and second["observed_generation"] == 1
+
+
+def test_a_supervised_opencode_placement_starts_in_the_clone(tmp_path: Path) -> None:
+    """`opencode run` has no `--dir`: its loop works in the directory the session starts in,
+    which is the clone, since opencode uses no workspace folder (#2048, review A1728)."""
+    path = tmp_path / "runner.toml"
+    path.write_text(
+        CONFIG.format(root=tmp_path, max_agents=2)
+        + '\n[harness.opencode]\nmodes = ["supervised"]\nmodels = ["xai/grok"]\n'
+    )
+    (tmp_path / "st").mkdir(mode=0o700)
+    cfg = config.load(path)
+    backend, reports = FakeTmux(), Reports()
+    probes = {"opencode": capabilities.Probe("/usr/bin/opencode", "2.3.0", None)}
+    sup = supervisor.Supervisor(
+        cfg, backend, reports, lambda line: None, probes, now=Clock(), rand=lambda: 0.5  # type: ignore[arg-type]
+    )
+    place = recorded(cfg)
+    sup.update([placement(harness="opencode", model="xai/grok")])
+    settle(sup)
+    ((name, argv, _),) = backend.started
+    spec = json.loads(Path(argv[-1]).read_text())  # the loop's spec: what each run starts
+    assert spec["first"][1] == "run" and "--dir" not in spec["first"] + spec["again"]
+    assert spec["clone"] == str(place.repo) and "folder" not in spec
+    assert backend.cwd[name] == place.path == place.repo  # the clone itself
 
 
 def test_reports_only_on_change_and_seq_continues_from_the_hub(world: Any) -> None:
@@ -633,7 +661,7 @@ def test_a_start_after_a_version_change_warns_to_run_check_and_still_starts(
         assert logged == []
     else:
         assert len(logged) == 1 and warned in logged[0], logged
-        assert logged[0].endswith("run `maity runner check`")
+        assert logged[0].endswith("run `maity-runner check`")
     logged.clear()
     sup._probe_warning(target, supervisor.GateView(view.found, False, False), "s")
     monkeypatch.setattr(sys, "platform", "darwin")
@@ -744,7 +772,7 @@ def test_an_ssh_target_reads_its_preflight_again_after_it_was_unreachable(
 ) -> None:
     """The host behind an ssh target's name may be another machine or a new kernel when it
     comes back: its kept `ok` is forgotten while it is unreachable. A local target keeps it."""
-    from maity.runner.asuser import Ssh
+    from maity_runner.asuser import Ssh
 
     answers = [SECCOMP_ANSWERS["ok"], SECCOMP_ANSWERS["no_seccomp"]]
     asked: list[object] = []
@@ -1158,6 +1186,39 @@ def test_a_clone_with_a_planted_redirect_does_not_start(
     assert (place.path / ".git" / entry).read_text() == text  # the runner deletes nothing
 
 
+@pytest.mark.parametrize(
+    ("entry", "shown"),
+    [("core.worktree", "core.worktree"), ("project.localname", "<key>")],
+)
+def test_refused_config_reaches_the_hub_without_its_private_data(
+    world: Any, entry: str, shown: str
+) -> None:
+    sup, backend, _, _, _ = world
+    reports = sup.client = Pickups(PICKUP)
+    place = new_clone(sup.cfg)
+    section, key = entry.split(".")
+    with (place.path / ".git" / "config").open("a") as config_file:
+        config_file.write(f"[{section}]\n {key} = private-workspace-value\n")
+    sup.update([placement(agent=NEW, session=None)])
+    settle(sup)
+    report = reports.sent[-1][1]
+    assert (
+        report["state"],
+        report["reason"],
+        report["detail"],
+        report["restarts"],
+    ) == ("failed", "workspace_in_use", "not_a_plain_clone", 0)
+    finding = report["finding"]
+    assert (finding["cause"], finding["signals"]["process"]) == ("unknown", "gone")
+    assert any(
+        line["line"] == f"plc-0003: workspace_in_use: its .git/config sets {shown}"
+        for line in finding["log"]
+    )
+    assert "private-workspace-value" not in json.dumps(report)
+    assert "localname" not in json.dumps(report)
+    assert not backend.started
+
+
 def test_a_leftover_subagent_worktree_is_cleared_on_start(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1232,7 +1293,7 @@ def test_a_start_prune_that_times_out_is_logged_and_the_start_goes_on(
     """A start-prune that times out (its op runs over sudo or on an ssh host) is caught and
     logged skipped, and the start still proceeds — the leftover simply waits for a later restart.
     Pins the `subprocess.TimeoutExpired` catch: without it the timeout would crash the start."""
-    from maity.runner import asuser
+    from maity_runner import asuser
 
     sup, backend, _, _, logs = world
     sup.client = Pickups(PICKUP)
@@ -1251,6 +1312,73 @@ def test_a_start_prune_that_times_out_is_logged_and_the_start_goes_on(
     assert any("worktree prune skipped" in line for line in logs)
 
 
+def test_a_leftover_the_start_prune_could_not_remove_is_named_in_the_log(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """tsk-9352edeh9r09: what the prune left (one it could not remove, or one not its own) is
+    named in the runner's log beside what it removed, not only in the op's result."""
+    from maity_runner import asuser
+
+    sup, _, _, _, logs = world
+    sup.client = Pickups(PICKUP)
+    joining(monkeypatch)
+    place = new_clone(sup.cfg)
+    (place.path / ".git" / "worktrees").mkdir(parents=True)  # gates the prune block on
+
+    def prune(self: Any, repo: Path) -> dict[str, Any]:
+        return {
+            "result": "pruned",
+            "removed": [".claude/worktrees/agent-a"],
+            "left": [".claude/worktrees/agent-b", ".git/worktrees/agent-b"],
+        }
+
+    monkeypatch.setattr(asuser.AsUser, "worktree_prune", prune)
+    sup.update([placement(agent=NEW)])
+    settle(sup)
+    removed = "plc-0003: cleared leftover worktree(s): .claude/worktrees/agent-a"
+    left = (
+        "plc-0003: left worktree(s) the prune did not remove: "
+        ".claude/worktrees/agent-b, .git/worktrees/agent-b"
+    )
+    assert any(removed in line for line in logs) and any(left in line for line in logs)
+
+
+def test_the_prune_log_names_its_leftovers_printable_and_capped(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """tsk-h4jdwqvpa2cx: the names the prune reports come from the clone, so a name with a
+    newline or an escape stays on its one log line, made printable, and a long list is cut to
+    20 names and a count of the rest, for the removed and the left line alike."""
+    from maity_runner import asuser
+
+    sup, _, _, _, logs = world
+    sup.client = Pickups(PICKUP)
+    joining(monkeypatch)
+    place = new_clone(sup.cfg)
+    (place.path / ".git" / "worktrees").mkdir(parents=True)  # gates the prune block on
+    many = [f".claude/worktrees/agent-{i}" for i in range(25)]
+
+    def prune(self: Any, repo: Path) -> dict[str, Any]:
+        return {
+            "result": "pruned",
+            "removed": many,
+            "left": [".claude/worktrees/evil\nplc-0003: forged line\x1b[2J", "x" * 300],
+        }
+
+    monkeypatch.setattr(asuser.AsUser, "worktree_prune", prune)
+    sup.update([placement(agent=NEW)])
+    settle(sup)
+    assert not any("\n" in line or "\x1b" in line for line in logs)
+    left = [line for line in logs if "the prune did not remove" in line]
+    assert len(left) == 1
+    assert ".claude/worktrees/evil?plc-0003: forged line?[2J, " + "x" * 100 in left[0]
+    assert "x" * 101 not in left[0]
+    removed = [line for line in logs if "cleared leftover worktree(s)" in line]
+    assert len(removed) == 1
+    assert removed[0].endswith(".claude/worktrees/agent-19 and 5 more")
+    assert "agent-20" not in removed[0]
+
+
 def test_start_refuses_a_foreign_clone_before_the_prune_touches_it(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1258,7 +1386,7 @@ def test_start_refuses_a_foreign_clone_before_the_prune_touches_it(
     `_launch`): ownership is checked before the start-prune runs, so the foreign clone's leftover
     is left exactly where it is. This pins the order — were the prune to run first, it would clear
     a clone this agent does not hold."""
-    from maity.runner import targets
+    from maity_runner import targets
 
     sup, backend, _, _, _ = world
     sup.client = Pickups(PICKUP)
@@ -1299,7 +1427,8 @@ def test_a_clone_with_only_the_sandboxs_empty_placeholders_starts(
     for entry in ("config.worktree", "objects/info/alternates"):
         (place.path / ".git" / entry).parent.mkdir(parents=True, exist_ok=True)
         (place.path / ".git" / entry).write_text("")
-    for entry in ("glab-cli", "modules", "remotes", "worktrees", "info/.claude-sandbox-noreplace",
+    for entry in ("glab-cli", "modules", "remotes", "worktrees", "NOTES_MERGE_WORKTREE",
+                  "info/.claude-sandbox-noreplace",
                   "objects/info/.claude-sandbox-noreplace",
                   "objects/info/commit-graphs/.claude-sandbox-noreplace"):  # fmt: skip
         (place.path / ".git" / entry).mkdir(parents=True)
@@ -1357,7 +1486,7 @@ def test_run_join_keeps_url_and_code_off_the_command_line(
         line = f"maity: join: code_invalid: wrong\nmaity-error {nonce}: code_invalid\n"
         return subprocess.CompletedProcess(command, 1, "", line)
 
-    monkeypatch.setattr("maity.runner.supervisor.subprocess.run", fake_run)
+    monkeypatch.setattr("maity_runner.supervisor.subprocess.run", fake_run)
     monkeypatch.setenv("MAITY_STATE_DIR", "/elsewhere")
     place = workspace.Workspace(tmp_path / "c", "maity", "c")
     assert supervisor.run_join(place, "https://h/j/SECRET-TOKEN", "CODE-1234", tmp_path) == (
@@ -1405,7 +1534,7 @@ def test_run_join_reports_the_hubs_code_from_the_error_line(
         nonce = kwargs["env"]["MAITY_ERROR_LINE"]
         return subprocess.CompletedProcess(command, 1, "", stderr.replace("{n}", nonce))
 
-    monkeypatch.setattr("maity.runner.supervisor.subprocess.run", fake_run)
+    monkeypatch.setattr("maity_runner.supervisor.subprocess.run", fake_run)
     place = workspace.Workspace(tmp_path / "c", "maity", "c")
     assert supervisor.run_join(place, "https://h/j/SECRET-TOKEN", "CODE-1234", tmp_path) == (
         False, detail
@@ -2035,6 +2164,12 @@ def test_a_forced_cached_advertise_keeps_the_reconnect_pending(world: Any) -> No
     clock.now += 1  # inside the throttle: only the still-pending invalidation can make this send
     sup.tick()
     assert fake.running == 0, fake.running
+    # The live resend cleared the pending reconnect: the next tick inside the throttle sends
+    # nothing (review A1290 of #1950; mutant: the live send leaving `advertised_gen` as it was).
+    sent = len(fake.patched)
+    clock.now += 1
+    sup.tick()
+    assert len(fake.patched) == sent
 
 
 # --- workspaces: clone, records, no git in an existing clone ---------------------------------
@@ -2333,9 +2468,9 @@ def test_inspecting_an_existing_clone_happens_in_the_start_task(
     sup, backend, _, _, _ = world
     recorded(sup.cfg)
     seen: list[tuple[str, str]] = []
-    checks, reads = clonecheck.not_inspectable, workspace.origin
+    checks, reads = clonecheck.inspection_finding, workspace.origin
 
-    def checked(path: Path, files: Any = clonecheck.LOCAL) -> str | None:
+    def checked(path: Path, files: Any = clonecheck.LOCAL) -> clonecheck.Finding | None:
         seen.append(("check", threading.current_thread().name))
         return checks(path, files)
 
@@ -2343,7 +2478,7 @@ def test_inspecting_an_existing_clone_happens_in_the_start_task(
         seen.append(("origin", threading.current_thread().name))
         return reads(path, as_user)
 
-    monkeypatch.setattr(clonecheck, "not_inspectable", checked)
+    monkeypatch.setattr(clonecheck, "inspection_finding", checked)
     monkeypatch.setattr(workspace, "origin", read)
     sup.update([placement()])
     sup.tick()
@@ -2415,7 +2550,7 @@ def test_every_session_gets_a_shell_not_the_accounts_nologin(tmp_path: Path) -> 
 def _remote_side(probes: list[tuple[int, str]]) -> tuple[Any, Any, list[list[str]]]:
     """An agents' side that is not the runner's own user (sudo or ssh), whose shell probes
     answer `probes` in turn (exit code, stdout); every other command succeeds."""
-    from maity.runner.asuser import AsUser as Direct
+    from maity_runner.asuser import AsUser as Direct
 
     asked: list[list[str]] = []
     answers = list(probes)
@@ -2534,7 +2669,7 @@ def test_on_an_ssh_host_the_pane_log_exists_before_logcap_starts(
 ) -> None:
     """`maity runner logcap` takes only an existing runner file (commands.runner_own_file), so
     on an ssh host the log is made before pipe-pane, and one already there is kept."""
-    from maity.runner.asuser import AsUser as Direct
+    from maity_runner.asuser import AsUser as Direct
 
     writes: list[tuple[Path, str]] = []
 
@@ -2917,7 +3052,7 @@ def test_every_tmux_target_names_its_session_exactly(tmp_path: Path) -> None:
     """tmux takes a bare `-t maity_p_c` as the start of `maity_p_c-2` when no session is
     named `maity_p_c` exactly, so each target carries `=`: the session by its exact name,
     and with a `:` where tmux reads the target as a pane."""
-    from maity.runner.asuser import AsUser as Direct
+    from maity_runner.asuser import AsUser as Direct
 
     calls: list[list[str]] = []
 
@@ -3090,8 +3225,8 @@ def test_the_stub_does_not_spin_on_a_failing_wait(
 def test_serve_refuses_unsupported_settings_with_78(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from maity import cli
-    from maity.runner import serve
+    from maity_runner import cli as runner_cli
+    from maity_runner import serve
 
     path = tmp_path / "runner.toml"
     path.write_text(
@@ -3099,7 +3234,7 @@ def test_serve_refuses_unsupported_settings_with_78(
             "[backend.local]\n", '[backend.local]\ncpu_quota = "200%"\n'
         )
     )
-    assert cli.main(["runner", "serve", "--config", str(path)]) == serve.EXIT_CONFIG
+    assert runner_cli.main(["serve", "--config", str(path)]) == serve.EXIT_CONFIG
     assert "cpu_quota" in capsys.readouterr().err
 
 
@@ -3191,7 +3326,7 @@ def test_the_clone_allows_only_https_and_ssh(
         allowed.append(transports)
         return subprocess.CompletedProcess(command, 128, "", "")
 
-    monkeypatch.setattr("maity.runner.workspace.proc.run", fake_run)
+    monkeypatch.setattr("maity_runner.workspace.proc.run", fake_run)
     place = workspace.locate(cfg.local.workspaces, "maity", "agent-3")
     with pytest.raises(workspace.Refused):
         workspace.prepare(cfg, place, REPO, "agt-3", "plc-0003")
@@ -3544,7 +3679,7 @@ def started(world: Any, harness: str = "codex", mode: str = "interactive") -> No
 @pytest.mark.parametrize(
     ("track", "managed", "said"),
     [("checked", False, "; to go back, install 0.39.0 yourself; or set track"),
-     ("checked", True, "; `maity runner tools rollback codex` starts new sessions on the kept"
+     ("checked", True, "; `maity-runner tools rollback codex` starts new sessions on the kept"
       " 0.39.0; or set track"),
      ("newest", False, 'track = "newest" takes it unchecked')],
 )  # fmt: skip
@@ -3596,7 +3731,7 @@ def test_the_start_log_on_an_ssh_target_names_no_local_rollback(
     if remote:
         assert "install 0.39.0 yourself" in line and "rollback" not in line, line
     else:
-        assert "`maity runner tools rollback codex` starts new sessions" in line, line
+        assert "`maity-runner tools rollback codex` starts new sessions" in line, line
 
 
 def test_codex_s_folder_prompt_is_answered_once_with_open_restricted(world: Any) -> None:
@@ -3865,8 +4000,8 @@ def test_a_stop_during_the_idle_end_is_a_stop(world: Any) -> None:
 def test_ps_lines_find_a_wait_below_the_pane_only() -> None:
     listing = (
         "  100     1 /usr/bin/claude --settings x\n"
-        "  200   100 /bin/bash -c maity wait --batch --timeout 540\n"
-        "  300   200 /home/a/.venv/bin/python /home/a/.venv/bin/maity wait --batch\n"
+        "  200   100 /bin/bash -c maity wait --timeout 540\n"
+        "  300   200 /home/a/.venv/bin/python /home/a/.venv/bin/maity wait --one\n"
         "  400     1 /usr/bin/python -m maity wait\n"  # another session's
         "  500   100 /usr/bin/grep maity-wait\n"
     )
@@ -3911,7 +4046,7 @@ def test_ps_lines_find_a_wait_below_the_pane_only() -> None:
     assert tmux.is_wait("/usr/bin/python3 -m maity wait")
     assert not tmux.is_wait("maity waiting") and not tmux.is_wait("notmaity wait")
     assert not tmux.is_wait("vim maity.wait") and not tmux.is_wait("maity resume")
-    assert tmux.is_wait("maity --for agent-b wait --batch")
+    assert tmux.is_wait("maity --for agent-b wait --one")
     assert tmux.is_wait("/v/bin/maity --for=agent-b wait")
     assert not tmux.is_wait("maity --for wait") and not tmux.is_wait("maity --for agent-b say")
 
@@ -3967,7 +4102,7 @@ def test_real_tmux_idle_reads(tmp_path: Path) -> None:
         assert backend.attached(SESSION) is False
         assert backend.activity(session) == tmux.IDLE  # a shell at its prompt
         before = backend.pane_digest(SESSION)
-        backend.type_line(SESSION, f"{fake} wait --batch")
+        backend.type_line(SESSION, f"{fake} wait --one")
         seen = settle_on(lambda: backend.activity(session), tmux.WAITING)
         assert seen == tmux.WAITING
         assert backend.pane_digest(SESSION) != before
@@ -4954,7 +5089,7 @@ def test_a_scratch_too_deep_for_a_pg_socket_is_said_in_the_log(
     settle(sup)
     ((_, argv, env),) = backend.started
     assert "MAITY_PG_DIR" not in env and "MAITY_RUN_SLOTS_DIR" in env
-    assert "maity.runner.pgenv" not in argv  # no cluster for it: started without pgenv
+    assert "maity_runner.pgenv" not in argv  # no cluster for it: started without pgenv
     assert sum("plc-0003: no MAITY_PG_DIR" in line for line in logs) == 1
 
 

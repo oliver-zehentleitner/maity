@@ -1,6 +1,7 @@
 // How a person comes into a project (docs/api.md §3.4): the invitation
-// page /invite/<token>, and on the Members page the invitations a human
-// with members:admin issues and revokes. Registration is js/register.js.
+// page /invite/<token>, and the invitations panel a human with members:admin
+// issues and revokes them in, which /invite draws per project (js/invitations.js).
+// Registration is js/register.js.
 // The invitation page is the first a new person sees: who invites them to
 // what, then the way in that this instance offers.
 "use strict";
@@ -88,9 +89,9 @@ window.Maity = window.Maity || {};
     try { me = await signedIn(); } catch (err) { append(ways, h("p", { class: "send-status failed" }, M.t("invite.session_failed", { reason: err.message }))); return; }
     if (!me) {
       append(ways,
-        h("a", { class: "button primary door-action", href: M.withNext("/login", here) }, M.t("invite.sign_in_to_accept")),
+        h("a", { class: "button primary door-action", href: M.route.withNext("/login", here) }, M.t("invite.sign_in_to_accept")),
         inv.registration === "sign_in_or_register"
-          ? h("p", { class: "door-alt" }, M.tn("invite.register", { create: h("a", { href: M.withNext("/register", here) }, M.t("invite.register.link")) }))
+          ? h("p", { class: "door-alt" }, M.tn("invite.register", { create: h("a", { href: M.route.withNext("/register", here) }, M.t("invite.register.link")) }))
           : h("p", { class: "muted" }, M.tn("invite.no_registration", { who: inviter() })));
       return;
     }
@@ -110,7 +111,9 @@ window.Maity = window.Maity || {};
         await M.api.post("/invitations/" + encodeURIComponent(token) + "/accept", {});
       } catch (err) {
         accept.disabled = false;
-        status.fail(M.t("invite.not_joined"), { message: refusal(err) ? M.t("invite.refusal", { reason: err.message, code: refusal(err) }) : err.message });
+        if (!M.acceptStanding(status, M.t("invite.not_joined"), err)) {
+          status.fail(M.t("invite.not_joined"), { message: refusal(err) ? M.t("invite.refusal", { reason: err.message, code: refusal(err) }) : err.message });
+        }
         status.el.focus();
         return;
       }
@@ -127,13 +130,24 @@ window.Maity = window.Maity || {};
       M.logout ? h("button", { type: "button", class: "link-button", onclick: () => M.logout(here) }, M.t("invite.not_you")) : null), accept, status.el);
   }
 
+  // An accept refused to a session not in good standing (§2.6.5): by link here, by `go` on an
+  // invitation by handle or an organisation's in the inbox (§3.4, §6.26). Said as the way to
+  // finish signing in, the session list one click away; false for any other refusal.
+  M.acceptStanding = (status, failed, err) => {
+    if (!(err && err.code === "forbidden" && err.details && err.details.reason === "not_in_good_standing")) return false;
+    status.fail(failed, { message: "" });
+    append(status.el, M.tn("invite.not_in_good_standing", {
+      sessions: h("a", { href: "/account/security/sessions" }, M.t("invite.not_in_good_standing.sessions")) }));
+    return true;
+  };
+
   // The reason a refusal names, beside the hub's words.
   function refusal(err) {
     const d = err.details || {};
     return (d.fields && d.fields.token) || d.reason || (err.code !== "forbidden" && err.code !== "invalid" ? err.code : null);
   }
 
-  // ---- Members: inviting a person -----------------------------------------
+  // ---- /invite: inviting a person -----------------------------------------
 
   const TTLS = [[3600, () => M.t("invite.ttl.hour")], [86400, () => M.t("invite.ttl.day")], [3 * 86400, () => M.t("invite.ttl.days3")], [7 * 86400, () => M.t("invite.ttl.week")]];
   // An invitation's state in words; the class keeps the hub's value.
@@ -168,7 +182,7 @@ window.Maity = window.Maity || {};
   // section's title instead of the usual one (the /invite page names the
   // project); opts.listOnly: the invitations without the form (another
   // project's on /invite).
-  async function membersPanel(ctx, opts) {
+  async function invitationsPanel(ctx, opts) {
     const o = opts || {};
     if (!ctx.canAdmin || ctx.me.kind !== "human") return null;
     const box = h("section", { class: "invitations", "aria-labelledby": "invitations-heading" });
@@ -186,7 +200,8 @@ window.Maity = window.Maity || {};
     let own = M.trust.projectRoles(ctx, (list) => { own = list; roles(); });
     const roles = () => {
       const wanted = role.value || "coder";
-      const offered = M.trust.ROLES.filter((r) => r !== "proxy" || (ctx.isOwner && trust.value === "admin")).concat(own.map((x) => x.name));
+      // No steward where the project has no memory provider (§2.3 "The steward").
+      const offered = M.trust.offered(ctx, M.trust.ROLES.filter((r) => r !== "proxy" || (ctx.isOwner && trust.value === "admin"))).concat(own.map((x) => x.name));
       M.trust.fillRoles(role, offered, wanted, "coder", own);
     };
     const roleHelp = M.trust.roleHint(role);
@@ -343,5 +358,5 @@ window.Maity = window.Maity || {};
     return box;
   }
 
-  M.invite = { page, membersPanel, stateOf, noReferrer };
+  M.invite = { page, invitationsPanel, stateOf, noReferrer };
 })(window.Maity);

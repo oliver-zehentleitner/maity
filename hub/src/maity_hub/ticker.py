@@ -18,9 +18,9 @@ from typing import Any
 
 from sqlalchemy import Connection, insert, select, update
 
-from maity_hub import cards, chat_gate, clock, events
+from maity_hub import cards, clock, events
 from maity_hub import tables as t
-from maity_hub.scopes import tokens_of
+from maity_hub.scopes import OUTSIDE, tokens_of
 from maity_hub.ticker_read import may_read_request, reason_of
 from maity_hub.views import event_views
 
@@ -117,10 +117,20 @@ def contains(area: str, path: str) -> bool:
     return path == bare or path.rstrip("/") == bare or path.startswith(bare + "/")
 
 
+def owns_areas(m: Member) -> bool:
+    """Whether `m` counts as an area's owner: a steward never does, as area routing skips it
+    (§2.3 "The steward", §6.2). Its own `steward` reason reaches it on every merge, and an area
+    it holds must not hide the owner of the wider area around it (A2692 P2-2)."""
+    return m.role != "steward"
+
+
 def area_owner(people: Sequence[Member], path: str) -> tuple[Member, str] | None:
-    """The member owning the narrowest area that contains `path`, `/` last (§6.2)."""
+    """The member owning the narrowest area that contains `path`, `/` last (§6.2), among
+    the members that own areas (`owns_areas`)."""
     best: tuple[Member, str] | None = None
     for m in people:
+        if not owns_areas(m):
+            continue
         for area in m.areas:
             if not contains(area, path):
                 continue
@@ -291,17 +301,24 @@ def write(
     `broadcast` puts `all` in the audience (every type but a decision, §17.12);
     `readers` are further members who may read it without a reason (a decision's
     request readers). Only members with a waking reason get a `member:` token beside
-    `all`; the actor is never woken by its own item. `held` names the agents a manual
-    post's `to` was held for (§9.6, `gate_manual`): `held:<id>` each, which keeps `all`
-    from reaching them and lets their owner read it along. `people` is the project's
+    `all`; the actor is never woken by its own item. `held` stays `[]`: no item holds an
+    agent any more (§17.6); items written while manual posts still held keep their
+    `held:<id>` tokens, which keep `all` from reaching those agents. `people` is the project's
     active members as the caller has just read them; without it they are read here, and only
     when the audience names anyone."""
     events.lock_project(conn, project_id)
     if dedupe_key is not None and existing(conn, project_id, dedupe_key) is not None:
         return None
     # The hub wakes no human (§17.10): for a human the item is "for me", never a wake.
-    if people is None and audience.entries:
+    if people is None and (audience.entries or readers):
         people = members(conn, project_id)
+    # An agent with trust `outside` reads an item only as the project's page shows it, and is
+    # never named or woken by one (§17.5): no reason, no `member:` token, its own card's merge
+    # included.
+    outside = {m.principal for m in people or () if m.trust == OUTSIDE}
+    for principal in outside & set(audience.entries):
+        del audience.entries[principal]
+    readers = [p for p in readers if p not in outside]
     humans = {m.principal for m in people or () if m.kind == "human"}
     for principal, entry in audience.entries.items():
         if principal in humans:
@@ -547,42 +564,55 @@ def manual_audience(
     return audience
 
 
-# The reasons a manual post's own `to` gives (§17.6), which reach an agent of another owner
-# only on its owner's yes (§9.6); the computed ones (an area's owner, a release, a deploy to
-# whom it concerns) and a member's own follow stay open.
-GATED_REASONS = frozenset({"addressed", "posted_to_all"})
-
-
-def gate_manual(
-    conn: Connection, mine: Any, people: Sequence[Member], audience: Audience
-) -> list[str]:
-    """The agents a manual post's `to` (a token list or `all`) reaches on another side than
-    its poster without their owner's yes (`chat_gate.gate`), each with the gated reasons taken
-    off its entry, and the entry dropped where no other reason is left; those agents whose
-    entry is dropped are returned, the ones the item is held for. One that a follow of its
-    own keeps listed is not held."""
-    agents = {m.principal for m in people if m.kind == "agent"}
-    reached = [
-        p for p, entry in audience.entries.items() if p in agents and GATED_REASONS & set(entry.why)
-    ]
-    if not reached:
-        return []
-    _, judged = chat_gate.gate(conn, mine.project.id, mine, [], reaches=reached)
-    held = []
-    for principal in judged:
-        entry = audience.entries[principal]
-        entry.why = [why for why in entry.why if why not in GATED_REASONS]
-        if not entry.why:
-            del audience.entries[principal]
-            held.append(principal)
-    return held
-
-
 # --- the listing and the resume packet (§17.9) -----------------------------------------
 
 
-def compact(view: dict[str, Any], principal: str) -> dict[str, Any]:
-    """An item in the listing's form, with the caller's own `why` and `muted`."""
+def as_page(mine: Any) -> bool:
+    """Whether `mine` reads the ticker as the project's page shows it (§17.5): an agent with
+    trust `outside`. It is never "for" such a reader, whatever an item stored before names."""
+    return getattr(getattr(mine, "row", None), "trust", None) == OUTSIDE
+
+
+def _page_compact(view: dict[str, Any]) -> dict[str, Any]:
+    """An item in the listing's form from the page's entry (`public_snapshot.entry_of`), as an
+    agent with trust `outside` is served it: a merge's public areas, nothing for it, no
+    contract, cards or detail (§17.5, §16.9)."""
+    p = view["payload"] or {}
+    merge = p.get("merge") or {}
+    return {
+        "id": f"tck-{view['seq']}",
+        "seq": view["seq"],
+        "at": view["at"],
+        "type": p.get("type"),
+        "text": p.get("text"),
+        "url": p.get("url"),
+        "actor": None,
+        "subject": view["subject"],
+        "areas": list(merge.get("areas") or []),
+        "contract": None,
+        "tasks": [],
+        "for_me": False,
+        "why": [],
+        "muted": False,
+        "detail": None,
+        "redacted": view["redacted"],
+    }
+
+
+def _page_places(conn: Connection, row: Any) -> tuple[str | None, list[str]]:
+    """An item's type and areas as the page shows them, for the filters of a reader with
+    trust `outside` (§17.5): never the stored paths, contract or reasons."""
+    from maity_hub import public_snapshot  # the public pages read events
+
+    entry = public_snapshot.entry_of(conn, row.payload or {})
+    return entry["type"], list((entry["merge"] or {}).get("areas") or [])
+
+
+def compact(view: dict[str, Any], principal: str, *, page: bool = False) -> dict[str, Any]:
+    """An item in the listing's form, with the caller's own `why` and `muted`; with `page`,
+    as an agent with trust `outside` reads it (`_page_compact`)."""
+    if page:
+        return _page_compact(view)
     p = view["payload"] or {}
     mine = reason_of(p, principal)
     return {
@@ -612,8 +642,19 @@ def _keep(
     area: str | None,
     for_me: bool,
     since: datetime | None,
+    *,
+    page: tuple[str | None, list[str]] | None = None,
 ) -> bool:
-    """The filters, on the stored row (the reader's own reason is in it either way)."""
+    """The filters, on the stored row (the reader's own reason is in it either way); with
+    `page` (an item's type and areas as the page shows them), on that alone: no `contract`
+    type, no paths, and nothing is "for me" (§17.5)."""
+    if page is not None:
+        kind, places = page
+        if types is not None and kind not in types:
+            return False
+        if area is not None and not any(contains(area, x) for x in places):
+            return False
+        return not for_me and (since is None or row.at >= since)
     p = row.payload or {}
     if types is not None:
         kind = p.get("type")
@@ -646,8 +687,11 @@ def _readable(
             query = query.order_by(t.event.c.seq.desc())
         batch = conn.execute(query.limit(200)).all()
         hidden = events.hidden_redactions(conn, batch, mine.row)
+        # A bridge's read for the agent (`Maity-For`, §2.3) is judged as the events judge it:
+        # it reads no ticker item for an agent with trust `outside` (§17.5).
+        carried = bool(getattr(mine, "bridged", False))
         for row in batch:
-            if events.readable_by(row, mine.row, mine.principal_id, hidden):
+            if events.readable_by(row, mine.row, mine.principal_id, hidden, carried=carried):
                 yield row
         if len(batch) < 200:
             return
@@ -672,14 +716,16 @@ def listing(
     project's ticker events (hub/context/ticker.md)."""
     rows: list[Any] = []
     more = False
+    page = as_page(mine)
     for row in _readable(conn, mine, before=before, after=after):
-        if _keep(row, mine.principal_id, types, area, for_me, since):
+        shown = _page_places(conn, row) if page else None
+        if _keep(row, mine.principal_id, types, area, for_me, since, page=shown):
             if len(rows) == limit:
                 more = True
                 break
             rows.append(row)
     views = event_views(conn, rows, mine)
-    return [compact(v, mine.principal_id) for v in views], more
+    return [compact(v, mine.principal_id, page=page) for v in views], more
 
 
 PACKET_ITEMS = 20
@@ -690,11 +736,14 @@ def packet(conn: Connection, mine: Any, cursor: int) -> dict[str, Any]:
     20, those for it first, then the newest; `for_me` and `others` count every one of them."""
     mine_rows: list[Any] = []
     other_rows: list[Any] = []
+    page = as_page(mine)  # nothing is for an agent with trust `outside` (§17.5)
     for row in _readable(conn, mine, before=None, after=cursor):
-        (mine_rows if reason_of(row.payload or {}, mine.principal_id) else other_rows).append(row)
+        named = not page and reason_of(row.payload or {}, mine.principal_id)
+        (mine_rows if named else other_rows).append(row)
     chosen = [*reversed(mine_rows), *reversed(other_rows)][:PACKET_ITEMS]
+    views = event_views(conn, chosen, mine)
     return {
-        "items": [compact(v, mine.principal_id) for v in event_views(conn, chosen, mine)],
+        "items": [compact(v, mine.principal_id, page=page) for v in views],
         "for_me": len(mine_rows),
         "others": len(other_rows),
         "truncated": len(mine_rows) + len(other_rows) > PACKET_ITEMS,
@@ -922,7 +971,7 @@ def write_merge(
             audience.add(owner[0].principal, f"area_owner:{owner[1]}")
     if merge.paths_truncated:  # more reach, never less: every area's owner (§17.3)
         for m in people:
-            if m.areas:
+            if m.areas and owns_areas(m):
                 audience.add(m.principal, "area_owner:*")
     for m in people:  # an expert whose declared source changed (§2.3 "The expert", §17.3)
         if not m.expert_sources:
@@ -933,6 +982,9 @@ def write_merge(
         for source in m.expert_sources:
             if any(contains(source, path) for path in merge.paths):
                 audience.add(m.principal, f"expert_source:{source}")
+    for m in people:  # every steward, whatever the merge touches (§2.3 "The steward", §17.3)
+        if m.role == "steward":
+            audience.add(m.principal, "steward")
     linked = linked_cards(conn, project.id, merge.number, merge.head)
     for card in linked:
         holder = _principal_of(conn, card.claim_holder)

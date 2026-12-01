@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import http.client
 import ipaddress
 import json
@@ -13,17 +14,16 @@ import urllib.request
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
 from email.message import Message
 from typing import Any
 
 from maity import __version__, onboarding, sign
+from maity.stamp import parse_stamp
 from maity.state import Secret
 
 API = "/api/v1"
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 CLIENT = f"maity-cli/{__version__}"
-USER_AGENT = CLIENT
 # §1.5: exempt from Idempotency-Key, because a repeat is harmless or opens a fresh session.
 NO_IDEMPOTENCY = ("/me/resume", "/join/", "/runner/hello", "/runner/placements/")
 
@@ -457,17 +457,48 @@ def _guard_payload(body: bytes, query: str, path: str = "") -> None:
 
 def get_text(url: str, timeout: float = 30.0) -> str:
     """GET `url`, which callers build from `hub_base()`, so its scheme is http(s) only."""
-    headers = {"Accept": "text/markdown, text/plain", "User-Agent": USER_AGENT}
+    headers = {"Accept": "text/markdown, text/plain", "User-Agent": CLIENT}
     request = urllib.request.Request(url, headers=headers)  # noqa: S310
     try:
         with opener().open(request, timeout=timeout) as response:
             body: bytes = response.read()
-            charset = response.headers.get_content_charset() or "utf-8"
-            return body.decode(charset, errors="replace")
+            return _decode(body, response.headers, safe_url(url))
     except urllib.error.HTTPError as exc:
         raise _error_from(exc, safe_url(url)) from exc
     except (OSError, http.client.HTTPException) as exc:
         raise unreached(safe_url(url), exc) from exc
+
+
+def _charset(headers: Message, where: str) -> str:
+    """The text encoding an answer's Content-Type names, utf-8 when it names none. One Python
+    does not know is refused with an error, not a LookupError out of `decode`
+    (tsk-ax5wn8f3mjfs), and so is a codec Python knows that is no text encoding (base64,
+    rot13, zlib: `bytes.decode` refuses those with a LookupError too)."""
+    charset = headers.get_content_charset() or "utf-8"
+    try:
+        known = getattr(codecs.lookup(charset), "_is_text_encoding", True)
+    except LookupError:
+        known = False
+    if not known:
+        raise _unknown_charset(where, charset)
+    return charset
+
+
+def _unknown_charset(where: str, charset: str) -> HubError:
+    return HubError(
+        f"the answer from {where} names an unknown charset ({onboarding.inline(charset)})"
+    )
+
+
+def _decode(body: bytes, headers: Message, where: str) -> str:
+    """A text answer's body as text, in the charset it names (`_charset`). A text encoding
+    whose decode still fails is refused the same way: idna refuses `errors="replace"` and
+    undefined refuses any decode, both with a UnicodeError (tsk-ax5wn8f3mjfs)."""
+    charset = _charset(headers, where)
+    try:
+        return body.decode(charset, errors="replace")
+    except (LookupError, UnicodeError) as exc:
+        raise _unknown_charset(where, charset) from exc
 
 
 def unreached(where: str, exc: OSError | http.client.HTTPException) -> HubError:
@@ -505,7 +536,7 @@ def _exchange(
     `Secret`; it is never decoded into anything that could be printed, and an error body is
     never mistaken for it."""
     body = json.dumps({"code": code, "client": client}).encode("utf-8")
-    headers = {"Content-Type": "application/json", "User-Agent": USER_AGENT}
+    headers = {"Content-Type": "application/json", "User-Agent": CLIENT}
     request = urllib.request.Request(url, data=body, method="POST", headers=headers)  # noqa: S310
     try:
         with opener().open(request, timeout=timeout) as response:
@@ -521,14 +552,32 @@ def _exchange(
     return Secret(value), facts
 
 
+# What an id or a project's name in an exchange's headers may look like (§3.3, §15.2). The CLI
+# stores and prints them and never parses them (§1.1), so the shape is a bounded token, not an
+# id's exact form: a value of any other shape is dropped (None), never an error, since the
+# single-use code is spent by then and the credential must be kept (tsk-ax5wn8f3mjfs).
+HEADER_ID = re.compile(r"[a-z]{2,8}-[0-9a-z][0-9a-z-]{0,63}", re.ASCII)
+HEADER_PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,62}(?:/[a-z0-9][a-z0-9-]{0,62})?", re.ASCII)
+
+
+def _header_id(facts: Message, name: str) -> str | None:
+    value = facts.get(name)
+    return value if isinstance(value, str) and HEADER_ID.fullmatch(value) else None
+
+
+def _header_project(facts: Message, name: str) -> str | None:
+    value = facts.get(name)
+    return value if isinstance(value, str) and HEADER_PROJECT.fullmatch(value) else None
+
+
 def exchange(url: str, code: str, timeout: float = 30.0, client: str = CLIENT) -> JoinResult:
     """The join exchange (§3.3) at `url`, from `join_target()`."""
     credential, facts = _exchange(url, code, "join", timeout, client)
     return JoinResult(
         credential=credential,
-        credential_id=facts.get("Maity-Credential-Id"),
-        member_id=facts.get("Maity-Member-Id"),
-        project=facts.get("Maity-Project"),
+        credential_id=_header_id(facts, "Maity-Credential-Id"),
+        member_id=_header_id(facts, "Maity-Member-Id"),
+        project=_header_project(facts, "Maity-Project"),
         hub=facts.get("Maity-Hub"),
         # Never a HubError here: the code is spent, so a missing header reaches the caller as
         # "" and `_instance_dir` refuses it with the credential rescued.
@@ -558,23 +607,20 @@ def pair_exchange(base: str, token: str, code: str, timeout: float = 30.0) -> Pa
     """POST /runners/pair/{token} (§15.2): the runner's credential, and the projects attached."""
     url = f"{base}{API}/runners/pair/{segment(token)}"
     credential, facts = _exchange(url, code, "pairing", timeout)
-    attached = [s.strip() for s in (facts.get("Maity-Attached") or "").split(",") if s.strip()]
+    named = (s.strip() for s in (facts.get("Maity-Attached") or "").split(","))
+    attached = [name for name in named if HEADER_PROJECT.fullmatch(name)]
     return PairResult(
         credential=credential,
-        credential_id=facts.get("Maity-Credential-Id"),
-        runner_id=facts.get("Maity-Runner-Id"),
+        credential_id=_header_id(facts, "Maity-Credential-Id"),
+        runner_id=_header_id(facts, "Maity-Runner-Id"),
         attached=attached,
         hub=facts.get("Maity-Hub"),
     )
 
 
 def _parse_server_time(value: object) -> float | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
-    except ValueError:
-        return None
+    at = parse_stamp(value)
+    return None if at is None else at.timestamp()
 
 
 @dataclass
@@ -621,11 +667,14 @@ class Client:
         raw: bytes | None = None,
         content_type: str | None = None,
         text: bool = False,
+        with_status: bool = False,
     ) -> Any:
         """Send one request; return the decoded JSON body. `path` is relative to /api/v1.
         `raw` sends those bytes as the body, as `content_type` (an image upload), instead of
         `body` as JSON; they are signed the same way. `text` takes an answer that is not JSON
-        (a route that answers Markdown) as a `Text` instead of refusing it."""
+        (a route that answers Markdown) as a `Text` instead of refusing it. `with_status`
+        returns `(status, body)` for a caller whose meaning depends on the success status (a
+        claim's `202`, docs/api.md §6.5)."""
         method = method.upper()
         if not path.startswith("/"):
             raise HubError(f"path must start with '/': {path!r}")
@@ -651,7 +700,7 @@ class Client:
         else:
             data = b"" if body is None else json.dumps(body, separators=(",", ":")).encode("utf-8")
         _guard_payload(data, query_string, path)
-        headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+        headers = {"User-Agent": CLIENT, "Accept": "application/json"}
         if raw is not None:
             headers["Content-Type"] = content_type or "application/octet-stream"
         elif body is not None:
@@ -662,6 +711,8 @@ class Client:
             headers["Idempotency-Key"] = uuid.uuid4().hex
         url = f"{self.base}{full_path}" + (f"?{query_string}" if query_string else "")
         send = data if body is not None or raw is not None else None
+        read = _json_or_text if text else _json
+        handle = (lambda response: (response.status, read(response))) if with_status else read
         try:
             return self._send(
                 method,
@@ -672,7 +723,7 @@ class Client:
                 send,
                 headers,
                 timeout,
-                _json_or_text if text else _json,
+                handle,
             )
         except ValueError as exc:
             raise HubError(f"{method} {full_path}: the hub answered with invalid JSON") from exc
@@ -685,7 +736,7 @@ class Client:
             raise HubError(f"not a plain path: {path!r}")
         full_path = f"{API}{path}"
         _guard_payload(b"", "", path)
-        headers = {"User-Agent": USER_AGENT, "Accept": "*/*"}
+        headers = {"User-Agent": CLIENT, "Accept": "*/*"}
 
         def stream(response: Any) -> int:
             total = 0
@@ -801,5 +852,4 @@ def _json_or_text(response: Any) -> Any:
     kind = response.headers.get_content_type()
     if kind == "application/json" or kind.endswith("+json"):
         return json.loads(answer)
-    charset = response.headers.get_content_charset() or "utf-8"
-    return Text(answer.decode(charset, errors="replace"), kind)
+    return Text(_decode(answer, response.headers, "the hub"), kind)

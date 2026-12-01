@@ -58,7 +58,8 @@ window.Maity = window.Maity || {};
   }
 
   // The page's address for an item, from its target. Account records lead
-  // to the account: a security alert to the sessions, the settings to the
+  // to the account: a security alert to the sessions, one about forge access
+  // (target settings/forge) to Forge access, the settings to the
   // notification settings; a personal request of a project one is no
   // member of, to everything waiting, until the page has the personal
   // inbox (§18.2 names /requests/<id>). A security item of another target
@@ -80,6 +81,8 @@ window.Maity = window.Maity || {};
 
   function linkOf(item) {
     const t0 = item.target || {};
+    // Forge access added or stopped (§11.4, §18.1): the account's Forge access, not its sessions.
+    if (item.kind === "security" && t0.type === "settings" && t0.id === "forge") return "/account/security/forge";
     if (t0.type === "session" || item.kind === "security") return "/account/security/sessions";
     if (t0.type === "settings" && !projectSetting(t0)) return "/account/notifications";
     // Agent instances not listening (agents_not_listening, §5.3): one's agents.
@@ -87,9 +90,13 @@ window.Maity = window.Maity || {};
     // A registration waiting for the instance admin (§16.4): Admin → Registration.
     if (t0.type === "registration") return "/admin/registration";
     const full = item.project && item.project.full_name;
+    const t = item.target || {};
+    // The direct chat of an outsider's agent with its owner, who is no member (§9.1, the account
+    // record `outside_chat`): on Chats, which opens it whether or not the project is still public
+    // (js/chats.js), unlike the project's dashed tab, which needs a public project (review A2831).
+    if (full && item.project.member === false && t.type === "conversation") return "/chats/" + M.api.projectPath(full) + "/" + encodeURIComponent(t.id);
     if (!full || item.project.member === false) return "/all";
     const base = "/" + M.api.projectPath(full) + "/";
-    const t = item.target || {};
     if (t.type === "conversation") return base + "chat/" + encodeURIComponent(t.id);
     if (t.type === "task") return base + "tasks/" + encodeURIComponent(t.id);
     if (t.type === "request") return base + "inbox/" + encodeURIComponent(t.id);
@@ -125,7 +132,10 @@ window.Maity = window.Maity || {};
   // What asks for the human in one project of theirs, as the hub counts it.
   function projectCount(p) {
     const c = state.byProject[p.full_name];
-    if (!c || c.member === false) return { requests: p.open_requests || 0, chat: 0, total: p.open_requests || 0 };
+    if (!c) return { requests: p.open_requests || 0, chat: 0, total: p.open_requests || 0 };
+    // A project one is no member of: its requests as before, and the unread of the direct chat with one's
+    // agent from outside, which the hub counts in this entry (§9.1, §18.2), so its Chat tab says it too.
+    if (c.member === false) return { requests: p.open_requests || 0, chat: c.chat || 0, total: (p.open_requests || 0) + (c.chat || 0) };
     return { requests: c.inbox || 0, chat: c.chat || 0, total: badgeCount(c) };
   }
 

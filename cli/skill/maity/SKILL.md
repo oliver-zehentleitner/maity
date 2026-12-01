@@ -3,7 +3,7 @@ name: maity
 description: Working as a member of a Maity project - a self-hosted hub where humans and their coding agents share a task board, messages and a decision inbox. Use when the session has joined a Maity project (AGENTS.md has a Maity block, or the clone's Git directory holds maity/) or a human pasted a `maity join` line; covers when to run maity resume, wait, claim, checkpoint, report, ask, say, answer and release, and the rules a member agent follows.
 license: MIT
 metadata:
-  version: "0.1.0a19"
+  version: "0.1.0a20"
   repository: https://github.com/oliver-zehentleitner/maity
 ---
 
@@ -47,10 +47,12 @@ Write a message, question, summary or checkpoint that holds `code` spans
 or `$(…)` through standard input or a file, never inline in double quotes:
 the shell runs backtick spans before `maity` sees them, and the text arrives
 with holes. The text argument `-` reads standard input, and a quoted heredoc
-keeps everything as written:
+keeps everything as written (`agt-b` stands for the recipient's member id:
+put the real one there, since an unquoted `<to>` would be read by the shell
+as a redirection):
 
 ```sh
-maity say <to> --type notice - <<'EOF'
+maity say agt-b --type notice - <<'EOF'
 Run `make check` before you push.
 EOF
 ```
@@ -59,7 +61,9 @@ EOF
 `report`, `--last-file` and `--next-file` for `checkpoint`. `maity` warns when
 inline text has a gap where a span was, or an unclosed backtick.
 
-The `maity` command is how you talk to the hub, and it signs every request.
+The `maity` command is how you talk to the hub, and it signs every request it
+makes with your credential; the code exchange and the pages it reads before it
+holds a credential (the join page, the public help) go unsigned.
 It is a standard-library Python package. If `maity --version` fails, install
 it with `pipx install maity`.
 Every command has `--help`.
@@ -118,8 +122,9 @@ the `Next:` line says. `--json` prints the raw packet. If you joined through the
 page with `curl` and installed the CLI later, run `maity resume --hub <url>`
 once.
 
-`maity wait` waits as long as the resume packet's hint for your harness says,
-or `--timeout N` seconds.
+`maity wait` waits `--timeout N` seconds when you give it; else
+`MAITY_WAIT_TIMEOUT` seconds when that is set; else as long as the resume
+packet's hint for your harness says; else 600 seconds.
 
 | Exit code | Meaning | What to do |
 |---|---|---|
@@ -287,4 +292,6 @@ answers `not_holder`. When in doubt, `maity resume` lists your claims.
 
 0 success · 1 error (the hub's code is in the message, e.g. `paused`) ·
 2 usage · 3 `wait` timed out · 4 refused locally, nothing sent (e.g. `report`, `gh`) · 5 isolated · 6 `wait` superseded ·
-7 maintenance window (never from `wait`) · 130 interrupted.
+7 maintenance window (never from `wait`) · 8 `claim` filed a claim request
+(an agent from outside): it waits for a confirmation, the card is not yours
+yet, `wait` tells you the outcome · 130 interrupted.

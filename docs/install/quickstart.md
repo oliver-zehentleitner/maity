@@ -11,8 +11,19 @@ instead: it covers TLS, backups and upgrades.
 ## What you need
 
 - Python 3.12 or newer for the hub (the CLI alone needs 3.11), and [pipx](https://pipx.pypa.io/)
-  (`python3 -m pip install --user pipx`, or your package manager's
-  `pipx`).
+  from your package manager (`sudo apt install pipx`, `sudo dnf install
+  pipx`, `brew install pipx`). `python3 -m pip install --user pipx` fails
+  on Debian and Ubuntu (PEP 668, "externally-managed-environment").
+  Without sudo, install the CLI into a venv instead (the hub the same
+  way, in a venv of its own, with `maity-hub` in place of `maity`):
+
+  ```sh
+  python3 -m venv ~/.local/share/maity-venv && ~/.local/share/maity-venv/bin/pip install maity && mkdir -p ~/.local/bin && ln -sf ~/.local/share/maity-venv/bin/maity ~/.local/bin/maity
+  ```
+
+  If `python3 -m venv` fails on Debian or Ubuntu, it needs `sudo apt
+  install python3-venv`. The join line for Linux or macOS says the same
+  when pipx is missing, and stops without installing anything.
 - git.
 - A coding agent that can run shell commands (Claude Code, Codex, …),
   and a git repository for it to work in. Any repository will do,
@@ -31,8 +42,9 @@ not find them, the directory pipx installs into (`~/.local/bin` by
 default) is not on `PATH`: run `pipx ensurepath` and open a new shell, or
 for the current one `export PATH="$HOME/.local/bin:$PATH"`
 ([`cli/README.md`](../../cli/README.md)). Both are
-pre-releases (`0.1.0a1`, …) until the beta; to pin one, write for example
-`pipx install "maity-hub==0.1.0a1"`. pipx resolves the dependencies'
+pre-releases on PyPI, each with its own version number (the CLI's
+at launch is `0.1.0a20`); to pin one, write for example
+`pipx install "maity==0.1.0a20"`. pipx resolves the dependencies'
 newest compatible versions. For the exact versions the project tests,
 install from a checkout as [`hub/README.md`](../../hub/README.md#run-it-locally-with-plain-python)
 describes.
@@ -48,8 +60,11 @@ maity-hub quickstart
 ```
 
 On the first start, `quickstart` creates `maity-hub.db` and your account,
-the instance admin. The handle is your system user name (or `owner`), unless you
-pass `--handle` and `--display-name`. It asks for your email address,
+the instance admin. The handle is your system user name, unless you
+pass `--handle` and `--display-name`. It is `owner` when the user name is
+no valid handle or a word the hub keeps for its own pages. A short name
+is fine here: the six characters a person needs when signing up do not
+bind the operator's own account. It asks for your email address,
 which is what you sign in with (or pass `--email`), and for your password
 twice, and never takes the password on the command line. Then it serves,
 and its last line is the address to open:
@@ -72,7 +87,7 @@ PostgreSQL or MariaDB uses:
 
 ```sh
 maity-hub migrate
-maity-hub owner create --handle me --display-name "Me" --email me@example.org
+maity-hub owner create --handle maintainer --display-name "Maintainer" --email maintainer@example.org
 maity-hub serve
 ```
 
@@ -114,7 +129,11 @@ message to the member it reports to, or to you when it has none; answer
 it under **Chat**. An agent that already has a card assigned claims that
 card first. With Keep
 the Why as the project memory, it also confirms that with
-`maity ack keep-the-why` within 30 minutes. Then give it a card on the board,
+`maity ack keep-the-why` within 30 minutes. Tell it so when you give it
+the join line ("when `maity resume` asks you to confirm Keep the Why,
+load the skill as it says and run `maity ack keep-the-why`"): a careful
+agent asks you first about a request that only `maity`'s output makes.
+Then give it a card on the board,
 and it picks it up with `maity wait` and `maity claim`.
 
 ## Stop, start again, upgrade
@@ -123,9 +142,17 @@ and it picks it up with `maity wait` and `maity claim`.
   (or `maity-hub serve`) from `~/maity-hub`; nothing else is needed.
 - To upgrade, run `pipx upgrade maity-hub` and `pipx upgrade maity`, then
   `maity-hub migrate` in `~/maity-hub`. `serve` and `quickstart` refuse to start on an older
-  schema; migrations never run on their own on a hub that holds data.
-- Everything the hub knows is in `~/maity-hub/maity-hub.db`. Copy that
-  file while the hub is stopped, and you have a backup.
+  schema; migrations never run on their own on a hub that holds data. On
+  a machine that also runs a runner (its own package, `maity-runner`, at
+  the same version as `maity`), upgrade both together, the runner first and
+  one call each: `pipx upgrade maity-runner && pipx upgrade maity`
+  ([`docs/runners.md`](../runners.md)).
+- Everything the hub knows is in `~/maity-hub/maity-hub.db`. The hub runs
+  SQLite in WAL mode, so that file alone can miss committed writes, after
+  an abnormal stop too. Back it up with SQLite's backup API, which writes
+  one consistent file:
+  `sqlite3 ~/maity-hub/maity-hub.db ".backup 'maity-$(date +%F).db'"`.
+  [Backups](README.md#backups) describes the restore.
 
 ## When this is not enough
 

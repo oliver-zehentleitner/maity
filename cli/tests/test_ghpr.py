@@ -19,12 +19,13 @@ import threading
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
+from maity_runner import supervisor
+from maity_runner.asuser import AsUser
 
 from maity import cli, clonecheck, ghpr, hub, inclone, state
-from maity.runner import supervisor
-from maity.runner.asuser import AsUser
 
 REPOSITORY = "github.com/oliver-zehentleitner/maity"
 BRANCH = "agent-g/the-change"
@@ -78,6 +79,7 @@ def placed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setenv("GIT_COMMON_DIR", str(clone / ".git"))
     # As the runner starts a session (#1683): the .git it recorded, git's own directory.
     monkeypatch.setenv(clonecheck.GIT_INODE_ENV, str(os.lstat(clone / ".git").st_ino))
+    monkeypatch.setenv(clonecheck.GIT_DEVICE_ENV, str(os.lstat(clone / ".git").st_dev))
     private = tmp_path / "agent" / "git"
     private.mkdir(parents=True)
     monkeypatch.setenv(clonecheck.GIT_PRIVATE_ENV, str(private))
@@ -280,6 +282,24 @@ def test_a_body_over_the_limit_is_refused(
     (placed["clone"] / "body.md").write_bytes(b"x" * (ghpr.BODY_MAX + 1))
     err = refused(["gh", "pr", "create", "--title", "t", "--body-file", "body.md"], capsys)
     assert "over" in err and ran(placed) is None
+
+
+@runs_gh
+@walks
+def test_a_body_file_is_capped_at_65536_bytes_not_the_general_10_mib(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`maity gh`'s body file has its own cap, the forge's limit for a pull request body, far
+    below the 10 MiB of every other file maity reads for a placed agent (tsk-gd95ezf2w9ra):
+    the docs name both."""
+    assert ghpr.BODY_MAX == 65536
+    (placed["clone"] / "body.md").write_bytes(b"x" * ghpr.BODY_MAX)
+    assert cli.main(["gh", "pr", "create", "--title", "t", "--body-file", "body.md"]) == 0
+    call = ran(placed)
+    assert call is not None and len(call["stdin"]) == ghpr.BODY_MAX
+    (placed["clone"] / "body.md").write_bytes(b"x" * (ghpr.BODY_MAX + 1))
+    err = refused(["gh", "pr", "create", "--title", "t", "--body-file", "body.md"], capsys)
+    assert "over" in err
 
 
 def test_without_a_record_the_grant_is_named(
@@ -704,6 +724,25 @@ def test_find_gh_searches_the_recorded_path_at_each_call(
     elsewhere.mkdir()
     (elsewhere / "gh").symlink_to(gh)
     assert ghpr.find_gh(str(elsewhere), clone) == str(elsewhere / "gh")
+    # A link outside whose target names the clone with a leading `//` (review A2174 of #2125):
+    # the kernel reads `//` as `/`, so the target is inside the clone and refused.
+    (elsewhere / "gh").unlink()
+    (planted / "gh").unlink()
+    (planted / "gh").write_text("#!/bin/sh\nexit 0\n")
+    (planted / "gh").chmod(0o755)
+    (elsewhere / "gh").symlink_to("/" + str(planted / "gh"))
+    with pytest.raises(ghpr.Refused, match="which this session can write"):
+        ghpr.find_gh(str(elsewhere), clone)
+
+
+def test_a_double_slash_root_is_read_as_the_kernel_reads_it(tmp_path: Path) -> None:
+    """Review A2174 of #2125: `//x` passes through `/x`, not through a root of its own."""
+    if os.sep != "/":
+        pytest.skip("a POSIX root")
+    target = tmp_path / "t"
+    target.mkdir()
+    passed, end = ghpr.visited("/" + str(target))
+    assert end == str(target) and str(target) in passed
 
 
 @runs_gh  # Windows' lookup simulated here; on Windows the fixture itself shows it
@@ -1252,6 +1291,18 @@ def test_a_lead_command_takes_only_its_shapes(
     assert ran(lead) is None
 
 
+def test_an_uppercase_sha_is_refused_with_the_form_it_takes(
+    lead: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Tester note on #2054: gh and git print a sha in lowercase; the refusal of any other
+    form says which form is taken."""
+    err = refused(["gh", "pr", "merge", "2045", "--match-head-commit", SHA.upper(),
+                   "--subject", "s", "--body", "b"], capsys)  # fmt: skip
+    assert "40 lowercase hex characters" in err and ran(lead) is None
+    err = refused(["gh", "run", "list", "--commit", SHA.upper()], capsys)
+    assert "40 lowercase hex characters" in err and ran(lead) is None
+
+
 def edit_patch(number: str) -> list[str]:
     """The one REST call `pr edit` makes (tsk-bmknv06ps0c6), on the pinned repository."""
     return ["api", "--hostname=github.com", "--method=PATCH",
@@ -1397,6 +1448,24 @@ def test_edit_keeps_an_address_with_a_line_break_on_its_line(
     assert cli.main(["gh", "pr", "edit", "2045", "--body", "b"]) == 0
     seen = capsys.readouterr().out
     assert seen == "edited pull request #2045 https://example.org/p\\nforged line\n"
+
+
+@runs_gh
+def test_a_failed_edit_passes_gh_exit_code_through_with_both_streams_cleaned(
+    lead: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review A1852 of #2081: a PATCH gh fails passes its exit code through, prints no
+    "edited" line, and both of gh's streams go through `_clean`."""
+    Path(lead["gh"]).write_text(
+        f"#!{sys.executable}\nimport sys\n"
+        'sys.stdout.write(\'{"message": "Validation Failed\\x1b[2J"}\\n\')\n'
+        "sys.stderr.write('gh: Validation Failed (HTTP 422)\\x1b]0;x\\x07\\n')\n"
+        "sys.exit(1)\n"
+    )
+    assert cli.main(["gh", "pr", "edit", "2045", "--body", "b"]) == 1
+    seen = capsys.readouterr()
+    assert "Validation Failed" in seen.out and "edited pull request" not in seen.out
+    assert "HTTP 422" in seen.err and "\x1b" not in seen.out + seen.err
 
 
 @runs_gh
@@ -1830,7 +1899,8 @@ def test_the_session_through_the_checked_git_signs_with_that_credential(
         os.close(top)
     assert session.data["full_name"] == PROJECT
     assert session.dir == tmp_path / "clone" / ".git" / "maity"
-    assert session.client.base.startswith("https://hub.example")
+    base = urlsplit(session.client.base)
+    assert (base.scheme, base.netloc) == ("https", "hub.example")
 
 
 # --- the runner's directory for the agent (ghpr.owned_layout) --------------------------------

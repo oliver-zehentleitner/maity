@@ -717,6 +717,47 @@ def test_a_merge_that_ages_past_the_hour_during_the_forge_read_is_not_delivered(
         assert ticker.merge_scan(conn, pid).scanned_until == start
 
 
+def test_a_merge_read_again_in_a_later_round_is_not_delivered_again(
+    owner: flow.Human, github: FakeGitHub, migrated: Engine
+) -> None:
+    """A comment on a merged pull request moves its `updated_at` past the scan cursor,
+    so the next round reads it again, this time named by a webhook delivery, still
+    inside the hour: the first item stands alone under `merge:51` (§17.7), and the
+    forge is not asked for its files again."""
+    enable(owner)
+    pid = project_id(migrated)
+    with migrated.connect() as conn:
+        switched = ticker.merges_since(conn, pid)
+    moment = switched.replace(microsecond=0) + timedelta(minutes=10)
+    clock.set_source(lambda: moment)
+    at = clock.rfc3339(moment - timedelta(minutes=5))
+    pull = {
+        "number": 51,
+        "title": "PR 51",
+        "html_url": "https://github.com/acme/maity/pull/51",
+        "merged_at": at,
+        "updated_at": at,
+        "merge_commit_sha": MERGE_SHA,
+        "base": {"ref": "main", "sha": BASE_SHA, "repo": {"private": False}},
+        "head": {"ref": "agent-b/x"},
+        "user": {"login": "agent-b"},
+    }
+    closed(github, 1, [pull])
+    github.answers["/repos/acme/maity/pulls/51/files?per_page=100&page=1"] = [
+        {"filename": "hub/a.py", "patch": ""}
+    ]
+    assert probe.announce_merges(migrated, READER, pid) == 1
+    later = moment + timedelta(minutes=20)
+    clock.set_source(lambda: later)
+    closed(github, 1, [{**pull, "updated_at": clock.rfc3339(later - timedelta(minutes=1))}])
+    github.calls.clear()
+    assert probe.announce_merges(migrated, READER, pid, "d-2", 51) == 0
+    assert any("page=1" in call for call in github.calls), "the round read it again"
+    assert not any("/pulls/51/files" in call for call in github.calls)
+    assert [i["payload"]["merge"]["pr"] for i in items(owner)] == [51]
+    assert items(owner)[0]["payload"]["origin"]["delivery"] is None
+
+
 def test_a_merge_names_the_holding_instance_of_a_member_held_only_as_holder(
     owner: flow.Human, make_client: ClientFactory, github: FakeGitHub, migrated: Engine
 ) -> None:
@@ -785,3 +826,52 @@ def test_a_merge_the_hub_cannot_see_in_full_reaches_every_expert_with_sources(
     [item] = items(owner)
     assert reasons(item)[expert.id] == ["expert_source:*"]
     assert without.id not in reasons(item)
+
+
+def test_every_merge_wakes_every_steward_whatever_it_touches(
+    owner: flow.Human,
+    team: dict[str, flow.Agent],
+    github: FakeGitHub,
+    migrated: Engine,
+    make_client: ClientFactory,
+) -> None:
+    """§2.3 "The steward", §17.3: a merge that touches no `context/` path still wakes each
+    steward (`steward`), and an expert whose sources it misses stays out."""
+    enable(owner, contract_files=[])
+    stewards = [flow.agent(make_client, owner, role="steward") for _ in range(2)]
+    expert = _expert(make_client, owner, ["context/"])
+    merged(github, 32, [{"filename": "hub/x.py", "patch": ""}])
+    assert probe.announce_merges(migrated, READER, project_id(migrated)) == 1
+    [item] = items(owner)
+    for steward in stewards:
+        assert reasons(item)[steward.id] == ["steward"]
+        [entry] = [r for r in item["payload"]["reasons"] if r["member_id"] == steward.id]
+        assert entry["wake"] is True
+    assert expert.id not in reasons(item)
+
+
+def test_a_stewards_narrower_area_does_not_hide_the_wider_areas_owner(
+    owner: flow.Human,
+    team: dict[str, flow.Agent],
+    github: FakeGitHub,
+    migrated: Engine,
+    make_client: ClientFactory,
+) -> None:
+    """A2692 P2-2: the area owner of a merge follows the routing rule of §6.2, which passes a
+    steward over. A steward holding `hub/ticker/` inside the coder's `hub/` leaves the coder
+    the area owner of a change there, and the steward is in the audience by its own reason
+    alone. The same holds when the hub cannot see the merge in full (`area_owner:*`)."""
+    enable(owner, contract_files=[])
+    steward = flow.agent(make_client, owner, role="steward", areas=["hub/ticker/"])
+    merged(github, 33, [{"filename": "hub/ticker/x.py", "patch": ""}])
+    assert probe.announce_merges(migrated, READER, project_id(migrated)) == 1
+    [item] = items(owner)
+    assert reasons(item)[team["hub"].id] == ["area_owner:hub/"]
+    assert reasons(item)[steward.id] == ["steward"]
+    assert item["payload"]["areas"] == ["hub/"]
+    merged(github, 34, [{"filename": f"hub/ticker/f{n}.py", "patch": ""} for n in range(100)])
+    github.answers["/repos/acme/maity/pulls/34/files?per_page=100&page=2"] = None
+    assert probe.announce_merges(migrated, READER, project_id(migrated)) == 1
+    [truncated] = [i for i in items(owner) if i["payload"].get("paths_truncated")]
+    assert reasons(truncated)[team["hub"].id] == ["area_owner:*"]
+    assert reasons(truncated)[steward.id] == ["steward"]

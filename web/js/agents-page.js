@@ -239,6 +239,26 @@ window.Maity = window.Maity || {};
     part, go, status.el);
   }
 
+  // Where one's agents work from outside (§2.3, "Outside"; tsk-qjszqrnqxssd): each membership of a
+  // profile with trust `outside`, from GET /agents, which lists them to the owner, in a project the owner
+  // is no member of. An agent keeps trust `outside` when its owner joins the project later (§2.3, review
+  // A2830), so the owner's own memberships are left out: GET /me's `projects`, which lists every one
+  // (§5.1), never a person's cut project list. The project links to its address, the dashed tab an
+  // outsider reads (web/context/shell.md). Null where no such row is left.
+  function outsideSection(ctx, profiles, headingTag) {
+    const own = new Set((ctx.projects || []).map((p) => p.full_name));
+    const rows = [];
+    (profiles || []).forEach((a) => (a.memberships || []).forEach((m) => { if (m.trust === "outside" && !own.has(m.project)) rows.push([a, m]); }));
+    if (!rows.length) return null;
+    return h("section", { class: "outside-agents", "aria-labelledby": "outside-agents-heading" },
+      h(headingTag || "h3", { id: "outside-agents-heading" }, M.t("agents.outside.title")),
+      h("p", { class: "hint" }, M.t("agents.outside.hint")),
+      h("ul", { class: "outside-agent-list" }, rows.map(([a, m]) => h("li", { "data-agent": a.id, "data-project": m.project },
+        h("a", { href: "/" + M.api.projectPath(m.project) }, m.project), " · ",
+        M.avatar(a, 20), " ", a.display_name, h("span", { class: "muted" }, " @" + (a.name || a.handle) + " · " + M.trust.words(m))))));
+  }
+  M.outsideAgents = { section: outsideSection };
+
   // The members of each project a profile is in, read once per project.
   async function memberViews(profiles) {
     const projects = [...new Set(profiles.flatMap((a) => (a.memberships || []).map((m) => m.project)))];
@@ -254,7 +274,7 @@ window.Maity = window.Maity || {};
   // project), here (what belongs to this project's membership, or none)}.
   function profileCard(ctx, a, o) {
     const marked = o.wanted === a.id;
-    // The card is its forms' reading column (web/context/views.md): its lists keep its width.
+    // The card is its forms' reading column (web/context/shell.md): its lists keep its width.
     return h("li", { class: "agent-card form-column" + (marked ? " wanted" : ""), "data-agent": a.id },
       h("div", { class: "agent-card-head" }, M.avatar(a, 48),
         h("h3", { class: "agent-card-title", tabindex: marked ? "-1" : null }, a.display_name, h("span", { class: "muted" }, " @" + (a.name || a.handle)))),
@@ -504,7 +524,7 @@ window.Maity = window.Maity || {};
             h("tbody", null, rows.flat())))
         : h("p", { class: "muted" }, M.t("agents.none"));
       M.dom.keepImages(body, listed);
-      append(clear(body), listed);
+      append(clear(body), listed, outsideSection(ctx, profiles));
     }
     let titled = false;
     // A profile just made opens its row: its card is where it is named and placed.
@@ -535,16 +555,29 @@ window.Maity = window.Maity || {};
   // tree (js/org.js, tsk-q989pagmk2x9), each at its own path.
   // Since tsk-vkyp71qp95n9 they stand under the page's head (js/page-head.js), and the second is
   // Managed agents, the agents a runner started.
+  // Organisation is a member's: an outsider has neither the tab nor its address (review A2924).
+  const organisationOffered = (ctx) => !!M.org && !M.trust.outsider(ctx);
   const agentsTabs = (ctx, chosen) => M.tabBar("agents-tabs", M.t("agents.tabs.label"),
     [["list", ctx.link("agents"), M.t("agents.tab.list")], ["placements", ctx.link("placements"), M.t("placements.title")],
-      M.org ? ["organisation", ctx.link("agents", "organisation"), M.t("team.tab.organisation")] : null], chosen);
+      organisationOffered(ctx) ? ["organisation", ctx.link("agents", "organisation"), M.t("team.tab.organisation")] : null], chosen);
+
+  // What an outsider manages here (§2.3, "What an outsider reads"; review A2924): their agents
+  // with trust `outside` alone, the hub answering the owner's calls from outside for no other.
+  const outsideOwned = (ctx, m) => m.kind === "agent" && m.owner_id === ctx.me.id && !m.removed_at && m.trust === "outside";
 
   const bringing = (ctx) => M.bringing(ctx);
+
+  // An outsider's head on this page (tsk-s80r0zyp5ya3): the Team page's own (js/members.js
+  // `M.outsiderHead`; web/context/agents.md 4eb9da9c: one button, one place). No New agent
+  // profile: the profile comes from the join form, as on Team. Returns the nodes.
+  const outsiderHead = (ctx, chosen, title, titleId, started) =>
+    M.outsiderHead(ctx, { title, titleId, tabs: agentsTabs(ctx, chosen), started });
 
   // The head of the Agents page's other tabs (Managed agents, Organisation): the same buttons as
   // on the first, each opening its form or panel here; a profile made here opens the first tab's
   // join panel with it chosen, where its seat is drawn.
   function tabHead(ctx, chosen, title, started) {
+    if (M.trust.outsider(ctx)) return outsiderHead(ctx, chosen, title, null, started);
     const { memberAdds, mayAdd } = bringing(ctx);
     const add = addPart({
       made: (made) => M.route.go(ctx.link("agents", "join") + "?agent=" + encodeURIComponent(made.id)),
@@ -559,7 +592,10 @@ window.Maity = window.Maity || {};
   // restart's new join, js/placements.js): one list per placed agent, never per agent of the
   // project (tsk-d61rvjm6gteh: that was the Agents page's slowest part).
   const ownCredentials = (ctx) => {
-    const own = new Map(ctx.members.filter((m) => m.kind === "agent" && m.owner_id === ctx.me.id && !m.removed_at).map((m) => [m.id, m]));
+    // An outsider's: only their agents with trust `outside` (`outsideOwned`), whose credentials the
+    // hub lists them.
+    const own = new Map(ctx.members.filter((m) => m.kind === "agent" && m.owner_id === ctx.me.id && !m.removed_at
+      && (!M.trust.outsider(ctx) || outsideOwned(ctx, m))).map((m) => [m.id, m]));
     return (ids) => Promise.all(ids.filter((id) => own.has(id)).map((id) => M.agentParts.loadCredentials(ctx, own.get(id))
       .then((got) => [id, (got.list && got.list.items) || []]))).then((pairs) => Object.fromEntries(pairs));
   };
@@ -608,7 +644,9 @@ window.Maity = window.Maity || {};
       append(root, h("h2", null, M.t("agents.project.title")), h("p", null, M.t("agents.project.humans_only")));
       return;
     }
-    if (args && args[0] === "organisation" && M.org) { fleetView(ctx, root); return; }
+    if (args && args[0] === "organisation" && organisationOffered(ctx)) { fleetView(ctx, root); return; }
+    // An outsider's saved Organisation address: the list instead (review A2924).
+    if (args && args[0] === "organisation") args = [];
     const joinAsked = !!(args && args[0] === "join");
     const wanted = joinAsked ? null : (args && args[0]) || null;
     const rulebookAsked = !!(wanted && args[1] === "rulebook");
@@ -622,13 +660,20 @@ window.Maity = window.Maity || {};
     // The rows whose card is open; the one asked for (agents/<id>, its rulebook) opens.
     const cardsOpen = new Set(wanted ? [wanted] : []);
     let items = ctx.members, profiles = [], views = {}, words = null, unread = null;
+    // An outsider who owns an agent here (trust `outside`): the member list gives them its
+    // outsider's keys alone, so each of their own is read by id, as a member reads an agent of
+    // their own, its instances and session included (§2.3, "What an outsider reads";
+    // tsk-s80r0zyp5ya3). A failed read keeps the list's row.
+    const outside = M.trust.outsider(ctx);
+    const ownRead = (list) => (outside ? Promise.all(list.map((m) => (outsideOwned(ctx, m)
+      ? M.api.get(ctx.base + "/members/" + encodeURIComponent(m.id)).catch(() => m) : m))) : Promise.resolve(list));
     async function readProfiles() {
       profiles = (await M.api.getAll("/agents")).items.filter((a) => a.owner_id === ctx.me.id && !a.deleted_at);
       views = await memberViews(profiles);
       unread = null;
     }
     async function reload() {
-      items = (await M.api.getAll(ctx.base + "/members")).items;
+      items = await ownRead((await M.api.getAll(ctx.base + "/members")).items);
       // The join panel offers instances from ctx.members: a save shows there too.
       M.withMembers(ctx, items);
       await readProfiles();
@@ -650,6 +695,18 @@ window.Maity = window.Maity || {};
     function here(m) {
       const memberPath = ctx.base + "/members/" + encodeURIComponent(m.id);
       const inHere = M.t("agents.project.in", { name: ctx.project.name || ctx.slug });
+      // The owner from outside (§2.3, "What an outsider reads"; tsk-s80r0zyp5ya3): what the hub
+      // gives them on their agent with trust `outside`, its credentials (listed, revoked) and its
+      // removal; its role, boss, team, rest and bridges are no calls of theirs.
+      if (outside) {
+        return h("section", { class: "agent-here", "aria-label": inHere },
+          h("h4", null, inHere),
+          // Its presence where the hub sent it (the read by id; never the list's row alone).
+          h("p", { class: "muted" }, M.trust.words(m), m.presence ? [" · ", M.presenceNodes(m, false, ctx)] : null),
+          // A member or guest agent of theirs kept here gets neither: the hub answers those calls
+          // from outside for trust `outside` alone (review A2924).
+          outsideOwned(ctx, m) ? [P.credentialsPart(m), P.removePart(m, memberPath, false, null)] : null);
+      }
       return h("section", { class: "agent-here", "aria-label": inHere },
         h("h4", null, inHere),
         h("p", { class: "muted" }, M.trust.words(m), " · ", M.presenceNodes(m, ctx.canAdmin, ctx),
@@ -659,7 +716,7 @@ window.Maity = window.Maity || {};
         P.reportsToPart(m, memberPath),
         // Its role, as its owner sets it within a member join's roles (§3.1).
         P.rolePart(m, memberPath),
-        // What it answers about and the paths it learned, while it is an expert (§6.2).
+        // What it answers about and the paths it learned, for an expert or steward (§6.2).
         P.expertPart(m, memberPath),
         P.teamForm(m, memberPath),
         P.credentialsPart(m),
@@ -729,7 +786,9 @@ window.Maity = window.Maity || {};
     const maxOwn = policy.member_agents_max === undefined ? 3 : policy.member_agents_max;
     // What §3.1 counts: one's distinct agents with an active membership or
     // an open join; an instance of one already counted adds nothing.
-    const ownMembers = () => items.filter((m) => P.ownAgent(m) && !m.removed_at);
+    // An outsider counts the rows shown (draw's list, `memberOf` of their profiles): P.ownAgent asks
+    // for write access, which they have nowhere here, and stays on the controls that need it (review A2924).
+    const ownMembers = () => (outside ? profiles.map(memberOf).filter(Boolean) : items.filter((m) => P.ownAgent(m) && !m.removed_at));
     const held = () => new Set(ownMembers().map((m) => m.id).concat(J ? J.openAgents() : []));
     const ownCount = () => held().size;
     const limitNote = h("span", { class: "muted member-agents-limit", id: "member-agents-limit" });
@@ -782,14 +841,20 @@ window.Maity = window.Maity || {};
       },
       opening: () => { if (J) J.close(false); if (joining) joining.closeAll(false); },
     });
-    append(root, M.pageHead({ title: M.t("agents.project.title"), titleId: "project-agents-heading", note: memberAdds ? limitNote : null,
-      actions: [addProfile.button, joining ? joining.el : null], tabs: agentsTabs(ctx, "list") }),
+    // An outsider's head is the Team page's (`outsiderHead`): their Join an agent, no New agent profile.
+    append(root, outside ? outsiderHead(ctx, "list", M.t("agents.project.title"), "project-agents-heading")
+      : M.pageHead({ title: M.t("agents.project.title"), titleId: "project-agents-heading", note: memberAdds ? limitNote : null,
+        actions: [addProfile.button, joining ? joining.el : null], tabs: agentsTabs(ctx, "list") }),
       h("p", { class: "hint agents-project-hint" }, (() => {
         const values = { name: ctx.project.name || ctx.slug, link: h("a", { href: "/agents" }, M.t("agents.title")) };
         return ctx.canAdmin ? M.tn("agents.project.hint_admin", values) : M.tn("agents.project.hint", values);
       })()),
       countLine, status.el, addProfile.slot, joining ? joining.slot : null, panelSlot, note, cards, seatsBox, earlierBox);
     try {
+      items = await ownRead(items);
+      // The join panel reads ctx.members, as after reload(): an outsider's rows read by id carry
+      // their instances (review A2925).
+      M.withMembers(ctx, items);
       await readProfiles();
     } catch (err) {
       unread = err;

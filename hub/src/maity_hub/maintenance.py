@@ -17,13 +17,18 @@ import time
 from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from html import escape
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Connection, Engine, and_, select, update
 
 from maity_hub import clock, events
 from maity_hub import tables as t
 from maity_hub.ids import new_id
+
+if TYPE_CHECKING:
+    from starlette.responses import HTMLResponse
+
+    from maity_hub.render import FrameInputs
 
 log = logging.getLogger(__name__)
 
@@ -141,12 +146,12 @@ PAGE = (
 FRAME_SECONDS = 60.0  # a kept frame this old is read again
 FRAME_MAX_SECONDS = 120.0  # a kept frame this old is no longer served: the small page instead
 RETRY_SECONDS = 10.0  # after a failed read, the next one waits this long: no log storm
-_frame: tuple[float, dict[str, Any]] | None = None
+_frame: tuple[float, FrameInputs] | None = None
 _frame_reading = False
 _frame_failed: float | None = None  # when the last read failed
 
 
-def cached_frame(engine: Engine) -> dict[str, Any] | None:
+def cached_frame(engine: Engine) -> FrameInputs | None:
     """The last frame read while it is younger than `FRAME_MAX_SECONDS`, else None (the small
     page); starts one read in the background when it is missing or older than `FRAME_SECONDS`.
     Touches no database in the caller. At most one read runs at a time, in a daemon thread that
@@ -175,7 +180,7 @@ def _in_background(read: Callable[[Engine], None], engine: Engine) -> None:
 def refresh_frame(engine: Engine) -> None:
     """Read the frame and keep it; on any failure keep the last one (the page falls back)."""
     global _frame, _frame_reading, _frame_failed
-    found: dict[str, Any] | None = None
+    found: FrameInputs | None = None
     try:
         found = frame_of(engine)
     except Exception:  # noqa: BLE001 - a failed read only means the small page
@@ -201,25 +206,20 @@ def forget_frame() -> None:
         _frame_failed = None
 
 
-def frame_of(engine: Engine) -> dict[str, Any]:
-    """What the frame of the pages without a session is drawn from (§16.7.5): the landing
-    setting, the legal pages served and the counters its sections name."""
-    from maity_hub import landing, landing_stats, legal
+def frame_of(engine: Engine) -> FrameInputs:
+    """What the frame of the pages without a session is drawn from (§16.7.5), read in a
+    transaction of its own (off any request: `refresh_frame`)."""
+    from maity_hub import render
 
     with engine.begin() as conn:
-        setting = landing.stored(conn)
-        return {
-            "setting": setting,
-            "legal": legal.public(legal.stored(conn)),
-            "stats": landing_stats.for_frame(conn, setting),
-        }
+        return render.frame_inputs(conn)
 
 
 def refusal_page(
     found: dict[str, Any],
-    frame: dict[str, Any] | None = None,
+    frame: FrameInputs | None = None,
     accept_language: str | None = None,
-) -> Any:
+) -> HTMLResponse:
     """The `503` page of the hub's own pages while a window runs (§16.12): in the landing page's
     header and footer around the door (§16.7.5) where `frame` could be read, else the small page
     with the product line, so it never depends on more than the window it reports."""
@@ -240,9 +240,7 @@ def refusal_page(
             lang="en",
             title="Maintenance",
             content=content,
-            setting=frame["setting"],
-            legal=frame["legal"],
-            stats=frame["stats"],
+            inputs=frame,
             accept_language=accept_language,
         )
         # It also answers the paths with a token in them (`/join/…`, `/mail/…`): no referrer.

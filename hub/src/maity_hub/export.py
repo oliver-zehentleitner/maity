@@ -21,12 +21,13 @@ from collections.abc import Iterable, Iterator, Sequence
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Connection, or_, select
+from sqlalchemy import ColumnElement, Connection, and_, or_, select
 
 from maity_hub import (
     avatars,
     chat_access,
     chat_access_history,
+    claim_requests,
     clock,
     contacts,
     cross_chats,
@@ -86,7 +87,16 @@ def build(conn: Connection, human_id: str, now: datetime) -> dict[str, Any]:
         "agent_profiles": _agent_views(conn, agents, agent_memberships, names, member_ids),
         "memberships": [_membership_view(row, names, member_ids) for row in mine],
         "messages": _messages(conn, member_project_ids, my_ids, names, titles, chat=False),
-        "chat_messages": _messages(conn, member_project_ids, my_ids, names, titles, chat=True),
+        # Also those written as the owner outside the project of an agent with trust `outside`
+        # in its direct conversation (§9.1), which only their agents' projects can hold.
+        "chat_messages": _messages(
+            conn,
+            sorted(set(member_project_ids) | {row.project_id for row in agent_memberships}),
+            my_ids,
+            names | namespace.full_names(conn, {row.project_id for row in agent_memberships}),
+            titles,
+            chat=True,
+        ),
         # Every verdict they gave (§9.7), also as an owner reading a chat along from outside
         # the project, which only their agents' projects can hold.
         "chat_verdicts": _chat_verdicts(
@@ -171,6 +181,11 @@ class _Titles:
         if row is not None:
             if row.personal and row.to_human == self.human_id:
                 readable = True  # `GET /requests/{id}` (§7)
+                if row.claim_notice is not None:
+                    # A claim request's notice reads as its view does, on the read rights
+                    # now (§6.5, "The outside owner's notice").
+                    shown = claim_requests.shown_notice(self.conn, row)
+                    return {"id": request_id, "title": shown["title"]}
             else:
                 mine = self.readers.get(row.project_id)
                 readable = mine is not None and inbox.may_read(self.conn, row, mine)
@@ -650,19 +665,27 @@ def _agent_views(
 # --- what they wrote in projects -------------------------------------------------------
 
 
-def _events(conn: Connection, project_ids: list[str], kind: str, my_ids: set[int]) -> Iterator[Any]:
+def _events(
+    conn: Connection,
+    project_ids: list[str],
+    kind: str,
+    my_ids: set[int],
+    human_id: str | None = None,
+) -> Iterator[Any]:
     """The caller's events of one kind, project by project: each query runs on the
-    project's `(project_id, kind, seq)` index, never over the whole log."""
-    if not my_ids:
+    project's `(project_id, kind, seq)` index, never over the whole log. With `human_id`
+    also those they wrote with no membership, as the owner outside the project of an agent
+    with trust `outside` writes in its direct conversation (§9.1, §2.9)."""
+    if not my_ids and human_id is None:
         return
+    mine: ColumnElement[bool] = t.event.c.actor_membership.in_(my_ids)
+    if human_id is not None:
+        outside = and_(t.event.c.actor_membership.is_(None), t.event.c.actor_human_id == human_id)
+        mine = or_(mine, outside) if my_ids else outside
     for project_id in project_ids:
         yield from conn.execute(
             select(t.event)
-            .where(
-                t.event.c.project_id == project_id,
-                t.event.c.kind == kind,
-                t.event.c.actor_membership.in_(my_ids),
-            )
+            .where(t.event.c.project_id == project_id, t.event.c.kind == kind, mine)
             .order_by(t.event.c.seq)
         ).all()
 
@@ -676,11 +699,10 @@ def _messages(
     *,
     chat: bool,
 ) -> list[dict[str, Any]]:
-    rows = [
-        row
-        for row in _events(conn, project_ids, "message", my_ids)
-        if (row.conversation_id is not None) == chat
-    ]
+    # A chat message may be written with no membership: by an owner outside the project, in
+    # their agent's direct conversation (§9.1), which the export keeps (§2.9).
+    found = _events(conn, project_ids, "message", my_ids, titles.human_id if chat else None)
+    rows = [row for row in found if (row.conversation_id is not None) == chat]
     titles.load_cards(
         (row.payload or {}).get("task_id") for row in rows if not row.redacted and row.payload
     )

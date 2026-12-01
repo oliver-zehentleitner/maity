@@ -15,13 +15,16 @@ from __future__ import annotations
 import logging
 import threading
 from datetime import timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Connection, Engine, select
 
 from maity_hub import clock, moderation, public_pages, worker_runs
 from maity_hub import tables as t
 from maity_hub.config import Settings
+
+if TYPE_CHECKING:
+    from maity_hub.public_members import Person
 
 log = logging.getLogger(__name__)
 
@@ -45,7 +48,10 @@ def _card_public(conn: Connection, project_id: str, card_id: Any) -> bool:
     )
 
 
-def _entry(conn: Connection, project: Any, payload: dict[str, Any]) -> bool:
+def shows(conn: Connection, project: Any, payload: dict[str, Any]) -> bool:
+    """Whether the project's page shows this ticker item by its type and facts (§16.9,
+    "Recently"), judged now; the page's window aside. An agent with trust `outside` reads a
+    ticker item by this rule too (§17.5), so it reads at most what its owner reads."""
     kind = payload.get("type")
     if kind == "merge":
         merge = payload.get("merge") or {}
@@ -60,13 +66,13 @@ def _entry(conn: Connection, project: Any, payload: dict[str, Any]) -> bool:
     return False
 
 
-def ticker(conn: Connection, project: Any) -> list[dict[str, Any]]:
-    """The newest entries a visitor may read, newest first: `type`, `text`, `url` (a merge's
-    pull request only), `at` and `merge` (a merge's facts, else `None`); never the audience,
-    paths or request."""
+def _shown_rows(conn: Connection, project: Any) -> list[Any]:
+    """The ticker events the page shows, newest first: of the last `TICKER_DAYS`, live, by
+    `shows`, at most `TICKER_LIMIT`. The one selection of the page and of an agent with trust
+    `outside` (§17.5), so the agent reads exactly what the page shows."""
     e = t.event.c
     rows = conn.execute(
-        select(e.at, e.payload)
+        select(e.seq, e.at, e.payload)
         .where(
             e.project_id == project.id,
             e.kind == "ticker",
@@ -76,30 +82,45 @@ def ticker(conn: Connection, project: Any) -> list[dict[str, Any]]:
         .order_by(e.seq.desc())
         .limit(SCAN)
     ).all()
-    found: list[dict[str, Any]] = []
+    found: list[Any] = []
     for row in rows:
-        payload = row.payload or {}
-        if not _entry(conn, project, payload):
+        if not shows(conn, project, row.payload or {}):
             continue
-        url = payload.get("url")
-        found.append(
-            {
-                "type": payload["type"],
-                "text": _text(conn, payload),
-                "url": (
-                    url
-                    if payload["type"] == "merge"
-                    and isinstance(url, str)
-                    and url.startswith("https://")
-                    else None
-                ),
-                "at": clock.rfc3339(row.at),
-                "merge": _merge(payload) if payload["type"] == "merge" else None,
-            }
-        )
+        found.append(row)
         if len(found) == TICKER_LIMIT:
             break
     return found
+
+
+def shown_seqs(conn: Connection, project: Any) -> set[int]:
+    """The `seq`s of the ticker items the page shows now (`_shown_rows`)."""
+    return {int(row.seq) for row in _shown_rows(conn, project)}
+
+
+def ticker(conn: Connection, project: Any) -> list[dict[str, Any]]:
+    """The newest entries a visitor may read, newest first: `type`, `text`, `url` (a merge's
+    pull request only), `at` and `merge` (a merge's facts, else `None`); never the audience,
+    paths or request."""
+    return [
+        {**entry_of(conn, row.payload or {}), "at": clock.rfc3339(row.at)}
+        for row in _shown_rows(conn, project)
+    ]
+
+
+def entry_of(conn: Connection, payload: dict[str, Any]) -> dict[str, Any]:
+    """An item as the page shows it (§16.9): `type`, `text`, `url` (a merge's pull request
+    only) and `merge` (a merge's facts, else `None`); never the audience, paths or request.
+    The payload an agent with trust `outside` is served (§17.5)."""
+    url = payload.get("url")
+    kind = payload.get("type")
+    return {
+        "type": kind,
+        "text": _text(conn, payload),
+        "url": (
+            url if kind == "merge" and isinstance(url, str) and url.startswith("https://") else None
+        ),
+        "merge": _merge(payload) if kind == "merge" else None,
+    }
 
 
 def _text(conn: Connection, payload: dict[str, Any]) -> str:
@@ -131,14 +152,17 @@ def _merge(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def online(conn: Connection, project_id: str) -> dict[str, Any]:
+def online(
+    conn: Connection, who: dict[int, Person], pictures: dict[str, str | None]
+) -> dict[str, Any]:
     """Who is online at the snapshot: the counts per kind, and those the page names; a
     person whose `public_presence` is off, and a member under a moderation hold, is neither
-    named nor counted (§16.9)."""
+    named nor counted (§16.9). `who` is the project's members (`public_members.members`)
+    and `pictures` those of the members it names (`public_members.shown_pictures`), both
+    read once by the render that asks."""
     from maity_hub.availability import presences_of
-    from maity_hub.public_project_views import _shown, members
+    from maity_hub.public_members import pictured
 
-    who = members(conn, project_id)
     m = t.membership.c
     rows = conn.execute(select(t.membership).where(m.id.in_(list(who))).order_by(m.id)).all()
     up = [mid for mid, presence in presences_of(conn, rows).items() if presence == "online"]
@@ -149,36 +173,11 @@ def online(conn: Connection, project_id: str) -> dict[str, Any]:
         people,
         key=lambda p: (not p.human, p.handle or "", p.id),
     )
-    pictures = _pictures(conn, {row.id: row for row in rows}, named)
     return {
         "humans": sum(1 for p in people if p.human),
         "agents": sum(1 for p in people if not p.human),
-        "named": [{**(_shown(p) or {}), "picture": pictures.get(p.id)} for p in named],
+        "named": [pictured(p, pictures) for p in named],
     }
-
-
-def _pictures(conn: Connection, rows: dict[int, Any], named: list[Any]) -> dict[int, str | None]:
-    """The picture of each one named, by membership id, as their own page shows it (§16.9):
-    a person's only while their `public_profile` is on, an agent's always."""
-    from maity_hub import avatars
-
-    principal = {p.id: rows[p.id].human_id or rows[p.id].agent_id for p in named}
-    humans = [rows[p.id].human_id for p in named if rows[p.id].human_id]
-    chosen = (
-        set(
-            conn.execute(
-                select(t.human.c.id).where(
-                    t.human.c.id.in_(humans), t.human.c.public_profile.is_(True)
-                )
-            ).scalars()
-        )
-        if humans
-        else set()
-    )
-    shown = [rows[p.id].agent_id or rows[p.id].human_id for p in named]
-    shown = [i for i in shown if i not in humans or i in chosen]
-    urls = avatars.public_urls(conn, shown)
-    return {mid: urls.get(i) for mid, i in principal.items()}
 
 
 def _members_of(conn: Connection, project_ids: list[str]) -> list[tuple[str, str]]:

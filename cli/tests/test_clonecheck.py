@@ -22,6 +22,17 @@ from maity import clonecheck, gitfacts
 CLONE_GIT = Path(".git", "maity", "git")
 
 
+@pytest.mark.parametrize("entry, shown", [("commondir", "commondir"), ("private-label", "<entry>")])
+def test_report_names_only_known_git_metadata(tmp_path: Path, entry: str, shown: str) -> None:
+    dot_git = tmp_path / ".git"
+    dot_git.mkdir()
+    (dot_git / entry).touch()
+    finding = clonecheck.inspection_finding(tmp_path)
+    assert finding is not None
+    assert finding.reason == f".git/{entry} is not a plain clone's"
+    assert finding.report_reason() == f".git/{shown} is not a plain clone's"
+
+
 def recorded() -> Path:
     """Where the runner records its git (adapters.launch): in its directory for the agent."""
     return Path(os.environ[clonecheck.GIT_PRIVATE_ENV]) / "git"
@@ -38,6 +49,7 @@ def placed(clone: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("MAITY_PLACEMENT", "plc-0003")
     monkeypatch.setenv("GIT_COMMON_DIR", str(clone / ".git"))
     monkeypatch.setenv(clonecheck.GIT_INODE_ENV, str(os.lstat(clone / ".git").st_ino))
+    monkeypatch.setenv(clonecheck.GIT_DEVICE_ENV, str(os.lstat(clone / ".git").st_dev))
     private = clone.parent / "agent-dir" / "git"  # the runner's, outside the clone
     private.mkdir(parents=True)
     monkeypatch.setenv(clonecheck.GIT_PRIVATE_ENV, str(private))
@@ -89,13 +101,15 @@ def test_an_empty_placement_outside_any_clone_is_refused(
 
 
 def test_supervisor_takes_the_placement_id_pattern_from_clonecheck() -> None:
-    from maity.runner import supervisor
+    from maity_runner import supervisor
 
     assert supervisor.PLACEMENT_ID is clonecheck.PLACEMENT_ID
 
 
 def test_the_scratch_takes_the_placement_id_pattern_from_clonecheck() -> None:
-    from maity.runner import scratchop, workspace
+    from maity_runner import workspace
+
+    from maity.runner import scratchop
 
     # By name, not only by identity: re.compile caches, so an equal pattern compiled again
     # would be the same object.
@@ -190,6 +204,33 @@ def test_an_entry_a_plain_clone_has_not_is_refused(placed: Path) -> None:
         gitfacts.collect(placed)
 
 
+def test_a_rebase_head_a_finished_rebase_left_reads_as_before(placed: Path) -> None:
+    """A finished rebase can leave `.git/REBASE_HEAD` behind, which the sandbox does not let
+    the agent remove; it blocked `maity report` (tsk-mqetv83r9y9c). It is a pseudo-ref like
+    `CHERRY_PICK_HEAD`, so the clone reads as plain, and the report goes on."""
+    head = git(placed, "rev-parse", "HEAD").strip()
+    (placed / ".git" / "REBASE_HEAD").write_text(f"{head}\n")
+    assert not (placed / ".git" / "rebase-merge").exists()
+    facts = gitfacts.collect(placed)
+    assert gitfacts.mismatches(facts) == []
+
+
+@pytest.mark.parametrize("shape", ["directory", "link"])
+def test_a_rebase_head_that_is_no_regular_file_is_refused(
+    placed: Path, tmp_path: Path, shape: str
+) -> None:
+    """Only the file git writes is taken: a directory or a link in its place is refused."""
+    entry = placed / ".git" / "REBASE_HEAD"
+    if shape == "directory":
+        entry.mkdir()
+    else:
+        target = tmp_path / "elsewhere"
+        target.write_text("0" * 40 + "\n")
+        entry.symlink_to(target)
+    with pytest.raises(gitfacts.FactsError, match="REBASE_HEAD"):
+        gitfacts.collect(placed)
+
+
 @pytest.mark.parametrize("name", ["alternates", "Alternates", "HTTP-Alternates"])
 def test_an_alternates_file_in_any_case_is_refused(placed: Path, name: str) -> None:
     """A case-insensitive file system (APFS, NTFS) hands git `alternates` for any spelling."""
@@ -202,7 +243,8 @@ def test_an_alternates_file_in_any_case_is_refused(placed: Path, name: str) -> N
 # What one sandboxed Claude Code session left in a clone, and a plain clone has not: Claude
 # Code 2.1.321, bubblewrap; `glab-cli/` and `worktrees/` from 2.1.323 on the runner's host, and
 # `modules/` from the same list of protected paths in the binary (tsk-ydxv7x37fg08;
-# cli/context/runner.md). A trailing `/` is an empty directory.
+# cli/context/runner.md); `NOTES_MERGE_WORKTREE/` seen in placed clones on a runner host
+# (tsk-c55vrwabp6wc). A trailing `/` is an empty directory.
 SANDBOX_LEFT = (
     "config.worktree",
     "objects/info/alternates",
@@ -210,6 +252,7 @@ SANDBOX_LEFT = (
     "modules/",
     "remotes/",
     "worktrees/",
+    "NOTES_MERGE_WORKTREE/",
     "info/.claude-sandbox-noreplace/",
     "objects/info/.claude-sandbox-noreplace/",
     "objects/info/commit-graphs/.claude-sandbox-noreplace/",
@@ -278,6 +321,7 @@ def test_an_empty_config_lock_mode_0444_reads_as_before(placed: Path) -> None:
         "remotes/origin",
         "glab-cli/config.yml",
         "worktrees/other/gitdir",
+        "NOTES_MERGE_WORKTREE/0123456789abcdef0123456789abcdef01234567",
         "info/.claude-sandbox-noreplace/hook",
         "objects/info/.claude-sandbox-noreplace/pack",
         "objects/info/commit-graphs/.claude-sandbox-noreplace/graph",
@@ -329,6 +373,7 @@ def test_a_link_in_place_of_a_placeholder_is_refused(placed: Path, entry: str) -
         "remotes/.hidden",
         "glab-cli/.hidden",
         "worktrees/.hidden",
+        "NOTES_MERGE_WORKTREE/.hidden",
         "info/.claude-sandbox-noreplace/.hidden",
     ],
 )
@@ -347,7 +392,7 @@ def test_a_hidden_entry_in_a_placeholder_is_refused(placed: Path, entry: str) ->
 def test_a_placeholder_that_cannot_be_listed_is_refused(placed: Path, entry: str) -> None:
     """Unlisted, a directory would look empty and pass as a placeholder, with a file in it
     git reads (gb8w: a `remotes/other` behind mode 0311). Both listings refuse it."""
-    from maity.runner.asuser import RUNNER
+    from maity_runner.asuser import RUNNER
 
     _leave(placed, SANDBOX_LEFT)
     here = placed / ".git" / entry
@@ -401,7 +446,7 @@ def test_a_repository_inside_the_clone_is_not_what_git_reads(
 
 
 def test_the_runner_and_maity_read_a_clone_the_same_way(placed: Path) -> None:
-    from maity.runner import operate
+    from maity_runner import operate
 
     assert operate.not_inspectable(placed) is None
     git(placed, "config", "alias.st", "status")
@@ -446,7 +491,9 @@ def test_a_git_dir_swapped_for_a_link_after_the_listing_is_never_read_through(
     """An agent swaps its listed `.git` for a link to a directory outside the clone before
     the configuration is read: the read walks down from the clone without following a link,
     so the inspection refuses and the outside configuration is never taken."""
-    from maity.runner import limitread, workspace
+    from maity_runner import workspace
+
+    from maity.runner import limitread
 
     outside = placed.parent / "outside"
     shutil.copytree(placed / ".git", outside)
@@ -686,6 +733,7 @@ def test_a_partial_clone_is_named_so(
     (partial / ".git" / "maity").mkdir()
     monkeypatch.setenv("GIT_COMMON_DIR", str(partial / ".git"))
     monkeypatch.setenv(clonecheck.GIT_INODE_ENV, str(os.lstat(partial / ".git").st_ino))
+    monkeypatch.setenv(clonecheck.GIT_DEVICE_ENV, str(os.lstat(partial / ".git").st_dev))
     with pytest.raises(gitfacts.FactsError, match="Partial clones are not supported") as refused:
         gitfacts.collect(partial)
     assert "unset" not in str(refused.value)
@@ -869,14 +917,35 @@ def test_a_git_directory_that_is_a_link_is_refused(placed: Path, tmp_path: Path)
         proc.run([*proc.GIT, "status"], placed)
 
 
-def test_without_the_recorded_inode_maity_runs_no_git_there(
-    placed: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("walks", [True, False])
+def test_the_same_inode_on_another_device_is_refused(
+    placed: Path, monkeypatch: pytest.MonkeyPatch, walks: bool
 ) -> None:
-    """A session a runner without this check started: restart it, then the inode is set."""
+    """An inode is unique only on its device: a `.git` whose inode is the recorded one but
+    whose device is not is another directory, refused on the descriptor walk and by name
+    (tsk-er1nymh4te1h)."""
     from maity import proc
 
-    monkeypatch.delenv(clonecheck.GIT_INODE_ENV)
-    with pytest.raises(proc.ToolError, match="restart the placement"):
+    if not walks:
+        monkeypatch.setattr(clonecheck, "_walks", lambda: False)
+    elif not clonecheck._walks():
+        pytest.skip("no descriptor walk on this platform")
+    other = os.lstat(placed / ".git").st_dev + 1
+    monkeypatch.setenv(clonecheck.GIT_DEVICE_ENV, str(other))
+    with pytest.raises(proc.ToolError, match="not the directory it was"):
+        proc.run([*proc.GIT, "status"], placed)
+
+
+@pytest.mark.parametrize("name", [clonecheck.GIT_INODE_ENV, clonecheck.GIT_DEVICE_ENV])
+def test_without_the_recorded_inode_maity_runs_no_git_there(
+    placed: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """A session a runner without this check started: restart it, then the device and inode
+    are set."""
+    from maity import proc
+
+    monkeypatch.delenv(name)
+    with pytest.raises(proc.ToolError, match=f"{name} is not set"):
         proc.run([*proc.GIT, "status"], placed)
 
 
@@ -1178,6 +1247,43 @@ def test_the_guards_with_content_say_what_they_are(placed: Path, entry: str, exp
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("x\n")
     with pytest.raises(gitfacts.FactsError, match=expected):
+        gitfacts.collect(placed)
+
+
+def test_an_empty_notes_merge_worktree_directory_reads_as_before(placed: Path) -> None:
+    """The sandbox's empty `.git/NOTES_MERGE_WORKTREE/` alone refused two placed starts as
+    `not_a_plain_clone` (tsk-c55vrwabp6wc); empty, it passes."""
+    (placed / ".git" / "NOTES_MERGE_WORKTREE").mkdir()
+    assert clonecheck.inspection_finding(placed) is None
+    assert gitfacts.mismatches(gitfacts.collect(placed)) == []
+
+
+def test_a_notes_merge_in_progress_is_refused_and_named(placed: Path) -> None:
+    """With a note in it, `NOTES_MERGE_WORKTREE/` is a notes merge in progress: refused, and
+    named in the hub's finding, not hidden as `<entry>`."""
+    worktree = placed / ".git" / "NOTES_MERGE_WORKTREE"
+    worktree.mkdir()
+    (worktree / "0123456789abcdef0123456789abcdef01234567").write_text("a note\n")
+    finding = clonecheck.inspection_finding(placed)
+    assert finding is not None
+    assert finding.report_reason() == ".git/NOTES_MERGE_WORKTREE is not a plain clone's"
+
+
+@pytest.mark.parametrize(
+    ("entry", "directory"),
+    [
+        ("NOTES_MERGE_WORKTREE", False),  # only the directory the sandbox was seen to leave
+        ("NOTES_MERGE_PARTIAL", True),  # the rest of a notes merge, never seen empty
+        ("NOTES_MERGE_REF", False),
+    ],
+)
+def test_other_notes_merge_shapes_are_refused(placed: Path, entry: str, directory: bool) -> None:
+    path = placed / ".git" / entry
+    if directory:
+        path.mkdir()
+    else:
+        path.touch()
+    with pytest.raises(gitfacts.FactsError, match="not a plain clone's"):
         gitfacts.collect(placed)
 
 

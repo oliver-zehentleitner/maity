@@ -13,7 +13,7 @@ from typing import Any
 
 from sqlalchemy import Connection, and_, or_, select, update
 
-from maity_hub import clock, proposals
+from maity_hub import clock
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.cards import CLOSED, open_claims
@@ -86,24 +86,45 @@ def cover_order(conn: Connection, project: Any, row: Any) -> list[Any]:
             order += by_handle(agents)
         elif entry in by_principal:
             order.append(by_principal[entry])
-    from maity_hub import outsiders  # its imports reach the views this module is read by
-
     seen: set[int] = set()
     shown = []
     for member in order:
-        if (
-            member.trust == "guest"
-            # An outsider's agent takes no card it is not handed by a human (§6.5, "Until the
-            # claim request is built"; §6.12 `substitutes`): it never covers.
-            or outsiders.handed_only_by_a_human(member)
-            or member.role in ("proxy", "expert")  # an expert takes no cards (§2.3)
-            or member.isolated_since is not None
-        ):
+        if not may_substitute(member):
             continue  # never a substitute, whatever the policy said when it was set
         if member.id != row.id and member.id not in seen:
             seen.add(member.id)
             shown.append(member)
     return shown
+
+
+def takes_cards(member: Any) -> bool:
+    """Whether cover may hand this membership a card at all, as it stands now: an active
+    one that is no guest, no expert and not isolated (§2.3, §6.2). The return asks it of the
+    covered member, and `may_substitute` builds on it, so the two cannot drift."""
+    return (
+        bool(member.active)
+        and member.removed_at is None
+        and member.trust != "guest"
+        and member.role != "expert"  # an expert takes no cards (§2.3 "The expert")
+        and member.isolated_since is None
+    )
+
+
+def may_substitute(member: Any) -> bool:
+    """Whether this membership may be a cover's substitute, as it stands now (§6.12): it
+    takes cards, and is no outsider's agent, no proxy and no steward. The one rule of the
+    cover order when a cover starts and of area routing while it runs (`routed`)."""
+    from maity_hub import outsiders  # its imports reach the views this module is read by
+
+    return (
+        takes_cards(member)
+        # An outsider's agent takes no card but its own confirmed claim or a human's hand
+        # (§6.5, "Only a human, or a confirmation, puts an outsider to work"; §6.12
+        # `substitutes`): it never covers.
+        and not outsiders.handed_only_by_a_human(member)
+        # A proxy never covers, and a steward is no cover's substitute (§2.3).
+        and member.role not in ("proxy", "steward")
+    )
 
 
 def available(conn: Connection, project: Any, rows: list[Any], now: datetime) -> list[Any]:
@@ -154,15 +175,27 @@ def may_take_card(conn: Connection, project: Any, card: Any, sub: Any) -> bool:
     return not any(has_scope(sub.trust, sub.role_base, _kind(sub), scope) for scope in held)
 
 
-def may_take_request(project: Any, request: Any, covered: Any, sub: Any) -> bool:
+class _Handed:
+    """`request` as it would read once handed to a substitute: `cover` names it."""
+
+    def __init__(self, request: Any, cover: dict[str, Any]) -> None:
+        self._request = request
+        self.cover = cover
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._request, name)
+
+
+def may_take_request(conn: Connection, project: Any, request: Any, covered: Any, sub: Any) -> bool:
     """A substitute answers as the addressee would, with its own trust and role; cover
-    moves no scope (§6.12, §2.3)."""
+    moves no scope (§6.12, §2.3). A request moves only to a substitute that may answer it
+    there: `inbox.may_answer`, the answer's own test, read as if it were handed over. That
+    holds the scope, `humans_only`, a proposal kind's own rule on who answers, a placement's
+    runner owner and the gate's `held` to the substitute, so none is moved to answer `403`."""
     from maity_hub import inbox
 
     if sub.id in (request.asked_by, request.on_behalf_of):
         return False  # never its own question
-    if request.action is not None and (sub.agent_id or sub.trust != "owner"):
-        return False  # a proxy's call: a substitute could not answer it (§2.3)
     klass = getattr(request, "class")
     # Every request to the project's owner — `owner`, `trust:owner` or their member id —
     # is an owner decision and moves only to a human (§6.12).
@@ -173,17 +206,9 @@ def may_take_request(project: Any, request: Any, covered: Any, sub: Any) -> bool
     )
     if (to_owner or covered.agent_id is None and klass in ("consent", "contract")) and sub.agent_id:
         return False  # an owner decision, or what only a human may do
-    # The scope an answer needs: a proposal's kind may ask for more than requests:answer
-    # (`proposals.Answerer`), and a substitute who could not answer is skipped.
-    rule = proposals.answerer(request)
-    scope = rule.scope if rule is not None else "requests:answer"
-    if (klass == "consent" or rule is not None) and not has_scope(
-        sub.trust, sub.role_base, _kind(sub), scope
-    ):
-        return False
-    if rule is not None and rule.humans_only and sub.agent_id:
-        return False
-    return inbox.needs_a_human(request, Membership(project, sub, _kind(sub))) is None
+    handed = _Handed(request, {"for": _principal(covered), "by": _principal(sub)})
+    # No go is handed in: a proxy's gated scope reads as not held, and none is spent.
+    return inbox.may_answer(conn, handed, Membership(project, sub, _kind(sub)))
 
 
 # --- the cover set ---------------------------------------------------------------------------
@@ -283,7 +308,7 @@ def start(conn: Connection, row: Any, actor: Actor | None) -> str:
             left.append(card.id)
     for request in requests:
         for sub in ready:
-            if may_take_request(project, request, row, sub):
+            if may_take_request(conn, project, request, row, sub):
                 cover = {"for": for_id, "by": _principal(sub), "since": since}
                 conn.execute(
                     update(t.request).where(t.request.c.id == request.id).values(cover=cover)
@@ -470,12 +495,10 @@ def end(conn: Connection, row: Any, actor: Actor | None) -> None:
             # party's claim or assignment is never overwritten.
             conn.execute(update(t.card).where(t.card.c.id == card.id).values(**values))
             continue
-        takes_no_cards = (
-            row.role == "expert" or row.trust == "guest" or row.isolated_since is not None
-        )
-        if not gives_back(card, member_id(cover["by"])) or takes_no_cards:
-            # An expert, a guest or an isolated member takes no cards back (§2.3, §6.2):
-            # the substitute keeps it.
+        if not gives_back(card, member_id(cover["by"])) or not takes_cards(row):
+            # A member that takes no cards now (an expert, a guest, an isolated member,
+            # §2.3, §6.2) gets none back: the substitute keeps it, never nobody, so a
+            # claim in progress is not dropped (§6.12).
             kept.append(card.id)
         else:
             returned.append(card.id)
@@ -568,11 +591,16 @@ def routed(
 ) -> tuple[int | None, dict[str, Any] | None]:
     """Area routing while a cover runs (§6.12). Returns the assignee and the card's cover.
 
-    A new card for the covered member goes to its substitute. When that substitute's
-    membership has ended, the cover itself runs on (`cover_by` stays who it started
-    with) and the card goes to the first entry of the cover order, as it stands now,
-    that is available, not itself covered, and may take the card. With no such entry
-    it goes to the covered member, as without cover.
+    A new card for the covered member goes to its substitute while the substitute is still
+    a valid target by the rules the cover started with: in the cover order as it stands now
+    (`cover_order`: still named by the policy, and `may_substitute`, so not a guest, an
+    expert, a steward, a proxy, an outsider's agent or isolated since) and allowed to take
+    this card (`may_take_card`). Its availability is not asked again: the cover does not
+    move with the substitute's every outage. A substitute no longer valid gets no card: it
+    goes to the covered member, as without cover. When the substitute's membership has
+    ended, the cover itself runs on (`cover_by` stays who it started with) and the card
+    goes to the first entry of the cover order, as it stands now, that is available, not
+    itself covered, and may take the card; with no such entry to the covered member.
 
     `card` is the card that does not exist yet, as the caller states it: an empty `id`
     (no takeover can be open on it) and the `status` it is created with, `proposed`
@@ -583,15 +611,16 @@ def routed(
     if row.cover_state != "covered" or row.cover_by is None:
         return membership_id, None
     sub = conn.execute(select(t.membership).where(t.membership.c.id == row.cover_by)).one()
+    project = conn.execute(select(t.project).where(t.project.c.id == row.project_id)).one()
     if sub.removed_at is None:
-        if sub.role == "expert":
-            # An expert takes no cards (§2.3 "The expert"); the role change waits while the
-            # cover runs, so this is a backstop: the card goes to the covered member.
-            return membership_id, None
-        return sub.id, _assignment_cover(row, sub)
+        # Trust, role, isolation and the policy may have changed since the cover started;
+        # most of those changes wait for no cover (§2.3), so the check is here, at use.
+        still = any(m.id == sub.id for m in cover_order(conn, project, row))
+        if still and may_take_card(conn, project, card, sub):
+            return sub.id, _assignment_cover(row, sub)
+        return membership_id, None
     # The substitute's membership has ended. The removal already took them out of every
     # `substitutes` list (`availability.drop_substitute`); walk what remains.
-    project = conn.execute(select(t.project).where(t.project.c.id == row.project_id)).one()
     ready = available(conn, project, cover_order(conn, project, row), clock.now())
     for entry in ready:
         if may_take_card(conn, project, card, entry):

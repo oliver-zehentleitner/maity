@@ -4,27 +4,31 @@ PY ?= $(shell [ -x .venv/bin/python ] && echo .venv/bin/python || echo python3)
 
 check: lint typecheck test
 
+# Two packages from this directory: maity (src/) and maity-runner (runner/src/, runner/pyproject.toml),
+# linted, typed and tested together.
+SOURCES = src runner/src tests
+
 lint:
-	$(PY) -m ruff check src tests
-	$(PY) -m black --check src tests
+	$(PY) -m ruff check $(SOURCES)
+	$(PY) -m black --check $(SOURCES)
 
 format:
-	$(PY) -m ruff check --fix src tests
-	$(PY) -m black src tests
+	$(PY) -m ruff check --fix $(SOURCES)
+	$(PY) -m black $(SOURCES)
 
 typecheck:
-	$(PY) -m mypy src tests
+	$(PY) -m mypy $(SOURCES)
 	$(PY) -m mypy --platform win32 --follow-imports=silent src/maity/winacl.py src/maity/state.py
 
 test:
 	$(PY) -m pytest -q
 
-# The tools from requirements/dev.txt with their hashes, the CLI itself editable without build
-# isolation (setuptools comes from the lock), as CI installs them.
+# The tools from requirements/dev.txt with their hashes, the CLI and the runner editable without
+# build isolation (setuptools comes from the lock), as CI installs them.
 dev:
 	python3 -m venv .venv
 	.venv/bin/pip install -q --require-hashes -r requirements/dev.txt
-	.venv/bin/pip install -q --no-deps --no-build-isolation -e .
+	.venv/bin/pip install -q --no-deps --no-build-isolation -e . -e runner
 
 # The release build's tools, pinned with hashes in requirements/release.txt (release-cli.yml),
 # and the dev extra's in requirements/dev.txt (CI's cli jobs, `make dev`), compiled with the
@@ -32,7 +36,8 @@ dev:
 # `make lock` after changing requirements/release.in or the dev extra, with the uv that
 # hub/requirements/tools.txt pins. `lock-check` recompiles copies without their hashes, so every
 # hash is fetched again and compared, and checks that pyproject.toml's build backend and dev
-# extra pin the same setuptools.
+# extra pin the same setuptools (../tools/lock_check.py, the one recipe of the four lock checks).
+# Python 3.11: the oldest the CLI supports and the release build's.
 UV ?= uv
 LOCK = $(UV) pip compile --quiet --generate-hashes --universal --python-version 3.11 \
 	--custom-compile-command "make lock"
@@ -42,31 +47,24 @@ lock:
 	$(LOCK) pyproject.toml --extra dev -c ../hub/requirements/dev.txt -o requirements/dev.txt
 
 lock-check:
-	@tmp="$$(mktemp -d)" && trap 'rm -rf "$$tmp"' EXIT \
-	&& mkdir -p "$$tmp/cli/requirements" "$$tmp/hub/requirements" \
-	&& cp pyproject.toml "$$tmp/cli/" && cp requirements/release.in "$$tmp/cli/requirements/" \
-	&& cp ../hub/requirements/dev.txt "$$tmp/hub/requirements/" \
-	&& for f in release dev; do sed -e '/^ *--hash=/d' -e 's/ \\$$//' "requirements/$$f.txt" \
-		>"$$tmp/cli/requirements/$$f.txt" || exit 1; done \
-	&& (cd "$$tmp/cli" && $(LOCK) requirements/release.in -o requirements/release.txt \
-		&& $(LOCK) pyproject.toml --extra dev -c ../hub/requirements/dev.txt -o requirements/dev.txt) \
-	&& for f in release dev; do diff -u "requirements/$$f.txt" "$$tmp/cli/requirements/$$f.txt" || exit 1; done \
-	&& python3 -c 'import re, sys, tomllib; \
-		meta = tomllib.load(open("pyproject.toml", "rb")); \
-		backend = meta["build-system"]["requires"]; \
-		dev = [d for d in meta["project"]["optional-dependencies"]["dev"] if d.startswith("setuptools")]; \
-		pinned = re.findall(r"^(setuptools==\S+)", open("requirements/release.in").read(), re.M); \
-		sys.exit(0 if backend == pinned == dev else f"lock-check: [build-system] requires {backend}, the dev extra {dev}, requirements/release.in pins {pinned}")' \
+	@python3 ../tools/lock_check.py locks \
+		--copy pyproject.toml requirements/release.in ../hub/requirements/dev.txt \
+		--lock requirements/release.txt requirements/dev.txt \
+		-- $(MAKE) -s --no-print-directory -f "$(CURDIR)/Makefile" lock \
+	&& python3 ../tools/lock_check.py pins setuptools pyproject.toml requirements/release.in --extra dev \
 	&& echo "lock-check: requirements/release.txt and dev.txt match release.in, pyproject.toml and the hub's dev pins"
 
-# The sdist and wheel from the locked tools only: a fresh environment with nothing but
+# The sdists and wheels from the locked tools only: a fresh environment with nothing but
 # requirements/release.txt as wheels only (a package with only an sdist would be built with
-# unhashed build tools), and a build without isolation, so nothing else is downloaded.
+# unhashed build tools), and a build without isolation, so nothing else is downloaded. Both
+# packages, each into its own directory under ../dist: maity in dist/maity, maity-runner in
+# dist/maity-runner (release-cli.yml uploads them in that order).
 BUILD_ENV ?= $(CURDIR)/.release-env
 
 release-build:
 	rm -rf "$(BUILD_ENV)" ../dist
 	python3 -m venv "$(BUILD_ENV)"
 	"$(BUILD_ENV)/bin/python" -m pip install --quiet --require-hashes --no-deps --only-binary :all: -r requirements/release.txt
-	"$(BUILD_ENV)/bin/python" -m build --no-isolation --outdir ../dist
-	"$(BUILD_ENV)/bin/python" -m twine check --strict ../dist/*
+	"$(BUILD_ENV)/bin/python" -m build --no-isolation --outdir ../dist/maity .
+	"$(BUILD_ENV)/bin/python" -m build --no-isolation --outdir ../dist/maity-runner runner
+	"$(BUILD_ENV)/bin/python" -m twine check --strict ../dist/maity/* ../dist/maity-runner/*

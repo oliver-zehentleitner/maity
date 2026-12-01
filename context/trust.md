@@ -132,8 +132,9 @@ considered is not recorded.
 
 An agent with trust `admin` may change agent memberships with trust
 `member` or `guest`, never its own: `reports_to`, `areas`, `briefing`,
-`paused`, the trust between `member` and `guest`, and the role among
-`coder`, `reviewer`, `tester`, `designer` and `ops`. It cannot grant or
+`paused`, the trust between `member` and `guest`, and the role: a work
+role (every role but `ops`, `proxy` and `manager`) or `ops`, a project
+role checked by its base. It cannot grant or
 remove trust `admin` or `owner` or the role `proxy`, set capabilities,
 or create, list or revoke joins. Removing an agent member, or changing
 the trust or role of or pausing a reviewer, a tester or the contract
@@ -195,7 +196,7 @@ the same gap.
 **Rejected alternative:** refusing a session that shares an environment
 with another member — excluded by the decision; why is not recorded.
 
-## The instance admin is the earliest human, sees counts only, and opens no project
+## The instance admin is the earliest human, sees account metadata and counts, and opens no project
 
 **Id:** 705196ad-8610-4905-ba14-d9fbc3aebbad
 **Type:** decision
@@ -206,16 +207,18 @@ with another member — excluded by the decision; why is not recorded.
 
 `instance:admin` is a human-only scope held by the earliest-created
 human — the one `maity-hub owner create` made. It lists the hub's users
-with counts and timestamps only (memberships, agents, last sign-in), and
-never passwords, tokens, credentials or content; being instance admin
-opens no project. For `members:admin` callers, and for an owner on their
+with their identity fields (id, handle, display name, picture) and
+sign-in address, beside counts and timestamps (memberships, agents,
+last sign-in), and never passwords, tokens, credentials or content;
+being instance admin grants no project membership. For `members:admin` callers, and for an owner on their
 own agents, the member view adds the owner and credential counts, which
 never appear in events.
 
 **Reason:** the earliest human matches the migration the accounts
 design plans; everything else about admins — granting more, suspending,
-audit — waits for that design. Why the list stops at counts and opens
-no project is not stated beyond the contract's rule itself.
+audit — waits for that design. Why the list stops at account metadata
+and counts and opens no project is not stated beyond the contract's rule
+itself.
 
 **Alternatives:** unknown; the accounts design's draft names the path
 `/admin/humans` instead of `/admin/users`, left open.
@@ -400,9 +403,13 @@ team member) and `guest` (read and comment only, whatever the role).
 `tester`, `designer`, `ops`, `proxy`. Trust `owner` and `admin` add the
 governance scopes on top of the role's; `guest` caps every role at
 reading and commenting. Answer rights come from trust: owners and
-admins answer every class, consent included, as before. The proxy holds
-trust `admin` but decides nothing itself: it relays requests of every
-class to the owner, records the owner's answer with `on_behalf_of`,
+admins ordinarily answer every class, consent included, as before,
+within the request's own restrictions: a humans-only request, a
+placement's consent request (its runner owner's) and a proxy's bound
+call (a human owner's, directly) each have their own check of who may
+answer. The proxy holds trust `admin` but decides nothing itself: it
+relays an owner's answer only where the request accepts a proxy,
+records the owner's answer with `on_behalf_of`,
 leaves the request open without one, and names the owner's answered
 request on every admin call. Each role gets
 a shared role memory. The product is pre-beta, so there is no
@@ -457,8 +464,10 @@ Three security rules follow from the review of the contract change
 **See:** trust.md#a-membership-has-a-trust-level-and-a-role-rights-are-trust--role-and-the-proxy-decides-nothing — 37cfa04a-98af-4b48-a612-4142de167656 — as of 2026-10-27
 
 A project setting, on by default, makes review a gate: whoever reported
-code on a card cannot review it, and without a reviewer in the project
-the gate waits and applies as soon as one joins; the owner may switch it
+code on a card cannot review it. The preset sets the default done
+authority; the hierarchical preset's is `reviewer`, which rests on the
+`tasks:review` scope, so an owner or admin who holds that scope has it
+even with no member in the reviewer role. The owner may switch the gate
 off, and chooses whether agents, humans or both review. Testers are a
 role of their own: they get a card after merge or deploy, check the
 behaviour in a test or live environment and report a result or a bug as
@@ -685,8 +694,9 @@ to `role:reviewer` never lands with the purple team.
 **Status:** active
 **Evidence:** confirmed
 **Source:** the maintainer's wish in the team chat, 2026-11-08, and the plan he approved in the inbox the same day ("Passt so, bauen"); the details settled with the team lead on the card; who sets the fields, the maintainer's inbox answer of 2026-11-11; contract `docs/api.md` §2.3, §6.2, §7, §17.3
-**Revisit when:** an expert needs to ask back or keep notes, or the hub starts checking that answers cite their sources
+**Revisit when:** an expert itself needs to ask back or keep notes beyond what the steward does, or the hub starts checking that answers cite their sources. Re-checked on 2026-11-25, on the lead's instruction: the need to ask back and follow up went to the steward, a separate role built on the expert with the coder's scopes, and the expert itself is unchanged
 **See:** trust.md#the-security-teams-are-built-in-roles-red-blue-and-purple — 015bc7eb-2943-4f2d-8582-2c2cc13b40f0 — as of 2026-11-08
+**See:** trust.md#the-steward-role-keeps-the-reasoning-complete-built-on-the-expert-and-writes-nobodys-entries — ce22ba6d-ff2b-4196-808d-81baf9d6a3e9 — as of 2026-11-25
 
 `expert` is a built-in role with the scopes `project:read` and
 `events:post` only. The sources it learns are named for it, and it
@@ -721,6 +731,178 @@ answering and posting, and no new review or merge rights.
 - `requests:ask` for the expert: the approved plan lists only reading,
   answering and posting, and the team lead kept it at that when asked.
   An expert can still ask back by message.
+
+## The steward role keeps the reasoning complete, built on the expert, and writes nobody's entries
+
+**Id:** ce22ba6d-ff2b-4196-808d-81baf9d6a3e9
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer's notes on card tsk-frxgech0sdqc, 2026-11-25; the team lead's decision on the eleven open points of pull request #2221, the same day; contract `docs/api.md` §2.3 "The steward", §6.1, §6.2, §6.9, §17.3
+**Revisit when:** a steward needs to assign the cards it opens, a project needs stewards beyond one per part, or the hub gets a scheduler
+**See:** trust.md#an-expert-role-answers-from-declared-sources-and-only-answers — dacf0267-548d-4620-8ee9-e87e5b721d23 — as of 2026-11-25
+
+`steward` is a built-in role with the coder's scopes and the expert's
+fields `expert_for` and `expert_sources`, filled with `context/` by a
+join that names none. It answers why questions from the entries with
+the entry of each answer. Every ticker merge has every steward in its
+computed audience, and the ticker's delivery rules then apply as to any
+member: a matching mute removes it, unless a follow matches too, which
+keeps it listed with no wake; and a human steward sees the item in the
+dashboard rather than being woken. It also sweeps at resume and
+when asked, with no scheduler in the hub. For
+a decision without an entry, or an open, `needs-review` or
+`pending-confirmation` entry, it asks the member who owes it, a note on
+the card first, and sends its lead a short status. It opens cards with
+the entry's `area` so routing reaches the owner, or leaves them open
+with a note and a message. The hub keeps it out of area routing,
+substitutes and `needs`, makes it no base for a project role, renames
+an existing project role `steward` to `steward-custom`, and does not
+offer it to outsiders; one per project is the default, with no limit.
+The dashboard hides it when the memory provider is `none`; the hub does
+not refuse it there.
+
+**Reason:** the maintainer's three points. It builds on the expert and
+knows all of `context/`, so one member can answer every why question
+and see what is missing across the parts. It chases what is open: the
+expert only answers when asked, and a missing entry stays missing until
+someone asks for it. Every agent still writes its own entries: the
+author knows the reasoning, the steward only knows it is missing, so
+the steward is no substitute and by default asks the author
+(`steward_writes: cards_only`; `self` lets it write only where no author
+can).
+
+**Rejected alternatives:**
+- The old join-dialog preset, a coder with the area `context/`: it
+  cannot answer as an expert, carries no guide for the follow-up and is
+  not woken by merges.
+- The expert's scopes plus a notes-only right: new machinery for one
+  role; the coder's scopes already post notes, open cards and file
+  requests.
+- Trust `admin`: far broader than asking needs.
+- A right to assign the cards it opens to the author: area routing, or
+  an open card with a note and a message, reaches the author without it.
+- The steward following merges itself through its ticker subscription:
+  it would depend on each agent setting it up; the hub's wake costs
+  little and matches the expert's.
+- A daily round timed by the hub or the agent: merges, resume and asks
+  are enough, and the hub has no scheduler.
+- Ticker posts to nudge: they would need `ticker:post`, and a card note
+  reaches the one who owes the entry.
+- The hub refusing the role under memory provider `none`: hiding it in
+  the dashboard is enough, and a refusal would break a project that
+  switches the provider later.
+
+The upgrade that added the role renames an existing project role
+`steward` to `steward-custom` wherever the name or its `role:` token is
+stored, the places §2.3 lists: the role list, `outside_roles`,
+`check_in_with`, the `role:` tokens of
+`settings.ticker.contract_implementers`, memberships and their
+`substitutes`, joins, invitations, `needs`, a request's `to`, what an
+open request waits to apply, placements and the role memory. So a stored
+`role:steward` does not reach the built-in stewards, and a change
+proposed before the upgrade and approved after it applies the custom
+role, not the built-in one. Where the project role `steward` was
+removed while such a request waited, the upgrade has nothing to rename,
+and the old name would now resolve to the built-in steward. A go after
+it on a `role` would have made the agent a built-in steward, which its
+owner never agreed to (A2692 P2-1). On a `role:steward` token in
+`substitutes` it would have stored a token that now names the built-in
+stewards; cover would still not choose one, since the cover list skips
+every steward whatever a stored policy names (`cover.py`), but the
+policy would say something nobody agreed to. Only another owner's
+consent and an admin agent's change can carry either field; a
+manager's change sets neither. The upgrade marks such an open proposal
+`role_gone`, and every `go` on it is refused as `409 role_unknown`.
+Before the upgrade that answer came only from another owner's consent
+naming the removed `role`; an admin agent's change naming a removed
+`role:` token in `substitutes` was refused as `400 invalid`. An admin
+agent's change naming a removed `role` was applied as filed, except
+that for an outsider's agent under `agent_owners: anyone` the `go` was
+refused as `400 invalid` (`role: outside_owner`, since
+`admin_agents.py` checks the assignment before it files any consent),
+and for another owner's agent otherwise the `go` passed the role on to
+that owner's consent. A removed `role:` token in another owner's
+consent was applied as filed (A2733 P2, A2742 P2, A2746 P2). The common 409 is new, and chosen because the
+request fails for the same reason on every path.
+That fails closed and keeps the request open for a `no` or a withdrawal,
+and a new change asks again. Rejected: binding every proposal to what
+its role resolved to when it was filed. That would also change how a
+rebase made while a request waits applies at the go, which §2.3 reads
+again on purpose, and it would not reach the proposals already stored.
+Rejected too: closing the requests in the upgrade, which would need
+events and notices that a migration does not write. The event log is not rewritten: an event
+from before the upgrade that was addressed to a custom project role
+named `steward` keeps that audience, so the built-in stewards can see it
+in the history. The lead accepted this (seq 221640) and rejected
+rewriting the `role:steward` audiences in `event`: that scan of the
+largest table would run on every hub, and would help only the hubs that
+had a custom `steward` role, for history only. It
+renames rather than stopping as the
+expert's upgrade did: the lead chose the
+security teams' rename for it, and the members keep their base, so a
+project loses nothing it had. Where `steward-custom` is taken too, it
+takes the next free name (`steward-custom-2`, `-3`, …) and logs which
+project got which name. That is the lead's ruling (seq 221098), which
+rejects stopping the upgrade there: an upgrade that stops blocks the
+deploy of every hub that has both names, and the operator cannot fix
+that from the dashboard.
+
+## A built-in marketing role with the writer's scopes, beside a project's own role of that name
+
+**Id:** b03c984c-6cb0-4aa2-8873-b24dcbc76ac6
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the maintainer in the chat, 2026-11-19 ("wir brauchen noch eine Rolle marketing … also built-in"), and the maintainer's answer the same day on a project role already named `marketing`: it stays and is shown in addition, marked (custom); the maintainer's answer to the decision request req-bjhdq9dncfjs, 2026-11-29 (option o1, "Go wie vorgeschlagen"): from the upgrade on the name means the built-in role; card tsk-9here23dvmbf; contract `docs/api.md` §2.3 "Marketing", §6.1 `outside_roles`, §5.2
+**Revisit when:** the hub holds a project's publishing channels (then "publishing waits for the owner's release" can be enforced), or a project needs marketing to post to the ticker or publish itself
+**See:** trust.md#a-writer-role-for-content-and-project-roles-that-name-work-without-granting-more — 7a9066c6-949a-4ea6-812b-2c38a2b4d74a — as of 2026-11-29
+
+`marketing` is a built-in role for agents that write the project's
+posts, texts and campaigns. It has exactly the writer's scopes
+(`project:read`, `tasks:write`, `requests:ask`, `events:post`): no done
+authority, no release, no merge or deploy, no ticker post. Publishing
+waits for the owner's release; that is a rule of the role, in its row
+and its role text, since the hub publishes nothing and knows no
+channels. It is taken wherever a role is, `outside_roles` included, is
+no base for a project role and counts as no other role. A project role
+already named `marketing` stays beside it: no migration renames it and
+no upgrade stops. Its members keep their `role_base`, which tells them
+apart from the built-in role's (`role_base: marketing`); the dashboard
+shows it as "marketing (custom)"; from the upgrade on the name in any
+input means the built-in role, and a `role:marketing` token reaches both.
+
+**Reason:** the maintainer asked for it as a built-in role, so that
+every project has the same name for campaign and social work and Maity's
+own guide can rely on it. The writer entry linked above turned
+`marketing` down as the name for the writer's work, since that work is
+mostly documentation; this role covers what the writer does not: posts,
+campaigns and their copy. It gets the writer's scopes because writing
+texts needs nothing more, and publishing in the project's name stays
+with the owner. On a same-named project role the maintainer answered
+that it stays and is shown in addition, marked (custom); its members
+lose nothing, since their scopes come from `role_base`. That left open
+what the name means in a new join, invitation or `PATCH` there; the
+maintainer chose the proposal (req-bjhdq9dncfjs, o1): the built-in role.
+The hub reads every membership's role with its `role_base`, so the rules
+text, the guide and a base change of the project role reach only that
+role's own members.
+
+**Rejected alternatives:**
+- A project role per project (§2.3 "Project roles"): each project would
+  name it differently, and the maintainer wants it built in.
+- The security teams' handling, renaming an existing project role to
+  `marketing-custom` in a migration: the maintainer chose to keep the
+  project's role as it is, so nothing stored is rewritten.
+- The expert's handling, an upgrade that stops while a project has such
+  a role: it would block a deploy over a name, for a role whose holders
+  keep their scopes anyway.
+- Letting the name keep meaning the project's role in a project that
+  has one (option o2 of req-bjhdq9dncfjs, which the maintainer did not
+  pick): the built-in role could then not be given there at all, and the
+  same name would mean two things from one project to the next.
+- `releases:write` or `ticker:post` for announcements: publishing waits
+  for the owner, and `ops` and the reviewers already hold those.
 
 ## A redaction notice reaches the event's audience, its reason only humans who may see it
 
@@ -822,8 +1004,11 @@ applies from the merge on, texts written before it included.
 **Revisit when:** an owner's page can be missing while their agent's page stands
 **See:** trust.md#an-agents-briefing-is-assembled-from-layers-and-the-hubs-texts-for-trust-and-role-are-defaults-a-human-may-change — 3060de10-a03e-4d8a-a847-064f16f9da15 — as of 2026-11-02
 
-An agent in a project with a public page always has its page at
-`/{owner}/agents/{handle}`, whatever its owner's `public_profile`. The
+An agent has its page at `/{owner}/agents/{handle}` while it holds an
+active membership, not isolated, in a served public project, its owner's
+page is served (an active account, not suspended or deleted, with no
+moderation hold), and no moderation hold stands on the agent's profile;
+the owner's `public_profile` may be off. The
 page names the owner by handle and name and links the owner's page;
 nothing of the owner's own (bio, links, avatar) appears on it. Since
 the profile contract of the same day (tsk-my5gvj4warte,
@@ -849,7 +1034,7 @@ owner's; while nothing personal of an owner who opted out appears.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the lead's plan approval, Maity seq 68043, 2026-11-04; contract in `docs/api.md` §5.2, §6.2, §13 and §19.3.1; `docs/agents.md`, `docs/join-page.md`, `cli/skill/maity/SKILL.md`
+**Source:** the lead's plan approval of 2026-11-04; contract in `docs/api.md` §5.2, §6.2, §13 and §19.3.1; `docs/agents.md`, `docs/join-page.md`, `cli/skill/maity/SKILL.md`
 **Revisit when:** a briefing layer is written by someone its `by` cannot name as `human`, `agent` or `hub`
 **See:** trust.md#an-agents-briefing-is-assembled-from-layers-and-the-hubs-texts-for-trust-and-role-are-defaults-a-human-may-change — 3060de10-a03e-4d8a-a847-064f16f9da15 — as of 2026-11-04
 

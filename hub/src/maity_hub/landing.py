@@ -140,10 +140,6 @@ def _text(value: object, maximum: int) -> str | None:
     return value
 
 
-def _control(value: object) -> bool:
-    return isinstance(value, str) and CONTROL.search(value) is not None
-
-
 # --- the fields of a page ------------------------------------------------------------------
 #
 # A field is `(kind, …, required)`: ("text", maximum, required), ("md", bytes, required),
@@ -804,12 +800,19 @@ def etag(body: dict[str, Any]) -> str:
     return '"' + hashlib.sha256(raw).hexdigest()[:32] + '"'
 
 
+# What a visitor's answer that is the same for everyone may be cached for: a minute, by any
+# cache. The middleware lets a route choose it only on the paths of `middleware.PUBLIC_PATHS` and
+# the public pages; the landing page, the legal pages, `/explore`, a stored public page, the
+# badge and the public reads all use this one value.
+PUBLIC_CACHE = "public, max-age=60"
+
+
 def cached_json(request: Request, body: dict[str, Any], *, by_language: bool = False) -> Response:
     """A public JSON answer a visitor may cache for a minute, with its ETag: `304` when the
     request names that tag in `If-None-Match`. `by_language` adds `Vary: Accept-Language` for
     an answer that follows the visitor's language."""
     tag = etag(body)
-    headers = {"Cache-Control": "public, max-age=60", "ETag": tag}
+    headers = {"Cache-Control": PUBLIC_CACHE, "ETag": tag}
     if by_language:
         headers["Vary"] = "Accept-Language"
     wanted = request.headers.get("if-none-match", "")

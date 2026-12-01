@@ -4,17 +4,30 @@ connected by the served agent's owner, across owners only after two consents
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 from sqlalchemy import Engine, select, update
 
+from maity_hub import bridges
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
 
 PROJECT = "/projects/maintainer/maity"
 PURPOSE = "git for the designer's files"
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_the_consent_the_dashboard_and_the_human_docs_say_the_same_sentence() -> None:
+    """What a bridge reads (tsk-25t226xqvxzj): one sentence, in the consent's summary, the
+    dashboard's hint before connecting one, and docs/humans.md."""
+    hint = json.loads((ROOT / "web" / "i18n" / "en.json").read_text(encoding="utf-8"))
+    assert hint["bridges.hint"].endswith(" " + bridges.BRIDGE_READS)
+    humans = (ROOT / "docs" / "humans.md").read_text(encoding="utf-8")
+    assert f"connections. {bridges.BRIDGE_READS} A connection" in humans
 
 
 @pytest.fixture
@@ -131,6 +144,21 @@ def test_the_rules_refuse_what_is_no_bridge(owner: flow.Human, migrated: Engine)
     assert too_long.status_code == 400
 
 
+def test_outside_trust_precludes_connecting_and_final_consent(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    friend, served, bridge = _cross(owner, make_client, migrated)
+    pending = connect(owner, served, bridge)
+    assert pending.status_code == 202
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership).where(t.membership.c.agent_id == bridge).values(trust="outside")
+        )
+    assert _fields(answer(friend, pending.json()["id"], "go")) == {"bridge": "trust"}
+    assert _fields(connect(owner, served, bridge)) == {"bridge": "trust"}
+    assert _bridges(migrated) == []
+
+
 def test_the_purpose_is_one_plain_line(owner: flow.Human, migrated: Engine) -> None:
     """§2.3: no line break, tab or other control, no format character (bidi controls,
     zero-width), no line or paragraph separator, no private-use character; on a POST and on
@@ -245,6 +273,8 @@ def test_across_owners_an_admin_asker_waits_only_for_the_bridges_owner(
     assert body["class"] == "consent" and body["to"] == f"human:{friend.id}"
     # Quoted on a line of its own, after the hub's words and before what a go grants.
     assert f"as the asker wrote it:\n\n> {PURPOSE}\n\nWhat a go grants:" in body["summary"]
+    # What the bridge reads through `Maity-For`, its owner's preferences and team memory named.
+    assert f"within the purpose stated. {bridges.BRIDGE_READS} The purpose" in body["summary"]
     [pending] = _requests(migrated)
     assert pending.proposal["kind"] == "bridge_owner" and pending.personal is True
     assert _bridges(migrated) == []

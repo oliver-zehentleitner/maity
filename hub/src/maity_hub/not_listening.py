@@ -75,6 +75,7 @@ def waits_for(
     principal: str,
     credential: Any,
     watched: frozenset[int] = frozenset(),
+    outside: bool = False,
 ) -> bool:
     """Whether the event waits for this instance (§5.3)."""
     dormant = credential.dormant_since is not None  # only its own token counts (§6.17)
@@ -86,6 +87,7 @@ def waits_for(
         credential.id,
         dormant=dormant,
         watched=watched,
+        outside=outside,
     ):
         return True
     chosen = (row.wakes or {}).get(principal)
@@ -93,7 +95,13 @@ def waits_for(
         dormant
         or chosen != []
         or not events.wakes(
-            _Unnarrowed(row), member, principal, credential.instance, credential.id, watched=watched
+            _Unnarrowed(row),
+            member,
+            principal,
+            credential.instance,
+            credential.id,
+            watched=watched,
+            outside=outside,
         )
     ):
         return False
@@ -109,8 +117,9 @@ def oldest_waiting(conn: Connection, session: Any, member: Any, credential: Any)
             conn, member.project_id, member, principal, after, 500
         )
         watched = events.watched_seqs(conn, rows, member)
+        outside = events.merge_reader_outside(conn, member.project_id, member, rows)
         for row in rows:
-            if waits_for(row, member, principal, credential, watched):
+            if waits_for(row, member, principal, credential, watched, outside):
                 return row
         if not truncated and len(rows) < 500:
             return None
@@ -366,6 +375,14 @@ class Worker:
                             holder_stalled.expire(self.engine)  # `claim_expired` (§6.5)
                         except Exception:
                             log.exception("the lease expiry failed")
+                        try:
+                            # An outsider's waiting claim requests: the hub's declines and
+                            # the lapse (§6.5).
+                            from maity_hub import claim_requests
+
+                            claim_requests.sweep(self.engine)
+                        except Exception:
+                            log.exception("the claim request pass failed")
                         try:
                             chat_unread.sweep(self.engine)  # the unread nudge (§9.2)
                         except Exception:
