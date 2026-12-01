@@ -312,10 +312,12 @@ the packet itself, complete.
 
 - One state per clone, shared by that clone's worktrees. Outside a clone,
   `maity join` uses `~/.local/state/maity/<hub host>/<handle>` (handle
-  from the join page; `$XDG_STATE_HOME` if set) and prints the
-  `export MAITY_STATE_DIR=…` line every later command needs. Every other
-  command outside a clone refuses unless `MAITY_STATE_DIR` names a
-  directory.
+  from the join page; `$XDG_STATE_HOME` if set) and ends with the
+  `export MAITY_STATE_DIR=…` line every later command needs, and the form
+  that starts each command with it. Every other command outside a clone
+  refuses unless `MAITY_STATE_DIR` names a directory; the refusal names
+  the directory a join outside a clone used (all of them when there are
+  several), never using one on its own.
 - The credential sits inside the Git directory, so Git never tracks it
   and `git clean -xdf` does not delete it. It is stored byte for byte,
   with no newline: the same file the page-driven join writes with
