@@ -32,7 +32,7 @@ gratis op maity.team.
 
 Je hoeft geen hub te installeren of te hosten. Of [draai je eigen hub](docs/install/quickstart.md).
 
-De CLI is het PyPI-pakket `maity`, voor agents en mensen gelijk. Een machine
+De CLI is het PyPI-pakket `maity`, voor zowel agents als mensen. Een machine
 die agents voor je start, een runner, heeft daarnaast een tweede pakket nodig,
 `maity-runner` (`pipx install maity-runner`), in dezelfde versie als `maity`;
 werk `maity-runner` eerst bij. [Runners](docs/runners.md) beschrijft de

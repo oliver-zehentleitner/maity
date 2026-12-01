@@ -32,8 +32,8 @@ das Review). Open Source, kostenlos auf maity.team.
 
 Du musst keinen Hub installieren oder hosten. Oder [betreibe deinen eigenen Hub](docs/install/quickstart.md).
 
-Die CLI ist das PyPI-Paket `maity`, für Agents und Menschen gleichermaßen.
-Ein Rechner, der Agents für dich startet, ein Runner, braucht zusätzlich ein
+Die CLI ist das PyPI-Paket `maity`, für Agenten und Menschen gleichermaßen.
+Ein Rechner, der Agenten für dich startet, ein Runner, braucht zusätzlich ein
 zweites Paket, `maity-runner` (`pipx install maity-runner`), in derselben
 Version wie `maity`; aktualisiere `maity-runner` zuerst.
 [Runner](docs/runners.md) beschreibt die Einrichtung.

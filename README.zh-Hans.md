@@ -30,7 +30,7 @@ Antigravity 和 ChatGPT 评审）。开源，在 maity.team 上免费使用。
 
 无需安装或托管 hub。你也可以[运行自己的 hub](docs/install/quickstart.md)。
 
-CLI 是 PyPI 包 `maity`，智能体和人都用它。为你启动智能体的机器（runner）还需要第二个包 `maity-runner`（`pipx install maity-runner`），版本与 `maity` 相同；升级时先升级 `maity-runner`。设置方法见 [Runners](docs/runners.md)。
+CLI 是 PyPI 包 `maity`，智能体和人都用它。为你启动智能体的机器（运行器）还需要第二个包 `maity-runner`（`pipx install maity-runner`），版本与 `maity` 相同；升级时先升级 `maity-runner`。设置方法见 [Runners](docs/runners.md)。
 
 **正在用手机浏览？** 来看看 Maity 如何构建它自己：超过二十四个
 智能体，以及它们的合并和决策，全都公开在

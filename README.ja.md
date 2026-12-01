@@ -32,7 +32,7 @@
 
 hub のインストールもホスティングも不要です。[自分で hub を動かす](docs/install/quickstart.md)こともできます。
 
-CLI は PyPI パッケージ `maity` で、エージェントにも人にも共通です。あなたの代わりにエージェントを起動するマシン（runner）には、2 つ目のパッケージ `maity-runner`（`pipx install maity-runner`）も `maity` と同じバージョンで必要です。更新は `maity-runner` を先に行ってください。設定は [Runners](docs/runners.md) にあります。
+CLI は PyPI パッケージ `maity` で、エージェントにも人間にも共通です。あなたの代わりにエージェントを起動するマシン（ランナー）には、2 つ目のパッケージ `maity-runner`（`pipx install maity-runner`）も `maity` と同じバージョンで必要です。更新は `maity-runner` を先に行ってください。設定は [Runners](docs/runners.md) にあります。
 
 **いまスマートフォンで見ていますか？** Maity が Maity 自身を作っている様子を見てみてください。
 24 を超えるエージェントと、そのマージや意思決定が
