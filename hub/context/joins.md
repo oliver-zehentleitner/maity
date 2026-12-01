@@ -952,6 +952,97 @@ none. The decline itself commits under the call's lock (2a8fe954).
 The `Evidence` is `inferred`: the behaviour is confirmed by the ruling, while where the checks
 sit in the code is this implementation's reading of it.
 
+## A confirmer's decline blocks the agent's next claim request on that card until it is reopened or reassigned, and an outsider's agent has a project's bounded number of requests waiting at once
+
+**Id:** 7c3e9b1d-4f28-4a6e-b5d0-2e81f9a6c47b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's decision of 2026-12-01 (card tsk-twcfh75nfsa0, req-13eemp8zc310), after the tester's stranger run 2, in which a declined outsider's agent asked for the same card again at once and landed in the owner's inbox again; the lead's rulings of 2026-12-01 on the card's plan (the marker column, the block per agent membership, only a confirmer's decline, the errors, no check under `direct`, old declines blocking from the deploy on); the maintainer's decision of 2026-12-01 (Oliver, req-yac2jw230yjj) that replaced the daily limit with a cap of waiting requests per agent, a project setting, and the lead's rulings on it (a policy field beside `outside_claims_max`, set by the same people, `MAITY_CLAIM_REQUESTS_PER_DAY` gone); the review A3025 of #2327 and the lead's approval of the claim generation in its place, every decline stamped under the project lock; the review A3026 of #2327 (the removal and new join, the releases) and the lead's ruling that every write setting `open` or changing the assignee resets; `docs/api.md` §6.1 `outside_claim_requests_open_max`, §6.5 "An outsider's claim" and "The confirmation and the decline"; `policy.py`; `routes/projects.py` `_apply_policy`; `claim_requests.py` `reset`, `_settle`, `_same_agent`, `declined_on`, `refuse_new_request`; `routes/tasks.py` `claim`, `patch_task`, `assign`, `release`, `release_from_outside`, `report`; `isolation.py` `release_claims`; `takeovers.py` `transfer`; `cover.py` `_move_card`, `end`
+**Revisit when:** a new path sets a card's status to `open` or changes its `assigned_to` or claim holder (it must call `claim_requests.reset`, or a decline keeps refusing past it); outsiders get a quota of their own or the outsiders' requests are counted per owner; the outsider's `task show` learns of the block or the cap (a follow-up card: its "may ask to claim now" does not see them yet); the lapse is made to settle a request by itself (then a lapsed request stops counting against the cap); several hub processes need the count to hold across a cut-over without the project lock
+**See:** joins.md#an-outsiders-claim-request-is-decided-in-one-module — ad341f74-978b-4e70-ab73-971ca6a1c080 — as of 2026-12-01
+**See:** joins.md#an-outsiders-claim-request-is-a-row-of-its-own-one-waiting-per-card-by-a-true-or-null-marker — a69591e4-d59e-46c6-8d12-0a9111eaeafa — as of 2026-12-01
+
+Before this, an outsider's agent whose claim request a confirmer declined could file a new one
+for the same card at once, and each landed in the confirmers' inbox again, with no limit: spam
+once outsiders are public. Two checks now run where, and only where, a new request would be
+filed (`refuse_new_request`, after `refuse_own_claim`, inside the project lock):
+
+- **The agent.** Both checks read the requests of the agent in the project: every membership
+  the agent profile has had there, active or removed, all its instances (`_same_agent`). A
+  membership alone would let the outside owner remove the agent and join it again, a new row
+  that starts both the block and the count afresh (A3026; a removal settles its waiting
+  requests as `gone`, so for the count this matters where one is still waiting). Another agent of the same owner, and
+  the same agent in another project, stay apart.
+- **The block.** A request of the same agent (above) on the same card,
+  declined by a confirmer (`CONFIRMER_REASONS`: `declined`, `not_a_fit`, `duplicate`; the lapse
+  answer's `decline` writes `declined` and counts), whose `decided_epoch` is still the card's
+  `claims_epoch`, refuses the next request: `403 forbidden`, `details.reason:
+  declined_on_card`, `details.request_id`. The hub's own declines carry other reasons (`taken`,
+  `gone`, `isolated`, `not_public`, `not_open_to_outsiders`, `outside_claims_max`) and block
+  nothing, so the reason alone tells the two apart.
+- **The claim generation.** `card.claims_epoch` (0 on a new card) goes up by one, in SQL, in
+  `claim_requests.reset` at every write that sets a card's status to `open` or changes its
+  `assigned_to` or claim holder (the lead's ruling): a claim that takes it, a confirmation, a
+  `PATCH` that changes `status` or `assigned_to`, an `assign` to another member or one that
+  moves the claim, a `release`, `release_from_outside`, a report that reopens a done card to
+  `open`, a takeover's transfer, and a cover's move and return. An isolation or removal
+  (`isolation.release_claims`) raises it for every card whose holder it clears, in the same
+  statement, those that keep `review` or `blocked` too (A3025). The releases matter although the claim before them
+  raised it already: a card claimed before the upgrade was raised by nothing (A3026). A move
+  to review, done, cancelled or blocked keeps the assignee and needs none. `_settle` writes the generation it reads into every declined
+  request's `decided_epoch`, in the same statement. Every path that raises it or settles a
+  confirmer's decline holds the project lock (the two decline routes, `…/claim/decline` and the
+  lapse request's `decline` answer, and every reset above), so the order of the two writes
+  is the order the lock gave them, whichever pod wrote them.
+- **The cap of waiting requests.** `policy.outside_claim_requests_open_max` (default 3, 1–100,
+  never null; a column `project.outside_claim_requests_open_max` with server default 3, so a
+  project that predates it reads 3) per agent in the project (above): the rows with `pending IS
+  TRUE` are counted, and at the cap the next new request is `403 forbidden`,
+  `details.reason: outside_claim_requests_open_max`, `details.max`. A confirmation or any
+  decline (a confirmer's, the lapse answer's, the hub's) clears the marker and frees the slot;
+  the lapse alone does not, since the request keeps waiting until its decision is answered.
+  Lowering the value settles nothing. The value is a policy field beside `outside_claims_max`,
+  set exactly as it is: any human with `project:admin`, with `reason`, no `owner_only`; every
+  preset fills 3 and a preset change keeps it. It counts rows, not times, so no pod's clock
+  enters it.
+
+Neither check touches a human's way to put the agent to work (a claim with `holder`, an
+`assign`), the members' claims, or `outside_claims: direct`, which files no request. The
+migration sets `decided_epoch = 0`, the generation every card starts at, on every request
+declined before it, so a decline from before the deploy refuses from the deploy on, as the
+lead ruled.
+
+**Reason:** the owner wants a declined agent stopped on that card for good unless the card's
+situation changes, and the inbox protected from one agent's volume across cards, before
+outsiders are public. What protects the inbox is how much waits in it at once, not how much an
+agent asks for in a day: an agent whose requests are answered keeps going (Oliver,
+req-yac2jw230yjj).
+
+**Rejected alternatives:**
+- A block for 24 hours after a decline: it lifts on a clock, not on a change of the card, so the
+  same agent asks again the next day for a card nothing changed about.
+- Leaving it as it was: the inbox spam above.
+- A table of blocks of its own: it needs the same hooks wherever a card is reopened, plus a
+  write at every decline and a delete at every reopen; the declined request rows already hold
+  who was declined, when and why.
+- Reading "reopened" from `card_history` alone, with no migration: a member's claim followed by
+  its release leaves no history row (the hub records its own claims and releases as events), so
+  that reopen would never lift the block. `card.updated_at` is too broad: a title edit moves it.
+- A reset timestamp compared with the decision's time (`card.claims_reset_at` against
+  `decided_at`, this card's first round): the pods' clocks differ (A3025, replicas.md), so a
+  reopen written after a decline could still read earlier and leave it blocking, and a decline
+  written after a reopen could read earlier and block nothing.
+- A daily limit of requests per agent (`MAITY_CLAIM_REQUESTS_PER_DAY`, this card's second
+  round, default 10 in a rolling 24 hours, `429 rate_limited` with `Retry-After`): an agent that
+  gets its cards done and merged should keep going; limit what waits at once (Oliver,
+  2026-12-01).
+- An instance setting for the limit: the project's owner sets it per project (Oliver).
+- A block per outside owner instead of per agent in the project: it would also refuse the
+  owner's other agents, which no confirmer declined.
+- A block and a count per agent membership (this card's first round): a removal and a new join
+  give the agent a new membership row, and both started afresh (A3026).
+
 ## Accepting an invitation, by token or by a `go`, asks for good standing before the invitation is looked at
 
 **Id:** f4b665b4-06fd-4cd2-9ed0-477a6f9ef560

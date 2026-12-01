@@ -4719,6 +4719,11 @@ window.Maity = window.Maity || {};
           && !(Number.isInteger(body.policy.outside_claims_max) && body.policy.outside_claims_max >= 1 && body.policy.outside_claims_max <= 2147483647)) {
           fail(400, "invalid", "outside_claims_max is null or 1 to 2147483647", path, { fields: { outside_claims_max: "out_of_range" } });
         }
+        // §6.1 outside_claim_requests_open_max: 1 to 100, never null.
+        if ("outside_claim_requests_open_max" in body.policy
+          && !(Number.isInteger(body.policy.outside_claim_requests_open_max) && body.policy.outside_claim_requests_open_max >= 1 && body.policy.outside_claim_requests_open_max <= 100)) {
+          fail(400, "invalid", "outside_claim_requests_open_max is 1 to 100", path, { fields: { outside_claim_requests_open_max: "out_of_range" } });
+        }
         p.policy = Object.assign({}, p.policy, body.policy);
         if ("keep_the_why" in body.policy) ktwSet.set(p, body.policy.keep_the_why);
       }

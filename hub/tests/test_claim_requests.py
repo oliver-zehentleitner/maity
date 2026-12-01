@@ -13,11 +13,11 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import claim_requests, clock, outsiders, probe, public_pages
+from maity_hub import claim_requests, clock, events, outsiders, probe, public_pages
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
-from tests.test_outsider_join import _outside_agent
+from tests.test_outsider_join import _exchange, _join, _outside_agent, _set_row
 
 P = "/projects/maintainer/maity"
 TASKS = f"{P}/tasks"
@@ -901,3 +901,582 @@ def test_each_settlement_emits_one_task_updated(
     _requested(agent, card)
     assert owner.patch(P, {"public_page": "off"}).status_code == 200
     _one_settlement(migrated, card, ["claim_requests"])
+
+
+# --- a decline blocks the next request; the cap of waiting requests (tsk-twcfh75nfsa0) --------
+
+
+def _declined(owner: flow.Human, agent: flow.Agent, card: str, reason: str | None = None) -> str:
+    """The agent's request on `card`, declined by the owner (a confirmer) with `reason`."""
+    request = _requested(agent, card)
+    body = {"request_id": request["id"], **({"reason": reason} if reason else {})}
+    done = owner.post(f"{TASKS}/{card}/claim/decline", body)
+    assert done.status_code == 200, done.text
+    request_id: str = request["id"]
+    return request_id
+
+
+def _refused_declined(answer: Any, request_id: str) -> None:
+    assert answer.status_code == 403, answer.text
+    assert answer.json()["error"]["code"] == "forbidden"
+    assert answer.json()["error"]["details"] == {
+        "reason": "declined_on_card",
+        "request_id": request_id,
+    }
+
+
+def _open_max(owner: flow.Human, cap: int, project: str = P) -> None:
+    """`policy.outside_claim_requests_open_max` of the project, set by its owner."""
+    done = owner.patch(
+        project, {"policy": {"outside_claim_requests_open_max": cap}, "reason": "cap"}
+    )
+    assert done.status_code == 200, done.text
+
+
+def _refused_open_max(answer: Any, cap: int) -> None:
+    assert answer.status_code == 403, answer.text
+    assert answer.json()["error"]["code"] == "forbidden"
+    assert answer.json()["error"]["details"] == {
+        "reason": "outside_claim_requests_open_max",
+        "max": cap,
+    }
+
+
+@pytest.mark.parametrize("reason", [None, "declined", "not_a_fit", "duplicate"])
+def test_a_confirmers_decline_refuses_the_next_request_on_that_card(
+    agent: flow.Agent, owner: flow.Human, migrated: Engine, reason: str | None
+) -> None:
+    """Each confirmer reason blocks; nothing is filed and nothing is emitted."""
+    card = _card(owner)
+    declined = _declined(owner, agent, card, reason)
+    filed = len(_events(migrated, "claim_requested"))
+    _refused_declined(_claim(agent, card), declined)
+    _refused_declined(_claim(agent, card), declined)  # and again: the block stands
+    assert len(_events(migrated, "claim_requested")) == filed
+    with migrated.connect() as conn:
+        assert len(conn.execute(select(t.claim_request.c.id)).all()) == 1
+
+
+def test_the_lapse_answers_decline_blocks_as_well(
+    agent: flow.Agent, owner: flow.Human, migrated: Engine
+) -> None:
+    card = _card(owner)
+    request = _requested(agent, card)
+    lapse = _lapsed(migrated, request)
+    assert owner.post(f"{P}/requests/{lapse}/answer", {"reply_id": "decline"}).status_code == 200
+    _refused_declined(_claim(agent, card), request["id"])
+
+
+@pytest.mark.parametrize(
+    "reason",
+    ["taken", "gone", "isolated", "not_public", "not_open_to_outsiders", "outside_claims_max"],
+)
+def test_the_hubs_own_declines_block_nothing(
+    agent: flow.Agent, owner: flow.Human, migrated: Engine, reason: str
+) -> None:
+    """A decline the hub wrote (the re-check's reasons, another call's, the sweep's) is no
+    confirmer's: the agent asks again at once, with no reopen between."""
+    card = _card(owner)
+    request = _requested(agent, card)
+    row = _row(migrated, request["id"])
+    with events.transaction(migrated) as conn:
+        claim_requests.decline(conn, row, reason, None, None)
+    # Stamped as any decline is, the card never reopened: the reason alone lets it ask.
+    assert _epochs(migrated, card, request["id"]) == (0, 0)
+    assert _claim(agent, card).status_code == 202
+
+
+def test_a_failed_recheck_blocks_nothing(agent: flow.Agent, owner: flow.Human) -> None:
+    """The route's own hub decline (`not_open_to_outsiders`), the card opened again by its
+    flag alone, which is no reopen: the agent asks again."""
+    card = _card(owner)
+    request = _requested(agent, card)
+    assert owner.patch(f"{TASKS}/{card}", {"open_to_outsiders": False}).status_code == 200
+    refused = owner.post(f"{TASKS}/{card}/claim/confirm", {"request_id": request["id"]})
+    assert refused.status_code == 409, refused.text
+    assert owner.patch(f"{TASKS}/{card}", {"open_to_outsiders": True}).status_code == 200
+    assert _claim(agent, card).status_code == 202
+
+
+def _epochs(migrated: Engine, card: str, request_id: str) -> tuple[int, int | None]:
+    """The card's `claims_epoch` and the request's `decided_epoch`."""
+    with migrated.connect() as conn:
+        epoch = conn.execute(select(t.card.c.claims_epoch).where(t.card.c.id == card)).scalar()
+        stamped = conn.execute(
+            select(t.claim_request.c.decided_epoch).where(t.claim_request.c.id == request_id)
+        ).scalar()
+    assert epoch is not None
+    return epoch, stamped
+
+
+def test_a_patch_of_the_status_reopens_the_card(
+    agent: flow.Agent, owner: flow.Human, migrated: Engine
+) -> None:
+    card = _card(owner)
+    declined = _declined(owner, agent, card)
+    assert _epochs(migrated, card, declined) == (0, 0)
+    # The counter-check: a PATCH of anything else lifts nothing.
+    assert owner.patch(f"{TASKS}/{card}", {"title": "Renamed"}).status_code == 200
+    _refused_declined(_claim(agent, card), declined)
+    assert _epochs(migrated, card, declined) == (0, 0)
+    for status in ("proposed", "open"):
+        moved = owner.patch(f"{TASKS}/{card}", {"status": status})
+        assert moved.status_code == 200, moved.text
+    assert _epochs(migrated, card, declined) == (2, 0)  # one per status change
+    assert _claim(agent, card).status_code == 202
+
+
+def test_a_patch_of_the_assignee_reassigns_the_card(
+    agent: flow.Agent, owner: flow.Human, make_client: ClientFactory
+) -> None:
+    member = flow.agent(make_client, owner)
+    card = _card(owner)
+    declined = _declined(owner, agent, card)
+    _refused_declined(_claim(agent, card), declined)
+    assert owner.patch(f"{TASKS}/{card}", {"assigned_to": member.id}).status_code == 200
+    assert owner.patch(f"{TASKS}/{card}", {"assigned_to": None}).status_code == 200
+    assert _claim(agent, card).status_code == 202
+
+
+def test_another_members_claim_and_release_reopen_the_card(
+    agent: flow.Agent, owner: flow.Human, make_client: ClientFactory
+) -> None:
+    """The card goes back to `open` by a release, which no `card_history` row records: the
+    claim that took it stamped the reopen."""
+    member = flow.agent(make_client, owner)
+    card = _card(owner)
+    declined = _declined(owner, agent, card)
+    _refused_declined(_claim(agent, card), declined)
+    assert member.post(f"{TASKS}/{card}/claim", {}).status_code == 200
+    released = member.post(f"{TASKS}/{card}/release", {})
+    assert released.status_code == 200, released.text
+    assert released.json()["status"] == "open"
+    assert _claim(agent, card).status_code == 202
+
+
+def test_an_assign_to_another_member_reassigns_the_card(
+    agent: flow.Agent, owner: flow.Human, make_client: ClientFactory
+) -> None:
+    member = flow.agent(make_client, owner)
+    card = _card(owner)
+    declined = _declined(owner, agent, card)
+    _refused_declined(_claim(agent, card), declined)
+    assert owner.post(f"{TASKS}/{card}/assign", {"assignee": member.id}).status_code == 200
+    assert _claim(agent, card).status_code == 202  # still open, assigned to the member
+
+
+def test_a_decline_after_the_reopen_blocks_again(
+    agent: flow.Agent, owner: flow.Human, migrated: Engine
+) -> None:
+    card = _card(owner)
+    first = _declined(owner, agent, card)
+    for status in ("proposed", "open"):
+        assert owner.patch(f"{TASKS}/{card}", {"status": status}).status_code == 200
+    second = _declined(owner, agent, card, "duplicate")
+    assert _epochs(migrated, card, first) == (2, 0)  # the first one's generation is past
+    assert _epochs(migrated, card, second) == (2, 2)  # the second saw the reopen
+    _refused_declined(_claim(agent, card), second)
+
+
+def test_a_reopen_whose_clock_reads_earlier_than_the_decline_still_lifts_the_block(
+    agent: flow.Agent, owner: flow.Human
+) -> None:
+    """Two pods' clocks differ (A3025): the reopen is written after the decline, under the
+    project lock, by a pod whose clock reads an hour earlier. The order of the writes
+    decides, not their wall-clock times."""
+    now = [clock.now().replace(microsecond=0)]
+    clock.set_source(lambda: now[0])
+    card = _card(owner)
+    declined = _declined(owner, agent, card)
+    _refused_declined(_claim(agent, card), declined)
+    now[0] -= timedelta(hours=1)  # the next pod's clock
+    for status in ("proposed", "open"):
+        assert owner.patch(f"{TASKS}/{card}", {"status": status}).status_code == 200
+    assert _claim(agent, card).status_code == 202
+
+
+def test_a_decline_whose_clock_reads_earlier_than_the_reopen_still_blocks(
+    agent: flow.Agent, owner: flow.Human
+) -> None:
+    """The mirror case: the card is reopened, then a pod whose clock reads an hour earlier
+    writes a confirmer's decline. It came after the reopen, so it blocks."""
+    now = [clock.now().replace(microsecond=0)]
+    clock.set_source(lambda: now[0])
+    card = _card(owner)
+    for status in ("proposed", "open"):
+        assert owner.patch(f"{TASKS}/{card}", {"status": status}).status_code == 200
+    now[0] -= timedelta(hours=1)  # the next pod's clock
+    declined = _declined(owner, agent, card)
+    _refused_declined(_claim(agent, card), declined)
+
+
+def test_the_block_holds_one_agent_on_one_card(
+    agent: flow.Agent,
+    owner: flow.Human,
+    outsider: flow.Human,
+    make_client: ClientFactory,
+) -> None:
+    """Another card of the project, and another agent of the same owner on the same card,
+    are not blocked."""
+    card, other = _card(owner, "Declined"), _card(owner, "Other")
+    declined = _declined(owner, agent, card)
+    _refused_declined(_claim(agent, card), declined)
+    assert _claim(agent, other).status_code == 202
+    sibling = _outside_agent(make_client, owner, outsider)
+    assert _claim(sibling, card).status_code == 202
+
+
+def test_another_project_is_not_blocked(
+    agent: flow.Agent,
+    owner: flow.Human,
+    outsider: flow.Human,
+    make_client: ClientFactory,
+) -> None:
+    """The same agent profile in a second project, its own membership there: neither the
+    block nor the count of the first project's waiting requests reaches it."""
+    _open_max(owner, 1)
+    card = _card(owner)
+    declined = _declined(owner, agent, card)
+    _refused_declined(_claim(agent, card), declined)
+    _requested(agent, _card(owner, "Waiting"))  # the first project's one waiting request
+    _refused_open_max(_claim(agent, _card(owner, "Third")), 1)
+    second = "/projects/maintainer/second"
+    flow.project(owner, "second", public_page="on")
+    opened = owner.patch(second, {"policy": {"agent_owners": "anyone"}, "reason": "outsiders"})
+    assert opened.status_code == 200, opened.text
+    _open_max(owner, 1, second)
+    created = outsider.post(f"{second}/joins", {"agent": {"id": agent.id}})
+    assert created.status_code == 201, created.text
+    there = _exchange(make_client, created.json())
+    assert there.id == agent.id
+    made = owner.post(f"{second}/tasks", {"title": "A card", "open_to_outsiders": True})
+    assert made.status_code == 201, made.text
+    assert there.post(f"{second}/tasks/{made.json()['id']}/claim", {}).status_code == 202
+
+
+def test_a_confirmers_own_paths_still_place_the_declined_agent(
+    agent: flow.Agent, owner: flow.Human
+) -> None:
+    """The block refuses only the agent's own request: a human admin's claim with `holder`
+    and an `assign` still give it the card."""
+    card, other = _card(owner, "Held"), _card(owner, "Assigned")
+    _declined(owner, agent, card)
+    _declined(owner, agent, other)
+    held = owner.post(f"{TASKS}/{card}/claim", {"holder": agent.id})
+    assert held.status_code == 200, held.text
+    assert held.json()["claim"]["holder"] == agent.id
+    assigned = owner.post(f"{TASKS}/{other}/assign", {"assignee": agent.id})
+    assert assigned.status_code == 200, assigned.text
+    assert assigned.json()["assigned_to"] == agent.id
+
+
+def test_members_claim_a_card_an_outsider_was_declined_on(
+    agent: flow.Agent, owner: flow.Human, make_client: ClientFactory
+) -> None:
+    _open_max(owner, 1)
+    member = flow.agent(make_client, owner)
+    card = _card(owner)
+    _declined(owner, agent, card)
+    _requested(agent, _card(owner, "Waiting"))  # the outsider's agent at its cap
+    assert member.post(f"{TASKS}/{card}/claim", {}).status_code == 200
+    other = _card(owner, "Other")
+    assert member.post(f"{TASKS}/{other}/claim", {}).status_code == 200  # no cap either
+
+
+def test_direct_checks_neither(agent: flow.Agent, owner: flow.Human) -> None:
+    """Under `outside_claims: direct` no request is filed, so neither check applies: the
+    declined card and a card past the cap of waiting requests are taken at once."""
+    _open_max(owner, 1)
+    card, other = _card(owner, "Declined"), _card(owner, "Other")
+    declined = _declined(owner, agent, card)
+    _refused_declined(_claim(agent, card), declined)
+    _requested(agent, _card(owner, "Waiting"))
+    _refused_open_max(_claim(agent, other), 1)
+    _policy(owner, outside_claims="direct")
+    assert _claim(agent, card).status_code == 200
+    assert _claim(agent, other).status_code == 200
+
+
+def test_the_cap_refuses_the_next_new_request_and_files_nothing(
+    agent: flow.Agent, owner: flow.Human, migrated: Engine
+) -> None:
+    """At `outside_claim_requests_open_max` waiting requests, the agent's next new request is
+    `forbidden` with the cap; nothing is filed and nothing emitted. Its claim on a card it
+    already waits on is the `202` of that request again, which counts nothing."""
+    _open_max(owner, 2)
+    one, two, three = _card(owner, "One"), _card(owner, "Two"), _card(owner, "Three")
+    first = _requested(agent, one)
+    second = _requested(agent, two)
+    filed = len(_events(migrated, "claim_requested"))
+    refused = _claim(agent, three)
+    _refused_open_max(refused, 2)
+    assert refused.json()["error"]["message"] == (
+        "this agent has 2 claim requests waiting in this project; it may ask again once one "
+        "is answered"
+    )
+    assert "Retry-After" not in refused.headers
+    assert len(_events(migrated, "claim_requested")) == filed
+    with migrated.connect() as conn:
+        assert len(conn.execute(select(t.claim_request.c.id)).all()) == 2
+    # A replay of a waiting request, at the cap: the same request, nothing new.
+    again = _claim(agent, one)
+    assert again.status_code == 202, again.text
+    assert again.json()["claim_request"] == first
+    assert _claim(agent, two).json()["claim_request"] == second
+    assert len(_events(migrated, "claim_requested")) == filed
+
+
+@pytest.mark.parametrize("answer", ["confirm", "decline", "lapse_confirm", "lapse_decline"])
+def test_an_answered_request_frees_its_slot(
+    agent: flow.Agent, owner: flow.Human, migrated: Engine, answer: str
+) -> None:
+    """A confirmation, a decline, and either answer to the lapse request each free the slot.
+    The lapse alone does not: the request keeps waiting until it is answered (§6.5)."""
+    _open_max(owner, 1)
+    one, two = _card(owner, "One"), _card(owner, "Two")
+    request = _requested(agent, one)
+    _refused_open_max(_claim(agent, two), 1)
+    if answer.startswith("lapse_"):
+        lapse = _lapsed(migrated, request)
+        _refused_open_max(_claim(agent, two), 1)  # lapsed, still waiting
+        reply = answer.removeprefix("lapse_")
+        done = owner.post(f"{P}/requests/{lapse}/answer", {"reply_id": reply})
+    else:
+        done = owner.post(f"{TASKS}/{one}/claim/{answer}", {"request_id": request["id"]})
+    assert done.status_code == 200, done.text
+    assert _claim(agent, two).status_code == 202
+
+
+def test_a_hubs_decline_frees_its_slot(
+    agent: flow.Agent, owner: flow.Human, migrated: Engine
+) -> None:
+    """A decline the hub writes (here the sweep's `gone`) frees the slot as a confirmer's does."""
+    _open_max(owner, 1)
+    one, two = _card(owner, "One"), _card(owner, "Two")
+    request = _requested(agent, one)
+    _refused_open_max(_claim(agent, two), 1)
+    row = _row(migrated, request["id"])
+    with events.transaction(migrated) as conn:
+        claim_requests.decline(conn, row, "gone", None, None)
+    assert _claim(agent, two).status_code == 202
+
+
+def test_the_cap_counts_one_agent_in_one_project(
+    agent: flow.Agent, owner: flow.Human, outsider: flow.Human, make_client: ClientFactory
+) -> None:
+    """Another agent of the same owner has its own count."""
+    _open_max(owner, 1)
+    one, two = _card(owner, "One"), _card(owner, "Two")
+    _requested(agent, one)
+    _refused_open_max(_claim(agent, two), 1)
+    sibling = _outside_agent(make_client, owner, outsider)
+    assert _claim(sibling, two).status_code == 202
+
+
+def test_a_lowered_cap_releases_nothing(agent: flow.Agent, owner: flow.Human) -> None:
+    """Three waiting, the cap lowered to 2: all three keep waiting, and a new request fits
+    only once fewer than two wait."""
+    cards = [_card(owner, title) for title in ("One", "Two", "Three", "Four")]
+    requests = [_requested(agent, card) for card in cards[:3]]
+    _open_max(owner, 2)
+    for card, request in zip(cards[:3], requests, strict=True):
+        assert _claim(agent, card).json()["claim_request"] == request  # still waiting
+    _refused_open_max(_claim(agent, cards[3]), 2)
+    path = f"{TASKS}/{cards[0]}/claim/decline"
+    assert owner.post(path, {"request_id": requests[0]["id"]}).status_code == 200
+    _refused_open_max(_claim(agent, cards[3]), 2)  # two still wait
+    path = f"{TASKS}/{cards[1]}/claim/decline"
+    assert owner.post(path, {"request_id": requests[1]["id"]}).status_code == 200
+    assert _claim(agent, cards[3]).status_code == 202
+
+
+def test_the_block_answers_before_the_cap(agent: flow.Agent, owner: flow.Human) -> None:
+    _open_max(owner, 1)
+    card = _card(owner)
+    declined = _declined(owner, agent, card)
+    _requested(agent, _card(owner, "Waiting"))  # at the cap
+    _refused_open_max(_claim(agent, _card(owner, "Other")), 1)
+    _refused_declined(_claim(agent, card), declined)
+
+
+def _rewind(engine: Engine, card: str, epoch: int) -> None:
+    """The card's claim generation set back, as on a card taken before the upgrade: the claim
+    that took it raised nothing then, so only what lets it go now can lift the block."""
+    with engine.begin() as conn:
+        conn.execute(update(t.card).where(t.card.c.id == card).values(claims_epoch=epoch))
+
+
+def test_a_release_reopens_the_card(
+    agent: flow.Agent, owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    member = flow.agent(make_client, owner)
+    card = _card(owner)
+    declined = _declined(owner, agent, card)
+    assert member.post(f"{TASKS}/{card}/claim", {}).status_code == 200
+    _rewind(migrated, card, 0)
+    released = member.post(f"{TASKS}/{card}/release", {})
+    assert released.status_code == 200, released.text
+    assert _epochs(migrated, card, declined) == (1, 0)
+    assert _claim(agent, card).status_code == 202
+
+
+def test_an_isolation_that_releases_the_card_reopens_it(
+    agent: flow.Agent, owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    member = flow.agent(make_client, owner)
+    card = _card(owner)
+    declined = _declined(owner, agent, card)
+    assert member.post(f"{TASKS}/{card}/claim", {}).status_code == 200
+    _rewind(migrated, card, 0)
+    isolated = owner.post(f"{P}/members/{member.id}/isolate", {"reason": "it went astray"})
+    assert isolated.status_code == 200, isolated.text
+    assert owner.get(f"{TASKS}/{card}").json()["status"] == "open"
+    assert _epochs(migrated, card, declined) == (1, 0)
+    assert _claim(agent, card).status_code == 202
+
+
+def test_an_isolation_raises_the_generation_of_every_card_whose_holder_it_clears(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A card in `review` or `blocked` keeps its status but loses its holder, which changes
+    the card's holder as a reopen does: its generation rises too, once (review A3025)."""
+    member = flow.agent(make_client, owner)
+    held = {status: _card(owner, status) for status in ("in_progress", "review", "blocked")}
+    for status, card in held.items():
+        assert member.post(f"{TASKS}/{card}/claim", {}).status_code == 200
+        with migrated.begin() as conn:
+            conn.execute(
+                update(t.card).where(t.card.c.id == card).values(status=status, claims_epoch=7)
+            )
+    isolated = owner.post(f"{P}/members/{member.id}/isolate", {"reason": "it went astray"})
+    assert isolated.status_code == 200, isolated.text
+    with migrated.connect() as conn:
+        rows = conn.execute(
+            select(t.card.c.id, t.card.c.status, t.card.c.claim_holder, t.card.c.claims_epoch)
+        ).all()
+    after = {card: (status, holder, epoch) for card, status, holder, epoch in rows}
+    assert {was: after[card] for was, card in held.items()} == {
+        "in_progress": ("open", None, 8),
+        "review": ("review", None, 8),
+        "blocked": ("blocked", None, 8),
+    }
+
+
+def test_a_release_from_outside_reopens_the_card(
+    agent: flow.Agent,
+    owner: flow.Human,
+    outsider: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+) -> None:
+    """Another outsider's agent holds the card; labelled `security`, the card is one it no
+    longer reads, so its claim goes (`release_from_outside`, called as the writes that hide a
+    card call it). The label taken off again, the declined agent may ask."""
+    from maity_hub.routes.tasks import release_from_outside
+
+    card = _card(owner)
+    declined = _declined(owner, agent, card)
+    sibling = _outside_agent(make_client, owner, outsider)
+    request = _requested(sibling, card)
+    confirmed = owner.post(f"{TASKS}/{card}/claim/confirm", {"request_id": request["id"]})
+    assert confirmed.status_code == 200, confirmed.text
+    _rewind(migrated, card, 0)
+    with events.transaction(migrated) as conn:
+        conn.execute(update(t.card).where(t.card.c.id == card).values(label="security"))
+        assert release_from_outside(conn, card, events.Actor(None)) is True
+    shown = owner.get(f"{TASKS}/{card}").json()
+    assert (shown["status"], shown["claim"]) == ("open", None), shown
+    assert _epochs(migrated, card, declined)[0] > 0
+    with migrated.begin() as conn:
+        conn.execute(update(t.card).where(t.card.c.id == card).values(label=None))
+    assert _claim(agent, card).status_code == 202
+
+
+def _memberships(engine: Engine, agent_id: str) -> int:
+    with engine.connect() as conn:
+        return len(
+            conn.execute(select(t.membership.c.id).where(t.membership.c.agent_id == agent_id)).all()
+        )
+
+
+def test_a_removal_and_a_new_join_keep_the_block_and_the_count(
+    agent: flow.Agent,
+    owner: flow.Human,
+    outsider: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+) -> None:
+    """Review A3026: the outside owner removes its agent and joins it again, a new membership
+    row for the same agent in the project. The decline still blocks it on the card, and a
+    request of the first membership that still waits still counts. The removal settles its
+    waiting requests (`gone`); one put back to waiting stands for a request the removal has
+    not reached, so that the count's scope, not that settlement, is what is checked."""
+    _open_max(owner, 2)
+    card, other, third = _card(owner, "Declined"), _card(owner, "Other"), _card(owner, "Third")
+    fourth = _card(owner, "Fourth")
+    declined = _declined(owner, agent, card)
+    earlier = _requested(agent, fourth)  # the first membership's, the first of two
+    removed = outsider.delete(f"{P}/members/{agent.id}")
+    assert removed.status_code == 200, removed.text
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.claim_request)
+            .where(t.claim_request.c.id == earlier["id"])
+            .values(
+                status="pending",
+                pending=True,
+                reason=None,
+                decided_by=None,
+                decided_at=None,
+                decided_epoch=None,
+            )
+        )
+    again = _exchange(make_client, _join(outsider, agent={"id": agent.id}).json())
+    assert again.id == agent.id
+    assert _memberships(migrated, agent.id) == 2  # a new row, the removed one kept
+    _refused_declined(_claim(again, card), declined)
+    _requested(again, other)  # the second
+    _refused_open_max(_claim(again, third), 2)
+
+
+def test_two_instances_of_one_agent_share_the_block_and_the_count(
+    agent: flow.Agent,
+    owner: flow.Human,
+    outsider: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+) -> None:
+    _set_row(migrated, agent.id, max_instances=2)
+    issued = _join(outsider, agent={"id": agent.id}, new_instance=True)
+    assert issued.status_code == 201, issued.text
+    second = _exchange(make_client, issued.json())
+    assert (second.id, second.instance != agent.instance) == (agent.id, True)
+    _open_max(owner, 2)
+    card, other, third = _card(owner, "Declined"), _card(owner, "Other"), _card(owner, "Third")
+    fourth = _card(owner, "Fourth")
+    declined = _declined(owner, agent, card)  # the first instance's
+    _refused_declined(_claim(second, card), declined)
+    _requested(agent, fourth)  # the first instance's waiting request, the first of two
+    _requested(second, other)  # the second
+    _refused_open_max(_claim(agent, third), 2)
+    _refused_open_max(_claim(second, third), 2)
+
+
+def test_a_patch_or_assign_that_changes_nothing_reopens_nothing(
+    agent: flow.Agent, owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A `PATCH` of the status the card has and of the assignee it has, and an `assign` to
+    the member it is assigned to without moving a claim, change nothing: no new generation,
+    the block stands."""
+    member = flow.agent(make_client, owner)
+    card = _card(owner)
+    assert owner.patch(f"{TASKS}/{card}", {"assigned_to": member.id}).status_code == 200
+    declined = _declined(owner, agent, card)
+    before = _epochs(migrated, card, declined)
+    assert before[0] == before[1]
+    for body in ({"status": "open"}, {"assigned_to": member.id}):
+        assert owner.patch(f"{TASKS}/{card}", body).status_code == 200
+    assigned = owner.post(f"{TASKS}/{card}/assign", {"assignee": member.id})
+    assert assigned.status_code == 200, assigned.text
+    assert _epochs(migrated, card, declined) == before
+    _refused_declined(_claim(agent, card), declined)

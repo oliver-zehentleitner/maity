@@ -1681,6 +1681,8 @@ def patch_task(
         )
         _touch_partners(conn, mine, caller, partners, fg)
         _touch_partners(conn, mine, caller, related, fg, "related")
+        if "status" in changed or "assigned_to" in changed:
+            claim_requests.reset(conn, card.id)  # reopened or reassigned (§6.5)
         # A status change off `open` (`taken`, the re-check's first reason) or a change that
         # hides the card settles its waiting claim request here, so the one `task_updated` of
         # this write names it and reaches the confirmers too (§6.5).
@@ -1811,6 +1813,7 @@ def release_from_outside(conn: Connection, card_id: str, actor: Actor) -> bool:
                 changed_via=None,
             )
         )
+        claim_requests.reset(conn, card.id)  # reopened (§6.5)
         card = _card(conn, card.id)
         emit(
             conn,
@@ -1838,6 +1841,7 @@ def release_from_outside(conn: Connection, card_id: str, actor: Actor) -> bool:
                 changed_via=None,
             )
         )
+        claim_requests.reset(conn, card.id)  # reassigned (§6.5)
         card = _card(conn, card.id)
         entries = history.record(
             conn,
@@ -2050,6 +2054,9 @@ def claim(
             # card's pending request, then a request under `human` and `agent`.
             waiting = claim_requests.refuse_own_claim(conn, mine, card)
             if waiting is None and policy.outside_claims(mine.project) != "direct":
+                # Only where a new request would be filed: a confirmer's decline on the card
+                # since it was reopened or reassigned, then the cap of its waiting requests.
+                claim_requests.refuse_new_request(conn, mine, card)
                 waiting = claim_requests.file(conn, mine, card, caller.actor(mine.id))
             if waiting is not None:
                 return idempotency.Outcome(
@@ -2084,6 +2091,7 @@ def claim(
         if won != 1:
             raise _already_claimed(conn, _card(conn, card.id))
         cover.touch(conn, card, mine.principal_id)  # a substitute claimed what it was handed
+        claim_requests.reset(conn, card.id)  # taken: an earlier decline refuses no more
         # A claim that takes the card declines its waiting request (§6.5, `taken`).
         settled = claim_requests.taken(
             conn, card.id, mine.id, caller.actor(mine.id), task_updated=False
@@ -2416,6 +2424,7 @@ def release(slug: str, card_id: str, request: Request, caller: AnyCaller) -> JSO
         )
         if released.rowcount != 1:
             raise _lease_active(_card(conn, card.id))
+        claim_requests.reset(conn, card.id)  # reopened (§6.5)
         card = _card(conn, card.id)
         emit(
             conn,
@@ -2628,6 +2637,8 @@ def assign(
         )
         if assigned.rowcount != 1:  # the holder renewed in the meantime
             raise _lease_active(_card(conn, card.id))
+        if assignee != card.assigned_to or moves_claim:
+            claim_requests.reset(conn, card.id)  # reassigned (§6.5)
         if assignee != card.assigned_to:
             # Not stamped onto `task_assigned`: §8.2 gives that event no `history`, and its
             # value is a member id, which carries nothing a redaction would need to reach.
@@ -2935,6 +2946,8 @@ def report(
                 changed_via=caller.via,
             )
         )
+        if values.get("status") == "open":
+            claim_requests.reset(conn, card.id)  # a done card reopened with no holder (§6.5)
         status_before = card.status
         card = _card(conn, card.id)
         targets = _member(principal_id(conn, card.claim_holder)) + _member(
