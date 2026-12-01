@@ -338,8 +338,8 @@ project row at all.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the lead's ruling of 2026-12-01 on the 0.1.0 upgrade page; `namespace.reserved_holders` and `maity-hub migrate` at main 35f54f8d (#2317)
-**Verification:** uncorroborated — the reason "the route wins" is the ruling's; the code read for it shows no route that takes the project path `/projects/{owner}/<word>` before `namespace.resolve`, which still resolves an alias there, and no run checked it
+**Source:** the lead's ruling of 2026-12-01 on the 0.1.0 upgrade page; `namespace.reserved_holders` and `maity-hub migrate` at main 35f54f8d (#2317); the reviewer's second read of 637da004; at origin/main `namespace.route_words` and `ROUTE_WORDS` (`hub/src/maity_hub/namespace.py:87-111`), `namespace.resolve` (`namespace.py:163-186`), the dashboard's `movedTo` (`web/js/app.js:2726-2733`), `paths.PROJECT_VIEWS` (`hub/src/maity_hub/paths.py:124-130`), the create's and the rename's refusal (`hub/src/maity_hub/routes/projects.py:1064-1065`, `hub/src/maity_hub/project_names.py:155-156`), docs/api.md §6.25 "The slug" (lines 14456-14464) and `test_a_rename_needs_a_free_slug_that_is_no_route_word` with its comment (`hub/tests/test_project_names.py:87-96`)
+**Verification:** corroborated — code read: `namespace.resolve` answers an alias with the project it belongs to and checks no reserved word, the dashboard links an old name on to the current `full_name`, and a create, a rename or a transfer to a route word is refused as `reserved`; a probe on another branch (f52cd544, not main) gave 200 with the current `full_name` for both words, no run on main
 **See:** https://github.com/oliver-zehentleitner/maity — 281820c9-2286-45c4-9389-603b7e8a3923 — as of 2026-12-01
 **Revisit when:** the hub handles reserved aliases itself (migrate drops them, or a rename away from a reserved word writes no alias)
 
@@ -351,10 +351,12 @@ project and then delete that alias by hand, only for these two words and only on
 no longer carries the word as its slug. This is a narrow exception to "a full name, once used,
 belongs to one project forever" (§6.25, "Uniqueness").
 
-**Reason:** an alias equal to a reserved route word cannot be reached, because the route wins, so
-deleting it loses no reachable name; the rule that a full name stays with its project is about
-names that can be reached. Without the step the upgrade cannot pass migrate.
+**Reason:** the alias's redirect is lost; the name cannot pass to another project because the
+word is reserved. So an old link never leads elsewhere, which is what the rule that a full name
+stays with its project protects. Without the step the upgrade cannot pass migrate.
 
 **Alternatives considered (deferred, not rejected):**
 - A hub change so that migrate drops a reserved alias itself, or a rename away from a reserved
   word writes no alias: left for a card after the launch, not decided against.
+- Waiting for tsk-ta7n3grzyfmg before the upgrade, which would keep the redirect: deferred, not
+  rejected; the step keeps the 0.1.0 upgrade moving now.
