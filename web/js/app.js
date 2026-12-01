@@ -749,6 +749,7 @@ window.Maity = window.Maity || {};
     "tester": () => M.t("settings.onboarding.role.tester"),
     "designer": () => M.t("settings.onboarding.role.designer"),
     "writer": () => M.t("settings.onboarding.role.writer"),
+    "marketing": () => M.t("settings.onboarding.role.marketing"),
     "ops": () => M.t("settings.onboarding.role.ops"),
     "proxy": () => M.t("settings.onboarding.role.proxy"),
     "manager": () => M.t("settings.onboarding.role.manager"),
@@ -1221,6 +1222,9 @@ window.Maity = window.Maity || {};
   // member". Unset, the setting follows the public page; the form says what it
   // reads now, and once set it has no way back to unset, as in the hub.
   const OUTSIDE_BASES = ["coder", "designer", "writer"];  // never blue-team (B.1 of §6.30)
+  // The built-in roles offered for the list: the bases above and marketing, which has the
+  // writer's scopes and is no base (§2.3 "Marketing").
+  const OUTSIDE_BUILTIN = [...OUTSIDE_BASES, "marketing"];
   function agentOwnersForm(ctx, save) {
     const pol = ctx.project.policy;
     const stored = pol.agent_owners || null;
@@ -1233,7 +1237,7 @@ window.Maity = window.Maity || {};
     select.value = stored || "";
     const current = pol.outside_roles || ["coder"];
     // A role already on the list stays offered, so that saving never drops it unseen.
-    const offered = [...new Set([...OUTSIDE_BASES, ...current])];
+    const offered = [...new Set([...OUTSIDE_BUILTIN, ...current])];
     const boxes = offered.map((r) => {
       const box = h("input", { type: "checkbox", id: "outside-role-" + r, value: r });
       box.checked = current.includes(r);
@@ -1246,7 +1250,7 @@ window.Maity = window.Maity || {};
     // Added beside the others, so that what was ticked or typed meanwhile stays. A failed read
     // is said in the hint line: else a custom role missing from the list looks like none offered.
     M.api.get(ctx.base + "/roles").then((r) => {
-      ((r && r.custom) || []).filter((x) => OUTSIDE_BASES.includes(x.base)).map((x) => x.name)
+      ((r && r.custom) || []).filter((x) => OUTSIDE_BASES.includes(x.base) && !M.trust.ROLES.includes(x.name)).map((x) => x.name)
         .filter((name) => !offered.includes(name)).forEach((name) => {
           offered.push(name);
           boxes.push(h("input", { type: "checkbox", id: "outside-role-" + name, value: name }));

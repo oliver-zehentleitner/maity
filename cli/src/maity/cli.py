@@ -42,8 +42,7 @@ from maity import (
     textcheck,
     versioninfo,
 )
-from maity.runner import commands as runner_commands
-from maity.runner import config
+from maity.runner import internal as runner_commands
 from maity.stamp import parse_stamp
 from maity.stamp import stamp as format_stamp
 
@@ -6818,6 +6817,8 @@ def _main(argv: Sequence[str] | None = None) -> int:
         # global option (`maity -- runner …`, `maity --for x runner …`). Nothing runs.
         _err("`maity runner` is taken only as the first argument: nothing may come before `runner`")
         return EXIT_USAGE
+    if args.command == "runner" and isinstance(getattr(args, "rest", None), list):
+        extra = []  # a moved operator command: its arguments only get the line naming the package
     if extra and getattr(args, "handler", None) in _RESTRICTED_HANDLERS:
         # Never repeated: what is left over may be the restricted text itself (§13).
         parser.error(_RESTRICTED_ARGV_HINT)
@@ -6891,10 +6892,9 @@ def _main(argv: Sequence[str] | None = None) -> int:
             return EXIT_MAINTENANCE
         _err(_explain(exc))
         return EXIT_ISOLATED if _isolated(exc) is not None else EXIT_ERROR
-    except config.ConfigError as exc:
-        for problem in exc.problems:
-            _err(problem)
-        return EXIT_ERROR
+    except runner_commands.Moved as exc:
+        _err(str(exc))
+        return exc.code
     except (UsageError, runner_commands.Refused, hub.ForRefused) as exc:
         _err(str(exc))
         return EXIT_USAGE

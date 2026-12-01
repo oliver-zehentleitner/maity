@@ -1,6 +1,6 @@
 """Hands a placement's test cluster and its password to its session (hub/scripts/with_postgres.sh).
 
-`python -I -m maity.runner.pgenv <workspaces root> <password file> <cluster dir> -- <command> …`:
+`python -I -m maity_runner.pgenv <workspaces root> <password file> <cluster dir> -- <command> …`:
 the runner starts the session's command through it, with its own interpreter. It is no `maity`
 subcommand: an agent's `maity` runs outside its sandbox, and this starts any command and reads a
 password (the review of #2032). An ssh host's sessions therefore get no test cluster yet.
@@ -25,7 +25,7 @@ import os
 import sys
 from collections.abc import Sequence
 
-from . import scratchop
+from maity.runner import scratchop
 
 PASSWORD = "MAITY_PG_PASSWORD"  # noqa: S105 - the variable's name, not a password
 PG_DIR = "MAITY_PG_DIR"

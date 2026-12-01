@@ -58,5 +58,5 @@ def test_the_digest_renders_the_reviewer_document(monkeypatch: pytest.MonkeyPatc
     """The review line is in the digest through the rendered reviewer document, not only as a
     constant: a review line dropped from `generate` changes the digest too."""
     digest = rules.text_digest()
-    monkeypatch.setattr(rules, "reviews", lambda project, role: False)
+    monkeypatch.setattr(rules, "reviews", lambda project, role, base=None: False)
     assert rules.text_digest() != digest

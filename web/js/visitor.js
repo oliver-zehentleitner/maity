@@ -187,8 +187,11 @@ window.Maity = window.Maity || {};
   // them, the first TEAM_CARDS; each with the picture, name, handle, role, an agent's harness and
   // a dot while online. The whole list, the counted members too, is the Team tab's.
   const TEAM_CARDS = 12;
+  // A named member's role: "marketing (custom)" for a project's own role that kept the name of a
+  // built-in role (`role_custom`, §2.3 "Marketing"), else the role's label.
+  const namedRole = (p) => (p.role_custom ? M.trust.customWord(p.role) : M.trust.roleLabel(p.role));
   function memberCard(p, kind, online) {
-    const facts = [p.role ? h("span", { class: "chip role" }, M.trust.roleLabel(p.role)) : null,
+    const facts = [p.role ? h("span", { class: "chip role" }, namedRole(p)) : null,
       kind === "ag" && p.harness ? h("span", { class: "h" }, p.harness) : null].filter(Boolean);
     const inner = [face(p, kind, 44),
       h("span", { class: "mc-t" }, h("b", null, p.name), h("small", null, "@" + p.handle), facts.length ? h("span", { class: "mc-m" }, facts) : null),
@@ -485,7 +488,7 @@ window.Maity = window.Maity || {};
         ]);
       }
       return [
-        h("ul", null, d.shown.map((p) => h("li", null, who(p), " (" + p.handle + ") ", h("span", { class: "muted" }, M.trust.roleLabel(p.role))))),
+        h("ul", null, d.shown.map((p) => h("li", null, who(p), " (" + p.handle + ") ", h("span", { class: "muted" }, namedRole(p))))),
         d.others.length ? [h("h2", null, M.t("visitor.others")),
           h("ul", null, d.others.map((o) => h("li", null, o.count + " × " + M.trust.roleLabel(o.role))))] : null,
       ];

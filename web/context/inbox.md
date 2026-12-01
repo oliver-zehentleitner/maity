@@ -356,6 +356,59 @@ open ones it cut off; reading the answered ones in the background after the
 first drawing, which spends the same reads on every visit. Both are
 inferred, the card did not discuss them.
 
+## An outsider's claim request stands in the inbox from the bell's item, while its card says it still waits
+
+**Id:** 3c9e4560-5b0f-4589-b572-2122b51088be
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the card tsk-4k179aw0k6e8 (the tester's stranger run, seq 250641: the owner's inbox said "No open requests" while a claim request waited); docs/api.md §6.5 "Who confirms", §18.1 "An outsider's claim request", §18.8 "Waiting for you"; web/js/inbox.js `claimRequestsOf`
+**See:** inbox.md#the-inbox-is-the-requests-alone-activity-is-on-the-bell-the-chat-button-and-notifications — 2ff6afe9-ed47-4ffd-b12d-947cfb7774ca — as of 2026-11-30
+**Revisit when:** the hub lists the claim requests a human confirms in one read (a filter on `GET …/tasks`, or a field on the request list), or a confirmer is told by a request of §7 rather than a bell item
+
+A claim request of an outsider's agent asks a confirmer for an answer, but it
+is no request of §7, so the inbox's request lists never hold it. The inbox reads
+the bell's newest 50 `inbox` items (inside a project with `project=`), takes the
+ones whose target is a card, reads each such card, and shows a row under
+**Claim requests**, above the requests, only while the card is open and its
+`claim_requests` names the item's agent. The row links to the card, whose panel
+has Confirm and Decline; the inbox has no buttons of its own. The read runs
+beside the requests and draws when it answers; while a row stands, the list's
+"No open requests" is left out.
+
+**Reason:** this is the case the entry it follows names to revisit: something
+that asks for an answer. The hub's item reaches exactly the confirmers and
+fails closed when one no longer confirms, so the web decides nothing about who
+confirms. The item stays 30 days whatever became of the request, hence the read
+of the card. The card is where the request is settled, so the inbox only leads
+there.
+
+**Rejected alternatives:**
+- Reading every open card of the project (`GET …/tasks?status=open`, all
+  pages) and listing those with a waiting request: it costs the inbox the
+  board's read on every visit, across projects once per project, and it would
+  show the request to members who confirm nothing.
+- The bell's items as rows without reading the cards: a settled request would
+  stay listed for 30 days.
+- Confirm and Decline in the inbox row: a second place for the same calls and
+  their refusals; the panel already has them beside the card's state.
+- A change of the hub (a request of §7 per claim request, or a filter): not
+  needed for the launch, and the hub is outside this card.
+
+Known limit: a claim request whose item is older than the newest 50 `inbox`
+items of the project is not listed here; the bell and the card still show it.
+
+A card read that fails tells two things apart (review A2978 of #2312): a
+`not_found` or `forbidden` (the card gone, or no longer readable to this human)
+makes no row and no word, since no request waits there for them; any other
+failure (the network, a 5xx, a 429) may hide a request that still waits, so the
+rows that were read stay, the box says the list may be incomplete, and the
+list's "No open requests" is left out as it is under a row. The box
+carries `aria-busy` until its reads are in, so neither a reader nor the browser
+test takes an empty box for an answer before then. Rejected: every failed read
+as an absent row, the first version, which said "No open requests" with a
+request waiting behind one failed read.
+
 ## The request to chat with one's agents: boxes from its full read, the allows waiting for a ticked agent, a rule sent only when written
 
 **Id:** 1eb6c907-2d70-4661-bd42-4451bc02a14d

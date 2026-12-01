@@ -53,8 +53,8 @@ smoke-run:
 	$(NODE) tools/notifications-stream.js .
 	$(NODE) tools/landing-js.js
 
-# The Runners view's starter configurations through `maity runner check`;
-# needs node, bash and maity (Python 3.11+) from cli/.
+# The Runners view's starter configurations through `maity-runner check`;
+# needs node, bash and maity-runner (Python 3.11+) from cli/runner/.
 starter-configs:
 	$(PYTHON) tools/starter_configs.py
 

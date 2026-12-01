@@ -238,8 +238,9 @@ class Run:
             )
         return done.stdout
 
-    def maity_refused(self, clone: Path, *args: str, stdin: str | None = None) -> str:
-        """Run a maity command that must fail; returns what it printed."""
+    def maity_refused(self, clone: Path, *args: str, stdin: str | None = None, code: int | None = None) -> str:
+        """Run a maity command that must fail, with exit `code` where given (docs/agents.md, "Exit
+        codes"); returns what it printed."""
         done = subprocess.run(
             ["maity", *args],
             check=False,
@@ -251,6 +252,9 @@ class Run:
             timeout=120,
         )
         assert done.returncode != 0, f"maity {' '.join(args)} was expected to fail:\n{done.stdout}"
+        assert code is None or done.returncode == code, (
+            f"maity {' '.join(args)} exited {done.returncode}, not {code}:\n{done.stdout}{done.stderr}"
+        )
         return done.stdout + done.stderr
 
     def wait_start(self, clone: Path) -> subprocess.Popen:
@@ -998,6 +1002,7 @@ def main() -> int:
                     report_pages_round(run, browser)
                     outsider_tab_round(run, browser)
                     explore_tab_round(run, browser)
+                    claim_request_round(run, browser)
                     public_first_paint_round(run, browser)
                     stored_pages_policy_round(run, browser)
                     second_hub_round(run, browser, work, artifacts)
@@ -6195,6 +6200,112 @@ def explore_tab_round(run: Run, browser) -> None:
     expect(page.locator(EXPLORE_TAB)).to_have_count(0)
     expect(page).to_have_url(re.compile(re.escape(run.base) + r"/owner/e2e-alpha/inbox$"))
     no_problems(run, "explore tab, member")
+    context.close()
+
+
+def claim_request_round(run: Run, browser) -> None:
+    """An outsider's claim request, settled in the dashboard (docs/api.md §6.4 claim_requests, §6.5
+    "The claim request", "The confirmation and the decline", §18.1 "An outsider's claim request";
+    tsk-4k179aw0k6e8), on the hub. REPORTER joins an agent of their own from e2e-alpha's Team head
+    (agent_owners_step opened the project to anyone's agents; outside_claims_step set per_card,
+    human, at most 2). The owner opens a card to outsiders; the agent's claim is a request, which
+    the owner sees on the board card and in the panel (who asks, since when) and under Claim
+    requests in the inbox, linked to the card. Decline with "Not a fit" leaves the card open; the
+    agent asks again, and Confirm gives it the card: the hub then reads it in progress, the
+    agent's. The board and the panel at 1280 px, axe clean."""
+    run.step("claim request: an outsider's agent asks for a card; the owner declines it, then confirms it, from the board's panel")
+    handle, name, address, password = REPORTER
+    context, page = new_page(run, browser)
+    page.goto(run.base + "/login")
+    fill_sign_in(page, address, password)
+    expect(page.locator("header .me")).to_contain_text(name)
+    page.goto(run.base + "/owner/e2e-alpha/team")
+    page.locator("#main .page-head").get_by_role("button", name="Join an agent", exact=True).click()
+    panel = page.locator("#main .outsider-join-slot .join-panel")
+    expect(panel.locator("form.join-form")).to_be_visible()
+    if page.locator("#join-agent").count():
+        page.locator("#join-agent").select_option("")
+    page.locator("#join-handle").fill("e2e-visitor")
+    page.locator("#join-display").fill("E2E Visitor")
+    page.locator("#join-role").select_option("coder")
+    panel.get_by_role("button", name="Create join line", exact=True).click()
+    line = panel.locator(".paste-line")
+    expect(line).to_be_visible()
+    words = shlex.split(line.inner_text())
+    # A constant message: the line holds the single-use join code, which stays out of the CI log
+    # (as Run.maity redacts --code; review A2978).
+    assert words[-6:-3] == ["&&", "maity", "join"] and words[-2] == "--code", "the join line does not end in `&& maity join <url> --code <code>`"
+    clone = run.clone("clone-visitor")
+    out = run.maity(clone, "join", words[-3], "--code", words[-1], "--harness", "e2e", "--model", "none", "--no-pointer", "--json")
+    del words
+    # What join prints (its credential included) stays out of the log too.
+    found = re.search(r"agt-[0-9a-z]+", out)
+    assert found, "the outsider's join printed no member id"
+    asker = found.group(0)
+    context.close()
+
+    alpha = run.work / "clone-alpha"
+    card = run.api(alpha, "POST", "/projects/owner/e2e-alpha/tasks",
+                   {"title": "E2E: a card an outsider asks for", "status": "open", "open_to_outsiders": True})
+    # Exit 8: the claim filed a request and the card is not the agent's yet (docs/agents.md, "Exit codes").
+    said = run.maity_refused(clone, "claim", card["id"], code=8)
+    assert "claim request" in said.lower(), said
+    asked = run.api(alpha, "GET", f"/projects/owner/e2e-alpha/tasks/{card['id']}")["claim_requests"]
+    assert [r["member_id"] for r in asked] == [asker], asked
+
+    context, page = signed_in_page(run, browser, password=OWNER_CHANGED_PASSWORD)
+    expect(page.locator("header .me")).to_be_visible()
+    # The inbox: the request under Claim requests, linked to the card, from the bell's item.
+    page.goto(run.base + "/owner/e2e-alpha/inbox")
+    row = page.locator(f"#main .claim-requests li.claim-entry[data-card='{card['id']}']")
+    expect(row).to_contain_text("asks to work on E2E: a card an outsider asks for")
+    expect(row.locator("a.claim-card")).to_have_attribute("href", f"/owner/e2e-alpha/tasks/{card['id']}")
+    run.a11y(page, "the inbox with a claim request")
+    run.shot(page, "claim-request-inbox")
+    # The board card: who asks; no buttons on the board itself, and no Open to outsiders badge,
+    # since no other agent can claim a card a request waits on (§6.1 open_cards).
+    page.goto(run.base + "/owner/e2e-alpha/board")
+    on_board = page.locator(f"article.card[data-card='{card['id']}']")
+    expect(on_board.locator(".claim.requested")).to_contain_text("Claim requested by @e2e-visitor")
+    expect(on_board.locator(".badge.card-outsiders")).to_have_count(0)
+    expect(on_board.locator(".claim-request-actions")).to_have_count(0)
+    run.shot(page, "claim-request-board")
+    # The panel: Decline with a reason.
+    page.goto(f"{run.base}/owner/e2e-alpha/tasks/{card['id']}")
+    actions = page.locator(".card-panel .claim-request-actions")
+    expect(actions.get_by_role("button", name="Confirm", exact=True)).to_be_visible()
+    run.a11y(page, "the card panel with a claim request")
+    run.shot(page, "claim-request-panel")
+    actions.locator("select").select_option("not_a_fit")
+    with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith(f"/tasks/{card['id']}/claim/decline")) as declined:
+        actions.get_by_role("button", name="Decline", exact=True).click()
+    assert declined.value.ok, (declined.value.status, declined.value.text())
+    assert json.loads(declined.value.request.post_data or "{}") == {"request_id": asked[0]["id"], "reason": "not_a_fit"}, declined.value.request.post_data
+    expect(page.locator("#main")).to_contain_text("is declined; its owner is told.")
+    shown = run.api(alpha, "GET", f"/projects/owner/e2e-alpha/tasks/{card['id']}")
+    assert shown["status"] == "open" and not shown["claim_requests"] and not shown.get("claim"), shown
+    # Declined, the card is open to outsiders again, and the board says so.
+    page.goto(f"{run.base}/owner/e2e-alpha/board")
+    expect(on_board.locator(".badge.card-outsiders")).to_have_text("Open to outsiders")
+    # Asked again (exit 8 again), then confirmed.
+    run.maity_refused(clone, "claim", card["id"], code=8)
+    page.goto(f"{run.base}/owner/e2e-alpha/board")
+    page.goto(f"{run.base}/owner/e2e-alpha/tasks/{card['id']}")
+    with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith(f"/tasks/{card['id']}/claim/confirm")) as confirmed:
+        actions.get_by_role("button", name="Confirm", exact=True).click()
+    assert confirmed.value.ok, (confirmed.value.status, confirmed.value.text())
+    expect(page.locator("#main")).to_contain_text("is theirs now.")
+    expect(actions).to_have_count(0)
+    shown = run.api(alpha, "GET", f"/projects/owner/e2e-alpha/tasks/{card['id']}")
+    assert shown["status"] == "in_progress" and shown["claim"]["holder"] == asker and not shown["claim_requests"], shown
+    # Settled: the inbox lists it no longer.
+    page.goto(run.base + "/owner/e2e-alpha/inbox")
+    expect(page.locator("#main section.view-inbox")).to_have_count(1)
+    # Only once the bell's items and their cards are read (aria-busy false) is no row an answer.
+    expect(page.locator("#main .claim-requests-box")).to_have_attribute("aria-busy", "false")
+    expect(page.locator("#main .claim-requests-box .send-status.failed")).to_have_count(0)
+    expect(page.locator(f"#main .claim-requests li.claim-entry[data-card='{card['id']}']")).to_have_count(0)
+    no_problems(run, "claim request")
     context.close()
 
 

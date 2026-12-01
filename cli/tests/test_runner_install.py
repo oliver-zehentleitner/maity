@@ -1,4 +1,4 @@
-"""`maity runner install` / `uninstall` against a fake host: no root, no systemd."""
+"""`maity-runner install` / `uninstall` against a fake host: no root, no systemd."""
 
 from __future__ import annotations
 
@@ -14,9 +14,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from maity_runner import asuser, commands, install
+from maity_runner import cli as runner_cli
 
-from maity import cli, state
-from maity.runner import asuser, commands, install
+from maity import state
 
 URL = "https://hub.example.org/r/tok-abc"
 
@@ -51,7 +52,7 @@ class FakeHost(install.Host):
         self.users: dict[str, install.User] = {}
         self.failing: set[str] = set()
         self.chowned: list[str] = []
-        self.maity_words = ["/opt/pipx/venvs/maity/bin/python", "-I", "-m", "maity"]
+        self.runner_words = ["/opt/pipx/venvs/maity-runner/bin/python", "-I", "-m", "maity_runner"]
         self.os = os
         self.uid = uid
         self.missing = missing
@@ -74,8 +75,8 @@ class FakeHost(install.Host):
     def fchown(self, fd: int, uid: int, gid: int) -> None:
         self.chowned.append(os.readlink(f"/proc/self/fd/{fd}"))
 
-    def maity(self) -> list[str]:
-        return list(self.maity_words)
+    def runner(self) -> list[str]:
+        return list(self.runner_words)
 
     def run(self, argv: Sequence[str], stdin: str | None = None) -> int:
         argv = list(argv)
@@ -121,14 +122,14 @@ def test_install_on_a_fresh_machine_does_every_step_in_order(tmp_path: Path) -> 
     run = host.commands()
     assert run[0].startswith("useradd --system --create-home --home-dir /var/lib/maity-runner")
     as_user = "runuser -u maity-runner -- env HOME=/var/lib/maity-runner "
-    maity = "/opt/pipx/venvs/maity/bin/python -I -m maity"
+    runner = "/opt/pipx/venvs/maity-runner/bin/python -I -m maity_runner"
     assert run[1:] == [
-        f"{as_user}{maity} --version",
+        f"{as_user}{runner} --version",
         "runuser -u maity-runner -- test -r /etc/maity-runner/runner.toml",
-        f"{as_user}{maity} runner pair {URL} --code-file - --config /etc/maity-runner/runner.toml",
+        f"{as_user}{runner} pair {URL} --code-file - --config /etc/maity-runner/runner.toml",
         "systemctl daemon-reload",
         "systemctl enable --now maity-runner",
-        f"{as_user}{maity} runner check --config /etc/maity-runner/runner.toml",
+        f"{as_user}{runner} check --config /etc/maity-runner/runner.toml",
     ]
     # The code goes to pair on stdin, never on a command line.
     assert host.calls[3][1] == "K3PF-9QZD-1MWA"
@@ -137,16 +138,16 @@ def test_install_on_a_fresh_machine_does_every_step_in_order(tmp_path: Path) -> 
         assert (host.path(directory).stat().st_mode & 0o777) == 0o700
 
 
-def test_the_unit_starts_the_maity_that_ran_install(tmp_path: Path) -> None:
+def test_the_unit_starts_the_maity_runner_that_ran_install(tmp_path: Path) -> None:
     host = FakeHost(tmp_path)
     complete_config(host)
     install.cmd_install(args(), host)
     unit = host.path(install.UNIT_PATH).read_text()
     assert (
-        'ExecStart="/opt/pipx/venvs/maity/bin/python" "-I" "-m" "maity" "runner" "serve" '
+        'ExecStart="/opt/pipx/venvs/maity-runner/bin/python" "-I" "-m" "maity_runner" "serve" '
         '"--config" "/etc/maity-runner/runner.toml"\n' in unit
     )
-    assert "/usr/local/bin/maity runner serve" not in unit.split("[Unit]")[1]
+    assert "/usr/local/bin/maity-runner serve" not in unit.split("[Unit]")[1]
     assert "KillMode=process" in unit and "RestartPreventExitStatus=78" in unit
     assert "User=maity-runner" in unit
     # ProtectSystem=strict leaves /tmp read-only unless named: harnesses write there.
@@ -180,7 +181,7 @@ def test_an_incomplete_configuration_enables_but_does_not_start(
         "/var/lib/maity-runner/.local/share/maity-runner/tools/<tool>/versions/<version>/",
         "sh -c 'cd && exec <that>/bin/claude'",
         "cd / && sudo -u maity-runner -H gh auth login",
-        "4. cd / && sudo -u maity-runner -H maity runner check --config "
+        "4. cd / && sudo -u maity-runner -H maity-runner check --config "
         "/etc/maity-runner/runner.toml",
         'docs/runners.md, "As a service on Linux"',
     ]
@@ -231,7 +232,7 @@ def test_a_second_install_skips_what_is_done_and_needs_no_code(tmp_path: Path) -
 @pytest.mark.parametrize(
     ("kw", "said"),
     [
-        ({"os": "darwin"}, "Linux only; elsewhere, macOS included, run `maity runner serve`"),
+        ({"os": "darwin"}, "Linux only; elsewhere, macOS included, run `maity-runner serve`"),
         ({"uid": 1000}, "run it with sudo"),
         ({"missing": frozenset({"systemctl"})}, "systemd is not running"),
         ({"missing": frozenset({"tmux"})}, "`tmux` is not installed"),
@@ -280,7 +281,7 @@ def test_uninstall_keeps_state_and_user(tmp_path: Path) -> None:
     assert install.cmd_uninstall(args(), host) == 0
     run = host.commands()
     assert run[0] == "systemctl disable --now maity-runner"
-    assert "runner stop-all --config /etc/maity-runner/runner.toml" in run[1]
+    assert "maity_runner stop-all --config /etc/maity-runner/runner.toml" in run[1]
     assert run[2] == "systemctl daemon-reload"
     assert not host.path(install.UNIT_PATH).exists()
     assert state.has_credential(host.path(install.STATE_DIR))
@@ -311,26 +312,26 @@ def test_the_cli_maps_a_refusal_to_exit_2(
     monkeypatch.setattr(install.Host, "euid", lambda self: 1000)
     monkeypatch.setattr(install.Host, "platform", lambda self: "linux")
     monkeypatch.setattr(install.Host, "systemd_running", lambda self: True)
-    assert cli.main(["runner", "install", URL, "--code", "X"]) == 2
+    assert runner_cli.main(["install", URL, "--code", "X"]) == 2
     assert "sudo" in capsys.readouterr().err
 
 
 def test_the_unit_quotes_every_word(tmp_path: Path) -> None:
     host = FakeHost(tmp_path)
-    host.maity_words = ['/opt/my tools/100%/$HOME/py\\th"on', "-I", "-m", "maity"]
+    host.runner_words = ['/opt/my tools/100%/$HOME/py\\th"on', "-I", "-m", "maity_runner"]
     install.cmd_install(args(), host)
     line = next(
         x for x in host.path(install.UNIT_PATH).read_text().splitlines() if x.startswith("Exec")
     )
     assert line == (
-        'ExecStart="/opt/my tools/100%%/$$HOME/py\\\\th\\"on" "-I" "-m" "maity" "runner" '
+        'ExecStart="/opt/my tools/100%%/$$HOME/py\\\\th\\"on" "-I" "-m" "maity_runner" '
         '"serve" "--config" "/etc/maity-runner/runner.toml"'
     )
 
 
 def test_a_control_character_in_a_path_is_refused_before_any_change(tmp_path: Path) -> None:
     host = FakeHost(tmp_path)
-    host.maity_words = ["/opt/py\nExecStartPre=/bin/evil", "-I", "-m", "maity"]
+    host.runner_words = ["/opt/py\nExecStartPre=/bin/evil", "-I", "-m", "maity_runner"]
     with pytest.raises(install.Refused, match="control character"):
         install.cmd_install(args(), host)
     assert host.calls == []
@@ -747,12 +748,14 @@ def test_the_cli_imports_without_pwd_and_without_posix_open_flags() -> None:
         "import os, sys\n"
         "sys.modules['pwd'] = None\n"
         "del os.O_NOFOLLOW, os.O_DIRECTORY\n"
-        "import maity.cli, maity.runner.install\n"
+        "import maity.cli, maity_runner.install\n"
         "print('imported')\n"
     )
-    src = str(Path(install.__file__).parents[2])
+    import maity
+
+    paths = [str(Path(install.__file__).parents[2]), str(Path(maity.__file__).parents[1])]
     done = subprocess.run(
-        [sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {src!r})\n{probe}"],
+        [sys.executable, "-I", "-c", f"import sys; sys.path[:0] = {paths!r}\n{probe}"],
         capture_output=True,
         text=True,
         check=False,
@@ -764,7 +767,7 @@ def test_the_cli_imports_without_pwd_and_without_posix_open_flags() -> None:
 def test_install_and_uninstall_take_no_config_path() -> None:
     for argv in (["install", URL, "--code", "X"], ["uninstall"]):
         with pytest.raises(SystemExit):
-            cli.main(["runner", *argv, "--config", "/etc/runners/main.toml"])
+            runner_cli.main([*argv, "--config", "/etc/runners/main.toml"])
 
 
 @pytest.mark.parametrize("failing", ["disable", "stop-all"])
@@ -965,7 +968,7 @@ def test_the_configuration_is_read_only_through_its_checked_descriptor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """install and uninstall parse the text `_read_root` checked, never the path again."""
-    from maity.runner import config
+    from maity_runner import config
 
     def by_name(path: Path) -> None:
         raise AssertionError(f"read by name: {path}")
@@ -975,3 +978,196 @@ def test_the_configuration_is_read_only_through_its_checked_descriptor(
     complete_config(host)
     assert install.cmd_install(args(), host) == 0
     assert install.cmd_uninstall(args(purge=True), host) == 0
+
+
+# --- a unit from before the runner was its own package ---------------------------------------
+
+PRESPLIT_WRITTEN = (
+    'ExecStart="/opt/pipx/venvs/maity/bin/python" "-I" "-m" "maity" "runner" "serve" '
+    '"--config" "/etc/maity-runner/runner.toml"'
+)
+PRESPLIT_SHIPPED = (
+    "ExecStart=/usr/local/bin/maity runner serve --config /etc/maity-runner/runner.toml"
+)
+
+
+def _installed_presplit(tmp_path: Path, exec_line: str) -> tuple[FakeHost, str]:
+    """A host install set up before the split: today's unit with the old ExecStart, the old
+    header comments (comments do not count), and a complete configuration of the operator's."""
+    host = FakeHost(tmp_path)
+    complete_config(host)
+    install.cmd_install(args(), host)
+    unit = host.path(install.UNIT_PATH).read_text()
+    old = (
+        "\n".join(
+            exec_line if line.startswith("ExecStart=") else line.replace("maity-runner unit", "x")
+            for line in unit.splitlines()
+        )
+        + "\n"
+    )
+    host.path(install.UNIT_PATH).write_text(old)
+    host.path(install.CONFIG).write_text(COMPLETE + "# the operator's own\n")
+    host.calls.clear()
+    return host, unit
+
+
+@pytest.mark.parametrize("exec_line", [PRESPLIT_WRITTEN, PRESPLIT_SHIPPED])
+def test_install_rewrites_its_own_unit_from_before_the_split(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], exec_line: str
+) -> None:
+    host, unit = _installed_presplit(tmp_path, exec_line)
+    capsys.readouterr()
+    assert install.cmd_install(args(code=None), host) == 0
+    assert host.path(install.UNIT_PATH).read_text() == unit
+    assert host.path(install.CONFIG).read_text() == COMPLETE + "# the operator's own\n"
+    err = capsys.readouterr().err
+    assert f"updated {install.UNIT_PATH}" in err and "maity runner serve" in err
+    assert "systemctl daemon-reload" in host.commands()
+
+
+@pytest.mark.parametrize("force", [False, True])
+@pytest.mark.parametrize("starter", [False, True])
+@pytest.mark.parametrize("exec_line", [PRESPLIT_WRITTEN, PRESPLIT_SHIPPED])
+def test_the_upgrade_from_before_the_split_never_writes_the_configuration(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    exec_line: str,
+    starter: bool,
+    force: bool,
+) -> None:
+    """A2981: the unit's upgrade leaves the configuration exactly as it is, its bytes, mode,
+    inode and mtime, with --force or without: the operator's own file, and install's starter
+    file with a mode the operator narrowed (0640). The writer of a fresh install would have
+    replaced either with a 0644 file, and --force would have written the starter bytes."""
+    from maity.hub import hub_base
+
+    host, unit = _installed_presplit(tmp_path, exec_line)
+    config_path = host.path(install.CONFIG)
+    text = install.starter_config(hub_base(URL)) if starter else COMPLETE + "# the operator's\n"
+    config_path.write_text(text)
+    config_path.chmod(0o640)
+    before = config_path.stat()
+    capsys.readouterr()
+    assert install.cmd_install(args(code=None, force=force), host) == 0
+    after = config_path.stat()
+    assert config_path.read_text() == text
+    assert (after.st_ino, stat.S_IMODE(after.st_mode)) == (before.st_ino, 0o640)
+    assert after.st_mtime_ns == before.st_mtime_ns
+    assert host.path(install.UNIT_PATH).read_text() == unit
+    err = capsys.readouterr().err
+    assert f"kept   {install.CONFIG}" in err and f"updated {install.UNIT_PATH}" in err
+
+
+def test_force_on_a_current_unit_still_rewrites_the_configuration(tmp_path: Path) -> None:
+    """--force outside the upgrade from before the split is unchanged: it writes install's own
+    configuration over the operator's, as a fresh install would."""
+    from maity.hub import hub_base
+
+    host = FakeHost(tmp_path)
+    complete_config(host)
+    install.cmd_install(args(), host)
+    host.path(install.CONFIG).write_text(COMPLETE + "# the operator's\n")
+    assert install.cmd_install(args(code=None, force=True), host) == 0
+    assert host.path(install.CONFIG).read_text() == install.starter_config(hub_base(URL))
+
+
+def test_force_on_a_hand_made_presplit_unit_rewrites_it_as_before(tmp_path: Path) -> None:
+    """A pre-split unit that is not install's own is refused without --force; with it, --force
+    rewrites the unit (and the configuration) as it always did."""
+    host, unit = _installed_presplit(tmp_path, PRESPLIT_SHIPPED)
+    edited = host.path(install.UNIT_PATH).read_text().replace("NoNewPrivileges=yes\n", "")
+    host.path(install.UNIT_PATH).write_text(edited)
+    assert install.cmd_install(args(code=None, force=True), host) == 0
+    assert host.path(install.UNIT_PATH).read_text() == unit
+
+
+def test_a_wrapper_named_like_maity_gets_no_example_line(tmp_path: Path) -> None:
+    """A2981 closure R3: an executable whose name only ends in `maity` (a wrapper
+    `/opt/company-maity`) is not `maity`; the refusal gives the guidance alone, never a line
+    that names `/opt/company-maity-runner`."""
+    host, _unit = _installed_presplit(tmp_path, PRESPLIT_SHIPPED)
+    own = "ExecStart=/opt/company-maity runner serve"
+    edited = host.path(install.UNIT_PATH).read_text().replace(PRESPLIT_SHIPPED, own)
+    host.path(install.UNIT_PATH).write_text(edited)
+    with pytest.raises(install.Refused, match="not the unit install wrote") as refused:
+        install.cmd_install(args(code=None), host)
+    said = str(refused.value)
+    assert "keep your arguments" in said
+    assert "here `" not in said and "company-maity-runner" not in said
+    assert host.calls == []
+
+
+def test_the_suggested_line_swaps_only_the_command(tmp_path: Path) -> None:
+    """A2981 closure: the words `maity runner serve` in an argument (a path) are the unit's
+    own and stay as they are; only the command in the command position is swapped."""
+    host, _unit = _installed_presplit(tmp_path, PRESPLIT_SHIPPED)
+    own = (
+        "ExecStart=/opt/bin/maity runner serve --config " '"/srv/maity runner serve/settings.toml"'
+    )
+    edited = host.path(install.UNIT_PATH).read_text().replace(PRESPLIT_SHIPPED, own)
+    host.path(install.UNIT_PATH).write_text(edited)
+    with pytest.raises(install.Refused, match="not the unit install wrote") as refused:
+        install.cmd_install(args(code=None), host)
+    said = str(refused.value)
+    assert (
+        "here `ExecStart=/opt/bin/maity-runner serve --config "
+        '"/srv/maity runner serve/settings.toml"`'
+    ) in said
+    assert host.calls == []
+
+
+def test_a_presplit_unit_edited_by_hand_is_refused_before_any_change(
+    tmp_path: Path,
+) -> None:
+    host, unit = _installed_presplit(tmp_path, PRESPLIT_WRITTEN)
+    edited = host.path(install.UNIT_PATH).read_text().replace("NoNewPrivileges=yes\n", "")
+    host.path(install.UNIT_PATH).write_text(edited)
+    with pytest.raises(install.Refused, match="not the unit install wrote") as refused:
+        install.cmd_install(args(code=None), host)
+    said = str(refused.value)
+    assert "replace `maity runner serve` with `maity-runner serve` and keep your arguments" in said
+    # The quoted interpreter form has no `maity runner serve` to swap: no example line, and
+    # never install's own ExecStart, whose paths are not this unit's.
+    wanted = next(line for line in unit.splitlines() if line.startswith("ExecStart="))
+    assert wanted not in said and "here `" not in said
+    assert host.calls == []
+    assert host.path(install.UNIT_PATH).read_text() == edited
+    assert host.path(install.CONFIG).read_text() == COMPLETE + "# the operator's own\n"
+
+
+def test_a_hand_made_presplit_unit_is_refused_with_its_own_line_swapped(tmp_path: Path) -> None:
+    """A unit of the operator's own (the dry run of PR 2314: a user's pipx path, no --config,
+    another ReadWritePaths) is refused, and the line the refusal suggests is that unit's own
+    ExecStart with only the command swapped: naming install's /etc/maity-runner/runner.toml there
+    would break a service that has no such file."""
+    host, _unit = _installed_presplit(tmp_path, PRESPLIT_SHIPPED)
+    own = "ExecStart=/home/maity-runner/.local/bin/maity runner serve"
+    edited = (
+        host.path(install.UNIT_PATH)
+        .read_text()
+        .replace(PRESPLIT_SHIPPED, own)
+        .replace("ReadWritePaths=/var/lib/maity-runner ", "ReadWritePaths=/home/maity-runner ")
+    )
+    host.path(install.UNIT_PATH).write_text(edited)
+    with pytest.raises(install.Refused, match="not the unit install wrote") as refused:
+        install.cmd_install(args(code=None), host)
+    said = str(refused.value)
+    assert "here `ExecStart=/home/maity-runner/.local/bin/maity-runner serve`" in said
+    assert str(install.CONFIG) not in said
+    assert host.calls == []
+    assert host.path(install.UNIT_PATH).read_text() == edited
+
+
+def test_a_current_unit_that_differs_is_still_kept(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    host = FakeHost(tmp_path)
+    complete_config(host)
+    install.cmd_install(args(), host)
+    own = host.path(install.UNIT_PATH).read_text().replace("RestartSec=10", "RestartSec=30")
+    host.path(install.UNIT_PATH).write_text(own)
+    capsys.readouterr()
+    assert install.cmd_install(args(code=None), host) == 0
+    assert host.path(install.UNIT_PATH).read_text() == own
+    err = capsys.readouterr().err
+    assert "kept" in err and "updated" not in err

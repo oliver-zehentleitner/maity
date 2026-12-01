@@ -6,8 +6,9 @@ import time
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
+from maity_runner import keeper, scratch, serve, supervisor, watch
+
 from maity import cli, hub, stamp
-from maity.runner import keeper, scratch, serve, supervisor, watch
 
 T0 = int(datetime(2026, 11, 20, 20, 26, tzinfo=UTC).timestamp())
 WIRE = "2026-11-20T20:26:00Z"

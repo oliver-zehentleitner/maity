@@ -3070,7 +3070,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const srOwnRoles = srForm() ? byId("join-role").querySelectorAll("option").map((o) => o.getAttribute("value") + ":" + text(o)) : [];
   if (srForm()) { byId("join-role").value = "popelwerfer"; byId("join-role").dispatch("change"); }
   // The steward is the join form's too (§2.3 "The steward"), after the expert, hidden under memory provider none.
-  expect(srOwnRoles.length === 14 && srOwnRoles.slice(-2).join("|") === "popelwerfer:popelwerfer (permissions of Coder)|deployer:deployer (permissions of Ops)"
+  expect(srOwnRoles.length === 15 && srOwnRoles.indexOf("marketing:Marketing") === srOwnRoles.indexOf("writer:Writer") + 1 && srOwnRoles.slice(-2).join("|") === "popelwerfer:popelwerfer (permissions of Coder)|deployer:deployer (permissions of Ops)"
     && srOwnRoles.indexOf("steward:Steward") === srOwnRoles.indexOf("expert:Expert") + 1
     && text(byId("join-role-help")) === "throws popels",
     "placements: a new profile's role offers the project's own roles after the built-in ones, with their base and description " + JSON.stringify(srOwnRoles));
@@ -3903,9 +3903,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "trust: a proxy never governs; an admin reviewer does; a guest reviewer reviews nothing");
   // Every role of §2.3, once, with its label and help; a security team holds the scopes of its base.
   const rlT = win.Maity.trust;
-  expect(rlT.ROLES.join() === "coder,reviewer,tester,designer,writer,ops,proxy,manager,red-team,blue-team,purple-team,expert,steward"
+  expect(rlT.ROLES.join() === "coder,reviewer,tester,designer,writer,marketing,ops,proxy,manager,red-team,blue-team,purple-team,expert,steward"
     && rlT.roleLabel("red-team") === "Red team" && rlT.roleLabel("manager") === "Manager" && rlT.ROLES.every((r) => rlT.roleHelp(r).length > 10)
-    && rlT.MEMBER_ROLES.join() === "coder,reviewer,tester,designer,writer,manager,red-team,blue-team,purple-team,expert,steward"
+    && rlT.MEMBER_ROLES.join() === "coder,reviewer,tester,designer,writer,marketing,manager,red-team,blue-team,purple-team,expert,steward"
     && !rlT.NEEDS_ROLES.includes("expert") && rlT.tokenWords("role:expert") === "every expert"
     && !rlT.NEEDS_ROLES.includes("steward") && rlT.tokenWords("role:steward") === "every steward" && rlT.roleLabel("steward") === "Steward",
     "roles: the dashboard's one list holds every role of §2.3 with a label and a help text; a member's own agent gets all but ops and proxy");
@@ -3913,6 +3913,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(rlT.offered({ project: { memory: { provider: "none" } } }, rlT.ROLES).join() === rlT.ROLES.filter((r) => r !== "steward").join()
     && rlT.offered({ project: { memory: { provider: "keep-the-why" } } }, rlT.ROLES).includes("steward"),
     "roles: the steward is offered only where the project has a memory provider");
+  // Marketing (§2.3 "Marketing"): a built-in role after writer, a card may need it; a project role
+  // that kept its name reads "marketing (custom)" by its role_base, and the built-in one does not.
+  const keptMk = { trust: "member", role: "marketing", role_base: "coder" };
+  const builtMk = { trust: "member", role: "marketing", role_base: "marketing" };
+  expect(rlT.roleLabel("marketing") === "Marketing" && rlT.NEEDS_ROLES.includes("marketing")
+    && rlT.tokenWords("role:marketing") === "every marketing member"
+    && rlT.keptCustom(keptMk) && !rlT.keptCustom(builtMk) && !rlT.keptCustom({ role: "legal", role_base: "coder" })
+    && rlT.words(keptMk) === "member · marketing (custom)" && rlT.words(builtMk) === "member · marketing",
+    "roles: marketing is built in after writer; a project role that kept the name reads as custom");
+  {
+    const sel = win.Maity.dom.h("select", { id: "smoke-kept-marketing" });
+    rlT.fillRoles(sel, ["writer", "marketing"], rlT.currentValue(keptMk), "writer", [], keptMk);
+    const opts = sel.querySelectorAll("option");
+    expect(opts.length === 3 && opts[1].getAttribute("value") === "kept:marketing" && opts[1].textContent === "marketing (custom)"
+      && opts[2].getAttribute("value") === "marketing" && opts[2].textContent === "Marketing" && sel.value === "kept:marketing"
+      && rlT.currentValue(builtMk) === "marketing" && !rlT.isKeptValue("marketing"),
+      "roles: the picker of a member who holds the kept project role marketing keeps it by a value of its own, the built-in one beside it");
+  }
   expect(rlT.tests({ trust: "member", role: "red-team" }) && !rlT.reviews({ trust: "member", role: "red-team" })
     && rlT.reviews({ trust: "member", role: "purple-team" }) && rlT.releases({ trust: "member", role: "purple-team" })
     && !rlT.tests({ trust: "member", role: "blue-team" }) && !rlT.reviews({ trust: "member", role: "blue-team" }),
@@ -5270,7 +5288,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(byoButton() && !byoButton().disabled && /^\d+ of 10 agents of yours$/.test(text(byoNote())), "own agents: below the limit, Add my agent is on");
   await joinAny(); await tick();
   expect(byId("join-trust") && byId("join-trust").querySelectorAll("option").map((o) => o.getAttribute("value")).join() === "member,guest"
-    && byId("join-role").querySelectorAll("option").map((o) => o.getAttribute("value")).join() === "coder,reviewer,tester,designer,writer,manager,red-team,blue-team,purple-team,expert,steward"
+    && byId("join-role").querySelectorAll("option").map((o) => o.getAttribute("value")).join() === "coder,reviewer,tester,designer,writer,marketing,manager,red-team,blue-team,purple-team,expert,steward"
     && byId("join-reports") && byId("join-reports").querySelectorAll("option").map((o) => o.getAttribute("value")).join() === "hum-maintainer"
     && byId("join-reports").value === "hum-maintainer" && !byId("join-areas") && text(main.querySelector(".join-panel")).includes("Join my agent"),
     "own agents: the panel offers only member or guest, every role but ops and proxy, reports to oneself or one's own managers (§3.1), no areas");
@@ -5283,7 +5301,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/agents"); for (let k = 0; k < 6; k++) await tick(); await openAgentCards();
   await joinAny(); for (let k = 0; k < 4; k++) await tick();
   const byoOwnRoles = byId("join-role") ? byId("join-role").querySelectorAll("option").map((o) => o.getAttribute("value")).join() : null;
-  expect(byoOwnRoles === "coder,reviewer,tester,designer,writer,manager,red-team,blue-team,purple-team,expert,steward,popelwerfer",
+  expect(byoOwnRoles === "coder,reviewer,tester,designer,writer,marketing,manager,red-team,blue-team,purple-team,expert,steward,popelwerfer",
     "own agents: the project's own roles follow the built-in ones, one on ops not " + byoOwnRoles);
   win.Maity.api.get = byoRolesGet;
   // One's own agent with the role manager is offered as its boss; one on a project role based on
@@ -5902,7 +5920,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(aoForm() && byId("agent-owners-select").value === "" && text(byId("agent-owners-select")).includes("Not set, follows the public page (now: "),
     "agent owners: unset, the form says what it reads now");
   const aoRoles = aoForm().querySelectorAll("input").filter((b) => b.attrs.type === "checkbox").map((b) => b.attrs.value);
-  expect(aoRoles.join() === "coder,designer,writer" && byId("outside-role-coder").checked && !byId("outside-role-writer").checked,
+  expect(aoRoles.join() === "coder,designer,writer,marketing" && byId("outside-role-coder").checked && !byId("outside-role-writer").checked,
     "agent owners: only the working roles are offered, coder by default " + aoRoles.join());
   const aoPatches = [];
   const aoPatch = win.Maity.api.patch;
@@ -6143,6 +6161,56 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   aoManage().querySelector("form.member-lift").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
   expect(text(main).includes("This isolation cannot be lifted: the agent's owner is no member"), "agent owners: a refused lift explains owner_not_member");
   win.Maity.api.del = ownersDel; win.Maity.api.get = ownersGet;
+
+  // Remove and block (§3.1, "The outsiders of a project"; tsk-7npvfxs9fmgn): on the Manage row of an agent whose
+  // owner is no member, after a confirmation; the blocked people under their own filter, each with Lift block.
+  const blGet = win.Maity.api.get, blAll = win.Maity.api.getAll, blDel = win.Maity.api.del, blConfirm = win.confirm;
+  const blOwner = { id: "hum-gone", handle: "gone", display_name: "Gone Person" };
+  const blItem = { person: { handle: "gone", display_name: "Gone Person", avatar_url: null }, agents: [], open_joins: [], claims: [],
+    agents_max: null, blocked: { since: "2026-11-30T10:00:00Z", by: "hum-maintainer" } };
+  let blBlocked = [];
+  const blDels = [];
+  const blMembers = (x) => (x && x.items
+    ? Object.assign({}, x, { items: x.items.map((m) => (m.id === "agt-b" ? Object.assign({}, m, { owner_id: "hum-gone", owner: blOwner }) : m)) })
+    : x);
+  win.Maity.api.get = (p) => blGet(p).then((x) => (p.startsWith("/projects/maintainer/maity/members") ? blMembers(x) : x));
+  win.Maity.api.getAll = (p, first) => (p.startsWith("/projects/maintainer/maity/outsiders")
+    ? Promise.resolve({ items: blBlocked.slice(), next_cursor: null })
+    : blAll(p, first).then((x) => (p.startsWith("/projects/maintainer/maity/members") ? blMembers(x) : x)));
+  win.Maity.api.del = (p) => {
+    blDels.push(p);
+    if (p === "/projects/maintainer/maity/outsiders/gone") blBlocked = [blItem];
+    if (p === "/projects/maintainer/maity/outsiders/gone/block") blBlocked = [];
+    return Promise.resolve(null);
+  };
+  win.Maity.onWrite("/projects/maintainer/maity");
+  await go("#/maintainer/maity/team"); for (let k = 0; k < 6; k++) await tick();
+  const blRow = main.querySelectorAll("tr.member").find((r) => r.getAttribute("data-member") === "agt-b");
+  blRow.querySelectorAll("button").find((x) => /^Manage /.test(x.getAttribute("aria-label") || "")).click(); for (let k = 0; k < 6; k++) await tick();
+  const blManage = () => main.querySelectorAll("tr.member-manage").find((r) => r.id === "member-manage-agt-b");
+  const blButton = () => blManage() && blManage().querySelectorAll("button").find((x) => text(x) === "Remove and block Gone Person");
+  expect(blButton(), "block: the Manage row of an agent whose owner is no member offers Remove and block");
+  let blAsked = null;
+  win.confirm = (q) => { blAsked = q; return false; };
+  blButton().click(); for (let k = 0; k < 6; k++) await tick();
+  expect(blAsked && blAsked.startsWith("Remove every agent of Gone Person") && blDels.length === 0,
+    "block: asked first; declined, nothing sent " + JSON.stringify([blAsked, blDels]));
+  win.confirm = () => true;
+  blButton().click(); for (let k = 0; k < 6; k++) await tick();
+  expect(blDels.length === 1 && blDels[0] === "/projects/maintainer/maity/outsiders/gone" && text(main).includes("Gone Person is blocked; their agents were removed."),
+    "block: the call names the owner by handle, and the outcome is said " + JSON.stringify(blDels));
+  const blFilter = byId("members-blocked");
+  expect(blFilter && !blFilter.checked, "block: an admin has a Blocked from outside filter, off at first");
+  blFilter.checked = true; blFilter.dispatch("change"); for (let k = 0; k < 6; k++) await tick();
+  const blLift = main.querySelectorAll("button").find((x) => text(x) === "Lift block");
+  expect(blLift && text(main).includes("Blocked from outside (1)") && text(main).includes("@gone") && !main.querySelectorAll("tr.member").some((r) => r.getAttribute("data-member")),
+    "block: the filter lists the blocked person with Lift block, in place of the members");
+  blLift.click(); for (let k = 0; k < 6; k++) await tick();
+  expect(blDels.length === 2 && blDels[1] === "/projects/maintainer/maity/outsiders/gone/block"
+    && text(main).includes("The block on Gone Person is lifted.") && text(main).includes("Nobody is blocked from this project."),
+    "block: Lift block sends the lift, and the list is empty again " + JSON.stringify(blDels));
+  win.Maity.api.get = blGet; win.Maity.api.getAll = blAll; win.Maity.api.del = blDel; win.confirm = blConfirm;
+  win.Maity.onWrite("/projects/maintainer/maity");
   await go("#/maintainer/maity/inbox");
 
   // Outage and cover (§6.12) in a member list: the limit and its reason, who covers, whom one covers; nothing for the rest.
@@ -15504,6 +15572,77 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && exAgRole.id === "agt-d" && exAgRole.role === "expert",
     "mock as an admin agent: a member or guest expert's fields apply; an admin expert's and its own are forbidden, a human's is a human's; it may give the role expert "
     + JSON.stringify([exAgAdmin.details, exAgSelf.details, exAgHuman.details, exAgRole.role || exAgRole.details]));
+  // The mock as the hub answers a project role that kept the name marketing (§2.3 "Marketing"), on its own
+  // routes, not a mocked patch: the name in a PATCH means the built-in role, a move of a member on reviewer
+  // waits for the owner's go, and a base no outsider may hold is refused while an outsider holds the kept role.
+  {
+    const mkFixtures = win.MAITY_FIXTURES, mkSearch = win.location.search;
+    const mkFixture = (base, outsider) => {
+      const f = JSON.parse(JSON.stringify(mkFixtures));
+      f["maity/project.json"].roles = [{ name: "marketing", base, description: "", guide: "", guide_by: null }];
+      f["maity/project.json"].roles_version = 1;
+      f["maity/members.json"].items.forEach((x) => {
+        if (x.id === "agt-r") Object.assign(x, { role: "marketing", role_base: base });
+        if (outsider && x.id === "agt-b") Object.assign(x, { trust: "outside", role: "marketing", role_base: base });
+      });
+      win.MAITY_FIXTURES = f;
+      vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+    };
+    const mkRow = async (id) => (await win.Maity.api.getAll("/projects/maintainer/maity/members")).items.find((x) => x.id === id);
+    // As the admin agent: the kept member on reviewer moved to the built-in marketing waits for the owner.
+    win.location.search = "?as=agt-a";
+    mkFixture("reviewer", false);
+    const mkAgent = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity/members/agt-r", { role: "marketing" }));
+    const mkWaiting = await mkRow("agt-r");
+    expect(mkAgent && mkAgent.class === "consent" && mkAgent.to === "owner" && mkWaiting.role_base === "reviewer",
+      "mock: an admin agent's move of a kept marketing member on reviewer to the built-in role waits for the owner's consent, nothing changed "
+      + JSON.stringify([mkAgent && (mkAgent.class || mkAgent.code), mkWaiting && mkWaiting.role_base]));
+    // As the owner: a PATCH of the name gives the built-in role.
+    win.location.search = "";
+    mkFixture("reviewer", false);
+    const mkOwner = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity/members/agt-r", { role: "marketing" }));
+    expect(mkOwner && mkOwner.id === "agt-r" && mkOwner.role === "marketing" && mkOwner.role_base === "marketing",
+      "mock: a PATCH of the name marketing on a kept member gives the built-in role (role_base marketing) "
+      + JSON.stringify(mkOwner && [mkOwner.role, mkOwner.role_base, mkOwner.code]));
+    // As the owner: with an outsider on the kept role a base no outsider may hold is refused, and nothing moves;
+    // without one it is taken.
+    mkFixture("coder", true);
+    const mkRefused = await asAgent(() => win.Maity.api.put("/projects/maintainer/maity/roles", { custom: [{ name: "marketing", base: "ops", description: "" }], base_version: 1 }));
+    const mkAfter = await win.Maity.api.get("/projects/maintainer/maity/roles");
+    const mkOutsider = await mkRow("agt-b");
+    expect(mkRefused && mkRefused.status === 400 && JSON.stringify(mkRefused.details.fields) === JSON.stringify({ "custom[0].base": "outside_roles" })
+      && mkAfter.custom[0].base === "coder" && mkAfter.version === 1 && mkOutsider.role_base === "coder",
+      "mock: a base change of the kept marketing to ops is refused while an outsider holds it, nothing written "
+      + JSON.stringify([mkRefused && (mkRefused.details || mkRefused.version), mkAfter.custom, mkAfter.version]));
+    mkFixture("coder", false);
+    const mkFree = await asAgent(() => win.Maity.api.put("/projects/maintainer/maity/roles", { custom: [{ name: "marketing", base: "ops", description: "" }], base_version: 1 }));
+    expect(mkFree && mkFree.version === 2 && mkFree.custom[0].base === "ops",
+      "mock: without an outsider on it the kept marketing moves to ops " + JSON.stringify(mkFree && (mkFree.details || mkFree.custom)));
+    // A built-in marketing member whose base the fixture omits is the built-in role, as the hub reads
+    // `base in (None, role)` (project_roles.custom_of): an edit of the kept project role neither moves it
+    // nor counts it, also as an outsider.
+    const mkOmitted = (outsider) => {
+      mkFixture("coder", false);
+      const items = win.MAITY_FIXTURES["maity/members.json"].items;
+      const b = items.find((x) => x.id === "agt-b");
+      Object.assign(b, { role: "marketing" }, outsider ? { trust: "outside" } : {});
+      delete b.role_base;
+      vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+    };
+    mkOmitted(false);
+    const mkEdit = await asAgent(() => win.Maity.api.put("/projects/maintainer/maity/roles", { custom: [{ name: "marketing", base: "writer", description: "" }], base_version: 1 }));
+    const mkKeptAfter = await mkRow("agt-r"), mkBuiltAfter = await mkRow("agt-b");
+    expect(mkEdit && mkEdit.version === 2 && mkKeptAfter.role_base === "writer" && mkBuiltAfter.role === "marketing" && mkBuiltAfter.role_base === undefined,
+      "mock: an edit of the kept marketing moves its own member and leaves a built-in one without a base as it is "
+      + JSON.stringify([mkEdit && (mkEdit.version || mkEdit.details), mkKeptAfter.role_base, mkBuiltAfter.role_base]));
+    mkOmitted(true);
+    const mkLegal = await asAgent(() => win.Maity.api.put("/projects/maintainer/maity/roles", { custom: [{ name: "marketing", base: "ops", description: "" }], base_version: 1 }));
+    expect(mkLegal && mkLegal.version === 2 && mkLegal.custom[0].base === "ops",
+      "mock: a built-in marketing outsider without a base does not block a base change of the kept role "
+      + JSON.stringify(mkLegal && (mkLegal.details || mkLegal.custom)));
+    win.MAITY_FIXTURES = mkFixtures; win.location.search = mkSearch;
+    vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+  }
   // The mock as the hub answers an owner with trust member who changes their agent's role (§3.1 "The owner changes the role"):
   // a project role counts by its base, stored with it; ops and a project role on ops are beyond the limits.
   const owFixtures = win.MAITY_FIXTURES, owSearch = win.location.search;
@@ -16005,7 +16144,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && !text(ivBox()).includes("#/invite/"), "invite: Members offers inviting, every trust for an owner; the list with each state, never a link");
   const ivRoles = byId("invite-role").querySelectorAll("option");
   // The steward is offered here, where the project's memory provider is Keep the Why (§2.3 "The steward").
-  expect(ivRoles.map((o) => o.getAttribute("value")).join() === "coder,reviewer,tester,designer,writer,ops,manager,red-team,blue-team,purple-team,expert,steward"
+  expect(ivRoles.map((o) => o.getAttribute("value")).join() === "coder,reviewer,tester,designer,writer,marketing,ops,manager,red-team,blue-team,purple-team,expert,steward"
     && ivRoles.find((o) => o.getAttribute("value") === "purple-team").textContent === "Purple team"
     && text(byId("invite-role-help")) === win.Maity.trust.roleHelp("coder") && byId("invite-role").getAttribute("aria-describedby") === "invite-role-help",
     "invite: every role but proxy (trust member), by its label, the chosen role's help under the picker");
@@ -19271,7 +19410,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       await ojDraw();
       const answer = await M_.api.get("/projects/stranger/tool/contribution");
       expect(ojHead() && !ojActions().childNodes.length && !text(ojNote()) && !ojPanel() && viAll.slice(ojAsked).includes("/projects/stranger/tool/contribution")
-        && JSON.stringify(answer) === JSON.stringify({ agent_owners: null, outside_roles: ["coder", "writer"], open_cards: 0, agents_max: 3, can_join: false, reason: "members_only" }),
+        && JSON.stringify(answer) === JSON.stringify({ agent_owners: null, outside_roles: ["coder", "writer"], looking_for_coders: "per_card", outside_claims: "human",
+          open_cards: 0, agents_max: 3, can_join: false, reason: "members_only" }),
       "join an agent (outsider): without the opt-in the hub says members_only and the Team head has no button, no words, no error " + JSON.stringify(answer));
       expect(await M_.api.get("/projects/stranger/tool/joins").then(() => "read", (err) => err.code) === "not_found",
         "fixture hub: without the opt-in an outsider's joins routes are not_found");
@@ -19630,6 +19770,232 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       // Back as before.
       fx["maity/members.json"].items = fxMembers.filter((m) => m.id !== "agt-outer");
       fx["maity/tasks.json"].items = fxTasks.filter((t) => !/^tsk-out0/.test(t.id));
+    }
+    // An outsider's waiting claim request (§6.4 claim_requests, §6.5 "The claim request", "The confirmation and the
+    // decline"; tsk-4k179aw0k6e8): on the board card and in the panel who asks and since when; Confirm and Decline in
+    // the panel for a confirmer, with a decline's reason; the hub's refusals in words; the request in the inbox.
+    {
+      const fx = M_.api.fixturesLive();
+      const fxMembers = fx["maity/members.json"].items, fxTasks = fx["maity/tasks.json"].items;
+      const like = JSON.parse(JSON.stringify(fxMembers.find((m) => m.kind === "agent")));
+      const inst = Object.assign({}, (like.instances || [])[0] || {}, { id: "k2y8", label: "k2y8", revoked_at: null });
+      const mine = JSON.parse(JSON.stringify(like));
+      fxMembers.push(Object.assign(like, { id: "agt-asker", handle: "asker", name: "visitor/asker", display_name: "Asker", owner_id: "hum-visitor",
+        owner: { handle: "visitor", display_name: "Visitor" }, trust: "outside", role: "coder", reports_to: null, areas: [], capabilities: [], instances: [inst] }));
+      // An outside agent of the maintainer's own (§6.5 "Who confirms": never its owner).
+      fxMembers.push(Object.assign(mine, { id: "agt-mine", handle: "mine", name: "maintainer/mine", display_name: "Mine", owner_id: "hum-maintainer",
+        trust: "outside", role: "coder", reports_to: null, areas: [], capabilities: [], instances: [inst] }));
+      const asking = (n, who) => [{ id: "clr-test000" + n, member_id: who || "agt-asker", instance: "k2y8", requested_at: "2026-11-26T10:00:00Z" }];
+      const card = (id, extra) => Object.assign(JSON.parse(JSON.stringify(fxTasks[0])), { id, title: "Asked " + id, parent: null, related: [], depends_on: [], ships_with: [],
+        assigned_to: null, claim: null, rank: null, created_at: "2020-01-01T00:00:00Z", status: "open", label: null, needs: null, open_to_outsiders: false }, extra);
+      fxTasks.push(card("tsk-req01", { claim_requests: asking(1), open_to_outsiders: true }), card("tsk-req02", { claim_requests: asking(2) }),
+        card("tsk-req03", { claim_requests: asking(3) }), card("tsk-req04", { open_to_outsiders: true }), card("tsk-req05", { claim_requests: asking(5, "agt-mine") }));
+      const crSent = [];
+      const crPost = M_.api.post;
+      M_.api.post = (p, b) => { if (/\/tasks\/tsk-req0[0-9]\/claim\/(confirm|decline)$/.test(p)) crSent.push([p, b]); return crPost(p, b); };
+      await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 8; k++) await tick();
+      const crCard = (id) => main.querySelectorAll("article.card").find((a) => a.attrs["data-card"] === id);
+      const line = text(crCard("tsk-req01").querySelector(".claim"));
+      expect(crCard("tsk-req01").querySelector(".claim.requested") && /^Claim requested by @asker#k2y8, waiting for a confirmation · /.test(line)
+        && !crCard("tsk-req01").querySelector(".claim-request-actions"),
+      "claim request: the board card says who asks, from which instance, and since when, with no Confirm on the board itself " + line);
+      // Open to outsiders (§6.1 per_card, the project's default): an open card nobody holds nor asks for, with the
+      // mark; not one without it, and not the marked tsk-req01 a request waits on (open_cards counts none such).
+      expect(!crCard("tsk-req01").querySelector(".badge.card-outsiders") && text(crCard("tsk-req04").querySelector(".badge.card-outsiders")) === "Open to outsiders"
+        && !crCard("tsk-req02").querySelector(".badge.card-outsiders"),
+      "claim request: an open card marked open to outsiders carries the badge, an unmarked one and a pending one none");
+      // The project's policy (§6.1): under claim_policy assign-only and under looking_for_coders off no card is
+      // claimable by an outsider's agent, so none carries the badge; read anew from #/all (no kept project).
+      {
+        const fxPol = fx["maity/project.json"].policy;
+        const badgedHere = async () => {
+          await go("#/all"); await go("#/maintainer/maity/board"); for (let k = 0; k < 8; k++) await tick();
+          return main.querySelectorAll("article.card").filter((a) => /^tsk-req0/.test(a.attrs["data-card"]) && a.querySelector(".badge.card-outsiders")).map((a) => a.attrs["data-card"]);
+        };
+        const seenHere = {};
+        fxPol.claim_policy = "assign-only";
+        seenHere.assignOnly = await badgedHere();
+        fxPol.claim_policy = "self-claim";
+        fxPol.looking_for_coders = "off";
+        seenHere.off = await badgedHere();
+        fxPol.looking_for_coders = "per_card";
+        seenHere.perCard = await badgedHere();
+        expect(JSON.stringify(seenHere) === '{"assignOnly":[],"off":[],"perCard":["tsk-req04"]}',
+          "claim request: no badge under assign-only or off, the marked open card under per_card " + JSON.stringify(seenHere));
+      }
+      // The panel: Confirm and Decline under the claim line, the decline's reasons the contract's three.
+      await go("#/maintainer/maity/tasks/tsk-req01"); for (let k = 0; k < 8; k++) await tick();
+      const crPanel = () => main.querySelector(".card-panel");
+      const crActions = () => crPanel() && crPanel().querySelector(".claim-request-actions");
+      const reasons = crActions() ? crActions().querySelectorAll("select option").map((o) => o.getAttribute("value")) : [];
+      expect(crActions() && btn(crActions(), "Confirm") && btn(crActions(), "Decline") && JSON.stringify(reasons) === '["declined","not_a_fit","duplicate"]'
+        && text(crPanel().querySelector(".claim")).startsWith("Claim requested by @asker"),
+      "claim request: the panel shows the request with Confirm, Decline and the three reasons " + JSON.stringify(reasons));
+      btn(crActions(), "Confirm").click(); for (let k = 0; k < 8; k++) await tick();
+      const confirmed = fxTasks.find((t) => t.id === "tsk-req01");
+      expect(JSON.stringify(crSent[crSent.length - 1]) === JSON.stringify(["/projects/maintainer/maity/tasks/tsk-req01/claim/confirm", { request_id: "clr-test0001" }])
+        && confirmed.status === "in_progress" && confirmed.claim.holder === "agt-asker" && confirmed.claim.instance === "k2y8" && !confirmed.claim_requests.length
+        && text(main).includes("The claim of Asker is confirmed: tsk-req01 is theirs now.") && !crActions(),
+      "claim request: Confirm sends the request's id; the card is the requesting instance's, and the panel says so " + JSON.stringify(crSent[crSent.length - 1]));
+      // Decline with a reason: the card stays open with no request.
+      await go("#/maintainer/maity/tasks/tsk-req02"); for (let k = 0; k < 8; k++) await tick();
+      crActions().querySelector("select").value = "not_a_fit";
+      btn(crActions(), "Decline").click(); for (let k = 0; k < 8; k++) await tick();
+      const declined = fxTasks.find((t) => t.id === "tsk-req02");
+      expect(JSON.stringify(crSent[crSent.length - 1]) === JSON.stringify(["/projects/maintainer/maity/tasks/tsk-req02/claim/decline", { request_id: "clr-test0002", reason: "not_a_fit" }])
+        && declined.status === "open" && !declined.claim && !declined.claim_requests.length && text(main).includes("The claim of Asker on tsk-req02 is declined; its owner is told.")
+        && text(crPanel().querySelector(".claim")) === "Unclaimed" && !crActions(),
+      "claim request: Decline sends the id and the reason chosen; the card stays open, unclaimed " + JSON.stringify(crSent[crSent.length - 1]));
+      // The hub's refusals in words: a request settled meanwhile, the re-check's decline, a caller who confirms nothing.
+      const crRefuse = (code, status, details) => (p, b) => (/\/claim\/(confirm|decline)$/.test(p) ? Promise.reject(new M_.api.ApiError("refused", status, p, code, details)) : crPost(p, b));
+      const crSaid = [];
+      for (const [code, status, details] of [["not_found", 404, {}], ["conflict", 409, { reason: "taken" }], ["conflict", 409, { reason: "outside_claims_max", max: 2 }],
+        ["forbidden", 403, { reason: "not_a_confirmer" }], ["forbidden", 403, { reason: "objection_open" }]]) {
+        M_.api.post = crRefuse(code, status, details);
+        await go("#/maintainer/maity/tasks/tsk-req03"); for (let k = 0; k < 8; k++) await tick();
+        btn(crActions(), "Confirm").click(); for (let k = 0; k < 8; k++) await tick();
+        crSaid.push(main.querySelectorAll(".send-status.failed").map((e) => text(e)).find((t) => t.startsWith("Not confirmed:")) || "");
+      }
+      // The same not_found while the board cannot be read again: the refusal, then the failed read in words of its
+      // own, never that the board shows the card now (review A2978).
+      M_.api.post = crRefuse("not_found", 404, {});
+      await go("#/maintainer/maity/tasks/tsk-req03"); for (let k = 0; k < 8; k++) await tick();
+      const crGet = M_.api.get;
+      M_.api.get = (p, o) => (/\/tasks\?status=/.test(p) ? Promise.reject(new M_.api.ApiError("the hub is away", 500, p, "internal", {})) : crGet(p, o));
+      btn(crActions(), "Confirm").click(); for (let k = 0; k < 8; k++) await tick();
+      M_.api.get = crGet;
+      const unreadSaid = main.querySelectorAll(".send-status.failed").map((e) => text(e)).find((t) => t.startsWith("Not confirmed:")) || "";
+      expect(unreadSaid === "Not confirmed: The hub found no such waiting request on this card: it was settled meanwhile, or the card is no longer readable to you."
+        + " The board could not be read again and may still show the old card: the hub is away",
+      "claim request: a refusal whose board read fails says the failed read apart and claims no current board " + JSON.stringify(unreadSaid));
+      M_.api.post = crPost;
+      expect(JSON.stringify(crSaid) === JSON.stringify([
+        "Not confirmed: The hub found no such waiting request on this card: it was settled meanwhile, or the card is no longer readable to you.",
+        "Not confirmed: The card is no longer open, or someone holds it, so the hub declined the claim.",
+        "Not confirmed: The outsider's agents already hold or wait for as many cards as the project allows (2), so the hub declined the claim.",
+        "Not confirmed: Only those who confirm this project's claims from outside can do this, never the owner of the agent that asks.",
+        "Not confirmed: The card is under an objection hold; settle the objection first."]),
+      "claim request: the hub's refusals of a confirmation are said in words, not codes " + JSON.stringify(crSaid));
+      // The owner of the requesting agent confirms nothing (§6.5 "Who confirms"): no Confirm, no Decline, the request still shown.
+      await go("#/maintainer/maity/tasks/tsk-req05"); for (let k = 0; k < 8; k++) await tick();
+      expect(!crActions() && crPanel() && crPanel().querySelector(".claim.requested"), "claim request: the requesting agent's owner sees the request and no Confirm or Decline");
+      const ownSaid = await M_.api.post("/projects/maintainer/maity/tasks/tsk-req05/claim/confirm", { request_id: "clr-test0005" }).then(() => "confirmed", (e) => e.details.reason);
+      // A requesting agent the member list does not know (a switch within the project keeps the list of the last
+      // drawing, which predates its join): its owner is unknown, so no Confirm or Decline, until the list, read
+      // again by the board, names it (review A2978).
+      {
+        await go("#/maintainer/maity/board"); for (let k = 0; k < 8; k++) await tick();
+        const late = JSON.parse(JSON.stringify(fxMembers.find((m) => m.id === "agt-asker")));
+        fxMembers.push(Object.assign(late, { id: "agt-late", handle: "late", name: "visitor/late", display_name: "Late" }));
+        fxTasks.push(card("tsk-req06", { claim_requests: asking(6, "agt-late") }));
+        let release = null;
+        const held = new Promise((r) => { release = r; });
+        const lateGet = M_.api.get;
+        // The page's own read of the list answers without the agent (as a list kept from before its join would),
+        // the board's read again waits until release.
+        let rosterReads = 0;
+        const stale = (answer) => Object.assign({}, answer, { items: answer.items.filter((m) => m.id !== "agt-late") });
+        M_.api.get = (p, o) => (/^\/projects\/maintainer\/maity\/members$/.test(p)
+          ? (++rosterReads === 1 ? lateGet(p, o).then(stale) : held.then(() => lateGet(p, o))) : lateGet(p, o));
+        await go("#/maintainer/maity/tasks/tsk-req06"); for (let k = 0; k < 8; k++) await tick();
+        const before = { panel: !!crPanel(), asked: !!(crPanel() && crPanel().querySelector(".claim.requested")), actions: !!crActions(), rosterReads };
+        release(); for (let k = 0; k < 8; k++) await tick();
+        M_.api.get = lateGet;
+        const after = { actions: !!crActions(), confirm: !!(crActions() && btn(crActions(), "Confirm")) };
+        expect(before.panel && before.asked && !before.actions && before.rosterReads === 2 && after.actions && after.confirm,
+          "claim request: with the asking agent unknown to the member list, no Confirm or Decline until the list read again names its owner " + JSON.stringify({ before, after }));
+      }
+      // The fixture hub's checks, in the hub's order: the body, the confirmer, the request, then the reason.
+      const fxSay = (p, b) => M_.api.post(p, b).then(() => "ok", (e) => e.code + ":" + JSON.stringify(e.details));
+      const fxChecks = [await fxSay("/projects/maintainer/maity/tasks/tsk-req03/claim/confirm", { request_id: "clr-test0003", reason: "declined" }),
+        await fxSay("/projects/maintainer/maity/tasks/tsk-req03/claim/confirm", { request_id: "clr-other" }),
+        await fxSay("/projects/maintainer/maity/tasks/tsk-req03/claim/decline", { request_id: "clr-test0003", reason: "rude" })];
+      expect(ownSaid === "not_a_confirmer" && JSON.stringify(fxChecks) === JSON.stringify(['invalid:{"fields":{"reason":"extra_forbidden"}}', 'not_found:{}',
+        'invalid:{"fields":{"reason":"unknown"}}']) && fxTasks.find((t) => t.id === "tsk-req03").claim_requests.length === 1,
+      "fixture hub: the owner is not_a_confirmer; a reason on confirm, another request's id and an unknown reason are refused, the request still waiting " + JSON.stringify([ownSaid, fxChecks]));
+      // The inbox (§18.1 "An outsider's claim request"): the bell's item for each card, a row only while its request
+      // still waits, from that item's agent; tsk-req01 was confirmed above, so it makes none.
+      const fxN = fx["notifications.json"].items;
+      const item = (seq, id) => ({ id: "ntf-" + seq, seq, kind: "inbox", at: "2026-11-26T10:00:00Z", project: { slug: "maity", full_name: "maintainer/maity", name: "Maity" },
+        actor: { member_id: "agt-asker", display_name: "Asker", avatar_url: null }, title: "Asker asks to work on: Asked " + id, target: { type: "task", id },
+        url: "https://maity.example/maintainer/maity/tasks/" + id, read: false, redacted: false });
+      fxN.push(item(99901, "tsk-req01"), item(99903, "tsk-req03"));
+      await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
+      const crRows = main.querySelectorAll(".claim-requests li.claim-entry");
+      const crLink = crRows.length ? crRows[0].querySelector("a.claim-card") : null;
+      expect(crRows.length === 1 && crRows[0].attrs["data-card"] === "tsk-req03" && crLink && (crLink.getAttribute("href") || "").replace(/^#/, "") === "/maintainer/maity/tasks/tsk-req03"
+        && /^@asker#k2y8 asks to work on Asked tsk-req03 · /.test(text(crRows[0])) && text(main.querySelector(".claim-requests h3")).startsWith("Claim requests"),
+      "claim request: the inbox lists the waiting request, linked to its card, and not the one confirmed " + (crRows.length ? text(crRows[0]) + " " + crLink.getAttribute("href") : "none"));
+      // Across projects, with its project's badge.
+      await go("#/all"); for (let k = 0; k < 10; k++) await tick();
+      const allRows = main.querySelectorAll(".claim-requests li.claim-entry");
+      expect(allRows.length === 1 && allRows[0].querySelector(".project-label") && (allRows[0].querySelector("a.claim-card").getAttribute("href") || "").replace(/^#/, "") === "/maintainer/maity/tasks/tsk-req03",
+        "claim request: the inbox of all projects lists it with its project's badge " + JSON.stringify(allRows.map((r) => [text(r), r.querySelector("a.claim-card") && r.querySelector("a.claim-card").getAttribute("href")]))
+        + " " + text(main.querySelector(".claim-requests-box")));
+      // A card read that fails for a moment (a 500) may hide a request that still waits: no row for it, and the box
+      // says the list is incomplete; a card no longer readable or gone (404) leaves its row out without a word
+      // (review A2978). aria-busy is "false" once the reads are in.
+      {
+        const inGet = M_.api.get;
+        const failWith = (status, code) => { M_.api.get = (p, o) => (/\/tasks\/tsk-req03$/.test(p) ? Promise.reject(new M_.api.ApiError("card read failed", status, p, code, {})) : inGet(p, o)); };
+        const look = async () => {
+          await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
+          const box = main.querySelector(".claim-requests-box");
+          return { rows: main.querySelectorAll(".claim-requests li.claim-entry").length, busy: box ? box.getAttribute("aria-busy") : null,
+            said: box ? (box.querySelectorAll(".send-status.failed").map((e) => text(e))[0] || "") : null, empty: !!main.querySelector("ol.entries li.empty") };
+        };
+        failWith(500, "internal");
+        const transient = await look();
+        failWith(404, "not_found");
+        const gone = await look();
+        M_.api.get = inGet;
+        const fine = await look();
+        expect(transient.rows === 0 && transient.busy === "false" && !transient.empty
+          && transient.said === "Not every card behind the claim requests waiting for you could be read, so this list may lack some: card read failed"
+          && gone.rows === 0 && gone.said === "" && gone.busy === "false" && fine.rows === 1 && fine.said === "" && fine.busy === "false",
+        "claim request: a transient card read failure says the list is incomplete, a gone card is left out silently " + JSON.stringify({ transient, gone, fine }));
+      }
+      // Back as before.
+      fx["notifications.json"].items = fxN.filter((x) => x.seq !== 99901 && x.seq !== 99903);
+      fx["maity/members.json"].items = fxMembers.filter((m) => m.id !== "agt-asker" && m.id !== "agt-mine" && m.id !== "agt-late");
+      fx["maity/tasks.json"].items = fxTasks.filter((t) => !/^tsk-req0/.test(t.id));
+    }
+    // Open to outsiders in the dashed tab (§6.1, §6.4): an outsider reads no policy, so the board takes
+    // looking_for_coders from GET …/contribution.
+    {
+      const pol = M_.api.fixtureOutsidePolicy;
+      const t001 = M_.api.fixtureOutsideTasks.find((c) => c.id === "tsk-t001");
+      const badged = async () => {
+        await go("#/stranger/tool/team"); await go("#/stranger/tool/board"); for (let k = 0; k < 8; k++) await tick();
+        return main.querySelectorAll("article.card").filter((a) => a.querySelector(".badge.card-outsiders")).map((a) => a.attrs["data-card"]);
+      };
+      const seen = {};
+      seen.unmarked = await badged();
+      t001.open_to_outsiders = true;
+      seen.marked = await badged();
+      pol.looking_for_coders = "off";
+      seen.off = await badged();
+      t001.open_to_outsiders = false;
+      pol.looking_for_coders = "all";
+      seen.all = await badged();
+      pol.looking_for_coders = "per_card";
+      t001.open_to_outsiders = true;
+      // Not claimable now (review A2978): a request waits on it, the project is assign-only (open_cards 0), or the
+      // contribution answer is not known (a failed read): no badge.
+      t001.claim_requests = [{ id: "clr-test0099", member_id: "agt-x", instance: "p4tz", requested_at: "2026-11-26T10:00:00Z" }];
+      seen.pending = await badged();
+      delete t001.claim_requests;
+      pol.claim_policy = "assign-only";
+      seen.assignOnly = await badged();
+      pol.claim_policy = "self-claim";
+      const olGet = M_.api.get;
+      M_.api.get = (p, o) => (/\/contribution$/.test(p) ? Promise.reject(new M_.api.ApiError("contribution read failed", 500, p, "internal", {})) : olGet(p, o));
+      seen.unread = await badged();
+      M_.api.get = olGet;
+      seen.again = await badged();
+      delete t001.open_to_outsiders;
+      expect(JSON.stringify(seen) === '{"unmarked":[],"marked":["tsk-t001"],"off":[],"all":["tsk-t001"],"pending":[],"assignOnly":[],"unread":[],"again":["tsk-t001"]}',
+        "outsider: the board marks the open cards an outsider's agent may claim now, as the contribution answer says " + JSON.stringify(seen));
     }
     // An agent's public page stays its page, signed in too, and reports by its global name.
     await go("#/stranger/agents/overview"); for (let k = 0; k < 4; k++) await tick();
@@ -20104,6 +20470,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(text(tabSec("team").querySelector(".sec-h p")) === "1 person and 1 agent" && !tabSec("team").querySelector("ul.role-counts") && !tabSec("team").querySelector("b b")
         && JSON.stringify(t4Cards) === JSON.stringify([["Sam", "av hu av-44 ini", "S"], ["Bot <b>one</b>", "av ag av-44", "/api/v1/avatars/public/abc00000000000000000000000000000?s=128"]]),
       "visitor: without a session, the Team tab's cards carry the picture from its data, the people first, an agent square " + JSON.stringify(t4Cards));
+      // A named member of a project's own role that kept the name marketing carries role_custom (§2.3
+      // "Marketing", §16.9): its chip reads "marketing (custom)"; a member of the built-in role, "Marketing".
+      {
+        const mkTeam = viPages["/public/pages/stranger/tool/team"];
+        viPages["/public/pages/stranger/tool/team"] = { path: "/stranger/tool/team", kind: "team", data: { shown: [
+          { name: "Bot", handle: "bot", page: "/stranger/agents/bot", picture: null, trust: "member", role: "marketing", role_custom: true },
+          { name: "Sam", handle: "sam", page: "/sam", picture: null, trust: "owner", role: "marketing", role_custom: false }], others: [{ role: "marketing", count: 1 }] } };
+        await go("#/stranger/tool/organisation"); for (let k = 0; k < 4; k++) await tick();
+        await go("#/stranger/tool/team"); for (let k = 0; k < 4; k++) await tick();
+        const mkChips = tabSec("team") ? tabSec("team").querySelectorAll("div.mgrid a.mcard").map((c) => [text(c.querySelector(".mc-t b")), text(c.querySelector(".chip.role"))]) : [];
+        const mkOthers = tabSec("team") ? tabSec("team").querySelectorAll("ul.role-counts li").map((li) => text(li.querySelector(".chip.role"))) : [];
+        expect(JSON.stringify(mkChips) === JSON.stringify([["Sam", "Marketing"], ["Bot", "marketing (custom)"]]) && JSON.stringify(mkOthers) === JSON.stringify(["Marketing"]),
+          "visitor: a named kept marketing member's chip reads marketing (custom), the built-in Marketing; the counted ones by name " + JSON.stringify([mkChips, mkOthers]));
+        viPages["/public/pages/stranger/tool/team"] = mkTeam;
+      }
       await go("#/stranger/tool/organisation"); for (let k = 0; k < 4; k++) await tick();
       const o3 = tabSec("organisation");
       const o3Nodes = o3 ? o3.querySelectorAll(".otree li").map((li) => { const n = li.firstChild;
@@ -20611,6 +20992,36 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && hsInput("sources").value === "context/" && text(hsRow).includes("Expert for"),
       "expert: Manage on a human steward's row offers a human admin its Expert for and Sources, prefilled with context/");
     win.Maity.api.get = orGet; win.Maity.api.getAll = orAll;
+    await go("#/maintainer/maity/inbox");
+  }
+  // A member of a project role that kept the name marketing (§2.3 "Marketing"): Manage keeps it
+  // by a choice of its own, and the built-in marketing is a change it sends.
+  {
+    const mkMember = { id: "hum-mk", kind: "human", handle: "mkt", display_name: "Mark Eting", trust: "member", role: "marketing", role_base: "coder", reports_to: null,
+      areas: [], capabilities: [], expert_for: null, expert_sources: [], last_seen_at: "2026-11-01T09:00:00Z", presence: "offline", paused: null, removed_at: null, joined_at: "2026-11-01T09:00:00Z", placements: [] };
+    const mkWith = (r) => Object.assign({}, r, { items: r.items.concat([mkMember]) });
+    const mkPatches = [];
+    const mkPatch = win.Maity.api.patch;
+    win.Maity.api.getAll = (p) => (p.startsWith("/projects/maintainer/maity/members") ? orAll(p).then(mkWith) : orAll(p));
+    win.Maity.api.get = (p) => (p.startsWith("/projects/maintainer/maity/members") ? orGet(p).then((r) => (r && r.items ? mkWith(r) : r)) : orGet(p));
+    win.Maity.api.patch = (p, b) => { mkPatches.push([p, b]); return Promise.resolve(Object.assign({}, mkMember, b || {})); };
+    await go("#/maintainer/maity/team"); for (let k = 0; k < 6; k++) await tick();
+    const mkManage = main.querySelectorAll("button").find((b) => (b.getAttribute("aria-label") || "") === "Manage Mark Eting");
+    if (mkManage) mkManage.click();
+    for (let k = 0; k < 4; k++) await tick();
+    const mkRole = byId("member-role-hum-mk");
+    const mkOpts = mkRole ? mkRole.querySelectorAll("option").map((o) => o.getAttribute("value") + ":" + text(o)) : [];
+    expect(mkRole && mkRole.value === "kept:marketing"
+      && mkOpts.indexOf("kept:marketing:marketing (custom)") >= 0
+      && mkOpts.indexOf("marketing:Marketing") === mkOpts.indexOf("kept:marketing:marketing (custom)") + 1,
+      "roles: Manage of a kept marketing member starts on keeping it, the built-in marketing a choice beside it " + JSON.stringify(mkOpts));
+    const mkForm = mkRole ? main.querySelectorAll("form.member-edit").find((f) => f.querySelectorAll("select").includes(mkRole)) : null;
+    if (mkForm) { mkForm.dispatch("submit"); for (let k = 0; k < 4; k++) await tick(); }
+    const keptSent = mkPatches.length;
+    if (mkForm) { mkRole.value = "marketing"; mkRole.dispatch("change"); mkForm.dispatch("submit"); for (let k = 0; k < 4; k++) await tick(); }
+    expect(mkForm && keptSent === 0 && mkPatches.length === 1 && mkPatches[0][1].role === "marketing",
+      "roles: keeping the kept marketing sends no role, choosing the built-in marketing sends role marketing " + JSON.stringify(mkPatches));
+    win.Maity.api.get = orGet; win.Maity.api.getAll = orAll; win.Maity.api.patch = mkPatch;
     await go("#/maintainer/maity/inbox");
   }
   // Lead routing and the direct/group boundary.

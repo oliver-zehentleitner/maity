@@ -1571,6 +1571,10 @@
     "en": "dad8cb7e3a3540b3",
     "text": "8d77ce90336a3857"
   },
+  "board.claim.requested": {
+    "en": "74a0554334c67c0a",
+    "text": "73888768cac8a2c8"
+  },
   "board.claim.unclaimed": {
     "en": "89fa136908846c6b",
     "text": "ce8509defe24a425"
@@ -1586,6 +1590,58 @@
   "board.claim_for.failed": {
     "en": "7b7c2cd238073bb7",
     "text": "f7ddcc7fee952808"
+  },
+  "board.claim_request.confirm.busy": {
+    "en": "0e08915e62e1566c",
+    "text": "673fc00dc01ed8c8"
+  },
+  "board.claim_request.confirm.done": {
+    "en": "ca98b4aaff886e70",
+    "text": "85914fa0f7186f18"
+  },
+  "board.claim_request.confirm.failed": {
+    "en": "342f534a59461d37",
+    "text": "9442be5dfc01e29e"
+  },
+  "board.claim_request.decline.busy": {
+    "en": "11729adbf6f8849f",
+    "text": "f58e9dc0f0ec993a"
+  },
+  "board.claim_request.decline.done": {
+    "en": "7bcefb97f122b81f",
+    "text": "fc732d32df0b096e"
+  },
+  "board.claim_request.decline.failed": {
+    "en": "838961d157c2fa5b",
+    "text": "e54a550c56bfc27e"
+  },
+  "board.claim_request.gone": {
+    "en": "55e9888d7704a840",
+    "text": "14339db8da03bac4"
+  },
+  "board.claim_request.recheck.gone": {
+    "en": "8b926b9a9d5e87d9",
+    "text": "c116ba928b3e1ca4"
+  },
+  "board.claim_request.recheck.isolated": {
+    "en": "2284b2e7cdf8219e",
+    "text": "5168361d64ff98f3"
+  },
+  "board.claim_request.recheck.not_open_to_outsiders": {
+    "en": "b465f6239f3d4634",
+    "text": "213c523544b33219"
+  },
+  "board.claim_request.recheck.not_public": {
+    "en": "1293c25152d848a6",
+    "text": "26f9f2dfd78f8581"
+  },
+  "board.claim_request.recheck.outside_claims_max": {
+    "en": "dc1233325d385548",
+    "text": "13c816692d1abad3"
+  },
+  "board.claim_request.recheck.taken": {
+    "en": "44b95b31afb8da2a",
+    "text": "6eb11e2dab25b9f1"
   },
   "board.closed.failed": {
     "en": "76ff07448abbd4a4",
@@ -1803,6 +1859,10 @@
     "en": "cb7818238dc9933a",
     "text": "4d14d6d4416da3cf"
   },
+  "board.open_to_outsiders": {
+    "en": "d66e7cef54425094",
+    "text": "7f4d07b260d10f69"
+  },
   "board.place.above": {
     "en": "2efb23440159457c",
     "text": "f64d6796f6b69590"
@@ -1826,6 +1886,10 @@
   "board.place.stale": {
     "en": "b0896ff81522218d",
     "text": "95831fb5dca73c05"
+  },
+  "board.place.stale_unread": {
+    "en": "ad8bb779629b71a7",
+    "text": "0df1d54afffe615f"
   },
   "board.place.top": {
     "en": "1fc1000a77777a7b",
@@ -2122,6 +2186,10 @@
   "board.sign.saved": {
     "en": "e3f8dfab78de4f34",
     "text": "78ad4aff54089d9c"
+  },
+  "board.stale_not_refreshed": {
+    "en": "9e116b8465ca379e",
+    "text": "ff6324c364bd44b6"
   },
   "board.status.blocked": {
     "en": "7b92de7d08814ff2",
@@ -2779,6 +2847,38 @@
     "en": "4440b3017b2785d4",
     "text": "c5b83b18f1c64067"
   },
+  "cards.claim_request.confirm": {
+    "en": "f66dc4fe259c8634",
+    "text": "6e70ec1bd806ebde"
+  },
+  "cards.claim_request.decline": {
+    "en": "b88e576d659a82d2",
+    "text": "12b943b5663874be"
+  },
+  "cards.claim_request.group": {
+    "en": "88e2d24725bbdeb7",
+    "text": "5c71d439bee33163"
+  },
+  "cards.claim_request.hint": {
+    "en": "43b6636588bdca14",
+    "text": "6c256232726c04e0"
+  },
+  "cards.claim_request.reason": {
+    "en": "22db86ca012f5b56",
+    "text": "22ea66062dde8bcd"
+  },
+  "cards.claim_request.reason.declined": {
+    "en": "ddce62c26eed8109",
+    "text": "2d4f47a3200dfe31"
+  },
+  "cards.claim_request.reason.duplicate": {
+    "en": "34dc96fe77a31e51",
+    "text": "0b1b35cea8a46ced"
+  },
+  "cards.claim_request.reason.not_a_fit": {
+    "en": "f1d79b02b30780e3",
+    "text": "8f2130226e71cdcd"
+  },
   "cards.column.blocked": {
     "en": "c0ee434b7aa8dedc",
     "text": "329e709cfecf34eb"
@@ -3015,6 +3115,10 @@
     "en": "bfdb2503b0f2e951",
     "text": "5b1c5b66563c25db"
   },
+  "cards.refused.not_a_confirmer": {
+    "en": "9c1171f4325eb371",
+    "text": "9892fced9af229c9"
+  },
   "cards.refused.not_a_member": {
     "en": "60674665ab824a90",
     "text": "c38aea1c09bffc52"
@@ -3026,6 +3130,10 @@
   "cards.refused.not_open_to_outsiders": {
     "en": "f6a2a0b4219cdc6b",
     "text": "d2b5eb8840cfbe6b"
+  },
+  "cards.refused.objection_open": {
+    "en": "ab0a0aa3c84940df",
+    "text": "0f53916b7234f237"
   },
   "cards.refused.outside_trust": {
     "en": "8b0aad0293d43b82",
@@ -6138,6 +6246,26 @@
   "inbox.chat_with": {
     "en": "08d2ac3fa99907ab",
     "text": "a2f1551890f8f781"
+  },
+  "inbox.claims.failed": {
+    "en": "dc0fe298c28040cd",
+    "text": "02443093230071d1"
+  },
+  "inbox.claims.hint": {
+    "en": "ff754837544912da",
+    "text": "6e646d565eeab00d"
+  },
+  "inbox.claims.incomplete": {
+    "en": "c3226fe514f6b6e8",
+    "text": "f267757c4a20da6e"
+  },
+  "inbox.claims.row": {
+    "en": "321e8a1750d57af6",
+    "text": "5ce4b88d12013548"
+  },
+  "inbox.claims.title": {
+    "en": "3c48af2ce5dff9c7",
+    "text": "61a9abcfdc01d260"
   },
   "inbox.class.consent": {
     "en": "35ca87267044e395",
@@ -10819,6 +10947,50 @@
     "en": "d0bfd2beab0b01a7",
     "text": "54775a71410ac711"
   },
+  "members.block.blocking": {
+    "en": "d83183489a5d2fd5",
+    "text": "3449742a70cff9c5"
+  },
+  "members.block.confirm": {
+    "en": "b4bec39309479794",
+    "text": "d7c1e002c8a50b0a"
+  },
+  "members.block.done": {
+    "en": "a5e9360532012c25",
+    "text": "a2ad803b7d4aba8f"
+  },
+  "members.block.hint": {
+    "en": "980db2b57b757822",
+    "text": "978fb85f0584870f"
+  },
+  "members.block.lift": {
+    "en": "4b8d6d63b372c3aa",
+    "text": "33cf806f89f14209"
+  },
+  "members.block.lifted": {
+    "en": "957ec760cbdad433",
+    "text": "211676d548efbf43"
+  },
+  "members.block.lifting": {
+    "en": "bc09832b046f62ae",
+    "text": "37af944596c6d846"
+  },
+  "members.block.submit": {
+    "en": "df0104121857f902",
+    "text": "f237577eca754dc0"
+  },
+  "members.blocked": {
+    "en": "caa5764cd6705ebf",
+    "text": "c92a9e5a864ac3f0"
+  },
+  "members.blocked.by": {
+    "en": "02885b6e9a8612a6",
+    "text": "bb59f2a12c435f79"
+  },
+  "members.blocked.none": {
+    "en": "0d180350c3b8715c",
+    "text": "7988448fa79e94b6"
+  },
   "members.capability.tag": {
     "en": "73bb28d66faf3cf9",
     "text": "ea8a0ff302abedaa"
@@ -11026,6 +11198,10 @@
   "members.expert.title": {
     "en": "24920cfebceeec81",
     "text": "8fe79117a85f9fbf"
+  },
+  "members.filter.blocked": {
+    "en": "73084f6ed79336d9",
+    "text": "a1139e2f9da4a669"
   },
   "members.filter.mine": {
     "en": "8243f893d1902413",
@@ -16955,6 +17131,18 @@
     "en": "1e02355827a87c40",
     "text": "e11c5f0fa3eddcf1"
   },
+  "role.custom": {
+    "en": "301f53d116207feb",
+    "text": "12c1d9d907a48f87"
+  },
+  "role.custom.help": {
+    "en": "cc895872e8001c2f",
+    "text": "1e4f2b44deeff6ba"
+  },
+  "role.custom.mark": {
+    "en": "f13d2de3757364d9",
+    "text": "5dc76cba3766d825"
+  },
   "role.designer": {
     "en": "bde328c39e3fe0a9",
     "text": "bde328c39e3fe0a9"
@@ -16978,6 +17166,14 @@
   "role.manager.help": {
     "en": "78a20dd56731dc20",
     "text": "8499580a189ae2d8"
+  },
+  "role.marketing": {
+    "en": "009835032c9e4bfd",
+    "text": "009835032c9e4bfd"
+  },
+  "role.marketing.help": {
+    "en": "5b1a2494de113ef2",
+    "text": "4e2aacd9666cb5aa"
   },
   "role.ops": {
     "en": "c355716adbcc4be5",
@@ -18854,6 +19050,10 @@
   "settings.onboarding.role.manager": {
     "en": "5dfc60d19bec9597",
     "text": "0323df44d5d24dd0"
+  },
+  "settings.onboarding.role.marketing": {
+    "en": "abc8a7a73a09a4a1",
+    "text": "be15c06df2ad2213"
   },
   "settings.onboarding.role.ops": {
     "en": "6a09cb20b8525fd1",
@@ -21019,6 +21219,10 @@
     "en": "2b7fe293fc8a7539",
     "text": "d47c6dd02d65a614"
   },
+  "trust.every.role.marketing": {
+    "en": "8cf384ea734b4088",
+    "text": "391548dcb201a1ac"
+  },
   "trust.every.role.ops": {
     "en": "5a6643037aa8cd86",
     "text": "0ad58d8cb16a2022"
@@ -21070,6 +21274,10 @@
   "trust.role_word.manager": {
     "en": "ae4e94930bf9413d",
     "text": "ae4e94930bf9413d"
+  },
+  "trust.role_word.marketing": {
+    "en": "5b2f9797a74764c8",
+    "text": "5b2f9797a74764c8"
   },
   "trust.role_word.ops": {
     "en": "145d8954cadc6d17",
