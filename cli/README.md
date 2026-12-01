@@ -46,7 +46,7 @@ The runner (`maity-runner`) does not run there: use WSL. So far this was run in 
 been tried against a real hub on a Windows machine.
 
 `maity --version` prints the release version and build revision:
-`maity 0.1.0a20 (build <revision>)`. A `-dirty` suffix means the CLI
+`maity 0.1.0 (build <revision>)`. A `-dirty` suffix means the CLI
 source had uncommitted changes. Wheels carry a stamp made from the
 source repository; a source distribution preserves it when rebuilt
 without Git. Source and editable checkouts show their current revision.
@@ -1044,7 +1044,7 @@ Why a passthrough as well as commands:
 ## `maity runner`
 
 The runner, the service that starts and stops agents on a machine for a
-hub, is its own package since 0.1.0a21: `maity-runner`, at the same
+hub, is its own package since 0.1.0: `maity-runner`, at the same
 version as `maity`, which it depends on exactly. Install both on a
 runner machine, since the agents it starts use `maity`:
 

@@ -20,7 +20,7 @@ one call (before 1.4), or skips one when another is already installed (1.4 to 1.
 runner up, the configuration, the harnesses, and what an agent can
 reach.
 
-Before 0.1.0a21 these commands were `maity runner <command>` in the
+Before 0.1.0 these commands were `maity runner <command>` in the
 `maity` package; they take the same arguments. That form now only names
 `pipx install maity-runner` and exits 4 (78 for `serve`, so a systemd
 unit from before the split stops instead of restarting); `sudo
@@ -922,7 +922,7 @@ the service never ends the agents' tmux sessions.
 
 ## Upgrading from `maity runner`
 
-A runner set up before 0.1.0a21 runs `maity runner serve`, which the new
+A runner set up before 0.1.0 runs `maity runner serve`, which the new
 `maity` no longer carries. Switch it over in this order, so the running
 service is never left without its code:
 

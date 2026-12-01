@@ -6157,7 +6157,7 @@ Response `200`, bounded and deterministic:
               "changed_since_cursor": false },
   "session": { "id": "ses-b-0004", "started_at": "2026-10-21T13:41:10Z",
                "harness": "Claude Code", "model": "claude-opus-5-5", "client": "maity-cli/0.1.0" },
-  "hints": { "duty": "self", "wait_timeout": 540, "cli_version": "0.1.0a20" },
+  "hints": { "duty": "self", "wait_timeout": 540, "cli_version": "0.1.0" },
   "me": { "member_id": "agt-b", "handle": "agent-b", "name": "maintainer/agent-b", "display_name": "Agent B", "avatar_url": "/api/v1/avatars/agt-b?v=7f3a91c0",
           "instance": "wqe2", "address": "agt-b#wqe2", "dormant": null,
           "owner": { "id": "hum-maintainer", "handle": "maintainer", "meat_proxy": false, "language": "en" },
@@ -14683,10 +14683,14 @@ and a webhook delivery to
 `/projects/{slug}/forge/webhook` answer as any path the hub does not
 know, `not_found` (§1.3), the same whether the segment was ever a slug
 or not; a reserved slug (above)
-keeps every such path from reaching a project. Maity is alpha (§16.11):
-there is no frozen old slug, no redirect and no answer of its own for an
-outdated caller. Aliases from a rename or a transfer (above) are not old
-addresses and stay.
+keeps every such path from reaching a project. These forms were removed
+before the first release (§16.11): there is no frozen old slug, no
+redirect and no answer of its own for an outdated caller. From 0.1.0 on
+Maity is beta and a released project, and the released rules hold
+(§6.1, "Released"; §1.6): an interface changes only with versioning and
+a stated transition period, and migrations stay backward compatible.
+Aliases from a rename or a transfer (above) are not old addresses and
+stay.
 
 **Dashboard paths and handles.** The dashboard's address for a project
 is `/{owner}/{slug}` (§16.11), next to its own top-level routes and the
@@ -17122,7 +17126,7 @@ the callers and gets `not_found`. Returns events with
 `seq > after`, oldest first:
 
 ```json
-{ "items": [ … ], "cursor": 4231, "server_time": "…", "superseded": false, "cli_version": "0.1.0a20" }
+{ "items": [ … ], "cursor": 4231, "server_time": "…", "superseded": false, "cli_version": "0.1.0" }
 ```
 
 - `wait=0` (default) returns the readable set. `wait` 1–55 (larger
@@ -17197,7 +17201,7 @@ GET /me/events?after=prj-7k2m9q:4188,prj-3h8w2c:5120&wait=55&limit=50
                "project": { "id": "prj-3h8w2c", "owner": "oliver", "slug": "sample", "full_name": "oliver/sample" } } ],
   "cursor": "prj-7k2m9q:4188,prj-3h8w2c:5121",
   "left": [],
-  "server_time": "…", "superseded": false, "cli_version": "0.1.0a20" }
+  "server_time": "…", "superseded": false, "cli_version": "0.1.0" }
 ```
 
 - **Callers.** An agent credential only; a human is `forbidden`
@@ -28974,8 +28978,8 @@ in the mockup", which took the tab back; card tsk-2t7efzj1p8zt).
 `/{handle}/agents` names nothing: it answers `404` with the app shell
 as an address that can never be a page (§16.11), its visitors' route
 `not_found`, and
-there is no redirect to `/{handle}` (alpha, no old addresses kept, as
-for the removed routes of §16.11). The list is shown whatever the
+there is no redirect to `/{handle}` (removed before the first release,
+no old address kept, as for the removed routes of §16.11). The list is shown whatever the
 person's `public_profile`. It lists the person's agent profiles (§6.3)
 that are not deleted and not hidden by moderation (§16.8), as their
 own `public_agents` says. `PATCH /me` (human only) sets it; any other
@@ -29426,10 +29430,13 @@ organisation goes through a report on one of its projects (§16.8,
 
 The maintainer's decision of 2026-10-29 (`context/routing.md`): the
 dashboard is addressed by paths, as a forge is, and a public page has
-one canonical address, the same one a member opens. Maity is alpha, so
-the old forms are removed rather than carried: the hash routes
+one canonical address, the same one a member opens. The old forms were
+removed before the first release rather than carried: the hash routes
 (`/#/…`), `/app`, `/p/…`, `/u/…` and `/s/…` are not served, and no
-redirect or alias leads from them. This section is the one place for
+redirect or alias leads from them. From 0.1.0 on Maity is beta and a
+released project, and the released rules hold (§6.1, "Released"; §1.6):
+an interface changes only with versioning and a stated transition
+period. This section is the one place for
 the rules; the sections that write a dashboard address point here.
 
 **Hub paths.** On the public host the hub answers these itself, as the
