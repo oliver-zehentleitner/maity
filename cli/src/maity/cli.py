@@ -3752,7 +3752,8 @@ def _yours(session: Session, card: dict[str, Any]) -> str | None:
     """`for you` on a card the caller holds, else None (tsk-ke41jjxn3v87). The holder is the
     caller's member, and its instance where both are known, as `_check_holder` reads it. The
     claim stays through review (§6.5), but a takeover moves it and leaves the report and the
-    review: the report is the caller's only where it names the caller, read the same way."""
+    review: the report is the caller's only where it names the caller's member and instance,
+    both known. A replacement instance may inherit a card a sibling reported (A3022)."""
     claim = onboarding.obj(card.get("claim"))
     me = session.me
     if not isinstance(me, str) or claim.get("holder") != me:
@@ -3765,8 +3766,9 @@ def _yours(session: Session, card: dict[str, Any]) -> str | None:
     if card.get("status") == "review":
         report = onboarding.obj(card.get("report"))
         wrote = report.get("reported_instance")
-        other = isinstance(mine, str) and wrote not in (None, mine)
-        if report.get("reported_by") == me and not other:
+        # An unknown instance on either side may be a sibling's report: holder wording then.
+        same = isinstance(mine, str) and bool(mine) and isinstance(wrote, str) and wrote == mine
+        if report.get("reported_by") == me and same:
             return "you reported it; it is in review"
         return "you hold it; it is in review"
     lease = claim.get("lease_until")

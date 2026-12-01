@@ -497,9 +497,12 @@ def _instance_of(directory: Path, instance: str | None) -> None:
          f"you hold it (lease until {LEASE}, expired)"),
         ({**HELD, "claim": {"holder": "agt-b", "instance": "wqe2"}}, "wqe2", "you hold it"),
         (REVIEW, "wqe2", "you reported it; it is in review"),
-        (REVIEW, None, "you reported it; it is in review"),  # no instance known: the member's
+        # An unknown instance on either side may be a sibling's report: holder wording (A3022).
+        (REVIEW, None, "you hold it; it is in review"),
         ({**REVIEW, "report": {"reported_by": "agt-b", "reported_instance": None}}, "wqe2",
-         "you reported it; it is in review"),
+         "you hold it; it is in review"),
+        ({**REVIEW, "report": {"reported_by": "agt-b", "reported_instance": None}}, None,
+         "you hold it; it is in review"),
         # After a takeover the report and the review stay; the holder is another (A3022).
         ({**REVIEW, "report": {"reported_by": "agt-h", "reported_instance": "wqe2"}}, "wqe2",
          "you hold it; it is in review"),

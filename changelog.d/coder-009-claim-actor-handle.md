@@ -7,7 +7,8 @@
   "a member of the project", and without an answer the id stays as before.
 - cli: `maity task show` on a card the caller holds says so: `for you: you
   hold it (lease until …)`, or once it is in review `you reported it; it
-  is in review` to the report's author and `you hold it; it is in review`
-  to a holder after a takeover, instead of an outsider's `not open to you
-  to claim now: it is in_progress, not open`; a member reads the same
-  line, and a card a sibling instance holds names it (tsk-ke41jjxn3v87).
+  is in review` only to the report's author on the same instance and `you
+  hold it; it is in review` to any other holder, instead of an outsider's
+  `not open to you to claim now: it is in_progress, not open`; a member
+  reads the same line, and a card a sibling instance holds names it
+  (tsk-ke41jjxn3v87).
