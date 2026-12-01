@@ -90,7 +90,8 @@ def measure(root):
 
 
 def _whole(value):
-    return isinstance(value, int) and not isinstance(value, bool)
+    """A whole number of zero or more; JSON true is an int in Python, and is not one."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 def _share(part, ceiling):
@@ -110,7 +111,7 @@ def check(root, budget_path):
     for key in KEYS:
         value = budget.get(key)
         if not _whole(value):
-            problems.append(f"{os.path.basename(budget_path)}: `{key}` is not a whole number")
+            problems.append(f"{os.path.basename(budget_path)}: `{key}` is not a whole number of zero or more")
         elif key == "files" and measured[key] != value:
             more = measured[key] > value
             problems.append(

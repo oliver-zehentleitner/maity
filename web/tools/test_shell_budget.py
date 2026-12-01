@@ -142,6 +142,14 @@ with tempfile.TemporaryDirectory() as root:
     expect(any("`files` is not a whole number" in p for p in problems), "a budget of true is no number (JSON true is an int in Python) " + repr(problems))
 
 with tempfile.TemporaryDirectory() as root:
+    problems, _, _ = dashboard(root, FILES, {"files": 4, "bytes": -1, "gzip_bytes": 10**6})
+    expect(any("`bytes` is not a whole number of zero or more" in p for p in problems), "a negative ceiling fails " + repr(problems))
+    expect(
+        shell_budget.report("bytes", 900, -1) == "shell bytes: 900 (no valid ceiling)",
+        "and prints no valid ceiling " + repr(shell_budget.report("bytes", 900, -1)),
+    )
+
+with tempfile.TemporaryDirectory() as root:
     problems, _, _ = dashboard(root, FILES, {"files": 5, "bytes": size, "gzip_bytes": 10**6})
     expect(any(p.startswith("files: the shell loads 4 files") and "says 5" in p and "lower it" in p for p in problems), "one file under the count fails: the budget is the count " + repr(problems))
 

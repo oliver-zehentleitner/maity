@@ -433,7 +433,7 @@ job runs that, for every change under `web/`.
 - Budgets equal to the measured size (the 2026-12-01 state): every web pull request
   re-measures and conflicts with every other.
 - About 5 % of room raised to the new size by each pull request that needs more (the
-  2026-11-20 rule): the room was used up in ten days, and it ended as the state above.
+  2026-11-20 rule): the room was used up in four days, and it ended as the state above.
 - A ceiling only, no log line: the growth would show only when the ceiling is reached.
 - A ceiling on `files` too: a pull request that drops a file would not touch the JSON, but a
   later one could add a file back unseen.
