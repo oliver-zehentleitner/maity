@@ -118,6 +118,7 @@ def test_under_interval_a_removal_is_at_once_and_a_new_entry_waits(
             "MAITY_PUBLIC_URL": "https://hub.example",
             "MAITY_PUBLIC_PAGES": "on",
             "MAITY_PUBLIC_PAGES_RENDER": "interval",
+            "MAITY_PUBLIC_PAGES_RENDER_SECONDS": "60",  # as the suite's settings (conftest.py)
         }
     )
     public_pages.render_all(migrated, hub)

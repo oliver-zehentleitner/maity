@@ -56,9 +56,11 @@ class World:
         return factory.card(self.migrated, self.project_id, self.owner_member, **values)
 
     def touch(self) -> None:
-        """What a write of a card does, for rows the test put in directly."""
+        """What a write of a card does, for rows the test put in directly: rendered again in
+        place (`removal=False`). A removal takes the stored rows off before it renders, and the
+        Why view and the `lastmod` these tests read are kept from the stored row."""
         with self.migrated.begin() as conn:
-            public_pages.touch(conn, "project_views", self.project_id)
+            public_pages.touch(conn, "project_views", self.project_id, removal=False)
 
 
 @pytest.fixture

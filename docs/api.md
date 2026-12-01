@@ -29003,7 +29003,7 @@ rendered, as the maintainer asked (2026-10-28):
 | `MAITY_PUBLIC_PAGES_INTERVAL_HOURS` | `6` | 1–24 |
 | `MAITY_PUBLIC_PAGES_SNAPSHOT_MINUTES` | `5` | 1–60: how often every project's page is rendered again for its snapshot (above), by one replica at a time |
 | `MAITY_PUBLIC_PAGES_STARTUP_SECONDS` | `30` | 1–600: after how long a starting process takes up no further target before it serves; the targets it took up are rendered to the end, and the rest are deleted and rendered right after the start (below). It does not bound the whole start |
-| `MAITY_PUBLIC_PAGES_RENDER_SECONDS` | `2` | 1–60: the longest render of one target's pages; a longer one deletes them, as a failed render does (below) |
+| `MAITY_PUBLIC_PAGES_RENDER_SECONDS` | `2` | 1–60: the longest render of one target's pages; a longer one stores nothing and the last pages within it are kept, except at a start (below) |
 
 Removing something is never left to the interval. Under either
 setting, a change that takes anything off a page — a page that stops
@@ -29101,8 +29101,16 @@ stopped (`MAITY_PUBLIC_PAGES_RENDER_SECONDS` judges it only once it
 ends). Neither setting bounds the whole start, and a render or lock
 wait that hangs holds it without limit. A deployment sizes its startup
 probe from the start it observes under load, with a margin. The pages of one target whose render
-fails, or takes longer than `MAITY_PUBLIC_PAGES_RENDER_SECONDS`, are
-deleted until a later render succeeds within that time. The rate limit is a bucket of its own, 60 per minute per
+fails are deleted until a later render succeeds. A render that takes
+longer than `MAITY_PUBLIC_PAGES_RENDER_SECONDS` stores none of its
+pages: the target keeps the pages of its last render within that time,
+which never show anything taken off since (a removal deletes them in its
+own transaction, above), and on such a kept page who is online and
+"Recently" are as of that render. A page the slow render no longer makes
+is deleted. At a start, over a page an earlier version of the hub
+rendered, and for a target with no stored page, a render over that time
+stores nothing and its pages are deleted until a later render succeeds
+within it. The rate limit is a bucket of its own, 60 per minute per
 source address by default (`MAITY_PUBLIC_PAGE_LIMIT`, §1.7), for the static page only. The join host never serves a public
 page: a `GET` there is the `302` to the public root of §1.1, and its
 sitemap parts are `not_found`.

@@ -501,7 +501,10 @@ def refresh(
     changed is replaced, as is one an earlier version rendered (`FORMAT`); one that is no
     longer rendered is deleted, and so is every page of the target when a later version
     rendered one of them, which this process never replaces. A render that fails takes
-    the target's pages off: nothing stale is served for the sake of a bug. `fresh`: also
+    the target's pages off: nothing stale is served for the sake of a bug. A render over
+    `public_pages_render_seconds` writes nothing and keeps the pages stored, which no removal
+    can be in since `touch` deleted them first; at a start (`fresh`), over a row of an earlier
+    format and for a page it no longer makes it deletes them as a failed one. `fresh`: also
     replaced when only the HTML differs, as after a new version rendering the same inputs
     (`startup`). Under a lock per target (`_target_lock`), so two processes or threads rendering
     it together (every pod at its start, a change, the worker and the snapshot thread) write it
@@ -538,16 +541,37 @@ def refresh(
         return
     took = time.monotonic() - started
     if took > hub.public_pages_render_seconds:
-        # A render that runs that long is treated as one that failed: the next one would
-        # take as long again (§16.9).
+        # Over the limit: none of this render's pages is written (§16.9). Its target keeps
+        # the page of its last render within the limit, which can only lack what came since:
+        # a change that takes anything off a page deleted it before this render (`touch`).
+        # Not at a start (`fresh`) and not over a row of an earlier format, since nothing
+        # rendered under an earlier state is served; nor a page the render no longer makes
+        # (hub/context/public-pages.md 5fef8a4f).
+        kept = (
+            not fresh
+            and bool(existing)
+            and all(format_of(row.inputs) == FORMAT for row in existing.values())
+        )
+        if kept:
+            outcome = "the last page kept"
+        elif existing:
+            outcome = "taken off"
+        else:
+            outcome = "not stored until a render within the limit"
         log.warning(
-            "rendering the public pages of %s %s took %.1f s, over the limit of %d s; taken off",
+            "rendering the public pages of %s %s took %.1f s, over the limit of %d s; %s",
             kind,
             target_id,
             took,
             hub.public_pages_render_seconds,
+            outcome,
         )
-        remove(conn, kind, target_id)
+        if not kept:
+            remove(conn, kind, target_id)
+            return
+        gone = existing.keys() - {page.path for page in rendered}
+        if gone:
+            conn.execute(delete(t.public_page).where(t.public_page.c.path.in_(gone)))
         return
     for page in rendered:
         stored = existing.get(page.path)
@@ -605,12 +629,17 @@ def touch(
         return
     of_kind = KINDS[kind].dependents if dependents else None
     pages = list(others()) if others else of_kind(conn, target_id) if of_kind else []
+    targets = [(kind, target_id), *pages]
     if not events.in_transaction(conn):  # a caller with a plain `engine.begin()`
-        refresh(conn, hub, kind, target_id)
-        for other, other_id in pages:
+        if removal:
+            # Off before the render, as below: a render over the limit keeps what is stored
+            # (`refresh`), and nothing stored may hold what this change took off.
+            for other, other_id in sorted(set(targets)):
+                _target_lock(conn, f"public_page:{other}:{other_id}")
+                remove(conn, other, other_id)
+        for other, other_id in targets:
             refresh(conn, hub, other, other_id)
         return
-    targets = [(kind, target_id), *pages]
     if removal:
         # Off in the writer's transaction, so nothing removed is served for a moment; the
         # render follows the commit. Under the target's lock, so a render of it that is still
