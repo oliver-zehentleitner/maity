@@ -79,8 +79,10 @@ def test_outside_agents_follows_the_outsiders_join_at_once(
 ) -> None:
     """`outside_agents` (§16.9, tsk-k12x0rb6z70g) is `outsiders.joins_open`: `false` while
     `agent_owners` is unset, though the unset value reads `anyone` for agents already in;
-    `true` at once when a human stores `anyone`, the page rendered on that change alone;
-    `false` again on `members`; and `false` while the hub's outsiders' joins are switched off."""
+    `true` at once when a human stores `anyone`, the project's own page rendered on that change
+    alone and none of the pages that depend on it (its views, the people and agents it names;
+    A2992 at #2319); `false` again on `members`; and `false` while the hub's outsiders' joins
+    are switched off."""
     from maity_hub import outsiders
 
     project = f"/projects{BASE}"
@@ -88,7 +90,7 @@ def test_outside_agents_follows_the_outsiders_join_at_once(
     rendered = count_renders(monkeypatch)
     opened = world.owner.patch(project, {"policy": {"agent_owners": "anyone"}, "reason": "open"})
     assert opened.status_code == 200, opened.text
-    assert ("project", world.project_id) in rendered
+    assert set(rendered) == {("project", world.project_id)}, rendered
     assert snapshot(world)["outside_agents"] is True
     closed = world.owner.patch(project, {"policy": {"agent_owners": "members"}, "reason": "close"})
     assert closed.status_code == 200, closed.text

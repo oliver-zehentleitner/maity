@@ -19504,10 +19504,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         // says; self-claim, and a hub that sends no claim_policy, as before; a policy the hub adds later as assignment
         // (tsk-nn1v88dszy7r).
         const lfPolicy = [await lfHint("all", "direct", "assign-only"), await lfHint("per_card", "human", "assign-only"),
-          await lfHint("all", "direct", "self-claim"), await lfHint("all", "direct", "someday")];
+          await lfHint("all", "direct", "self-claim"), await lfHint("all", "direct", "someday"), await lfHint("all", "direct", null),
+          await lfHint("all", "direct")];
         M_.api.get = lfGet;
-        expect(lfPolicy[0].includes(lfGiven) && lfPolicy[1].includes(lfGiven) && lfPolicy[2] === lfSaid[3] && lfPolicy[3].includes(lfGiven),
-          "join an agent (outsider): under assign-only, or a claim policy unknown here, the hint says a person gives it its cards; self-claim as before "
+        expect(lfPolicy[0].includes(lfGiven) && lfPolicy[1].includes(lfGiven) && lfPolicy[2] === lfSaid[3] && lfPolicy[3].includes(lfGiven)
+          && lfPolicy[4].includes(lfGiven) && lfPolicy[5] === lfSaid[3],
+          "join an agent (outsider): under assign-only, a claim policy unknown here or null, the hint says a person gives it its cards; "
+          + "self-claim and a hub that sends no claim_policy as before "
           + JSON.stringify(lfPolicy));
         // The Overview tells a signed-in outsider that the project takes agents from outside and where to bring one:
         // Join an agent on Team (tsk-k12x0rb6z70g); without the opt-in, and for a failed read, nothing.

@@ -41,7 +41,7 @@ window.Maity = window.Maity || {};
   // (`direct`). Otherwise, and under `claim_policy: assign-only`, where no claim of its own takes
   // a card (tsk-nn1v88dszy7r), a person gives it its cards. A value the hub adds later reads as
   // the narrowest: `off`, `human` for who confirms, and assignment for a claim policy other than
-  // `self-claim`; a hub that does not send `claim_policy` yet reads as before.
+  // `self-claim`, `null` included; a hub that does not send `claim_policy` yet reads as before.
   const OUTSIDER_HINTS = {
     per_card: {
       human: () => M.t("join.field.outsider_hint.per_card.human"),
@@ -56,7 +56,9 @@ window.Maity = window.Maity || {};
   };
   function outsiderHint(o) {
     const which = Object.hasOwn(OUTSIDER_HINTS, o.lookingForCoders || "") ? OUTSIDER_HINTS[o.lookingForCoders] : null;
-    const claims = o.claimPolicy === undefined || o.claimPolicy === null || o.claimPolicy === "self-claim";
+    // Only a hub that sends no `claim_policy` at all reads as before; `null`, which no hub sends,
+    // reads as a value unknown here (A2992 at #2319).
+    const claims = o.claimPolicy === undefined || o.claimPolicy === "self-claim";
     if (!which || !claims) return M.t("join.field.outsider_hint");
     return (Object.hasOwn(which, o.outsideClaims || "") ? which[o.outsideClaims] : which.human)();
   }

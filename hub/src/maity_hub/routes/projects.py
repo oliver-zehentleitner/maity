@@ -1642,10 +1642,13 @@ def patch_project(
         if (
             given & {"public_page", "public_about", "name", "slug", "state", "repository"}
             or "links" in values
-            or opt_in_changed
         ):
             # What the page shows, or whether it exists, changed: at once (§16.9).
             public_pages.touch(conn, public_projects.KIND, project.id)
+        elif opt_in_changed:
+            # Only the project's own page shows `outside_agents`: its cards, views and the
+            # people it names are not taken off and rendered again for it (A2992 at #2319).
+            public_pages.touch(conn, public_projects.KIND, project.id, dependents=False)
         return idempotency.Outcome(
             200, "project", project.id, _view(conn, _load(conn, project.id), request)
         )

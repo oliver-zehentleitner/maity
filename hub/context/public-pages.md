@@ -2027,7 +2027,10 @@ A project's page `data` carries `outside_agents`, `outsiders.joins_open(project)
 `policy.agent_owners: anyone` while the hub takes outsiders' joins (`JOINS_ON`) and the page is served. The
 stored page and its copy in the dashboard show one line and a sign-in that comes back to the Team page, where
 Join an agent is, only while it is `true`. A `PATCH` that changes `agent_owners` touches the page at once
-(`routes.projects`, `opt_in_changed`), and `FORMAT` is 5, so a page stored before the field is rendered again.
+(`routes.projects`, `opt_in_changed`), the project's own page alone (`dependents=False`): no card, view or
+person's page shows the field, so none of them is taken off and rendered again for it (A2992 at #2319); a change
+of another page input in the same call keeps the full touch. `FORMAT` is 5, so a page stored before the field is
+rendered again.
 `GET …/contribution` answers `claim_policy` as stored, the one more policy field an outsider reads.
 
 **Reason:** the stranger reads the page signed out, where `…/contribution` answers `not_found`; the page is the
