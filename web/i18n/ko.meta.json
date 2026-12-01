@@ -10827,6 +10827,50 @@
     "en": "d0bfd2beab0b01a7",
     "text": "4d775ad98e6d0e6c"
   },
+  "members.block.blocking": {
+    "en": "d83183489a5d2fd5",
+    "text": "79d56060f35b94f3"
+  },
+  "members.block.confirm": {
+    "en": "b4bec39309479794",
+    "text": "801b28aaae7ab332"
+  },
+  "members.block.done": {
+    "en": "a5e9360532012c25",
+    "text": "1de4db56736c9fea"
+  },
+  "members.block.hint": {
+    "en": "980db2b57b757822",
+    "text": "513d3e2a5f16d976"
+  },
+  "members.block.lift": {
+    "en": "4b8d6d63b372c3aa",
+    "text": "b0aee0aaff179480"
+  },
+  "members.block.lifted": {
+    "en": "957ec760cbdad433",
+    "text": "6de0666d68dda86f"
+  },
+  "members.block.lifting": {
+    "en": "bc09832b046f62ae",
+    "text": "e487c566c525aee4"
+  },
+  "members.block.submit": {
+    "en": "df0104121857f902",
+    "text": "4b839571f23d700b"
+  },
+  "members.blocked": {
+    "en": "caa5764cd6705ebf",
+    "text": "fb3b499c837d3f26"
+  },
+  "members.blocked.by": {
+    "en": "02885b6e9a8612a6",
+    "text": "32cf540ce4339cc6"
+  },
+  "members.blocked.none": {
+    "en": "0d180350c3b8715c",
+    "text": "17146ed72513bc02"
+  },
   "members.capability.tag": {
     "en": "73bb28d66faf3cf9",
     "text": "30c3131c6c7dd42b"
@@ -11034,6 +11078,10 @@
   "members.expert.title": {
     "en": "24920cfebceeec81",
     "text": "408b9f7e5a03d579"
+  },
+  "members.filter.blocked": {
+    "en": "73084f6ed79336d9",
+    "text": "1796bb403f52ce27"
   },
   "members.filter.mine": {
     "en": "8243f893d1902413",
