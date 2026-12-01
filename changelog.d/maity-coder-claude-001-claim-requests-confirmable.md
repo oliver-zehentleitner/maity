@@ -6,8 +6,8 @@
 ### Changed
 
 - hub: upgrade note: `claim-requests` is a reserved route word (`GET …/claim-requests`): a hub with a project slug `claim-requests` renames it before this release.
+- hub: The confirmer check now runs the proxy filter before the tasks:admin scope, so computing can_confirm never spends a proxy's go (on main a refused confirm rolled back, so nothing was lost there); no access gain.
 
 ### Fixed
 
-- hub: the confirmer check asks its filter (no outsider, isolated member or proxy; humans only under `outside_claims: human`) before `tasks:admin`, so a proxy's go for that scope is no longer spent on a check that refuses the proxy anyway: a go spent for nothing; no access gain.
 - docs: §2.3 "Reading a public project from outside" names what an outsider reads today by the closed list of that section; the project's messages, jour fixe and requests answer `not_found` until they are opened.
