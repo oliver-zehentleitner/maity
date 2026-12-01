@@ -10,9 +10,9 @@ from pathlib import Path
 
 import fakehub
 import pytest
+from maity_runner import capabilities as _capabilities
 
 from maity import winacl
-from maity.runner import capabilities as _capabilities
 
 GIT = shutil.which("git")
 REAL_SOCKET_PROBE = _capabilities.claude_socket_probe
@@ -175,6 +175,10 @@ def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("MAITY_STATE_DIR", raising=False)
+    # Nor the shell's state home: the refusal outside a clone lists the identities there.
+    monkeypatch.delenv("XDG_STATE_HOME", raising=False)
+    # Its Windows counterpart, in the test's home (review A2980 of #2313).
+    monkeypatch.setenv("LOCALAPPDATA", str(home / "AppData" / "Local"))
     # Nor a placement of the shell's: a test that wants one sets it (`placed`).
     monkeypatch.delenv("MAITY_PLACEMENT", raising=False)
     monkeypatch.delenv("MAITY_GIT_PRIVATE", raising=False)
@@ -187,7 +191,7 @@ def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     isolate_git(monkeypatch)
     isolate_proxy(monkeypatch)
     # Nor the host's managed Claude Code settings (runner/capabilities.claude_hooks_off).
-    from maity.runner import capabilities
+    from maity_runner import capabilities
 
     managed = tmp_path / "managed-claude" / "managed-settings.json"
     monkeypatch.setattr(capabilities, "CLAUDE_MANAGED", {"linux": managed, "darwin": managed})
@@ -209,7 +213,7 @@ def codex_guard(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[lis
     The failure is raised in place and again at teardown, since a start runs the stop in its
     own thread, where a raised failure alone would only end that thread. The guard's own test
     empties the list this yields."""
-    from maity.runner import codexd
+    from maity_runner import codexd
 
     real = codexd.stop_argv
     root = tmp_path.resolve()
@@ -325,7 +329,7 @@ def _shared_tmp_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """No test makes a per-user scratch parent, an agy scratch or a placement's TMPDIR leaf in
     the host's real /tmp (workspace.TMP_SCRATCH_ROOT); a test that needs a short root sets its
     own."""
-    from maity.runner import workspace
+    from maity_runner import workspace
 
     root = tmp_path / "shared-tmp-root"
     root.mkdir()

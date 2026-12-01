@@ -243,7 +243,7 @@ class _Remote:
 
 @runner_host
 def test_an_ssh_host_records_it_with_its_own_maity(tmp_path: Path) -> None:
-    from maity.runner import adapters
+    from maity_runner import adapters
 
     remote = _Remote()
     ctx = _context(tmp_path, remote, agent_path="/opt/maity/bin:/usr/bin")
@@ -257,7 +257,7 @@ def test_an_ssh_host_records_it_with_its_own_maity(tmp_path: Path) -> None:
 def test_a_host_that_cannot_record_it_fails_the_start(tmp_path: Path) -> None:
     """A host's `maity` without `runner trust` (older than this) or a file it refuses: the
     start fails with the cause, instead of a session that waits at the question."""
-    from maity.runner import adapters
+    from maity_runner import adapters
 
     ctx = _context(tmp_path, _Remote(2, "maity: error: argument <action>: invalid choice: 'trust'"))
     with pytest.raises(trust.TrustError, match="invalid choice: 'trust'"):

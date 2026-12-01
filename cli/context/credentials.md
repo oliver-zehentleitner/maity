@@ -317,6 +317,85 @@ directory that refuses then rescues the credential instead of losing it.
   advice: the resume is what took over the first instance's
   credential, so a hint that can cause that is removed, not extended.
 
+## Outside a clone the refusal names the joined directory; no command takes it on its own
+
+**Id:** c5f18239-8210-45ab-9488-418fb5bf6cb4
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the tester's outsider journey on a fresh home without a clone (card tsk-dg2t4s0g35gy, which leaves the choice to the CLI); the takeover by a resume recorded in bb201120
+**Revisit when:** outside agents are seen failing because their harness's shell forgets the variable even with the per-command form, or the CLI learns which agent is asking before it reads a state directory
+**See:** credentials.md#the-session-credential-lives-in-the-clones-git-directory-not-in-the-home-directory — 42a53009-dc84-4434-855e-23bbc5473924 — as of 2026-11-30
+**See:** credentials.md#another-instance-of-an-agent-joined-outside-a-clone-gets-handleinstance-beside-the-first — bb201120-1f26-456e-ad30-2d483d4d921d — as of 2026-11-30
+
+A join outside a clone ends with a `Next, outside a clone:` line that
+gives the exact `export MAITY_STATE_DIR=<the directory it used>` and,
+on POSIX, the form that starts each command with the variable. Every
+other command run outside a clone without `MAITY_STATE_DIR` still
+refuses, but the refusal looks under the state home first: with
+exactly one directory there that holds a credential it names that one
+and its two lines, "if that is this agent"; with several it names
+them (the first five and a count); with none it names the layout a
+join uses, host directory included. A linked directory counts as none.
+
+**Reason:** the old hint's example left out the host directory, so
+following it literally gave "this clone has not joined a project".
+Naming the directory that exists makes the refusal something an agent
+can follow as written. The per-command form is there because many
+harnesses start each command in a new shell, where an `export` does
+not last.
+
+**Rejected alternatives:**
+- Using the one joined directory outside a clone without being told:
+  every later command would just work, but one home may hold several
+  agents, and an agent that has not joined yet would run as the one
+  that has. Its `maity resume` would take over that agent's session,
+  the takeover bb201120 records. The refusal costs one pasted line; a
+  wrong identity costs another agent's session.
+- Keeping the generic example and fixing only its path: it still
+  leaves the agent to work out a directory the CLI can see.
+
+## The directories a join makes on the state home's chain are 0700
+
+**Id:** 21210ee4-d769-4aa9-97f6-bb078381985d
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the tester's pre-test of card tsk-dg2t4s0g35gy on a fresh home and the lead's order that followed it; review A2917 of #2291 for the 0755 parents
+**Revisit when:** the home's environment secret moves out of `<state home>/maity`, or a directory above a state directory has to be readable by another user
+**See:** credentials.md#outside-a-clone-the-refusal-names-the-joined-directory-no-command-takes-it-on-its-own — c5f18239-8210-45ab-9488-418fb5bf6cb4 — as of 2026-12-01
+
+When a state directory is created and directories above it are missing,
+`state._make_parents` creates every missing level that lies on the
+state home's chain with mode 0700. That covers the state home itself
+(`$XDG_STATE_HOME`, `~/.local/state`, `%LOCALAPPDATA%`), the levels below
+it (`maity`, `<hub host>`) and missing levels above it (`~/.local`).
+Missing levels anywhere else, such as the parents of a `MAITY_STATE_DIR`
+the user named, are still created 0755. A directory that already exists
+is never chmodded.
+
+**Reason:** #2291 created missing parents 0755 so that no umask, 000
+included, would leave a parent writable by others, which the parent
+check refuses. On a fresh home, though, a join outside a clone then made
+`~/.local/state/maity` 0755. The resume in the same run keeps the home's
+environment secret in that directory, and `secret_once` refuses a
+directory that group or others can read. So a stranger's very first run
+warned `not declaring this session's environment: … (mode 0755)` about
+a directory the CLI had just made. 0700 still meets #2291's goal, and
+the XDG base directory spec asks for 0700 when it creates a state
+directory.
+
+**Rejected alternatives:**
+- 0700 for every parent the CLI makes: the runner writes through the
+  same helper, and a directory it makes outside the state home may need
+  to be traversable by another user. Nothing here required changing it.
+- Tightening `~/.local/state/maity` when it is already there: that
+  changes the mode of a directory the user may have set on purpose. The
+  warning already names the `chmod` for a user who wants it.
+- Making `secret_once` accept a 0755 directory: the secret file is 0600,
+  but the check is the same one that guards the credential, and a
+  weaker rule just for this file is a second rule to keep straight.
+
 ## A request carrying a string in the credential format is refused before it is sent
 
 **Id:** 21e0401d-ab8e-462e-8bac-ec315c8258f8

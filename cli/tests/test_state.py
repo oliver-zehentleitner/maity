@@ -27,9 +27,12 @@ def test_worktrees_share_the_state_dir(clone: Path, tmp_path: Path) -> None:
     assert state.resolve_state_dir(other) == state.resolve_state_dir(clone)
 
 
-def test_outside_a_clone_is_refused(tmp_path: Path, bin_dir: Path) -> None:
+def test_outside_a_clone_is_refused(
+    tmp_path: Path, bin_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     lone = tmp_path / "lone"
     lone.mkdir()
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))  # a sandbox's /tmp/.git
     with pytest.raises(state.StateError, match="not inside a Git clone"):
         state.resolve_state_dir(lone)
 
@@ -392,6 +395,43 @@ def test_directories_created_above_the_state_dir_are_not_writable_by_others_unde
     assert mode(there / "a" / "b") == 0o755
     assert mode(directory) == 0o700
     assert mode(there) == 0o775
+
+
+@posix
+@pytest.mark.parametrize("umask", [0o022, 0o002])
+def test_the_state_home_chain_a_join_makes_is_0700_and_an_existing_level_keeps_its_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, umask: int
+) -> None:
+    """tsk-dg2t4s0g35gy: every level a join outside a clone makes on the state home's chain
+    (above the state home too) is 0700 under umask 022 and 002, so the home's environment
+    secret in `<state home>/maity` is not refused; a level that was there keeps its mode."""
+    there = tmp_path / "there"
+    there.mkdir()
+    there.chmod(0o755)
+    monkeypatch.setenv("XDG_STATE_HOME", str(there / "local" / "state"))
+    home = state._state_home()
+    directory = home / "maity" / "hub.example" / "agent-b"
+    before = os.umask(umask)
+    try:
+        state.prepare_for_join(directory)
+        state.secret_once(home / "maity" / "env-secret")
+    finally:
+        os.umask(before)
+    for level in (there / "local", home, home / "maity", home / "maity" / "hub.example"):
+        assert mode(level) == 0o700, level
+    assert mode(directory) == 0o700
+    assert mode(there) == 0o755  # existed: never chmodded
+    # A second identity below an existing 0755 host directory: that level keeps its mode.
+    other = there / "other"
+    other.mkdir()
+    other.chmod(0o755)
+    monkeypatch.setenv("XDG_STATE_HOME", str(other))
+    (other / "maity").mkdir(mode=0o700)
+    (other / "maity" / "hub.example").mkdir()
+    (other / "maity" / "hub.example").chmod(0o755)
+    state.prepare_for_join(state._state_home() / "maity" / "hub.example" / "agent-c")
+    assert mode(other / "maity" / "hub.example") == 0o755
+    assert mode(other / "maity" / "hub.example" / "agent-c") == 0o700
 
 
 @posix

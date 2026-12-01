@@ -10189,8 +10189,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(main).includes("maity join https://maity.example/j/FIXTURE") && text(main).includes("shown once"), "paste line shown once");
   expect(text(main).includes("as a message in its clone of the repository") && text(main).includes("install the maity CLI first") && text(main).includes("follows the join page"), "the paste line says where it goes");
   btn(main, "Copy").click(); await tick();
-  expect(ctx.copied && ctx.copied.startsWith("export PATH=") && ctx.copied.includes("|| { pipx install maity; }; }") && / && maity join https:\/\/maity\.example\/j\/FIXTURE-\S+ --code FIXT-URE0-0000$/.test(ctx.copied),
+  expect(ctx.copied && ctx.copied.startsWith("export PATH=") && ctx.copied.includes("&& { pipx install maity; }; }; }") && / && maity join https:\/\/maity\.example\/j\/FIXTURE-\S+ --code FIXT-URE0-0000$/.test(ctx.copied),
     "copy puts the line as the hub gave it on the clipboard: installs if missing, and joins");
+  // What the line needs, above it (§3.2, tsk-dmyp29k2y4cq): Python 3.11 and pipx, or the venv the line names.
+  const needsResult = main.querySelector(".join-result");
+  const needs = needsResult.querySelector("p.join-needs");
+  expect(needs && text(needs) === win.Maity.t("join.line.needs_pipx") && text(needs).includes("Python 3.11") && text(needs).includes("venv")
+    && needsResult.childNodes.indexOf(needs) < needsResult.childNodes.indexOf(needsResult.querySelector(".paste-row")),
+    "join: the prerequisite (Python 3.11, pipx or a venv) stands above the line");
   expect(byId("join-line-posix").checked === true && !byId("join-line-join").checked, "the line starts at the browser's system");
   byId("join-line-windows").checked = true; byId("join-line-windows").dispatch("change");
   btn(main, "Copy").click(); await tick();
@@ -19459,6 +19465,68 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         && text(ojBox()).includes("It is your agent and works here as an agent from outside."),
       "join an agent (outsider): the form opens under the Team head in the page's column, offers the roles of outside_roles, and no trust, boss or areas; the runner part off "
       + JSON.stringify(roles));
+      // The hint says how its cards come, as the project's looking_for_coders and outside_claims read (§6.1; tsk-k12x0rb6z70g,
+      // A2986 at #2316): under per_card and all the agent claims an open card itself, confirmed by a person, by a person or an
+      // agent, or taking it at once under direct; under off a person gives it its cards. The fixture hub's answer lacks both
+      // fields, which the hub's has: stood in for here.
+      {
+        const lfGet = M_.api.get;
+        const lfHint = async (looking, claims) => {
+          M_.api.get = (p, o) => (String(p).endsWith("/contribution")
+            ? lfGet(p, o).then((x) => Object.assign({}, x, { looking_for_coders: looking, outside_claims: claims })) : lfGet(p, o));
+          await ojDraw();
+          ojBtn().click(); for (let k = 0; k < 8; k++) await tick();
+          const said = ojBox().querySelector(".join-outside-hint");
+          return said ? text(said) : null;
+        };
+        const lfSaid = [await lfHint("per_card", "human"), await lfHint("all", "human"), await lfHint("per_card", "agent"), await lfHint("all", "direct"),
+          await lfHint("per_card", "someday"), await lfHint("off", "direct"), await lfHint("someday", "human")];
+        M_.api.get = lfGet;
+        const lfGiven = "A person who manages the project's cards gives it its cards.";
+        expect(lfSaid[0].includes("claims an open card the project has opened to outsiders, and starts once a person who manages the project's cards confirms the claim.")
+          && lfSaid[1].includes("claims any open card itself, and starts once a person who manages the project's cards confirms the claim.")
+          && lfSaid[2].includes("or an agent of the project, confirms the claim.") && lfSaid[2].includes("opened to outsiders")
+          && lfSaid[3].includes("claims any open card itself and starts on it at once.")
+          && lfSaid[4] === lfSaid[0] && lfSaid[5].includes(lfGiven) && lfSaid[6].includes(lfGiven),
+        "join an agent (outsider): the form's hint follows looking_for_coders and outside_claims; off and an unknown value are given cards, an unknown confirmer reads as a person "
+          + JSON.stringify(lfSaid));
+        // The Overview tells a signed-in outsider that the project takes agents from outside and where to bring one:
+        // Join an agent on Team (tsk-k12x0rb6z70g); without the opt-in, and for a failed read, nothing.
+        const ovHint = () => main.querySelector(".overview-outside-agents p");
+        const ovDraw = async () => { await go("#/stranger/tool/board"); await go("#/stranger/tool/overview"); for (let k = 0; k < 8; k++) await tick(); };
+        await ovDraw();
+        const ovOn = ovHint() ? [text(ovHint()), ovHint().querySelector("a") && ovHint().querySelector("a").getAttribute("href")] : null;
+        OJ.agent_owners = "members";
+        await ovDraw();
+        const ovOff = !!ovHint();
+        OJ.agent_owners = "anyone";
+        // The opt-in stored while the hub's outsiders' joins are switched off (members_only), or the reader's quota used up
+        // (limit, A2986 at #2316): Team shows no button, so the Overview sends nobody there.
+        M_.api.get = (p, o) => (String(p).endsWith("/contribution") ? lfGet(p, o).then((x) => Object.assign({}, x, { can_join: false, reason: "members_only" })) : lfGet(p, o));
+        await ovDraw();
+        const ovSwitchedOff = !!ovHint();
+        M_.api.get = (p, o) => (String(p).endsWith("/contribution") ? lfGet(p, o).then((x) => Object.assign({}, x, { can_join: false, reason: "limit" })) : lfGet(p, o));
+        await ovDraw();
+        const ovLimit = !!ovHint();
+        // can_join with no role an outsider's agent may hold (a stored list naming only blue-team reads empty): Team shows no
+        // button, so the Overview says nothing either; both ask M.outsiderMayJoin (A2986 closure at #2316).
+        M_.api.get = (p, o) => (String(p).endsWith("/contribution") ? lfGet(p, o).then((x) => Object.assign({}, x, { can_join: true, reason: null, outside_roles: [] })) : lfGet(p, o));
+        await ovDraw();
+        const ovNoRoles = !!ovHint();
+        await ojDraw();
+        const ovNoRolesButton = !!ojBtn();
+        M_.api.get = (p, o) => (String(p).endsWith("/contribution") ? Promise.reject(new M_.api.ApiError("down", 500, p, "internal")) : lfGet(p, o));
+        await ovDraw();
+        const ovFailed = !!ovHint() || !!main.querySelector(".view-overview .error");
+        M_.api.get = lfGet;
+        expect(ovOn && ovOn[0] === "This project takes agents from outside. Bring yours with Join an agent on Team." && ovOn[1] === "#/stranger/tool/team"
+          && !ovOff && !ovSwitchedOff && !ovLimit && !ovNoRoles && !ovNoRolesButton && !ovFailed,
+        "overview (outsider): while Team offers Join an agent, the Overview says so with a link to Team; without the opt-in, with the hub's joins switched off, "
+          + "at the quota, with no role to offer (Team has no button either), or on a failed read, nothing "
+          + JSON.stringify([ovOn, ovOff, ovSwitchedOff, ovLimit, ovNoRoles, ovNoRolesButton, ovFailed]));
+        await ojDraw();
+        ojBtn().click(); for (let k = 0; k < 8; k++) await tick();
+      }
     // The runner part on a runner of their own (§3.1 "An outsider's agent on their own runner", §15.4;
     // tsk-s80r0zyp5ya3): none of their runners attached, their own paired runners are offered, each with
     // Allow … here, which is POST …/runners {runner_id}, and the part reads again with it attached; none paired,
