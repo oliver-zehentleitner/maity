@@ -657,13 +657,14 @@ class ApiErrors(unittest.TestCase):
         import urllib.error
         from unittest import mock
 
-        api = g.Api("o/r", "t", base="https://example.test")
+        api = g.Api("o/r", "t", base="https://example.test", sleep=lambda s: None)
         for error in (
             urllib.error.HTTPError("u", 403, "Forbidden", None, None),
             urllib.error.URLError("down"),
         ):
             with (
                 mock.patch.object(g.urllib.request, "urlopen", side_effect=error),
+                contextlib.redirect_stdout(io.StringIO()),
                 self.assertRaises(type(error)),
             ):
                 api.get("actions/workflows/ci.yml/runs", head_sha=TAG)
@@ -672,6 +673,108 @@ class ApiErrors(unittest.TestCase):
             self.assertRaises(ValueError),
         ):
             api.get("actions/workflows/ci.yml/runs")
+
+
+def answer(body):
+    """What urlopen returns for a 200 with body as JSON."""
+    import json
+
+    return io.BytesIO(json.dumps(body).encode())
+
+
+class Retry(unittest.TestCase):
+    """A request GitHub does not answer is tried again, a bounded number of times."""
+
+    def get(self, effects, path="actions/workflows/ci.yml/runs"):
+        slept = []
+        api = g.Api("o/r", "t", base="https://example.test", sleep=slept.append)
+        with (
+            mock.patch.object(g.urllib.request, "urlopen", side_effect=effects) as urlopen,
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            try:
+                result = api.get(path, head_sha=TAG)
+            except Exception as error:  # noqa: BLE001 - the test looks at it
+                result = error
+        return result, urlopen.call_count, slept, out.getvalue()
+
+    @staticmethod
+    def bad_gateway():
+        import urllib.error
+
+        return urllib.error.HTTPError("u", 502, "Bad Gateway", None, None)
+
+    def test_one_502_then_an_answer_passes(self):
+        result, calls, slept, out = self.get([self.bad_gateway(), answer({"workflow_runs": []})])
+        self.assertEqual(result, {"workflow_runs": []})
+        self.assertEqual((calls, slept), (2, [10]))
+        self.assertIn(
+            f"retry: GET actions/workflows/ci.yml/runs?head_sha={TAG} failed"
+            " (HTTP Error 502: Bad Gateway), attempt 1 of 5; next in 10s",
+            out,
+        )
+        self.assertNotIn("::error::", out)
+
+    def test_no_connection_or_a_timeout_then_an_answer_passes(self):
+        import urllib.error
+
+        for error in (urllib.error.URLError("down"), TimeoutError("timed out")):
+            with self.subTest(error=error):
+                result, calls, slept, _ = self.get([error, answer({"jobs": []})])
+                self.assertEqual(result, {"jobs": []})
+                self.assertEqual((calls, slept), (2, [10]))
+
+    def test_a_lasting_502_stops_after_five_attempts(self):
+        import urllib.error
+
+        result, calls, slept, out = self.get([self.bad_gateway() for _ in range(9)])
+        self.assertIsInstance(result, urllib.error.HTTPError)
+        self.assertEqual(result.code, 502)
+        self.assertEqual(calls, 5)
+        self.assertEqual(slept, list(g.RETRY_DELAYS))
+        self.assertEqual(sum(slept), 120)
+        self.assertEqual(out.count("retry: "), 4)
+        self.assertIn(
+            f"::error::GET actions/workflows/ci.yml/runs?head_sha={TAG} failed 5 times,"
+            " the last with HTTP Error 502: Bad Gateway: GitHub's API did not answer;"
+            " re-run this job",
+            out,
+        )
+
+    def test_a_4xx_stops_at_once(self):
+        import urllib.error
+
+        for code in (401, 403, 404, 422, 429):
+            with self.subTest(code=code):
+                error = urllib.error.HTTPError("u", code, "No", None, None)
+                result, calls, slept, out = self.get([error, answer({})])
+                self.assertIs(result, error)
+                self.assertEqual((calls, slept, out), (1, [], ""))
+
+    def test_a_body_that_is_not_json_is_not_retried(self):
+        result, calls, slept, _ = self.get([io.BytesIO(b"<html>"), answer({})])
+        self.assertIsInstance(result, ValueError)
+        self.assertEqual((calls, slept), (1, []))
+
+    def test_the_verdict_after_a_retry_is_the_verdict_without_one(self):
+        """The gate's own lines and exit code are those of a look that had no 502."""
+        ci = {"workflow_runs": [run(1)]}
+        jobs = {"jobs": [{"name": "ci-ok", "conclusion": "success"}]}
+        outputs = []
+        for effects in (
+            [answer(ci), answer(jobs)],
+            [self.bad_gateway(), answer(ci), self.bad_gateway(), answer(jobs)],
+        ):
+            api = g.Api("o/r", "t", base="https://example.test", sleep=lambda s: None)
+            with (
+                mock.patch.object(g.urllib.request, "urlopen", side_effect=effects),
+                contextlib.redirect_stdout(io.StringIO()) as out,
+            ):
+                code = g.gate(api, TAG, False, 0, 60, sleep=lambda s: None)
+            lines = out.getvalue().splitlines()
+            outputs.append((code, [line for line in lines if not line.startswith("retry: ")]))
+        self.assertEqual(outputs[0], outputs[1])
+        self.assertEqual(outputs[0][0], 0)
 
 
 class Main(unittest.TestCase):
