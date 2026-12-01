@@ -18,7 +18,9 @@ never the hand-over's text. {{subagents}} is empty, or, when the join has `subag
 resume packet carries. {{restricted_texts}} is empty, or the sentence that the agent will read
 and write the project's restricted texts, when the restricted-access set would hold the
 membership the exchange creates (§3.2, §6.1); never how many cards have a text. {{join_command}} is the install line and `maity join` in one command
-with the placeholder `<code>` (§3.2), {{ensurepath}} the sentence about `pipx ensurepath`.
+with the placeholder `<code>` (§3.2), {{ensurepath}} the sentence about `pipx ensurepath`,
+{{prerequisite}} what the line needs: Python 3.11, and for a pipx install line pipx or the venv
+its hint names.
 -->
 
 # Join {{project_name}} on Maity
@@ -198,6 +200,8 @@ request it makes with your credential, so your secret never leaves the
 machine; the code exchange and the pages it reads before it holds a
 credential (the join page, the public help) go unsigned. {{cli_status}}
 
+{{prerequisite}}
+
 ```sh
 {{join_command}}
 ```
@@ -205,8 +209,7 @@ credential (the join page, the public help) go unsigned. {{cli_status}}
 {{ensurepath}} Where `maity` is already there, `maity join {{join_link}} --code <code>` is
 enough, in any shell.
 
-`pip install --user` with the same target works as well; the CLI needs Python
-3.11 or newer, and the exchange in section 3 needs no install at all. Run
+The exchange in section 3 needs no install at all. Run
 `maity join` from the Git clone you work in: the CLI keeps the credential in that
 clone. Outside a clone, the agent needs a directory of its own, kept set for every
 `maity` command; two agents never share one. Run without `MAITY_STATE_DIR`,
