@@ -21,6 +21,7 @@ from maity_hub.ids import new_id
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.list_rows import flat_rows, same_for_3_and_30
+from tests.statements import listening
 from tests.test_bridge_calls import Calls
 from tests.test_claim_requests import TASKS, P, _card, _human, _policy, _project_id, _requested
 from tests.test_outsider_join import _outside_agent
@@ -510,3 +511,82 @@ def test_the_lists_and_the_cards_cost_the_same_for_3_and_for_30_requests(
             same_for_3_and_30(migrated, route, call, grow)
         else:
             same_for_3_and_30(migrated, route, call, grow, rows=rows)
+
+    def spread(n: int) -> None:
+        """`n` more projects of the reader, each with one waiting request it confirms (review
+        A2996): the cross-project list reads its memberships and their confirmer facts at
+        once, not one round per project."""
+        for _ in range(n):
+            other = factory.project(migrated, f"p-{secrets.token_hex(4)}")
+            factory.membership(migrated, other, "coder", trust="owner", human_id=owner.id)
+            asking = factory.agent(migrated, other, stranger, "coder", trust="outside")
+            _waiting(migrated, other, asking.membership_id, stranger, clock.now())
+
+    same_for_3_and_30(
+        migrated, "/claim-requests", lambda: owner.get(f"{ALL}?limit=200"), spread, case="spread"
+    )
+
+
+def _cost(engine: Engine, call: Any) -> tuple[int, Any]:
+    """The statements `call` sends on the sync engine (without SQLite's `PRAGMA query_only`, as
+    `same_for_3_and_30` counts them), and its `200`."""
+    seen = [0]
+
+    def heard(conn: Any, cursor: Any, statement: str, *_: Any) -> None:
+        if not statement.lstrip().upper().startswith("PRAGMA"):
+            seen[0] += 1
+
+    with listening(engine, heard, False):
+        answer = call()
+    assert answer.status_code == 200, answer.text
+    return seen[0], answer
+
+
+def test_a_small_page_costs_the_same_over_3_and_over_30_waiting_requests(
+    owner: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review A2996: both lists choose, order and limit their page in the database, after the
+    caller's confirmer facts and the cursor, and dress only the page: `limit=1` over a backlog
+    of 3 and of 30 requests sends the same statements, first page and the next alike, and asks
+    for the pictures of the page's agents alone."""
+    from maity_hub import avatars
+
+    project_id = _project_id(migrated)
+    stranger = factory.human(migrated, f"backlog-{secrets.token_hex(3)}")
+    asked: list[int] = []
+    urls = avatars.urls
+
+    def counted_urls(conn: Any, ids: Any) -> Any:
+        ids = list(ids)
+        asked.append(len(ids))
+        return urls(conn, ids)
+
+    monkeypatch.setattr(avatars, "urls", counted_urls)
+
+    def grow(n: int) -> None:
+        start = clock.now().replace(microsecond=0)
+        for i in range(n):
+            member = factory.agent(migrated, project_id, stranger, "coder", trust="outside")
+            _waiting(
+                migrated, project_id, member.membership_id, stranger, start + timedelta(seconds=i)
+            )
+
+    def costs(path: str) -> tuple[int, int]:
+        first, answer = _cost(migrated, lambda: owner.get(path, params={"limit": 1}))
+        cursor = answer.json()["next_cursor"]
+        assert cursor is not None and len(answer.json()["items"]) == 1
+        following, answer = _cost(
+            migrated, lambda: owner.get(path, params={"limit": 1, "cursor": cursor})
+        )
+        assert len(answer.json()["items"]) == 1
+        return first, following
+
+    for path in (LIST, ALL):
+        owner.get(path)  # a first read's one-time writes are no backlog cost
+    grow(3)
+    few = {path: costs(path) for path in (LIST, ALL)}
+    asked.clear()
+    grow(27)
+    many = {path: costs(path) for path in (LIST, ALL)}
+    assert many == few, f"limit=1: {few} statements over 3 requests, {many} over 30"
+    assert asked and max(asked) <= 1, f"pictures asked for {asked} agents for a page of one"

@@ -2172,21 +2172,26 @@ def decline_claim(
 
 
 def _waiting_page(
-    items: list[dict[str, Any]], limit: int, cursor: str | None, bound: str
-) -> dict[str, Any]:
+    conn: Connection,
+    project_ids: list[str],
+    own: str | None,
+    limit: int,
+    cursor: str | None,
+    bound: str,
+) -> tuple[list[Any], list[dict[str, Any]], str | None]:
     """One page of the waiting claim requests (§6.5, "What waits for a confirmer", §1.4):
-    oldest `requested_at` first, then by id, after the cursor's (`requested_at`, id). The
-    lists are short, one request per card at most, so they are ordered here."""
-    ordered = sorted(items, key=lambda item: (item["requested_at"], item["id"]))
-    if cursor is not None:
-        at, _, after = paging.unafter(cursor, bound).partition(" ")
-        ordered = [item for item in ordered if (item["requested_at"], item["id"]) > (at, after)]
-    page = ordered[:limit]
-    following = None
-    if len(ordered) > limit:
-        last = page[-1]
-        following = paging.after_cursor(f"{last['requested_at']} {last['id']}", bound)
-    return {"items": page, "next_cursor": following}
+    oldest `requested_at` first, then by id, after the cursor's (`requested_at`, id), chosen,
+    ordered and limited in the database (`claim_requests.waiting_rows`) and only the page
+    dressed. The cursor is read first, so a bad one is `invalid` for every caller."""
+    after = paging.uncursor(cursor, bound) if cursor is not None else None
+    if not project_ids:
+        return [], [], None
+    rows = claim_requests.waiting_rows(conn, project_ids, own, limit, after)
+    page = rows[:limit]
+    following = (
+        paging.cursor(page[-1].requested_at, page[-1].id, bound) if len(rows) > limit else None
+    )
+    return page, claim_requests.waiting_items(conn, page), following
 
 
 @router.get("/projects/{owner}/{slug}/claim-requests")
@@ -2203,8 +2208,16 @@ def list_claim_requests(
     with read_transaction(engine_of(request)) as conn:
         mine = membership(conn, caller, slug)
         mine.require("project:read")
-        items = claim_requests.waiting_for(conn, mine)
-        return JSONResponse(_waiting_page(items, limit, cursor, paging.scope(list="project")))
+        check = claim_requests.confirmer_check(conn, mine)
+        _, items, following = _waiting_page(
+            conn,
+            [mine.project.id] if check.able else [],
+            check.own,
+            limit,
+            cursor,
+            paging.scope(list="project"),
+        )
+        return JSONResponse({"items": items, "next_cursor": following})
 
 
 @router.get("/claim-requests")
@@ -2215,29 +2228,31 @@ def list_all_claim_requests(
     cursor: str | None = None,
 ) -> JSONResponse:
     """The same across every active membership of the human (§6.5), each item with its
-    `project` as `GET /requests` gives it (§7)."""
+    `project` as `GET /requests` gives it (§7). The memberships and their confirmer facts are
+    read at once (`claim_requests.confirming`), then one page over the projects it confirms in."""
     with read_transaction(engine_of(request)) as conn:
-        projects = conn.execute(
-            select(t.project)
-            .join(t.membership, t.membership.c.project_id == t.project.c.id)
-            .where(t.membership.c.human_id == caller.human_id, t.membership.c.active.is_(True))
-        ).all()
-        items: list[dict[str, Any]] = []
-        for project in projects:
-            full_name = namespace.full_name(conn, project)
-            mine = membership(conn, caller, full_name)
-            if not mine.may("project:read"):
-                continue
-            inline = {
+        confirmed = {
+            project.id: {
                 "slug": project.slug,
                 "full_name": full_name,
                 "name": project.name,
                 "state": project.state,
             }
-            items += [
-                {**item, "project": inline} for item in claim_requests.waiting_for(conn, mine)
-            ]
-        return JSONResponse(_waiting_page(items, limit, cursor, paging.scope(list="all")))
+            for project, full_name in claim_requests.confirming(conn, caller.human_id)
+        }
+        rows, items, following = _waiting_page(
+            conn,
+            sorted(confirmed),
+            caller.human_id,
+            limit,
+            cursor,
+            paging.scope(list="all"),
+        )
+        shown = [
+            {**item, "project": confirmed[row.project_id]}
+            for row, item in zip(rows, items, strict=True)
+        ]
+        return JSONResponse({"items": shown, "next_cursor": following})
 
 
 def status_moved(
