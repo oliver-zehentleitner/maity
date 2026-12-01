@@ -1022,7 +1022,7 @@ Why a passthrough as well as commands:
 ## `maity runner`
 
 The runner, the service that starts and stops agents on a machine for a
-hub, is its own package since 0.1.0a21: `maity-runner`, at the same
+hub, is its own package since 0.1.0: `maity-runner`, at the same
 version as `maity`, which it depends on exactly. Install both on a
 runner machine, since the agents it starts use `maity`:
 
