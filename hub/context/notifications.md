@@ -1612,3 +1612,37 @@ confirmed by its link.
   `ip` is cleared then) or be another device's; the request's own data is what the notice names.
 - Keeping the columns until the next request instead of clearing them at expiry: an IP address
   would stay for as long as nobody touches the address.
+
+## A request's item reads as read once the request is closed, from its status at read time; no mark is written
+
+**Id:** f6d03972-26c1-4981-a4a7-a7b385c59c87
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-04qy91xkb70v (bug report of 2026-12-01: three answered requests and a digest stayed unread in the bell); the lead's approval of the plan, 2026-12-01; docs/api.md §18.1, §18.3 ("A request that left the inbox"); `notifications/items.py` (`settled`); tests in `tests/test_bell_settled_requests.py`
+**Revisit when:** a request gets a status other than `open` that still waits for the human, the bell lists an item for a request no longer addressed to the human, or read marks become something other people can see
+
+The bell's `<who> asks: …` item (from `request_created` or `request_forwarded`) and a personal
+request's `<asker> asks you: …` item were read only by a read mark, and only `POST
+/me/notifications/read` wrote one: the web bell calls it when the entry itself is clicked or on
+"Mark all read". Answering in the inbox, a withdrawal and every close the hub makes itself left the
+mark unwritten, so the entry stayed unread after its matter was done. Now `_items_of` and
+`_record_items` read such an item as read when its request's status is not `open`, whatever the
+mark. The request row is already loaded for the item (the batch `Lookup`, `requests_by_id`), so
+the rule costs no statement. The asker's `answered` and `withdrew` items, mentions and chats keep
+their marks alone: those are news to read, not something waiting.
+
+**Reason:** a request closes along many paths: the answer and withdraw routes, and some thirty
+places that call `close_request` or `withdraw_hub_notice` (a takeover, a removed proposer, a member
+who left, the digest's refile). A rule on read covers all of them, and every item written before
+it, with one line, and it cannot drift from the request's status. It reveals nothing: the item is
+listed only while the request is addressed to the human, who reads that status in the inbox.
+
+**Rejected alternatives:**
+- Writing a read mark in each closing path: every path, present and future, must remember it, and
+  for a request held by the admins' pool it has to find every human who held it; one forgotten
+  path brings the bug back.
+- A migration that backfills marks for requests already closed, beside either rule: a second
+  mechanism for what the read rule already gives the old items.
+- Marking read from the web's inbox page after an answer: only that client and only answers; a
+  withdrawal or a close by the hub would still leave the item unread.

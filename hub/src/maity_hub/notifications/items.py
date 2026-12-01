@@ -178,9 +178,18 @@ def _items_of(conn: Connection, where: Scope, mine: Membership, rows: Sequence[A
         if item.kind == "chat" or (item.kind == "mention" and row.conversation_id is not None):
             item.read = row.seq <= chats.get(row.conversation_id, 0) or row.seq in marks
         else:
-            item.read = row.seq in marks
+            item.read = row.seq in marks or (
+                row.kind in ADDRESSED and settled(look.request(row.subject_id))
+            )
         items.append(item)
     return items
+
+
+def settled(request: Any) -> bool:
+    """A request no longer open: answered, withdrawn or lapsed. Its `asks` item reads as
+    read whatever its read mark (§18.1, §18.3): the inbox holds it no more, and no closing
+    path writes a mark (hub/context/notifications.md f6d03972)."""
+    return request is not None and request.status != "open"
 
 
 # --- the page of a listing, derived without every chat ---------------------------------
@@ -812,7 +821,7 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                     title=_cut(where.say("asks_you", who=asker, title=shown_title)),
                     target={"type": "request", "id": request.id},
                     url=_url(where, f"/requests/{request.id}"),
-                    read=row.read_at is not None,
+                    read=row.read_at is not None or settled(request),
                     member=where.membership(request.project_id) is not None,
                     record_type=row.type,
                 )
