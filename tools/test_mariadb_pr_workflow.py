@@ -13,8 +13,9 @@ start for exactly the paths the entry names. This test holds:
 - every job: `runs-on` a literal `ubuntu-*` label, no `self-hosted` and no repository variable in
   any value, no cache (no actions/cache step, no `cache` input), the default checkout (the pull
   request's merge commit) without credentials and without another ref or repository;
-- the jobs mirror hub-mariadb.yml: the same two jobs, with its services, variables, timeouts and
-  commands.
+- the jobs mirror hub-mariadb.yml: the same two jobs, each equal to main's as a whole (the ordered
+  steps in full, services, variables, defaults, timeout, conditions) but for the differences
+  HERE_ONLY, MAIN_ONLY and MAIN_CHECKOUT_ONLY name, and the same top-level defaults and env.
 
 hub-mariadb.yml's own rule (its checkouts are commits of main) is tools/test_mariadb_workflow.py's;
 this workflow is a file of its own and leaves that one untouched. The rules for the path list:
@@ -150,9 +151,49 @@ def runner_problems(workflow: dict[str, Any]) -> list[str]:
     return problems
 
 
+# The only places a suite job here may differ from hub-mariadb.yml's job of the same name. Everything else is
+# compared whole: the ordered steps (each step mapping in full: name, uses, with, run, if, env, shell,
+# working-directory, ...), services, env, defaults, timeout, strategy, container, any condition; and the
+# workflow's top-level defaults and env.
+# - runs-on: a hosted label here, main's runner expression there; runner_problems holds this side.
+HERE_ONLY = ("runs-on",)
+# - needs, if: main's jobs wait for its decide job (run only when something changed since the last green run).
+#   There is no decide job here: the path filter is the decision. Main's values are pinned, so a change there is
+#   looked at again; here the keys must be absent, so a condition of its own that skips the suite is red.
+MAIN_ONLY = {"needs": "decide", "if": "needs.decide.outputs.run == 'true'"}
+# - the checkout's ref: main checks out the commit decide names; here the default ref, the pull request's merge
+#   commit (runner_problems allows no ref and no input but persist-credentials: false here).
+MAIN_CHECKOUT_ONLY = {"ref": "${{ needs.decide.outputs.sha }}"}
+
+
+def without_intended(job: dict[str, Any], main_side: bool) -> tuple[dict[str, Any], list[str]]:
+    """The job with the intended differences taken out, and what on main's side no longer matches them."""
+    job = copy.deepcopy(job)
+    problems = []
+    for key in HERE_ONLY:
+        job.pop(key, None)
+    if not main_side:
+        return job, problems
+    for key, want in MAIN_ONLY.items():
+        if job.get(key) != want:
+            problems.append("hub-mariadb.yml's %s is %r, not %r: check whether this run must follow" % (key, job.get(key), want))
+        job.pop(key, None)
+    for step in job.get("steps") or []:
+        if isinstance(step, dict) and str(step.get("uses", "")).startswith("actions/checkout"):
+            opts = step.get("with") or {}
+            for key, want in MAIN_CHECKOUT_ONLY.items():
+                if opts.get(key) != want:
+                    problems.append("hub-mariadb.yml's checkout %s is %r, not %r" % (key, opts.get(key), want))
+                opts.pop(key, None)
+    return job, problems
+
+
 def mirror_problems(workflow: dict[str, Any], main: dict[str, Any]) -> list[str]:
     jobs = workflow.get("jobs") or {}
     problems = []
+    for key in ("defaults", "env"):
+        if workflow.get(key) != main.get(key):
+            problems.append("top-level %s %r differs from hub-mariadb.yml's %r" % (key, workflow.get(key), main.get(key)))
     if sorted(jobs) != sorted(SUITES):
         problems.append("jobs %r, not %r" % (sorted(jobs), sorted(SUITES)))
     for name in SUITES:
@@ -160,15 +201,19 @@ def mirror_problems(workflow: dict[str, Any], main: dict[str, Any]) -> list[str]
         if not isinstance(ours, dict) or not isinstance(theirs, dict):
             problems.append("%s: missing here or in hub-mariadb.yml" % name)
             continue
-        for key in ("services", "env", "timeout-minutes"):
-            if ours.get(key) != theirs.get(key):
-                problems.append("%s: %s differs from hub-mariadb.yml" % (name, key))
-        runs = lambda job: [s.get("run") for s in job.get("steps", []) if "run" in s]  # noqa: E731
-        uses = lambda job: [s.get("uses") for s in job.get("steps", []) if "uses" in s]  # noqa: E731
-        if runs(ours) != runs(theirs):
-            problems.append("%s: its commands differ from hub-mariadb.yml" % name)
-        if uses(ours) != uses(theirs):
-            problems.append("%s: its actions differ from hub-mariadb.yml" % name)
+        ours, _ = without_intended(ours, main_side=False)
+        theirs, drift = without_intended(theirs, main_side=True)
+        problems += ["%s: %s" % (name, p) for p in drift]
+        for key in sorted(set(ours) | set(theirs), key=str):
+            if key == "steps" or ours.get(key) == theirs.get(key):
+                continue
+            problems.append("%s: %s %r differs from hub-mariadb.yml's %r" % (name, key, ours.get(key), theirs.get(key)))
+        mine, main_steps = ours.get("steps") or [], theirs.get("steps") or []
+        if len(mine) != len(main_steps):
+            problems.append("%s: %d steps, hub-mariadb.yml has %d" % (name, len(mine), len(main_steps)))
+        for n, (a, b) in enumerate(zip(mine, main_steps)):
+            if a != b:
+                problems.append("%s step %d: %r differs from hub-mariadb.yml's %r" % (name, n, a, b))
     return problems
 
 
@@ -257,6 +302,58 @@ class MariadbOnPullRequests(unittest.TestCase):
                 self.assertNotEqual(mutant(change), [])
         # a newer hosted label still passes
         self.assertEqual(mutant(lambda w: jobs(w)["hub-mariadb"].update({"runs-on": "ubuntu-24.04"})), [])
+
+    def test_the_mirror_catches_what_github_would_run_differently(self) -> None:
+        # mirror_problems alone, so no other check hides a gap in it
+        self.assertEqual(mirror_problems(self.workflow, self.main), [])
+
+        def mutant(change: Any, side: str = "pr") -> list[str]:
+            workflow, main = copy.deepcopy(self.workflow), copy.deepcopy(self.main)
+            change(workflow if side == "pr" else main)
+            return mirror_problems(workflow, main)
+
+        job = lambda w: w["jobs"]["hub-mariadb"]  # noqa: E731
+        steps = lambda w: job(w)["steps"]  # noqa: E731
+
+        def test_before_setup(w: dict[str, Any]) -> None:
+            steps(w).insert(2, steps(w).pop())
+
+        red = {
+            "the test step skipped": lambda w: steps(w)[-1].update({"if": False}),
+            "the test step skipped on 11.8": lambda w: w["jobs"]["hub-mariadb-11-8"]["steps"][-1].update({"if": "false"}),
+            "another interpreter": lambda w: steps(w)[2]["with"].update({"python-version": "3.13"}),
+            "another top-level working directory": lambda w: w["defaults"]["run"].update({"working-directory": "."}),
+            "a job working directory": lambda w: job(w).update({"defaults": {"run": {"working-directory": "."}}}),
+            "another step working directory": lambda w: steps(w)[0].update({"working-directory": "hub"}),
+            "the test before the setup": test_before_setup,
+            "install and test swapped": lambda w: steps(w).__setitem__(slice(3, 5), [steps(w)[4], steps(w)[3]]),
+            "a step env": lambda w: steps(w)[-1].update({"env": {"PYTEST_ADDOPTS": "-k nothing"}}),
+            "a top-level env": lambda w: w.update({"env": {"PYTEST_ADDOPTS": "-k nothing"}}),
+            "a job condition of its own": lambda w: job(w).update({"if": "github.event.pull_request.draft == false"}),
+            "a needs of its own": lambda w: job(w).update({"needs": "hub-mariadb-11-8"}),
+            "a step shell": lambda w: steps(w)[-1].update({"shell": "sh"}),
+            "a step allowed to fail": lambda w: steps(w)[-1].update({"continue-on-error": True}),
+            "a job allowed to fail": lambda w: job(w).update({"continue-on-error": True}),
+            "a matrix": lambda w: job(w).update({"strategy": {"matrix": {"py": ["3.12"]}}}),
+            "a container": lambda w: job(w).update({"container": "python:3.12"}),
+            "a step dropped": lambda w: steps(w).pop(3),
+            "a step added": lambda w: steps(w).append({"run": "true"}),
+            "a ref on the checkout": lambda w: steps(w)[1]["with"].update({"ref": "${{ needs.decide.outputs.sha }}"}),
+        }
+        for what, change in red.items():
+            with self.subTest(mutant=what):
+                self.assertNotEqual(mutant(change), [])
+        # main moved away from the intended differences: the pinned values say so
+        main_red = {
+            "main's condition changed": lambda m: m["jobs"]["hub-mariadb"].update({"if": "always()"}),
+            "main's checkout ref changed": lambda m: m["jobs"]["hub-mariadb-11-8"]["steps"][1]["with"].update({"ref": "main"}),
+            "main's test step gained a condition": lambda m: m["jobs"]["hub-mariadb"]["steps"][-1].update({"if": "success()"}),
+        }
+        for what, change in main_red.items():
+            with self.subTest(mutant=what):
+                self.assertNotEqual(mutant(change, side="main"), [])
+        # the intended difference alone stays green: another hosted label
+        self.assertEqual(mutant(lambda w: job(w).update({"runs-on": "ubuntu-24.04"})), [])
 
     def test_a_new_locking_file_needs_its_entry(self) -> None:
         self.assertNotEqual(trigger_problems(self.workflow, self.want | {"hub/src/maity_hub/new_locks.py"}), [])

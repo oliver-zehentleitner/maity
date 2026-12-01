@@ -1912,8 +1912,10 @@ deadlock retry's test; and the race tests (`hub/tests/concurrency.py`, every tes
 for a race, a lock or concurrency); plus both MariaDB workflows. `tools/test_mariadb_pr_workflow.py` holds the list
 equal to what those rules find in the tree, so a new locking module fails the tools tests until it is listed, and holds
 the run's form: `pull_request` with `paths` only, a literal `ubuntu-*` runner in every job, no `self-hosted` and no
-repository variable anywhere, no cache, the default checkout without credentials, and the services, variables,
-timeouts and commands of `hub-mariadb.yml`'s jobs. It is not in `ci.yml` and not in `ci-ok`: advisory, read before
+repository variable anywhere, no cache, the default checkout without credentials, and each job equal to
+`hub-mariadb.yml`'s as a whole (its ordered steps in full, services, variables, defaults, timeout and conditions, and
+the top-level defaults and env) but for the runner, main's `decide` condition and the checkout's `ref`, which the test
+names as the only intended differences. It is not in `ci.yml` and not in `ci-ok`: advisory, read before
 asking for a merge. A PostgreSQL-only lock (`pg_advisory_xact_lock` in `shared_counts.py`) is not a reason: MariaDB
 keeps those counters per process.
 
