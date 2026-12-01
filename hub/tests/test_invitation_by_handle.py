@@ -422,11 +422,9 @@ def test_a_declined_invitation_is_no_open_one_for_its_role_or_a_maintenance_shif
     assert removed.status_code == 200, removed.text
 
 
-def test_ten_invitations_by_handle_a_day_from_one_project_to_one_person(
+def test_ten_invitations_by_handle_a_day_to_one_person(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
-    """§3.4: the issuer's own count holds its revoked invitations too, so issuing and revoking
-    in turn floods nobody."""
     flow.human(make_client, migrated, "anna")
     for _ in range(invitations.INVITATIONS_PER_INVITEE_PER_DAY):
         made = invite(owner, "anna")
@@ -435,69 +433,6 @@ def test_ten_invitations_by_handle_a_day_from_one_project_to_one_person(
     limited = invite(owner, "anna")
     assert limited.status_code == 429, limited.text
     assert int(limited.headers["Retry-After"]) > 0
-
-
-def declined(by: flow.Human, who: flow.Human, path: str = PATH) -> None:
-    """An invitation by handle from `path` that `who` declines: it reached them and counts
-    for every issuer."""
-    made = by.post(path, {"handle": who.handle})
-    assert made.status_code == 201, made.text
-    [pending] = requests_of(who)
-    assert answer(who, pending["id"], "no").status_code == 200
-
-
-def test_one_projects_revoked_invitations_leave_the_other_issuers_their_room(
-    owner: flow.Human, make_client: ClientFactory, migrated: Engine
-) -> None:
-    """§3.4 (S187): another project that issues and revokes up to its own count uses up only
-    its own room; this project and an organisation still reach the person."""
-    make_org(owner)
-    anna = flow.human(make_client, migrated, "anna")
-    mallory = flow.human(make_client, migrated, "mallory")
-    flow.project(mallory, "spam")
-    spam = "/projects/mallory/spam/invitations"
-    for _ in range(invitations.INVITATIONS_PER_INVITEE_PER_DAY):
-        made = mallory.post(spam, {"handle": "anna"})
-        assert made.status_code == 201, made.text
-        assert mallory.delete(f"{spam}/{made.json()['id']}").status_code == 200
-    assert mallory.post(spam, {"handle": "anna"}).status_code == 429
-    mine = invite(owner, "anna")
-    assert mine.status_code == 201, mine.text
-    assert owner.post(ORG_INVITATIONS, {"handle": "anna", "role": "member"}).status_code == 202
-    assert len(requests_of(anna)) == 2  # both reached her
-
-
-def test_another_projects_invitations_that_reached_the_person_count_for_everyone(
-    owner: flow.Human, make_client: ClientFactory, migrated: Engine
-) -> None:
-    """§3.4: what is not revoked — here declined — counts across the instance, whoever
-    issued it."""
-    anna = flow.human(make_client, migrated, "anna")
-    mallory = flow.human(make_client, migrated, "mallory")
-    flow.project(mallory, "spam")
-    for _ in range(invitations.INVITATIONS_PER_INVITEE_PER_DAY):
-        declined(mallory, anna, "/projects/mallory/spam/invitations")
-    limited = invite(owner, "anna")
-    assert limited.status_code == 429, limited.text
-    assert int(limited.headers["Retry-After"]) > 0
-
-
-def test_an_organisations_revoked_invitations_count_only_for_it(
-    owner: flow.Human, make_client: ClientFactory, migrated: Engine
-) -> None:
-    """§6.26: an organisation that invites and revokes up to its count files no further
-    request (the same 202), and a project still reaches the person."""
-    make_org(owner)
-    anna = flow.human(make_client, migrated, "anna")
-    for _ in range(invitations.INVITATIONS_PER_INVITEE_PER_DAY):
-        made = owner.post(ORG_INVITATIONS, {"handle": "anna", "role": "member"})
-        assert made.status_code == 202, made.text
-        assert owner.delete(f"{ORG_INVITATIONS}/{made.json()['id']}").status_code == 204
-    quiet = owner.post(ORG_INVITATIONS, {"handle": "anna", "role": "member"})
-    assert quiet.status_code == 202, quiet.text
-    assert requests_of(anna) == []
-    assert invite(owner, "anna").status_code == 201
-    assert len(requests_of(anna)) == 1
 
 
 ORG_INVITATIONS = "/orgs/oz-team/members/invitations"
@@ -516,7 +451,9 @@ def test_one_count_with_the_organisations_invitations_to_the_person(
     limit = invitations.INVITATIONS_PER_INVITEE_PER_DAY
     # anna: all but one by the project, the last by the organisation; the project is refused
     for _ in range(limit - 1):
-        declined(owner, anna)
+        made = invite(owner, "anna")
+        assert made.status_code == 201, made.text
+        assert owner.delete(f"{PATH}/{made.json()['id']}").status_code == 200
     by_org = owner.post(ORG_INVITATIONS, {"handle": "anna", "role": "member"})
     assert by_org.status_code == 202, by_org.text
     assert len(requests_of(anna)) == 1  # it counted: it reached her
@@ -525,7 +462,9 @@ def test_one_count_with_the_organisations_invitations_to_the_person(
     assert int(limited.headers["Retry-After"]) > 0
     # bob: the project fills the count; the organisation's answer is the same, no request
     for _ in range(limit):
-        declined(owner, bob)
+        made = invite(owner, "bob")
+        assert made.status_code == 201, made.text
+        assert owner.delete(f"{PATH}/{made.json()['id']}").status_code == 200
     quiet = owner.post(ORG_INVITATIONS, {"handle": "bob", "role": "member"})
     nobody = owner.post(ORG_INVITATIONS, {"handle": "nobody-here", "role": "member"})
     assert (quiet.status_code, nobody.status_code) == (202, 202), quiet.text

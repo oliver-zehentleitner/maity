@@ -5906,14 +5906,12 @@ announces every join.
 caller's authority counts, before the handle is looked at, so a refused
 handle costs one too; a body refused by those checks, `with_address`
 included, does not), ten invitations to one person in 24 hours across
-the instance and ten from one project or organisation (`rate_limited` with `Retry-After`), and the `GET /invitations/{token}` and accept calls
-under the join exchange's per-source limit. Both tens count a
+the instance (`rate_limited` with `Retry-After`), and the `GET /invitations/{token}` and accept calls
+under the join exchange's per-source limit. The ten are one count for a
 project's invitations by handle and an organisation's invitations whose
 request went to that person (§6.26): a person invited by organisations
 up to the count gets no invitation by handle until the oldest of them
-is 24 hours old, and the other way round. A revoked invitation counts
-only for its own project or organisation: its issuer cannot flood a
-person by issuing and revoking, and another issuer keeps its room. Only a project's inviter
+is 24 hours old, and the other way round. Only a project's inviter
 hears of the count; an organisation's inviter gets the same `202` over
 it, and no request is filed (§6.26). An unknown, used, expired
 or revoked token is one uniform `not_found` on the page and on accept,
@@ -14843,9 +14841,8 @@ be invited, so the call tells nobody who has an account: for a handle
 that names no approved, active human — nobody, an organisation, a
 pending, suspended or deleted account — no request is filed, and the
 invitation stays open until it expires. The same holds for a person who
-already has ten invitations of the last 24 hours, the count shared
-with the projects' invitations by handle, or ten from this organisation,
-its revoked ones included (§3.4, "Limits and secrecy"):
+already has ten invitations of the last 24 hours, the one count shared
+with the projects' invitations by handle (§3.4, "Limits and secrecy"):
 the inviter gets the same `202`, no request is filed, and nothing tells
 them why, since a `429` here would tell an active person from every
 other name. The item says nothing that
