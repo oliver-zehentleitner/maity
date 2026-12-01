@@ -22795,7 +22795,14 @@ Outside a placement every path is read as before.
 | `maity help` | `GET /help` |
 
 `maity-runner …` has no `maity api` equivalent: it signs with the
-runner's credential, which `maity api` never uses.
+runner's credential, which `maity api` never uses. The runner is its own
+package, `maity-runner`, pinned to the same version of `maity`; `maity`
+keeps only the runner's agents' side (`maity runner loop`, `stub`,
+`logcap`, `plaincall`, `limitread`, `scratchop`, `skillop`, `trust`,
+`codexd`, `worktree-prune`), which the runner starts as the agents' user
+and an ssh host runs through its own `maity`. `maity runner <command>` for
+any other command makes no call: it names `pipx install maity-runner` and
+exits 4, 78 for `serve`.
 
 `--on-request <request id>` on `maity api` and on every command that
 makes a call under a governance scope (§2.3) sends `Maity-On-Request`,
@@ -24897,10 +24904,13 @@ maity runner <harness> [--workspace DIR] [--model MODEL] [--allow COMMAND]...
 
 - `<harness>` is a harness id of §15.3 that has a local adapter (at
   first `claude-code`, `codex` and `opencode`; `antigravity` has none,
-  since local mode works in the clone itself). The action names of
-  `maity runner` (`pair`, `serve`, `check`, `status`, `logs`, …, the
-  internal `loop` and `stub`) win over harness ids: `stub` is not
-  available in local mode, and no harness id may take an action's name.
+  since local mode works in the clone itself). Which package local mode
+  belongs to is still open: the runner's operator commands (`pair`,
+  `serve`, `check`, …) are `maity-runner`'s since the split, while
+  `maity runner` keeps only the agents'-side ops (`loop`, `stub`, …), and
+  `maity-runner` does not run on Windows. Until that is decided, the command
+  above is a placeholder; no harness id may take the name of an action of
+  either command.
   A missing binary or a harness without a local adapter is refused
   (exit 2) before anything reaches the hub.
 - **Programs.** Local mode resolves the harness binary and `git` to

@@ -10,8 +10,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-
-from maity.runner.adapters import CLAUDE_PLACEHOLDERS
+from maity_runner.adapters import CLAUDE_PLACEHOLDERS
 
 GITIGNORE = Path(__file__).resolve().parents[2] / ".gitignore"
 HEAD = "# The empty placeholders Claude Code's sandbox leaves at the root of a clone it runs in"

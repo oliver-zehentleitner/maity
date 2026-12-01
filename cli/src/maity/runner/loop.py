@@ -32,7 +32,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import config, restart, workspace
+from . import restart
+from .folder import Refused as FolderRefused
+from .folder import check_folder as folder_check
 
 WAIT_TIMEOUT = 600
 SETTLE = 15.0
@@ -49,7 +51,7 @@ EXIT_REVOKED = 20
 EXIT_HOT_LOOP = 21
 EXIT_RATE_LIMITED = 22
 EXIT_RATE_LIMITED_AFTER_CLEAN = 23
-# The workspace folder refused before a run (workspace.check_folder), by its detail.
+# The workspace folder refused before a run (folder.check_folder), by its detail.
 EXIT_FOLDER = {"workspace_not_bare": 24, "workspace_in_repository": 25}
 # A reaped turn that ran past its bound and was ended (TURN_TIMEOUT). `Loop.turn` neither
 # runs it again nor counts it: a turn that long is past `quick_exit`, so a counted retry would
@@ -58,10 +60,10 @@ EXIT_TURN = 26
 
 
 def check_folder(folder: str) -> None:
-    """The supervisor's check before a start (workspace.check_folder), here as the agents'
+    """The supervisor's check before a start (folder.check_folder), here as the agents'
     user the loop runs as, through the same listing: agy loads what lies in the folder and
     above it, and a run of the agent may have put something there since the last check."""
-    workspace.check_folder(workspace.Workspace(Path(folder), "", "", folder=True))
+    folder_check(Path(folder))
 
 
 @dataclass
@@ -77,8 +79,8 @@ class Loop:
     log: Callable[[str], None] = lambda line: print(f"maity loop: {line}", flush=True)
     check: Callable[[str], None] = check_folder
 
-    def policy(self) -> config.Restart:
-        return config.Restart(**self.spec["restart"])
+    def policy(self) -> restart.Restart:
+        return restart.Restart(**self.spec["restart"])
 
     def count(self, started: float, ended: float) -> int | None:
         """One run that made no progress: back off, or stop at the cap (EXIT_HOT_LOOP)."""
@@ -116,7 +118,7 @@ class Loop:
             return None
         try:
             self.check(folder)
-        except workspace.Refused as refused:
+        except FolderRefused as refused:
             self.log(f"{refused.reason}/{refused.detail}: {refused.why or ''}; stopping")
             return EXIT_FOLDER.get(refused.detail or "", EXIT_FOLDER["workspace_not_bare"])
         return None

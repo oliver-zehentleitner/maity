@@ -28,8 +28,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .. import clonecheck, state
-from . import limitread, scratchop, skillop
+from maity import clonecheck, state
+from maity.runner import limitread, scratchop, skillop
 
 TIMEOUT = 60.0
 # A read on the agents' side: a few kilobytes, or a log's next chunk.
@@ -610,7 +610,7 @@ class AsUser:
         runner runs no git in an existing clone. For the runner's own user it runs in-process;
         through sudo or on an ssh host the op runs there (`maity runner worktree-prune --repo`)
         and prints one JSON line. OSError when it fails."""
-        from . import worktree
+        from maity.runner import worktree
 
         if self.direct:
             return worktree.prune_orphans(str(repo))

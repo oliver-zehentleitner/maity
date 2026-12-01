@@ -25,11 +25,11 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from .. import hub, sign
-from ..stamp import FORMAT
-from ..stamp import WIRE_TIMESTAMP as WIRE_TIMESTAMP
-from ..stamp import parse_stamp as _parse_utc
-from ..stamp import stamp as _stamp
+from maity import hub, sign
+from maity.stamp import FORMAT
+from maity.stamp import WIRE_TIMESTAMP as WIRE_TIMESTAMP
+from maity.stamp import parse_stamp as _parse_utc
+from maity.stamp import stamp as _stamp
 
 # --- the closed lists (§15.7) ----------------------------------------------------------------
 

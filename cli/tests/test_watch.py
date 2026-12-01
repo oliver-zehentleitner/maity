@@ -1,4 +1,4 @@
-"""The runner's watch, its pure parts (maity.runner.watch) and its settings (`[limits.watch]`):
+"""The runner's watch, its pure parts (maity_runner.watch) and its settings (`[limits.watch]`):
 docs/api.md §15.7 "A finding", §15.14 "The runner's watch"; card tsk-bzmd0avm4yhb."""
 
 from __future__ import annotations
@@ -9,8 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
-from maity.runner import config, keeper, watch
+from maity_runner import config, keeper, watch
 
 MINIMAL = """\
 [hub]
