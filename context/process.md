@@ -366,8 +366,9 @@ workflow refuses to build unless the tag, `cli/pyproject.toml` and
 `__version__` name the same version, requires a green ci on the
 tagged commit (ea58fdd2-6e3f-45df-ae48-4ce6825cafde), builds
 and checks sdist and wheel, and uploads them from a job that proves its
-identity to PyPI with a short-lived token. Versions start as
-pre-releases (`0.1.0a1`) while Maity is before its beta.
+identity to PyPI with a short-lived token. Versions were pre-releases
+(`0.1.0a1`, …) up to 0.1.0; after 0.1.0 only final versions ship
+(3c7cf11d-3633-4476-9862-71440d25c437).
 
 **Reason:** agents on fresh machines could not install the CLI without
 the Git URL, and the maintainer wants agents on the official path so it
@@ -382,6 +383,62 @@ long-lived PyPI token out of the repository's secrets.
   that can leak; trusted publishing needs none.
 - Publishing on the hub's `v*` tags: CLI and hub do not release
   together.
+
+## After 0.1.0, the hub, the CLI and the runner package ship final versions only
+
+**Id:** 3c7cf11d-3633-4476-9862-71440d25c437
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the maintainer's decision, request req-ss41ca9bad8b, 2026-12-01
+**Revisit when:** a release needs a channel for testing before it is final, or the test system the decision announces is built
+**See:** process.md#the-cli-is-published-to-pypi-as-maity-from-a-cli-v-tag-through-trusted-publishing — 227cd75c-bfc7-4cd8-9ba8-cf877cd3bf21 — as of 2026-12-01
+**See:** https://github.com/oliver-zehentleitner/maity — 843b8d35-45c7-4b91-827f-7109f470ca54 — as of 2026-12-01
+**See:** https://github.com/oliver-zehentleitner/maity — 1555765c-85df-41a5-9929-2ee3479ce1fc — as of 2026-12-01
+
+Up to 0.1.0, the hub, the CLI and the runner package were released as
+pre-releases (`0.1.0a1`, `0.1.0a2`, …). From 0.1.0 on, every release of
+the three is a final version (0.1.1, 0.2.0, …): no `aN`, no betas, no
+release candidates. A plain pip or pipx install or upgrade therefore gets
+the newest release without `--pre`. This replaces the pre-release
+statements in 227cd75c (the CLI) and 843b8d35 (the hub); both entries
+stay active for the rest of what they decide.
+
+**Reason:** the decision itself is confirmed: the maintainer stated it
+in the request named under Source. The only further part stated is that
+a test system will come later. That pre-releases are therefore not
+needed as a testing channel is inferred from that statement, not
+stated; that inferred part is why the entry's Evidence is `inferred`.
+
+**Rejected alternative:** continuing `aN` pre-releases after 0.1.0, or
+switching to betas or release candidates. No reason beyond the decision
+was stated for rejecting them.
+
+## From 0.1.0, Maity is classified Beta, not Alpha and not Production/Stable
+
+**Id:** 8687720e-abdd-4645-befe-58cdf78a1c21
+**Type:** decision
+**Status:** active
+**Evidence:** unknown
+**Source:** the maintainer's decision, request req-e9d0cmsbr2ws, 2026-12-01
+**Revisit when:** a release is to be classified Production/Stable, or the released rules of `docs/api.md` §6.1 change
+**See:** process.md#after-010-the-hub-the-cli-and-the-runner-package-ship-final-versions-only — 3c7cf11d-3633-4476-9862-71440d25c437 — as of 2026-12-01
+
+From 0.1.0 on, Maity's stated maturity is beta: the `maity` and runner
+packages carry `Development Status :: 4 - Beta`, and the contract's
+passages that said "Maity is alpha" now say it is beta and a released
+project, under the released rules (`docs/api.md` §6.1, "Released";
+§1.6). Beta is the stated maturity, not a version form: the releases
+stay final versions with no `b` suffix, as 3c7cf11d decides.
+
+**Reason:** the decision itself is confirmed: the maintainer stated it
+in the request named under Source. No reason beyond it was given, so
+why beta rather than either neighbour is unknown; that unknown reason
+is why the entry's Evidence is `unknown`.
+
+**Rejected alternatives:** `Development Status :: 3 - Alpha`, the
+classifier up to 0.1.0, and `Development Status :: 5 -
+Production/Stable`. No reason was stated for rejecting either.
 
 ## The CLI's sdist and wheel are built from hashed, pinned tools in a job apart from the checks
 

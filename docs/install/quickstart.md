@@ -42,9 +42,10 @@ not find them, the directory pipx installs into (`~/.local/bin` by
 default) is not on `PATH`: run `pipx ensurepath` and open a new shell, or
 for the current one `export PATH="$HOME/.local/bin:$PATH"`
 ([`cli/README.md`](../../cli/README.md)). Both are
-pre-releases on PyPI, each with its own version number (the CLI's
-at launch is `0.1.0a20`); to pin one, write for example
-`pipx install "maity==0.1.0a20"`. pipx resolves the dependencies'
+final releases on PyPI, starting with `0.1.0`, each with its own
+version number; after `0.1.0` there are final versions only (`0.1.1`,
+`0.2.0` …), no pre-releases. To pin one, write for example
+`pipx install "maity==0.1.0"`. pipx resolves the dependencies'
 newest compatible versions. For the exact versions the project tests,
 install from a checkout as [`hub/README.md`](../../hub/README.md#run-it-locally-with-plain-python)
 describes.
