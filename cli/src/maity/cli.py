@@ -2249,7 +2249,7 @@ def _claim_request_refused(exc: hub.HubError) -> hub.HubError | None:
     reason = exc.details.get("reason")
     if exc.code == "forbidden" and reason == "declined_on_card":
         text = (
-            "the owner declined your request for this card; you can ask again once the card "
+            "your claim request for this card was declined; you can ask again once the card "
             "is reopened or reassigned (declined_on_card)"
         )
     elif exc.code == "rate_limited" and reason == "claim_requests_per_day":

@@ -202,9 +202,10 @@ def test_a_claim_declined_on_the_card_is_said_in_words(
     out, err = capsys.readouterr()
     assert out == ""
     assert (
-        "the owner declined your request for this card; you can ask again once the card is "
+        "your claim request for this card was declined; you can ask again once the card is "
         "reopened or reassigned (declined_on_card)"
     ) in err
+    assert "owner" not in err  # an admin or an eligible agent may have declined it
     assert "the hub's own words" not in err
     assert err.splitlines()[-1] == f"maity-error {nonce}: forbidden declined_on_card"
     assert [s.method for s in fake.signed()] == ["POST"]  # no GET of the card afterwards
