@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import subprocess
 import urllib.parse
 from dataclasses import dataclass
@@ -61,9 +62,6 @@ class Facts:
     # `git ls-remote` failed (no network, a proxy it cannot reach); `report` raises it unless
     # the card's linked pull request with this head, read through the hub's probe, stands in.
     remote_error: str | None = None
-    # The project's repository as the hub names it, when the remote compared is that very
-    # repository: an agent from outside is then told the fork route (`fork_route`).
-    project_remote: str | None = None
 
 
 def _run(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
@@ -206,6 +204,39 @@ def _pull_request(
         )
     except (ValueError, KeyError, TypeError) as exc:
         raise FactsError(f"gh returned something unexpected: {exc}") from exc
+
+
+def _parent_repository(cwd: Path, remote: str) -> str | None:
+    """The repository `remote`'s is a fork of, as gh's `--repo` takes it (`HOST/OWNER/REPO`),
+    asked of gh (`repo view --json parent`); None when it is no fork or not one repository on a
+    host gh is asked about. A gh that fails is a FactsError, never "no fork"
+    (tsk-75y4f7hnsz13)."""
+    # As written, before insteadOf, as `_forge_unknown` reads it.
+    url = _git(cwd, "config", "--get", f"remote.{remote}.url") or remote
+    repository = gh_repository(url)
+    if repository is None:
+        return None
+    result = _run(["gh", "repo", "view", repository, "--json", "parent"], cwd)
+    if result.returncode != 0:
+        raise FactsError(
+            _failure("gh could not read the remote's repository", result.stderr, result.returncode)
+        )
+    try:
+        parent = json.loads(result.stdout)["parent"]
+        if parent is None:
+            return None
+        owner, name = parent["owner"]["login"], parent["name"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise FactsError(f"gh returned something unexpected: {exc}") from exc
+    # Checked before it goes to gh as `--repo` or into a message (A3001): an owner and a name
+    # of the characters `_REPO_PATH` allows, so no whitespace, control character, query,
+    # fragment or further path segment, and neither `.` nor `..`.
+    if not isinstance(owner, str) or not isinstance(name, str):
+        raise FactsError("gh returned something unexpected: a parent that is no repository")
+    path = f"{owner}/{name}"
+    if not _REPO_PATH.match(path) or any(part in (".", "..") for part in (owner, name)):
+        raise FactsError("gh returned something unexpected: a parent that is no repository")
+    return f"{repository.split('/', 1)[0]}/{path}"
 
 
 def gh_hosts() -> set[str]:
@@ -373,37 +404,43 @@ class Retrack:
     problem: str | None = None
 
 
-def _is_repository(cwd: Path, remote: str, repository: str | None) -> bool:
-    """Whether `remote` is the project's `repository`: its first configured URL as written,
-    before insteadOf (the one `ls-remote` takes), or the remote itself when it is a URL."""
-    if not repository:
-        return False
-    urls = _git(cwd, "config", "--get-all", f"remote.{remote}.url")
-    url = urls.splitlines()[0] if urls else remote
-    try:
-        return repository_key(url) == repository_key(repository)
-    except ValueError:
-        return False
+def _display(value: str) -> str:
+    """A branch, remote or URL as a refusal prints it: without a URL's credentials, cleaned and
+    on one line (`onboarding.inline`)."""
+    from maity import onboarding  # the renderer; kept out of this module's load
+
+    return onboarding.inline(without_userinfo(value))
 
 
-def fork_route(branch: str, project: str) -> str:
-    """What an agent from outside the project does instead of pushing to the project's
-    repository, which it usually cannot (tsk-75y4f7hnsz13, cli/context/report.md)."""
-    shown = without_userinfo(project)
+def _argument(value: str) -> str:
+    """A branch or remote as a shell argument in a command the refusal names, for pasting:
+    quoted (`shlex.quote`), then shown as any value is."""
+    return _display(shlex.quote(value))
+
+
+def fork_route(branch: str, remote: str) -> str:
+    """What an agent from outside the project does with a branch `remote` does not have. Its
+    resume names no repository (§2.3), so maity cannot tell whether `remote` is the project's
+    repository, which it usually cannot push to, or its fork: both are said
+    (tsk-75y4f7hnsz13, cli/context/report.md). The commands end their options with `--`, so a
+    branch named like an option stays a branch (A3001)."""
+    name, target = _argument(branch), _argument(remote)
     return (
-        f"an agent from outside the project does not push there: push it to your fork "
-        f"(`gh repo fork --remote --remote-name fork`, then `git push -u fork {branch}`), "
-        f"open the pull request from it against {shown}, then run `maity report` again"
+        f"an agent from outside the project usually cannot push to its repository: if "
+        f"{_display(remote)} is the project's, push to your fork (`gh repo fork --remote "
+        f"--remote-name fork`; `git push -u fork -- {name}`), open the pull request against "
+        f"the project, then run `maity report` again; if {_display(remote)} is your fork, push "
+        f"there (`git push -u {target} -- {name}`)"
     )
 
 
-def track_own_branch(cwd: Path, outside: bool = False, repository: str | None = None) -> Retrack:
+def track_own_branch(cwd: Path, outside: bool = False) -> Retrack:
     """A branch whose upstream is the remote's default branch, as `git switch -c <b>
     origin/main` sets it, is set to track its own branch of the same name on that remote:
     `branch.<b>.merge` becomes `refs/heads/<b>`, the remote stays. Only when the remote has that
     branch; else nothing changes and the problem names `git push -u`, or for an agent from
-    `outside` whose remote is the project's `repository` the fork route. Any other upstream, the
-    default branch itself and a detached HEAD are left as they are (cli/context/report.md)."""
+    `outside` the fork route. Any other upstream, the default branch itself and a detached HEAD
+    are left as they are (cli/context/report.md)."""
     branch = _branch(cwd)
     if not branch:
         return Retrack()
@@ -422,11 +459,11 @@ def track_own_branch(cwd: Path, outside: bool = False, repository: str | None = 
     except RemoteUnread:
         return Retrack()  # unread, so nothing changes; `collect` meets the failure and says so
     if own_head is None:
-        if outside and repository and _is_repository(cwd, remote, repository):
+        if outside:
+            where, name = _display(remote), _display(branch)
             return Retrack(
-                problem=f"branch {branch} tracks {shown}/{tracked}, the default branch, and "
-                f"{shown}, the project's repository {without_userinfo(repository)}, has no "
-                f"branch {branch}; {fork_route(branch, repository)}"
+                problem=f"branch {name} tracks {where}/{_display(tracked)}, the default branch, "
+                f"and {where} has no branch {name}; {fork_route(branch, remote)}"
             )
         return Retrack(
             problem=f"branch {branch} tracks {shown}/{tracked}, the default branch, and "
@@ -468,9 +505,11 @@ def _push_target(cwd: Path, branch: str) -> tuple[str | None, str | None]:
     return remote, f"refs/heads/{branch}"
 
 
-def collect(cwd: Path, repository: str | None = None) -> Facts:
+def collect(cwd: Path, repository: str | None = None, outside: bool = False) -> Facts:
     """`repository`: the project's repository URL as the hub names it; gh looks for the pull
-    request there (`gh_repository`), else in the repository it picks for the clone."""
+    request there (`gh_repository`). Without one, for an agent from `outside`, in the parent
+    of the remote's repository when it is a fork (`_parent_repository`); else in the
+    repository gh picks for the clone."""
     head = _git(cwd, "rev-parse", "--verify", "HEAD")
     if head is None:
         raise FactsError(f"{cwd} is not a Git clone with at least one commit")
@@ -478,7 +517,7 @@ def collect(cwd: Path, repository: str | None = None) -> Facts:
     # proc.GIT's diff.ignoreSubmodules keeps git out of submodules; a staged gitlink still shows.
     dirty = bool(_git_required(cwd, "status", "--porcelain", "--untracked-files=no"))
 
-    remote = remote_branch = remote_head = remote_error = project_remote = None
+    remote = remote_branch = remote_head = remote_error = None
     upstream = False
     if branch:
         remote = _git(cwd, "config", "--get", f"branch.{branch}.remote")
@@ -496,14 +535,17 @@ def collect(cwd: Path, repository: str | None = None) -> Facts:
                 remote_head = _remote_head(cwd, remote, merge_ref)
             except RemoteUnread as exc:
                 remote_error = str(exc)  # unknown, never "no such branch"
-            if _is_repository(cwd, remote, repository):
-                project_remote = without_userinfo(repository) if repository else None
 
     unknown = _forge_unknown(cwd, remote)
     pr = forge_error = None
     if unknown is None and branch:
         try:
-            pr = _pull_request(cwd, remote_branch or branch, gh_repository(repository), head)
+            where = gh_repository(repository)
+            if where is None and outside and remote:
+                # An outsider's resume names no repository (§2.3): in a clone of its fork
+                # alone, gh would ask the fork; the fork's parent is the project's repository.
+                where = _parent_repository(cwd, remote)
+            pr = _pull_request(cwd, remote_branch or branch, where, head)
         except FactsError as exc:
             forge_error = str(exc)
     # Merged and deleted: the forge still has this head, as the merged pull request's. It
@@ -534,14 +576,13 @@ def collect(cwd: Path, repository: str | None = None) -> Facts:
         upstream_set=upstream,
         push_remote=_push_remote(cwd, branch) if branch and not upstream else None,
         remote_error=remote_error,
-        project_remote=project_remote,
     )
 
 
 def mismatches(facts: Facts, outside: bool = False) -> list[str]:
     """Every reason the facts cannot be reported as they are; empty when they agree. An agent
-    from `outside` whose branch is missing on the project's own repository is told the fork
-    route instead of "push it" (`fork_route`)."""
+    from `outside` whose branch is missing on the remote is told the fork route instead of
+    "push it" (`fork_route`)."""
     problems: list[str] = []
     if facts.dirty:
         problems.append("tracked files have uncommitted changes; commit or stash them")
@@ -568,11 +609,12 @@ def mismatches(facts: Facts, outside: bool = False) -> list[str]:
         problems.append(
             f"maity could not read {facts.remote}/{facts.remote_branch} ({facts.remote_error})"
         )
-    elif facts.remote_head is None and outside and facts.project_remote:
+    elif facts.remote_head is None and outside:
         problems.append(
-            f"branch {facts.remote_branch} does not exist on {facts.remote}, the project's "
-            f"repository {facts.project_remote}; {fork_route(facts.branch, facts.project_remote)}"
-            "; a result that is not code is reported with --no-code"
+            f"branch {_display(facts.remote_branch)} does not exist on {_display(facts.remote)}; "
+            f"{fork_route(facts.branch, facts.remote)}. If it was deleted after its pull request "
+            "was merged, report from the merged head; a result that is not code is reported "
+            "with --no-code"
         )
     elif facts.remote_head is None:
         problems.append(

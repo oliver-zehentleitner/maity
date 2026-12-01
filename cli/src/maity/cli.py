@@ -1857,18 +1857,19 @@ def cmd_report(args: argparse.Namespace) -> int:
         return _done(args, task, f"reported {args.task} (no code); task is now {status}")
     stored = session.data.get("repository")
     repository = stored if isinstance(stored, str) else None
-    # An agent from outside usually cannot push to the project's repository: a branch missing
-    # there is refused naming the fork route, not "push it" (tsk-75y4f7hnsz13).
+    # An agent from outside usually cannot push to the project's repository, and its resume
+    # names none (§2.3): a missing branch is refused naming the fork route, not "push it", and
+    # gh looks for its pull request in its fork's parent (tsk-75y4f7hnsz13).
     outside = _outside(session)
     # A branch cut from main (tsk-8qwmbw5xydpw).
-    retrack = gitfacts.track_own_branch(Path.cwd(), outside, repository)
+    retrack = gitfacts.track_own_branch(Path.cwd(), outside)
     if retrack.problem:
         _err("report refused, the code does not match what would be reported:")
         print(f"  - {retrack.problem}", file=sys.stderr)
         return EXIT_REFUSED
     if retrack.note:
         _err(retrack.note)
-    facts = gitfacts.collect(Path.cwd(), repository)
+    facts = gitfacts.collect(Path.cwd(), repository, outside)
     card: Any = None
     probed = False
     if facts.remote_error is not None and not facts.dirty:

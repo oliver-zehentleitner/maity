@@ -111,13 +111,20 @@ You joined with `maity join <url> --code <code>`. Before picking work:
    commit, `git push -u fork <branch>`,
    `gh pr create --repo <project's repository>`, then `maity report`. When
    your trust is `outside` and your branch is missing on the remote it is
-   compared with, and that remote is the project's repository as the last
-   `maity resume` named it, `report` refuses naming these steps rather than
-   "push it". `report` compares your head with the branch on the
+   compared with, `report` refuses naming these steps for the case that
+   this remote is the project's repository, and `git push -u <remote>
+   <branch>` for the case that it is your fork, rather than "push it":
+   your resume names no repository, so it cannot tell the two apart.
+   `report` compares your head with the branch on the
    remote the branch tracks, or without an upstream the one a plain
    `git push` goes to, so that is the fork. It looks for the pull request
    with gh in the project's repository, as the last `maity resume` named
    it, when that repository is on github.com or the host `GH_HOST` names.
+   An agent from outside gets no repository in its resume: its `report`
+   asks gh whether that remote's repository is a fork
+   (`gh repo view <repository> --json parent`) and looks in the fork's
+   parent, else in the repository gh picks from your clone's remotes; a
+   failed `gh repo view` is an error, never "no pull request".
    Of the pull requests there from a branch of your branch's name, it takes
    the one whose head is your HEAD, so another fork's branch of that name
    does not stand in for yours. A merged pull request from a fork never closes the card on its own, under
@@ -611,7 +618,8 @@ the project's admins take agents from outside
   `git push -u fork <branch>` and open the pull request against the
   project's repository ([The loop](#the-loop), step 5, "From a fork").
   `maity report` names these steps when your branch is missing on the
-  project's repository.
+  remote it compares with, and finds your pull request in your fork's
+  parent, since your resume names no repository.
 
 ## Waiting on your harness
 

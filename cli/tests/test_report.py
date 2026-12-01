@@ -563,66 +563,111 @@ def test_a_branch_tracking_main_that_is_not_pushed_is_left_and_named(clone: Path
 
 # --- an agent from outside: the fork route instead of "push it" (tsk-75y4f7hnsz13) -----------
 
-PROJECT = "https://github.com/acme/widget"
-FORK_ROUTE = (
-    "an agent from outside the project does not push there: push it to your fork "
-    "(`gh repo fork --remote --remote-name fork`, then `git push -u fork work`), open the pull "
-    f"request from it against {PROJECT}, then run `maity report` again"
+
+def fork_route(remote: str, branch: str = "work") -> str:
+    return (
+        "an agent from outside the project usually cannot push to its repository: if "
+        f"{remote} is the project's, push to your fork (`gh repo fork --remote --remote-name "
+        f"fork`; `git push -u fork -- {branch}`), open the pull request against the project, "
+        f"then run `maity report` again; if {remote} is your fork, push there "
+        f"(`git push -u {remote} -- {branch}`)"
+    )
+
+
+@pytest.mark.parametrize(
+    ("branch", "remote", "name", "target"),
+    [
+        ("work;$(id)", "origin", "'work;$(id)'", "origin"),  # shell metacharacters: quoted
+        ("-work", "origin", "-work", "origin"),  # an option's look: `--` keeps it a branch
+        ("work", "my fork", "work", "'my fork'"),
+        ("work\nnext", "origin", "'work\\nnext'", "origin"),  # one line
+    ],
 )
+def test_the_fork_route_quotes_what_it_hands_to_the_shell(
+    branch: str, remote: str, name: str, target: str
+) -> None:
+    """A3001: the commands are for pasting, so the branch and the remote are quoted for the
+    shell, the options end with `--`, and every value is printed cleaned on one line."""
+    text = gitfacts.fork_route(branch, remote)
+    assert f"`git push -u fork -- {name}`" in text
+    assert f"`git push -u {target} -- {name}`" in text
+    assert "\n" not in text
 
 
-def _origin_is(clone: Path, url: str) -> None:
-    """origin names `url` as written; git reaches the local bare repository through insteadOf,
-    as the configured URL is what the report compares with the project's repository."""
-    path = git(clone, "config", "--get", "remote.origin.url")
-    git(clone, "remote", "set-url", "origin", url)
-    git(clone, "config", f"url.{path}.insteadOf", url)
+def test_the_fork_route_shows_a_remote_url_without_its_credentials() -> None:
+    text = gitfacts.fork_route("work", "https://user:token@github.com/someone/widget")
+    assert "token" not in text
+    assert "if https://github.com/someone/widget is the project's" in text
 
 
-def test_an_outsider_s_branch_missing_on_the_project_names_the_fork_route(clone: Path) -> None:
+@pytest.mark.parametrize(
+    "answer",
+    [
+        '{"parent": {"name": "widget?x=1", "owner": {"login": "acme"}}}',  # a query
+        '{"parent": {"name": "widget#top", "owner": {"login": "acme"}}}',  # a fragment
+        '{"parent": {"name": "wid get", "owner": {"login": "acme"}}}',  # whitespace
+        '{"parent": {"name": "widget\\u001b[2J", "owner": {"login": "acme"}}}',  # control
+        '{"parent": {"name": "..", "owner": {"login": "acme"}}}',
+        '{"parent": {"name": "widget", "owner": {"login": "acme/x"}}}',  # a further segment
+        '{"parent": {"name": "", "owner": {"login": "acme"}}}',
+        '{"parent": {"name": 7, "owner": {"login": "acme"}}}',
+        '{"parent": "acme/widget"}',
+        "[]",
+    ],
+)
+def test_a_parent_that_is_no_repository_is_refused(clone: Path, bin_dir: Path, answer: str) -> None:
+    """A3001: the parent gh names goes to gh as `--repo` and into messages only as an owner and
+    a name of the characters a repository path has."""
+    fake_gh(bin_dir, answer)
+    with pytest.raises(gitfacts.FactsError, match="unexpected"):
+        gitfacts._parent_repository(clone, "https://github.com/someone/widget")
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ('{"parent": {"name": "widget", "owner": {"login": "acme"}}}', "github.com/acme/widget"),
+        ('{"parent": null}', None),
+    ],
+)
+def test_the_parent_of_a_fork_is_read_from_gh(
+    clone: Path, bin_dir: Path, answer: str, expected: str | None
+) -> None:
+    fake_gh(bin_dir, answer)
+    assert gitfacts._parent_repository(clone, "https://github.com/someone/widget") == expected
+
+
+def test_a_remote_off_the_gh_hosts_is_not_asked_for_a_parent(clone: Path, bin_dir: Path) -> None:
+    fake_gh(bin_dir, "", exit_code=1, stderr="must not be called")
+    assert gitfacts._parent_repository(clone, "/srv/git/widget.git") is None  # a local path
+    assert gitfacts._parent_repository(clone, "https://gitlab.com/someone/widget") is None
+
+
+def test_an_outsider_s_branch_missing_on_the_remote_names_the_fork_route(clone: Path) -> None:
+    """An outsider's resume names no repository (§2.3): whether origin is the project or its
+    fork, maity cannot tell, so the refusal says what to do in both cases."""
     git(clone, "push", "--quiet", "origin", "--delete", "work")
-    _origin_is(clone, PROJECT)
-    facts = gitfacts.collect(clone, PROJECT + ".git")  # the same repository, written another way
-    assert facts.project_remote == PROJECT + ".git"  # as the hub names it
+    facts = gitfacts.collect(clone, None, outside=True)
     assert gitfacts.mismatches(facts, outside=True) == [
-        f"branch work does not exist on origin, the project's repository {PROJECT}.git; "
-        f"{FORK_ROUTE.replace(PROJECT, PROJECT + '.git')}; a result that is not code is "
-        "reported with --no-code"
+        f"branch work does not exist on origin; {fork_route('origin')}. If it was deleted after "
+        "its pull request was merged, report from the merged head; a result that is not code "
+        "is reported with --no-code"
     ]
     # A member keeps the text it had.
     (member,) = gitfacts.mismatches(facts)
     assert member.startswith("branch work does not exist on origin; push it.")
 
 
-@pytest.mark.parametrize("repository", [None, "https://github.com/someone/widget"])
-def test_an_outsider_whose_remote_is_not_the_project_keeps_push_it(
-    clone: Path, repository: str | None
-) -> None:
-    """No repository stored, or the remote is another repository than the project's (the
-    outsider's fork already): "push it" is right there."""
-    git(clone, "push", "--quiet", "origin", "--delete", "work")
-    _origin_is(clone, PROJECT)
-    facts = gitfacts.collect(clone, repository)
-    assert facts.project_remote is None
-    (problem,) = gitfacts.mismatches(facts, outside=True)
-    assert problem.startswith("branch work does not exist on origin; push it.")
-
-
 def test_an_outsider_s_branch_tracking_main_names_the_fork_route(clone: Path) -> None:
     _track_main(clone, set_head=True)
     git(clone, "push", "--quiet", "origin", "--delete", "work")
-    _origin_is(clone, PROJECT)
-    done = gitfacts.track_own_branch(clone, outside=True, repository=PROJECT)
+    done = gitfacts.track_own_branch(clone, outside=True)
     assert done.problem == (
-        "branch work tracks origin/main, the default branch, and origin, the project's "
-        f"repository {PROJECT}, has no branch work; {FORK_ROUTE}"
+        "branch work tracks origin/main, the default branch, and origin has no branch work; "
+        f"{fork_route('origin')}"
     )
-    member = gitfacts.track_own_branch(clone, outside=False, repository=PROJECT)
+    member = gitfacts.track_own_branch(clone)
     assert member.problem is not None and member.problem.endswith(
-        "push it with `git push -u origin work`"
-    )
-    other = gitfacts.track_own_branch(clone, outside=True, repository="https://github.com/x/y")
-    assert other.problem is not None and other.problem.endswith(
         "push it with `git push -u origin work`"
     )
     assert git(clone, "config", "branch.work.merge") == "refs/heads/main"

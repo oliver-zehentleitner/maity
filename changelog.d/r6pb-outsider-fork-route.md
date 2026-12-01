@@ -1,8 +1,15 @@
 ### Changed
 
 - cli: `maity report` from an agent from outside whose branch is missing on
-  the project's own repository names the fork route (`gh repo fork --remote
-  --remote-name fork`, `git push -u fork <branch>`, the pull request against
-  the project, `maity report` again) instead of "push it". Members, and an
-  outsider whose remote is not the project's repository, keep the text they
-  had. docs/agents.md gives outsiders these steps.
+  the remote it compares with names the fork route instead of "push it": if
+  that remote is the project's, push to your fork (`gh repo fork --remote
+  --remote-name fork`, `git push -u fork <branch>`), open the pull request
+  against the project and report again; if it is your fork, push there.
+  Members keep the text they had. docs/agents.md gives outsiders these steps.
+
+### Fixed
+
+- cli: `maity report` from an agent from outside in a clone of its fork alone
+  no longer goes out as "no pull request": its resume names no repository,
+  so `report` asks gh for the fork's parent (`gh repo view --json parent`)
+  and looks for the pull request there; a failed lookup is an error.

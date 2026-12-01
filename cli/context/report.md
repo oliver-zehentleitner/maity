@@ -523,41 +523,62 @@ is looked for there.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-75y4f7hnsz13 (stranger run 2, finding 3), the plan sent to the lead on the card, 2026-12-01; `cli/src/maity/gitfacts.py` (`fork_route`, `mismatches`, `track_own_branch`), `cli/src/maity/cli.py` (`cmd_report`)
+**Source:** card tsk-75y4f7hnsz13 (stranger run 2, finding 3); the test team's note nte-va8gdwq1s7qy on PR #2322 (the first version never fired in the real flow); the lead's wording and approval of the second plan on the card, 2026-12-01; hub `routes/me_session.py` `OUTSIDE_PROJECT_KEYS` (an outsider's packet names no repository, §2.3); `cli/src/maity/gitfacts.py` (`fork_route`, `mismatches`, `track_own_branch`, `_parent_repository`, `collect`), `cli/src/maity/cli.py` (`cmd_report`); gh's choice among a clone's remotes is the coder's reading of gh's code, not run (placed sessions run no gh)
 **See:** report.md#gh-looks-for-the-pull-request-in-the-projects-repository-the-hub-names — 9bf7b445-c20d-4d95-a6e8-3d1a86413a9a — as of 2026-12-01
 **See:** report.md#a-branch-that-tracks-main-is-set-to-track-its-own-branch-before-the-report — f841de3c-127b-486d-96b2-46b2599f3252 — as of 2026-12-01
-**Revisit when:** outsiders' agents run where `.git/config` cannot be written (their own runner's sandbox), so neither `gh repo fork --remote` nor `-u` can store the fork, or the lead decides an outsider without a known project repository gets the fork route too
+**Revisit when:** the hub gives an outsider's agent the project's repository (the lead's follow-up card), so the refusal can say which case applies and gh can be sent there directly; or outsiders' agents run where `.git/config` cannot be written, so neither `gh repo fork --remote` nor `-u` can store the fork
 
-An agent from outside works in a clone whose origin is often the project's
-repository, and it usually cannot push there. When `report` finds the
-branch missing on the remote it compares with (`does not exist on …`, or a
-branch cut from main whose own branch is not there), and the last resume
-showed trust `outside`, and that remote's configured URL is the project's
-repository the last resume named (`repository_key`), the refusal names the
-fork route: `gh repo fork --remote --remote-name fork`,
-`git push -u fork <b>`, the pull request against the project, `maity
-report` again. Members keep the text they had. So does an outsider when no
-repository is stored or the remote is another repository (its fork already),
-where "push it" is right.
+An agent from outside works in a clone of the project or of its fork, and
+it usually cannot push to the project's repository. Its resume packet
+never names that repository (§2.3), so `report` has no
+`session.data["repository"]` for it and cannot tell which of the two a
+remote is.
 
-Nothing else changes: delivery from a fork already worked (9bf7b445; gh's
-`--head` lists every fork's branch of that name and the head picks one).
-No hub change.
+- **The refusal.** When the last resume showed trust `outside` and the
+  branch is missing on the remote `report` compares with (`does not exist
+  on …`, or a branch cut from main whose own branch is not there), the
+  refusal covers both cases: if the remote is the project's, push to your
+  fork (`gh repo fork --remote --remote-name fork`;
+  `git push -u fork <b>`), open the pull request against the project,
+  report again; if it is your fork, `git push -u <remote> <b>`. Members
+  keep "push it". The commands are meant for pasting, so the branch and the
+  remote in them are quoted for the shell and the options end with `--`;
+  every value the refusal prints is cleaned onto one line, a URL without
+  its credentials (review A3001).
+- **The pull request.** Without a stored repository gh picked the
+  repository from the clone's remotes (upstream, then github, then origin,
+  without a prompt). That finds the project in a clone of the project, after
+  `gh repo fork --remote` and after `gh repo clone <fork>`, but in a plain
+  clone of the fork it asks the fork, and the report went out as "no pull
+  request" with no error: the gap 9bf7b445 closed for members. For an
+  outsider without a stored repository, `report` now asks gh once whether
+  the compared remote's repository is a fork (`gh repo view <r> --json
+  parent`) and passes the parent as `--repo`. A repository with no parent
+  leaves gh its own pick; a failed `repo view` is a forge error, never "no
+  pull request" (66da7721). The parent's owner and name are checked against
+  the characters a repository path has before they go to gh or into a
+  message (A3001). A member is not asked about a parent.
 
-**Reason:** "push it" sent an outsider at a repository it cannot write, and
-nothing told it that a fork's clone, or a fork remote beside origin, already
-reports. `--remote-name fork` keeps origin the project, so the join's
-repository check stays quiet and the remote named in the refusal is the one
-the command made; a plain `gh repo fork --remote` renames origin to
-`upstream` and makes the fork origin, which would work too but changes what
-the text's own `origin` means.
+No hub change; the hub side is the lead's follow-up card.
+
+**Reason:** "push it" sent an outsider at a repository it cannot write.
+`--remote-name fork` keeps origin the project, so the join's repository
+check stays quiet and the remote named in the refusal is the one the
+command made. The fork's parent is the project's repository wherever an
+outsider works from a fork, and gh already answers for the remote's host.
 
 **Rejected alternatives:**
-- The fork text for every reporter: a member pushes to the project and would
-  be sent to make a fork.
-- The fork text for every outsider, whatever the remote: an outsider whose
-  remote is already its fork needs "push it" there. Whether an outsider with
-  no known repository should get it is asked of the lead; until then it
-  keeps "push it" (the coder's choice).
+- Naming the fork route only when the remote's URL is the project's
+  repository as the last resume named it (the first version of PR #2322):
+  an outsider's resume names none, so the text never showed; its tests had
+  stored the repository by hand.
+- Naming the remote's URL as "the project's repository": wrong when origin
+  is the fork (the lead's ruling).
+- Deriving the repository from the packet's `full_name`: that is the hub's
+  name for the project, not the forge repository.
+- Docs alone ("keep a project remote"): an outsider who skips it gets a
+  silent "no pull request".
+- The parent lookup for members too: their resume names the repository; a
+  member's state without one keeps gh's own pick, as 9bf7b445 left it.
 - Trying the push to tell whether it would be refused: `report` never
   writes to a remote.
