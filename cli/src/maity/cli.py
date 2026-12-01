@@ -787,8 +787,9 @@ def _harness_model(side: Any) -> str:
     return "/".join(parts) or "?"
 
 
-def _event_line(event: dict[str, Any]) -> str:
-    """`#seq kind subject: title`, cleaned: what woke the wait, before its JSON."""
+def _event_line(event: dict[str, Any], names: dict[str, str | None] | None = None) -> str:
+    """`#seq kind subject: title`, cleaned: what woke the wait, before its JSON. `names` is
+    what `_claim_names` read of the members a claim request's outcome names."""
     subject = onboarding.get(event, "subject", "id")
     title = onboarding.get(event, "payload", "title") or onboarding.get(event, "payload", "type")
     line = f"#{onboarding.inline(event.get('seq'))} {onboarding.inline(event.get('kind'))}"
@@ -815,7 +816,7 @@ def _event_line(event: dict[str, Any]) -> str:
         before = onboarding.get(event, "payload", "from") or {}
         after = onboarding.get(event, "payload", "to") or {}
         return line + f": {_harness_model(before)} -> {_harness_model(after)}"
-    claim = _claim_request_words(event)
+    claim = _claim_request_words(event, names or {})
     if claim:
         return line + f": {claim}" + onboarding.standing(event)
     if title:
@@ -823,7 +824,7 @@ def _event_line(event: dict[str, Any]) -> str:
     return line + _attachments_suffix(event) + onboarding.standing(event) + _chat_suffix(event)
 
 
-def _claim_request_words(event: dict[str, Any]) -> str:
+def _claim_request_words(event: dict[str, Any], names: dict[str, str | None]) -> str:
     """What an outsider's claim request event says (docs/api.md §6.5, §8.2), in words: its
     filing, its decline, and the `task_claimed` that confirms it; "" for any other event, a
     `task_claimed` without `confirmed_by` included. The JSON on stdout stays as sent."""
@@ -836,7 +837,7 @@ def _claim_request_words(event: dict[str, Any]) -> str:
         )
     if kind == "claim_declined":
         by = payload.get("decided_by")
-        who = _instance(by) if isinstance(by, dict) else "the hub"
+        who = _decider(by, names) if isinstance(by, dict) else "the hub"
         return (
             f"claim request {onboarding.inline(payload.get('request_id') or '?')} declined "
             f"({onboarding.inline(payload.get('reason') or '?')}) by {who}; the card is not yours"
@@ -845,10 +846,71 @@ def _claim_request_words(event: dict[str, Any]) -> str:
         holder = {"member_id": payload.get("holder"), "instance": payload.get("instance")}
         return (
             f"claim request of {_instance(holder)} confirmed by "
-            f"{_instance(payload['confirmed_by'])}; it holds the card, lease until "
+            f"{_decider(payload['confirmed_by'], names)}; it holds the card, lease until "
             f"{onboarding.inline(payload.get('lease_until'))}"
         )
     return ""
+
+
+# Who decided a claim request when the member read says the reader does not read that member
+# (an outsider reads only the members the project's public page names, §2.3 "Outside").
+HIDDEN_MEMBER = "a member of the project"
+
+
+def _decider(party: dict[str, Any], names: dict[str, str | None]) -> str:
+    """The member who confirmed or declined a claim request, as `_claim_names` read it: its
+    name (`onboarding.label`) with `#instance`, the neutral words for one hidden from the
+    reader, else the raw `member_id[#instance]` as the event names it."""
+    member = party.get("member_id")
+    if not isinstance(member, str) or member not in names:
+        return _instance(party)
+    name = names[member]
+    if name is None:
+        return HIDDEN_MEMBER
+    return f"{name}#{onboarding.inline(party['instance'])}" if party.get("instance") else name
+
+
+def _claim_party(event: dict[str, Any]) -> str | None:
+    """The member id a claim request's outcome names: `decided_by` of a `claim_declined`,
+    `confirmed_by` of a `task_claimed`; None for any other event."""
+    payload = onboarding.obj(event.get("payload"))
+    key = {"claim_declined": "decided_by", "task_claimed": "confirmed_by"}.get(
+        str(event.get("kind"))
+    )
+    member = onboarding.get(payload, key, "member_id") if key else None
+    return member if isinstance(member, str) else None
+
+
+def _claim_names(
+    session: Session, events: list[dict[str, Any]], end: float
+) -> dict[str, str | None]:
+    """member id -> name for the members the claim request outcomes among `events` name, one
+    member read each (`GET …/members/{id}`), so the line names who did it (tsk-2srtq3nketgh).
+    The hub's read decides what this reader may see: a member it does not read answers
+    `not_found`, kept as None (the neutral words). Each read is bounded by what is left until
+    `end` (the wait's --timeout), as for the chat rules; none is made under half a second, and
+    an id missing here (no time, a network or other error, an id the CLI would not put in a
+    path, an answer about another member) is shown raw, as the event names it."""
+    names: dict[str, str | None] = {}
+    for member in dict.fromkeys(_claim_party(e) for e in events):
+        if member is None:
+            continue
+        budget = end - time.monotonic()
+        if budget < 0.5:
+            break
+        if not FETCHABLE_ID.fullmatch(member):
+            continue
+        try:
+            view = session.client.call(
+                "GET", session.project_path("members", member), timeout=budget
+            )
+        except hub.HubError as exc:
+            if exc.status == 404:
+                names[member] = None
+            continue
+        if onboarding.get(view, "id") == member:
+            names[member] = onboarding.label(view)
+    return names
 
 
 def _group_chat_of(event: dict[str, Any]) -> str | None:
@@ -1501,8 +1563,10 @@ def cmd_wait(args: argparse.Namespace) -> int:
                 for line in onboarding.jour_fixe_lines(event):  # §20.9: what it asks of you
                     _err(line)
             ruled: dict[str, list[str]] = {}  # one read of a chat's view per wake
+            # Who confirmed or declined a claim request, by name (one read per member).
+            names = _claim_names(session, taken, end)
             for event in taken:  # one line a person reads; stdout stays the JSON scripts parse
-                _err(_event_line(event))
+                _err(_event_line(event, names))
                 # Its text, when the message is meant for this agent: a direct chat, a mention.
                 carried = session.for_member is not None
                 for line in _chat_body_lines(event, session.me, session.my_instance, carried):
