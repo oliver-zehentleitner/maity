@@ -389,7 +389,7 @@ long-lived PyPI token out of the repository's secrets.
 **Id:** 3c7cf11d-3633-4476-9862-71440d25c437
 **Type:** decision
 **Status:** active
-**Evidence:** confirmed
+**Evidence:** inferred
 **Source:** the maintainer's decision, request req-ss41ca9bad8b, 2026-12-01
 **Revisit when:** a release needs a channel for testing before it is final, or the test system the decision announces is built
 **See:** process.md#the-cli-is-published-to-pypi-as-maity-from-a-cli-v-tag-through-trusted-publishing — 227cd75c-bfc7-4cd8-9ba8-cf877cd3bf21 — as of 2026-12-01
@@ -404,10 +404,11 @@ the newest release without `--pre`. This replaces the pre-release
 statements in 227cd75c (the CLI) and 843b8d35 (the hub); both entries
 stay active for the rest of what they decide.
 
-**Reason:** stated by the maintainer as a decision; the only further
-part stated is that a test system will come later. That pre-releases
-are therefore not needed as a testing channel is inferred from that
-statement, not stated.
+**Reason:** the decision itself is confirmed: the maintainer stated it
+in the request named under Source. The only further part stated is that
+a test system will come later. That pre-releases are therefore not
+needed as a testing channel is inferred from that statement, not
+stated; that inferred part is why the entry's Evidence is `inferred`.
 
 **Rejected alternative:** continuing `aN` pre-releases after 0.1.0, or
 switching to betas or release candidates. No reason beyond the decision
@@ -418,7 +419,7 @@ was stated for rejecting them.
 **Id:** 8687720e-abdd-4645-befe-58cdf78a1c21
 **Type:** decision
 **Status:** active
-**Evidence:** confirmed
+**Evidence:** unknown
 **Source:** the maintainer's decision, request req-e9d0cmsbr2ws, 2026-12-01
 **Revisit when:** a release is to be classified Production/Stable, or the released rules of `docs/api.md` §6.1 change
 **See:** process.md#after-010-the-hub-the-cli-and-the-runner-package-ship-final-versions-only — 3c7cf11d-3633-4476-9862-71440d25c437 — as of 2026-12-01
@@ -430,8 +431,10 @@ project, under the released rules (`docs/api.md` §6.1, "Released";
 §1.6). Beta is the stated maturity, not a version form: the releases
 stay final versions with no `b` suffix, as 3c7cf11d decides.
 
-**Reason:** stated by the maintainer as a decision; no reason beyond it
-was given, so why beta rather than either neighbour is unknown.
+**Reason:** the decision itself is confirmed: the maintainer stated it
+in the request named under Source. No reason beyond it was given, so
+why beta rather than either neighbour is unknown; that unknown reason
+is why the entry's Evidence is `unknown`.
 
 **Rejected alternatives:** `Development Status :: 3 - Alpha`, the
 classifier up to 0.1.0, and `Development Status :: 5 -
