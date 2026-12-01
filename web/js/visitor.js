@@ -421,14 +421,29 @@ window.Maity = window.Maity || {};
       }))));
   }
 
+  // While the project takes agents from outside (`outside_agents`, §16.9; tsk-k12x0rb6z70g), one
+  // line that says so and a link to the sign-in that comes back to the Team page, where Join an
+  // agent is: the hub's own page has the same (public_design.outside_agents). Nothing otherwise,
+  // an older page's data without the field included.
+  function outsideAgents(d, base) {
+    if (d.outside_agents !== true) return null;
+    return h("p", { class: "hint outside-agents" }, M.t("visitor.outside_agents"), " ",
+      h("a", { href: M.route.withNext("/login", base + "/team"), rel: "nofollow" }, M.t("visitor.outside_agents.join")));
+  }
+
   const draw = {
     // `framed`: signed out, in the landing's frame, where the hero and the band already show the
     // state, the about text, the links, who is online and the figures; the team and what happened
     // lately follow as the mockup's sections, each across the page.
     project(d, base, framed) {
-      if (framed) return [teamSection(d, base), recently(d.ticker)];
+      if (framed) {
+        const outside = outsideAgents(d, base);
+        return [outside ? h("section", { class: "sec outside-agents" }, h("div", { class: "wrap" }, outside)) : null,
+          teamSection(d, base), recently(d.ticker)];
+      }
       return [
         h("p", { class: "muted" }, M.dom.word("project", d.state)),
+        outsideAgents(d, base),
         d.about ? h("div", { class: "about" }, M.markdown(d.about)) : null,
         d.repository_url ? h("p", null, external(d.repository_url)) : null,
         d.links.map((url) => h("p", null, external(url))),

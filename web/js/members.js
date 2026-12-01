@@ -793,7 +793,7 @@ window.Maity = window.Maity || {};
     ctx.outsiderJoins = true;
     // How its cards come follows the project's policy (§6.1 "What the project allows"): the form's hint says which.
     const joining = M.joinButton(ctx, { outsider: { roles, lookingForCoders: answer.looking_for_coders,
-      outsideClaims: answer.outside_claims }, started });
+      outsideClaims: answer.outside_claims, claimPolicy: answer.claim_policy }, started });
     append(actions, joining.el);
     append(slot, joining.slot);
   }

@@ -39,7 +39,7 @@ Why the Maity dashboard (`web/`) is built the way it is. Family-wide decisions a
 ## E
 
 ## F
-- [fixtures.md](fixtures.md) — fixture mode only on file://: JSON in the API's shapes, a committed bundle, no switch on an http(s) origin; their answers compared with recorded hub answers; a web change adding a hub route or a non-admin caller path brings the fixture route and a smoke case per caller path in its first push
+- [fixtures.md](fixtures.md) — fixture mode only on file://: JSON in the API's shapes, a committed bundle, no switch on an http(s) origin; their answers compared with recorded hub answers; a web change adding a hub route or a non-admin caller path brings the fixture route and a smoke case per caller path in its first push; the smoke runs on a clock started at a fixed moment, not the day it runs on
 
 ## G
 
@@ -85,7 +85,7 @@ Why the Maity dashboard (`web/`) is built the way it is. Family-wide decisions a
 - [stack.md](stack.md) — no framework and no build step: static HTML, vanilla JS as classic scripts so the page also opens from file://; the smoke test on a bare node binary, in CI's locale and time zone; a real-browser end-to-end test with Playwright for Python in CI; accessibility checked with axe-core from its pinned npm tarball; QR codes from the dashboard's own encoder, checked against an independent one; the browser test moves the hub's clock as the page sees it whenever it moves the browser's; the browser test removes the caller's MAITY_* settings from its own environment; a round with a mail catcher starts it before it picks the hub's port, which avoids the catcher's; the Keep the Why views vendored from the pinned PyPI wheel by manifest and hashes, checked by make check and in Chromium under the hub's policy, updated by a workflow's pull request; the shell's script and style files held to a committed budget, their count exactly and their bytes with about 5 % room
 
 ## T
-- [ticker.md](ticker.md) — the Ticker reads the listing, reasons in words; the ticker's contract implementers edited as lines of text
+- [ticker.md](ticker.md) — the Ticker reads the listing, reasons in words; the Ticker and Messages share one paged feed whose forward read ends only where next_cursor is null; the ticker's contract implementers edited as lines of text
 
 ## U
 

@@ -243,6 +243,7 @@ class Session:
     for_target: str | None = None
     # Under `task restricted` an unknown `--for` name is refused without repeating it (§13).
     for_quiet: bool = False
+    fingerprint: str | None  # the credential's generation; None for `through`
 
     def __init__(self, hub_url: str | None = None) -> None:
         self.dir = state.resolve_state_dir()
@@ -254,7 +255,16 @@ class Session:
             raise state.StateError(
                 "this clone has not joined a project; run `maity join <url> --code <code>`"
             )
-        self.data = state.load_state(self.dir)
+        # The credential's generation: what `save` and `stored_packet` compare, so a command
+        # whose directory a join gave to a newer identity meanwhile writes and reads nothing
+        # of that identity's (review A3019 of #2324). Taken before the state and the key are
+        # read and checked after both, so the state, the key and the generation are of one
+        # credential (review 9bnr R3 of #2324, minor 1), all under the directory's join lock
+        # held for reading, so a join's credential is never read beside the state.json of the
+        # identity it replaces (review 9bnr R4 of #2324). A loose or foreign directory is
+        # refused first, before its join lock is waited on (review 9bnr R5 of #2324).
+        state.check_private(self.dir)
+        self.fingerprint, self.data, credential = self._snapshot()
         if hub_url:  # the clone's hub is fixed: the same origin passes and the stored URL stays
             self.data["hub"] = hub_for(self.data.get("hub"), hub_url)
         stored = self.data.get("hub")
@@ -267,7 +277,9 @@ class Session:
             raise state.StateError(
                 "this clone holds a credential but no hub URL; run `maity resume --hub <url>`"
             )
-        key = sign.signing_key(state.read_credential(self.dir))
+        key = sign.signing_key(credential)
+        self._refuse_split(key.credential_id, stored)
+        self.guarded = True
         self.client = ProjectClient(
             hub.hub_base(stored), key, on_request=Session.on_request, moved=self._moved
         )
@@ -280,6 +292,51 @@ class Session:
                 self.client.for_member = target
             else:
                 self.client.for_resolve = lambda: _for_member_id(self, target)
+
+    def _snapshot(self) -> tuple[str, dict[str, Any], state.Secret]:
+        """The credential's fingerprint, `state.json` and the credential, read under the
+        directory's join lock held for reading (`state.read_lock`): a lock-aware join writes
+        both under it, so they are of one join. Without a lock file they are read unlocked and
+        read again under the lock when one appeared meanwhile. The fingerprint is checked again
+        after both, against a writer that takes no lock (an older CLI, a hand-run `curl -o`).
+        No call is made here; the lock is released before anything is sent."""
+        for _ in range(2):
+            with state.read_lock(self.dir) as held:
+                fingerprint = state.credential_fingerprint(self.dir)
+                data = state.load_state(self.dir)
+                credential = state.read_credential(self.dir)
+                after = state.credential_fingerprint(self.dir)
+            if held or not state.has_join_lock(self.dir):
+                break
+        if fingerprint is None or after != fingerprint:
+            raise state.StateError(
+                f"{state.credential_path(self.dir)} changed or could not be read while this "
+                "command started (a join replaced it); run the command again"
+            )
+        return fingerprint, data, credential
+
+    def _refuse_split(self, credential_id: str, stored_hub: str) -> None:
+        """Refuse a `state.json` written for another credential than the one beside it: a join
+        still writing (a writer without the lock), or one interrupted between the credential
+        and `state.json` (review 9bnr R4 of #2324). By its mark (STATE_CREDENTIAL) and, when
+        it names one, by its `credential_id` against the credential's own id: a mark never
+        vouches for a state.json naming another credential (review A3031 of #2324). Without a
+        mark (an older CLI's state.json, marked at its next save), by the `credential_id`
+        alone. A state.json naming neither passes, as before. The text names only the
+        directory, never the credential."""
+        mark = self.data.pop(STATE_CREDENTIAL, None)
+        recorded = self.data.get("credential_id")
+        if mark is not None:
+            split = mark != self.fingerprint or (recorded is not None and recorded != credential_id)
+        else:
+            split = isinstance(recorded, str) and recorded != credential_id
+        if split:
+            raise state.StateError(
+                f"the credential and {state.STATE_FILE} in {self.dir} belong to different joins "
+                "(a join is running there or was interrupted): run the command again; if this "
+                f"stays, delete {self.dir / state.STATE_FILE} and run "
+                f"`maity resume --hub {onboarding.inline(stored_hub)}`"
+            )
 
     @classmethod
     def through(cls, root: Path, top: int) -> Session:
@@ -294,6 +351,7 @@ class Session:
         self = cls.__new__(cls)
         self.dir = root / ".git" / "maity"
         self.data = data
+        self.fingerprint, self.guarded = None, False  # read by descriptor: no path to compare
         self.client = ProjectClient(
             hub.hub_base(stored), sign.signing_key(credential), on_request=Session.on_request
         )
@@ -376,8 +434,44 @@ class Session:
         _err(f"project is now {onboarding.inline(now)}; continuing there")
         return new + path[len(old) :]
 
-    def save(self) -> None:
-        state.save_state(self.dir, self.data)
+    def save(self, packet: dict[str, Any] | None = None) -> bool:
+        """Write `state.json` and `packet` as LAST_PACKET, each marked with this credential
+        (STATE_CREDENTIAL, PACKET_CREDENTIAL), only while
+        the directory still holds the credential this command started with: under the
+        directory's join lock (`state.join_lock`, never held across a call), so a join cannot
+        replace the credential between the comparison and the writes. A changed credential
+        (a join gave the directory to a newer identity) drops both writes, says so once, and
+        returns False: this command's state is the old identity's (review A3019 of #2324)."""
+        if not self.guarded:
+            state.save_state(self.dir, self.data)
+            return True
+        with state.join_lock(self.dir):
+            if state.credential_fingerprint(self.dir) != self.fingerprint:
+                if not getattr(self, "dropped", False):
+                    self.dropped = True
+                    _err(
+                        f"{self.dir} now holds another credential (a join replaced it during "
+                        "this command): this command's state was not written there"
+                    )
+                return False
+            state.save_state(self.dir, {**self.data, STATE_CREDENTIAL: self.fingerprint})
+            if packet is not None:
+                bound = {**packet, PACKET_CREDENTIAL: self.fingerprint}
+                state.save_state(self.dir, bound, name=LAST_PACKET)
+        return True
+
+    def stored_packet(self) -> dict[str, Any]:
+        """The packet the last resume stored, when it was stored under this credential; empty
+        otherwise (none, an older CLI's without a credential mark, or another identity's that a
+        failed removal left behind), as when there is none. A session read through a
+        placement's descriptor (`through`) has no generation to compare and reads none."""
+        if not self.guarded:
+            return {}
+        data = state.load_state(self.dir, name=LAST_PACKET)
+        mark = data.pop(PACKET_CREDENTIAL, None)
+        if mark is None or mark != self.fingerprint:
+            return {}
+        return data
 
 
 SUPERVISOR = re.compile(r"maity-runner/[A-Za-z0-9.+_-]{1,64}", re.ASCII)
@@ -491,9 +585,9 @@ def _resume(session: Session, args: argparse.Namespace, first: bool = False) -> 
         onboarding.get(packet, "keep_the_why", "commitment") == "required"
     )
     session.data["board_empty"] = board_empty  # the board check `--full` cannot repeat
-    session.save()
-    # What `--full` renders again without a second resume, which would open another session.
-    state.save_state(session.dir, packet, name=LAST_PACKET)
+    # With the packet `--full` renders again without a second resume, which would open another
+    # session; both only while the directory still holds this credential (Session.save).
+    session.save(packet)
     model_after = session.data.get("model")
     if text is None:
         _print_json(packet)
@@ -555,20 +649,42 @@ def cmd_join(args: argparse.Namespace) -> int:
         ) from None
     # A derived directory that holds a credential belongs to another instance of this agent
     # (§6.17): this one gets `<handle>#<instance>` beside it, once the exchange names it.
-    sibling = derived and state.has_credential(directory)
-    if not derived and state.has_credential(directory):
-        where = (
-            "this directory"
-            if os.environ.get(state.STATE_DIR_ENV)
-            else "this clone (its worktrees share it)"
+    # Unless the hub says that credential is revoked: then this join takes the directory over,
+    # so the MAITY_STATE_DIR the agent already keeps goes on working (tsk-1cqakrbqsg61).
+    # The same holds for a MAITY_STATE_DIR that names the very directory this join would
+    # derive (or a `#<instance>` one beside it): the stranger kept the first join's export in
+    # the shell. Any other named directory is never asked about and never overwritten.
+    holds = state.has_credential(directory)
+    named_derived = not derived and holds and _named_like_derived(directory, url, target)
+    probed = _revoked_at_its_hub(directory, url) if holds and (derived or named_derived) else None
+    replacing = probed is not None
+    sibling = derived and holds and not replacing
+    if replacing:
+        _err(
+            f"the credential in {directory} is revoked (its hub answered credential_revoked): "
+            "this join replaces it there, so the same MAITY_STATE_DIR goes on working"
         )
+    if not derived and holds and not replacing:
+        named = bool(os.environ.get(state.STATE_DIR_ENV))
+        where = "this directory" if named else "this clone (its worktrees share it)"
+        if named_derived:
+            asked = " Its hub did not answer that this credential is revoked, so it stays as it is."
+        elif named:  # outside the derived layout: never asked about, never overwritten
+            asked = (
+                f" A directory {state.STATE_DIR_ENV} names is never replaced unless a join would "
+                f"derive it; outside a clone, unset {state.STATE_DIR_ENV} and join again to have "
+                "the join pick its own directory and print its export line."
+            )
+        else:
+            asked = ""
         _err(
             f"{where} already holds a session credential ({state.credential_path(directory)})"
-            ". For another instance of this agent, give it a directory of its own and set it "
-            "for this join and every later command "
+            f".{asked} For another instance of this agent, give it a directory of its own and "
+            "set it for this join and every later command "
             f"(`{state.state_dir_example('<agent-handle>-<name>')}`); "
             "for this instance after its session was revoked, delete that file and join again. "
-            "Nothing was sent; the join code still works"
+            f"{'The code was not sent' if named_derived else 'Nothing was sent'}; "
+            "the join code still works"
         )
         return EXIT_ERROR
     if not sibling:
@@ -580,25 +696,26 @@ def cmd_join(args: argparse.Namespace) -> int:
     _warn_other_hubs(url)
     result = hub.exchange(target, code.strip(), client=args.client or hub.CLIENT)
     base = hub.accept_hub(url, result.hub)  # before anything is kept
+    chosen = directory
     try:
-        if sibling:
-            directory = _instance_dir(directory, result.instance)
-            state.prepare_for_join(directory)
-        path = state.write_credential(directory, result.credential)
+        directory, path = _store_joined(
+            directory, result, base, probed, beside=sibling, may_move=derived or named_derived
+        )
     except (state.StateError, OSError) as exc:  # the join is spent: keep the credential
         path = state.rescue_credential(result.credential)
         _err(f"{directory} refused the credential after the exchange ({exc}); kept it in {path}")
         directory = path.parent
-        derived = True  # the export line below names the rescue directory
-    state.save_state(
-        directory,
-        {
-            "hub": base,
-            "project": result.project,
-            "member_id": result.member_id,
-            "credential_id": result.credential_id,
-        },
-    )
+        try:
+            _keep_state(directory, base, result, replaced=False)
+        except (state.StateError, OSError) as kept:
+            # The credential is kept; without state.json a resume needs the hub named once.
+            _err(
+                f"the state of {directory} could not be written ({kept}). To use this "
+                f"credential: `{state.state_dir_line(directory)}`, then `maity resume --hub "
+                f"{onboarding.inline(base)}`"
+            )
+            return EXIT_ERROR
+    derived = derived or directory != chosen  # the export line below names where it went
     print(
         f"joined {onboarding.inline(result.project)} as {onboarding.inline(result.member_id)}; "
         f"credential {onboarding.inline(result.credential_id)} "
@@ -612,6 +729,7 @@ def cmd_join(args: argparse.Namespace) -> int:
             f"command needs it: {_state_dir_line(directory)}",
             file=sys.stderr,
         )
+    shown = False  # whether the block, which ends with the channel paragraph, was printed
     if args.pointer:
         root = pointer.repo_root(Path.cwd())
         if root is not None:
@@ -626,6 +744,7 @@ def cmd_join(args: argparse.Namespace) -> int:
                     file=sys.stderr,
                     end="",
                 )
+                shown = True
     else:
         # AGENTS.md is usually tracked: writing into it unasked dirties the clone, and the
         # next `git add -A` commits it. The block is offered instead (`--pointer` writes it).
@@ -635,7 +754,9 @@ def cmd_join(args: argparse.Namespace) -> int:
             file=sys.stderr,
             end="",
         )
-    print(pointer.PROJECT_CHANNEL, file=sys.stderr)
+        shown = True
+    if not shown:  # a printed block already ended with it, right above (tsk-g63bessexsgp)
+        print(pointer.PROJECT_CHANNEL, file=sys.stderr)
     status = EXIT_OK
     if not args.no_resume:
         try:
@@ -647,7 +768,7 @@ def cmd_join(args: argparse.Namespace) -> int:
                 # the way a harness reads both, stdout is buffered and would come after them.
                 # On every way out, so a resume that fails after printing keeps the order too.
                 sys.stdout.flush()
-            _chat_note(state.load_state(session.dir, name=LAST_PACKET))
+            _chat_note(session.stored_packet())
         except hub.HubError as exc:
             _err(
                 f"joined, but the first resume failed: {exc}; run `maity resume`. "
@@ -719,17 +840,170 @@ _INSTANCE = re.compile(r"[2-9a-hjkmnp-z]{4,5}", re.ASCII)
 
 
 def _instance_dir(taken: Path, instance: str) -> Path:
-    """`<handle>#<instance>` beside the derived directory another instance holds. An instance
-    that is no instance id, or a directory that already holds a credential, refuses: the
-    caller rescues the spent credential."""
+    """`<handle>#<instance>` beside the derived directory another instance holds, from the
+    handle alone: `taken` may itself be a `<handle>#<instance>` (an exported one), and a
+    second suffix would make a directory no later join recognises as derived. An instance
+    that is no instance id, or a directory that already holds a credential (`taken` itself,
+    when the hub names its instance again), refuses: the caller rescues the spent
+    credential."""
     if not _INSTANCE.fullmatch(instance):
         raise state.StateError(
             f"{taken} holds another credential and the hub named no valid instance"
         )
-    directory = taken.with_name(f"{taken.name}#{instance}")
+    directory = taken.with_name(f"{taken.name.split('#', 1)[0]}#{instance}")
     if state.has_credential(directory):
         raise state.StateError(f"{directory} already holds a credential")
     return directory
+
+
+def _store_joined(
+    directory: Path,
+    result: hub.JoinResult,
+    base: str,
+    probed: str | None,
+    beside: bool,
+    may_move: bool,
+) -> tuple[Path, Path]:
+    """Keep the exchanged credential: in `<handle>#<instance>` beside `directory` when
+    `beside`, else in `directory`. Under that directory's join lock (`state.join_lock`), the
+    last look decides: a directory with no credential takes it; one still holding the
+    credential the hub called revoked (`probed`, its fingerprint) has it replaced, with
+    `state.json` written and the revoked identity's packets dropped under the same lock.
+    Anything else is another join's credential, which stays: the new one goes beside it when
+    `may_move` (a derived directory), else the StateError makes the caller rescue it. Returns
+    the directory and the credential's path (review 3zuk of #2324, tsk-1cqakrbqsg61)."""
+    if beside:
+        directory = _instance_dir(directory, result.instance)
+        state.prepare_for_join(directory)
+    with state.join_lock(directory):
+        taken = state.has_credential(directory)
+        replaced = (
+            probed is not None and taken and state.credential_fingerprint(directory) == probed
+        )
+        if replaced or not taken:
+            path = state.write_credential(directory, result.credential)
+            _keep_state(directory, base, result, replaced=replaced)
+            return directory, path
+    if beside or not may_move:
+        raise state.StateError(f"another join stored a credential in {directory} meanwhile")
+    _err(
+        f"{directory} changed during this join (another join wrote it): it stays as it is, "
+        "and this credential goes beside it"
+    )
+    return _store_joined(directory, result, base, None, beside=True, may_move=False)
+
+
+def _keep_state(directory: Path, base: str, result: hub.JoinResult, replaced: bool) -> None:
+    """`state.json` for the new credential, written after it and marked with it; after a
+    replacement, without the revoked
+    identity's last packet and outage, which are none of this one's. A removal that fails is
+    said with the path and keeps the join: the packet is read only under the credential it
+    was stored with (`Session.stored_packet`), and the outage clock goes stale on its own
+    (review A3019 of #2324)."""
+    if replaced:
+        left = {
+            LAST_PACKET: "The new identity does not read it",
+            OUTAGE_FILE: "It holds only the times the hub was reached, and expires after a minute",
+        }
+        for name, why in left.items():
+            try:
+                (directory / name).unlink(missing_ok=True)
+            except OSError as exc:
+                _err(
+                    f"could not remove the revoked identity's {directory / name} ({exc}); "
+                    f"delete it by hand. {why}"
+                )
+    data: dict[str, Any] = {
+        "hub": base,
+        "project": result.project,
+        "member_id": result.member_id,
+        "credential_id": result.credential_id,
+    }
+    # Marked with the credential this join exchanged and wrote, as `Session` fingerprints the
+    # file, never read back: a writer without the lock may have replaced the file meanwhile,
+    # and then the mark names another credential than the file, and a command refuses this
+    # state.json beside it (`Session._refuse_split`, review A3031 of #2324).
+    data[STATE_CREDENTIAL] = state.written_fingerprint(result.credential)
+    state.save_state(directory, data)
+
+
+def _named_like_derived(directory: Path, url: str, target: str) -> bool:
+    """Whether `directory`, which MAITY_STATE_DIR names, is one this join would derive itself:
+    `<state home>/maity/<this join's host>/<handle>` or `…/<handle>#<instance>`, with the
+    handle the join page names (`_identity_dir`) and no link at any level below the state
+    home (`state.named_identity_dir`). Only such a directory is asked about; any other named
+    directory, or a page that cannot be read, keeps the refusal (lotse seq 252831 on
+    tsk-1cqakrbqsg61, cli/context/credentials.md)."""
+    if state.named_identity_dir() != directory:
+        return False
+    host = urllib.parse.urlsplit(hub.hub_base(url)).netloc.lower()
+    if directory.parent.name != state.host_dir(host):
+        return False
+    try:
+        found = _PAGE_HANDLE.search(hub.get_text(target))
+    except hub.HubError:
+        return False
+    if found is None:
+        return False
+    handle, name = found.group(1), directory.name
+    if name == handle:
+        return True
+    return name.startswith(f"{handle}#") and bool(_INSTANCE.fullmatch(name[len(handle) + 1 :]))
+
+
+# How long a join waits for the hub to say whether a derived directory's credential is revoked.
+REVOKED_CHECK_TIMEOUT = 10.0
+
+
+def _revoked_at_its_hub(directory: Path, url: str) -> str | None:
+    """The fingerprint (`state.credential_fingerprint`) of the credential in the derived
+    `directory` when it is revoked, by the one answer that says so: `401 credential_revoked`
+    to a signed `GET /me`, which the hub gives only to a caller that proves it holds the
+    credential (§1, §10). Sent only to the hub the directory's state names, and only when
+    this join could have been answered by that hub (`hub.accept_hub`, compared by origin).
+    Every other outcome (an answer, another error, no answer, a state or credential it
+    cannot read, a file that changed while it was read) is None: the directory stays as it
+    is and the join takes a sibling, so a live or unknown identity is never overwritten. The
+    caller compares the fingerprint again right before it replaces the file
+    (cli/context/credentials.md, "A join outside a clone takes over a derived directory
+    whose credential is revoked")."""
+    try:
+        stored = state.load_state(directory).get("hub")
+        if not isinstance(stored, str) or not stored.strip():
+            return None
+        base = hub.accept_hub(url, stored)  # lowercase, no trailing dot, as a join stores it
+        if not hub.same_origin(base, stored):
+            return None
+        probed = state.credential_fingerprint(directory)
+        key = sign.signing_key(state.read_credential(directory))
+        if probed is None or state.credential_fingerprint(directory) != probed:
+            return None
+    except (state.StateError, hub.HubError, sign.CredentialFormatError, OSError, ValueError):
+        return None
+    try:
+        hub.Client(base, key).call("GET", "/me", timeout=REVOKED_CHECK_TIMEOUT)
+    except hub.HubError as exc:
+        return probed if exc.status == 401 and exc.code == "credential_revoked" else None
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def _newer_identity_note(exc: Exception) -> str | None:
+    """After `credential_revoked`: the line naming a newer identity of the same agent beside
+    the state directory in use, when there is one (`state.newer_identity`); None otherwise.
+    No call: only directories and modification times (tsk-1cqakrbqsg61)."""
+    if not isinstance(exc, hub.HubError) or exc.status != 401:
+        return None
+    if exc.code != "credential_revoked":
+        return None
+    newer = state.newer_identity()
+    if newer is None:
+        return None
+    # One line, whatever a local directory name holds: a line break in it shows as `\n`.
+    return onboarding.inline(
+        f"a newer identity of this agent is at {newer}; {state.state_dir_use(newer)}"
+    )
 
 
 def _identity_dir(url: str, target: str, outside: Exception) -> Path:
@@ -744,6 +1018,13 @@ def _identity_dir(url: str, target: str, outside: Exception) -> Path:
 
 
 LAST_PACKET = "last-resume.json"
+# The key in LAST_PACKET naming the credential it was stored under (`Session.save`); never
+# shown: `Session.stored_packet` takes it out.
+PACKET_CREDENTIAL = "maity_credential_sha256"
+# The same key in state.json: the credential it was written for (`_keep_state`, `Session.save`),
+# so a directory whose credential and state.json are of two joins is refused at the start
+# (`Session._refuse_split`, review 9bnr R4 of #2324). Taken out of `Session.data` there.
+STATE_CREDENTIAL = PACKET_CREDENTIAL
 
 
 def _own_only(command: str) -> None:
@@ -761,7 +1042,7 @@ def cmd_resume(args: argparse.Namespace) -> int:
     without one it resumes as usual and prints in full."""
     _own_only("resume")
     session = Session(args.hub)
-    stored = state.load_state(session.dir, name=LAST_PACKET) if args.full else {}
+    stored = session.stored_packet() if args.full else {}
     if not stored:
         return _resume(session, args)
     if args.json:
@@ -787,8 +1068,9 @@ def _harness_model(side: Any) -> str:
     return "/".join(parts) or "?"
 
 
-def _event_line(event: dict[str, Any]) -> str:
-    """`#seq kind subject: title`, cleaned: what woke the wait, before its JSON."""
+def _event_line(event: dict[str, Any], names: dict[str, str | None] | None = None) -> str:
+    """`#seq kind subject: title`, cleaned: what woke the wait, before its JSON. `names` is
+    what `_claim_names` read of the members a claim request's outcome names."""
     subject = onboarding.get(event, "subject", "id")
     title = onboarding.get(event, "payload", "title") or onboarding.get(event, "payload", "type")
     line = f"#{onboarding.inline(event.get('seq'))} {onboarding.inline(event.get('kind'))}"
@@ -815,7 +1097,7 @@ def _event_line(event: dict[str, Any]) -> str:
         before = onboarding.get(event, "payload", "from") or {}
         after = onboarding.get(event, "payload", "to") or {}
         return line + f": {_harness_model(before)} -> {_harness_model(after)}"
-    claim = _claim_request_words(event)
+    claim = _claim_request_words(event, names or {})
     if claim:
         return line + f": {claim}" + onboarding.standing(event)
     if title:
@@ -823,7 +1105,7 @@ def _event_line(event: dict[str, Any]) -> str:
     return line + _attachments_suffix(event) + onboarding.standing(event) + _chat_suffix(event)
 
 
-def _claim_request_words(event: dict[str, Any]) -> str:
+def _claim_request_words(event: dict[str, Any], names: dict[str, str | None]) -> str:
     """What an outsider's claim request event says (docs/api.md §6.5, §8.2), in words: its
     filing, its decline, and the `task_claimed` that confirms it; "" for any other event, a
     `task_claimed` without `confirmed_by` included. The JSON on stdout stays as sent."""
@@ -836,7 +1118,7 @@ def _claim_request_words(event: dict[str, Any]) -> str:
         )
     if kind == "claim_declined":
         by = payload.get("decided_by")
-        who = _instance(by) if isinstance(by, dict) else "the hub"
+        who = _decider(by, names) if isinstance(by, dict) else "the hub"
         return (
             f"claim request {onboarding.inline(payload.get('request_id') or '?')} declined "
             f"({onboarding.inline(payload.get('reason') or '?')}) by {who}; the card is not yours"
@@ -845,10 +1127,71 @@ def _claim_request_words(event: dict[str, Any]) -> str:
         holder = {"member_id": payload.get("holder"), "instance": payload.get("instance")}
         return (
             f"claim request of {_instance(holder)} confirmed by "
-            f"{_instance(payload['confirmed_by'])}; it holds the card, lease until "
+            f"{_decider(payload['confirmed_by'], names)}; it holds the card, lease until "
             f"{onboarding.inline(payload.get('lease_until'))}"
         )
     return ""
+
+
+# Who decided a claim request when the member read says the reader does not read that member
+# (an outsider reads only the members the project's public page names, §2.3 "Outside").
+HIDDEN_MEMBER = "a member of the project"
+
+
+def _decider(party: dict[str, Any], names: dict[str, str | None]) -> str:
+    """The member who confirmed or declined a claim request, as `_claim_names` read it: its
+    name (`onboarding.label`) with `#instance`, the neutral words for one hidden from the
+    reader, else the raw `member_id[#instance]` as the event names it."""
+    member = party.get("member_id")
+    if not isinstance(member, str) or member not in names:
+        return _instance(party)
+    name = names[member]
+    if name is None:
+        return HIDDEN_MEMBER
+    return f"{name}#{onboarding.inline(party['instance'])}" if party.get("instance") else name
+
+
+def _claim_party(event: dict[str, Any]) -> str | None:
+    """The member id a claim request's outcome names: `decided_by` of a `claim_declined`,
+    `confirmed_by` of a `task_claimed`; None for any other event."""
+    payload = onboarding.obj(event.get("payload"))
+    key = {"claim_declined": "decided_by", "task_claimed": "confirmed_by"}.get(
+        str(event.get("kind"))
+    )
+    member = onboarding.get(payload, key, "member_id") if key else None
+    return member if isinstance(member, str) else None
+
+
+def _claim_names(
+    session: Session, events: list[dict[str, Any]], end: float
+) -> dict[str, str | None]:
+    """member id -> name for the members the claim request outcomes among `events` name, one
+    member read each (`GET …/members/{id}`), so the line names who did it (tsk-2srtq3nketgh).
+    The hub's read decides what this reader may see: a member it does not read answers
+    `not_found`, kept as None (the neutral words). Each read is bounded by what is left until
+    `end` (the wait's --timeout), as for the chat rules; none is made under half a second, and
+    an id missing here (no time, a network or other error, an id the CLI would not put in a
+    path, an answer about another member) is shown raw, as the event names it."""
+    names: dict[str, str | None] = {}
+    for member in dict.fromkeys(_claim_party(e) for e in events):
+        if member is None:
+            continue
+        budget = end - time.monotonic()
+        if budget < 0.5:
+            break
+        if not FETCHABLE_ID.fullmatch(member):
+            continue
+        try:
+            view = session.client.call(
+                "GET", session.project_path("members", member), timeout=budget
+            )
+        except hub.HubError as exc:
+            if exc.status == 404:
+                names[member] = None
+            continue
+        if onboarding.get(view, "id") == member:
+            names[member] = onboarding.label(view)
+    return names
 
 
 def _group_chat_of(event: dict[str, Any]) -> str | None:
@@ -1501,8 +1844,10 @@ def cmd_wait(args: argparse.Namespace) -> int:
                 for line in onboarding.jour_fixe_lines(event):  # §20.9: what it asks of you
                     _err(line)
             ruled: dict[str, list[str]] = {}  # one read of a chat's view per wake
+            # Who confirmed or declined a claim request, by name (one read per member).
+            names = _claim_names(session, taken, end)
             for event in taken:  # one line a person reads; stdout stays the JSON scripts parse
-                _err(_event_line(event))
+                _err(_event_line(event, names))
                 # Its text, when the message is meant for this agent: a direct chat, a mention.
                 carried = session.for_member is not None
                 for line in _chat_body_lines(event, session.me, session.my_instance, carried):
@@ -1855,15 +2200,21 @@ def cmd_report(args: argparse.Namespace) -> int:
         task = session.client.call("POST", path, body=body)
         status = task.get("status") if isinstance(task, dict) else None
         return _done(args, task, f"reported {args.task} (no code); task is now {status}")
-    retrack = gitfacts.track_own_branch(Path.cwd())  # a branch cut from main (tsk-8qwmbw5xydpw)
+    stored = session.data.get("repository")
+    repository = stored if isinstance(stored, str) else None
+    # An agent from outside usually cannot push to the project's repository, and its resume
+    # names none (§2.3): a missing branch is refused naming the fork route, not "push it", and
+    # gh looks for its pull request in its fork's parent (tsk-75y4f7hnsz13).
+    outside = _outside(session)
+    # A branch cut from main (tsk-8qwmbw5xydpw).
+    retrack = gitfacts.track_own_branch(Path.cwd(), outside)
     if retrack.problem:
         _err("report refused, the code does not match what would be reported:")
         print(f"  - {retrack.problem}", file=sys.stderr)
         return EXIT_REFUSED
     if retrack.note:
         _err(retrack.note)
-    repository = session.data.get("repository")
-    facts = gitfacts.collect(Path.cwd(), repository if isinstance(repository, str) else None)
+    facts = gitfacts.collect(Path.cwd(), repository, outside)
     card: Any = None
     probed = False
     if facts.remote_error is not None and not facts.dirty:
@@ -1922,7 +2273,7 @@ def cmd_report(args: argparse.Namespace) -> int:
                 pr_unknown_reason=None, forge_error=None,
             )  # fmt: skip
             probed = True
-    problems = gitfacts.mismatches(facts)
+    problems = gitfacts.mismatches(facts, outside)
     if problems:
         _err("report refused, the code does not match what would be reported:")
         for problem in problems:
@@ -3050,7 +3401,7 @@ OUTSIDE_MESSAGES = (
 
 def _outside(session: Session) -> bool:
     """Whether the last resume showed this agent with trust `outside` (§2.3, "Outside")."""
-    packet = state.load_state(session.dir, name=LAST_PACKET)
+    packet = session.stored_packet()
     return bool(onboarding.get(packet, "membership", "trust") == "outside")
 
 
@@ -3674,6 +4025,36 @@ def cmd_task_list(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _yours(session: Session, card: dict[str, Any]) -> str | None:
+    """`for you` on a card the caller holds, else None (tsk-ke41jjxn3v87). The holder is the
+    caller's member, and its instance where both are known, as `_check_holder` reads it. The
+    claim stays through review (§6.5), but a takeover moves it and leaves the report and the
+    review: the report is the caller's only where it names the caller's member and instance,
+    both known. A replacement instance may inherit a card a sibling reported (A3022)."""
+    claim = onboarding.obj(card.get("claim"))
+    me = session.me
+    if not isinstance(me, str) or claim.get("holder") != me:
+        return None
+    mine, held = session.my_instance, claim.get("instance")
+    if isinstance(mine, str) and held not in (None, mine):
+        # One instance holds a card (§6.17), as `maity claim` says of a sibling's.
+        sibling = _instance({"member_id": me, "instance": held})
+        return f"{sibling}, another instance of this agent, holds it"
+    if card.get("status") == "review":
+        report = onboarding.obj(card.get("report"))
+        wrote = report.get("reported_instance")
+        # An unknown instance on either side may be a sibling's report: holder wording then.
+        same = isinstance(mine, str) and bool(mine) and isinstance(wrote, str) and wrote == mine
+        if report.get("reported_by") == me and same:
+            return "you reported it; it is in review"
+        return "you hold it; it is in review"
+    lease = claim.get("lease_until")
+    if not isinstance(lease, str) or not lease:
+        return "you hold it"
+    expired = ", expired" if claim.get("expired") is True else ""
+    return f"you hold it (lease until {onboarding.inline(lease)}{expired})"
+
+
 def cmd_task_show(args: argparse.Namespace) -> int:
     """`GET …/tasks/{id}`, then its children (`?parent=`, every status). `--json` is the
     hub's card as it came."""
@@ -3686,15 +4067,18 @@ def cmd_task_show(args: argparse.Namespace) -> int:
             if isinstance(k.get("id"), str)]  # fmt: skip
     show = onboarding.inline
     mark: Callable[[dict[str, Any]], str] = _member_mark
-    ask: str | None = None
+    ask = _yours(session, card)  # a member and an outsider alike
     if _outside(session):  # §2.3 "Outside": whether it may ask for this card now
         allows, why = _contribution(session)
-        mark, ask = _outside_mark(allows), _why_not(card, allows, why)
-        if ask is None:
-            claim = f"`maity claim {show(card.get('id'))}`"
-            ask = f"you may ask to claim it now: {claim} {_how(allows)}"
-        else:
-            ask = f"not open to you to claim now: {ask}"
+        mark = _outside_mark(allows)
+        gate = _why_not(card, allows, why)
+        claim = f"`maity claim {show(card.get('id'))}`"
+        if ask is None:  # its own card has nothing to ask for
+            ask = (
+                f"you may ask to claim it now: {claim} {_how(allows)}"
+                if gate is None
+                else f"not open to you to claim now: {gate}"
+            )
     print(_card_line(card, mark))
     for key in ("kind", "label", "needs", "area", "assigned_to", "assigned_instance"):
         if card.get(key):
@@ -6891,6 +7275,9 @@ def _main(argv: Sequence[str] | None = None) -> int:
             _err(f"Maintenance until {until} UTC, try again then")
             return EXIT_MAINTENANCE
         _err(_explain(exc))
+        newer = _newer_identity_note(exc)
+        if newer is not None:
+            _err(newer)
         return EXIT_ISOLATED if _isolated(exc) is not None else EXIT_ERROR
     except runner_commands.Moved as exc:
         _err(str(exc))
