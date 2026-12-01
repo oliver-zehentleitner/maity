@@ -1621,7 +1621,8 @@ window.Maity = window.Maity || {};
       searchStatus.textContent = M.t("board.search.searching");
       try {
         const result = await M.api.getAll(ctx.base + "/tasks?status=all&q=" + encodeURIComponent(query));
-        if (version !== searchVersion) return;
+        // A board left meanwhile (boardLeft) takes the answer nowhere, nor a failure below.
+        if (version !== searchVersion || boardLeft) return;
         // Outside the window by its closed_at, not by the loaded cards: while the closed group is
         // still read, those are the open groups' alone (review of #1622).
         const loaded = new Set(boardItems.map((c) => c.id));
@@ -1633,7 +1634,7 @@ window.Maity = window.Maity || {};
         searchStatus.textContent = M.t("board.search.found", { count: items.length });
         draw();
       } catch (err) {
-        if (version !== searchVersion) return;
+        if (version !== searchVersion || boardLeft) return;
         searchStatus.textContent = M.t("board.search.failed", { error: err.message || String(err) });
       }
     }
@@ -1797,9 +1798,11 @@ window.Maity = window.Maity || {};
       wantedNote.textContent = M.t("board.wanted_missing", { id: wanted, reason: wantedErr ? wantedErr.message || String(wantedErr) : "" });
     }
     // The holders' presence, read again every 30 s; an outsider reads none (§2.3), so not for them.
+    // A read still out when the board is left draws nothing, nor says its failure.
     if (!M.trust.outsider(ctx)) ctx.every(30000, async () => {
       try {
         const fresh = (await M.api.getAll(ctx.base + "/members")).items;
+        if (boardLeft) return;
         M.withMembers(ctx, fresh);
         if (filter.silent) {
           const menuBack = openMenuSpot();
@@ -1809,7 +1812,7 @@ window.Maity = window.Maity || {};
         else columnsBox.querySelectorAll(".holder-presence").forEach((node) => {
           node.parentNode.replaceChild(holderPresence(ctx, node.getAttribute("data-holder")), node);
         });
-      } catch (err) { status.fail(M.t("board.presence_failed"), err); }
+      } catch (err) { if (!boardLeft) status.fail(M.t("board.presence_failed"), err); }
     });
     // A card opened or closed on this board is followed here: the panel changes and that card is
     // read, never the list, the members or the project again (tsk-d61rvjm6gteh: a full render per

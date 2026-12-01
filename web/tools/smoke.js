@@ -20058,6 +20058,54 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         expect(before.heldReads > 0 && !before.board && rosterAfter === 0 && drawnAfter === 0 && !thrown.length && after.untouched,
           "claim request: a board left during its first card read draws nothing and reads no member list when that read answers " + JSON.stringify({ before, after }));
       }
+      // Left while the board restores a kept hub search (review A2998, closure): the board searched the hub, a card
+      // was opened from it and the board left; back on the board the search is asked again and held, the board is
+      // left for the inbox, then the search answers, once found and once failed. The abandoned board draws no card,
+      // says neither found nor failed, throws nothing, and the inbox is untouched.
+      {
+        const restored = async (answer) => {
+          await go("#/maintainer/maity/board"); for (let k = 0; k < 8; k++) await tick();
+          byId("board-search").value = "tsk-req04"; byId("board-search").dispatch("input");
+          main.querySelector("form.board-filter").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+          const hubFound = text(main).includes("Found 1 card across all dates.");
+          await go("#/maintainer/maity/tasks/tsk-req04"); for (let k = 0; k < 6; k++) await tick();
+          const opened = !!crPanel();
+          await go("#/maintainer/maity/inbox"); for (let k = 0; k < 8; k++) await tick();
+          let release = null;
+          const held = new Promise((r) => { release = r; });
+          const ksAll = M_.api.getAll;
+          let asked = 0;
+          M_.api.getAll = (p, ...rest) => {
+            if (!/^\/projects\/maintainer\/maity\/tasks\?status=all&q=/.test(p)) return ksAll(p, ...rest);
+            asked++;
+            return held.then(() => (answer === "found" ? ksAll(p, ...rest) : Promise.reject(new M_.api.ApiError("search away", 500, p, "internal", {}))));
+          };
+          let released = false, drawnAfter = 0;
+          const said = [];
+          const ksBadge = M_.boardEdit.openToOutsiders;
+          M_.boardEdit.openToOutsiders = (...a) => { if (released) drawnAfter++; return ksBadge(...a); };
+          const ksT = M_.t;
+          M_.t = (key, ...a) => { if (released && /^board\.search\./.test(key)) said.push(key); return ksT(key, ...a); };
+          await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+          await go("#/maintainer/maity/inbox"); for (let k = 0; k < 8; k++) await tick();
+          const standing = main.childNodes.slice();
+          const standingText = text(main);
+          const thrown = [];
+          const onThrown = (err) => { thrown.push(String(err && err.message || err)); };
+          process.on("unhandledRejection", onThrown);
+          released = true;
+          release(); for (let k = 0; k < 10; k++) await tick();
+          process.removeListener("unhandledRejection", onThrown);
+          M_.api.getAll = ksAll; M_.boardEdit.openToOutsiders = ksBadge; M_.t = ksT;
+          return { hubFound, opened, asked, drawnAfter, said, thrown,
+            untouched: main.childNodes.length === standing.length && main.childNodes.every((e, i) => e === standing[i]) && text(main) === standingText };
+        };
+        const found = await restored("found");
+        const failed = await restored("failed");
+        const quiet = (r) => r.hubFound && r.opened && r.asked === 1 && r.drawnAfter === 0 && !r.said.length && !r.thrown.length && r.untouched;
+        expect(quiet(found) && quiet(failed),
+          "claim request: a board left while its kept hub search reads draws nothing and says nothing when it answers, found or failed " + JSON.stringify({ found, failed }));
+      }
       // The fixture hub's checks, in the hub's order: the body, the confirmer, the request, then the reason.
       const fxSay = (p, b) => M_.api.post(p, b).then(() => "ok", (e) => e.code + ":" + JSON.stringify(e.details));
       const fxChecks = [await fxSay("/projects/maintainer/maity/tasks/tsk-req03/claim/confirm", { request_id: "clr-test0003", reason: "declined" }),
