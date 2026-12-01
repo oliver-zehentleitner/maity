@@ -53,8 +53,8 @@ smoke-run:
 	$(NODE) tools/notifications-stream.js .
 	$(NODE) tools/landing-js.js
 
-# The Runners view's starter configurations through `maity runner check`;
-# needs node, bash and maity (Python 3.11+) from cli/.
+# The Runners view's starter configurations through `maity-runner check`;
+# needs node, bash and maity-runner (Python 3.11+) from cli/runner/.
 starter-configs:
 	$(PYTHON) tools/starter_configs.py
 
@@ -72,7 +72,8 @@ e2e:
 # (ci.yml, web-e2e): `make lock` after changing requirements/e2e.in, with the uv that
 # hub/requirements/tools.txt pins. It is compiled with the hub's runtime pins as constraints,
 # because CI installs it into the hub's environment. `lock-check` recompiles a copy without
-# its hashes, so every hash is fetched again and compared.
+# its hashes, so every hash is fetched again and compared (../tools/lock_check.py, the one recipe
+# of the four lock checks). Python 3.12, the hub's: the lock goes into the hub's environment.
 UV ?= uv
 LOCK = $(UV) pip compile --quiet --generate-hashes --universal --python-version 3.12 \
 	--custom-compile-command "make -C web lock"
@@ -81,11 +82,7 @@ lock:
 	$(LOCK) -c ../hub/requirements/runtime.txt requirements/e2e.in -o requirements/e2e.txt
 
 lock-check:
-	@tmp="$$(mktemp -d)" && trap 'rm -rf "$$tmp"' EXIT \
-	&& mkdir -p "$$tmp/web/requirements" "$$tmp/hub/requirements" \
-	&& cp requirements/e2e.in "$$tmp/web/requirements/" \
-	&& cp ../hub/requirements/runtime.txt "$$tmp/hub/requirements/" \
-	&& sed -e '/^ *--hash=/d' -e 's/ \\$$//' requirements/e2e.txt >"$$tmp/web/requirements/e2e.txt" \
-	&& (cd "$$tmp/web" && $(LOCK) -c ../hub/requirements/runtime.txt requirements/e2e.in -o requirements/e2e.txt) \
-	&& diff -u requirements/e2e.txt "$$tmp/web/requirements/e2e.txt" \
+	@$(PYTHON) ../tools/lock_check.py locks \
+		--copy requirements/e2e.in ../hub/requirements/runtime.txt --lock requirements/e2e.txt \
+		-- $(MAKE) -s --no-print-directory -f "$(CURDIR)/Makefile" lock \
 	&& echo "lock-check: requirements/e2e.txt matches e2e.in and the hub's runtime pins"

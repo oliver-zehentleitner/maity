@@ -14,6 +14,7 @@ import fnmatch
 import os
 import re
 import sys
+import time
 
 WEB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(WEB)
@@ -21,7 +22,10 @@ CHECK = os.path.join(WEB, "tools", "check.py")
 CI = os.path.join(REPO, ".github", "workflows", "ci.yml")
 
 # One arm of the changes job's case: `web:web/*|web:docs/api.md) hit=true ;;`.
-ARM = re.compile(r"^\s*((?:[a-z0-9]+:[^|)\s]+\|?)+)\)\s*hit=true\s*;;\s*$")
+# The alternatives are separated by a `|` that no pattern holds, so each line splits one way only:
+# with an optional `|` between them, a long line of `a:b` parts that is no arm could be split in
+# exponentially many ways before the match gives up.
+ARM = re.compile(r"^\s*([a-z0-9]+:[^|)\s]+(?:\|[a-z0-9]+:[^|)\s]+)*)\)\s*hit=true\s*;;\s*$")
 
 
 def is_call(node, *names):
@@ -130,6 +134,20 @@ def main():
         got = covered(path, pats)
         if got != want:
             print("FAIL covered(%r, %r) is %r, expected %r" % (path, pats, got, want))
+            failures += 1
+    # The case arms themselves, on stand-in lines; a long line that is no arm is read in linear
+    # time, not by trying every split of it.
+    for label, line, want in (
+        ("one arm", "  web:web/*) hit=true ;;", ["web/*"]),
+        ("alternatives", "  web:web/*|hub:hub/*|web:docs/api.md) hit=true ;;", ["web/*", "docs/api.md"]),
+        ("no arm", "  web:web/*) other=true ;;", []),
+        ("many splits", "0:" + "!0:" * 5000, []),
+    ):
+        started = time.monotonic()
+        got = web_patterns(line)
+        took = time.monotonic() - started
+        if got != want or took > 1:
+            print("FAIL web_patterns, %s: %r in %.2f s, expected %r" % (label, got, took, want))
             failures += 1
     print("all ok" if not failures else "%d failure(s)" % failures)
     return 1 if failures else 0

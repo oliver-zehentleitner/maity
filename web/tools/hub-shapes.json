@@ -436,6 +436,7 @@
      "member_agents_max": "number",
      "merged_closes": "string",
      "on_runner_revoke": "string",
+     "outside_claim_requests_open_max": "number",
      "outside_claims": "string",
      "outside_claims_max": "null",
      "outside_roles": {
@@ -930,6 +931,8 @@
         "trust": "string"
        }
       },
+      "claim_notice": "null",
+      "claim_request_id": "null",
       "class": "string",
       "cover": "null",
       "created_at": "string",
@@ -1089,6 +1092,7 @@
        "array": "string"
       },
       "status": "string",
+      "status_before_block": "null",
       "title": "string",
       "updated_at": "string",
       "watching": "boolean"
@@ -1178,6 +1182,7 @@
     "array": "string"
    },
    "status": "string",
+   "status_before_block": "null",
    "title": "string",
    "updated_at": "string",
    "watching": "boolean"
@@ -1357,6 +1362,7 @@
        "array": "string"
       },
       "status": "string",
+      "status_before_block": "null",
       "title": "string",
       "updated_at": "string",
       "watching": "boolean"
@@ -1385,6 +1391,8 @@
         "trust": "string"
        }
       },
+      "claim_notice": "null",
+      "claim_request_id": "null",
       "class": "string",
       "cover": "null",
       "created_at": "string",
@@ -1688,6 +1696,8 @@
      "trust": "string"
     }
    },
+   "claim_notice": "null",
+   "claim_request_id": "null",
    "class": {
     "form": "consent"
    },
@@ -1926,6 +1936,8 @@
      "trust": "string"
     }
    },
+   "claim_notice": "null",
+   "claim_request_id": "null",
    "class": {
     "form": "consent"
    },
@@ -2083,6 +2095,7 @@
     "array": null
    },
    "status": "string",
+   "status_before_block": "null",
    "title": "string",
    "updated_at": "string",
    "watching": "boolean"

@@ -63,7 +63,7 @@ def test_a_draft_is_posted_then_opened_as_the_page_would_be(
     # No script but, at most, the hub's own file (§16.7).
     assert all(
         'src="/assets/landing/landing.js?v=' in tag
-        for tag in re.findall(r"<script[^>]*>", page.text)
+        for tag in re.findall(r"<script[^>]*>", page.text, re.IGNORECASE)
     )
     assert "Preview of an unsaved draft" in page.text
     # Nothing was saved: the setting is as it was, the root still says nothing of it.

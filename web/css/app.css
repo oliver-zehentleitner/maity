@@ -62,7 +62,7 @@
   --shadow: 0 1px 2px rgba(20, 24, 29, 0.04), 0 6px 18px rgba(20, 24, 29, 0.06);
 }
 
-/* One reading column for the forms of a settings or manage panel (web/context/views.md): the
+/* One reading column for the forms of a settings or manage panel (web/context/shell.md): the
    panel's parts stop at --form-column, left-aligned; its lists, tables and tab rows keep the
    panel's full width (.full-width for one built of other elements). A part that holds a list,
    however deep, keeps the full width too, and its own parts without one stop at the column
@@ -774,6 +774,15 @@ a.id-ref:hover, a.id-ref:focus-visible { text-decoration: underline; }
 .claim-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; align-self: center; margin-inline-end: 2px; background: var(--border); }
 .claim-dot.live { background: var(--ok); }
 .claim-dot.expired { background: var(--bad); }
+/* An outsider's agent asks for the card (§6.5): waiting, a hollow dot in the warning colour. */
+.claim.requested { color: var(--text); }
+.claim-dot.requested { background: transparent; box-shadow: inset 0 0 0 2px var(--warn); }
+.requested-at { color: var(--muted); }
+.badge.card-outsiders { color: var(--accent); }
+/* Confirm and Decline under the claim line in the card's panel. */
+.claim-request-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 6px 0; }
+.claim-request-actions label { margin: 0; font-size: 0.85rem; }
+.claim-request-actions .hint { flex-basis: 100%; margin: 0; }
 /* Whose card it is, at the header's right: a round picture for a human, a rounded square for an agent. */
 .card-assignee { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 0.8rem; color: var(--muted); }
 .card-assignee.kind-human .avatar-svg, .card-assignee.kind-human .avatar-img { clip-path: circle(50%); }
@@ -1263,7 +1272,7 @@ html.chat-full .chat-pane.chat-full-pane .compose > textarea { flex: 0 1 auto; m
 /* A bubble is up to 60% of the message column, at least 36rem where the column allows, never
    past 60rem or 90%: in a column up to 960px (the page's chat, a phone) that is the old
    min(36rem, 90%); wider, as in full screen on a desktop, it grows to 60%, from 1600px on
-   60rem (tsk-e305sjdqes86, context/views.md). */
+   60rem (tsk-e305sjdqes86, context/chat.md). */
 .msg {
   max-width: min(max(36rem, 60%), 60rem, 90%);
   padding: 8px 12px;
@@ -2412,7 +2421,7 @@ pre.preferences-text { white-space: pre-wrap; overflow-wrap: anywhere; backgroun
    around the whole page. */
 #main[tabindex="-1"]:focus { outline: none; }
 
-/* The form column's buttons (web/context/views.md): at the column's left, Remove included, after
+/* The form column's buttons (web/context/shell.md): at the column's left, Remove included, after
    the forms' own rules above that put them at the right edge. */
 .form-column :is(.actions, .row) { justify-content: flex-start; }
 .form-column :is(form, .field-stack, .image-row) button { justify-self: start; }

@@ -78,9 +78,11 @@ cmd="$1${2+ $2}"
 # the account's own, and its group may read it for measuring. A failure is ignored. Only a regular
 # file, or none yet, is opened: opening a FIFO without a reader for appending would block, and
 # with it the run that holds its slot. (The directory is the account's own, so the gap between
-# check and open is no one else's to use.)
+# check and open is no one else's to use.) "None yet" is asked first: a log there stays there and
+# keeps its kind. The other order dropped the line of a run that found no log in its first check
+# and, in its second, the log another run had just created.
 log_line() {
-  [ -f "$log" ] || [ ! -e "$log" ] || return 0
+  [ ! -e "$log" ] || [ -f "$log" ] || return 0
   { (umask 027 && printf '%s\n' "$1" >>"$log"); } 2>/dev/null || true
 }
 one_field() { # tabs and line breaks become spaces, so a field stays one field on one line

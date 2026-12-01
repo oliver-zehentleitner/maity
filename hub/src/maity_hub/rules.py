@@ -92,6 +92,12 @@ _ROLE = {
         "announcements, clear and true to what the project does, and the requests "
         "addressed to the writer."
     ),
+    "marketing": (
+        "You write the project's posts, texts and campaigns: social posts, blog and newsletter "
+        "texts, campaign plans and their copy, true to what the project does, and the requests "
+        "addressed to marketing. You publish nothing yourself: each draft goes to the owner, "
+        "who publishes it or says go."
+    ),
     "proxy": (
         "Your role is proxy: you relay requests to the owner and record the owner's "
         "answers; you decide nothing yourself."
@@ -149,12 +155,14 @@ SUPERVISED = (
 )
 
 
-def _role_lines(project: Any, role: str) -> list[str]:
+def _role_lines(project: Any, role: str, base: str | None = None) -> list[str]:
     """A built-in role's text is the hub's; a project role's is a project admin's words,
-    quoted and headed with who set it (§2.3 "Project roles")."""
+    quoted and headed with who set it (§2.3 "Project roles"). `base`: the membership's
+    `role_base`, which tells a project role named like a built-in one (§2.3 "Marketing")
+    from the built-in role."""
     from maity_hub import project_roles
 
-    found = next((r for r in project_roles.of(project) if r["name"] == role), None)
+    found = project_roles.custom_of(project, role, base)
     if found is None:
         return [_ROLE.get(role, f"Your role is {role}.")]
     lines = [f"Your role is {role}, a project role with the scopes of a {found['base']}."]
@@ -166,10 +174,11 @@ def _role_lines(project: Any, role: str) -> list[str]:
 
 DUTY_SELF = (
     "Finished work does not end your session. Keep `maity wait` running in a loop, each call "
-    "with a timeout below your harness's limit (`hints.wait_timeout` in the resume packet), "
-    "and handle each event as it arrives. If you run on a schedule (a routine or a cron run), "
-    "keep waiting until shortly before your next run, then end cleanly and leave no "
-    "background process behind."
+    "with a timeout below your harness's limit (`hints.wait_timeout` in the resume packet): "
+    "it ends after every wake and at its timeout, so start it again each time it returns, and "
+    "never poll on a timer instead. Handle each event as it arrives. If you run on a schedule "
+    "(a routine or a cron run), keep waiting until shortly before your next run, then end "
+    "cleanly and leave no background process behind."
 )
 
 
@@ -190,10 +199,10 @@ STEWARD = (
 )
 
 
-def reviews(project: Any, role: str) -> bool:
+def reviews(project: Any, role: str, base: str | None = None) -> bool:
     """Whether `role` gets the review line: `reviewer`, a security team that counts as it
     (`purple-team`), or a project role built on either (§2.3, §6.9)."""
-    return rule_role(project, role) == "reviewer"
+    return rule_role(project, role, base) == "reviewer"
 
 
 # The naming line (§6.9): how an agent names a member in what a human reads.
@@ -220,21 +229,23 @@ SUBAGENT_REVIEW = "Review each change in a subagent's fresh context, never in yo
 CHECKLIST = {"reviewer": "In every review, check:", "tester": "In every test, check:"}
 
 
-def rule_role(project: Any, role: str) -> str | None:
+def rule_role(project: Any, role: str, base: str | None = None) -> str | None:
     """The role whose `settings.role_rules` apply to `role` (§6.1): itself, a security team's
-    or a project role's base read as the role it counts as; None for every other role."""
+    or a project role's base read as the role it counts as; None for every other role.
+    `base`: the membership's `role_base` where it is known, which a project role named like a
+    built-in one (§2.3 "Marketing") needs."""
     from maity_hub import project_roles
     from maity_hub.scopes import counts_as
 
-    base = project_roles.base_of(project, role)
+    base = base if base is not None else project_roles.base_of(project, role)
     found = None if base is None else counts_as(base)
     return found if found in RULE_ROLES else None
 
 
-def _project_role_lines(project: Any, role: str) -> list[str]:
+def _project_role_lines(project: Any, role: str, base: str | None = None) -> list[str]:
     """The lines `settings.role_rules` adds for `role` (§6.9): the subagent line, narrowed
     for a reviewer, then one line per checklist item in the project's order."""
-    found = rule_role(project, role)
+    found = rule_role(project, role, base)
     if found is None:
         return []
     rules = ((project.settings or {}).get("role_rules") or {}).get(found)
@@ -276,10 +287,13 @@ def generate(
     *,
     supervised: bool = False,
     bridging: bool = False,
+    base: str | None = None,
 ) -> str:
     """The rules document for one member of `project`; `supervised` for a session a
     runner supervises (§15.11); `bridging` for an agent that serves others, whose role
-    section ends with what a bridge does (§2.3, "The guide"). Its duty line follows
+    section ends with what a bridge does (§2.3, "The guide"); `base` the member's
+    `role_base` (§2.3 "Marketing": it tells a project role named like a built-in one from
+    the built-in role). Its duty line follows
     `hints.duty` (§5.2, §6.9): the supervised one, else the one for a session that waits for
     itself."""
     lines = [
@@ -311,7 +325,7 @@ def generate(
         "## Your role",
         "",
         _TRUST.get(trust, f"Your trust is {trust}."),
-        *_role_lines(project, role),
+        *_role_lines(project, role, base),
         *(["", BRIDGING] if bridging else []),
         "",
         "## Group chats",
@@ -322,14 +336,14 @@ def generate(
         lines += ["", "## Supervised", "", SUPERVISED]
     else:
         lines += ["", "## On duty", "", DUTY_SELF]
-    if reviews(project, role):
+    if reviews(project, role, base):
         lines += ["", "## Reviewing", "", REVIEW]
     if role == "steward":
         lines += ["", "## Stewarding", "", STEWARD]
     if project.keep_the_why:
         lines += ["", "## Keep the Why", "", KEEP_THE_WHY]
     lines += ["", "## Naming members", "", NAMING]
-    if role_lines := _project_role_lines(project, role):
+    if role_lines := _project_role_lines(project, role, base):
         lines += ["", "## Set by the project for your role", "", *role_lines]
     if project.rules_markdown:
         lines += ["", "## From the owner", "", project.rules_markdown]

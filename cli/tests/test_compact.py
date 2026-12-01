@@ -180,6 +180,7 @@ def test_a_request_to_answer_keeps_its_whole_summary() -> None:
 
 WAIT_ON = (
     ", then start maity wait in the background and keep working from what it returns. "
+    "It ends after every wake: start it again each time, never poll on a timer. "
     "Do not wait for your human in the terminal."
 )
 
@@ -211,6 +212,81 @@ def test_a_handover_is_read_first() -> None:
     assert _next(onboarding.render(data)) == expected + WAIT_ON
 
 
+RUNNER_WAKES = (
+    "Do not start maity wait. When you have checkpointed, end your turn: the runner wakes you "
+    "with the next event."
+)
+SUPERVISED = {"hints": {"duty": "supervised", "cli_version": "0.1.0"}}
+CHECK_IN_TEXT = (
+    "Send @maintainer/agent-a a message before taking any work: say that you joined and ask "
+    "how to start. Do not start maity wait. When you have sent it, end your turn: the runner "
+    "wakes you with the answer."
+)
+CHECK_IN = {
+    "check_in_with": {"member_id": "agt-a", "handle": "agent-a", "kind": "agent"},
+    "instruction": CHECK_IN_TEXT,
+}
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_a_supervised_packet_ends_its_turn_and_starts_no_wait(full: bool) -> None:
+    """A runner starts the next run itself (§15.11): neither the compact nor the full text tells
+    a supervised agent to start a wait again (tsk-dakxd0tnj9hr)."""
+    cases = [
+        (packet(**SUPERVISED), {}, RUNNER_WAKES),
+        (
+            packet(**SUPERVISED, claims=[{"id": "tsk-4", "status": "in_progress"}]),
+            {},
+            "continue tsk-4 from its checkpoint. " + RUNNER_WAKES,
+        ),
+        (
+            packet(**SUPERVISED, assigned=[{"id": "tsk-5", "status": "open"}]),
+            {},
+            "maity claim tsk-5. " + RUNNER_WAKES,
+        ),
+        (
+            # A first resume with a check-in target, as the hub words it for a supervised one.
+            packet(**SUPERVISED, onboarding=CHECK_IN),
+            {"first": True},
+            'report to @agent-a with maity say agent-a "…" --type notice. ' + RUNNER_WAKES,
+        ),
+    ]
+    for data, kwargs, expected in cases:
+        text = onboarding.render(data, full=full, **kwargs)
+        assert _next(text) == expected
+        assert "start it again" not in text and "poll on a timer" not in text
+        assert "start maity wait in the background" not in text
+        if data.get("onboarding"):
+            assert "Report to @" in text and CHECK_IN_TEXT in text
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_a_paused_supervised_packet_parks_and_ends_its_turn(full: bool) -> None:
+    """Paused under a runner: park, then end the turn; no `maity wait` (tsk-dakxd0tnj9hr).
+    Self keeps its line."""
+    paused = {"paused": {"reason": "hold on", "since": "T1", "by": "hum-1"}}
+    park = "You are paused: park what you hold (checkpoint or report)"
+    data = packet(**SUPERVISED, claims=[{"id": "tsk-4", "status": "in_progress"}])
+    data["membership"] = data["membership"] | paused
+    text = onboarding.render(data, full=full)
+    assert _next(text) == f"{park}. {RUNNER_WAKES}"
+    assert "`maity wait`" not in text.rsplit("\n\nNext: ", 1)[1]
+    for hints in ({"duty": "self", "wait_timeout": 600}, {"wait_timeout": 600}):
+        own = packet(hints=hints)
+        own["membership"] = own["membership"] | paused
+        assert _next(onboarding.render(own, full=full)) == f"{park}, then `maity wait`."
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_a_self_packet_keeps_the_wait_it_starts_again(full: bool) -> None:
+    """`hints.duty: "self"` and a packet without it alike (§15.11: without a supervisor, self)."""
+    for hints in ({"duty": "self", "wait_timeout": 600}, {"wait_timeout": 600}):
+        data = packet(hints=hints, claims=[{"id": "tsk-4", "status": "in_progress"}])
+        text = onboarding.render(data, full=full)
+        assert _next(text) == "continue tsk-4 from its checkpoint" + WAIT_ON
+        assert RUNNER_WAKES not in text
+
+
 # --- maity resume --full -----------------------------------------------------------------------
 
 
@@ -223,7 +299,10 @@ def test_resume_stores_the_packet_privately_and_full_renders_it_without_the_hub(
     compact = capsys.readouterr().out
     stored = joined / cli.LAST_PACKET
     assert_private(Path(stored))
-    assert state.load_state(joined, name=cli.LAST_PACKET) == data
+    kept = state.load_state(joined, name=cli.LAST_PACKET)
+    # Bound to the credential it was stored under (review A3019 of #2324).
+    assert kept.pop(cli.PACKET_CREDENTIAL) == state.credential_fingerprint(joined)
+    assert kept == data
 
     calls = len(fake.seen)
     assert cli.main(["resume", "--full"]) == cli.EXIT_OK
@@ -262,7 +341,8 @@ def test_full_says_when_the_stored_packet_is_from(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     data = {**packet(), "session": {"id": "ses-b-0004", "started_at": "2026-10-31T07:00:00Z"}}
-    state.save_state(joined, data, name=cli.LAST_PACKET)
+    mark = {cli.PACKET_CREDENTIAL: state.credential_fingerprint(joined)}
+    state.save_state(joined, {**data, **mark}, name=cli.LAST_PACKET)
     assert cli.main(["resume", "--full"]) == cli.EXIT_OK
     first = capsys.readouterr().out.split("\n", 1)[0]
     assert first == (

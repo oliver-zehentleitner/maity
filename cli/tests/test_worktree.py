@@ -20,7 +20,8 @@ import pytest
 from conftest import git, posix
 
 from maity import clonecheck
-from maity.runner import commands, scratchop, worktree
+from maity.runner import internal as commands
+from maity.runner import scratchop, worktree
 
 pytestmark = pytest.mark.skipif(
     not worktree.supported(), reason="no descriptor-relative, no-follow paths here"

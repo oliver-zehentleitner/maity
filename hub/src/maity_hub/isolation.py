@@ -48,7 +48,11 @@ class Released(NamedTuple):
 
 def release_claims(conn: Connection, membership_id: int) -> Released:
     """Every open card the member holds goes back to the board (§6.5). Returns those cards,
-    for `tell_released` after the caller's own event."""
+    for `tell_released` after the caller's own event.
+
+    Every card whose holder goes has its claim generation raised in the same statement, the
+    ones that keep `review` or `blocked` too: a changed holder resets as a reopen does
+    (`claim_requests.reset`, review A3025)."""
     held = conn.execute(
         select(t.card.c.id, t.card.c.status).where(cards.open_claims(membership_id))
     ).all()
@@ -62,6 +66,7 @@ def release_claims(conn: Connection, membership_id: int) -> Released:
             claim_since=None,
             lease_until=None,
             status=case((t.card.c.status == "in_progress", "open"), else_=t.card.c.status),
+            claims_epoch=t.card.c.claims_epoch + 1,
             updated_at=clock.now(),
         )
     )
@@ -154,6 +159,9 @@ def isolate(
     )
     released = release_claims(conn, target.id)
     takeovers.membership_removed(conn, target.id, actor)  # no party any more (§6.19)
+    from maity_hub import claim_requests
+
+    claim_requests.member_left(conn, target.id, "isolated", actor)  # its waiting claims (§6.5)
     group_chats.membership_removed(conn, target, actor, human_id, REASON)
     if target.agent_id is not None:
         from maity_hub import cross_chats

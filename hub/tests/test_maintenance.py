@@ -18,6 +18,7 @@ from maity_hub import clock, maintenance
 from maity_hub import tables as t
 from maity_hub.config import Settings
 from maity_hub.notifications.address import HELD_FOR
+from maity_hub.render import FrameInputs
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.statements import count_statements
@@ -283,7 +284,7 @@ def test_the_503_page_never_waits_for_the_frames_read(
     held = threading.Event()
     reads: list[int] = []
 
-    def frame_of(_engine: Engine) -> dict[str, Any]:
+    def frame_of(_engine: Engine) -> FrameInputs:
         reads.append(1)
         held.wait(10)
         raise TimeoutError("no pooled connection")
@@ -332,7 +333,7 @@ def test_a_failing_frame_read_is_tried_again_only_after_a_rest(
     monkeypatch.setattr(maintenance, "monotonic", lambda: clock_at[0])
     reads: list[int] = []
 
-    def failing(_engine: Engine) -> dict[str, Any]:
+    def failing(_engine: Engine) -> FrameInputs:
         reads.append(1)
         raise TimeoutError("no pooled connection")
 
@@ -346,10 +347,11 @@ def test_a_failing_frame_read_is_tried_again_only_after_a_rest(
         assert maintenance.cached_frame(migrated) is None
         assert len(reads) == 2
     assert sum("could not be read" in r.getMessage() for r in caplog.records) == 2
-    monkeypatch.setattr(maintenance, "frame_of", lambda _engine: {"setting": {}})
+    read = FrameInputs({}, {}, None)
+    monkeypatch.setattr(maintenance, "frame_of", lambda _engine: read)
     clock_at[0] += maintenance.RETRY_SECONDS
     maintenance.cached_frame(migrated)  # the read that works again
-    assert maintenance.cached_frame(migrated) == {"setting": {}}
+    assert maintenance.cached_frame(migrated) == read
 
 
 def test_a_kept_frame_is_served_two_minutes_at_most_when_its_reads_fail(
@@ -360,16 +362,17 @@ def test_a_kept_frame_is_served_two_minutes_at_most_when_its_reads_fail(
     clock_at = [100.0]
     monkeypatch.setattr(maintenance, "monotonic", lambda: clock_at[0])
     monkeypatch.setattr(maintenance, "_in_background", lambda read, engine: read(engine))
-    monkeypatch.setattr(maintenance, "frame_of", lambda _engine: {"setting": {"old": True}})
+    old = FrameInputs({"old": True}, {}, None)
+    monkeypatch.setattr(maintenance, "frame_of", lambda _engine: old)
     maintenance.cached_frame(migrated)  # read and kept
-    assert maintenance.cached_frame(migrated) == {"setting": {"old": True}}
+    assert maintenance.cached_frame(migrated) == old
 
-    def failing(_engine: Engine) -> dict[str, Any]:
+    def failing(_engine: Engine) -> FrameInputs:
         raise TimeoutError("no pooled connection")
 
     monkeypatch.setattr(maintenance, "frame_of", failing)
     clock_at[0] += maintenance.FRAME_SECONDS + 1  # stale, the refresh fails: still served
-    assert maintenance.cached_frame(migrated) == {"setting": {"old": True}}
+    assert maintenance.cached_frame(migrated) == old
     clock_at[0] = 100.0 + maintenance.FRAME_MAX_SECONDS  # at the bound: the small page
     assert maintenance.cached_frame(migrated) is None
     clock_at[0] += 86_400  # a day later, still failing
