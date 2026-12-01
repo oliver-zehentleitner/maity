@@ -385,7 +385,7 @@ def view(
         found["briefing"] = (placement.new_profile or {}).get("briefing")
     if viewer_id == runner.owner_id:
         found["session_hint"] = placement.session_hint
-        found["logs_hint"] = f"maity runner logs {placement.id}"
+        found["logs_hint"] = f"maity-runner logs {placement.id}"
     return found
 
 

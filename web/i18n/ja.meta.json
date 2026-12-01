@@ -8499,6 +8499,14 @@
     "en": "7d0edfc1e4e18452",
     "text": "e33e2abeb840a6d5"
   },
+  "join.line.needs": {
+    "en": "da1d8553ff4f94e3",
+    "text": "3b84b898160c6480"
+  },
+  "join.line.needs_pipx": {
+    "en": "fcece87dcc1d17d8",
+    "text": "3423d28729c07f2a"
+  },
   "join.line.paste": {
     "en": "467135c1c96f9e6d",
     "text": "be06b494fb1f90de"
@@ -17556,8 +17564,8 @@
     "text": "9c1530d164a34ea9"
   },
   "runners.confirm.remove": {
-    "en": "105b7da1751f1618",
-    "text": "ec96a4ee8b47d34a"
+    "en": "6c96bc83ff376f8f",
+    "text": "23ada989bd7a8079"
   },
   "runners.confirm.revoke": {
     "en": "5a75fe7c1ae5d1ce",
@@ -17724,12 +17732,12 @@
     "text": "ae5d52c35736314d"
   },
   "runners.pair.install": {
-    "en": "9a31599a355dedb0",
-    "text": "021c560044bca37e"
+    "en": "9a55a8eeeebbe830",
+    "text": "7e99fa82f79d7b66"
   },
   "runners.pair.install_hint": {
-    "en": "856cc69a8d8bc5c9",
-    "text": "96804eeec92e7fd1"
+    "en": "6023ec241ea15273",
+    "text": "8878fa443c0a9fd8"
   },
   "runners.pair.keep_config": {
     "en": "0bdcc556c74ef77f",
@@ -17772,12 +17780,12 @@
     "text": "4e7f4052cb02d187"
   },
   "runners.pair.service.cli": {
-    "en": "f8c1033befbd1cf8",
-    "text": "e744cfb9266bbb7c"
+    "en": "c0a885032b0eca31",
+    "text": "940ee1b6341d502b"
   },
   "runners.pair.service.cli_hint": {
-    "en": "dc970e624a892fa2",
-    "text": "cc2ed6b3095f94ca"
+    "en": "0d7acb191957f6b3",
+    "text": "76b40e0a09c8b802"
   },
   "runners.pair.service.forge": {
     "en": "24998d235accefc7",
@@ -17808,8 +17816,8 @@
     "text": "c5ba5023894568be"
   },
   "runners.pair.service.packages_hint": {
-    "en": "ea4742a8995a0ea5",
-    "text": "49b42992f47d9cd6"
+    "en": "2e2b1e830048df93",
+    "text": "ada12fa3663d044a"
   },
   "runners.pair.service.repair_line": {
     "en": "d655183882f716a9",
@@ -17824,8 +17832,8 @@
     "text": "2f6df3584324685b"
   },
   "runners.pair.service.save_hint": {
-    "en": "24dbc1ac7df50f40",
-    "text": "8e8a0cf928f8c5b4"
+    "en": "07162ca59e4ed3f0",
+    "text": "add5e7e3ec0b650d"
   },
   "runners.pair.service.start": {
     "en": "4ba1097ada4a75f4",
@@ -17876,8 +17884,8 @@
     "text": "4987c85ffe3abe32"
   },
   "runners.paired.offline": {
-    "en": "2c143b03dc7a0551",
-    "text": "dd985c3d803c6d8a"
+    "en": "ce6ec00ff8115b1c",
+    "text": "7ff3bf3c79d97344"
   },
   "runners.paired.online": {
     "en": "ffc89edae00f749d",

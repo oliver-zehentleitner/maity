@@ -19,6 +19,8 @@ Nothing in this module prints, logs or puts the credential into an exception mes
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import os
 import secrets
@@ -28,6 +30,7 @@ import sys
 import tempfile
 import time
 import urllib.parse
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, SupportsIndex
 
@@ -229,6 +232,63 @@ def joined_identities() -> list[Path]:
         else:
             found += [inner for inner in _subdirs(entry) if _holds_credential(inner)]
     return found
+
+
+def named_identity_dir() -> Path | None:
+    """The directory `MAITY_STATE_DIR` names, as `resolve_state_dir` gives it, when it has the
+    shape a join outside a clone derives (`identity_dir`): exactly one level below a host
+    directory of the state home's `maity/`. None for anything else: no variable, a clone's
+    directory, a path elsewhere, or a link at the host level, at `maity/` or at the directory
+    itself (resolved above the state home, as `_state_home` is, never below it)."""
+    override = os.environ.get(STATE_DIR_ENV)
+    if not override:
+        return None
+    raw = Path(override).expanduser().absolute()
+    if raw.name in ("", ".", "..") or ".." in raw.parts:
+        return None
+    try:
+        if raw.is_symlink() or raw.parent.is_symlink() or raw.parent.parent.is_symlink():
+            return None
+    except OSError:
+        return None
+    current = raw.parent.resolve() / raw.name
+    if current.parent.parent != _state_home() / "maity":
+        return None
+    return current
+
+
+def newer_identity() -> Path | None:
+    """After the hub answered `credential_revoked`: a directory beside the one
+    `MAITY_STATE_DIR` names, of the same hub and handle as a join outside a clone derives them
+    (`<host>/<handle>` and `<host>/<handle>#<instance>`), whose credential is newer than this
+    one's; the newest of them, or None. Only for a derived directory (one level below a host
+    directory of the state home); a clone's directory, or one the user named elsewhere, has
+    no siblings of this kind. Read from modification times alone, no call: only a hint hangs
+    on it, so what it cannot read counts as no newer identity (cli/context/credentials.md,
+    "A join outside a clone takes over a derived directory whose credential is revoked")."""
+    current = named_identity_dir()
+    if current is None:
+        return None
+    handle = current.name.split("#", 1)[0]
+    if not handle or not _holds_credential(current):  # a link in its place is no identity
+        return None
+    try:
+        own = os.lstat(credential_path(current)).st_mtime_ns
+    except OSError:
+        return None
+    newest: tuple[int, Path] | None = None
+    for entry in _subdirs(current.parent):
+        if entry.name == current.name or entry.name.split("#", 1)[0] != handle:
+            continue
+        if not _holds_credential(entry):
+            continue
+        try:
+            made = os.lstat(credential_path(entry)).st_mtime_ns
+        except OSError:
+            continue
+        if made > own and (newest is None or made > newest[0]):
+            newest = (made, entry)
+    return newest[1] if newest else None
 
 
 def _subdirs(directory: Path) -> list[Path]:
@@ -562,12 +622,164 @@ def write_credential(state_dir: Path, value: Secret) -> Path:
     The same file the page-driven join writes with `curl -o` (docs/api.md §3.3), so a curl
     config built from it with `cat` stays valid. Returns the path, never the value.
     """
+    path = credential_path(state_dir)
+    _atomic_write(path, _stored_text(value))
+    return path
+
+
+def _stored_text(value: Secret) -> str:
+    """The text `write_credential` puts in the credential file for `value`."""
     text = value.reveal().strip()
     if not text or any(ch.isspace() for ch in text):
         raise StateError("refusing to store an empty credential or one containing whitespace")
+    return text
+
+
+def written_fingerprint(value: Secret) -> str:
+    """The fingerprint `credential_fingerprint` reads from the file `write_credential` writes
+    for `value`, taken from `value` itself: a join marks its state.json with the credential it
+    exchanged, never with whatever file a writer without the lock put there meanwhile
+    (review A3031 of #2324). No value is returned, only the digest."""
+    return _fingerprint(_stored_text(value).encode("utf-8"))
+
+
+def _fingerprint(data: bytes) -> str:
+    """The digest of a credential's bytes: one function for a file and for a given value."""
+    return hashlib.sha256(data).hexdigest()
+
+
+JOIN_LOCK_FILE = "join.lock"  # in the state directory; never removed, so never raced over
+
+
+@contextlib.contextmanager
+def join_lock(state_dir: Path) -> Iterator[None]:
+    """Hold the exclusive join lock of `state_dir` (prepared, so private and ours): every
+    `maity join` takes it for the last check of the directory and the writes of the
+    credential, `state.json` and the dropped packets, so no two joins interleave there
+    (review 3zuk of #2324). The file is made 0600 inside the directory, never through a link,
+    and must be a regular file. `flock` on POSIX, blocking; `msvcrt.locking` on Windows, which
+    gives up after about ten seconds with an OSError. A writer that takes no lock (an older
+    CLI, a hand-run `curl -o`) is not held off (cli/context/credentials.md)."""
+    path = state_dir / JOIN_LOCK_FILE
+    _refuse_links(state_dir, path)
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    fd = os.open(path, flags, 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise StateError(f"{path} is no regular file; delete it and join again")
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+@contextlib.contextmanager
+def read_lock(state_dir: Path) -> Iterator[bool]:
+    """Hold `state_dir`'s join lock for reading, so a command's start reads the credential and
+    `state.json` of one join, never the credential of a join still writing beside the state of
+    the one before (review 9bnr R4 of #2324). Opened read-only and never created, so a
+    read-only state directory (0500, files 0400) starts as before: a shared `flock` on POSIX;
+    on Windows `msvcrt.locking` on the same read-only descriptor, which locks exclusively, so
+    two starts wait for each other for the moment of their reads; it gives up after about ten
+    seconds, so it is tried once more before a StateError (a join holds the lock only while
+    it writes, never across a call). Yields whether the lock is held: False when there is no
+    lock file, which a lock-aware join makes before it writes and never removes, so the caller
+    reads again under the lock if one appeared meanwhile (cli/context/credentials.md)."""
+    path = state_dir / JOIN_LOCK_FILE
+    _refuse_links(state_dir, path)
+    # O_NONBLOCK: a FIFO there would hang the open; it opens and the S_ISREG check refuses it.
+    # `flock` ignores O_NONBLOCK, so the shared lock below still waits for a join (9bnr R5).
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    flags |= getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
+        yield False
+        return
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise StateError(f"{path} is no regular file; delete it and join again")
+        if sys.platform == "win32":
+            import msvcrt
+
+            try:
+                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            except OSError:  # a join writes for a moment; ten seconds more, then refused
+                try:
+                    msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+                except OSError as exc:
+                    raise StateError(
+                        f"{state_dir} stayed locked by a join for twenty seconds ({exc}); "
+                        "run the command again"
+                    ) from None
+            try:
+                yield True
+            finally:
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_SH)
+            try:
+                yield True
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+def has_join_lock(state_dir: Path) -> bool:
+    """Whether `state_dir` holds the join lock file (`read_lock`)."""
+    return os.path.lexists(state_dir / JOIN_LOCK_FILE)
+
+
+CREDENTIAL_FINGERPRINT_MAX = 4096  # bytes of a credential file read for its fingerprint
+
+
+def credential_fingerprint(state_dir: Path) -> str | None:
+    """The SHA-256 of the bytes in `state_dir`'s credential file, opened without following a
+    link (where the system can) and checked as a regular file through that descriptor; None
+    when it is missing, a link, no regular file, too long, or cannot be read. A join that
+    proved this credential revoked compares it again right before replacing the file, so a
+    live credential a concurrent join wrote meanwhile is never overwritten (tsk-1cqakrbqsg61,
+    cli/context/credentials.md). No value is returned, only the digest."""
     path = credential_path(state_dir)
-    _atomic_write(path, text)
-    return path
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        if path.is_symlink() or state_dir.is_symlink():
+            return None
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > CREDENTIAL_FINGERPRINT_MAX:
+            return None
+        data = os.read(fd, CREDENTIAL_FINGERPRINT_MAX + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    if len(data) > CREDENTIAL_FINGERPRINT_MAX:
+        return None
+    return _fingerprint(data)
 
 
 def _refuse_links(*paths: Path) -> None:
