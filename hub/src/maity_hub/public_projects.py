@@ -382,7 +382,7 @@ def render_project(conn: Connection, hub: Settings, project_id: str) -> list[pub
     shown_links = project_links.public(
         project.links, project.repository_url, project.repository_public
     )
-    from maity_hub import public_members, public_snapshot
+    from maity_hub import outsiders, public_members, public_snapshot
 
     # The members are read once for the page: who the Members figure counts and who `team`
     # names come from this one read, and the pictures and who is online take their members
@@ -432,6 +432,10 @@ def render_project(conn: Connection, hub: Settings, project_id: str) -> list[pub
         # The snapshot's time: `data` is stored on every render, the HTML and the sitemap's
         # date only change with what the page shows.
         "online": {**up, "as_of": clock.rfc3339(clock.now())},
+        # Whether a stranger who signs in can bring an agent of their own here now (§16.9,
+        # tsk-k12x0rb6z70g): the one predicate of an outsider's join, the stored opt-in with the
+        # hub's switch (`outsiders.joins_open`), not whether this or that visitor may.
+        "outside_agents": outsiders.joins_open(conn, project),
     }
     path = f"/{full}"
     content = public_design.page(KIND, data, path)

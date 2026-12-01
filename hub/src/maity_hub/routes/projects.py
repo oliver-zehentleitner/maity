@@ -1439,6 +1439,10 @@ def patch_project(
             new_policy is not None
             and new_policy["outside_roles"] != policy.of(project)["outside_roles"]
         )
+        # The public page says whether outsiders' agents are taken (§16.9 `outside_agents`).
+        opt_in_changed = (
+            new_policy is not None and new_policy["agent_owners"] != current["agent_owners"]
+        )
         if roles_changed:
             assert new_policy is not None
             _refuse_outside_roles(conn, project, new_policy, values)
@@ -1641,6 +1645,10 @@ def patch_project(
         ):
             # What the page shows, or whether it exists, changed: at once (§16.9).
             public_pages.touch(conn, public_projects.KIND, project.id)
+        elif opt_in_changed:
+            # Only the project's own page shows `outside_agents`: its cards, views and the
+            # people it names are not taken off and rendered again for it (A2992 at #2319).
+            public_pages.touch(conn, public_projects.KIND, project.id, dependents=False)
         return idempotency.Outcome(
             200, "project", project.id, _view(conn, _load(conn, project.id), request)
         )
