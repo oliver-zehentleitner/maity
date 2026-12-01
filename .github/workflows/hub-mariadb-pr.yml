@@ -82,6 +82,8 @@ on:
       - "hub/tests/test_member_agents.py"
       - "hub/tests/test_migrate_concurrency.py"
       - "hub/tests/test_moderation.py"
+      - "hub/tests/test_outsider_block.py"
+      - "hub/tests/test_outsider_runners.py"
       - "hub/tests/test_password_reset.py"
       - "hub/tests/test_placement_races.py"
       - "hub/tests/test_project_limit.py"

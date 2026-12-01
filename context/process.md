@@ -1897,8 +1897,8 @@ alternative; an edit that drops the check, or a new job that checks out `inputs.
 **Id:** 273d7464-1bcc-42f3-ae9d-435ffa21d002
 **Type:** decision
 **Status:** active
-**Evidence:** inferred
-**Source:** card tsk-wq507j34fthg, from the jour fixe of 2026-11-09 (round jfx-6h6k3m2q5sdg), and the team lead's order for it (a path filter in the workflow, not every pull request, main's runs as they are); the placement of the run, the path rules and advisory rather than in `ci-ok` are the implementing agent's, for the lead to confirm
+**Evidence:** confirmed
+**Source:** card tsk-wq507j34fthg, from the jour fixe of 2026-11-09 (round jfx-6h6k3m2q5sdg), and the team lead's order for it (a path filter in the workflow, not every pull request, main's runs as they are); lead's decision 2026-11-30 on the four points the implementing agent had proposed (advisory outside `ci-ok`, the wide rule-derived list, the pull request's merge commit, the 300-file limit accepted)
 **Revisit when:** MariaDB faults still reach main through files the list does not name, the run is made a required check or moved into `ci-ok`, rented runners take pull requests again, or a hub pull request changes more than 300 files often
 **See:** process.md#mariadb-checks-main-after-every-ci-run-and-every-hour-not-every-pull-request-postgresql-and-sqlite-stay-in-the-gate — 75a2382c-6a3d-450d-873e-8aade80d6e3b — as of 2026-11-30
 **See:** process.md#the-mariadb-suites-check-out-only-a-validated-commit-of-main-and-a-test-holds-every-checkout-step-to-it — c4c37421-e251-4f98-840b-4754000692d9 — as of 2026-11-30
@@ -1923,8 +1923,10 @@ issue for the next author. The suite is the slowest, so it runs only where those
 the guarantee of `hub-mariadb.yml` (every checkout a commit of main, its own test) untouched, keeps a pull request's code
 off the rented runners (only what runs on main goes there) and out of any cache main's runs read, and keeps `ci.yml`'s
 run, which `tools/ci_watch.py` and `tools/coverage.sh` wait for to complete, as long as it was. Advisory because the
-entry above took MariaDB out of the gate for its length; putting it back for a part of the pull requests is the lead's
-call, not this card's.
+entry above took MariaDB out of the gate for its length; the lead kept it out of `ci-ok` (decision of 2026-11-30) and
+reads it as a merge check instead: when the run went red on the exact head of a pull request, that pull request is not
+merged. The wide list was chosen over a short one because it is exact and cannot go stale silently, and hosted minutes on
+this public repository are not the bottleneck; the merge commit is what `ci.yml` tests too.
 
 **Rejected alternatives:**
 - A `pull_request` trigger in `hub-mariadb.yml`: its `decide` refuses any commit outside main, its suites may run on the
@@ -1939,7 +1941,8 @@ call, not this card's.
 - Every pull request that touches `hub/`: the lead asked for a filter, not every pull request.
 
 GitHub reads at most the first 300 changed files for a `paths` filter (its documentation), so a larger pull request
-may miss the run; that is inferred from the documentation and not seen here yet.
+may miss the run. The lead accepted that limit (2026-11-30); it rests on the documentation and has not been seen here
+yet, so it stays named as unverified.
 
 ## Before the launch the contract says what runs, and nothing is built only to fulfil it
 
