@@ -465,10 +465,45 @@ def test_the_lists_are_the_hubs() -> None:
 # --- the pane's signatures -------------------------------------------------------------------
 
 
-def test_no_signature_is_verified_yet() -> None:
-    assert watch.PANE_SIGNATURES == ()
+# Codex 0.172.0 waiting at its sign-in onboarding, as `tmux capture-pane -p` showed it on a host
+# (ops, 2026-12-01, tsk-c1jqteyv1wza): the screen the one verified signature is read from.
+CODEX_0172_SIGNIN = """\
+  Welcome to Codex, OpenAI's command-line coding agent
+
+  Choose how you want to use Codex.
+
+> 1. Sign in with ChatGPT
+     Usage included with Plus, Pro, Business, and Enterprise plans
+
+  2. Sign in with Device Code
+     Sign in from another device with a one-time code
+
+  3. Sign in another way
+     Use an API key or another provider
+
+  Press enter to continue
+"""
+
+
+def test_the_verified_signatures_are_codex_0172_sign_in_only() -> None:
+    assert watch.PANE_SIGNATURES == (
+        watch.PaneSignature("codex", ("0.172.0",), "login_prompt",
+                            "Choose how you want to use Codex."),
+    )  # fmt: skip
     assert watch.pane_texts("claude-code", "2.1.300") == ()
     assert watch.pane_match("claude-code", "2.1.300", {"anything"}) == []
+
+
+def test_codex_0172_sign_in_screen_reads_as_login_prompt() -> None:
+    """The texts are looked for in the whole capture, as `Tmux.pane_has` does; only the pinned
+    version a run verified matches, and no other harness."""
+    texts = watch.pane_texts("codex", "0.172.0")
+    shown = {text for text in texts if text in CODEX_0172_SIGNIN}
+    assert watch.pane_match("codex", "0.172.0", shown) == ["login_prompt"]
+    assert watch.pane_match("codex", "0.171.0", shown) == []
+    assert watch.pane_match("claude-code", "0.172.0", shown) == []
+    working = "codex is thinking\n> run the tests\n"
+    assert watch.pane_match("codex", "0.172.0", {t for t in texts if t in working}) == []
 
 
 def test_a_signature_matches_only_its_harness_and_versions() -> None:

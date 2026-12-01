@@ -194,10 +194,15 @@ class PaneSignature:
     text: str
 
 
-# None verified yet (the lead's ruling on tsk-bzmd0avm4yhb): a code is matched only on a
-# signature verified on a real run of that harness and version, and a harness without one
-# matches nothing. A pane match is a signal only; it never decides a cause.
-PANE_SIGNATURES: tuple[PaneSignature, ...] = ()
+# Only signatures verified on a real run of that harness and version (the lead's ruling on
+# tsk-bzmd0avm4yhb): a harness or version without one matches nothing. A pane match is a signal
+# only; it never decides a cause.
+# - codex 0.172.0, `login_prompt`: the sign-in onboarding of a codex-home with no login, read
+#   by ops from `tmux capture-pane -p` on a host, 2026-12-01 (tsk-c1jqteyv1wza). The line
+#   that asks for the choice, not the welcome above it, which another screen could repeat.
+PANE_SIGNATURES: tuple[PaneSignature, ...] = (
+    PaneSignature("codex", ("0.172.0",), "login_prompt", "Choose how you want to use Codex."),
+)
 
 
 def _signatures_for(
