@@ -4163,7 +4163,7 @@ window.Maity = window.Maity || {};
         session_hint: null, logs_hint: null, active: true, closed_at: null, closed_reason: null,
         created_by: caller.id, proposed_by: null, foreign: false, created_at: at, updated_by: caller.id, updated_at: at, reported: null,
       };
-      made.logs_hint = "maity runner logs " + made.id;
+      made.logs_hint = "maity-runner logs " + made.id;
       placementsOf(m[1]).push(made);
       return made;
     }],
@@ -4214,7 +4214,7 @@ window.Maity = window.Maity || {};
       fixtures()["runner-enrollments.json"].items.push({ id, runner_id: runnerId, name, attach: body.attach || [], created_at: nowIso(),
         expires_at: expires, used_at: null, burned: false, revoked_at: null });
       const url = "https://maity.example/r/FIXTURE-" + id;
-      return { id, runner_id: runnerId, pair_url: url, code: "FIXT-URE0-RUNR", pair_line: "maity runner pair " + url + " --code FIXT-URE0-RUNR", expires_at: expires };
+      return { id, runner_id: runnerId, pair_url: url, code: "FIXT-URE0-RUNR", pair_line: "maity-runner pair " + url + " --code FIXT-URE0-RUNR", expires_at: expires };
     }],
     ["DELETE", /^\/runners\/enrollments\/([^/]+)$/, (m, body, path) => {
       const e = fixtures()["runner-enrollments.json"].items.find((x) => x.id === m[1]);
@@ -5056,6 +5056,8 @@ window.Maity = window.Maity || {};
       if (!Number.isInteger(limit) || limit < 1 || limit > 200) errors.limit = "invalid";
       const since = query.get("since");
       if (since !== null && (!/(Z|[+-]\d{2}:\d{2})$/.test(since) || Number.isNaN(Date.parse(since)))) errors.since = "invalid";
+      // after= reads forward and is never beside a cursor, which goes on in its own page's order (hub routes/ticker.py).
+      if (query.get("after") !== null && (!/^\d+$/.test(query.get("after")) || query.get("cursor") !== null)) errors.after = "invalid";
       if (Object.keys(errors).length) fail(400, "invalid", "invalid query", path, { fields: errors });
       const area = query.get("area");
       const under = (p) => area && (area === "/" || p === area || p.startsWith(area.endsWith("/") ? area : area + "/"));
@@ -5066,22 +5068,24 @@ window.Maity = window.Maity || {};
           && (query.get("for") !== "me" || x.for_me)
           && (!since || Date.parse(x.at) >= Date.parse(since)));
       const clean = (x) => { const y = Object.assign({}, x); delete y._paths; return y; };
-      const after = query.get("after");
-      if (after !== null) {
-        const page = items.filter((x) => x.seq > Number(after)).sort((a, b) => a.seq - b.seq).slice(0, limit);
-        return { items: page.map(clean), next_cursor: null };
-      }
-      items.sort((a, b) => b.seq - a.seq);
+      // Opaque to the page: "<seq>~<the filters it was made for>", with a leading "+" when
+      // its page read forward, oldest first, which the next page goes on in.
       const cursor = query.get("cursor");
+      let after = query.get("after") === null ? null : Number(query.get("after"));
+      let before = null;
       if (cursor !== null) {
-        // Opaque to the page: "<seq>~<the filters it was made for>".
-        const at = cursor.indexOf("~");
-        const seqOf = Number(cursor.slice(0, at));
-        if (at < 1 || !Number.isInteger(seqOf) || cursor.slice(at + 1) !== filterKey) fail(400, "invalid", "a cursor for other filters", path, { fields: { cursor: "invalid" } });
-        items = items.filter((x) => x.seq < seqOf);
+        const ascending = cursor.startsWith("+");
+        const raw = ascending ? cursor.slice(1) : cursor;
+        const at = raw.indexOf("~");
+        const seqOf = Number(raw.slice(0, at));
+        if (at < 1 || !Number.isInteger(seqOf) || raw.slice(at + 1) !== filterKey) fail(400, "invalid", "a cursor for other filters", path, { fields: { cursor: "invalid" } });
+        if (ascending) after = seqOf; else before = seqOf;
       }
+      if (after !== null) items = items.filter((x) => x.seq > after).sort((a, b) => a.seq - b.seq);
+      else items = items.filter((x) => before === null || x.seq < before).sort((a, b) => b.seq - a.seq);
       const page = items.slice(0, limit);
-      const next = items.length > limit ? page[page.length - 1].seq + "~" + filterKey : null;
+      // null only on the last page (§1.4), in either order.
+      const next = items.length > limit ? (after !== null ? "+" : "") + page[page.length - 1].seq + "~" + filterKey : null;
       return { items: page.map(clean), next_cursor: next };
     }],
     // §16.6: the instance's counts — a seeded month, or ?stats=empty a fresh
