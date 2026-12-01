@@ -1081,6 +1081,22 @@ def test_force_on_a_hand_made_presplit_unit_rewrites_it_as_before(tmp_path: Path
     assert host.path(install.UNIT_PATH).read_text() == unit
 
 
+def test_a_wrapper_named_like_maity_gets_no_example_line(tmp_path: Path) -> None:
+    """A2981 closure R3: an executable whose name only ends in `maity` (a wrapper
+    `/opt/company-maity`) is not `maity`; the refusal gives the guidance alone, never a line
+    that names `/opt/company-maity-runner`."""
+    host, _unit = _installed_presplit(tmp_path, PRESPLIT_SHIPPED)
+    own = "ExecStart=/opt/company-maity runner serve"
+    edited = host.path(install.UNIT_PATH).read_text().replace(PRESPLIT_SHIPPED, own)
+    host.path(install.UNIT_PATH).write_text(edited)
+    with pytest.raises(install.Refused, match="not the unit install wrote") as refused:
+        install.cmd_install(args(code=None), host)
+    said = str(refused.value)
+    assert "keep your arguments" in said
+    assert "here `" not in said and "company-maity-runner" not in said
+    assert host.calls == []
+
+
 def test_the_suggested_line_swaps_only_the_command(tmp_path: Path) -> None:
     """A2981 closure: the words `maity runner serve` in an argument (a path) are the unit's
     own and stay as they are; only the command in the command position is swapped."""

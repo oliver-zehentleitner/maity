@@ -203,7 +203,7 @@ A service set up with `maity runner install`, in this order:
    sudo maity-runner install 'https://<hub>/r/<token>'
    ```
 
-   The URL is the one the runner was paired with; an already paired runner needs no code. `install` rewrites the unit only if it is the one it wrote before: every directive as install writes it, and an `ExecStart` that starts `maity runner serve`. It says `updated` with the unit's path, and leaves `/etc/maity-runner/runner.toml` exactly as it is (its contents, mode and owner), with `--force` too. A unit edited by hand (a changed directive, another `ExecStart`) is refused before any change: replace `maity runner serve` with `maity-runner serve` in its `ExecStart` yourself and keep your arguments (the refusal shows that line where it can), then run `sudo systemctl daemon-reload`.
+   The URL is the one the runner was paired with; an already paired runner needs no code. `install` rewrites the unit only if it is the one it wrote before: every directive as install writes it, and an `ExecStart` that starts `maity runner serve`. It says `updated` with the unit's path, and leaves `/etc/maity-runner/runner.toml` exactly as it is (its contents, mode and owner), with `--force` too. Without `--force`, a unit edited by hand (a changed directive, another `ExecStart`) is refused before any change (with `--force` it is rewritten, the configuration with it, as `--force` always did): replace `maity runner serve` with `maity-runner serve` in its `ExecStart` yourself and keep your arguments (the refusal shows that line where it can), then run `sudo systemctl daemon-reload`.
 3. Restart the service:
 
    ```sh

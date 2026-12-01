@@ -63,9 +63,11 @@ PRESPLIT_EXEC = re.compile(
     r'|"[^"\n]*" "-I" "-m" "maity" "runner" "serve" "--config" "/etc/maity-runner/runner\.toml")$'
 )
 # The command of an unquoted ExecStart, in its command position: systemd's prefix characters,
-# an executable (no space) whose name is `maity`, then the words `runner serve`. Only that is
-# swapped for the refusal's suggestion; the same words in an argument (a path) stay as they are.
-PRESPLIT_COMMAND = re.compile(r"^(ExecStart=[-@:+!]*[^\s\"']*\bmaity) runner serve(?=\s|$)")
+# an executable (no space) whose whole name is `maity` (`maity`, or a path ending in `/maity`;
+# not `company-maity`), then the words `runner serve`. Only that is swapped for the refusal's
+# suggestion; the same words in an argument (a path) stay as they are, and any other command
+# gets the guidance without an example.
+PRESPLIT_COMMAND = re.compile(r"^(ExecStart=[-@:+!]*(?:[^\s\"']*/)?maity) runner serve(?=\s|$)")
 # Any ExecStart that starts `maity runner serve`, install's or not.
 PRESPLIT_ANY = re.compile(r'^ExecStart=.*\bmaity"? +"?runner"? +"?serve\b', re.M)
 

@@ -933,9 +933,11 @@ service is never left without its code:
    unit install wrote (its `ExecStart` starts `maity runner serve`) is
    rewritten to start `maity-runner`, and install says `updated`;
    `/etc/maity-runner/runner.toml` is not touched (with `--force` neither), and an already paired
-   runner needs no code. A unit edited by hand is left alone, and install
-   stops: replace `maity runner serve` with `maity-runner serve` in its
-   `ExecStart` yourself and keep your arguments. Without systemd, start
+   runner needs no code. Without `--force`, a unit edited by hand is left
+   alone and install stops: replace `maity runner serve` with
+   `maity-runner serve` in its `ExecStart` yourself and keep your
+   arguments. With `--force` such a unit is rewritten, and the
+   configuration with it, as `--force` always did. Without systemd, start
    `maity-runner serve` where you started `maity runner serve`.
 3. Restart the service (`sudo systemctl restart maity-runner`). The agents
    keep running; their sessions go on with what they started with.
