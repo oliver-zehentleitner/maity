@@ -15,9 +15,9 @@ from pathlib import Path
 
 import pytest
 from conftest import posix
+from maity_runner import skills
 
 from maity import state
-from maity.runner import skills
 
 # The runner and its skills directory are POSIX (links, modes, FIFOs), as test_scratchop.py is.
 pytestmark = posix

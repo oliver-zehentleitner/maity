@@ -10,10 +10,11 @@ from typing import Any
 import fakehub
 import pytest
 from conftest import fake_gh, git, posix
+from maity_runner import cli as runner_cli
+from maity_runner import config
 
 from maity import cli, gitfacts, proc
 from maity.redact import without_userinfo
-from maity.runner import config
 
 SECRET = "ghs_s3cret"
 TOKEN_URL = f"https://x-access-token:{SECRET}@github.com/acme/widget.git"
@@ -243,8 +244,8 @@ def test_the_runner_prints_a_claimed_clones_origin_without_the_token(
     clone.mkdir(parents=True)
     subprocess.run(["git", "init", "-q", str(clone)], check=True)
     subprocess.run(["git", "-C", str(clone), "remote", "add", "origin", TOKEN_URL], check=True)
-    claim = ["runner", "workspace", "claim", "maity/agent-h", "--agent", "agt-h"]
-    assert cli.main([*claim, "--config", str(path)]) == 0
+    claim = ["workspace", "claim", "maity/agent-h", "--agent", "agt-h"]
+    assert runner_cli.main([*claim, "--config", str(path)]) == 0
     out = capsys.readouterr().out
     assert "(origin https://github.com/acme/widget.git)" in out
     assert SECRET not in out
@@ -277,7 +278,7 @@ def test_runner_gc_names_a_config_section_without_its_token(
     path, place = revoked_clone(tmp_path, monkeypatch)
     with (place.path / ".git" / "config").open("a") as fh:
         fh.write(f'[http "{TOKEN_URL}"]\n\textraHeader = x\n')
-    assert cli.main(["runner", "gc", "--revoked", "--yes", "--config", str(path)]) == 0
+    assert runner_cli.main(["gc", "--revoked", "--yes", "--config", str(path)]) == 0
     out = capsys.readouterr().out
     assert "not inspected" in out and "http.https://github.com/acme/widget.git" in out
     assert SECRET not in out

@@ -13,9 +13,20 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from . import config
-
 JITTER = 0.2
+
+
+@dataclass(frozen=True)
+class Restart:
+    """`[limits.restart]` of the runner's configuration (maity_runner.config re-exports it):
+    here, since the supervised loop reads it from its spec on the agents' side."""
+
+    initial: int = 10
+    factor: float = 2.0
+    max: int = 300
+    crash_window: int = 1800
+    crash_cap: int = 5
+    quick_exit: int = 60
 
 
 @dataclass(frozen=True)
@@ -28,13 +39,13 @@ class Decision:
         return self.retry_at is None
 
 
-def delay(policy: config.Restart, crashes: int, rand: Callable[[], float]) -> float:
+def delay(policy: Restart, crashes: int, rand: Callable[[], float]) -> float:
     base = min(policy.initial * policy.factor**crashes, policy.max)
     return float(base * (1 + JITTER * (2 * rand() - 1)))
 
 
 def on_exit(
-    policy: config.Restart,
+    policy: Restart,
     crashes: list[float],
     started_at: float,
     exited_at: float,

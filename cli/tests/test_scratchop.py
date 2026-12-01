@@ -542,7 +542,7 @@ class _Stdin:
 def test_through_sudo_or_ssh_a_link_on_the_way_is_its_own_answer(tmp_path: Path) -> None:
     import subprocess
 
-    from maity.runner.asuser import AsUser
+    from maity_runner.asuser import AsUser
 
     class Remote(AsUser):
         """The agents' side as another user: `scratchop` answers by its exit code."""
@@ -579,7 +579,7 @@ def test_through_ssh_a_host_maity_too_old_for_the_codex_op_is_its_own_answer(
     failure, so the caller refuses the placement rather than crash-looping it."""
     import subprocess
 
-    from maity.runner.asuser import AsUser
+    from maity_runner.asuser import AsUser
 
     class Remote(AsUser):
         def __init__(self, code: int, err: str = "") -> None:
