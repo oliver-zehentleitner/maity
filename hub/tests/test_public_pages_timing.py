@@ -1,10 +1,11 @@
 """docs/api.md §16.9: a touched page is rendered once the writer's transaction has committed, in
 a transaction of its own; a removal takes it off in the writer's transaction. One target's render
-has a time limit, and a starting process a budget."""
+has a time limit, which it is logged against, and a starting process a budget."""
 
 from __future__ import annotations
 
 import dataclasses
+import itertools
 import logging
 import multiprocessing
 import threading
@@ -13,12 +14,17 @@ from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import Connection, Engine, select
+from sqlalchemy import Connection, Engine, select, update
 
-from maity_hub import clock, events, public_pages
+from maity_hub import clock, events, ktw, public_pages, public_project_views, public_snapshot
 from maity_hub import tables as t
 from maity_hub.config import ConfigError, Settings
 from maity_hub.db import make_engine
+from tests.conftest import ClientFactory
+from tests.test_public_project_views import World
+from tests.test_public_snapshot import snapshot
+from tests.test_public_why import OWN, READ, URL
+from tests.test_public_why import snapshot as why_snapshot
 
 KIND = "probe"
 DEPENDENT = "probe_dependent"
@@ -177,30 +183,67 @@ def bodies(engine: Engine) -> dict[str, tuple[str, str]]:
         }
 
 
-def test_a_render_over_the_limit_keeps_the_last_page(
+# --- a render over the limit is logged and stored like any other (§16.9) ---------------------
+
+
+def test_a_render_over_the_limit_over_a_stored_page_stores_the_new_one(
     migrated: Engine, probe: tuple[Probe, Settings], caplog: pytest.LogCaptureFixture
 ) -> None:
     found, hub = probe
     seed(migrated, public_pages.stamped("before"))
-    before = bodies(migrated)
     found.slow = {"a"}
-    with caplog.at_level(logging.WARNING, logger="maity_hub.public_pages"):
-        with migrated.begin() as conn:
-            public_pages.refresh(conn, hub, KIND, "a")
-        with migrated.begin() as conn:
-            public_pages.refresh(conn, hub, KIND, "b")
-    after = bodies(migrated)
-    # a's slow render wrote nothing: the stored page is the one before it, unchanged.
-    assert after[path(KIND, "a")] == before[path(KIND, "a")]
-    assert after[path(KIND, "b")] == ("<p>b 1</p>", public_pages.stamped("probe 1"))
-    assert "over the limit of 2 s; the last page kept" in caplog.text
+    logged = caplog.at_level(logging.WARNING, logger="maity_hub.public_pages")
+    with logged, migrated.begin() as conn:
+        public_pages.refresh(conn, hub, KIND, "a")
+    assert bodies(migrated)[path(KIND, "a")] == ("<p>a 0</p>", public_pages.stamped("probe 0"))
+    assert bodies(migrated)[path(KIND, "b")][0] == "<p>before</p>"
+    assert "public pages of probe a took 3.0 s, over the limit of 2 s; stored" in caplog.text
 
 
-def test_a_render_over_the_limit_drops_a_page_it_no_longer_makes(
-    migrated: Engine, probe: tuple[Probe, Settings]
+def test_a_first_render_over_the_limit_stores_its_page(
+    migrated: Engine, probe: tuple[Probe, Settings], caplog: pytest.LogCaptureFixture
+) -> None:
+    found, hub = probe
+    found.slow = {"a"}
+    logged = caplog.at_level(logging.WARNING, logger="maity_hub.public_pages")
+    with logged, migrated.begin() as conn:
+        public_pages.refresh(conn, hub, KIND, "a")
+    assert bodies(migrated) == {path(KIND, "a"): ("<p>a 0</p>", public_pages.stamped("probe 0"))}
+    assert "over the limit of 2 s; stored" in caplog.text
+
+
+def test_a_render_over_the_limit_at_a_start_stores_its_page(
+    migrated: Engine, probe: tuple[Probe, Settings], caplog: pytest.LogCaptureFixture
 ) -> None:
     found, hub = probe
     seed(migrated, public_pages.stamped("before"))
+    found.slow = {"a"}
+    logged = caplog.at_level(logging.WARNING, logger="maity_hub.public_pages")
+    with logged, migrated.begin() as conn:
+        public_pages.refresh(conn, hub, KIND, "a", fresh=True)
+    # This version's render of the state now: nothing from before the start is served.
+    assert bodies(migrated)[path(KIND, "a")] == ("<p>a 0</p>", public_pages.stamped("probe 0"))
+    assert "over the limit of 2 s; stored" in caplog.text
+
+
+def test_a_render_over_the_limit_replaces_a_page_of_an_earlier_format(
+    migrated: Engine, probe: tuple[Probe, Settings]
+) -> None:
+    found, hub = probe
+    seed(migrated)  # `before` names no format: an earlier one's row
+    found.slow = {"a"}
+    with migrated.begin() as conn:
+        public_pages.refresh(conn, hub, KIND, "a")
+    after = bodies(migrated)
+    assert after[path(KIND, "a")] == ("<p>a 0</p>", public_pages.stamped("probe 0"))
+    assert public_pages.format_of(after[path(KIND, "a")][1]) == public_pages.FORMAT
+    assert after[path(KIND, "b")] == ("<p>before</p>", "before")
+
+
+def test_a_render_over_the_limit_deletes_a_page_it_no_longer_makes(
+    migrated: Engine, probe: tuple[Probe, Settings]
+) -> None:
+    found, hub = probe
     with migrated.begin() as conn:  # a second page of a that its render no longer makes
         public_pages.put(
             conn,
@@ -216,68 +259,7 @@ def test_a_render_over_the_limit_drops_a_page_it_no_longer_makes(
     found.slow = {"a"}
     with migrated.begin() as conn:
         public_pages.refresh(conn, hub, KIND, "a")
-    assert path(KIND, "a") in stored(migrated) and "/probe-a-old" not in stored(migrated)
-
-
-def test_a_render_over_the_limit_that_makes_none_of_the_pages_takes_them_off(
-    migrated: Engine, probe: tuple[Probe, Settings], caplog: pytest.LogCaptureFixture
-) -> None:
-    found, hub = probe
-    with migrated.begin() as conn:  # a's only page is one its render no longer makes
-        public_pages.put(
-            conn,
-            path="/probe-a-old",
-            kind=KIND,
-            target_id="a",
-            body="<p>old</p>",
-            inputs=public_pages.stamped("old"),
-            lastmod=clock.now(),
-            view="probe",
-            data={},
-        )
-    found.slow = {"a"}
-    logged = caplog.at_level(logging.WARNING, logger="maity_hub.public_pages")
-    with logged, migrated.begin() as conn:
-        public_pages.refresh(conn, hub, KIND, "a")
-    assert stored(migrated) == set()
-    assert "over the limit of 2 s; taken off" in caplog.text
-    assert "the last page kept" not in caplog.text
-
-
-def test_a_first_render_over_the_limit_stores_nothing(
-    migrated: Engine, probe: tuple[Probe, Settings], caplog: pytest.LogCaptureFixture
-) -> None:
-    found, hub = probe
-    found.slow = {"a"}
-    logged = caplog.at_level(logging.WARNING, logger="maity_hub.public_pages")
-    with logged, migrated.begin() as conn:
-        public_pages.refresh(conn, hub, KIND, "a")
-    assert stored(migrated) == set()
-    assert "over the limit of 2 s; not stored until a render within the limit" in caplog.text
-
-
-def test_a_render_over_the_limit_at_a_start_takes_the_pages_off(
-    migrated: Engine, probe: tuple[Probe, Settings], caplog: pytest.LogCaptureFixture
-) -> None:
-    found, hub = probe
-    seed(migrated, public_pages.stamped("before"))
-    found.slow = {"a"}
-    logged = caplog.at_level(logging.WARNING, logger="maity_hub.public_pages")
-    with logged, migrated.begin() as conn:
-        public_pages.refresh(conn, hub, KIND, "a", fresh=True)
-    assert path(KIND, "a") not in stored(migrated) and path(KIND, "b") in stored(migrated)
-    assert "over the limit of 2 s; taken off" in caplog.text
-
-
-def test_a_render_over_the_limit_takes_off_a_page_of_an_earlier_format(
-    migrated: Engine, probe: tuple[Probe, Settings]
-) -> None:
-    found, hub = probe
-    seed(migrated)  # `before` names no format: an earlier one's row
-    found.slow = {"a"}
-    with migrated.begin() as conn:
-        public_pages.refresh(conn, hub, KIND, "a")
-    assert path(KIND, "a") not in stored(migrated) and path(KIND, "b") in stored(migrated)
+    assert stored(migrated) == {path(KIND, "a")}
 
 
 def test_a_render_that_fails_takes_the_pages_off(
@@ -296,7 +278,7 @@ def test_a_render_that_fails_takes_the_pages_off(
     assert path(KIND, "a") not in stored(migrated) and path(KIND, "b") in stored(migrated)
 
 
-def test_a_removal_on_a_plain_transaction_serves_nothing_stale_over_the_limit(
+def test_a_removal_on_a_plain_transaction_over_the_limit_stores_the_current_pages(
     migrated: Engine, probe: tuple[Probe, Settings]
 ) -> None:
     found, _ = probe
@@ -304,11 +286,85 @@ def test_a_removal_on_a_plain_transaction_serves_nothing_stale_over_the_limit(
     found.slow = {"a"}
     with migrated.begin() as conn:  # not an `events.transaction`: refreshed in it
         public_pages.touch(conn, KIND, "a")
-    # The removal took a's page and d's off before the render; a's slow render stored
-    # nothing, so the page from before the change is not served.
-    assert path(KIND, "a") not in stored(migrated)
-    assert bodies(migrated)[path(DEPENDENT, "d")][0] != "<p>before</p>"
-    assert path(KIND, "b") in stored(migrated)
+    after = bodies(migrated)
+    assert after[path(KIND, "a")][0] == "<p>a 0</p>"
+    assert after[path(DEPENDENT, "d")][0] == "<p>d 1</p>"
+    assert after[path(KIND, "b")][0] == "<p>before</p>"
+
+
+def every_render_slow(monkeypatch: pytest.MonkeyPatch) -> None:
+    """From here on, any two readings of the clock the render limit reads are three seconds
+    apart or more, so every render takes longer than a limit of 2 s, in any thread."""
+    ticks = itertools.count(0.0, 3.0)
+    monkeypatch.setattr(public_pages, "time", SimpleNamespace(monotonic=ticks.__next__))
+
+
+def test_a_slow_pass_after_the_export_is_withdrawn_stores_the_unreadable_why(
+    make_client: ClientFactory,
+    migrated: Engine,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A Why taken off is found only by its render: the read finds no export and no writer
+    touches the page. A slow render must store that, not leave the readable page."""
+    monkeypatch.setattr(public_pages.Worker, "start", lambda self: None)
+    monkeypatch.setattr(public_snapshot.Worker, "start", lambda self: None)
+    hub = dataclasses.replace(
+        settings,
+        public_pages=True,
+        public_pages_render_seconds=2,
+        forge_github_token="instance",
+        forge_instance_namespaces=OWN,
+    )
+    public_pages.configure(hub)
+    world = World(make_client, migrated)
+    public_pages.configure(hub)  # the world's apps configured their own settings
+    cache = ktw.Cache()
+    monkeypatch.setattr(public_project_views, "WHY_CACHE", cache)
+    with migrated.begin() as conn:
+        conn.execute(update(t.project).values(repository_url=URL, repository_public=True))
+    cache.entries[world.project_id] = ktw._Entry(why_snapshot(), 0.0, URL)
+    world.touch()
+    assert world.anyone.get(READ).json()["data"]["readable"] is True
+    assert "Open question" in world.anyone.get("/maintainer/maity/why").text
+    # A successful read that finds no export any more, then a worker pass that is slow.
+    cache.entries[world.project_id] = ktw._Entry(None, 0.0, URL)
+    every_render_slow(monkeypatch)
+    with caplog.at_level(logging.WARNING, logger="maity_hub.public_pages"):
+        public_pages.render_all(migrated, hub)
+    assert "project_views" in caplog.text and "over the limit of 2 s; stored" in caplog.text
+    assert world.anyone.get(READ).json()["data"] == {"readable": False}
+    page = world.anyone.get("/maintainer/maity/why").text
+    assert "Open question" not in page and "https://example.org/dash/" not in page
+
+
+def test_a_new_harness_with_a_slow_project_render_shows_the_new_harness(
+    make_client: ClientFactory,
+    migrated: Engine,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """me_session touches the project with `removal=False` when the harness changes: the
+    old harness is taken off only by the render."""
+    monkeypatch.setattr(public_pages.Worker, "start", lambda self: None)
+    monkeypatch.setattr(public_snapshot.Worker, "start", lambda self: None)
+    hub = dataclasses.replace(settings, public_pages=True, public_pages_render_seconds=2)
+    public_pages.configure(hub)
+    world = World(make_client, migrated)
+    public_pages.configure(hub)  # the world's apps configured their own settings
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.project)
+            .where(t.project.c.id == world.project_id)
+            .values(repository_url="https://github.com/o/r", repository_public=True)
+        )
+        public_pages.touch(conn, "project", world.project_id)
+    assert world.bot.resume(harness="x-harness").status_code == 200
+    assert snapshot(world)["agents"][0]["harness"] == "x-harness"
+    every_render_slow(monkeypatch)
+    assert world.bot.resume(harness="y-harness").status_code == 200
+    assert snapshot(world)["agents"][0]["harness"] == "y-harness"
 
 
 def test_the_start_renders_within_its_budget_and_the_worker_renders_the_rest(

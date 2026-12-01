@@ -98,8 +98,8 @@ moment, and every touched target is queued in the transaction's `events.scratch`
 answer arrives. A write that rolls back renders nothing, and its deletions roll back with it. A `touch` from a
 plain `engine.begin()` (no `on_commit` there) renders in that transaction as before. `refresh` treats a render of
 one target that takes longer than `MAITY_PUBLIC_PAGES_RENDER_SECONDS` (default 2) as a failed one: logged, the
-pages deleted (refined by 5fef8a4f-da8e-478a-9161-fd057d5dbf09: the last page is kept, except at a start, and a
-plain-transaction removal deletes before it renders). A starting process takes up no further target after `MAITY_PUBLIC_PAGES_STARTUP_SECONDS` (default
+pages deleted (refined by 5fef8a4f-da8e-478a-9161-fd057d5dbf09: an overlong render is logged and stored like
+any other; only a failed one is deleted). A starting process takes up no further target after `MAITY_PUBLIC_PAGES_STARTUP_SECONDS` (default
 30), and the pages of the targets not reached by then are deleted. The check comes before a target's transaction
 and lock, so a target taken up before the budget ends is rendered all the same: it may first wait for its lock
 while another process renders it, and a running render cannot be interrupted from another thread; the render
@@ -137,42 +137,47 @@ removal; only the render, which shows the state after the change, moves after th
 - Deleting without the per-target lock and accepting the window: on PostgreSQL a render already running when
   a removal commits wrote the removed content back until the removal's own render ended.
 
-## A render over its time limit keeps the last page, except at a start; a plain-transaction removal deletes first
+## A render over its time limit is logged and stored like any other; only a failed render is deleted
 
 **Id:** 5fef8a4f-da8e-478a-9161-fd057d5dbf09
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-5xbagm60s4ds (CI flake on #2315: a project render on PostgreSQL took 2.1 s, its page was deleted and the request got the app shell); the plan on that card and the lead's go with answers (2026-12-01: keep deleting at a start, the limit raised only in the test settings, the contract sentence in the same change; the plain-transaction removal, the earlier-format rows and the snapshot wording); `docs/api.md` §16.9; `public_pages.refresh`, `public_pages.touch`
+**Source:** card tsk-5xbagm60s4ds (CI flake on #2315: a project render on PostgreSQL took 2.1 s, its page was deleted and the request got the app shell); the plan on that card and the lead's go (2026-12-01: the limit raised only in the test settings, the contract sentence in the same change); the review of #2326 that found removals seen only at render time, and the lead's choice of storing the slow render (2026-12-01); `docs/api.md` §16.9; `public_pages.refresh`
 **See:** public-pages.md#a-touched-page-is-taken-off-in-the-writers-transaction-and-rendered-after-its-commit-one-render-has-a-time-limit-and-a-start-takes-up-no-target-after-its-budget — deafb243-f385-4108-8de4-81fc8f9a7872 — as of 2026-12-01
-**Revisit when:** a change can take something off a page without `touch(removal=True)`, or a kept page's snapshot (who is online, Recently) has to be as fresh as the snapshot interval whatever the render time
+**Revisit when:** the render limit has to bound something a page shows (a render that could return part of its pages, or one that runs outside the target's lock), or slow renders need to be seen elsewhere than in the log
 
 This refines deafb243's render limit. `refresh` still judges a render against `MAITY_PUBLIC_PAGES_RENDER_SECONDS`
-(default 2, unchanged), but a render over it no longer counts as a failed one: none of its pages is written,
-and the target keeps the rows of its last render within the limit (logged "the last page kept"). It still deletes
-a stored page the slow render no longer makes, since that render read the current state; when it makes none
-of the stored pages, no page is kept and it logs "taken off". It deletes every page
-of the target as before at a start (`fresh`), when a stored row is of an earlier `FORMAT`, and a first render
-with no stored row stores nothing ("not stored until a render within the limit"). A render that raises is still
-deleted. On a kept page the online list and the Recently items are as of the last good render. `touch` from a
-plain `engine.begin()` now deletes the pages of a removal before it renders, under the per-target lock, as
-the `events.transaction` path always did.
+(default 2, unchanged), but a render over it no longer counts as a failed one: it is logged as a WARNING ("…
+over the limit of 2 s; stored") and its pages are written as any render's are, a page it no longer makes
+deleted, a row of an earlier `FORMAT` replaced. That holds at a start (`fresh`) as well, and for a target with no
+stored page. A render that raises is still deleted until a later render succeeds. `touch` is unchanged: its
+plain `engine.begin()` branch renders in place, without deleting first.
 
-**Reason:** a slow render under load (the interpreter lock, a busy database) is not a bug, and deleting its page
-made the next one no cheaper: a visitor got the app shell until the next touch, snapshot or worker pass, up to
-six hours for a quiet project. Keeping the old page is safe because every change that takes anything off a page
-deletes it before the render (`touch(removal=True)`), so a kept row can lack newer additions, never show what was
-removed. The plain-transaction branch of `touch` did not delete first; it relied on the slow render's deletion,
-so it was changed with this. A start and an earlier format keep deleting because §16.9 serves nothing rendered
-under an earlier state after a start.
+**Reason:** the render returns every page or raises, so a slow render's output is complete; it read the current
+state under the target's lock (a removal waiting on that lock deletes after it, as after a fast render); and the
+limit exists for the interpreter lock and the locks a render holds (deafb243), a cost that is spent once the
+render has ended. Deleting or keeping frees nothing then. Deleting serves the app shell until the next touch,
+snapshot or worker pass, up to six hours for a quiet project, which #2315's flake showed. At a start the slow
+render is this version's render of the state now, so storing it serves nothing from an earlier state; whether a
+slow start render should rather keep deleting was left to the lead to overrule.
 
 **Rejected alternatives:**
-- Writing the slow render's pages anyway: the limit would no longer bound anything a page shows, and a render
-  that keeps getting slower would never be noticed but in the log.
-- Deleting as before: correct but it takes a public page off for a slow runner or a busy moment, which is what
-  #2315's flake showed.
-- Raising the limit itself: it hides a real slowdown in production; the limit is raised only in the test
-  settings (`hub/tests/conftest.py`), and its behaviour is tested on a clock of its own.
+- Keeping the last page stored within the limit (this entry's first form, in the same pull request): unsafe,
+  because some removals are found only by the render and no writer touches with `removal=True` for them: a Why
+  export withdrawn or a later read with fewer attention items or family members (`why_data`), a harness replaced
+  or cleared (`me_session`, `removal=False`), and what ages out by the clock (the Board's closed window, the
+  ticker's seven days, who is online, the 30-day statistics). The kept page went on showing them.
+- Targeted fixes beside keeping (an unreadable Why treated as a takedown, the harness touched with
+  `removal=True`): they miss the fewer-items case and everything that ages by the clock, and under `interval` a
+  harness change would render at once each time.
+- Deleting on a timeout as before: safe, but a slow runner or a busy moment takes the public page off and a
+  visitor gets the app shell, the problem the card was opened for.
+- Keeping only when nothing was withdrawn and no removal-like change happened: a render cannot tell; it takes a
+  flag set by each renderer or a diff against the stored data per view, and any source nobody flags is kept, so
+  the rule fails open.
+- Raising the limit itself: a real slowdown in production would no longer be logged; the limit is raised only in the test settings
+  (`hub/tests/conftest.py`), and its behaviour is tested on a clock of its own.
 
 ## A test that deletes stored pages keeps the pages worker from running
 

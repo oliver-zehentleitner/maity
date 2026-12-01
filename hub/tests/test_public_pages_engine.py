@@ -125,8 +125,7 @@ def test_unchanged_inputs_keep_the_row_its_etag_and_its_lastmod(
     first = rows(migrated)["/a"]
     shown.renders = 0
     with migrated.begin() as conn:
-        # A safety-net render of the same inputs; a removal would take the row off first.
-        public_pages.touch(conn, NOTE, "a", removal=False)
+        public_pages.touch(conn, NOTE, "a")  # a safety-net render of the same inputs
     again = rows(migrated)["/a"]
     assert shown.renders == 1
     assert (again.etag, again.lastmod, again.rendered_at) == (
