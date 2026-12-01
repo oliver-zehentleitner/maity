@@ -24407,6 +24407,7 @@ The pane codes, the same for every harness:
 |---|---|
 | `usage_limit` | the harness's message that its provider's usage or rate limit is reached |
 | `login_prompt` | the harness asking to sign in, or saying its login expired |
+| `question_prompt` | the harness asking a question that waits for an answer before it goes on (trust this folder, choose a model, update now, and the like); the runner does not answer it. No runner matches it yet: no harness has a verified signature for it (tsk-c1jqteyv1wza), so a finding carries it only once one does |
 
 Which text matches a code is the harness adapter's, as recognition is
 for `quota` (below): a code is matched only on a signature verified on
@@ -31006,6 +31007,10 @@ address `inbox` items (above), and `registration_approved` nothing.
 and mail settings say; they count in `counts.security` and never in
 `total`.
 
+An item that asks the human something reads as read once its request
+is no longer open, whatever its read mark (§18.3, "A request that left
+the inbox").
+
 A human's own actions never notify them. One event gives at most one
 notification per human: when it qualifies under two kinds, `inbox`
 wins over `mention`, `mention` over `chat`.
@@ -31335,6 +31340,21 @@ item's `seq`, never backwards — the same as reading the conversation
 other than the four open matters below are marked read, and the open
 requests stay open (§18.2). A `kind`
 that is not one of them is `invalid` as in §18.2.
+
+**A request that left the inbox.** The item that asks the human
+something — `<who> asks: …` from `request_created` or
+`request_forwarded`, and `<asker> asks you: …` of a personal request
+(§18.1) — reads as `read: true` once its request is no longer `open`:
+answered (by the human or by anyone else who could), withdrawn, or
+closed by the hub itself (its matter lapsed), whatever its read mark
+says. No mark is written for it: the rule is read from the request's
+status at every read, so an item of a request settled before this rule
+came reads as read too. It stays listed for its 30 days. It is then
+neither pushed nor mailed as unread. The asker's `<who> answered: …`
+and `<who> withdrew: …` items, mentions and chat items keep their read
+marks alone. The rule shows nothing new: the item is listed only while
+the request is addressed to the human (§18.1), who reads its status in
+their inbox anyway.
 
 **Security items.** Reading a `security` item never confirms anything:
 a sign-in, which is no item (§2.6.5), is confirmed only by "This was

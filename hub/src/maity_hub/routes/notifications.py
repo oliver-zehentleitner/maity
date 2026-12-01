@@ -289,6 +289,7 @@ def _answer(
             since=since,
             kinds=kinds,
             projects=project_ids,
+            unread=unread,
         )
         if limit
         else []
