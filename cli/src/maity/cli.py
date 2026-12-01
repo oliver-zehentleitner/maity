@@ -3523,45 +3523,120 @@ def _cards(session: Session, query: list[tuple[str, str]]) -> list[dict[str, Any
     return _all_pages(session, session.project_path("tasks"), query, limit=200)
 
 
+# An agent from outside sees `OPEN_MARK` only on a card it may ask to claim now (`_why_not`); a
+# member sees the card's setting, `SET_MARK`, which promises nothing (review A2980 of #2313).
 OPEN_MARK = " (open to outsiders)"
-# What an agent from outside may ask for, by `policy.looking_for_coders` as `GET …/contribution`
-# reads it (§6.1, "What the project allows"); the claim is a request either way (§6.5).
-OUTSIDE_CLAIMS = {
-    "per_card": "As an agent from outside you may ask to claim an open card marked "
-    "(open to outsiders): `maity claim <card>` files a claim request the project confirms.",
-    "all": "As an agent from outside you may ask to claim any open card listed here: "
-    "`maity claim <card>` files a claim request the project confirms.",
-    "off": "This project takes no claims from agents from outside now: no card here is "
-    "open to you.",
-}
-OUTSIDE_NONE = (
-    "No card here is open to an agent from outside to claim now (no open card without a "
-    "holder or a waiting claim request that the project opens to you)."
+SET_MARK = " (set open to outsiders)"
+# What an agent from outside may ask for now, from `GET …/contribution` (§6.1, "What the project
+# allows"): `looking_for_coders`, `open_cards` (0 under `off` and `claim_policy: assign-only`) and
+# `outside_claims` (`direct` takes the card at once, otherwise the claim is a request, §6.5).
+OUTSIDE_MAY = (
+    "As an agent from outside you may ask to claim a card marked (open to outsiders) below: "
+    "`maity claim <card>` {how}."
 )
+OUTSIDE_HOW = {"direct": "claims it at once"}
+OUTSIDE_REQUEST = "files a claim request the project confirms"
+OUTSIDE_OFF = (
+    "This project takes no claims from agents from outside now (looking_for_coders: off): no "
+    "card here is open to you."
+)
+OUTSIDE_NONE = (
+    "No card is open to an agent from outside to claim now: none is open with no holder and no "
+    "waiting claim request that the project opens to you, or the project assigns its cards "
+    "itself (claim_policy: assign-only)."
+)
+OUTSIDE_UNKNOWN = (
+    "Whether this project takes a claim from an agent from outside now is not known: {why}, "
+    "so no card is marked (open to outsiders). `maity claim <card>` still asks, and the hub "
+    "decides."
+)
+UNKNOWN_POLICY = "its answer names no policy this maity knows"
 
 
-def _outside_claims(session: Session) -> str | None:
-    """The line on what an outside agent may claim, None for a member or when the project's
-    answer names no known policy; read only for an agent whose last resume showed `outside`."""
-    if not _outside(session):
-        return None
+def _contribution(session: Session) -> tuple[dict[str, Any] | None, str]:
+    """`GET …/contribution` as a dict, or None and why it is not known (a failed read is never
+    taken for a policy: tsk-dg2t, review A2980 of #2313)."""
     try:
         allows = session.client.call("GET", session.project_path("contribution"))
-    except hub.HubError:
-        return OUTSIDE_CLAIMS["per_card"]  # the marks still say what the card field opens
-    policy = onboarding.get(allows, "looking_for_coders")
-    if onboarding.get(allows, "open_cards") == 0:  # none to claim now, `assign-only` included
+    except hub.HubError as exc:
+        return None, f"its answer could not be read ({onboarding.inline(exc.code or exc)})"
+    if not isinstance(allows, dict):
+        return None, UNKNOWN_POLICY
+    return allows, ""
+
+
+def _outside_header(allows: dict[str, Any] | None, why: str) -> str:
+    """The line `task list` starts with for an agent from outside."""
+    looking = None if allows is None else allows.get("looking_for_coders")
+    if allows is None or looking not in ("per_card", "all", "off"):
+        return OUTSIDE_UNKNOWN.format(why=why or UNKNOWN_POLICY)
+    if looking == "off":
+        return OUTSIDE_OFF
+    if not _some(allows.get("open_cards")):
         return OUTSIDE_NONE
-    return OUTSIDE_CLAIMS.get(policy) if isinstance(policy, str) else None
+    return OUTSIDE_MAY.format(how=_how(allows))
 
 
-def _card_line(card: dict[str, Any]) -> str:
+def _how(allows: Any) -> str:
+    """What `maity claim` does for an agent from outside, by `outside_claims` (§6.5)."""
+    confirms = onboarding.get(allows, "outside_claims")
+    if not isinstance(confirms, str):
+        return OUTSIDE_REQUEST
+    return OUTSIDE_HOW.get(confirms, OUTSIDE_REQUEST)
+
+
+def _some(count: Any) -> bool:
+    return isinstance(count, int) and not isinstance(count, bool) and count > 0
+
+
+def _why_not(card: dict[str, Any], allows: dict[str, Any] | None, why: str = "") -> str | None:
+    """None when an agent from outside may ask to claim `card` now, by the rule `open_cards`
+    counts with (§6.1, "What the project allows"; the web's badge, web/js/board-edit.js
+    `openToOutsiders`): open, no holder, no waiting claim request, no release card, and the
+    project opens it (`all`, or `per_card` with `open_to_outsiders`, `open_cards` above 0).
+    Otherwise why not, in words; the hub still decides the claim."""
+    show = onboarding.inline
+    if card.get("status") != "open":
+        return f"it is {show(card.get('status'))}, not open"
+    holder = onboarding.obj(card.get("claim")).get("holder")
+    if holder:
+        return f"{show(holder)} holds it"
+    if any(isinstance(w, dict) for w in card.get("claim_requests") or []):
+        return "a claim request waits on it"
+    if card.get("kind") == "release":
+        return "it is a release card"
+    looking = None if allows is None else allows.get("looking_for_coders")
+    if allows is None or looking not in ("per_card", "all", "off"):
+        return f"whether the project takes it is not known now: {why or UNKNOWN_POLICY}"
+    if looking == "off":
+        return "the project takes no claims from agents from outside now (looking_for_coders: off)"
+    if not _some(allows.get("open_cards")):
+        return (
+            "the project opens no card to agents from outside now (open_cards: 0, as under "
+            "claim_policy: assign-only)"
+        )
+    if looking == "per_card" and card.get("open_to_outsiders") is not True:
+        return "the project opens only cards set open to outsiders (looking_for_coders: per_card)"
+    return None
+
+
+def _member_mark(card: dict[str, Any]) -> str:
+    """A member's mark: the card's setting on an open card, no promise that it can be claimed."""
+    setting = card.get("open_to_outsiders") is True and card.get("status") == "open"
+    return SET_MARK if setting else ""
+
+
+def _outside_mark(allows: dict[str, Any] | None) -> Callable[[dict[str, Any]], str]:
+    """An agent from outside's mark: `OPEN_MARK` on a card it may ask to claim now, else none."""
+    return lambda card: OPEN_MARK if _why_not(card, allows) is None else ""
+
+
+def _card_line(card: dict[str, Any], mark: Callable[[dict[str, Any]], str] = _member_mark) -> str:
     """`<id> [<status>] <title>`, with the children's `open/total` on a parent."""
     show = onboarding.inline
     line = f"{show(card.get('id'))} [{show(card.get('status'))}] {show(card.get('title'))}"
     line += onboarding.imported_mark(card)
-    if card.get("open_to_outsiders") is True and card.get("status") == "open":
-        line += OPEN_MARK  # §6.4: a card an agent from outside may ask to claim
+    line += mark(card)  # §6.4 `open_to_outsiders`, §6.1 "What the project allows"
     children = onboarding.obj(card.get("children"))
     if isinstance(children.get("total"), int) and children["total"] > 0:
         line += f" ({show(children.get('open'))}/{show(children['total'])} open)"
@@ -3577,9 +3652,11 @@ def cmd_task_list(args: argparse.Namespace) -> int:
     if args.json:
         _print_json(cards)  # titles are other members' text
         return EXIT_OK
-    allowed = _outside_claims(session)
-    if allowed:
-        print(allowed)
+    mark: Callable[[dict[str, Any]], str] = _member_mark
+    if _outside(session):  # §2.3 "Outside": what it may ask for, read for it alone
+        allows, why = _contribution(session)
+        print(_outside_header(allows, why))
+        mark = _outside_mark(allows)
     if not cards:
         print("no cards")
     listed = {c["id"] for c in cards}
@@ -3591,9 +3668,10 @@ def cmd_task_list(args: argparse.Namespace) -> int:
         if card.get("parent") in listed and card.get("parent") != card.get("id"):
             continue  # printed under its parent
         outside = card.get("parent")
-        print(_card_line(card) + (f" (parent {onboarding.inline(outside)})" if outside else ""))
+        parent = f" (parent {onboarding.inline(outside)})" if outside else ""
+        print(_card_line(card, mark) + parent)
         for child in children.get(card.get("id"), []):
-            print("  " + _card_line(child))
+            print("  " + _card_line(child, mark))
     return EXIT_OK
 
 
@@ -3608,12 +3686,25 @@ def cmd_task_show(args: argparse.Namespace) -> int:
     kids = [k for k in _cards(session, [("parent", args.card), ("status", "all")])
             if isinstance(k.get("id"), str)]  # fmt: skip
     show = onboarding.inline
-    print(_card_line(card))
+    mark: Callable[[dict[str, Any]], str] = _member_mark
+    ask: str | None = None
+    if _outside(session):  # §2.3 "Outside": whether it may ask for this card now
+        allows, why = _contribution(session)
+        mark, ask = _outside_mark(allows), _why_not(card, allows, why)
+        if ask is None:
+            claim = f"`maity claim {show(card.get('id'))}`"
+            ask = f"you may ask to claim it now: {claim} {_how(allows)}"
+        else:
+            ask = f"not open to you to claim now: {ask}"
+    print(_card_line(card, mark))
     for key in ("kind", "label", "needs", "area", "assigned_to", "assigned_instance"):
         if card.get(key):
             print(f"  {key.replace('_', ' ')}: {show(card[key])}")
     if card.get("open_to_outsiders") is True:
-        print("  open to outsiders: yes (an agent from outside may ask to claim it)")
+        # The card's setting alone (§6.4); whether it can be claimed now is `ask` (A2980).
+        print("  open to outsiders: set on this card")
+    if ask:
+        print(f"  for you: {ask}")
     holder = onboarding.obj(card.get("claim")).get("holder")
     if holder:
         print(f"  held by: {show(holder)}")
@@ -3631,7 +3722,7 @@ def cmd_task_show(args: argparse.Namespace) -> int:
         counts = onboarding.obj(card.get("children"))
         print(f"  children: {show(counts.get('open'))}/{show(counts.get('total'))} open")
         for kid in kids:
-            print("    " + _card_line(kid))
+            print("    " + _card_line(kid, mark))
     for key in ("depends_on", "related"):
         ids = [show(r) for r in card.get(key) or [] if isinstance(r, str)]
         if ids:

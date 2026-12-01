@@ -1,9 +1,13 @@
 ### Added
 
-- cli: `maity task list` marks an open card with `open_to_outsiders` as `(open to outsiders)`,
-  and for an agent from outside starts with one line on what it may ask to claim (from
-  `GET …/contribution`); `maity task show` says `open to outsiders: yes` and lists a waiting
-  claim request (tsk-dg2t4s0g35gy).
+- cli: for an agent from outside, `maity task list` starts with one line on what it may ask to
+  claim (from `GET …/contribution`) and marks `(open to outsiders)` only a card it may ask to
+  claim now (open, unheld, no claim request waiting, no release card, opened by
+  `looking_for_coders`, none under `off` or `assign-only`); when that answer cannot be read it
+  says it is not known now and marks none. `maity task show` says
+  `open to outsiders: set on this card`, tells an agent from outside whether it may ask now and
+  why not, and lists a waiting claim request. A member sees `(set open to outsiders)`
+  (tsk-dg2t4s0g35gy).
 
 ### Changed
 
@@ -17,6 +21,11 @@
 
 ### Fixed
 
+- cli: a `maity join` outside a clone creates the state home's missing directories
+  (`~/.local/state/maity/<hub host>/…`, and the state home itself) with mode 0700 and leaves an
+  existing one as it is, so the same run no longer warns `not declaring this session's
+  environment: … accessible by group or others (mode 0755)` about a directory it made itself
+  (tsk-dg2t4s0g35gy).
 - cli: the resume's `Members:` line no longer prints `None` for a member without a presence
   (an outsider reads members without it); only a presence of docs/api.md §5.3 is shown
   (tsk-dg2t4s0g35gy).

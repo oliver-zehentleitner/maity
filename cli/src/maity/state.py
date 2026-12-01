@@ -325,18 +325,24 @@ def _ensure_dir(path: Path) -> None:
 
 
 def _make_parents(path: Path) -> None:
-    """Create the missing directories above `path` with mode 0755, which no umask makes
-    writable by group or others. `mkdir(parents=True)` creates them 0777 minus the umask:
-    under umask 000 writable by anyone, a parent `check_private` then refuses. Existing
-    directories are left as they are."""
+    """Create the missing directories above `path`: 0700 on the state home's chain (the state
+    home, what is below it and what is above it), else 0755; no umask makes either writable by
+    group or others. `mkdir(parents=True)` creates them 0777 minus the umask: under umask 000
+    writable by anyone, a parent `check_private` then refuses. Under umask 022 a 0755
+    `<state home>/maity` is refused by `secret_once` for the home's environment secret, so a
+    join outside a clone warned of a directory it had made itself (cli/context/credentials.md,
+    "The directories a join makes on the state home's chain are 0700"). Existing directories
+    are left as they are, never chmodded."""
     missing: list[Path] = []
     parent = path.parent
     while parent != parent.parent and not os.path.lexists(parent):
         missing.append(parent)
         parent = parent.parent
+    home = _state_home()
     for directory in reversed(missing):
+        chain = directory.is_relative_to(home) or home.is_relative_to(directory)
         try:
-            directory.mkdir(mode=0o755)
+            directory.mkdir(mode=0o700 if chain else 0o755)  # the umask only takes bits away
         except FileExistsError:  # another process made it in the meantime
             pass
 
