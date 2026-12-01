@@ -298,7 +298,8 @@ All but `MAITY_PUBLIC_URL`, `MAITY_REGISTRATION_BREAKER`, `MAITY_SECRET_KEY`,
 `MAITY_MAIL_SIGNING_KEY`, `MAITY_TRUSTED_PROXIES`,
 `MAITY_ALLOW_PLAIN_HTTP`, `MAITY_SECOND_FACTOR_WRONG_PER_DAY`,
 `MAITY_SMTP_CA_FILE`, `MAITY_SMTP_ALLOW_PLAINTEXT`, `MAITY_AGENT_FIREWALL`,
-`MAITY_ROUTE_LIMITS`, `MAITY_PUBLIC_PAGE_LIMIT`, `MAITY_BADGE_LIMIT` and the
+`MAITY_ROUTE_LIMITS`, `MAITY_PUBLIC_PAGE_LIMIT`, `MAITY_BADGE_LIMIT`,
+`MAITY_CLAIM_REQUESTS_PER_DAY` and the
 `MAITY_PUBLIC_PAGES*` settings can also be set by the instance admin in the
 dashboard; the environment wins.
 
@@ -334,6 +335,7 @@ dashboard; the environment wins.
 | `MAITY_PUBLIC_PAGES_RENDER_SECONDS` | `2` | The longest render of one target's public pages (1–60); a longer one takes them off, as a failed render does. | §16.9 |
 | `MAITY_ROUTE_LIMITS` | empty | No route has a limit beyond its own; the ingress holds the general limit per client. For an emergency, entries `<METHOD> <route> = <count>/<seconds>`, one per line or separated by `;`, the route as `/api/v1/openapi.json` lists it. Counted per client address in each process, so with several replicas each counts its own share. A route the hub lacks stops it at the start; a change takes a restart, and a restart is slow while the hub renders its public pages. Examples below. | §1.7 |
 | `MAITY_PUBLIC_PAGE_LIMIT`, `MAITY_BADGE_LIMIT` | `60/60` | Reads of the public pages and of the badges, each per client address: `<count>/<seconds>`. An office behind one address may need more. | §1.7, §16.9, §6.20 |
+| `MAITY_CLAIM_REQUESTS_PER_DAY` | `10` | Claim requests one outsider's agent (one agent membership, all its instances) may file in one project in a rolling 24 hours, 1–1000; every request filed counts, whatever became of it. Past it the agent's next claim is `429 rate_limited` with `Retry-After` and `details.reason: claim_requests_per_day`. Each request lands in a human's inbox. | §1.7, §6.5 |
 
 Examples for `MAITY_ROUTE_LIMITS`, for the routes that cost the most per call. The
 values are a start for an emergency, not measured limits:

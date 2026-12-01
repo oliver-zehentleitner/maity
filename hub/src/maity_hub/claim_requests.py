@@ -7,7 +7,9 @@ decides about a request lives here, so that every path asks the same rules:
 
 - `confirmers` and `is_confirmer`: who confirms now ("Who confirms");
 - `refuse_own_claim`: the two checks of the outsider's own claim and the card's pending
-  request, in their order; `file` files the request (`claim_requested`);
+  request, in their order; `refuse_new_request`: a confirmer's decline on the card since it
+  was last reopened or reassigned (`reset`), and the daily limit, before `file` files the
+  request (`claim_requested`);
 - `confirm`: the re-check, then the card for the request's instance (`task_claimed` with
   `confirmed_by`); a failed re-check raises `Declined`, which the caller catches outside the
   savepoint it ran `confirm` in and settles in its own transaction, still under the project
@@ -22,6 +24,7 @@ decides about a request lives here, so that every path asks the same rules:
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Iterable
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
@@ -304,6 +307,74 @@ def refuse_own_claim(conn: Connection, mine: Any, card: Any) -> Any | None:
     )
 
 
+DAY = timedelta(hours=24)
+
+
+def reset(conn: Connection, card_id: str) -> None:
+    """The card was reopened or reassigned (a claim took it, a confirmation, a `PATCH` of its
+    `status` or `assigned_to`, an `assign` to another member): a confirmer's earlier decline
+    on it no longer refuses the declined agent's next request (`refuse_new_request`)."""
+    conn.execute(update(t.card).where(t.card.c.id == card_id).values(claims_reset_at=clock.now()))
+
+
+def declined_on(conn: Connection, membership_id: int, card: Any) -> Any | None:
+    """The latest request of the agent membership on `card` that a confirmer declined
+    (`CONFIRMER_REASONS`, the lapse answer's `declined` included) after the card was last
+    reopened or reassigned (`card.claims_reset_at`); None when there is none. The hub's own
+    declines (`taken`, `gone`, `isolated`, `not_public`, `not_open_to_outsiders`,
+    `outside_claims_max`) never count."""
+    c = t.claim_request.c
+    query = select(t.claim_request).where(
+        c.member_id == membership_id,
+        c.task_id == card.id,
+        c.status == "declined",
+        c.reason.in_(CONFIRMER_REASONS),
+    )
+    if card.claims_reset_at is not None:
+        query = query.where(c.decided_at > card.claims_reset_at)
+    return conn.execute(query.order_by(c.decided_at.desc(), c.id.desc()).limit(1)).first()
+
+
+def refuse_new_request(conn: Connection, mine: Any, card: Any, per_day: int) -> None:
+    """The two checks before an outsider's agent files a new request (§6.5, "An outsider's
+    claim"), after `refuse_own_claim` and under the project lock, so a count and the filing
+    are one step: a confirmer declined its request on this card since the card was last
+    reopened or reassigned (`forbidden`, `declined_on_card`), then the agent membership filed
+    `per_day` requests in the project in the last 24 hours, every one counted whatever became
+    of it (`rate_limited`, `claim_requests_per_day`, with `Retry-After`)."""
+    declined = declined_on(conn, mine.id, card)
+    if declined is not None:
+        raise ApiError(
+            403,
+            "forbidden",
+            "a confirmer declined this agent's claim request for this card; it may ask again "
+            "once the card is reopened or reassigned",
+            {"reason": "declined_on_card", "request_id": declined.id},
+        )
+    now = clock.now()
+    c = t.claim_request.c
+    filed = list(
+        conn.execute(
+            select(c.requested_at)
+            .where(c.member_id == mine.id, c.requested_at > now - DAY)
+            .order_by(c.requested_at)
+        ).scalars()
+    )
+    if len(filed) < per_day:
+        return
+    # Room for one more once all but `per_day - 1` of them are older than 24 hours: the
+    # oldest one when the count is at the limit, a later one under a limit lowered since.
+    frees = filed[len(filed) - per_day] + DAY
+    wait = max(1, math.ceil((frees - now).total_seconds()))
+    raise ApiError(
+        429,
+        "rate_limited",
+        f"this agent filed {per_day} claim requests in the project in the last 24 hours",
+        {"reason": "claim_requests_per_day", "max": per_day},
+        headers={"Retry-After": str(wait)},
+    )
+
+
 def file(conn: Connection, mine: Any, card: Any, actor: Actor) -> Any:
     """File the waiting request of the calling instance (§6.5, "The claim request") and
     emit `claim_requested` to the confirmers of this moment and the requesting instance."""
@@ -494,6 +565,7 @@ def confirm(
     ).rowcount
     if won != 1:
         raise Declined(req.id, "taken", by.id, actor, None)  # the rollback undoes the settle
+    reset(conn, card.id)  # taken by the requester: an earlier decline refuses no more
     card = task_routes._card(conn, card.id)
     emit(
         conn,

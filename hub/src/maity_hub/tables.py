@@ -1649,6 +1649,10 @@ card = Table(
     # An outsider's agent may claim it under `policy.looking_for_coders: per_card` (§6.4);
     # never set by a caller with trust `outside`.
     Column("open_to_outsiders", Boolean, nullable=False, server_default=false()),
+    # When the card was last reopened or reassigned (`claim_requests.reset`): a confirmer's
+    # decline of an outsider's claim request refuses that agent's next request on the card
+    # only when it came later (§6.5). Null until the first such change.
+    Column("claims_reset_at", UtcDateTime),
     # Releases: the version is unique per project; `release_in_flight` is
     # True on the one release card that is neither done nor cancelled and
     # NULL on every other card, so the unique constraint allows one per project.

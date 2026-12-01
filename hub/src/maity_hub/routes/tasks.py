@@ -51,7 +51,7 @@ from maity_hub.auth.caller import Caller
 from maity_hub.board import history
 from maity_hub.board import links as card_links
 from maity_hub.db import read_transaction
-from maity_hub.deps import AnyCaller, engine_of, reader_of
+from maity_hub.deps import AnyCaller, engine_of, reader_of, settings_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.forge import Forge
@@ -1681,6 +1681,8 @@ def patch_task(
         )
         _touch_partners(conn, mine, caller, partners, fg)
         _touch_partners(conn, mine, caller, related, fg, "related")
+        if "status" in changed or "assigned_to" in changed:
+            claim_requests.reset(conn, card.id)  # reopened or reassigned (§6.5)
         # A status change off `open` (`taken`, the re-check's first reason) or a change that
         # hides the card settles its waiting claim request here, so the one `task_updated` of
         # this write names it and reaches the confirmers too (§6.5).
@@ -2050,6 +2052,11 @@ def claim(
             # card's pending request, then a request under `human` and `agent`.
             waiting = claim_requests.refuse_own_claim(conn, mine, card)
             if waiting is None and policy.outside_claims(mine.project) != "direct":
+                # Only where a new request would be filed: a confirmer's decline on the card
+                # since it was reopened or reassigned, then the daily limit.
+                claim_requests.refuse_new_request(
+                    conn, mine, card, settings_of(request).claim_requests_per_day
+                )
                 waiting = claim_requests.file(conn, mine, card, caller.actor(mine.id))
             if waiting is not None:
                 return idempotency.Outcome(
@@ -2084,6 +2091,7 @@ def claim(
         if won != 1:
             raise _already_claimed(conn, _card(conn, card.id))
         cover.touch(conn, card, mine.principal_id)  # a substitute claimed what it was handed
+        claim_requests.reset(conn, card.id)  # taken: an earlier decline refuses no more
         # A claim that takes the card declines its waiting request (§6.5, `taken`).
         settled = claim_requests.taken(
             conn, card.id, mine.id, caller.actor(mine.id), task_updated=False
@@ -2544,6 +2552,8 @@ def assign(
         )
         if assigned.rowcount != 1:  # the holder renewed in the meantime
             raise _lease_active(_card(conn, card.id))
+        if assignee != card.assigned_to or moves_claim:
+            claim_requests.reset(conn, card.id)  # reassigned (§6.5)
         if assignee != card.assigned_to:
             # Not stamped onto `task_assigned`: §8.2 gives that event no `history`, and its
             # value is a member id, which carries nothing a redaction would need to reach.

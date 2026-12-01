@@ -2897,3 +2897,37 @@ def test_outside_claims_reads_the_defaults_on_older_rows_and_its_downgrade_drops
         assert not {"looking_for_coders", "outside_claims", "outside_claims_max"} & project_columns
         assert "open_to_outsiders" not in {c["name"] for c in inspect(engine).get_columns("card")}
     migrate(engine)
+
+
+def test_claims_reset_at_arrives_null_on_every_card_and_its_downgrade_drops_it(
+    engine: Engine,
+) -> None:
+    """§6.5 "An outsider's claim": `card.claims_reset_at` is null on a card from before the
+    revision, no backfill (a decline from before the deploy blocks from the deploy on); the
+    downgrade drops it, a stamped value included, and the upgrade adds it again."""
+    from sqlalchemy import inspect, select, update
+
+    from maity_hub import clock
+    from maity_hub import tables as t
+    from tests import factory
+
+    rev = "20261201120000_claims_reset_at"
+    migrate(engine)
+    downgrade(engine, _before(engine, rev))
+    assert "claims_reset_at" not in {c["name"] for c in inspect(engine).get_columns("card")}
+    project_id = factory.project(engine, "alpha")
+    member = factory.membership(engine, project_id, "owner", human_id=factory.human(engine, "o"))
+    card_id = factory.card(engine, project_id, member)
+    for _ in range(2):  # up, down, up
+        migrate(engine)
+        assert current_revision(engine) == head_revision(engine)
+        with engine.connect() as conn:
+            stored = conn.execute(select(t.card.c.claims_reset_at)).scalars().all()
+        assert stored == [None]
+        with engine.begin() as conn:
+            conn.execute(
+                update(t.card).where(t.card.c.id == card_id).values(claims_reset_at=clock.now())
+            )
+        downgrade(engine, _before(engine, rev))
+        assert "claims_reset_at" not in {c["name"] for c in inspect(engine).get_columns("card")}
+    migrate(engine)

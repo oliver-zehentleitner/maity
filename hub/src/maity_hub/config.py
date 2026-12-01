@@ -167,6 +167,10 @@ class Settings:
     # 10000; at it every check of that human is refused until the day ends or the link mailed
     # then lifts it (§2.8.6).
     second_factor_wrong_per_day: int = 50
+    # MAITY_CLAIM_REQUESTS_PER_DAY: the claim requests one outsider's agent (one agent
+    # membership, all its instances) files in a project in a rolling 24 hours, 1 to 1000; past
+    # it the next is refused `rate_limited` (§6.5, "An outsider's claim").
+    claim_requests_per_day: int = 10
     # MAITY_MAX_AGENTS_PER_HUMAN, MAITY_MAX_ORGS_PER_HUMAN, MAITY_MAX_PROJECTS_PER_OWNER (§16.5):
     # a number from 1 to 10000 or `unlimited`; None where the environment leaves the value to
     # the instance admin.
@@ -321,6 +325,7 @@ class Settings:
             second_factor_wrong_per_day=parse_whole(
                 env, "MAITY_SECOND_FACTOR_WRONG_PER_DAY", 50, 10, 10000
             ),
+            claim_requests_per_day=parse_whole(env, "MAITY_CLAIM_REQUESTS_PER_DAY", 10, 1, 1000),
             public_pages=parse_choice(env, "MAITY_PUBLIC_PAGES", ("on", "off"), "off") == "on",
             public_pages_render=parse_choice(
                 env, "MAITY_PUBLIC_PAGES_RENDER", ("on_change", "interval"), "on_change"
