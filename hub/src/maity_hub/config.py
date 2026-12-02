@@ -340,15 +340,15 @@ class Settings:
             max_agents_per_human=parse_limit(env, "MAITY_MAX_AGENTS_PER_HUMAN"),
             max_orgs_per_human=parse_limit(env, "MAITY_MAX_ORGS_PER_HUMAN"),
             max_projects_per_owner=parse_limit(env, "MAITY_MAX_PROJECTS_PER_OWNER"),
-            max_attachment_storage=parse_limit(
-                env, "MAITY_MAX_ATTACHMENT_STORAGE", 1024**3, 1024**5
-            ),
+            max_attachment_storage=parse_limit(env, "MAITY_MAX_ATTACHMENT_STORAGE"),
             max_attachment_storage_per_project=parse_limit(
-                env, "MAITY_MAX_ATTACHMENT_STORAGE_PER_PROJECT", 1024**2, 1024**5
+                env, "MAITY_MAX_ATTACHMENT_STORAGE_PER_PROJECT"
             ),
-            max_aliases=parse_alias_limit(env),
-            max_starred_per_human=parse_bounded(env, "MAITY_MAX_STARRED_PER_HUMAN", 1, 1000),
-            max_reads_per_minute=parse_limit(env, "MAITY_MAX_READS_PER_MINUTE", 60, 100000),
+            # No `unlimited` for these two: other bounds rest on 8 aliases (§6.25), and the
+            # stars are at most 1000 (§16.5).
+            max_aliases=parse_bounded(env, "MAITY_MAX_ALIASES"),
+            max_starred_per_human=parse_bounded(env, "MAITY_MAX_STARRED_PER_HUMAN"),
+            max_reads_per_minute=parse_limit(env, "MAITY_MAX_READS_PER_MINUTE"),
             agent_firewall=parse_choice(env, "MAITY_AGENT_FIREWALL", ("on", "off"), "off") == "on",
             route_limits=parse_route_limits(env.get("MAITY_ROUTE_LIMITS", "")),
             public_page_limit=parse_rate(env, "MAITY_PUBLIC_PAGE_LIMIT", (60, 60)),
@@ -587,34 +587,48 @@ def parse_whole(env: dict[str, str], name: str, default: int, minimum: int, maxi
     return int(value)
 
 
-def parse_limit(
-    env: dict[str, str], name: str, low: int = 1, high: int = 10000
-) -> int | str | None:
-    """A cap (§16.5): a whole number from `low` to `high`, or `unlimited`; an unset or empty
-    variable is None, the instance admin's to decide, anything else stops the hub."""
+# The range of each cap of the admin section Limits (§16.5), one table for the environment
+# (here), the instance admin's values (`limits`) and the overrides on a project or an account
+# (`limit_overrides`). It lives in this module because `limits` imports it, not the other way.
+CAP_RANGES: dict[str, tuple[int, int]] = {
+    "max_agents_per_human": (1, 10000),
+    "max_orgs_per_human": (1, 10000),
+    "max_projects_per_owner": (1, 10000),
+    "max_aliases": (1, 8),
+    "max_starred_per_human": (1, 1000),
+    "max_attachment_storage_per_project": (1024**2, 1024**5),
+    "max_reads_per_minute": (60, 100000),
+    "max_attachment_storage": (1024**3, 1024**5),
+}
+
+
+def _cap_range(name: str) -> tuple[int, int]:
+    """The range of the cap the variable `name` sets: `MAITY_MAX_ALIASES` sets `max_aliases`."""
+    return CAP_RANGES[name.removeprefix("MAITY_").lower()]
+
+
+def parse_limit(env: dict[str, str], name: str) -> int | str | None:
+    """A cap (§16.5): a whole number in its range (`CAP_RANGES`), or `unlimited`; an unset or
+    empty variable is None, the instance admin's to decide, anything else stops the hub."""
     value = env.get(name, "").strip()
     if not value:
         return None
     if value == "unlimited":
         return value
+    low, high = _cap_range(name)
     if not value.isdigit() or not low <= int(value) <= high:
         raise ConfigError(f"{name} must be a number from {low} to {high}, or unlimited")
     return int(value)
 
 
-def parse_alias_limit(env: dict[str, str]) -> int | None:
-    """MAITY_MAX_ALIASES (§16.5): a whole number from 1 to 8; unlike the other caps it has no
-    `unlimited`, since other bounds rest on 8 (§6.25). Unset or empty is None."""
-    return parse_bounded(env, "MAITY_MAX_ALIASES", 1, 8)
-
-
-def parse_bounded(env: dict[str, str], name: str, low: int, high: int) -> int | None:
+def parse_bounded(env: dict[str, str], name: str) -> int | None:
     """A cap with no `unlimited` (§16.5: `max_aliases`, `max_starred_per_human`): a whole
-    number from `low` to `high`; unset or empty is None, the instance admin's to decide,
-    anything else stops the hub."""
+    number in its range (`CAP_RANGES`); unset or empty is None, the instance admin's to
+    decide, anything else stops the hub."""
     value = env.get(name, "").strip()
     if not value:
         return None
+    low, high = _cap_range(name)
     if not value.isdigit() or not low <= int(value) <= high:
         raise ConfigError(f"{name} must be a number from {low} to {high}")
     return int(value)
