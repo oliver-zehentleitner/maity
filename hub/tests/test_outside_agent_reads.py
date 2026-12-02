@@ -764,9 +764,22 @@ def test_private_avatar_requires_an_ordinary_shared_membership(team: Team) -> No
     assert team.member.get(f"/avatars/{team.agent.id}").status_code == 200
 
 
-def test_outside_policy_closes_request_writes() -> None:
-    for path in ("requests", "requests/{request_id}/answer", "requests/{request_id}/claim"):
+def test_outside_policy_closes_request_writes_but_its_own_ask() -> None:
+    """Its ask of its own owner and the withdrawal of it are open (§7, "An outside asker");
+    every other request write and the project's list stay closed."""
+    for path in (
+        "requests/{request_id}/answer",
+        "requests/{request_id}/claim",
+        "requests/{request_id}/forward",
+    ):
         assert not access.outside_agent_may_call("POST", f"{access.API_PROJECT}/{path}")
+    assert not access.outside_agent_may_call("GET", f"{access.API_PROJECT}/requests")
+    for method, path in (
+        ("POST", "requests"),
+        ("GET", "requests/{request_id}"),
+        ("POST", "requests/{request_id}/withdraw"),
+    ):
+        assert access.outside_agent_may_call(method, f"{access.API_PROJECT}/{path}")
     assert access.outside_agent_may_call("POST", f"{access.API_PROJECT}/tasks")
 
 
