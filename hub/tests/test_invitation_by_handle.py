@@ -5,6 +5,7 @@ checks of accept and `no` declining; every other handle refused, nothing stored.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
@@ -422,59 +423,238 @@ def test_a_declined_invitation_is_no_open_one_for_its_role_or_a_maintenance_shif
     assert removed.status_code == 200, removed.text
 
 
-def test_ten_invitations_by_handle_a_day_to_one_person(
+ORG_INVITATIONS = "/orgs/oz-team/members/invitations"
+LIMIT = invitations.OPEN_INVITATIONS_PER_INVITEE
+
+
+@dataclass
+class Issuer:
+    """A human owning a project of their own; `path` is its invitations."""
+
+    human: flow.Human
+    path: str
+
+    def invite(self, handle: str, **body: Any) -> Any:
+        return self.human.post(self.path, {"handle": handle, **body})
+
+
+def issuers(
+    make_client: ClientFactory, engine: Engine, n: int, prefix: str = "issuer"
+) -> list[Issuer]:
+    """`n` issuers: one project holds at most one open invitation per person (`invited`),
+    so filling a person's count takes as many projects."""
+    from maity_hub.routes.auth import LOGIN_BY_ADDRESS
+
+    found = []
+    for k in range(n):
+        LOGIN_BY_ADDRESS.reset()  # every test client signs in from the same address
+        human = flow.human(make_client, engine, f"{prefix}-{k}")
+        flow.project(human, "work")
+        found.append(Issuer(human, f"/projects/{prefix}-{k}/work/invitations"))
+    return found
+
+
+def fill(by: list[Issuer], handle: str, **body: Any) -> list[dict[str, Any]]:
+    """One open invitation to `handle` from each of `by`."""
+    made = []
+    for issuer in by:
+        got = issuer.invite(handle, **body)
+        assert got.status_code == 201, got.text
+        made.append(got.json())
+    return made
+
+
+def retry_after(response: Any) -> int:
+    assert response.status_code == 429, response.text
+    return int(response.headers["Retry-After"])
+
+
+def test_ten_open_invitations_to_one_person_and_the_eleventh_waits_for_the_first_expiry(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
+    """§3.4: the count is of the person's open invitations, whoever issued them. Over it,
+    `Retry-After` is the time until the first of them expires."""
     flow.human(make_client, migrated, "anna")
-    for _ in range(invitations.INVITATIONS_PER_INVITEE_PER_DAY):
-        made = invite(owner, "anna")
+    by = issuers(make_client, migrated, LIMIT)
+    fill(by[:1], "anna", ttl_seconds=3600)
+    fill(by[1:], "anna")
+    wait = retry_after(invite(owner, "anna"))
+    assert 3600 - 60 < wait <= 3601
+
+
+def test_retry_after_is_at_most_a_day_when_the_first_expiry_is_further(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§3.4: a decline can free a place long before the first expiry, which can be a week
+    away; a client is told to ask again a day later at most."""
+    flow.human(make_client, migrated, "anna")
+    fill(issuers(make_client, migrated, LIMIT), "anna", ttl_seconds=invitations.TTL_MAX)
+    assert retry_after(invite(owner, "anna")) == invitations.INVITEE_WAIT_MAX == 86_400
+
+
+def test_another_projects_revoked_invitations_leave_the_person_reachable(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§3.4 (S187): a project that issues and revokes up to its own hourly limit holds no
+    place in the person's count; this project and an organisation still reach the person."""
+    make_org(owner)
+    anna = flow.human(make_client, migrated, "anna")
+    [other] = issuers(make_client, migrated, 1, "other")
+    for _ in range(invitations.PER_PROJECT.limit):
+        made = other.invite("anna")
         assert made.status_code == 201, made.text
-        assert owner.delete(f"{PATH}/{made.json()['id']}").status_code == 200
-    limited = invite(owner, "anna")
-    assert limited.status_code == 429, limited.text
-    assert int(limited.headers["Retry-After"]) > 0
+        assert other.human.delete(f"{other.path}/{made.json()['id']}").status_code == 200
+    assert other.invite("anna").status_code == 429  # its own hourly limit, not the person's
+    mine = invite(owner, "anna")
+    assert mine.status_code == 201, mine.text
+    assert owner.post(ORG_INVITATIONS, {"handle": "anna", "role": "member"}).status_code == 202
+    assert len(requests_of(anna)) == 2  # both reached her
 
 
-ORG_INVITATIONS = "/orgs/oz-team/members/invitations"
+def _close(
+    how: str, engine: Engine, issuer: Issuer, anna: flow.Human, made: dict[str, Any]
+) -> None:
+    if how == "revoked":
+        assert issuer.human.delete(f"{issuer.path}/{made['id']}").status_code == 200
+    elif how in ("declined", "accepted"):
+        [pending] = [
+            r for r in requests_of(anna) if r["id"] == row_of(engine, made["id"]).request_id
+        ]
+        assert answer(anna, pending["id"], "no" if how == "declined" else "go").status_code == 200
+    elif how == "expired":  # before the sweep has run: the row is still untouched
+        start = clock.now()
+        clock.set_source(lambda: start + timedelta(seconds=61))
+        assert invitations.state(row_of(engine, made["id"])) == "expired"
+        assert row_of(engine, made["id"]).voided_at is None
+    else:
+        row = row_of(engine, made["id"])
+        with events.transaction(engine) as conn:
+            invitations.void(conn, row, None, "issuer")
+
+
+@pytest.mark.parametrize("how", ["revoked", "declined", "accepted", "expired", "voided"])
+def test_every_way_an_invitation_closes_frees_its_place(
+    how: str, owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§3.4: an invitation counts only while it is open, however it closes; an expired one
+    from its `expires_at`, before the sweep ends it."""
+    anna = flow.human(make_client, migrated, "anna")
+    by = issuers(make_client, migrated, LIMIT + 1)
+    [first] = fill(by[:1], "anna", ttl_seconds=60)
+    fill(by[1:LIMIT], "anna")
+    retry_after(invite(owner, "anna"))
+    _close(how, migrated, by[0], anna, first)
+    made = invite(owner, "anna")
+    assert made.status_code == 201, made.text
+    retry_after(by[LIMIT].invite("anna"))  # one place, and it is taken again
 
 
 def test_one_count_with_the_organisations_invitations_to_the_person(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
-    """§3.4, §6.26: a project's invitations by handle and an organisation's that reached the
-    person as a request share the person's count. Over it a project's issue is 429; an
+    """§3.4, §6.26: a project's open invitations by handle and an organisation's that reached
+    the person as a request share the person's count. Over it a project's issue is 429; an
     organisation's gets the same 202 and files no request, since a 429 would tell an active
-    person from every other name."""
+    person from every other name. An organisation's invitation that filed no request never
+    counts."""
     make_org(owner)
     anna = flow.human(make_client, migrated, "anna")
     bob = flow.human(make_client, migrated, "bob")
-    limit = invitations.INVITATIONS_PER_INVITEE_PER_DAY
-    # anna: all but one by the project, the last by the organisation; the project is refused
-    for _ in range(limit - 1):
-        made = invite(owner, "anna")
-        assert made.status_code == 201, made.text
-        assert owner.delete(f"{PATH}/{made.json()['id']}").status_code == 200
+    by = issuers(make_client, migrated, LIMIT)
+    # anna: all but one by projects, the last by the organisation; a project is refused
+    fill(by[:-1], "anna")
     by_org = owner.post(ORG_INVITATIONS, {"handle": "anna", "role": "member"})
     assert by_org.status_code == 202, by_org.text
-    assert len(requests_of(anna)) == 1  # it counted: it reached her
-    limited = invite(owner, "anna")
-    assert limited.status_code == 429, limited.text
-    assert int(limited.headers["Retry-After"]) > 0
-    # bob: the project fills the count; the organisation's answer is the same, no request
-    for _ in range(limit):
-        made = invite(owner, "bob")
-        assert made.status_code == 201, made.text
-        assert owner.delete(f"{PATH}/{made.json()['id']}").status_code == 200
+    assert len(requests_of(anna)) == LIMIT  # it counted: it reached her
+    retry_after(invite(owner, "anna"))
+    # bob: projects fill the count; the organisation's answer is the same, no request
+    made = fill(by, "bob")
     quiet = owner.post(ORG_INVITATIONS, {"handle": "bob", "role": "member"})
     nobody = owner.post(ORG_INVITATIONS, {"handle": "nobody-here", "role": "member"})
     assert (quiet.status_code, nobody.status_code) == (202, 202), quiet.text
     assert set(quiet.json()) == set(nobody.json())
-    assert requests_of(bob) == []
+    assert len(requests_of(bob)) == LIMIT
     with migrated.connect() as conn:
         filed = conn.execute(
             select(t.org_invitation.c.request_id).where(t.org_invitation.c.handle == "bob")
         ).scalar_one()
     assert filed is None
+    # the organisation's open invitation without a request holds no place of bob's
+    assert by[0].human.delete(f"{by[0].path}/{made[0]['id']}").status_code == 200
+    assert invite(owner, "bob").status_code == 201
+    retry_after(by[0].invite("bob"))
+
+
+def test_throwaway_issuers_hold_the_count_until_the_person_declines_or_the_first_expires(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§3.4: ten issuers made for the purpose can fill a person's count. The person sees
+    every one of them in the inbox and frees a place by declining one; without that, nothing
+    frees before the first of them expires, which is when `Retry-After` says."""
+    anna = flow.human(make_client, migrated, "anna")
+    [bea] = issuers(make_client, migrated, 1, "bea")
+    throwaway = issuers(make_client, migrated, LIMIT, "throwaway")
+    fill(throwaway[:1], "anna", ttl_seconds=7200)
+    *_, last = fill(throwaway[1:], "anna")
+    start = clock.now()
+    clock.set_source(lambda: start)
+    retry_after(invite(owner, "anna"))
+    inbox = requests_of(anna)
+    assert len(inbox) == LIMIT and all(r["personal"] for r in inbox)
+    # the person declines one: the real issuer gets through, and the count is full again
+    assert answer(anna, row_of(migrated, last["id"]).request_id, "no").status_code == 200
+    assert invite(owner, "anna").status_code == 201
+    wait = retry_after(bea.invite("anna"))
+    assert 7200 - 60 < wait <= 7201
+    # nothing frees on its own before the first expiry, and it does when `Retry-After` says
+    clock.set_source(lambda: start + timedelta(seconds=wait - 120))
+    retry_after(bea.invite("anna"))
+    clock.set_source(lambda: start + timedelta(seconds=wait))
+    made = bea.invite("anna")
+    assert made.status_code == 201, made.text
+
+
+def test_two_issuers_racing_for_the_last_place_leave_ten_open(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The count is taken under the person's row lock: a second issue waits for the first,
+    then reads its invitation and is refused."""
+    from maity_hub.codes import digest
+    from tests.concurrency import finished, race, waiting
+
+    anna = flow.human(make_client, migrated, "anna")
+    by = issuers(make_client, migrated, LIMIT + 1)
+    fill(by[: LIMIT - 1], "anna")
+    with migrated.connect() as conn:
+        last = conn.execute(
+            select(t.project.c.id).where(t.project.c.owner_id == by[-1].human.id)
+        ).scalar_one()
+    with race(migrated) as r:
+        first = r.first
+        assert invitations.invitee_wait(first, anna.id) is None  # holds anna's row lock
+        now = clock.now()
+        first.execute(
+            insert(t.invitation).values(
+                id="inv-race",
+                project_id=last,
+                role="member",
+                trust="member",
+                token_hash=digest("race-token"),
+                created_by=by[-1].human.id,
+                created_at=now,
+                expires_at=now + timedelta(days=1),
+                handle="anna",
+                invitee_id=anna.id,
+            )
+        )
+        step = r.run(r.second, lambda: by[-2].invite("anna"))
+        assert waiting(step)  # on anna's row lock
+        first.commit()
+        refused = finished(step)
+    assert retry_after(refused) > 0
+    with migrated.connect() as conn:
+        rows = conn.execute(select(t.invitation).where(t.invitation.c.invitee_id == anna.id)).all()
+    assert sum(1 for row in rows if invitations.state(row) == "open") == LIMIT
 
 
 def test_a_revocation_withdraws_the_request(
