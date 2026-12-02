@@ -6544,6 +6544,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && fsCss.includes("html.chat-full .chat-pane.chat-full-pane .compose { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }")
       && fsCss.includes("html.chat-full .chat-pane.chat-full-pane .compose > textarea { flex: 0 1 auto; min-height: 44px; }"),
       "chat full screen: short of room, the history gives up all of it first, then the field down to one line; Send's row keeps its own");
+    // On a phone the composer's action row does not wrap (tsk-jnc2x70t1s1d): Send, its last part, wrapped to a
+    // line of its own under the keyboard once Follow my profile or a status line made the row too long. The
+    // layout itself is measured in the browser (web/tools/e2e.py chat_send_row_long); this keeps the rule.
+    expect(fsPhone.includes(".compose-actions { flex-wrap: nowrap; }") && !/\.compose-actions \{[^}]*flex-wrap: wrap/.test(fsCss)
+      && fsPhone.includes(".compose-actions > button, .compose-actions .send-with-keys > button { flex: 0 0 auto; min-height: 44px; }"),
+      "phone width: the composer's action row stays one row, Send never shrinks or wraps off it");
+    // In that one row the parts between Attach and Send break a long word (an error, a URL, German) inside
+    // themselves: the status line would spill behind Send, and the switch's own failure would widen it past the edge.
+    expect(/\.compose-actions > \.send-status \{[^}]*min-width: 0;[^}]*overflow-wrap: anywhere;/.test(fsCss)
+      && /\.meat-chat \{[^}]*overflow-wrap: anywhere;/.test(fsCss),
+      "composer row: the status line and the meat-proxy switch break a long word inside themselves");
   }
   {
     // A direct chat offers the members too; a pick keeps the draft and the hint that a mention tells nobody here.
@@ -20007,7 +20018,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         "Claiming failed: Only a person can give a card to an agent from outside, not an agent.",
         "Claiming failed: Only a member who manages the project's cards (tasks:admin) can do this.",
         "Claiming failed: Your claim request for this card was declined; you can ask again once the card is reopened or reassigned.",
-        "Claiming failed: This agent already has 3 claim requests waiting in this project; one must be answered before it asks again.",
+        "Claiming failed: This agent is at or over this project's limit of 3 waiting claim requests; it can ask again once fewer than 3 wait.",
         // Without a whole max the hub's own words, never "undefined claim requests".
         "Claiming failed: refused"]),
       "claim for: not_open_to_outsiders, humans_only, the missing tasks:admin, declined_on_card and outside_claim_requests_open_max are said in words, not codes " + JSON.stringify(refusals));

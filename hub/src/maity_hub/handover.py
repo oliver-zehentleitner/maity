@@ -66,14 +66,6 @@ def _acknowledged(conn: Connection, credential_id: str, membership_id: int) -> i
     return None if value is None else int(value)
 
 
-def newest_seq(conn: Connection, project_id: str) -> int:
-    """The project's newest event, `0` for none: what an exchange records."""
-    found = conn.execute(
-        select(func.max(t.event.c.seq)).where(t.event.c.project_id == project_id)
-    ).scalar()
-    return int(found or 0)
-
-
 def block(
     conn: Connection,
     mine: Any,

@@ -2583,12 +2583,14 @@ def _claim_request_refused(exc: hub.HubError) -> hub.HubError | None:
         )
     elif exc.code == "forbidden" and reason == "outside_claim_requests_open_max":
         cap = exc.details.get("max")
+        # The cap, never a count: after an admin lowers it, more than `max` may wait.
         has = (
-            f"this agent already has {cap} claim requests waiting in this project"
-            if isinstance(cap, int) and not isinstance(cap, bool)
-            else "this agent has the most claim requests waiting that this project allows"
+            f"this project allows {cap} waiting claim requests per agent and this agent has "
+            "that many or more"
+            if isinstance(cap, int) and not isinstance(cap, bool) and cap > 0
+            else "this agent is at or over this project's limit of waiting claim requests"
         )
-        text = f"{has}; ask again once one is answered (outside_claim_requests_open_max)"
+        text = f"{has}; ask again once fewer wait (outside_claim_requests_open_max)"
     else:
         return None
     said = hub.HubError(text, code=exc.code, status=exc.status)
