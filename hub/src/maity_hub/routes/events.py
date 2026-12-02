@@ -400,8 +400,12 @@ async def read_events(slug: str, request: Request, caller: EventsCaller) -> JSON
     async def final_read(since: int) -> JSONResponse:
         """The read before an empty answer of a wait that skipped events (c6d62f26). Not for a
         superseded or ended wait, which answer as at the top of the loop; the read checks the
-        reader as every read does. A read that fails (a database closing under a shutdown)
-        answers `since`, which no pass went beyond, as the pass without it did."""
+        reader as every read does. After it, the loop's order: a reader gone (None) answers
+        `since`, then a supersession during the read wins over rows and over a failure. A
+        read that fails while the process stops (any exception:
+        a closing pool raises no one class) answers `since`, which no pass went beyond, as
+        the pass without it did; at any other time the failure is the call's, as for every
+        other read of the wait."""
         if waiter.superseded:
             return answer([], after, superseded=True)
         if waiter.ended:
@@ -409,8 +413,13 @@ async def read_events(slug: str, request: Request, caller: EventsCaller) -> JSON
         try:
             found = await run_in_threadpool(read, True, since)
         except Exception:
-            log.warning("the final read of a held wait failed; answering its cursor", exc_info=True)
+            if waiter.superseded:
+                return answer([], after, superseded=True)
+            if not longpoll.stopping.is_set():
+                raise
+            log.warning("a stopping wait's final read failed; its cursor stays", exc_info=True)
             return answer([], since, superseded=False)
+        # In the loop's order after its read: a reader gone first, then a supersession.
         if found is None:
             return answer([], since, superseded=False)
         if waiter.superseded:

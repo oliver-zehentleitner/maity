@@ -688,7 +688,12 @@ def test_review_shutdown_cursor(
     assert filtered.held == oracle.held
 
 
-def test_a_final_read_that_fails_answers_the_cursor_it_had(
+@pytest.mark.parametrize(
+    ("stopping", "superseded"), [(True, False), (False, False), (False, True), (True, True)]
+)
+def test_a_final_read_that_fails(
+    stopping: bool,
+    superseded: bool,
     owner: flow.Human,
     make_client: ClientFactory,
     migrated: Engine,
@@ -696,22 +701,26 @@ def test_a_final_read_that_fails_answers_the_cursor_it_had(
     pool: ThreadPoolExecutor,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A database closing under the shutdown: the final read raises, and the answer claims
-    no cursor past what a pass examined (the one before the skipped event)."""
+    """The final read raises (review A3115). The rule: a supersession during the read wins,
+    as after every read of the wait (the CLI exits 6 on it); else, while the process stops
+    (a database closing under it), the answer is the cursor a pass examined, the one before
+    the skipped event; at any other time the failure is the call's, the 500 `internal` of
+    any unexpected failure (docs/api.md §1.3)."""
+    from maity_hub.errors import ERROR_HEADER
+
     world = _world(migrated, owner)
     armed: list[bool] = []
     first_read = threading.Event()
+    waiters: list[longpoll.Waiter] = []
 
     def failing(_n: int) -> None:
         if armed:
+            if superseded:
+                longpoll.registry.supersede(waiters[0])  # while the read is in flight
             raise RuntimeError("the pool is closing")
 
     def done(_n: int) -> None:
         first_read.set()
-
-    def during() -> None:
-        _emit(world, "skipped", [f"member:{world.other.agent_id}"])
-        longpoll.begin_shutdown()
 
     with monkeypatch.context() as patched:
         _hook(patched, longpoll.Waiter, "skipped_past", after=lambda _n: armed.append(True))
@@ -719,15 +728,73 @@ def test_a_final_read_that_fails_answers_the_cursor_it_had(
         try:
             client = make_client()
             after = _latest(world, client)
-            held = pool.submit(world.get, make_client(), f"after={after}&wait=20")
+            wait = 20 if stopping else 1
+            held = pool.submit(world.get, make_client(), f"after={after}&wait={wait}")
+            waiters.append(_until_waiting(world.reader.credential_id))
             assert first_read.wait(timeout=10)  # past the first read
-            during()
+            _emit(world, "skipped", [f"member:{world.other.agent_id}"])
+            if stopping:
+                longpoll.begin_shutdown()
             got = held.result(timeout=30)
         finally:
             longpoll.stopping.clear()
-    assert got.status_code == 200, got.text
-    assert (got.json()["items"], got.json()["cursor"]) == ([], after)
     assert armed  # the final read was tried
+    if superseded:
+        assert got.status_code == 200, got.text
+        assert got.json()["superseded"] is True and got.json()["cursor"] == after
+    elif stopping:
+        assert got.status_code == 200, got.text
+        assert (got.json()["items"], got.json()["cursor"], got.json()["superseded"]) == (
+            [],
+            after,
+            False,
+        )
+    else:
+        assert got.status_code == 500, got.text
+        assert got.headers[ERROR_HEADER] == "internal"
+
+
+def test_a_final_read_that_finds_the_reader_gone_answers_as_the_loop_does(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    fast: None,
+    pool: ThreadPoolExecutor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The final read finds the agent isolated (None) and the wait was superseded during it:
+    as after the loop's own read, the reader gone answers first, `since` and not superseded
+    (review lead, seq 257392), what a read on every wake would have answered."""
+    world = _world(migrated, owner)
+    armed: list[bool] = []
+    first_read = threading.Event()
+    waiters: list[longpoll.Waiter] = []
+    real_isolated = events.is_isolated
+
+    def isolated(membership: Any) -> bool:
+        if armed:
+            longpoll.registry.supersede(waiters[0])  # during the final read
+            return True
+        return real_isolated(membership)
+
+    with monkeypatch.context() as patched:
+        _hook(patched, longpoll.Waiter, "skipped_past", after=lambda _n: armed.append(True))
+        _hook(patched, events, "read_waking", after=lambda _n: first_read.set())
+        patched.setattr(events, "is_isolated", isolated)
+        client = make_client()
+        after = _latest(world, client)
+        held = pool.submit(world.get, make_client(), f"after={after}&wait=1")
+        waiters.append(_until_waiting(world.reader.credential_id))
+        assert first_read.wait(timeout=10)  # past the first read
+        _emit(world, "skipped", [f"member:{world.other.agent_id}"])
+        got = held.result(timeout=30)
+    assert armed and waiters[0].superseded
+    assert got.status_code == 200, got.text
+    assert (got.json()["items"], got.json()["cursor"], got.json()["superseded"]) == (
+        [],
+        after,
+        False,
+    )
 
 
 def test_a_skip_a_later_full_read_covered_costs_no_final_read(

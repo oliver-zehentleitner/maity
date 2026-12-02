@@ -961,7 +961,10 @@ and the cursor are what a read on every wake gives (§8.3; review A 257197 found
 shutdown's missing). A superseded wait answers `superseded` with the cursor it was given,
 and an ended or disconnected one answers its last pass's cursor without a read: its access
 or its client is gone, and a lower cursor only makes events be read again, never lost. A
-final read that fails answers that last cursor too. Bells, devices and runners (several
+supersession during the final read wins over its rows and over a failure, while a reader
+gone answers `since` first, in the loop's own order after a read; a final read
+that fails while the process stops answers that last cursor, and at any other time fails
+the call as every other read of the wait does (review A3115). Bells, devices and runners (several
 projects), supersession, an end, the shutdown and `wake_all` wake as before.
 
 **Reason:** a woken wait whose look saw an event past its cursor read in full even when the
