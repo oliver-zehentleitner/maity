@@ -2315,11 +2315,34 @@ window.Maity = window.Maity || {};
   // the window's resize listener below stays the only one.
   let cueSized = null;
   const cueRows = new Set();
+  // The views' row is fitted in the next frame, not inside the observer's own round: fitViews moves
+  // the block, which changes the row's height, and a size changed there makes the browser report a
+  // ResizeObserver loop (review A3134; js/chat.js does the same). Each row once per frame.
+  const fitLater = new Set();
+  let fitQueued = false;
+  function fitSoon(row) {
+    fitLater.add(row);
+    if (fitQueued) return;
+    fitQueued = true;
+    const later = window.requestAnimationFrame ? (f) => window.requestAnimationFrame(f) : (f) => window.setTimeout(f, 0);
+    later(() => {
+      fitQueued = false;
+      const rows = Array.from(fitLater);
+      fitLater.clear();
+      rows.forEach((row) => { if (row.isConnected !== false) fitViews(row); });
+    });
+  }
   function watchSize(nav) {
     if (typeof window.ResizeObserver !== "function") return;
     if (!cueSized) {
       cueSized = new window.ResizeObserver((entries) => {
-        entries.forEach((entry) => { if (entry.target.isConnected !== false) updateCue(entry.target); });
+        entries.forEach((entry) => {
+          if (entry.target.isConnected === false) return;
+          // The project's row of views and block is watched by the same observer (fitViews), a frame
+          // later; the fade only sets a mask, which sizes nothing, so it follows at once.
+          if (entry.target.classList.contains("views-row")) fitSoon(entry.target);
+          else updateCue(entry.target);
+        });
       });
     }
     cueRows.forEach((row) => {
@@ -2333,6 +2356,66 @@ window.Maity = window.Maity || {};
     nav.addEventListener("scroll", () => updateCue(nav), { passive: true });
     watchSize(nav);
     updateCue(nav);
+  }
+
+  // A project's views keep the header's bottom line, whole (tsk-vasrspg5j681): while the views and
+  // the block of links and state fit side by side, the block stands at the views' right as before;
+  // once they do not, the row gets the class "stacked" and the block a line of its own above the
+  // views (app.css). Neither line wraps: each scrolls. The block alone is then moved before the views
+  // in the page too, so Tab reaches the rows in the order they are seen (WCAG 2.4.3, as 7c3e9a41 kept
+  // it). The decision compares the parts' natural widths, each from its first item's start to its
+  // last one's end, with the row's own width: none of the three changes with the class, the scroll
+  // or a squeezed part, so the row cannot swing between the two forms.
+  const VIEWS_GAP = 13 + 12; // .project-state's separator (padding and border) and .views-row's gap, app.css
+  function naturalSpan(el) {
+    let start = Infinity;
+    let end = -Infinity;
+    const walk = (parent) => parent.childNodes.forEach((c) => {
+      if (c.nodeType !== 1) return;
+      const box = c.getBoundingClientRect();
+      // .project-links draws no box (display: contents): its links are the block's items.
+      if (!box.width && !box.height) { walk(c); return; }
+      start = Math.min(start, box.left);
+      end = Math.max(end, box.right);
+    });
+    walk(el);
+    return end > start ? end - start : 0;
+  }
+  function fitViews(row) {
+    const nav = row.querySelector("nav.views");
+    const block = row.querySelector(".project-state");
+    // Not laid out (not in the page yet, or a shim without layout): left as drawn, one line that scrolls.
+    if (!nav || !block || !row.clientWidth) return;
+    const stack = naturalSpan(nav) + VIEWS_GAP + naturalSpan(block) > row.clientWidth;
+    if (stack === row.classList.contains("stacked")) {
+      // The same form, a narrower line (1280 px to a phone, both stacked): a focused view or link
+      // that now stands outside its line is brought back into it (review 258641). Nothing else moves:
+      // a line the reader scrolled by hand, with no focus in it, stays where they left it.
+      const held = document.activeElement && document.activeElement.closest ? document.activeElement.closest("a, button") : null;
+      if (held && nav.contains(held)) intoRow(nav, held);
+      else if (held && block.contains(held)) intoRow(block, held);
+      return;
+    }
+    row.classList.toggle("stacked", stack);
+    // Only the block moves, never the views: a node moved in the page loses the focus, and a view is
+    // where a keyboard reader most often stands (the views moved before, and Chromium dropped the
+    // focus of Settings, web-e2e on f531edd9). Stacked, the block goes before the views; beside them,
+    // after them.
+    const focused = document.activeElement;
+    if (stack) row.insertBefore(block, nav);
+    else row.appendChild(block);
+    // A link of the block that had the focus gets it back, the row unscrolled. Asked whatever the
+    // document says now: a browser may report the moved node as focused until it fixes the focus up.
+    if (focused && focused !== document.body && block.contains(focused)) focused.focus({ preventScroll: true });
+    // The new form scrolls both lines afresh. A view or link that has the focus is brought into sight
+    // in its line, rather than the current view: a keyboard reader who went past it keeps their place
+    // (review A3133). Only the views without the focus bring the current view into sight.
+    const item = focused && focused.closest ? focused.closest("a, button") : null;
+    if (item && nav.contains(item)) intoRow(nav, item);
+    else showCurrent(nav);
+    if (item && block.contains(item)) intoRow(block, item);
+    updateCue(nav);
+    updateCue(block);
   }
 
   // A tab row scrolls sideways on its own when it is wider than its room;
@@ -2442,7 +2525,9 @@ window.Maity = window.Maity || {};
       const fresh = tabCount(ctx, route.route);
       if (fresh) a.appendChild(fresh);
     });
-    // The fade follows the row's new width; the scroll stays where the reader left it.
+    // The fade follows the row's new width; the scroll stays where the reader left it. A count makes
+    // the views wider, which can take the block above them or let it back beside them.
+    if (nav.parentNode && nav.parentNode.classList.contains("views-row")) fitViews(nav.parentNode);
     updateCue(nav);
   }
 
@@ -2621,9 +2706,9 @@ window.Maity = window.Maity || {};
         ? h("p", { class: "flag absence" }, M.t("header.while_away", { scope: absence.scope }))
         : null,
       // The project's tabs, and at their right, apart, its links, its state and the owner's
-      // absence, in one line: the tabs take the room the block leaves and scroll in it (the
-      // maintainer, tsk-dradpje67ak1). On a phone the block is a line of its own under the tabs,
-      // in the order the keyboard reaches them.
+      // absence, in one line (the maintainer, tsk-dradpje67ak1). Where the tabs would not show
+      // whole beside the block, the block takes a line of its own above them (fitViews,
+      // tsk-vasrspg5j681); each line scrolls, none wraps.
       ctx.scope === "project"
         ? h("div", { class: "views-row" },
           h("nav", { class: "views", "aria-label": M.t("header.views") },
@@ -2632,7 +2717,7 @@ window.Maity = window.Maity || {};
               "aria-current": item.route === current ? "page" : null,
             }, item.label, tabCount(ctx, item.route)))),
           h("div", { class: "project-state", role: "group", "aria-label": M.t("header.state_group") },
-            // On a phone the links and the state wrap as one list under the tabs (tsk-v1hb8543hxa1).
+            // The links and the state scroll as one line (tsk-vasrspg5j681).
             projectLinkRow(ctx.project),
             stateBadge(ctx.project.state, ctx.project.state_note),
             releasedMark(ctx.project),
@@ -2643,10 +2728,14 @@ window.Maity = window.Maity || {};
           : null);
     M.dom.keepImages(previous, fresh);
     while (fresh.firstChild) header.appendChild(fresh.firstChild);
+    // Measured once at once, before anything is painted, so the head does not jump; then on every
+    // change of the row's size by the rows' one ResizeObserver (watchSize).
+    const viewsRow = header.querySelector(".views-row");
+    if (viewsRow) { fitViews(viewsRow); watchSize(viewsRow); }
     header.querySelectorAll("nav").forEach((nav) => { showCurrent(nav); scrollCue(nav); showFocused(nav); });
     header.querySelectorAll(".views-row nav.views").forEach(wheelSideways);
-    const linkRow = header.querySelector(".project-links");
-    if (linkRow) scrollCue(linkRow);
+    const block = header.querySelector(".project-state");
+    if (block) { scrollCue(block); showFocused(block); }
     // Whom the Lead button reaches: known at once in a project, read for every project outside one.
     // A failed lookup draws no button, as where it reaches no one: found() already takes a project
     // it cannot read as one without leads, so only a fault of its own is let go here.
@@ -3840,7 +3929,9 @@ window.Maity = window.Maity || {};
     render(SWITCH);
   });
   window.addEventListener("resize", () => {
-    document.getElementById("header").querySelectorAll("nav, .project-links").forEach(updateCue);
+    // Without a ResizeObserver the window's resize is the one signal for the views' row too.
+    if (typeof window.ResizeObserver !== "function") document.getElementById("header").querySelectorAll(".views-row").forEach(fitViews);
+    document.getElementById("header").querySelectorAll("nav, .project-state").forEach(updateCue);
     document.querySelectorAll("nav.account-tabs").forEach(updateCue);
   });
   // The fonts load with font-display: swap, so a view can be drawn in the fallback face first.
@@ -3850,8 +3941,10 @@ window.Maity = window.Maity || {};
   if (document.fonts && document.fonts.addEventListener) {
     document.fonts.addEventListener("loadingdone", () => {
       const header = document.getElementById("header");
+      // Inter is wider: the views and the block may no longer fit side by side, or fit again.
+      header.querySelectorAll(".views-row").forEach(fitViews);
       header.querySelectorAll("nav").forEach((nav) => { showCurrent(nav); updateCue(nav); });
-      header.querySelectorAll(".project-links").forEach(updateCue);
+      header.querySelectorAll(".project-state").forEach(updateCue);
       document.querySelectorAll("nav.account-tabs").forEach((nav) => { showCurrent(nav); updateCue(nav); });
     });
   }

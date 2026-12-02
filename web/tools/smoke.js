@@ -49,7 +49,8 @@ class Node_ {
   appendChild(c) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; this.childNodes.push(c); return c; }
   append(...cs) { cs.forEach((c) => this.appendChild(typeof c === "string" ? new Text_(c) : c)); }
   prepend(c) { c.parentNode = this; this.childNodes.unshift(c); }
-  insertBefore(c, ref) { c.parentNode = this; const i = ref ? this.childNodes.indexOf(ref) : -1; if (i < 0) this.childNodes.push(c); else this.childNodes.splice(i, 0, c); return c; }
+  // As a browser's: a node already in the page leaves its place first (the head's block, js/app.js fitViews).
+  insertBefore(c, ref) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; const i = ref ? this.childNodes.indexOf(ref) : -1; if (i < 0) this.childNodes.push(c); else this.childNodes.splice(i, 0, c); return c; }
   // A stress condition of the shim, not a browser's behaviour (Chromium keeps a detached field's
   // selection when it is put back, #1581 review): a removed subtree's fields get the caret at the
   // end, so a smoke case that keeps a caret across a redraw holds only with the code that restores
@@ -566,9 +567,138 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       nav.dispatch("scroll");
     }
     expect(sizeWatchers.length === 1 && watcher && header.querySelectorAll("nav").every((n) => watcher.watched.has(n))
-      && watcher.watched.has(header.querySelector(".project-links"))
+      && watcher.watched.has(header.querySelector(".project-state")) && watcher.watched.has(vRow)
       && seen.fits === "views" && seen.unseen === "views" && seen.narrowed === "views more-after",
-      "header: one ResizeObserver watches every header row with a fade, and a narrowed tab row gets its fade from it " + JSON.stringify(seen));
+      "header: one ResizeObserver watches every header row with a fade and the views' row, and a narrowed tab row gets its fade from it " + JSON.stringify(seen));
+  }
+  // The views keep the bottom line whole (tsk-vasrspg5j681): the block stands beside them while both
+  // fit, above them (first in the row, as Tab reaches it) once they do not, by the parts' natural widths,
+  // so a row measured again in its new form keeps it; the same observer decides.
+  {
+    const nav = vRow.querySelector("nav.views");
+    const block = vRow.querySelector(".project-state");
+    const watcher = sizeWatchers.find((w) => w.watched.has(vRow));
+    const items = nav.querySelectorAll("a").concat(block.querySelectorAll("a.header-link"), block.childNodes.filter((c) => c.nodeType === 1 && c.className !== "project-links"));
+    const box = (left, right) => () => ({ left, right, top: 0, bottom: 30, width: right - left, height: 30 });
+    // Every view 100 px wide, 4 px apart; every link or state part 80 px, 6 px apart. A box for each,
+    // whatever the row's form: they are the parts' natural widths.
+    nav.querySelectorAll("a").forEach((a, i) => { a.getBoundingClientRect = box(i * 104, i * 104 + 100); });
+    const blockItems = items.filter((el) => !nav.contains(el));
+    blockItems.forEach((el, i) => { el.getBoundingClientRect = box(2000 + i * 86, 2000 + i * 86 + 80); });
+    // display: contents draws no box: an empty rectangle, as a browser gives it.
+    block.querySelector(".project-links").getBoundingClientRect = () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 });
+    const need = nav.querySelectorAll("a").length * 104 - 4 + 25 + blockItems.length * 86 - 6;
+    const order = () => vRow.childNodes.map((c) => c.className.split(" ")[0]).join();
+    // The observer fits the row in the next frame, not in its own round (review A3134): the shim has no
+    // requestAnimationFrame, so the page takes setTimeout(0), and a timer after it is past that frame.
+    const frame = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const seen = {};
+    try {
+      vRow.clientWidth = need + 10;
+      watcher.fn([{ target: vRow }]); await frame(); seen.wide = [vRow.className, order()];
+      vRow.clientWidth = need - 10;
+      watcher.fn([{ target: vRow }]); seen.inRound = [vRow.className, order()];
+      await frame(); seen.narrow = [vRow.className, order()];
+      watcher.fn([{ target: vRow }]); await frame(); seen.again = [vRow.className, order()];
+      vRow.clientWidth = need + 10;
+      watcher.fn([{ target: vRow }]); await frame(); seen.back = [vRow.className, order()];
+    } finally {
+      delete vRow.clientWidth;
+      items.forEach((el) => { delete el.getBoundingClientRect; });
+      delete block.querySelector(".project-links").getBoundingClientRect;
+    }
+    expect(blockItems.length >= 2
+      && seen.wide.join("|") === "views-row|views,project-state"
+      && seen.inRound.join("|") === "views-row|views,project-state"
+      && seen.narrow.join("|") === "views-row stacked|project-state,views"
+      && seen.again.join("|") === seen.narrow.join("|")
+      && seen.back.join("|") === "views-row|views,project-state",
+      "header: the block beside the views while both fit, above them once the views would not show whole, steady when measured again, moved in the next frame and not inside the observer's round " + JSON.stringify(seen));
+  }
+  // A view that has the focus keeps its place in sight when the head switches, not the current view
+  // (review A3133): the reader tabbed past Inbox, the current view, to Settings; the window narrows,
+  // the block goes above, and the views' line shows Settings, not Inbox.
+  {
+    const nav = vRow.querySelector("nav.views");
+    const block = vRow.querySelector(".project-state");
+    const watcher = sizeWatchers.find((w) => w.watched.has(vRow));
+    const views = nav.querySelectorAll("a");
+    const settings = views[views.length - 1];
+    const links = block.querySelectorAll("a.header-link").concat(block.childNodes.filter((c) => c.nodeType === 1 && c.className !== "project-links"));
+    // The views' line shows 300 px; each view's box follows its scroll, as on screen.
+    const at = (x, w) => () => ({ left: x - nav.scrollLeft, right: x + w - nav.scrollLeft, top: 0, bottom: 30, width: w, height: 30 });
+    views.forEach((a, i) => { a.getBoundingClientRect = at(i * 104, 100); a.closest = () => a; });
+    links.forEach((el, i) => { el.getBoundingClientRect = () => ({ left: 2000 + i * 86, right: 2080 + i * 86, top: 0, bottom: 28, width: 80, height: 28 }); });
+    block.querySelector(".project-links").getBoundingClientRect = () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 });
+    const need = views.length * 104 - 4 + 25 + links.length * 86 - 6;
+    const frame = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const seen = {};
+    // As a browser does (web-e2e on f531edd9): a node taken out of the row takes the focus with it, the
+    // body gets it; only an explicit focus() gives it back.
+    vRow.removeChild = function (c) {
+      if (document.activeElement && c.contains(document.activeElement)) document.activeElement = document.body;
+      return El.prototype.removeChild.call(this, c);
+    };
+    const repo = block.querySelector("a.header-link");
+    repo.focus = function () { document.activeElement = this; };
+    repo.closest = () => repo;
+    try {
+      Object.assign(nav, { clientWidth: 300, scrollWidth: views.length * 104 - 4, scrollLeft: 0 });
+      nav.getBoundingClientRect = () => ({ left: 0, right: 300, top: 0, bottom: 30, width: 300, height: 30 });
+      vRow.clientWidth = need + 10;
+      watcher.fn([{ target: vRow }]);
+      await frame();
+      // Tabbed along to Settings: the line scrolled to its end, Settings in sight, Inbox (current) out of it.
+      nav.scrollLeft = views.length * 104 - 4 - 300;
+      document.activeElement = settings;
+      vRow.clientWidth = need - 10;
+      watcher.fn([{ target: vRow }]);
+      await frame();
+      const box = settings.getBoundingClientRect();
+      seen.stacked = vRow.className;
+      seen.focused = document.activeElement === settings;
+      seen.settings = [box.left, box.right];
+      seen.current = views[0].getAttribute("aria-current");
+      // The same form, a narrower line (review 258641): still stacked, the views' line shrinks from 300
+      // to 150 px, and Settings, focused at 168..268, would stand outside it; it is brought back.
+      nav.clientWidth = 150;
+      nav.getBoundingClientRect = () => ({ left: 0, right: 150, top: 0, bottom: 30, width: 150, height: 30 });
+      vRow.clientWidth = need - 20;
+      watcher.fn([{ target: vRow }]);
+      await frame();
+      const shrunk = settings.getBoundingClientRect();
+      seen.shrunk = [vRow.className, document.activeElement === settings, shrunk.left, shrunk.right];
+      nav.clientWidth = 300;
+      nav.getBoundingClientRect = () => ({ left: 0, right: 300, top: 0, bottom: 30, width: 300, height: 30 });
+      // A link of the block, which is what moves: focused beside the views, still focused above them.
+      vRow.clientWidth = need + 10;
+      watcher.fn([{ target: vRow }]);
+      await frame();
+      document.activeElement = repo;
+      vRow.clientWidth = need - 10;
+      watcher.fn([{ target: vRow }]);
+      await frame();
+      seen.repo = [vRow.className, document.activeElement === repo, vRow.childNodes[0] === block];
+    } finally {
+      // Back to the one line, the views first, for the cases after this one.
+      document.activeElement = undefined;
+      delete vRow.removeChild;
+      delete repo.focus;
+      delete repo.closest;
+      vRow.clientWidth = need + 10;
+      watcher.fn([{ target: vRow }]);
+      await frame();
+      delete vRow.clientWidth;
+      ["clientWidth", "scrollWidth", "scrollLeft", "getBoundingClientRect"].forEach((k) => { delete nav[k]; });
+      views.forEach((a) => { delete a.getBoundingClientRect; delete a.closest; });
+      links.forEach((el) => { delete el.getBoundingClientRect; });
+      delete block.querySelector(".project-links").getBoundingClientRect;
+    }
+    expect(seen.stacked === "views-row stacked" && seen.focused && seen.current === "page"
+      && seen.settings[0] >= 0 && seen.settings[1] <= 300
+      && seen.shrunk[0] === "views-row stacked" && seen.shrunk[1] && seen.shrunk[2] >= 0 && seen.shrunk[3] <= 150
+      && seen.repo.join() === "views-row stacked,true,true" && vRow.childNodes.length === 2,
+      "header: a focused view far from the current one keeps its focus and stays in sight when the block goes above the views, the views never moved, and when the line shrinks in the same form; a focused link of the moved block gets its focus back " + JSON.stringify(seen));
   }
   // Project tabs (tsk-p6aye59z0k7g, docs/api.md §5.1 "Start tabs"): this browser's own, per viewer;
   // the account's list only seeds a browser that has none.
@@ -4868,7 +4998,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(hlBlock[0] === "project-links" && hlBlock.findIndex((c) => c.split(" ").includes("state")) > 0
     && header.querySelector(".project-links").childNodes.length === hlLinks().length
     && !header.querySelector(".project-links").querySelector(".state"),
-    "header: the state stands to the right of the project's links (tsk-hf70q6maf8cv), outside the row that scrolls: " + hlBlock.join());
+    "header: the state stands to the right of the project's links (tsk-hf70q6maf8cv), after them in the block's one line: " + hlBlock.join());
   // Pull Requests per forge (tsk-hf70q6maf8cv) and Actions (tsk-kdkdy864q11r): none for a forge the table does not
   // know; Actions only where the forge calls its workflows so (GitHub, Gitea), between Repository and Pull Requests.
   const hlPulls = win.Maity.api.get;
