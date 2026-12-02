@@ -10,8 +10,8 @@ handle names one: no request id, the handle exactly as typed.
 
 Everything here runs under the organisation's row lock (`orgs.lock`). Whoever closes an
 invitation on purpose (a revocation, the loss of the inviter's role, the organisation's
-deletion, a `go` that supersedes it) closes the row first, with its reason, and then
-withdraws the request; `settle` only closes a row that is still open, which is the case of the
+deletion or suspension, a `go` that supersedes it) closes the row first, with its reason, and
+then withdraws the request; `settle` only closes a row that is still open, which is the case of the
 invited human's own `no` and withdrawal.
 """
 
@@ -341,7 +341,7 @@ def _stale(request_id: str, message: str) -> proposals.Stale:
 
 def settle(conn: Connection, s: proposals.Settlement) -> None:
     """`go` makes the human a member with the invitation's role, if the invitation is still
-    open and the organisation is not deleted; `no` and a withdrawal end it."""
+    open and the organisation is neither deleted nor suspended; `no` and a withdrawal end it."""
     if s.outcome == "go":
         # First, as on a project's invitation (§3.4, §6.26): a `go` from a session not in good
         # standing changes nothing, and the request stays open (the transaction rolls back).
@@ -370,6 +370,9 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
     human_id = proposal["to"]
     from maity_hub import moderation
 
+    # A suspension withdraws the open invitations under this same lock (`suspend_org`), so
+    # this is a backstop: refused as `create` refuses, and the request stays open (§6.26).
+    moderation.refuse_held(conn, "org", org.id, "suspend")
     if moderation.suspended(conn, human_id):
         # Refused, and the request stays open: the answer's transaction rolls back, and a
         # lifted suspension lets the same `go` through while the invitation lasts (§6.26).
