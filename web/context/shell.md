@@ -617,10 +617,13 @@ width. A phone keeps only the smaller pills.
 `fitViews(row)` in `js/app.js` decides. It adds the views' and the block's natural widths (first
 item's start to last item's end, plus the separator and gap) and compares the sum with the row's
 own width. None of these change with the layout, the scroll or a squeezed part, so the decision
-cannot flip back and forth. It runs once synchronously after the head is drawn, then on each
-size change through the row's existing ResizeObserver (the window's resize as the fallback), a
-tab count change and the fonts' load. When stacked, the block is moved in the page in front of the
-views, so the order Tab reaches them matches what is seen; a focus the move took is put back. A
+cannot flip back and forth. It runs once synchronously after the head is drawn, and at once on a
+tab count change and the fonts' load. On each size change it runs through the row's existing
+ResizeObserver in the next animation frame, not inside the observer's own round, so moving the
+block cannot cause a ResizeObserver loop (the window's resize is the fallback; review A3134). When
+stacked, only the block is moved in the page, in front of the views, so the order Tab reaches them
+matches what is seen. The views never move, so a focused view keeps its focus, and a focused link
+of the block gets its focus back (a real browser drops the focus of a node it moves). A
 focused item and the current view are scrolled into their line. After each switch, a focused view
 or link is brought back into sight in its line, and the current view only where the views hold no
 focus (review A3133).

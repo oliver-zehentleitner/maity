@@ -8369,6 +8369,24 @@ def one_line(items) -> str | None:
     return f"not one line: [top, height, centre] {shown}"
 
 
+def head_settled(page: Page, stacked: bool | None) -> None:
+    """After a resize the head's ResizeObserver fits the views' row in the next frame, not inside its
+    own round (js/app.js fitSoon, review A3134), so a measure taken at once can see the form before.
+    With the form known, wait for it as the keyboard check below does (the row's `stacked` class), at
+    most 5 s: a form that never comes is header_rows' to report, with what it measured. Without it,
+    wait three frames: the observer's round, the frame it asks for, and one to read in."""
+    if stacked is None:
+        page.evaluate("""() => new Promise((done) => requestAnimationFrame(() =>
+          requestAnimationFrame(() => requestAnimationFrame(done))))""")
+        return
+    try:
+        page.wait_for_function(
+            "(want) => { const row = document.querySelector('header .views-row'); return !!row && row.classList.contains('stacked') === want; }",
+            arg=stacked, timeout=5000)
+    except PlaywrightError:
+        pass
+
+
 def header_rows(page: Page, where, stacked: bool | None = None) -> dict:
     """The head's three kinds of rows (tsk-vasrspg5j681): the project tabs, the project's links and
     state (the block) and its views each take one line, never wrapped; a row wider than its room
@@ -8378,6 +8396,7 @@ def header_rows(page: Page, where, stacked: bool | None = None) -> dict:
     (the maintainer's order), and comes first in the page, as Tab reaches it. `stacked` is the form the
     width must give; None takes the one the parts' natural widths call for (js/app.js fitViews). The
     current view stands inside its row. Returns what was measured."""
+    head_settled(page, stacked)
     seen = page.evaluate("""() => {
       const r = (e) => e.getBoundingClientRect();
       const row = document.querySelector('header .views-row');
@@ -8455,7 +8474,7 @@ def project_links_step(run: Run, page: Page) -> None:
     # With a GitHub repository the row holds Repository, Actions and Pull Requests before the own
     # links (tsk-kdkdy864q11r). The e2e project has none, so the project's read is answered with
     # one for this check alone; at 412, 390 and 360 px and on a phone's side (890 px), light and
-    # dark, the links wrap whole under the tabs (tsk-v1hb8543hxa1).
+    # dark, the links and the state are one scrolling line above the views (tsk-vasrspg5j681).
     project_read = re.compile(r"/api/v1/projects/owner/e2e-alpha$")
 
     def repo_on(body) -> None:
@@ -8481,33 +8500,63 @@ def project_links_step(run: Run, page: Page) -> None:
             page.set_viewport_size(size)
             page.reload()
             expect(page.locator("header .project-links a.header-link", has_text="Actions")).to_be_visible()
-            # The picture first, so a failing check below still leaves it.
+            # The picture first, of the settled head, so a failing check below still leaves it.
+            head_settled(page, stacked)
             run.shot(page, f"head-rows-{name}")
             seen = header_rows(page, f"{name} {size['width']} px", stacked)
             print(f"   head rows {name} {size['width']} px: stacked {seen['stacked']}, views and block need"
                   f" {seen['need']:.0f} px of {seen['room']}, tops of tabs/links/views {seen['tabRow'][0]:.0f}"
                   f"/{seen['block'][0]:.0f}/{seen['views'][0]:.0f}", flush=True)
-        # A view reached with the keyboard keeps its place in sight when the head switches (review
-        # A3133): on Inbox, Tab onto Settings beside the block at 1920 px, then narrow to a phone, where
-        # the block goes above and the views scroll; Settings, not Inbox, stays in sight and focused.
+        # A view reached with the keyboard keeps its focus and its place in sight when the head switches
+        # (reviews A3133, A3134): on Inbox, Tab onto Settings beside the block at 1920 px, then narrow to
+        # 1280 and to a phone, where the block goes above and the views scroll; Settings, not Inbox,
+        # stays in sight and focused. Then a link of the block, which is what moves: focused at 1920 px,
+        # still focused at 390. A ResizeObserver loop is reported on window only (not as a page error),
+        # so a listener there collects it across these resizes, none reloading the page.
         page.set_viewport_size({"width": 1920, "height": 1000})
         page.goto(f"{run.base}/owner/e2e-alpha/inbox")
+        problems_before = len(run.problems)
+        page.evaluate("""() => { window.__headLoop = []; window.addEventListener('error', (e) => {
+          if (String(e.message).startsWith('ResizeObserver loop')) window.__headLoop.push(String(e.message)); }); }""")
+        head_settled(page, False)
         views = page.locator("header .views-row nav.views a")
         expect(views.first).to_have_attribute("aria-current", "page")
         views.nth(views.count() - 2).focus()
         page.keyboard.press("Tab")
         expect(views.last).to_be_focused()
-        page.set_viewport_size({"width": 390, "height": 844})
-        page.wait_for_function("() => document.querySelector('header .views-row').classList.contains('stacked')")
-        kept = page.evaluate("""() => { const n = document.querySelector('header .views-row nav.views'), a = n.lastElementChild;
+        in_sight = """(sel) => { const a = document.querySelector(sel), n = a.parentElement.closest('nav, .project-state');
           const r = n.getBoundingClientRect(), c = a.getBoundingClientRect();
-          return [document.activeElement === a, c.left >= r.left - 1 && c.right <= r.right + 1, [r.left, r.right, c.left, c.right]]; }""")
-        assert kept[0] and kept[1], f"the focused Settings is not in sight, or not focused, after the switch: {kept}"
+          return [document.activeElement === a, c.left >= r.left - 1 && c.right <= r.right + 1, [r.left, r.right, c.left, c.right]]; }"""
+        for width, height in ((1280, 900), (390, 844)):
+            page.set_viewport_size({"width": width, "height": height})
+            head_settled(page, True)
+            kept = page.evaluate(in_sight, "header .views-row nav.views > a:last-child")
+            assert kept[0] and kept[1], f"the focused Settings is not in sight, or not focused, after the switch at {width} px: {kept}"
+        page.set_viewport_size({"width": 1920, "height": 1000})
+        head_settled(page, False)
+        page.locator("header .project-state a.header-link").first.focus()
+        page.set_viewport_size({"width": 390, "height": 844})
+        head_settled(page, True)
+        kept = page.evaluate(in_sight, "header .project-state a.header-link")
+        assert kept[0] and kept[1], f"the focused Repository link is not in sight, or not focused, after the block moved: {kept}"
+        # A round trip without a focus, so the current view leads (reviews A3134, 258551): wide, phone,
+        # wide again, each settled and measured; the links back at the views' right at the end.
+        page.evaluate("() => document.activeElement && document.activeElement.blur()")
+        for width, height, stacked in ((1920, 1000, False), (390, 844, True), (1920, 1000, False)):
+            page.set_viewport_size({"width": width, "height": height})
+            header_rows(page, f"{width} px in the round trip", stacked)
+        # The loop is reported on window only, not as a page error (the chat step's collector says the
+        # same), so the listener is what shows it; page errors land in run.problems (the page's own).
+        loops = page.evaluate("() => window.__headLoop")
+        assert not loops, f"the head's resizes reported a ResizeObserver loop: {loops}"
+        errors = [p for p in run.problems[problems_before:] if p.startswith("page error")]
+        assert not errors, f"the head's resizes raised page errors: {errors}"
         page.goto(f"{run.base}/owner/e2e-alpha/settings")
         # At the owner's desktop width (about 1590 px) the form follows the parts' widths (tsk-vasrspg5j681).
         page.set_viewport_size({"width": 1590, "height": 900})
         page.reload()
         expect(page.locator("header .project-links a.header-link", has_text="Actions")).to_be_visible()
+        head_settled(page, None)
         run.shot(page, "project-tabs-links-desktop")
         header_rows(page, "1590 px")
         # Narrowed so they overflow: the fade marks the side with more, the mouse wheel turns the row

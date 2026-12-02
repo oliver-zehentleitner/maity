@@ -638,6 +638,10 @@ def one_line_cases(ns: dict) -> int:
         ("one line: the reason prints each item's top, height and centre",
          wrapped == "not one line: [top, height, centre] [[0, 28, 14.0], [0, 28, 14.0], [40, 28, 54.0]]", wrapped),
         ("one line: equal items pass", one_line(equal) is None, one_line(equal)),
+        # At 960 px or less the 24 px links beside the 22.1 px state and the 26.1 px released mark (its
+        # 3 px border), all centred: three tops, one centre (review A3134).
+        ("one line: the compact links, the state and the released mark, centred, pass",
+         one_line([(0, 24), (0.95, 22.1), (-1.05, 26.1)]) is None, one_line([(0, 24), (0.95, 22.1), (-1.05, 26.1)])),
     ]
     failed = 0
     for name, ok, detail in cases:

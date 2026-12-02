@@ -2310,14 +2310,32 @@ window.Maity = window.Maity || {};
   // the window's resize listener below stays the only one.
   let cueSized = null;
   const cueRows = new Set();
+  // The views' row is fitted in the next frame, not inside the observer's own round: fitViews moves
+  // the block, which changes the row's height, and a size changed there makes the browser report a
+  // ResizeObserver loop (review A3134; js/chat.js does the same). Each row once per frame.
+  const fitLater = new Set();
+  let fitQueued = false;
+  function fitSoon(row) {
+    fitLater.add(row);
+    if (fitQueued) return;
+    fitQueued = true;
+    const later = window.requestAnimationFrame ? (f) => window.requestAnimationFrame(f) : (f) => window.setTimeout(f, 0);
+    later(() => {
+      fitQueued = false;
+      const rows = Array.from(fitLater);
+      fitLater.clear();
+      rows.forEach((row) => { if (row.isConnected !== false) fitViews(row); });
+    });
+  }
   function watchSize(nav) {
     if (typeof window.ResizeObserver !== "function") return;
     if (!cueSized) {
       cueSized = new window.ResizeObserver((entries) => {
         entries.forEach((entry) => {
           if (entry.target.isConnected === false) return;
-          // The project's row of views and block is watched by the same observer (fitViews).
-          if (entry.target.classList.contains("views-row")) fitViews(entry.target);
+          // The project's row of views and block is watched by the same observer (fitViews), a frame
+          // later; the fade only sets a mask, which sizes nothing, so it follows at once.
+          if (entry.target.classList.contains("views-row")) fitSoon(entry.target);
           else updateCue(entry.target);
         });
       });
@@ -2338,8 +2356,8 @@ window.Maity = window.Maity || {};
   // A project's views keep the header's bottom line, whole (tsk-vasrspg5j681): while the views and
   // the block of links and state fit side by side, the block stands at the views' right as before;
   // once they do not, the row gets the class "stacked" and the block a line of its own above the
-  // views (app.css). Neither line wraps: each scrolls. The block is then moved before the views in
-  // the page too, so Tab reaches the rows in the order they are seen (WCAG 2.4.3, as 7c3e9a41 kept
+  // views (app.css). Neither line wraps: each scrolls. The block alone is then moved before the views
+  // in the page too, so Tab reaches the rows in the order they are seen (WCAG 2.4.3, as 7c3e9a41 kept
   // it). The decision compares the parts' natural widths, each from its first item's start to its
   // last one's end, with the row's own width: none of the three changes with the class, the scroll
   // or a squeezed part, so the row cannot swing between the two forms.
@@ -2365,13 +2383,17 @@ window.Maity = window.Maity || {};
     if (!nav || !block || !row.clientWidth) return;
     const stack = naturalSpan(nav) + VIEWS_GAP + naturalSpan(block) > row.clientWidth;
     if (stack === row.classList.contains("stacked")) return;
-    const focused = document.activeElement;
-    const moved = stack ? nav : block;
     row.classList.toggle("stacked", stack);
-    // appendChild moves the one that goes last: the views when stacked, the block beside them.
-    row.appendChild(moved);
-    // A move takes the focus from what it moved; it goes back where it was, the row unscrolled.
-    if (focused && focused !== document.activeElement && moved.contains(focused)) focused.focus({ preventScroll: true });
+    // Only the block moves, never the views: a node moved in the page loses the focus, and a view is
+    // where a keyboard reader most often stands (the views moved before, and Chromium dropped the
+    // focus of Settings, web-e2e on f531edd9). Stacked, the block goes before the views; beside them,
+    // after them.
+    const focused = document.activeElement;
+    if (stack) row.insertBefore(block, nav);
+    else row.appendChild(block);
+    // A link of the block that had the focus gets it back, the row unscrolled. Asked whatever the
+    // document says now: a browser may report the moved node as focused until it fixes the focus up.
+    if (focused && focused !== document.body && block.contains(focused)) focused.focus({ preventScroll: true });
     // The new form scrolls both lines afresh. A view or link that has the focus is brought into sight
     // in its line, rather than the current view: a keyboard reader who went past it keeps their place
     // (review A3133). Only the views without the focus bring the current view into sight.
