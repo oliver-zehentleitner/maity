@@ -259,13 +259,14 @@ def test_an_instance_in_two_projects_counts_once_in_each(world: World) -> None:
         assert instances.active_count(conn, w.in_b) == 1
         b = conn.execute(select(t.membership).where(t.membership.c.id == w.in_b)).one()
         with pytest.raises(ApiError) as refused:  # max_instances 1: no room for another
-            instances.refuse_over_quota(conn, b)
+            instances.refuse_over_instances(conn, b, instances.active_count(conn, b.id))
         assert refused.value.code == "instance_quota"
         conn.execute(
             update(t.membership).where(t.membership.c.id == w.in_b).values(max_instances=2)
         )
         b = conn.execute(select(t.membership).where(t.membership.c.id == w.in_b)).one()
-        instances.refuse_over_quota(conn, b)  # counted once, so one more fits under 2
+        # counted once, so one more fits under 2
+        instances.refuse_over_instances(conn, b, instances.active_count(conn, b.id))
         landing_stats.reset()
         assert landing_stats.compute(conn)["instances"] == 1
     for project in (A, B):
