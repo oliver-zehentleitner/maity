@@ -5,15 +5,19 @@ of anything not named, and the seed, `maity-hub loadtest seed` (hub/context/repl
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import shutil
+import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlsplit
 
+import httpx2 as httpx
 import pytest
 from sqlalchemy import Engine, select
 
@@ -314,3 +318,154 @@ def test_a_seeded_human_makes_the_calls_of_the_scripts(
     client.cookies.set("maity_session", one["session"])
     bell = client.get("/api/v1/me/notifications", params={"limit": 0})
     assert bell.status_code == 200 and bell.json()["next_after"]
+
+
+# --- run.js itself, under node with a stand-in for k6 (tests/k6_stand_in) -------------------------
+
+STAND_IN = Path(__file__).resolve().parent / "k6_stand_in" / "driver.mjs"
+
+
+def run_script(
+    node: str, accounts: Path, url: str, steps: list[dict[str, Any]], **env: str
+) -> dict[str, Any]:
+    """run.js's init and then `steps` (driver.mjs) against `url`; the driver's result."""
+    made = subprocess.run(
+        [node, str(STAND_IN), str(LOADTEST / "run.js"), json.dumps(steps)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env={
+            "PATH": os.environ.get("PATH", ""),
+            "SCENARIO": "mixed",
+            "LOADTEST_TARGETS": url,
+            "LOADTEST_CONFIRMED_TEST_SYSTEM": urlsplit(url).hostname or "",
+            "LOADTEST_ACCOUNTS": str(accounts),
+            "LOADTEST_WAIT": "1",
+            **env,
+        },
+    )
+    assert made.returncode == 0, made.stderr
+    result: dict[str, Any] = json.loads(made.stdout.strip().splitlines()[-1])
+    return result
+
+
+@pytest.fixture
+def node() -> str:
+    found = shutil.which("node")
+    if found is None:
+        pytest.skip("no node on this machine")
+    return found
+
+
+def test_the_script_holds_one_wait_per_credential_and_paces_by_the_seed(
+    node: str, tmp_path: Path
+) -> None:
+    """A wait of a credential that waits already ends the other as superseded (§8.3): with
+    fewer humans than the scale asks for, run.js holds three waits per human, not more, and
+    writes and reads at the plan's rate for the waits it holds."""
+    accounts = tmp_path / "accounts.json"
+    accounts.write_text(json.dumps([{"handle": f"lt-{n}"} for n in range(500)]))
+    options = run_script(node, accounts, "https://test.example", [])["options"]
+    waits = options["scenarios"]["waits"]
+    assert [s["target"] for s in waits["stages"]] == [1500, 1500]  # not 15 000
+    assert options["scenarios"]["writes"]["rate"] == 17  # 670/s for 60 000 waits
+    assert options["scenarios"]["reads"]["rate"] == 25  # 1000/s for 60 000 waits
+    abort = options["thresholds"]["http_req_duration{kind:write}"][1]
+    assert abort == {"threshold": "p(95)<1000", "abortOnFail": True, "delayAbortEval": "720s"}
+
+    many = tmp_path / "many.json"
+    many.write_text(json.dumps([{"handle": f"lt-{n}"} for n in range(20000)]))
+    planned = run_script(node, many, "https://test.example", [])["options"]["scenarios"]
+    assert planned["waits"]["stages"][0]["target"] == 15000  # the scale, as before
+    assert planned["writes"]["rate"] == 168 and planned["reads"]["rate"] == 250
+
+
+def test_the_script_refuses_a_run_past_the_credentials_read_limit(
+    node: str, tmp_path: Path
+) -> None:
+    accounts = tmp_path / "accounts.json"
+    accounts.write_text(json.dumps([{"handle": "lt-0"}]))
+    made = subprocess.run(
+        [node, str(STAND_IN), str(LOADTEST / "run.js"), "[]"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={
+            "PATH": os.environ.get("PATH", ""),
+            "SCENARIO": "mixed",
+            "LOADTEST_TARGETS": "https://test.example",
+            "LOADTEST_CONFIRMED_TEST_SYSTEM": "test.example",
+            "LOADTEST_ACCOUNTS": str(accounts),
+            "LOADTEST_READ_LIMIT": "60",
+        },
+    )
+    assert made.returncode != 0 and "reads a minute per credential" in made.stderr
+
+
+def test_the_scripts_own_requests_pass_on_a_running_hub(
+    node: str, migrated: Engine, tmp_path: Path
+) -> None:
+    """A tiny run of run.js's waiter, write and read against a hub process, as k6 would send
+    them, one at a time: the long-polls of both agents and the bell, a write that wakes the
+    addressed agent's wait, and the reads. Every answer is the one the script expects."""
+    accounts = tmp_path / "accounts.json"
+    humans = [seed.seed_one(migrated, seed.first_free(migrated)) for _ in range(2)]
+    accounts.write_text(json.dumps(humans))
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = int(probe.getsockname()[1])
+    url = f"http://127.0.0.1:{port}"
+    log = tmp_path / "hub.log"
+    env = {
+        **os.environ,
+        "MAITY_DATABASE_URL": migrated.url.render_as_string(hide_password=False),
+        "MAITY_BIND": f"127.0.0.1:{port}",
+        "MAITY_PUBLIC_URL": url,
+        "MAITY_ALLOW_PLAIN_HTTP": "1",
+        "MAITY_WEB_DIR": "",
+        "MAITY_DB_ALLOW_PRIVILEGED": "1",  # the suite's role on PostgreSQL is a superuser
+    }
+    with log.open("wb") as out:
+        process = subprocess.Popen(
+            [sys.executable, "-m", "maity_hub", "serve"], env=env, stdout=out, stderr=out
+        )
+    try:
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and process.poll() is None:
+            try:
+                if httpx.get(f"{url}/api/v1/health", timeout=2).status_code == 200:
+                    break
+            except httpx.TransportError:
+                pass
+            time.sleep(0.1)
+        else:
+            pytest.fail(f"the hub did not come up:\n{log.read_text()[-2000:]}")
+        steps = [
+            # The addressed agent's wait: its cursor, a wait that times out, and one that a
+            # write sent just before it wakes.
+            {"call": "waiter", "iteration": 1, "requests": 3, "write_before_wait": 2},
+            {"call": "waiter", "iteration": 2, "requests": 3},  # the bell
+            {"call": "waiter", "iteration": 0, "requests": 2},  # the writing agent's own wait
+            {"call": "read", "iteration": 0},
+            {"call": "read", "iteration": 1},
+            {"call": "write", "iteration": 1},
+        ]
+        result = run_script(node, accounts, url, steps)
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+    answers = result["answers"]
+    assert [(a["method"], a["status"]) for a in answers if a["status"] not in (200, 201)] == []
+    kinds = [a["tags"].get("kind") for a in answers]
+    assert kinds.count("write") == 2 and kinds.count("read") == 2
+    held = [a for a in answers if a["tags"].get("held") == "yes"]
+    assert len(held) == 2 + 2 + 1  # two event waits, two bell waits, one event wait
+    assert any(a["path"].endswith("/me/notifications") for a in held)
+    metrics = result["metrics"]
+    assert len(metrics.get("wake_up_across_pods", [])) == 1, metrics
+    for name in ("unexpected_answers", "server_errors", "rate_limited", "superseded_waits"):
+        assert metrics.get(name, []) == [], (name, metrics)

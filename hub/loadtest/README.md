@@ -5,9 +5,31 @@ against a hub its operator has not named. `LOADTEST_CONFIRMED_TEST_SYSTEM` names
 host. `maity.team` and every name under it may be production: only `LOADTEST_CONFIRMED_PRODUCTION`
 names one, and `run.js` then reaches it through its one public address, never pod by pod.
 
-**State:** `sign.js`, the target check and the seed are checked by `tests/test_loadtest.py`. `run.js`
-has passed a syntax check only: it has not run under k6 yet. Start with a small run and expect to
-fix it.
+**State:** `sign.js`, the target check and the seed are checked by `tests/test_loadtest.py`. So is
+`run.js` itself, under node with a stand-in for the k6 modules (`tests/k6_stand_in`): its waits,
+writes and reads against a running hub, one at a time, and the options it builds. It has not run
+under k6 yet, so VUs, executors and thresholds are untried. Start with a small run.
+
+**Waits per human:** one wait per agent credential and one bell wait per dashboard session, as the
+hub ends the older of two waits of one key as superseded. A seed smaller than the scale asks for
+(three waits per human) holds three waits per human and no more, and writes and reads at the plan's
+rate for the waits it holds: 500 humans are 1500 waits, 17 writes and 25 reads a second. The first
+line `run.js` logs names what this generator holds. To carry more, seed more humans.
+
+**Settings for a short or local try:** `LOADTEST_RAMP_MINUTES` (10) and `LOADTEST_HOLD_MINUTES` (20)
+set the ramp of the waits and the hold in which writes and reads run; `LOADTEST_WAIT` (55) shortens
+the long-polls; `LOADTEST_READ_LIMIT` (1000) is the hub's reads per credential and minute, and
+`run.js` refuses a plan whose busiest credential would come near it.
+
+**What the summary counts:** `server_errors` (every 5xx), `rate_limited` (every 429; the script then
+sleeps its `Retry-After`), `superseded_waits`, `unexpected_answers`, and `http_req_duration{held:yes}`
+for the long-polls, which answer by their `wait`; p95 and p99 for each trend. `mixed` stops the run
+once the writes' p95 is over 1 s, read from 2 minutes after the writes started. k6 reads that p95
+over all writes so far, not over the last 2 minutes.
+
+**One address:** where the ingress limits requests per client address (`ingress.requestLimit`,
+hub/context/kubernetes.md), one generator is held to that limit, about 100 open connections, long
+before the hub is. Turn it off for the run, or run from more addresses.
 
 ## Run
 
