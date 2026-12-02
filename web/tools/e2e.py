@@ -8509,6 +8509,52 @@ def project_links_step(run: Run, page: Page) -> None:
             print(f"   head rows {name} {size['width']} px: stacked {seen['stacked']}, views and block need"
                   f" {seen['need']:.0f} px of {seen['room']}, tops of tabs/links/views {seen['tabRow'][0]:.0f}"
                   f"/{seen['block'][0]:.0f}/{seen['views'][0]:.0f}", flush=True)
+        # The counts drawn after the head (tsk-v3rn9ekkn1jm; web-e2e on #2372 saw Settings at 324..403 in
+        # a views line at 16..374): on a phone, at Settings, the notifications head that fills the tabs'
+        # counts is held until the head drew without counts and brought Settings into its line, then
+        # answered with a count on Inbox and on Chat, which widen the views. Settings must still stand
+        # inside the line, the same check as above. Every head while the route stands answers the same
+        # counts, so a later one (the long-poll's) cannot take them away before the measure.
+        held: list = []
+        heads = {"hold": True}
+        head_read = re.compile(r"/api/v1/me/notifications\?limit=0$")
+
+        def with_counts(route) -> None:
+            body = route.fetch().json()
+            body["counts"] = {**(body.get("counts") or {}), "inbox": 12, "chat": 3}
+            body["by_project"] = {**(body.get("by_project") or {}),
+                                  "owner/e2e-alpha": {**((body.get("by_project") or {}).get("owner/e2e-alpha") or {}), "inbox": 12, "chat": 3}}
+            route.fulfill(json=body)
+
+        def hold_heads(route) -> None:
+            if heads["hold"]:
+                held.append(route)
+            else:
+                with_counts(route)
+
+        tab_counts = page.locator("header .views-row nav.views a .count")
+        page.route(head_read, hold_heads)
+        try:
+            page.reload()
+            expect(page.locator("header .project-links a.header-link", has_text="Actions")).to_be_visible()
+            head_settled(page, True)
+            assert held, "the notifications head was not asked on the reload, so nothing was held"
+            assert tab_counts.count() == 0, f"a tab count is drawn while the counts read is held: {tab_counts.count()}"
+            header_rows(page, "phone 390 px, the counts read held", True)
+            heads["hold"] = False
+            for route in held:
+                with_counts(route)
+            held.clear()
+            expect(tab_counts.first).to_be_visible()
+            head_settled(page, True)
+            seen = header_rows(page, "phone 390 px, once the held counts are drawn", True)
+            print(f"   head rows with the counts drawn late: current view {seen['current']} in the views' line"
+                  f" {seen['views'][2]:.0f}..{seen['views'][3]:.0f}", flush=True)
+        finally:
+            heads["hold"] = False
+            for route in held:
+                route.continue_()
+            page.unroute(head_read, hold_heads)
         # A view reached with the keyboard keeps its focus and its place in sight when the head switches
         # (reviews A3133, A3134): on Inbox, Tab onto Settings beside the block at 1920 px, then narrow to
         # 1280 and to a phone, where the block goes above and the views scroll; Settings, not Inbox,

@@ -763,6 +763,92 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && seen.byHand.join() === "views-row stacked,0",
       "header: the current view at the views' end stays in sight when counts widen the views after it was shown, in the same form; a line scrolled by hand stays put " + JSON.stringify(seen));
   }
+  // The same through the page's own path (web-e2e on #2372, tsk-v3rn9ekkn1jm): no counts read yet, the
+  // counts read held back, Settings drawn on a phone. The head draws without counts and brings Settings,
+  // the last view, into its stacked line; then the read answers, renderCounts (as countsRead.then calls
+  // it) gives Inbox and Chat their counts, and Settings must still stand inside the line. The shim lays
+  // the head's views row out as a 390 px browser would: the line at 16..374, each view 20 px of padding
+  // and 8 px a character, 4 px apart, a count 6 px of margin and 8 px a digit, scrollLeft kept within
+  // the line; the block's parts 80 px each, far to the right, so the row stacks.
+  {
+    const LEFT = 16, RIGHT = 374, ROOM = RIGHT - LEFT;
+    const rowOf = (el) => { for (let x = el; x; x = x.parentNode) if (x.classList && x.classList.contains("views-row")) return x; return null; };
+    const isViews = (el) => el.tagName === "NAV" && el.classList.contains("views") && !!rowOf(el);
+    const width = (a) => {
+      const count = a.childNodes.find((c) => c.nodeType === 1 && c.classList.contains("count"));
+      const label = a.textContent.length - (count ? count.textContent.length : 0);
+      return 20 + 8 * label + (count ? 6 + 8 * count.textContent.length : 0);
+    };
+    const tabsOf = (nav) => nav.childNodes.filter((c) => c.nodeType === 1);
+    const content = (nav) => tabsOf(nav).reduce((n, a, i) => n + width(a) + (i ? 4 : 0), 0);
+    const scrolled = new WeakMap();
+    const placed = new WeakMap();
+    let nextPart = 0;
+    const box = (left, w) => ({ left, right: left + w, top: 0, bottom: 30, width: w, height: 30 });
+    const none = { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
+    const layout = {
+      clientWidth: { configurable: true, get() { return this.classList.contains("views-row") || isViews(this) ? ROOM : undefined; } },
+      scrollWidth: { configurable: true, get() { return isViews(this) ? Math.max(ROOM, content(this)) : undefined; } },
+      scrollLeft: {
+        configurable: true,
+        get() { return scrolled.has(this) ? scrolled.get(this) : isViews(this) ? 0 : undefined; },
+        set(v) { scrolled.set(this, isViews(this) ? Math.max(0, Math.min(v, content(this) - ROOM)) : v); },
+      },
+      getBoundingClientRect: {
+        configurable: true, writable: true,
+        value: function () {
+          if (this.classList.contains("views-row") || isViews(this)) return box(LEFT, ROOM);
+          const nav = this.parentNode;
+          if (nav && nav.nodeType === 1 && isViews(nav)) {
+            const tabs = tabsOf(nav);
+            const at = tabs.slice(0, tabs.indexOf(this)).reduce((n, a) => n + width(a) + 4, 0);
+            return box(LEFT + at - nav.scrollLeft, width(this));
+          }
+          if (this.classList.contains("project-links")) return none;
+          const block = rowOf(this) && rowOf(this).querySelector(".project-state");
+          if (block && block !== this && block.contains(this)) {
+            if (!placed.has(this)) placed.set(this, nextPart++);
+            return box(2000 + placed.get(this) * 86, 80);
+          }
+          return none;
+        },
+      },
+    };
+    const kept = {};
+    Object.keys(layout).forEach((k) => { kept[k] = Object.getOwnPropertyDescriptor(El.prototype, k); Object.defineProperty(El.prototype, k, layout[k]); });
+    const ncGet = win.Maity.api.get;
+    const ncCounts = win.Maity.notify.state.counts;
+    let ncRelease = null;
+    const seen = {};
+    const settingsNow = () => {
+      const nav = header.querySelector(".views-row nav.views");
+      const cur = nav && nav.querySelector('[aria-current="page"]');
+      const b = cur ? cur.getBoundingClientRect() : null;
+      return { label: cur ? cur.textContent : null, last: !!cur && tabsOf(nav).indexOf(cur) === tabsOf(nav).length - 1,
+        box: b ? [b.left, b.right] : null, inSight: !!b && b.left >= LEFT - 1 && b.right <= RIGHT + 1,
+        scrollLeft: nav ? nav.scrollLeft : null, counts: nav ? nav.querySelectorAll(".count").length : -1,
+        stacked: !!header.querySelector(".views-row.stacked") };
+    };
+    try {
+      win.Maity.notify.state.counts = null;
+      win.Maity.api.get = (p, ...rest) => (p.startsWith("/me/notifications?limit=0")
+        ? new Promise((resolve, reject) => { ncRelease = () => ncGet(p, ...rest).then(resolve, reject); }) : ncGet(p, ...rest));
+      await go("#/maintainer/maity/settings"); for (let k = 0; k < 6; k++) await tick();
+      seen.drawn = settingsNow();
+      seen.held = !!ncRelease;
+      if (ncRelease) ncRelease();
+      for (let k = 0; k < 6; k++) await tick();
+      seen.counted = settingsNow();
+    } finally {
+      win.Maity.api.get = ncGet;
+      if (!win.Maity.notify.state.counts) win.Maity.notify.state.counts = ncCounts;
+      Object.keys(layout).forEach((k) => { if (kept[k]) Object.defineProperty(El.prototype, k, kept[k]); else delete El.prototype[k]; });
+    }
+    expect(seen.held && seen.drawn.label === "Settings" && seen.drawn.last && seen.drawn.stacked && seen.drawn.counts === 0
+      && seen.drawn.scrollLeft > 0 && seen.drawn.inSight
+      && seen.counted.counts > 0 && seen.counted.stacked && seen.counted.inSight,
+      "header: on a phone the current view brought into sight before the counts were read stays in sight once renderCounts draws them " + JSON.stringify(seen));
+  }
   // Project tabs (tsk-p6aye59z0k7g, docs/api.md §5.1 "Start tabs"): this browser's own, per viewer;
   // the account's list only seeds a browser that has none.
   {
