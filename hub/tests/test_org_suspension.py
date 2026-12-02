@@ -363,7 +363,7 @@ def test_a_suspension_archives_its_projects_before_it_touches_an_invitees_row(
 ) -> None:
     """The order project work takes, project before human (hub/context/reports.md): the
     withdrawal writes the invitee's account record, which locks their human row, so it comes
-    after the archive loop has locked the organisation's projects (review A3058, S188). Before,
+    after the archive loop has locked the organisation's projects. Before,
     an invitation by handle to the same person in one of its projects (the project, then the
     person's row) could deadlock with it."""
     from tests.test_moderation import transactions

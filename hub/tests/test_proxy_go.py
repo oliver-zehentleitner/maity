@@ -255,7 +255,7 @@ def test_a_go_opens_exactly_one_call_and_records_it(
 
 
 def test_one_key_and_body_on_two_goes_runs_both(owner: flow.Human, proxy: Proxy) -> None:
-    """§1.5: the key is kept apart per `Maity-On-Request`, so the second go is spent (S189)."""
+    """§1.5: the key is kept apart per `Maity-On-Request`, so the second go is spent."""
     goes = [_go(owner, proxy, method="POST", path=TICKER, query=None, body=ITEM) for _ in range(2)]
     key = "one-key-for-two-goes"
     first, second = (

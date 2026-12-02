@@ -436,7 +436,7 @@ place that has to be kept in step. No migration is needed.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** security round 5, finding S188, and its card tsk-syysxtjgfqma; `docs/api.md` §6.26 "Suspended", §16.8; `moderation.suspend_org`, `org_invitations.settle`
+**Source:** card tsk-syysxtjgfqma, hardening from the security rounds; `docs/api.md` §6.26 "Suspended", §16.8; `moderation.suspend_org`, `org_invitations.settle`
 **See:** orgs.md#an-organisations-suspension-is-a-hold-on-the-organisation-in-the-table-of-holds — b0e24313-9d64-473d-bcd3-d8a73b1524ce — as of 2026-11-29
 **See:** orgs.md#a-go-on-an-organisations-invitation-to-a-suspended-account-is-refused-and-leaves-the-request-open — f0597e82-f3ee-4d9a-9fde-b207f65821c0 — as of 2026-11-29
 **Revisit when:** a lifted suspension should give the owners back what it withdrew, or invitations get a closing path that holds no organisation lock
@@ -451,11 +451,11 @@ anyway (one opened before this rule, or by a future path). The withdrawal runs a
 archive loop: it writes the invitee's account record, which locks their human row, and
 project work takes the project before the human (reports.md, the suspension's lock order), so
 an invitation by handle to the same person in one of the organisation's projects could
-otherwise deadlock with the suspension (review A3058, from the code path; no PostgreSQL run).
+otherwise deadlock with the suspension (found in review from the code path; no PostgreSQL run).
 
 **Reason:** an invitation that survived a suspension let a `go` after it add a member, and an
 `owner` with seats in every project of the organisation, to an organisation a moderator had
-stopped (S188). Withdrawing at the suspension is what the card asked for and matches the open
+stopped. Withdrawing at the suspension is what the card asked for and matches the open
 transfers into the organisation, which the suspension withdraws too; "lifting restores nothing
 by itself" (§16.8) then also covers invitations, so the owners send again what they still want.
 The decision and the refusal's shape are confirmed by the card; why withdrawing beats keeping

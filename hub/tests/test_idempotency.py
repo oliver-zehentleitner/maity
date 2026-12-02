@@ -319,7 +319,7 @@ def test_an_old_name_of_the_project_replays_the_same_call(
 
 
 def test_a_served_member_or_a_go_scopes_the_key_within_the_stored_callers_length() -> None:
-    """S189: one scope per served membership and `Maity-On-Request`, the credential's own
+    """One scope per served membership and `Maity-On-Request`, the credential's own
     without either, and every one fits `idempotency_key.caller`, the longest credential id's
     (a runner's) included."""
     from dataclasses import replace

@@ -108,7 +108,7 @@ required argument, and the test makes a new type a deliberate choice.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** security round 5, finding S189 (card tsk-8t9gdtv7v1rw, 2026-11-29), whose done-when asks that one bridge with one key runs the call for two served members
+**Source:** card tsk-8t9gdtv7v1rw, hardening from the security rounds, 2026-11-29, whose done-when asks that one bridge with one key runs the call for two served members
 **Revisit when:** the `idempotency_key` table is migrated (its `caller` column widened, or a scope column added), or `Maity-For` or `Maity-On-Request` changes what a call acts for
 **See:** idempotency.md#a-key-replays-only-the-call-it-was-first-used-for-method-route-resource-and-body — be28183d-90cd-4acd-b043-59819643f89d — as of 2026-11-29
 
@@ -123,7 +123,7 @@ leaves at least 22 hex digits of the hash under the longest credential id.
 A call with neither header keeps the bare credential id, so keys stored
 before stay valid.
 
-The transition (review A3057, P2): a bridge's write stored before the
+The transition, raised in review: a bridge's write stored before the
 scope sits under the bare credential id, so after the upgrade its retry
 with the same key and `Maity-For` would find nothing under the scoped
 caller and run a second time. A scoped call that finds nothing under its

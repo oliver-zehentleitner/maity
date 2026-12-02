@@ -457,7 +457,7 @@ def test_a_carried_upload_through_a_live_connection_is_written(
 def test_one_key_and_body_for_two_served_agents_runs_both(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
-    """§1.5: the key is the bridge's credential's, kept apart per served member (S189)."""
+    """§1.5: the key is the bridge's credential's, kept apart per served member."""
     project = _project(migrated)
     first = factory.agent(migrated, project, owner.id, "coder")
     second = factory.agent(migrated, project, owner.id, "coder")
@@ -510,7 +510,7 @@ def test_a_retry_across_the_upgrade_of_a_key_stored_without_the_scope(
 ) -> None:
     """§1.5: a bridge's write stored before the served-member scope, retried with the same key
     after the upgrade, neither runs again nor shows the stored call while the key is held; once
-    it expired the retry is a call of its own (review A3057 P2)."""
+    it expired the retry is a call of its own."""
     served, bridge, _ = _pair(migrated, owner)
     client = make_client()
     body = {"kind": "message", "type": "notice", "to": "all", "body": "before the upgrade"}
