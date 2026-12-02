@@ -192,6 +192,11 @@ def test_a_refusal_names_what_is_allowed(
 ) -> None:
     err = refused(["gh", "pr", "view", "https://github.com/other/repo/pull/1"], capsys)
     assert "maity gh pr create --title" in err and "maity gh pr view" in err
+    assert "maity gh pr list [--limit <n, at most 1000>] [--json]" in err
+    with pytest.raises(SystemExit):
+        cli.main(["gh", "--help"])
+    shown = " ".join(capsys.readouterr().out.split())  # argparse wraps the description
+    assert "maity gh pr list [--limit <n, at most 1000>] [--json]" in shown
 
 
 @pytest.mark.parametrize("name", ["base", "head"])
@@ -472,6 +477,203 @@ def test_view_without_a_selector_names_the_current_branch(placed: dict[str, Any]
     assert cli.main(["gh", "pr", "view"]) == 0
     call = ran(placed)
     assert call is not None and call["argv"][-2:] == ["--", BRANCH]
+
+
+# `pr list` (tsk-m7vpf3b3zfss): the open pull requests of the pinned repository, four fields.
+SHA256 = "ab" * 32
+LISTED = [
+    {"number": 2359, "headRefOid": "a" * 40, "headRefName": "agent-g/one",
+     "isCrossRepository": False},
+    {"number": 2301, "headRefOid": SHA256, "headRefName": "fork-branch",
+     "isCrossRepository": True},
+]  # fmt: skip
+
+
+def list_gh(placed: dict[str, Any], answer: Any, code: int = 0, err: str = "") -> None:
+    """A gh that writes down its argv like the fixture's and answers `answer` (JSON unless a
+    str is given), with `err` on stderr and exit `code`."""
+    out = answer if isinstance(answer, str) else json.dumps(answer)
+    log = str(placed["log"])
+    Path(placed["gh"]).write_text(
+        f"#!{sys.executable}\nimport json, os, sys\n"
+        f"json.dump({{'argv': sys.argv[1:], 'cwd': os.getcwd()}}, open({log!r}, 'w'))\n"
+        f"sys.stdout.write({out!r})\nsys.stderr.write({err!r})\nsys.exit({code})\n"
+    )
+
+
+@runs_gh
+@pytest.mark.parametrize(
+    ("limit", "asked"),
+    [([], 201), (["--limit", "1"], 2), (["--limit=1000"], 1001), (["--limit", "37"], 38)],
+)
+def test_list_asks_gh_for_the_pinned_repositorys_open_pull_requests_and_one_more(
+    placed: dict[str, Any], limit: list[str], asked: int
+) -> None:
+    list_gh(placed, [])
+    assert cli.main(["gh", "pr", "list", *limit]) == 0
+    call = ran(placed)
+    assert call is not None
+    assert call["argv"] == ["pr", "list", f"--repo={REPOSITORY}", "--state=open",
+                            f"--limit={asked}",
+                            "--json=number,headRefOid,headRefName,isCrossRepository"]  # fmt: skip
+    assert Path(call["cwd"]).resolve() != placed["clone"].resolve()
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--repo", "other/repo"],
+        ["-R", "other/repo"],
+        ["--state", "closed"],
+        ["--state=all"],
+        ["--search", "is:merged"],
+        ["--author", "x"],
+        ["--label", "x"],
+        ["--json=number,files"],
+        ["--json", "number"],
+        ["--lim", "5"],  # no abbreviations
+        ["--js"],
+        ["--limit", "0"],
+        ["--limit", "1001"],
+        ["--limit", "ten"],
+        ["--limit", "+5"],
+        ["--limit", "-1"],
+        ["--limit", ""],
+        ["--limit", "1e3"],
+        ["7"],  # no selector
+    ],
+)
+def test_list_takes_only_its_shape(
+    placed: dict[str, Any], argv: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    refused(["gh", "pr", "list", *argv], capsys)
+    assert ran(placed) is None
+
+
+def test_list_without_a_pull_requests_record_is_refused(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    placed["record"].write_text("")
+    err = refused(["gh", "pr", "list"], capsys)
+    assert "pull_requests = true" in err and ran(placed) is None
+
+
+@runs_gh
+def test_list_prints_a_line_a_pull_request_in_gh_s_order(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The line tools/overlap.sh builds and checks: `<number> <sha> <true|false> <branch>`."""
+    list_gh(placed, LISTED, err="a warning\x1b[2J\n")
+    assert cli.main(["gh", "pr", "list"]) == 0
+    seen = capsys.readouterr()
+    assert seen.out == (f"2359 {'a' * 40} false agent-g/one\n" f"2301 {SHA256} true fork-branch\n")
+    assert "\x1b" not in seen.err and "a warning" in seen.err
+
+
+@runs_gh
+def test_list_json_prints_the_four_fields(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    list_gh(placed, [{**LISTED[0]}, {**LISTED[1]}])
+    assert cli.main(["gh", "pr", "list", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == LISTED
+    list_gh(placed, [])
+    assert cli.main(["gh", "pr", "list", "--json"]) == 0
+    assert capsys.readouterr().out == "[]\n"
+
+
+def entry(**fields: Any) -> dict[str, Any]:
+    return {**LISTED[0], **fields}
+
+
+@runs_gh
+@pytest.mark.parametrize(
+    "answer",
+    [
+        [entry(headRefName="a b")],  # a space
+        [entry(headRefName="agent\x1b[2J")],  # a control character
+        [entry(headRefName="line\nbreak")],
+        [entry(headRefName="")],
+        [entry(headRefName="-R")],
+        [entry(headRefName=None)],
+        [entry(number=0)],
+        [entry(number=-3)],
+        [entry(number="2359")],
+        [entry(number=True)],
+        [entry(number=2359.0)],
+        [entry(headRefOid="A" * 40)],  # uppercase
+        [entry(headRefOid="a" * 39)],
+        [entry(headRefOid="a" * 41)],
+        [entry(headRefOid=None)],
+        [entry(isCrossRepository="false")],  # a bool given as a string
+        [entry(isCrossRepository=0)],
+        [entry(isCrossRepository=None)],
+        [{**LISTED[0], "title": "x"}],  # an extra key
+        [{k: v for k, v in LISTED[0].items() if k != "isCrossRepository"}],  # a missing key
+        [LISTED[0], "2301"],
+        [LISTED[0], None],
+        [LISTED[0], LISTED[1], entry(headRefName="again")],  # a number twice
+        {"number": 2359},  # not a list
+        {"pullRequests": LISTED},
+        "null",
+        "not json",
+        "",
+        json.dumps(LISTED)[:-5],  # cut off
+        '[{"number": 1, "number": 2, "headRefOid": "' + "a" * 40 + '",'
+        ' "headRefName": "x", "isCrossRepository": false}]',  # a key twice
+    ],
+)
+def test_list_refuses_an_answer_it_cannot_check_with_nothing_on_stdout(
+    placed: dict[str, Any], answer: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    list_gh(placed, [LISTED[1], *answer] if isinstance(answer, list) else answer)
+    err = refused(["gh", "pr", "list"], capsys)
+    assert "nothing listed" in err
+    list_gh(placed, [LISTED[1], *answer] if isinstance(answer, list) else answer)
+    assert cli.main(["gh", "pr", "list", "--json"]) == cli.EXIT_REFUSED
+    assert capsys.readouterr().out == ""
+
+
+@runs_gh
+def test_list_passes_a_failed_gh_through_with_nothing_on_stdout(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    list_gh(placed, json.dumps(LISTED), code=1, err="HTTP 502: Bad Gateway\n")
+    assert cli.main(["gh", "pr", "list"]) == 1
+    seen = capsys.readouterr()
+    assert seen.out == ""
+    assert "HTTP 502" in seen.err and "nothing listed" in seen.err
+
+
+@runs_gh
+def test_more_open_than_the_limit_lists_nothing(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """gh is asked for one more than the limit: an answer of limit + 1 is cut, so maity lists
+    none of it rather than a part that reads as all."""
+    many = [entry(number=n, headRefName=f"b{n}") for n in range(1, 4)]
+    list_gh(placed, many)
+    assert cli.main(["gh", "pr", "list", "--limit", "2"]) == 1
+    seen = capsys.readouterr()
+    assert seen.out == ""
+    assert seen.err == (
+        "maity: more than 2 open pull requests; nothing listed (--limit, at most 1000)\n"
+    )
+    assert cli.main(["gh", "pr", "list", "--limit", "2", "--json"]) == 1
+    assert capsys.readouterr().out == ""
+    assert cli.main(["gh", "pr", "list", "--limit", "3"]) == 0
+    assert capsys.readouterr().out.splitlines() == [f"{n} {'a' * 40} false b{n}" for n in (1, 2, 3)]
+
+
+def test_open_prs_checks_every_entry() -> None:
+    assert ghpr.open_prs(json.dumps(LISTED).encode()) == LISTED
+    assert ghpr.open_prs(b"[]") == []
+    with pytest.raises(ghpr.Refused, match="twice"):
+        ghpr.open_prs(json.dumps([LISTED[0], LISTED[0]]).encode())
+    with pytest.raises(ghpr.Refused, match="not a list"):
+        ghpr.open_prs(b'{"number": 1}')
+    with pytest.raises(ghpr.Refused, match="not JSON"):
+        ghpr.open_prs(b"[" * 100000)
 
 
 def test_a_detached_head_without_head_is_refused(
@@ -1589,6 +1791,10 @@ def test_create_and_view_need_no_lead_record_and_no_role(
 
     monkeypatch.setattr(cli, "_hub_role", no_read)
     assert cli.main(["gh", "pr", "view", "7"]) == 0
+    # tsk-m7vpf3b3zfss: `pr list` reads no more than `pr view`, so it is not a lead command.
+    assert ("pr", "list") not in ghpr.LEAD_COMMANDS
+    Path(placed["gh"]).write_text(f"#!{sys.executable}\nprint('[]')\n")
+    assert cli.main(["gh", "pr", "list"]) == 0
 
 
 def test_the_role_is_never_read_for_an_agent_served_with_for(

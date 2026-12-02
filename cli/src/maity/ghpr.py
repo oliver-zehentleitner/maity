@@ -67,7 +67,8 @@ WALKS = inclone.WALKS
 ALLOWED = (
     "maity gh pr create --title <title> (--body <text> | --body-file <file in this clone or"
     " the scratch>) [--base <branch>] [--head <branch>] [--draft]; "
-    "maity gh pr view [<number> | <branch>] [--json <fields>] [--comments]; for a placed lead"
+    "maity gh pr view [<number> | <branch>] [--json <fields>] [--comments]; "
+    "maity gh pr list [--limit <n, at most 1000>] [--json]; for a placed lead"
     " (a manager, with lead = true in the grant): "
     "maity gh pr merge <number> --match-head-commit <sha> --subject <text> (--body <text> |"
     " --body-file <file>); "
@@ -101,6 +102,15 @@ RUN_FIELDS = (
 # check (`ci-ok`) is read as a job of the head's own run (context/process.md, the CI watcher).
 RUN_VIEW_FIELDS = ("databaseId", "name", "status", "conclusion", "headSha", "event", "jobs")
 LOG_TAIL = 400  # lines of `run view --log-failed` maity prints, the last ones
+# What `pr list` asks gh for and prints, nothing else (tsk-m7vpf3b3zfss): the open pull requests
+# of the pinned repository, a line each as `<number> <headRefOid> <true|false> <headRefName>`,
+# the line tools/overlap.sh builds and checks. `pr view <n> --json <fields>` already reads any
+# one pull request; the list adds no field and no other state (cli/context/runner.md 9f43804d).
+LIST_FIELDS = ("number", "headRefOid", "headRefName", "isCrossRepository")
+LIST_DEFAULT = 200
+LIST_MAX = 1000
+LIMIT = re.compile(r"[1-9][0-9]{0,3}")
+HEAD_OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")  # a SHA-1 or a SHA-256 repository's commit
 # Whole lines a lead's merge or edit body loses: the attribution trailers and the generated-with
 # footer a harness appends. Only a line that is wholly one of these; text inside a line stays.
 FOOTER = (
@@ -141,6 +151,20 @@ def parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:  # type:
     view.add_argument("selector", nargs="?", help="its number or head branch (the current one)")
     view.add_argument("--json", dest="json_fields", help="comma-separated fields, as gh's --json")
     view.add_argument("--comments", action="store_true", help="with its comments")
+    listed = pr_sub.add_parser(
+        "list",
+        help="the open pull requests: number, head commit, fork or not, head branch",
+        allow_abbrev=False,
+    )
+    listed.add_argument(
+        "--limit",
+        type=_limit,
+        default=LIST_DEFAULT,
+        help=f"at most this many (default {LIST_DEFAULT}, at most {LIST_MAX}); with more open, "
+        "nothing is listed",
+    )
+    listed.add_argument("--json", dest="as_json", action="store_true",
+                        help="the same four fields as a JSON array")  # fmt: skip
     lead = " (a placed lead: a manager, with lead = true in the grant)"
     merge = pr_sub.add_parser("merge", help="squash-merge a pull request" + lead,
                               allow_abbrev=False)  # fmt: skip
@@ -175,6 +199,13 @@ def parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:  # type:
     shown.add_argument("--log-failed", action="store_true",
                        help=f"the failed steps' log, its last {LOG_TAIL} lines")  # fmt: skip
     return gh
+
+
+def _limit(value: str) -> int:
+    """`pr list --limit`: digits only, 1 to LIST_MAX; argparse refuses anything else."""
+    if not LIMIT.fullmatch(value) or int(value) > LIST_MAX:
+        raise argparse.ArgumentTypeError(f"{value!r}: a whole number from 1 to {LIST_MAX}")
+    return int(value)
 
 
 def _body_options(command: argparse.ArgumentParser) -> None:
@@ -453,6 +484,9 @@ def command(
         return _edit_command(args, root, repository, gh, opened)
     if args.gh_command == "ready":
         return [*argv, "--", _selector(args, root)], None, None
+    if args.gh_command == "list":  # one more than the limit: more open than that refuses
+        return [*argv, "--state=open", f"--limit={args.limit + 1}",
+                f"--json={','.join(LIST_FIELDS)}"], None, None  # fmt: skip
     if args.gh_command == "create":
         argv.append(f"--title={args.title}")
         stdin = _body(args, root, opened)
@@ -726,6 +760,8 @@ def run(args: argparse.Namespace, role_of: RoleOf | None = None) -> int:
             check=False,
             capture_output=True,
         )
+    if args.gh_group == "pr" and args.gh_command == "list":
+        return _listed(done, args.limit, args.as_json)
     # Every answer of gh is printed cleaned (review A1721 of #2054): a confirmation can echo a
     # title or a branch someone else wrote, on either stream.
     if edited is not None and done.returncode == 0:  # one line, also when gh printed nothing
@@ -739,6 +775,80 @@ def run(args: argparse.Namespace, role_of: RoleOf | None = None) -> int:
         sys.stderr.write(_clean(done.stderr))
         sys.stderr.flush()
     return done.returncode
+
+
+def _listed(done: subprocess.CompletedProcess[bytes], limit: int, as_json: bool) -> int:
+    """`pr list`'s output from gh's answer, all or nothing: a failed gh, an answer that is not
+    the list `open_prs` takes, or more than `limit` pull requests (gh was asked for one more)
+    print nothing on stdout. The fields are checked, so they print as they came."""
+    if done.stderr:
+        sys.stderr.write(_clean(done.stderr))
+    if done.returncode != 0:
+        sys.stderr.write("maity: gh could not list the open pull requests; nothing listed\n")
+        return done.returncode
+    prs = open_prs(done.stdout)
+    if len(prs) > limit:
+        sys.stderr.write(
+            f"maity: more than {limit} open pull requests; nothing listed "
+            f"(--limit, at most {LIST_MAX})\n"
+        )
+        return 1
+    if as_json:
+        out = json.dumps(prs) + "\n"
+    else:
+        out = "".join(
+            f"{pr['number']} {pr['headRefOid']} {'true' if pr['isCrossRepository'] else 'false'}"
+            f" {pr['headRefName']}\n"
+            for pr in prs
+        )
+    sys.stdout.write(out)
+    sys.stdout.flush()
+    return 0
+
+
+def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """A JSON object whose keys are each named once; a repeated key is not gh's answer."""
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("a key named twice")
+    return obj
+
+
+def open_prs(answer: bytes) -> list[dict[str, Any]]:
+    """gh's `pr list --json=<LIST_FIELDS>` answer, checked whole: a JSON list of objects with
+    exactly LIST_FIELDS, the number a pull request's (NUMBER) and none twice, the head commit
+    40 or 64 lowercase hex characters, the fork flag a real bool and the head branch a branch
+    name (SELECTOR: no space, no control character). Refused otherwise (fail closed); the
+    objects come back in gh's order, their fields in LIST_FIELDS'."""
+
+    def refuse(why: str) -> Refused:
+        return Refused(f"gh's list of open pull requests {why}; nothing listed")
+
+    try:
+        prs = json.loads(answer, object_pairs_hook=_unique)
+    except (ValueError, RecursionError):
+        raise refuse("is not JSON gh gives") from None
+    if not isinstance(prs, list):
+        raise refuse("is not a list")
+    checked: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    for pr in prs:
+        if not isinstance(pr, dict) or set(pr) != set(LIST_FIELDS):
+            raise refuse(f"holds an entry without exactly the fields {', '.join(LIST_FIELDS)}")
+        number, oid, name, fork = (pr[field] for field in LIST_FIELDS)
+        if type(number) is not int or not NUMBER.fullmatch(str(number)):
+            raise refuse("holds a number that is not a pull request's")
+        if not isinstance(oid, str) or not HEAD_OID.fullmatch(oid):
+            raise refuse(f"holds a head commit of pull request {number} that is not a full sha")
+        if type(fork) is not bool:
+            raise refuse(f"holds a fork flag of pull request {number} that is not true or false")
+        if not isinstance(name, str) or not SELECTOR.fullmatch(name):
+            raise refuse(f"holds a head branch of pull request {number} that is not a branch name")
+        if number in seen:
+            raise refuse(f"names pull request {number} twice")
+        seen.add(number)
+        checked.append({field: pr[field] for field in LIST_FIELDS})
+    return checked
 
 
 # What the merge reads first (the lead's ruling on review A1804 of #2054): GitHub's own
