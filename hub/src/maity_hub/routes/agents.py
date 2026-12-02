@@ -208,7 +208,7 @@ def patch_agent(
         if "handle" in given:
             if body.handle is None:  # as in `PATCH /me`: null renames nothing
                 raise invalid({"handle": "required"})
-            alias_limit = limits.aliases(conn, settings_of(request))
+            alias_limit = limits.bounded(conn, settings_of(request), limits.ALIASES)
             done = handles.rename(
                 conn, agent_id, caller.principal_id, body.handle, alias_limit=alias_limit
             )
