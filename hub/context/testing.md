@@ -660,10 +660,19 @@ the reset, never after it. With no read running the cost is one
 `threading.enumerate()` per test.
 
 The reproduction: a temporary test before the target whose patched `frame_of`
-returns only once the next test's setup has set its still clock, so always after
-`forget_frame()`. The pair is red on main every run and green with the join. It
-is not kept in the suite, since it depends on the order of two tests, which
-xdist does not keep.
+returns once the next test's setup has set its still clock, or at the latest
+after its own deadline of 3 s from the read's start. On main the setup resets the
+frame and then sets the clock, so the read returns after `forget_frame()`, its
+frame leaks, and the target fails every run. With the join, setup cannot reach
+the clock assignment while it is joining, so the deadline releases the read: the
+setup waits about 3 s in the join, the frame lands before the reset, and the pair
+passes. A read that never ends fails setup at the join's assertion after 15 s
+instead of leaking. The reproduction is not kept in the suite, since it depends
+on the order of two tests, which xdist does not keep.
+
+The MariaDB failure on run 46821921661 is consistent with this mechanism; that
+job did not capture the order of the threads, so a read outliving the test before
+it is an inference, not a proven cause.
 
 **Reason:** maintenance.py has no bug: in production nothing calls
 `forget_frame()`, and a read that finishes late is meant to keep its frame. The
