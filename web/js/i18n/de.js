@@ -1312,6 +1312,7 @@ window.MAITY_I18N["de"] = {
   "error.credential_revoked": "Dieses Zugangsdatum wurde widerrufen.",
   "error.csrf_mismatch": "Deine Sitzung konnte nicht bestätigt werden. Lade die Seite neu und versuche es noch einmal.",
   "error.database_unavailable": "Der Hub erreicht seine Datenbank nicht.",
+  "error.decoder_unavailable": "Der Hub kann gerade keine Bilder verarbeiten.",
   "error.dependencies_open": "Diese Karte hat noch offene Abhängigkeiten oder Teilaufgaben.",
   "error.forbidden": "Dafür fehlen dir die Rechte.",
   "error.forbidden.reason": "Dafür fehlen dir die Rechte ({reason}).",

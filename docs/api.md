@@ -312,6 +312,7 @@ always encodes.
 | 503 | `ktw_unavailable` | the root `.keep-the-why` of the Keep the Why family could not be read (§11.3); `details.reason`, `details.last` holds the last good answer if any; a family member's own failure is reported on that member, not as this error. For the views' reads (§11.5) also the export or bodies file asked for could not be read, with that member's reason, `repository_moved` or `bodies_url_invalid` |
 | 503 | `database_unavailable` | the database cannot be reached, or no pooled connection to it came free in time (`/health`, and any call that needs it); `Retry-After` is set, the same for both causes; `details` is `{}`, the message carries no driver text |
 | 503 | `upload_expired` | an attachment upload whose write and row took longer than the hub allows (§8.7); nothing was stored, the attempt counted against the upload rate, and it may be sent again |
+| 503 | `decoder_unavailable` | the hub cannot decode images on its host: the operating system refused the restriction its image decoder runs under, so it decodes none (an avatar upload, §6.10; an attachment's image, §8.7). Not the image's fault: nothing was stored and nothing counted against the avatar's change limit or the upload rate; `details` is `{}`, no `Retry-After`, since sending it again does not help until the operator changes the host; the hub's log says why |
 | 503 | `schema_outdated` | the database is not at the migration head (`/health`); `details.revision`, `details.head` |
 
 ### 1.4 Pagination
@@ -11871,6 +11872,12 @@ the effective picture — an upload, a delete, a moderation reset
 (§16.8), a forge refresh that changes the image, and a motif chosen or
 cleared while it shows — drops the kept sizes with the image they were
 made from; a motif's sizes stay with the motif.
+Where the hub cannot decode images on its host (`decoder_unavailable`,
+§1.3), a size it has not kept yet is served as the stored image itself,
+256 pixels, with that image's `ETag` and `Cache-Control: private,
+no-cache` at either address: no cache keeps it as that size, and once
+the hub decodes again the next request gets the size scaled. Nothing is
+kept for it, and the read is not refused.
 
 **An agent's motif.** The hub ships a set of pictures an agent may show
 instead of an upload. `GET /avatars/motifs` lists them for a caller with
@@ -12044,7 +12051,9 @@ does not name the sniffed type), `too_large` (over 1 MiB), `dimensions`
 decoded size that differs from the header) and `undecodable` (the bytes
 do not decode, a text chunk over its cap, or a decode over its time or
 memory budget); `rate_limited` (the per-avatar limit, or no free decode
-slot); `forbidden` for a runner credential; `not_found` on
+slot); `503 decoder_unavailable` where the hub cannot decode images on
+its host (§1.3), which counts nothing against the per-avatar limit;
+`forbidden` for a runner credential; `not_found` on
 `/agents/{id}/avatar` for a profile the caller does not own; `PUT` and
 `DELETE`: `csrf_mismatch` for a cookie call without a matching token.
 
@@ -18633,7 +18642,8 @@ the body is read. At most 30
 uploads and 100 MiB per membership in 10 minutes; beyond either the call
 is `rate_limited` with `Retry-After` and stores nothing. A call that
 finds every decode slot taken is `rate_limited` as for an avatar, and
-counts against nothing. An image that was decoded counts against the
+counts against nothing; so does an image the hub cannot decode on its
+host (`decoder_unavailable`). An image that was decoded counts against the
 upload rate, also when the decoder refuses it or it is then refused for
 its room. A replay (§1.5) counts against nothing.
 
@@ -18666,7 +18676,10 @@ decoded size that differs from the header) and `undecodable` (an image
 whose bytes do not decode, a text chunk over its cap, a decode over its
 time or memory budget); `payload_too_large` (over 10 MiB);
 `attachment_quota` (`details.scope` `project`, `pending` or `instance`);
-`rate_limited`; `project_closed` in an `archived` project.
+`rate_limited`; `project_closed` in an `archived` project;
+`503 decoder_unavailable` for an image where the hub cannot decode
+images on its host (§1.3), with nothing stored; a file that is not an
+image is not decoded and is stored as ever.
 Every call: `not_found` for a runner credential. While the instance has
 no attachment store, `attachments_not_configured`: on `GET` and `DELETE`
 before any check of the project or the attachment, on upload after the size cap, membership and

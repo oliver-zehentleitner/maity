@@ -25,12 +25,16 @@ when the source was) for WebP, built from raw pixels so nothing else of the inpu
 `avatars.decode` runs this file as its own process (`main`), by path, under `python -I`
 and an empty environment: the operator's memory budget is that process's address-space
 limit, it may write no file, and the time budget is its CPU limit and the parent's
-deadline. It imports nothing of the hub, so the process holds Pillow and nothing else.
+deadline. It imports nothing of the hub, so the process holds Pillow and nothing else. On
+Linux it asks for `no_new_privs` first, before Pillow or the image; where the kernel refuses
+it, it processes no image at all (`NO_PRIVS`), and the hub refuses the upload. The hub that
+starts it is not dumpable (`process_guard`), so it cannot read the hub's `/proc` entries either.
 """
 
 from __future__ import annotations
 
 import io
+import os
 import resource
 import sys
 from collections.abc import Callable
@@ -45,6 +49,7 @@ FILE_PIXELS = 40_000_000  # ... and in all, in the header and decoded
 FILE_FORMATS = {**FORMATS, "image/gif": "GIF"}
 FILE_JPEG_QUALITY = 90
 REFUSED = 3  # the exit code of a refusal; the reason is on stdout
+NO_PRIVS = 4  # the kernel refused `no_new_privs`: no image was read (`main`)
 
 
 class Refused(Exception):
@@ -299,6 +304,35 @@ def process_file(data: bytes, content_type: str) -> bytes:
     return out.getvalue()
 
 
+PR_SET_NO_NEW_PRIVS = 38  # <linux/prctl.h>
+# The line on stderr when the kernel refused `no_new_privs`, which the hub logs as an error.
+NO_NEW_PRIVS_REFUSED = "no_new_privs not set"
+
+
+def _no_new_privs() -> str | None:
+    """Linux: no `exec` from here on gains privileges (setuid, file capabilities), for this
+    process and any it would start. Set here, by the child itself, not in a `preexec_fn` of the
+    hub's threaded server. Elsewhere nothing is loaded (None).
+
+    A refusal (`prctl` answers -1, a seccomp profile that forbids it) is returned, not raised:
+    `main` then decodes nothing and exits with `NO_PRIVS`, which the hub answers with
+    `decoder_unavailable` (hub/context/images.md)."""
+    if sys.platform != "linux":
+        return None
+    try:
+        import ctypes
+
+        prctl = ctypes.CDLL(None, use_errno=True).prctl
+        prctl.argtypes = (ctypes.c_int, *[ctypes.c_ulong] * 4)
+        prctl.restype = ctypes.c_int
+        if prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0:
+            return None
+        errno = ctypes.get_errno()
+        return f"{NO_NEW_PRIVS_REFUSED} (errno {errno}: {os.strerror(errno)})"
+    except (OSError, AttributeError) as error:  # no C library, or no `prctl` in it
+        return f"{NO_NEW_PRIVS_REFUSED} ({type(error).__name__}: {error})"
+
+
 def _limit(memory: int, seconds: int) -> None:
     """The child's own budgets, set before it reads a byte of the image."""
     if memory > 0:
@@ -311,10 +345,22 @@ def _limit(memory: int, seconds: int) -> None:
 
 def main() -> int:
     """`python -I avatar_decode.py <content type> <memory bytes> <cpu seconds> [mode]`, the
-    mode `attachment` or `size<side>`: the image on stdin; the stored PNG on stdout and exit
-    0, or the reason on stdout and `REFUSED` with a detail for the log on stderr."""
+    mode `attachment`, `size<side>` or `check`: the image on stdin; the stored PNG on stdout and
+    exit 0, or the reason on stdout and `REFUSED` with a detail for the log on stderr.
+
+    First of all, before Pillow is imported and before a byte of stdin is read, it asks for
+    `no_new_privs`: where the kernel refuses it, the refusal goes to stderr and it exits with
+    `NO_PRIVS`, the image unread. `check` stops right after that question, with 0 (the hub's
+    check at its start, `avatars.check_decoder`)."""
     content_type, memory, seconds = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
     mode = sys.argv[4] if len(sys.argv) > 4 else "avatar"
+    refused_privs = _no_new_privs()
+    if refused_privs is not None:
+        sys.stderr.write(refused_privs[:200] + "\n")
+        sys.stderr.flush()
+        return NO_PRIVS
+    if mode == "check":
+        return 0
     handle: Callable[[bytes, str], bytes] = process
     if mode == "attachment":
         handle = process_file

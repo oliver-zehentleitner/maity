@@ -920,6 +920,42 @@ def test_a_slot_busy_refusal_gives_the_upload_back(
     assert put(owner, "a.png", png(), "image/png").status_code == 201
 
 
+def test_a_refused_decoder_refuses_the_image_and_gives_the_upload_back(
+    owner: flow.Human,
+    migrated: Engine,
+    blobs: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The kernel refused the decoder `no_new_privs`, so it read none of the image: 503
+    `decoder_unavailable`, one ERROR, nothing stored, and neither the upload nor its bytes count
+    against the rate. A file that is not an image is not decoded and still goes in."""
+    import subprocess
+
+    from maity_hub.avatar_decode import NO_PRIVS
+
+    def refused(command: list[str], **kwargs: Any) -> Any:
+        return subprocess.CompletedProcess(
+            command, NO_PRIVS, b"", b"no_new_privs not set (errno 1: Operation not permitted)\n"
+        )
+
+    monkeypatch.setattr("maity_hub.avatars.subprocess.run", refused)
+    try:
+        with caplog.at_level("WARNING", logger="maity_hub.avatars"):
+            answer = put(owner, "a.png", png(), "image/png")
+        assert answer.status_code == 503, answer.text
+        assert answer.json()["error"]["code"] == "decoder_unavailable"
+        errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+        assert len(errors) == 1 and "(attachment)" in errors[0] and "errno 1" in errors[0]
+        key = _membership_key(migrated, owner.id)
+        assert _counted(attachments.UPLOADS, key) == 0
+        assert _counted(attachments.VOLUME, key) == 0
+        assert list(blobs.rglob("*")) == []
+        assert put(owner, "a.txt", b"plain words").status_code == 201
+    finally:
+        avatars._refused.clear()
+
+
 def test_one_human_takes_at_most_all_but_one_decode_slot(
     stored: ClientFactory, owner: flow.Human, migrated: Engine, settings: Settings
 ) -> None:
