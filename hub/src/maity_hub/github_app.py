@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import http.client
 import json
+import re
 import threading
 import time
 import urllib.error
@@ -38,6 +39,7 @@ SETTINGS = (
 OAUTH_HOST = "github.com"
 JWT_SECONDS = 540  # GitHub takes at most 10 minutes; one minute back for clock skew
 TOKEN_MARGIN = 300  # an installation token is minted again 5 minutes before it expires
+SLUG = re.compile(r"[a-z0-9][a-z0-9-]*")  # GitHub's App slug, matched in full; never a URL
 
 
 class AppConfigError(ValueError):
@@ -279,8 +281,9 @@ def forget_all_tokens() -> None:
 
 
 def parse(env: dict[str, str]) -> GitHubApp | None:
-    """The five settings, all or none; a partial set, or a key that is no RSA private
-    key, stops the hub (`AppConfigError`, naming settings only)."""
+    """The five settings, all or none; a partial set, a slug that is no slug (lower-case
+    letters, digits and `-`, not the App's URL) or a key that is no RSA private key stops
+    the hub (`AppConfigError`, naming settings only, never a value)."""
     values = {name: env.get(name, "").strip() for name in SETTINGS}
     given = [name for name, value in values.items() if value]
     if not given:
@@ -289,6 +292,12 @@ def parse(env: dict[str, str]) -> GitHubApp | None:
     if missing:
         raise AppConfigError(
             "the GitHub App needs all five settings or none; missing: " + ", ".join(missing)
+        )
+    # The raw value, not the stripped one: a slug padded with spaces or ending in a newline
+    # is no slug either (A3107); a value of whitespace only already counts as missing above.
+    if SLUG.fullmatch(env["MAITY_FORGE_GITHUB_APP_SLUG"]) is None:
+        raise AppConfigError(
+            "MAITY_FORGE_GITHUB_APP_SLUG is no GitHub App slug (lower-case letters, digits and -)"
         )
     key = values["MAITY_FORGE_GITHUB_APP_PRIVATE_KEY"].replace("\\n", "\n").strip()
     try:

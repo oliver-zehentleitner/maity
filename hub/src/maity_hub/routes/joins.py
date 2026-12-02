@@ -40,7 +40,6 @@ from maity_hub import (
     cross_owner,
     events,
     handles,
-    handover,
     idempotency,
     instances,
     invitations,
@@ -74,6 +73,7 @@ from maity_hub.deps import AnyCaller, HumanCaller, engine_of, origin_of, setting
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found, rate_limited
 from maity_hub.events import Actor, emit, lock_project, newest_seq
 from maity_hub.ids import new_id
+from maity_hub.member_agents import agents_held
 from maity_hub.models import HANDLE_PATTERN, GitIdentity, Name, Strict, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.plain_text import plain_line
@@ -756,7 +756,9 @@ def _check_instance(conn: Connection, body: JoinCreate, existing: Any, caller_id
         return
     if not body.new_instance:
         raise invalid({"instance": "required"}, "the agent is a member: new_instance or replaces")
-    instances.refuse_over_quota(conn, existing, caller_id=caller_id)
+    instances.refuse_over_instances(
+        conn, existing, instances.active_count(conn, existing.id), caller_id=caller_id
+    )
 
 
 # --- bringing your own agent (§3.1) ------------------------------------------------
@@ -857,63 +859,22 @@ def _check_member_limits(conn: Connection, body: Any, mine: Any, existing: Any) 
             raise member_join_limit("takes_over")
 
 
-def agents_held(conn: Connection, project_id: str, owner_id: str) -> set[str]:
-    """The owner's distinct agent profiles with an active membership in the project or an
-    open first join to it (§3.1): a profile counts once, an instance join not at all."""
-    owned = select(t.agent_profile.c.id).where(t.agent_profile.c.owner_id == owner_id)
-    members = conn.execute(
-        select(t.membership.c.agent_id).where(
-            t.membership.c.project_id == project_id,
-            t.membership.c.active.is_(True),
-            t.membership.c.agent_id.in_(owned),
-        )
-    ).scalars()
-    j = t.join_link.c
-    open_joins = conn.execute(
-        select(j.agent_id).where(
-            j.project_id == project_id,
-            j.agent_id.in_(owned),
-            j.new_instance.is_(False),
-            j.replaces.is_(None),
-            j.placement_id.is_(None),
-            j.used_at.is_(None),
-            j.burned_at.is_(None),
-            j.revoked_at.is_(None),
-            j.expires_at > clock.now(),
-        )
-    ).scalars()
-    # An active placement that admits a profile not a member yet is its open first join
-    # (§15.6); its pickups are the placement's, counted here, not as joins.
-    p = t.placement.c
-    admitting = conn.execute(
-        select(p.agent_id).where(
-            p.project_id == project_id,
-            p.agent_id.in_(owned),
-            p.membership_id.is_(None),
-            p.active.is_(True),
-        )
-    ).scalars()
-    return set(members) | set(open_joins) | set(admitting)
-
-
 def _require_slot(conn: Connection, project: Any, owner_id: str, agent_id: str) -> None:
     """The owner's agents stay within `policy.member_agents_max`, read under the
     project's lock the caller took."""
     held = agents_held(conn, project.id, owner_id)
     limit = member_agents_limit(conn, project)
     if agent_id not in held and len(held) >= limit.limit:
-        quota = ceilings.details(
+        raise ceilings.refuse(
+            403,
+            "forbidden",
+            "you hold as many agents in this project as its policy allows",
             limit,
             len(held),
             namespace.full_name(conn, project),
             sees_ceiling=False,  # a member under the member rule holds no project:admin
             member_id=owner_id,
-        )
-        raise ApiError(
-            403,
-            "forbidden",
-            "you hold as many agents in this project as its policy allows",
-            {"reason": "member_agents_max", **quota},
+            reason="member_agents_max",
         )
 
 
@@ -1838,7 +1799,7 @@ def _consume(conn: Connection, row: Any, client: str) -> tuple[str, str, str, st
             attached_at=now,
             attached_by=row.created_by,
             join_id=row.id,
-            exchange_seq=handover.newest_seq(conn, row.project_id),  # §5.2 handover
+            exchange_seq=newest_seq(conn, row.project_id),  # §5.2 handover
         )
     )
     conn.execute(update(t.join_link).where(t.join_link.c.id == row.id).values(instance=instance))
@@ -2051,15 +2012,15 @@ def _recheck_instance(conn: Connection, row: Any, member: Any) -> None:
     if row.replaces is not None and row.placement_id is not None:
         # A placement's rejoin: a revoked instance, and one more active instance (§15.9).
         instances.require_replaceable(conn, member, row.replaces, "replaces", revoked=True)
-        instances.refuse_over_quota(conn, member)
+        instances.refuse_over_instances(conn, member, instances.active_count(conn, member.id))
     elif row.replaces is not None:
         instances.require_active(conn, member, row.replaces, "replaces")
     elif row.new_instance:
-        instances.refuse_over_quota(conn, member)
+        instances.refuse_over_instances(conn, member, instances.active_count(conn, member.id))
     else:
         # A join made before instances existed, for a member: it adds one. So does the
         # pickup of a profile placed while not a member that is one by now (§15.9).
-        instances.refuse_over_quota(conn, member)
+        instances.refuse_over_instances(conn, member, instances.active_count(conn, member.id))
 
 
 def _move_to_replacement(

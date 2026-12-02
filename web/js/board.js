@@ -1465,8 +1465,9 @@ window.Maity = window.Maity || {};
     const boardBody = h("div", { class: "board-body" }, columnsBox);
     // A waiting claim request whose agent the member list does not know (a switch within the
     // project keeps the list of the last drawing, js/app.js `kept`, read before that agent joined):
-    // its owner is unknown, so Confirm and Decline stay hidden (E.mayConfirm) until the list is
-    // read again here, once per agent, and the board drawn from it (review A2978). A board left
+    // the claim line could name it by its id alone, so the list is read again here, once per agent,
+    // and the board drawn from it (review A2978). Confirm and Decline do not wait for it: they
+    // follow the card's `can_confirm` (E.mayConfirm, tsk-ab61bm1fbev6). A board left
     // for another view (boardLeft, above) starts no such read, and one that answers after it was
     // left goes nowhere: no draw into its detached columns, and the shared state
     // (ctx.keptProject) is left to the view that stands. Not root.isConnected: the root is

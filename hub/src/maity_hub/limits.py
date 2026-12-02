@@ -20,7 +20,7 @@ from sqlalchemy import Connection, func, or_, select
 from maity_hub import attachments
 from maity_hub import instance_settings as store
 from maity_hub import tables as t
-from maity_hub.config import Settings
+from maity_hub.config import CAP_RANGES, Settings
 from maity_hub.errors import ApiError, invalid
 
 UNLIMITED = "unlimited"
@@ -54,13 +54,18 @@ READ_ONLY = (
     "names_at_alias_limit",
     "attachment_storage_used",
 )
-RANGES = {name: (1, 10000) for name in NAMES} | {
-    PROJECT_STORAGE: (1024**2, 1024**5),
-    STORAGE: (1024**3, 1024**5),
-    ALIASES: (1, 8),
-    STARRED: (1, 1000),
-    READS: (60, 100000),
-}
+RANGES = CAP_RANGES  # one table with the environment's bounds (config.py)
+
+
+def in_range(value: object, low: int, high: int) -> bool:
+    """A whole number (not a boolean) from `low` to `high`: the check of every cap's number,
+    here and on the overrides (`limit_overrides`)."""
+    return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+
+
+def cap_of(value: object) -> int | None:
+    """A stored or configured cap as a number, None for `unlimited`."""
+    return None if value == UNLIMITED else int(str(value))
 
 
 def _checker(name: str) -> Any:
@@ -70,9 +75,7 @@ def _checker(name: str) -> Any:
         """The value to store, or None when it is no cap."""
         if value == UNLIMITED:
             return None if name in BOUNDED else value
-        if isinstance(value, int) and not isinstance(value, bool) and low <= value <= high:
-            return value
-        return None
+        return value if in_range(value, low, high) else None
 
     return check
 
@@ -88,22 +91,17 @@ def resolve(conn: Connection, hub: Settings) -> dict[str, tuple[Any, str]]:
 
 def of(conn: Connection, hub: Settings, name: str) -> int | None:
     """The cap in force, None for `unlimited`."""
-    value = resolve(conn, hub)[name][0]
-    return None if value == UNLIMITED else int(value)
+    return cap_of(resolve(conn, hub)[name][0])
 
 
-def aliases(conn: Connection, hub: Settings | None) -> int:
-    """`max_aliases` in force (§16.5). Without the hub's settings (a request the hub closes
-    itself) the environment is not known here, so the admin's value or the default applies."""
-    env = None if hub is None else hub.max_aliases
-    return int(store.effective(f"limits.{ALIASES}", env, store.stored(conn, "limits"))[0])
-
-
-def starred(conn: Connection, hub: Settings) -> int:
-    """`max_starred_per_human` in force (§16.5, §5.1 "Stars"): never `unlimited`. No account
-    override yet (§16.5.1)."""
-    env = hub.max_starred_per_human
-    return int(store.effective(f"limits.{STARRED}", env, store.stored(conn, "limits"))[0])
+def bounded(conn: Connection, hub: Settings | None, name: str) -> int:
+    """A cap with no `unlimited` in force (§16.5): `max_aliases` or `max_starred_per_human`
+    (§5.1 "Stars"; no account override yet, §16.5.1). Without the hub's settings (a request
+    the hub closes itself) the environment is not known here, so the admin's value or the
+    default applies."""
+    assert name in BOUNDED
+    env = None if hub is None else getattr(hub, name)
+    return int(store.effective(f"limits.{name}", env, store.stored(conn, "limits"))[0])
 
 
 def for_account(
@@ -116,10 +114,10 @@ def for_account(
 
     row = None
     if owner_id.startswith("hum-"):
-        row = ceilings.stored_override(conn, name, human_id=owner_id)
+        row = ceilings.overrides(conn, human_id=owner_id, name=name).get(name)
     if row is None:
         return instance_value, "instance"
-    return (None if row.value == UNLIMITED else int(row.value)), "account_override"
+    return cap_of(row.value), "account_override"
 
 
 def project_storage(conn: Connection, hub: Settings, project_id: str) -> int | None:
@@ -128,10 +126,10 @@ def project_storage(conn: Connection, hub: Settings, project_id: str) -> int | N
     included; None is no cap."""
     from maity_hub import ceilings
 
-    row = ceilings.stored_override(conn, PROJECT_STORAGE, project_id=project_id)
+    row = ceilings.overrides(conn, project_id=project_id, name=PROJECT_STORAGE).get(PROJECT_STORAGE)
     if row is None:
         return of(conn, hub, PROJECT_STORAGE)
-    return None if row.value == UNLIMITED else int(row.value)
+    return cap_of(row.value)
 
 
 def agent_limit(limit: int, count: int, source: str = "instance") -> ApiError:
@@ -208,7 +206,7 @@ def view(conn: Connection, hub: Settings) -> dict[str, Any]:
             conn, namespaces, of(conn, hub, "max_projects_per_owner")
         ),
         ALIASES: _answer(values[ALIASES]),
-        "names_at_alias_limit": _names_at(conn, aliases(conn, hub)),
+        "names_at_alias_limit": _names_at(conn, bounded(conn, hub, ALIASES)),
         # No count beside it: the stars are private, nobody counts them (§5.1, §16.5).
         STARRED: _answer(values[STARRED]),
         PROJECT_STORAGE: _answer(values[PROJECT_STORAGE]),

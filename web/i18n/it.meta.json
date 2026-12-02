@@ -3140,8 +3140,8 @@
     "text": "a4d571b9b440df7c"
   },
   "cards.refused.outside_claim_requests_open_max": {
-    "en": "c74c00803e6106dd",
-    "text": "df29f28b695b48a9"
+    "en": "dc66eff6fb38f6e0",
+    "text": "957b2c1238290314"
   },
   "cards.refused.outside_trust": {
     "en": "8b0aad0293d43b82",
@@ -4847,6 +4847,10 @@
     "en": "38ea4911641aefbc",
     "text": "e8c4ff28bce1dd70"
   },
+  "error.decoder_unavailable": {
+    "en": "1a17c0d54544fbda",
+    "text": "01c56cfe13ea27b7"
+  },
   "error.dependencies_open": {
     "en": "020090e328a642f5",
     "text": "c52a8059a89c5125"
@@ -4962,6 +4966,10 @@
   "error.method_not_allowed": {
     "en": "c6be7241d31fa5e4",
     "text": "c0113b15f2890d6b"
+  },
+  "error.milestone_quota": {
+    "en": "0eb3c2abedcc0fd9",
+    "text": "bb615218772ec026"
   },
   "error.namespace_owner": {
     "en": "c80632c8c8b92ecb",
@@ -6263,9 +6271,13 @@
     "en": "ff754837544912da",
     "text": "0e925854e6754e69"
   },
-  "inbox.claims.incomplete": {
-    "en": "c3226fe514f6b6e8",
-    "text": "38cfd1fda3dfe8bf"
+  "inbox.claims.more": {
+    "en": "dda1304e917dddb0",
+    "text": "171082232ceb8e35"
+  },
+  "inbox.claims.more_failed": {
+    "en": "02cba27a90ecb91d",
+    "text": "7228eba49e203923"
   },
   "inbox.claims.row": {
     "en": "321e8a1750d57af6",
@@ -8342,6 +8354,30 @@
   "join.field.outsider_hint": {
     "en": "5e8e00522d104a78",
     "text": "36aa274bb3c34da2"
+  },
+  "join.field.outsider_hint.all.agent": {
+    "en": "529d244c3e32bebc",
+    "text": "96ba6046527dd46f"
+  },
+  "join.field.outsider_hint.all.direct": {
+    "en": "135b8fd13541bc1f",
+    "text": "16962d767aa76e53"
+  },
+  "join.field.outsider_hint.all.human": {
+    "en": "8c0c42163ecfe05b",
+    "text": "5715b1f54be7d423"
+  },
+  "join.field.outsider_hint.per_card.agent": {
+    "en": "6f8090168a40e0c7",
+    "text": "93230c3fae23f2a2"
+  },
+  "join.field.outsider_hint.per_card.direct": {
+    "en": "d8152975f27ce366",
+    "text": "3f1dda6a9561a0c7"
+  },
+  "join.field.outsider_hint.per_card.human": {
+    "en": "275b0049c9ce0e1e",
+    "text": "1e827bf5b42de52c"
   },
   "join.field.own_hint": {
     "en": "a79fceb9b8208c11",
@@ -11975,6 +12011,10 @@
     "en": "7649b444a37e5ea5",
     "text": "3e90e34db8f697ca"
   },
+  "mentions.all": {
+    "en": "f6e9500d8fb4bf9d",
+    "text": "a6cfd92e0d63c8eb"
+  },
   "mentions.instance": {
     "en": "bd1496cecb90d7d9",
     "text": "046b71aa58b77f9b"
@@ -13578,6 +13618,10 @@
   "overview.members_failed": {
     "en": "9b54f3652fc84b0c",
     "text": "505492860660c678"
+  },
+  "overview.outside_agents": {
+    "en": "4a445b2b1bfcce86",
+    "text": "60df9b5c0e9f2e53"
   },
   "overview.pr.closed": {
     "en": "95763379750f2383",
@@ -19156,8 +19200,8 @@
     "text": "cd39156613ee8170"
   },
   "settings.outside_claim_requests_open_max.hint": {
-    "en": "2c1ffe086de33ec4",
-    "text": "66a599ecda5ce363"
+    "en": "88a21eaecf47efa2",
+    "text": "13d3f1814c01c92d"
   },
   "settings.outside_claim_requests_open_max.label": {
     "en": "2dab20167e52242c",
@@ -21742,6 +21786,14 @@
   "visitor.others": {
     "en": "086354b8dd869a39",
     "text": "3eed10966ec1abae"
+  },
+  "visitor.outside_agents": {
+    "en": "1681fc47e520204d",
+    "text": "eb16314b4def9c4b"
+  },
+  "visitor.outside_agents.join": {
+    "en": "28263bc2d883d97c",
+    "text": "1c2bbb227c9c59ea"
   },
   "visitor.people": {
     "en": "d4bc0ae2931e67d5",

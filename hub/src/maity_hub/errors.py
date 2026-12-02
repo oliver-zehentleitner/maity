@@ -166,6 +166,17 @@ def ktw_unavailable(
     return ApiError(503, "ktw_unavailable", message, {"reason": reason, **details})
 
 
+def decoder_unavailable() -> ApiError:
+    """The image decoder cannot run here (§1.3): the kernel refused it the restriction it runs
+    under, so no image is decoded. Not the caller's image, and no retry helps until the operator
+    changes the host; the hub's log says why (hub/context/images.md)."""
+    return ApiError(
+        503,
+        "decoder_unavailable",
+        "the hub cannot decode images here; the operator's log says why",
+    )
+
+
 def rate_limited(retry_after: int) -> ApiError:
     return ApiError(
         429,

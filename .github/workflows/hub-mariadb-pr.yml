@@ -1,0 +1,191 @@
+name: hub-mariadb-pr
+
+# The two MariaDB suites of hub-mariadb.yml, on a pull request that changes what breaks only on MariaDB: the
+# migrations, the code that takes a row or advisory lock, and the race tests. hub-mariadb.yml itself runs on main
+# only and stays as it is; without this run such a fault shows up after the merge. Advisory: not in ci.yml and not
+# in ci-ok, so it holds no merge; read it before asking for a merge (context/process.md, the entry on this run).
+# Always on a GitHub-hosted runner, never on the machines HUB_RUNNER_LABEL names (they take only what runs on main),
+# with no cache, and on the pull request's merge commit, as ci.yml tests it. The 11.4 suite runs in four shards.
+#
+# The path list is exact and tools/test_mariadb_pr_workflow.py holds it: every file under hub/src/maity_hub/ that
+# calls `.with_for_update(` or `xact_lock(`, every test file that uses tests/concurrency.py or is named for a race,
+# a lock or concurrency, and the fixed entries that test names. A new locking file fails that test until it is here.
+on:
+  pull_request:
+    paths:
+      # migrations
+      - "hub/src/maity_hub/migrations/**"
+      - "hub/src/maity_hub/tables.py"
+      - "hub/tests/test_migrations.py"
+      - "hub/tests/test_schema.py"
+      - "hub/tests/test_reserved_words.py"
+      # locks: the helpers and every module that takes a row or advisory lock
+      - "hub/src/maity_hub/account_deletion.py"
+      - "hub/src/maity_hub/auth/device_codes.py"
+      - "hub/src/maity_hub/auth/second_factor.py"
+      - "hub/src/maity_hub/auth/second_factor_reset.py"
+      - "hub/src/maity_hub/auth/sign_in_settings.py"
+      - "hub/src/maity_hub/auth/single_use.py"
+      - "hub/src/maity_hub/avatars.py"
+      - "hub/src/maity_hub/briefings.py"
+      - "hub/src/maity_hub/chat_access.py"
+      - "hub/src/maity_hub/chat_gate.py"
+      - "hub/src/maity_hub/chat_request.py"
+      - "hub/src/maity_hub/cross_chats.py"
+      - "hub/src/maity_hub/db.py"
+      - "hub/src/maity_hub/events.py"
+      - "hub/src/maity_hub/forge_access.py"
+      - "hub/src/maity_hub/forge_links.py"
+      - "hub/src/maity_hub/handles.py"
+      - "hub/src/maity_hub/invitations.py"
+      - "hub/src/maity_hub/landing.py"
+      - "hub/src/maity_hub/legal.py"
+      - "hub/src/maity_hub/limit_overrides.py"
+      - "hub/src/maity_hub/limits.py"
+      - "hub/src/maity_hub/line.py"
+      - "hub/src/maity_hub/mail/address.py"
+      - "hub/src/maity_hub/mail/outbox.py"
+      - "hub/src/maity_hub/memory.py"
+      - "hub/src/maity_hub/namespace.py"
+      - "hub/src/maity_hub/notifications/address.py"
+      - "hub/src/maity_hub/notifications/mailer.py"
+      - "hub/src/maity_hub/notifications/preferences.py"
+      - "hub/src/maity_hub/notifications/records.py"
+      - "hub/src/maity_hub/orgs.py"
+      - "hub/src/maity_hub/preferences.py"
+      - "hub/src/maity_hub/public_pages.py"
+      - "hub/src/maity_hub/registration_accounts.py"
+      - "hub/src/maity_hub/reports.py"
+      - "hub/src/maity_hub/routes/agents.py"
+      - "hub/src/maity_hub/routes/auth.py"
+      - "hub/src/maity_hub/routes/email_sign_in.py"
+      - "hub/src/maity_hub/routes/joins.py"
+      - "hub/src/maity_hub/routes/password_reset.py"
+      - "hub/src/maity_hub/routes/placements.py"
+      - "hub/src/maity_hub/routes/runners.py"
+      - "hub/src/maity_hub/runners.py"
+      - "hub/src/maity_hub/stars.py"
+      - "hub/src/maity_hub/start_tabs.py"
+      - "hub/src/maity_hub/write_guard.py"
+      - "hub/tests/test_retrying.py"
+      # race tests: the helper, every test file that uses it, and those named for a race, a lock or concurrency
+      - "hub/tests/concurrency.py"
+      - "hub/tests/test_account_deletion.py"
+      - "hub/tests/test_address_lock.py"
+      - "hub/tests/test_bell_confirm.py"
+      - "hub/tests/test_concurrency.py"
+      - "hub/tests/test_contacts.py"
+      - "hub/tests/test_invitation_by_handle.py"
+      - "hub/tests/test_join_pickup.py"
+      - "hub/tests/test_limit_overrides.py"
+      - "hub/tests/test_limit_race.py"
+      - "hub/tests/test_member_agents.py"
+      - "hub/tests/test_migrate_concurrency.py"
+      - "hub/tests/test_moderation.py"
+      - "hub/tests/test_outsider_block.py"
+      - "hub/tests/test_outsider_runners.py"
+      - "hub/tests/test_password_reset.py"
+      - "hub/tests/test_placement_races.py"
+      - "hub/tests/test_project_limit.py"
+      - "hub/tests/test_public_pages_engine.py"
+      - "hub/tests/test_public_pages_lock.py"
+      - "hub/tests/test_runner_revoke.py"
+      - "hub/tests/test_second_factor_daily.py"
+      - "hub/tests/test_settings_race.py"
+      - "hub/tests/test_subtasks.py"
+      # MariaDB's left-to-right UPDATE SET: the claim release and its tests (review A3105)
+      - "hub/src/maity_hub/isolation.py"
+      - "hub/tests/test_isolation.py"
+      - "hub/tests/test_merged_closes.py"
+      # the suites themselves: this workflow, and the one on main whose jobs it mirrors
+      - ".github/workflows/hub-mariadb-pr.yml"
+      - ".github/workflows/hub-mariadb.yml"
+
+permissions:
+  contents: read
+
+# A new push to the pull request cancels its run still in the queue or running, as in ci.yml.
+concurrency:
+  group: hub-mariadb-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: hub
+
+jobs:
+  # The services, the variables, the timeout and the commands are those of hub-mariadb.yml's job of the same
+  # name (tools/test_mariadb_pr_workflow.py holds them equal); only the runner, the checkout and, in this job, the
+  # shards differ.
+  hub-mariadb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # Four shards side by side by test file (MAITY_TEST_SHARD, hub/tests/conftest.py and shard.py), as hub-postgresql,
+    # each with its own MariaDB and the 90 minutes on its own: the whole suite in one hosted job was cancelled at 90
+    # (run 46733946835); main's job fits in 90 on the rented runner. Four, not hub-postgresql's three: that cancel says
+    # nothing about how far past 90 the suite runs. tools/test_mariadb_pr_workflow.py holds that every test file is in
+    # exactly one shard and none is empty; the shard is the one difference from main's job it allows beyond the runner
+    # and the checkout (context/process.md, the entry on this run).
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    services:
+      mariadb:
+        image: mariadb:11.4@sha256:d1891ede5a559f1086f55053bb8cc1569b0298338c4d72d71725a7f74f6ba620 # pinned: a local tag cannot replace it
+        env:
+          MARIADB_USER: maity
+          MARIADB_PASSWORD: ci-only
+          MARIADB_DATABASE: maity
+          MARIADB_ROOT_PASSWORD: ci-only  # the test workers create their own databases
+        ports: ["127.0.0.1:3306:3306"]
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      MAITY_TEST_DATABASE_URL: mariadb://maity:ci-only@127.0.0.1:3306/maity
+      MAITY_TEST_ADMIN_DATABASE_URL: mariadb://root:ci-only@127.0.0.1:3306/maity
+      MAITY_TEST_SHARD: ${{ matrix.shard }}/4
+    steps:
+      - run: echo "runner $RUNNER_NAME ($RUNNER_ENVIRONMENT, $RUNNER_OS $RUNNER_ARCH), $(nproc) cpus"  # always a GitHub-hosted runner here
+        working-directory: .  # before the checkout, `hub` does not exist yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - run: make install
+      - run: make test
+
+  hub-mariadb-11-8:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      mariadb:
+        image: mariadb:11.8@sha256:e1d5495f445654134f226f55a41ce0da227116f6f27f283101f405c794d841fc # 11.8.9; pinned: a local tag cannot replace it
+        env:
+          MARIADB_USER: maity
+          MARIADB_PASSWORD: ci-only
+          MARIADB_DATABASE: maity
+          MARIADB_ROOT_PASSWORD: ci-only  # the test workers create their own databases
+        ports: ["127.0.0.1:3307:3306"]  # beside the 11.4 job's 3306 when both run on the same machine
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      MAITY_TEST_DATABASE_URL: mariadb://maity:ci-only@127.0.0.1:3307/maity
+      MAITY_TEST_ADMIN_DATABASE_URL: mariadb://root:ci-only@127.0.0.1:3307/maity
+    steps:
+      - run: echo "runner $RUNNER_NAME ($RUNNER_ENVIRONMENT, $RUNNER_OS $RUNNER_ARCH), $(nproc) cpus"
+        working-directory: .  # before the checkout, `hub` does not exist yet
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - run: make install
+      - run: >-
+          make test PYTEST_ARGS="-n auto tests/test_reserved_words.py tests/test_migrations.py tests/test_schema.py
+          tests/test_notifications.py tests/test_notification_retention.py"

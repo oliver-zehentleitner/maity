@@ -630,3 +630,62 @@ time.
   alternative): the first sweep starts as the client enters its lifespan, before
   a test can stop it, so a sweep already under way still lands; and every client
   of the file (the world's and a test's own) would need the stop.
+
+## Between tests, the reset waits for a running maintenance-frame read
+
+**Id:** 39129f79-aad9-44cb-914f-55a7f2058ef3
+**Type:** decision
+**Type:** incident
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-cpyqh9c2p9cs (`test_a_failing_frame_read_is_tried_again_only_after_a_rest` failed on MariaDB 11.4 on pull request #2357, run 46821921661, job 143257604562, 2026-12-02) and its deterministic reproduction in one process on SQLite; `_fresh_process_state` in `hub/tests/conftest.py`
+**Revisit when:** the 503 page's frame stops being read in a thread of its own, `maintenance.forget_frame` stops being the tests' only reset of the frame, or the read's thread is renamed
+**See:** maintenance.md#the-hubs-503-page-stands-in-the-frame-where-it-can-and-stays-the-small-page-where-it-cannot — 60989914-5970-4892-a84a-7da016e73402 — as of 2026-12-02
+**See:** maintenance.md#tests-hold-the-window-caches-clock-still — 09a4b0f6-6185-4765-bb6d-ea0280d2cc78 — as of 2026-12-02
+
+A test that renders the 503 page during a window, with no frame kept, calls
+`maintenance.cached_frame`, which starts the real `frame_of` read in a daemon
+thread named `maintenance-frame`, and nothing waits for it. `_fresh_process_state`
+calls `maintenance.forget_frame()` before every test, but a read still running
+then wrote its frame, or its failure, after that reset, into the next test. In
+`test_a_failing_frame_read_is_tried_again_only_after_a_rest` a leaked frame was
+younger than `FRAME_MAX_SECONDS` on the still clock, so `cached_frame` returned a
+`FrameInputs` where the test expects `None` (a failed read keeps the last frame by
+design); a leaked failure would make the test rest and read nothing. On MariaDB
+the read runs several queries over the network and often outlives its test; on
+SQLite it reads a local file and is nearly always done first, so only the timing
+is MariaDB's. The fixture now joins every live `maintenance-frame` thread, at most
+15 s, and asserts it ended, right before `forget_frame()`: a late read lands before
+the reset, never after it. With no read running the cost is one
+`threading.enumerate()` per test.
+
+The reproduction: a temporary test before the target whose patched `frame_of`
+returns once the next test's setup has set its still clock, or at the latest
+after its own deadline of 3 s from the read's start. On main the setup resets the
+frame and then sets the clock, so the read returns after `forget_frame()`, its
+frame leaks, and the target fails every run. With the join, setup cannot reach
+the clock assignment while it is joining, so the deadline releases the read: the
+setup waits about 3 s in the join, the frame lands before the reset, and the pair
+passes. A read that never ends fails setup at the join's assertion after 15 s
+instead of leaking. The reproduction is not kept in the suite, since it depends
+on the order of two tests, which xdist does not keep.
+
+The MariaDB failure on run 46821921661 is consistent with this mechanism; that
+job did not capture the order of the threads, so a read outliving the test before
+it is an inference, not a proven cause.
+
+**Reason:** maintenance.py has no bug: in production nothing calls
+`forget_frame()`, and a read that finishes late is meant to keep its frame. The
+leak exists only because the tests reset the module between tests, so the reset
+is where it is closed, for every test, in any order, on any database.
+
+**Rejected alternatives:**
+- Running frame reads in place in every test (an autouse patch of `_in_background`,
+  as `_no_background_ktw_reads` does for the Keep the Why reads): every 503 test would
+  wait for the read, the tests would no longer use the thread that keeps the page from
+  waiting for the database, and `test_the_503_page_never_waits_for_the_frames_read`
+  needs the real thread anyway.
+- A generation counter in `forget_frame` and `refresh_frame`, so that a stale read
+  drops its result: a change to the hub for the tests' sake, with no production bug
+  behind it.
+- Clearing the frame again inside the test: the thread can still finish after that.

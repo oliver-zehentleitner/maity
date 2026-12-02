@@ -124,7 +124,7 @@ def patch_org(request: Request, caller: AnyCaller, org: str, body: ChangeOrg) ->
             locked,
             body.model_dump(exclude_unset=True),
             caller,
-            alias_limit=limits.aliases(conn, settings_of(request)),
+            alias_limit=limits.bounded(conn, settings_of(request), limits.ALIASES),
         )
         return JSONResponse(orgs.view(conn, changed, role))
 

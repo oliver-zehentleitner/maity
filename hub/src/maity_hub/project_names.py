@@ -393,7 +393,9 @@ def settle(conn: Connection, s: proposals.Settlement) -> None:
     if namespace.taken(conn, to, project.slug, project.id):
         taken = invalid({"slug": "taken"}, "the slug is taken in the receiver's namespace")
         raise proposals.Stale(taken, request.id, "the slug is taken in the receiver's namespace")
-    namespace.check_change(conn, project, to, project.slug, alias_limit=limits.aliases(conn, s.hub))
+    namespace.check_change(
+        conn, project, to, project.slug, alias_limit=limits.bounded(conn, s.hub, limits.ALIASES)
+    )
     if s.hub is not None:  # the receiver filled up since the request was filed (§16.5)
         try:
             limits.refuse_project_over(conn, to, limits.of(conn, s.hub, "max_projects_per_owner"))

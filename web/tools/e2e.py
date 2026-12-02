@@ -991,6 +991,7 @@ def main() -> int:
                     chat_phone_views(run, browser)
                     chat_phone_head(run, browser)
                     chat_keyboard_send(run, browser)
+                    chat_send_row_long(run, browser)
                     chat_bubble_width(run, browser)
                     paths_views(run, browser)
                     notification_sessions_layout(run, browser)
@@ -4233,6 +4234,91 @@ def page_over_keyboard(run: Run, page, route: str) -> None:
     run.shot(page, f"fixtures-chat-keyboard-vv-page-{'group' if 'cnv-' in route else 'direct'}")
 
 
+def chat_send_row_long(run: Run, browser) -> None:
+    """Send keeps Attach's row when the row holds more than Attach, the switch and Send (the maintainer
+    on Firefox for Android, 1080 x 2340, German, tsk-jnc2x70t1s1d: under the field only Attach and the
+    meat-proxy switch, no Send). The phone is 412 CSS px wide; the window is then shrunk to 412 x 450,
+    what an open keyboard leaves. In German, with the chat's meat-proxy choice made (Follow my profile
+    beside the switch) and with a status line in the row (Sending… or what failed, which stays until
+    the next send), the row is longer than the phone is wide. With the row wrapping on a phone (the
+    stylesheet before this card), Send, its last part, went to a line of its own under the others, the
+    composer's last line, which the keyboard covers; this fails there on Send not being in Attach's row.
+    In the one row the status line is narrow, so a failure's unbroken error token, wider than that, must
+    break inside the status line and not spill behind Send; the switch's own failure (meat-proxy.js) must
+    not widen the switch past the row (review A3072): no part of the row is wider than its box, at 412
+    and at 360 px (the narrowest common phone), and the page does not scroll sideways.
+    The status text is set by the test, as a send under way or failed leaves it: the fixture's sends
+    neither wait nor fail."""
+    run.step("fixtures: Send stays in Attach's row at 360 and 412 px in German, with Follow my profile and a status line")
+    index = (WEB / "index.html").as_uri()
+    context = browser.new_context(viewport={"width": 412, "height": 891})
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    try:
+        cases = [(w, r, mo, s) for w in (360, 412) for r in ("#/maintainer/maity/chat/agt-a", "#/maintainer/maity/chat/cnv-0007")
+                 for mo in ("page", "full") for s in (None, "chat.sending", "chat.not_sent", "meat.chat.not_saved")]
+        for width, route, mode, status in cases:
+            kind_name = "group" if "cnv-" in route else "direct"
+            where = f"{route} {mode} at {width}x450 in German, status {status}"
+            page.set_viewport_size({"width": width, "height": 891})
+            page.goto("about:blank")
+            page.goto(f"{index}?lang=de{route}")
+            field = page.locator(".chat-layout.open .chat-pane .compose textarea")
+            field.wait_for()
+            page.evaluate("() => { const b = document.querySelector('main .signin-banner'); if (b) b.remove(); }")
+            toggle = page.locator(".chat-layout.open .chat-pane .compose-actions .meat-chat-toggle")
+            # The maintainer is a human participant of both chats, so both draw the switch (meat-proxy.js).
+            assert toggle.count() == 1, f"{where}: no meat-proxy switch in the {kind_name} chat"
+            # The chat's own choice: Follow my profile shows beside the switch until it is taken back.
+            toggle.click()
+            page.locator(".chat-layout.open .chat-pane .compose-actions .meat-chat-follow").wait_for()
+            if mode == "full":
+                page.locator(".chat-layout.open .chat-pane .chat-full-toggle").click()
+                page.locator("html.chat-full .chat-pane.chat-full-pane").wait_for()
+            field.click()
+            field.fill("Wann ist der Deploy?")
+            if status:
+                # A failure's reason as the browser or a proxy words it: one unbroken token, far wider
+                # than what the row leaves the status line, so it has to break inside its own part. The
+                # switch's own failure stands in the switch (meat-proxy.js), the send's in the row.
+                page.evaluate("""(key) => {
+                  const M = window.Maity;
+                  const el = document.querySelector(key === 'meat.chat.not_saved'
+                    ? '.chat-layout.open .chat-pane .compose-actions .meat-chat > .send-status'
+                    : '.chat-layout.open .chat-pane .compose-actions > .send-status');
+                  el.textContent = key === 'chat.sending' ? M.t(key) : M.t(key, { reason: 'NS_ERROR_CONNECTION_REFUSED@hub.example.org' });
+                  if (key !== 'chat.sending') el.className = 'send-status failed';
+                }""", status)
+            page.set_viewport_size({"width": width, "height": 450})
+            page.wait_for_timeout(400)
+            field.scroll_into_view_if_needed()
+            page.wait_for_timeout(200)
+            m = page.evaluate(SEND_IN_VIEW)
+            right = page.evaluate("""() => { const s = document.querySelector('.chat-layout.open .chat-pane .compose-actions button[type="submit"]');
+              return s ? { right: s.getBoundingClientRect().right, width: document.documentElement.clientWidth } : null; }""")
+            assert m["send"], f"{where}: no Send"
+            assert m["sameRow"] is True, f"{where}: Send is not in Attach's row, or no Attach: {m}"
+            assert m["send"]["height"] >= 44 and m["send"]["top"] >= -0.5 and m["send"]["bottom"] <= m["vh"] + 0.5, f"{where}: Send at {m}"
+            assert right and right["right"] <= right["width"] + 0.5, f"{where}: Send past the right edge: {right}"
+            assert not m["covered"], f"{where}: something covers Send: {m}"
+            # Nothing between Attach and Send runs past its own box (a long word spilling behind Send),
+            # the row holds what it lays out, and the page does not scroll sideways.
+            spill = page.evaluate("""() => [
+                '.compose-actions', '.compose-actions > .send-status', '.compose-actions .meat-chat', '.compose-actions .meat-chat > .send-status']
+              .map((sel) => { const el = document.querySelector('.chat-layout.open .chat-pane ' + sel);
+                return el && el.getClientRects().length ? { sel, scroll: el.scrollWidth, client: el.clientWidth, text: el.textContent.length } : null; })
+              .filter((x) => x && x.scroll > x.client + 1)
+              .concat(document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
+                ? [{ sel: 'html', scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }] : [])""")
+            assert not spill, f"{where}: wider than its box: {spill}"
+            run.shot(page, f"fixtures-chat-send-row-{width}-{kind_name}-{mode}-{(status or 'none').replace('.', '-')}")
+            page.locator('.chat-layout.open .chat-pane .compose-actions button[type="submit"]').click(trial=True)
+        assert not errors, errors
+    finally:
+        context.close()
+
+
 def chat_phone_head(run: Run, browser) -> None:
     """The owner's feedback on the full-screen chat (tsk-2a56j80p3p9h), in fixture mode, in a direct
     and a group chat, light and dark. On a phone (390 x 844) the full-screen button is at the top
@@ -6205,8 +6291,8 @@ def explore_tab_round(run: Run, browser) -> None:
 
 def claim_request_round(run: Run, browser) -> None:
     """An outsider's claim request, settled in the dashboard (docs/api.md §6.4 claim_requests, §6.5
-    "The claim request", "The confirmation and the decline", §18.1 "An outsider's claim request";
-    tsk-4k179aw0k6e8), on the hub. REPORTER joins an agent of their own from e2e-alpha's Team head
+    "The claim request", "The confirmation and the decline", "What waits for a confirmer";
+    tsk-4k179aw0k6e8, tsk-ab61bm1fbev6), on the hub. REPORTER joins an agent of their own from e2e-alpha's Team head
     (agent_owners_step opened the project to anyone's agents; outside_claims_step set per_card,
     human, at most 2). The owner opens a card to outsiders; the agent's claim is a request, which
     the owner sees on the board card and in the panel (who asks, since when) and under Claim
@@ -6256,7 +6342,8 @@ def claim_request_round(run: Run, browser) -> None:
 
     context, page = signed_in_page(run, browser, password=OWNER_CHANGED_PASSWORD)
     expect(page.locator("header .me")).to_be_visible()
-    # The inbox: the request under Claim requests, linked to the card, from the bell's item.
+    # The inbox: the request under Claim requests, linked to the card, from the hub's list of what
+    # waits for the owner (GET …/claim-requests).
     page.goto(run.base + "/owner/e2e-alpha/inbox")
     row = page.locator(f"#main .claim-requests li.claim-entry[data-card='{card['id']}']")
     expect(row).to_contain_text("asks to work on E2E: a card an outsider asks for")
@@ -6271,7 +6358,8 @@ def claim_request_round(run: Run, browser) -> None:
     expect(on_board.locator(".badge.card-outsiders")).to_have_count(0)
     expect(on_board.locator(".claim-request-actions")).to_have_count(0)
     run.shot(page, "claim-request-board")
-    # The panel: Decline with a reason.
+    # The panel: Confirm and Decline from the card's can_confirm, which the hub gives the owner
+    # (§6.4); Decline with a reason.
     page.goto(f"{run.base}/owner/e2e-alpha/tasks/{card['id']}")
     actions = page.locator(".card-panel .claim-request-actions")
     expect(actions.get_by_role("button", name="Confirm", exact=True)).to_be_visible()
@@ -6309,7 +6397,7 @@ def claim_request_round(run: Run, browser) -> None:
     # Settled: the inbox lists it no longer.
     page.goto(run.base + "/owner/e2e-alpha/inbox")
     expect(page.locator("#main section.view-inbox")).to_have_count(1)
-    # Only once the bell's items and their cards are read (aria-busy false) is no row an answer.
+    # Only once the list's first page is read (aria-busy false) is no row an answer.
     expect(page.locator("#main .claim-requests-box")).to_have_attribute("aria-busy", "false")
     expect(page.locator("#main .claim-requests-box .send-status.failed")).to_have_count(0)
     expect(page.locator(f"#main .claim-requests li.claim-entry[data-card='{card['id']}']")).to_have_count(0)

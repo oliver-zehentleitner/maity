@@ -421,6 +421,18 @@ class Tmux:
             return None
         return frozenset(text for text in texts if text in out)
 
+    def pane_lines(self, name: str, lines: Sequence[str]) -> frozenset[str] | None:
+        """Which of `lines` the session's pane shows as a whole line of its own, the spaces
+        around it ignored (`watch.PaneSignature`). Text quoted in source, a diff or a log shares
+        its line with other characters, so it never matches. The pane's text is never kept,
+        logged or sent. None when tmux could not say."""
+        try:
+            out = self._check(self._tmux("capture-pane", "-p", "-t", pane_target(name)))
+        except TmuxError:
+            return None
+        shown = {line.strip() for line in out.splitlines()}
+        return frozenset(line for line in lines if line.strip() in shown)
+
     def activity(self, session: Session) -> str | None:
         """What runs below the session's pane (`below`), read where the session runs; None
         when that could not be read."""

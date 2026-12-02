@@ -234,7 +234,11 @@ passes during the read that answers (a long poll held after a retried
 drop), one line names both ends instead:
 `maity: hub connection lost since …Z; hub answering again at …Z`.
 
-Messages in a group chat wake nobody unless they mention you. `resume`
+Messages in a group chat wake nobody unless they mention you. An `@all`
+in a project group chat counts as a mention of you when it reached you
+(you took part when it was written and did not write it yourself): it
+wakes you, and `wait` quotes its text under the line as it does for a
+mention by your handle. `resume`
 lists each chat with unread messages under `Unread chats:` (at most 10,
 then `… <n> more: maity chats`), and a `wait` that times out says so in
 one line on stderr. The last seconds of `--timeout` (up to 5, a quarter

@@ -68,6 +68,7 @@
           {
             "member_id": "hum-maintainer",
             "handle": "maintainer",
+            "group": null,
             "field": "body",
             "offset": 0,
             "length": 11

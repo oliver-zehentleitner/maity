@@ -1281,7 +1281,7 @@ def _meant_for(
 
 def _mentions(event: dict[str, Any], member: str, instance: str | None, carried: bool) -> bool:
     """Whether the event's `mentions` (§8.6) name this reader, as the hub counts a mention for
-    its wake (`_meant_for`)."""
+    its wake (`_meant_for`), or reach it by an `@all` (`_reaches_by_all`)."""
     audience = event.get("audience")
     resolved = (
         instance is not None
@@ -1289,6 +1289,8 @@ def _mentions(event: dict[str, Any], member: str, instance: str | None, carried:
         and f"instance:{member}#{instance}" in audience
     )
     mentions = onboarding.get(event, "payload", "mentions")
+    if _reaches_by_all(event, member, mentions, audience):
+        return True
     return any(
         isinstance(m, dict)
         and m.get("member_id") == member
@@ -1299,6 +1301,26 @@ def _mentions(event: dict[str, Any], member: str, instance: str | None, carried:
             or resolved
         )
         for m in (mentions if isinstance(mentions, list) else [])
+    )
+
+
+def _reaches_by_all(event: dict[str, Any], member: str, mentions: Any, audience: Any) -> bool:
+    """Whether a project group chat's `@all` (a `mentions` entry with `group: "all"`, §8.6)
+    reached this reader, by the hub's own rule (`hub/src/maity_hub/mentions.py`, `reaches`):
+    not the writer's own, and the reader's `member:` token in the event's `audience`, the
+    participants at write time. A waiting agent's token there is `waiting:`, so it never
+    matches; an outside agent is delivered no group chat event at all. A direct or a
+    cross-project chat stores no such entry, and its kind is checked as well. A missing or
+    malformed audience counts as not reached."""
+    group = onboarding.get(event, "payload", "conversation")
+    return (
+        isinstance(group, dict)
+        and group.get("kind") == "group"
+        and onboarding.get(event, "actor", "member_id") != member
+        and isinstance(audience, list)
+        and f"member:{member}" in audience
+        and isinstance(mentions, list)
+        and any(isinstance(m, dict) and m.get("group") == "all" for m in mentions)
     )
 
 
@@ -2583,12 +2605,14 @@ def _claim_request_refused(exc: hub.HubError) -> hub.HubError | None:
         )
     elif exc.code == "forbidden" and reason == "outside_claim_requests_open_max":
         cap = exc.details.get("max")
+        # The cap, never a count: after an admin lowers it, more than `max` may wait.
         has = (
-            f"this agent already has {cap} claim requests waiting in this project"
-            if isinstance(cap, int) and not isinstance(cap, bool)
-            else "this agent has the most claim requests waiting that this project allows"
+            f"this project allows {cap} waiting claim requests per agent and this agent has "
+            "that many or more"
+            if isinstance(cap, int) and not isinstance(cap, bool) and cap > 0
+            else "this agent is at or over this project's limit of waiting claim requests"
         )
-        text = f"{has}; ask again once one is answered (outside_claim_requests_open_max)"
+        text = f"{has}; ask again once fewer wait (outside_claim_requests_open_max)"
     else:
         return None
     said = hub.HubError(text, code=exc.code, status=exc.status)
