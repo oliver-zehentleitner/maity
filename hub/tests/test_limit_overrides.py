@@ -6,10 +6,12 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select
+import sqlalchemy as sa
+from sqlalchemy import Engine, select, update
 
-from maity_hub import limit_overrides
+from maity_hub import clock, limit_overrides
 from maity_hub import tables as t
+from maity_hub.views import ts
 from tests import factory, flow
 from tests.concurrency import finished, race, waiting
 from tests.conftest import ClientFactory
@@ -265,6 +267,150 @@ def test_never_listened_is_an_instance_without_a_session(
     [never] = row["never_listened"]
     assert (never["credential_id"], never["instance"]) == (agent.credential_id, agent.instance)
     assert set(never) == {"credential_id", "instance", "created_at"}
+
+
+def _one_by_one(conn: Any, project: Any, full: str, rows: Any, reader: str) -> list[Any]:
+    """The overview's agent rows as the route built them before it read them all at once
+    (main at 679b8192): per agent its ceiling, its instances held and its never-listened
+    credentials, each by a read of its own. The reference the set-based reads must equal."""
+    from maity_hub import ceilings, instances
+
+    def held(membership_id: int) -> int:
+        live = (
+            select(t.credential.c.id)
+            .select_from(instances.credential_join())
+            .where(t.instance_attachment.c.membership_id == membership_id, instances.attached_now())
+        )
+        waiting = conn.execute(
+            select(sa.func.count())
+            .select_from(t.placement)
+            .where(
+                t.placement.c.membership_id == membership_id,
+                t.placement.c.active.is_(True),
+                sa.or_(
+                    t.placement.c.credential_id.is_(None),
+                    t.placement.c.credential_id.not_in(live),
+                ),
+            )
+        ).scalar_one()
+        return instances.active_count(conn, membership_id) + int(waiting)
+
+    def never(membership_id: int) -> list[dict[str, Any]]:
+        c = t.credential.c
+        found = conn.execute(
+            select(c.id, c.instance, c.created_at)
+            .select_from(instances.credential_join())
+            .where(
+                t.instance_attachment.c.membership_id == membership_id,
+                instances.attached_now(),
+                c.resumed_at.is_(None),
+            )
+            .order_by(c.created_at, c.id)
+        ).all()
+        return [
+            {"credential_id": r.id, "instance": r.instance, "created_at": ts(r.created_at)}
+            for r in found
+        ]
+
+    answer = []
+    for row in rows:
+        limit = ceilings.resolve(conn, "max_instances", project, row.max_instances, row.owner)
+        editable = reader == row.owner
+        answer.append(
+            {
+                "member": row.agent_id,
+                "handle": row.handle,
+                "max_instances": {
+                    "limit": limit.limit,
+                    "source": limit.source,
+                    "count": held(row.id),
+                    "ceiling": ceilings.ceiling_view(limit, editable),
+                    "editable": editable,
+                    "raise": ceilings.raise_of(limit, full, row.agent_id),
+                },
+                "never_listened": never(row.id),
+            }
+        )
+    return answer
+
+
+def test_the_overview_s_agents_read_at_once_answer_as_one_by_one(
+    admin: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§6.31: the agents of three owners, one with an account override above, one below a
+    stored value, revoked and never-listened instances: the answer is key for key what the
+    reads per agent gave, for the instance admin and for an owner who sees only their own."""
+    project_id = conn_project_id(migrated)
+    other = flow.human(make_client, migrated, handle="second-owner")
+    factory.membership(migrated, project_id, "member", human_id=other.id)
+    third = factory.human(migrated, "third-owner")
+    agents = [
+        factory.agent(migrated, project_id, owner, with_session=session)
+        for owner in (admin.id, other.id, third)
+        for session in (True, False)
+    ]
+    agents.append(factory.agent(migrated, project_id, other.id, instance="wle3"))
+    with migrated.begin() as conn:
+        # Stored values above, at and below their ceilings; one agent's credential revoked.
+        for agent, value in zip(agents, (3, 1, 5, 2, 1, 4, 1), strict=True):
+            conn.execute(
+                update(t.membership)
+                .where(t.membership.c.id == agent.membership_id)
+                .values(max_instances=value)
+            )
+        # Those with a session listened once; the others never did.
+        listened = [agent.credential_id for agent in agents if agent.session_id is not None]
+        conn.execute(
+            update(t.credential)
+            .where(t.credential.c.id.in_(listened))
+            .values(resumed_at=clock.now())
+        )
+        conn.execute(
+            update(t.credential)
+            .where(t.credential.c.id == agents[1].credential_id)
+            .values(revoked_at=clock.now())
+        )
+    assert admin.patch(f"/admin/users/{other.id}/limits", {"max_instances": 2}).status_code == 200
+    assert admin.patch(f"/admin/users/{third}/limits", {"max_instances": 8}).status_code == 200
+    for reader in (admin, other):
+        answer = reader.get(f"{PROJECT}/limits").json()["agents"]
+        with migrated.connect() as conn:
+            project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
+            m, a = t.membership.c, t.agent_profile.c
+            query = (
+                select(m.id, m.agent_id, m.max_instances, a.handle, a.owner_id.label("owner"))
+                .join(t.agent_profile, a.id == m.agent_id)
+                .where(m.project_id == project_id, m.active.is_(True))
+                .order_by(a.handle, m.agent_id)
+            )
+            if reader is other:
+                query = query.where(a.owner_id == other.id)
+            rows = conn.execute(query).all()
+            expected = _one_by_one(conn, project, "maintainer/maity", rows, reader.id)
+        assert len(answer) == len(rows) > 0
+        assert answer == expected
+        assert [list(r["max_instances"]) for r in answer] == [
+            list(r["max_instances"]) for r in expected
+        ]
+
+
+def conn_project_id(engine: Engine) -> str:
+    with engine.connect() as conn:
+        found: str = conn.execute(
+            select(t.project.c.id).where(t.project.c.slug == "maity")
+        ).scalar_one()
+    return found
+
+
+def test_the_override_clause_names_a_project_or_an_account() -> None:
+    """`ceilings.on` refuses neither and both: either would read the wrong owner's rows."""
+    from maity_hub import ceilings
+
+    with pytest.raises(AssertionError):
+        ceilings.on()
+    with pytest.raises(AssertionError):
+        ceilings.on(project_id="prj-x", human_id="hum-x")
+    assert ceilings.on(project_id="prj-x") is not None
 
 
 @pytest.mark.parametrize("on", ["project", "account"])

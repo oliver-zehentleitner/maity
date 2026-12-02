@@ -73,6 +73,7 @@ from maity_hub.deps import AnyCaller, HumanCaller, engine_of, origin_of, setting
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found, rate_limited
 from maity_hub.events import Actor, emit, lock_project, newest_seq
 from maity_hub.ids import new_id
+from maity_hub.member_agents import agents_held
 from maity_hub.models import HANDLE_PATTERN, GitIdentity, Name, Strict, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.plain_text import plain_line
@@ -856,45 +857,6 @@ def _check_member_limits(conn: Connection, body: Any, mine: Any, existing: Any) 
         ).first()
         if own is None:  # never another human's agent, nor one that is not an agent
             raise member_join_limit("takes_over")
-
-
-def agents_held(conn: Connection, project_id: str, owner_id: str) -> set[str]:
-    """The owner's distinct agent profiles with an active membership in the project or an
-    open first join to it (§3.1): a profile counts once, an instance join not at all."""
-    owned = select(t.agent_profile.c.id).where(t.agent_profile.c.owner_id == owner_id)
-    members = conn.execute(
-        select(t.membership.c.agent_id).where(
-            t.membership.c.project_id == project_id,
-            t.membership.c.active.is_(True),
-            t.membership.c.agent_id.in_(owned),
-        )
-    ).scalars()
-    j = t.join_link.c
-    open_joins = conn.execute(
-        select(j.agent_id).where(
-            j.project_id == project_id,
-            j.agent_id.in_(owned),
-            j.new_instance.is_(False),
-            j.replaces.is_(None),
-            j.placement_id.is_(None),
-            j.used_at.is_(None),
-            j.burned_at.is_(None),
-            j.revoked_at.is_(None),
-            j.expires_at > clock.now(),
-        )
-    ).scalars()
-    # An active placement that admits a profile not a member yet is its open first join
-    # (§15.6); its pickups are the placement's, counted here, not as joins.
-    p = t.placement.c
-    admitting = conn.execute(
-        select(p.agent_id).where(
-            p.project_id == project_id,
-            p.agent_id.in_(owned),
-            p.membership_id.is_(None),
-            p.active.is_(True),
-        )
-    ).scalars()
-    return set(members) | set(open_joins) | set(admitting)
 
 
 def _require_slot(conn: Connection, project: Any, owner_id: str, agent_id: str) -> None:
