@@ -700,6 +700,69 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && seen.repo.join() === "views-row stacked,true,true" && vRow.childNodes.length === 2,
       "header: a focused view far from the current one keeps its focus and stays in sight when the block goes above the views, the views never moved, and when the line shrinks in the same form; a focused link of the moved block gets its focus back " + JSON.stringify(seen));
   }
+  // The current view stays in sight when the views widen after it was brought there (web-e2e on #2372,
+  // tsk-v3rn9ekkn1jm): on a phone the head is drawn before the counts are read, so the counts then
+  // widen Inbox and push Settings, the current view at the line's end, out of it. A line nobody moved
+  // brings it back on the next fit, in the same form; a line the reader scrolled by hand stays put.
+  {
+    const nav = vRow.querySelector("nav.views");
+    const block = vRow.querySelector(".project-state");
+    const watcher = sizeWatchers.find((w) => w.watched.has(vRow));
+    const views = nav.querySelectorAll("a");
+    const inbox = views[0];
+    const settings = views[views.length - 1];
+    const links = block.querySelectorAll("a.header-link").concat(block.childNodes.filter((c) => c.nodeType === 1 && c.className !== "project-links"));
+    // A count on Inbox makes it `grow` px wider and moves every view after it; each box follows the scroll.
+    let grow = 0;
+    const at = (i, w) => () => { const x = i * 104 + (i ? grow : 0) - nav.scrollLeft; return { left: x, right: x + w, top: 0, bottom: 30, width: w, height: 30 }; };
+    views.forEach((a, i) => { a.getBoundingClientRect = at(i, 100); });
+    links.forEach((el, i) => { el.getBoundingClientRect = () => ({ left: 2000 + i * 86, right: 2080 + i * 86, top: 0, bottom: 28, width: 80, height: 28 }); });
+    block.querySelector(".project-links").getBoundingClientRect = () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 });
+    const need = views.length * 104 - 4 + 25 + links.length * 86 - 6;
+    const frame = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const inSight = () => { const b = settings.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.right), b.left >= 0 && b.right <= 300]; };
+    const seen = {};
+    inbox.removeAttribute("aria-current");
+    settings.setAttribute("aria-current", "page");
+    try {
+      Object.assign(nav, { clientWidth: 300, scrollWidth: views.length * 104 - 4, scrollLeft: 0 });
+      nav.getBoundingClientRect = () => ({ left: 0, right: 300, top: 0, bottom: 30, width: 300, height: 30 });
+      // The phone's head: the block goes above, and the line scrolls Settings into sight, clear of the fade.
+      vRow.clientWidth = need - 10;
+      watcher.fn([{ target: vRow }]);
+      await frame();
+      seen.drawn = [vRow.className, nav.scrollLeft].concat(inSight());
+      // The counts come in: Inbox 40 px wider, Settings out past the line's end until the next fit.
+      grow = 40;
+      seen.pushed = inSight();
+      watcher.fn([{ target: vRow }]);
+      await frame();
+      seen.counted = [vRow.className, nav.scrollLeft].concat(inSight());
+      // The reader scrolls back to the start by hand; another count moves nothing.
+      nav.scrollLeft = 0;
+      grow = 80;
+      watcher.fn([{ target: vRow }]);
+      await frame();
+      seen.byHand = [vRow.className, nav.scrollLeft];
+    } finally {
+      settings.removeAttribute("aria-current");
+      inbox.setAttribute("aria-current", "page");
+      vRow.clientWidth = need + 10;
+      watcher.fn([{ target: vRow }]);
+      await frame();
+      delete vRow.clientWidth;
+      ["clientWidth", "scrollWidth", "scrollLeft", "getBoundingClientRect"].forEach((k) => { delete nav[k]; });
+      views.forEach((a) => { delete a.getBoundingClientRect; });
+      links.forEach((el) => { delete el.getBoundingClientRect; });
+      delete block.querySelector(".project-links").getBoundingClientRect;
+    }
+    const end = (views.length - 1) * 104 + 100;
+    expect(views.length >= 4 && seen.drawn[0] === "views-row stacked" && seen.drawn[1] === end - 268 && seen.drawn[4]
+      && !seen.pushed[2]
+      && seen.counted[0] === "views-row stacked" && seen.counted[1] === end + 40 - 268 && seen.counted[4]
+      && seen.byHand.join() === "views-row stacked,0",
+      "header: the current view at the views' end stays in sight when counts widen the views after it was shown, in the same form; a line scrolled by hand stays put " + JSON.stringify(seen));
+  }
   // Project tabs (tsk-p6aye59z0k7g, docs/api.md §5.1 "Start tabs"): this browser's own, per viewer;
   // the account's list only seeds a browser that has none.
   {

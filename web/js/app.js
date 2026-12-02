@@ -2389,11 +2389,15 @@ window.Maity = window.Maity || {};
     const stack = naturalSpan(nav) + VIEWS_GAP + naturalSpan(block) > row.clientWidth;
     if (stack === row.classList.contains("stacked")) {
       // The same form, a narrower line (1280 px to a phone, both stacked): a focused view or link
-      // that now stands outside its line is brought back into it (review 258641). Nothing else moves:
-      // a line the reader scrolled by hand, with no focus in it, stays where they left it.
+      // that now stands outside its line is brought back into it (review 258641). Without a focus in
+      // the views, a line still where showCurrent left it shows its current view again: the counts
+      // drawn after the head (renderTabCounts) widen Inbox and Chat and push Settings out of a phone's
+      // line (web-e2e on #2372, tsk-v3rn9ekkn1jm). Nothing else moves: a line the reader scrolled by
+      // hand, with no focus in it, stays where they left it (keepCurrent).
       const held = document.activeElement && document.activeElement.closest ? document.activeElement.closest("a, button") : null;
       if (held && nav.contains(held)) intoRow(nav, held);
-      else if (held && block.contains(held)) intoRow(block, held);
+      else keepCurrent(nav);
+      if (held && block.contains(held)) intoRow(block, held);
       return;
     }
     row.classList.toggle("stacked", stack);
@@ -2432,8 +2436,20 @@ window.Maity = window.Maity || {};
     if (tab.left < row.left + CUE_WIDTH) nav.scrollLeft += tab.left - (row.left + CUE_WIDTH);
     else if (tab.right > row.right - CUE_WIDTH) nav.scrollLeft += tab.right - (row.right - CUE_WIDTH);
   }
+  // Where showCurrent left each row's scroll. A row still there was moved by nobody since: no wheel,
+  // no touch, no Tab, no focus brought into sight. Such a row brings its current view into sight
+  // again when its items widen (keepCurrent); one the reader moved stays where they left it.
+  const shownAt = new WeakMap();
   function showCurrent(nav) {
-    if (nav) intoRow(nav, nav.querySelector('[aria-current="page"]'));
+    if (!nav) return;
+    intoRow(nav, nav.querySelector('[aria-current="page"]'));
+    shownAt.set(nav, nav.scrollLeft);
+  }
+  function keepCurrent(nav) {
+    const at = shownAt.get(nav);
+    if (typeof at !== "number" || !(Math.abs(nav.scrollLeft - at) <= 1)) return;
+    if (document.activeElement && nav.contains(document.activeElement)) return;
+    showCurrent(nav);
   }
   // A tab reached with Tab stands in sight too, not under the fade (tsk-dradpje67ak1). Only a
   // focus the browser would ring (:focus-visible, a keyboard's): a mouse press focuses the tab
@@ -2512,7 +2528,9 @@ window.Maity = window.Maity || {};
         const fresh = allCount(page);
         if (fresh) a.appendChild(fresh);
       });
-      // A count that came or went changed the row's width: the fade follows.
+      // A count that came or went changed the row's width: the current page stays in sight in a row
+      // nobody moved (keepCurrent), and the fade follows.
+      keepCurrent(nav);
       updateCue(nav);
       return;
     }
@@ -2525,8 +2543,9 @@ window.Maity = window.Maity || {};
       const fresh = tabCount(ctx, route.route);
       if (fresh) a.appendChild(fresh);
     });
-    // The fade follows the row's new width; the scroll stays where the reader left it. A count makes
-    // the views wider, which can take the block above them or let it back beside them.
+    // The fade follows the row's new width; a scroll the reader made stays where they left it, a row
+    // nobody moved shows its current view again (fitViews, keepCurrent). A count makes the views
+    // wider, which can take the block above them or let it back beside them.
     if (nav.parentNode && nav.parentNode.classList.contains("views-row")) fitViews(nav.parentNode);
     updateCue(nav);
   }
