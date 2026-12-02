@@ -93,6 +93,10 @@ on:
       - "hub/tests/test_second_factor_daily.py"
       - "hub/tests/test_settings_race.py"
       - "hub/tests/test_subtasks.py"
+      # MariaDB's left-to-right UPDATE SET: the claim release and its tests (review A3105)
+      - "hub/src/maity_hub/isolation.py"
+      - "hub/tests/test_isolation.py"
+      - "hub/tests/test_merged_closes.py"
       # the suites themselves: this workflow, and the one on main whose jobs it mirrors
       - ".github/workflows/hub-mariadb-pr.yml"
       - ".github/workflows/hub-mariadb.yml"
