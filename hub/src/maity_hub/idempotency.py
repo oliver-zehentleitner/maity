@@ -242,16 +242,33 @@ def replay_first(engine: Engine, request: Request, caller: Caller) -> JSONRespon
         return _replay(conn, caller, key, fingerprint(conn, request), request)
 
 
-def _replay(
-    conn: Connection, caller: Caller, key: str, body_hash: str, request: Request
-) -> JSONResponse | None:
-    row = conn.execute(
+def _held(conn: Connection, who: str, key: str) -> Any:
+    """The unexpired stored call of `key` under `who`, if any."""
+    return conn.execute(
         select(t.idempotency_key).where(
-            t.idempotency_key.c.caller == caller.idempotency_caller,
+            t.idempotency_key.c.caller == who,
             t.idempotency_key.c.idem_key == key,
             t.idempotency_key.c.created_at > clock.now() - RETENTION,
         )
     ).first()
+
+
+def _replay(
+    conn: Connection, caller: Caller, key: str, body_hash: str, request: Request
+) -> JSONResponse | None:
+    who = caller.idempotency_caller
+    row = _held(conn, who, key)
+    unscoped = caller.idempotency_unscoped
+    if row is None and who != unscoped and _held(conn, unscoped, key) is not None:
+        # A call for a served member or on a go whose key the credential holds unscoped: a
+        # call stored before the scope (whose served member the row does not name) or a call
+        # without one. Neither runs again nor is shown; the client takes a new key (§1.5,
+        # hub/context/idempotency.md).
+        raise ApiError(
+            409,
+            "idempotency_mismatch",
+            "this Idempotency-Key is held by a call without a served member or go",
+        )
     if row is None:
         return None
     if row.body_hash != body_hash:
