@@ -1,0 +1,1016 @@
+"""docs/api.md §8.3, tsk-x1rsd4r6htcv (rev 2): a held `…/events` wait is not woken by an event
+this process wrote whose audience cannot concern it (`longpoll.could_concern`, from the
+waiter's immutable identity); its look leaves those events out, at most 64 of them
+(`longpoll.SKIPPED_MAX`), a saturated set reads in full, and one read at the deadline keeps the
+cursor exact (hub/context/events.md c6d62f26).
+
+Every scenario here runs twice: filtered, and as the oracle with `could_concern` always true,
+which is the wake on every event the hub had before. What the client gets, the items over all
+its polls and the last cursor, must be the same."""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field, replace
+from typing import Any
+
+import pytest
+from sqlalchemy import Engine, event, insert, update
+
+from maity_hub import clock, events, longpoll
+from maity_hub import tables as t
+from maity_hub.auth import credentials
+from maity_hub.ids import new_id
+from maity_hub.routes import events as events_route
+from tests import factory, flow
+from tests.conftest import ClientFactory
+from tests.test_bridge_reads import PROJECT, _get, _pair, _project
+from tests.test_event_quiet_passes import FAST, _is_look, _until_waiting
+
+FILTERED, ORACLE = "filtered", "oracle"
+
+
+@pytest.fixture
+def owner(make_client: ClientFactory, migrated: Engine) -> flow.Human:
+    human = flow.human(make_client, migrated)
+    flow.project(human)
+    return human
+
+
+@pytest.fixture
+def fast(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(events_route, "FALLBACK_SECONDS", FAST)
+
+
+@pytest.fixture
+def reads(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """One entry per full read of a held wait (`events.read_waking`)."""
+    calls: list[int] = []
+    real = events.read_waking
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(events, "read_waking", counted)
+    return calls
+
+
+@pytest.fixture
+def pool() -> Iterator[ThreadPoolExecutor]:
+    with ThreadPoolExecutor(max_workers=2) as running:
+        yield running
+
+
+# --- the scenario's parts --------------------------------------------------------------------
+
+
+@dataclass
+class World:
+    """The waiter (`reader`, read through `base`), another agent, and where events go."""
+
+    engine: Engine
+    project_id: str
+    reader: factory.Agent
+    other: factory.Agent
+    base: str
+    card: str
+    member_id: int  # the membership whose role or trust a test changes
+    served: str | None = None  # a bridge's served agent: sent as `Maity-For`
+    labels: dict[int, str] = field(default_factory=dict)
+
+    @property
+    def principal(self) -> str:
+        return self.served or self.reader.agent_id
+
+    def get(self, client: Any, query: str) -> Any:
+        return _get(client, self.reader, f"{self.base}{query}", self.served)
+
+
+def _world(
+    engine: Engine,
+    owner: flow.Human,
+    role: str = "coder",
+    *,
+    bridge: bool = False,
+    sibling: bool = False,
+) -> World:
+    project_id = _project(engine)
+    other = factory.agent(engine, project_id, owner.id, "coder", instance="ot01")
+    if bridge:
+        served, reader = _pair(engine, owner)
+        if role != "coder":
+            _set_member(engine, served.membership_id, role=role, role_base=role)
+        member = served
+    else:
+        member = factory.agent(engine, project_id, owner.id, role, instance="qt01")
+        reader = _sibling(engine, member, "sb02") if sibling else member
+    card = factory.card(engine, project_id, other.membership_id)
+    return World(
+        engine,
+        project_id,
+        reader,
+        other,
+        f"{PROJECT}/events?",
+        card,
+        member.membership_id,
+        served=member.agent_id if bridge else None,
+    )
+
+
+def _sibling(engine: Engine, agent: factory.Agent, instance: str) -> factory.Agent:
+    """A second instance of the same agent in the same membership (§6.17)."""
+    credential_id, session_id = new_id("credential"), new_id("session")
+    value, verifier = credentials.issue(credential_id)
+    with engine.begin() as conn:
+        conn.execute(
+            insert(t.credential).values(
+                id=credential_id,
+                agent_id=agent.agent_id,
+                instance=instance,
+                verifier=verifier,
+                created_at=clock.now(),
+            )
+        )
+        conn.execute(
+            insert(t.instance_attachment).values(
+                credential_id=credential_id,
+                membership_id=agent.membership_id,
+                instance=instance,
+                attached_at=clock.now(),
+            )
+        )
+        conn.execute(
+            insert(t.agent_session).values(
+                id=session_id,
+                credential_id=credential_id,
+                harness="Claude Code",
+                model="claude-opus-5-5",
+                started_at=clock.now(),
+                last_seen_at=clock.now(),
+                live=True,
+            )
+        )
+        conn.execute(
+            insert(t.agent_session_project).values(
+                session_id=session_id, membership_id=agent.membership_id, acknowledged_seq=0
+            )
+        )
+    return replace(
+        agent,
+        credential_id=credential_id,
+        value=value,
+        verifier=verifier,
+        session_id=session_id,
+        instance=instance,
+    )
+
+
+def _set_member(engine: Engine, membership_id: int, **values: Any) -> None:
+    """A change of the member's row and nothing else: no event, no notice, no refresh."""
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.membership).where(t.membership.c.id == membership_id).values(**values)
+        )
+
+
+def _emit(
+    world: World,
+    label: str,
+    audience: list[str],
+    *,
+    kind: str = "state_changed",
+    payload: dict[str, Any] | None = None,
+    remote: bool = False,
+    **options: Any,
+) -> int:
+    """One event, labelled. `remote`: committed as another replica's would reach this one, a
+    notice with no hint after the commit."""
+    if not remote:
+        with events.transaction(world.engine) as conn:
+            seq = events.emit(conn, world.project_id, kind, audience, payload or {}, **options)
+    else:
+        with world.engine.begin() as conn:
+            conn.info[events._PENDING] = []
+            try:
+                seq = events.emit(conn, world.project_id, kind, audience, payload or {}, **options)
+            finally:
+                conn.info.pop(events._PENDING, None)
+        events.notifier.notify(world.project_id, seq)
+    world.labels[seq] = label
+    return seq
+
+
+def _update(world: World, label: str, watchers: list[int]) -> int:
+    """An `update` message on the card: `emit` adds `watchers:<card>` and stores `watchers`."""
+    payload: dict[str, Any] = {
+        "type": "update",
+        "to": None,
+        "body": label,
+        "conversation_id": None,
+        "task_id": world.card,
+        "mentions": [],
+        "attachments": [],
+        "held": [],
+    }
+    return _emit(
+        world,
+        label,
+        [f"member:{world.other.agent_id}"],
+        kind="message",
+        payload=payload,
+        subject=("task", world.card),
+        card_watchers=watchers,
+    )
+
+
+def _unrelated(world: World) -> list[Callable[[], int]]:
+    """Events that wake the reader under no rule: skipped, or woken for by a token the filter
+    cannot rule out (a role or trust it does not hold, its own `held:`, a sibling's instance,
+    an unknown form, a kind that wakes outside its audience, a notice without a hint)."""
+    other, me = world.other.agent_id, world.principal
+    return [
+        lambda: _emit(world, "member other", [f"member:{other}"]),
+        lambda: _emit(world, "instance other", [f"instance:{other}#ot01"]),
+        lambda: _emit(world, "instance sibling", [f"instance:{me}#zz99"]),
+        lambda: _emit(world, "role not held", ["role:tester"]),
+        lambda: _emit(world, "trust not held", ["trust:admin"]),
+        lambda: _update(world, "watchers without", [world.other.membership_id]),
+        lambda: _emit(world, "held other", [f"held:{other}", f"member:{other}"]),
+        lambda: _emit(world, "held self", [f"held:{me}", "all"]),
+        lambda: _emit(world, "waiting other", [f"waiting:{other}"]),
+        lambda: _emit(world, "runner", ["runner:rnr-zzzzzzzzzzzz"]),
+        lambda: _emit(world, "restricted", ["restricted:set"], kind="restricted_changed"),
+        lambda: _emit(world, "unknown form", ["zzz:1"]),
+        lambda: _emit(world, "remote other", [f"member:{other}"], remote=True),
+    ]
+
+
+def _delivered(world: World) -> list[Callable[[], int]]:
+    """Events that wake the reader: each must reach it, filtered or not."""
+    me = world.principal
+    return [
+        lambda: _emit(world, "all", ["all"]),
+        lambda: _emit(world, "member self", [f"member:{me}"]),
+        lambda: _emit(world, "instance self", [f"instance:{me}#{world.reader.instance}"]),
+        lambda: _emit(world, "role held", ["role:coder"]),
+        lambda: _update(world, "watchers with", [world.reader.membership_id]),
+        lambda: _emit(world, "remote self", [f"member:{me}"], remote=True),
+    ]
+
+
+def _labelled(world: World, got: Any) -> tuple[list[str], str]:
+    assert got.status_code == 200, got.text
+    body = got.json()
+    assert body["superseded"] is False
+    cursor = body["cursor"]
+    return [world.labels.get(e["seq"], str(e["seq"])) for e in body["items"]], world.labels.get(
+        cursor, str(cursor)
+    )
+
+
+def _drain(world: World, client: Any, cursor: int) -> tuple[list[str], str, int]:
+    """Every item the client gets from `cursor` on, polling again as the CLI does, and the last
+    cursor: the polls' split may differ with timing, what is delivered may not."""
+    items: list[str] = []
+    for _ in range(40):
+        got = world.get(client, f"after={cursor}&wait=1")
+        labels, _ = _labelled(world, got)
+        cursor = got.json()["cursor"]
+        if not labels:
+            return items, world.labels.get(cursor, str(cursor)), cursor
+        items += labels
+    raise AssertionError("the drain never ended")
+
+
+def _latest(world: World, client: Any) -> int:
+    got = world.get(client, "after=latest")
+    assert got.status_code == 200, got.text
+    cursor: int = got.json()["cursor"]
+    world.labels[cursor] = "start"
+    return cursor
+
+
+@dataclass
+class Outcome:
+    held: tuple[list[str], str]  # the held wait's own answer
+    delivered: tuple[list[str], str]  # over the held wait and every poll after it
+    skips: int  # what the waiter skipped (`Waiter.skips`); 0 for the oracle
+    cursor: int = 0  # the last cursor, as a number
+
+
+def _run(
+    world: World,
+    make_client: ClientFactory,
+    pool: ThreadPoolExecutor,
+    during: Callable[[], None],
+    wait: int = 2,
+    after_held: Callable[[], None] | None = None,
+) -> Outcome:
+    client = make_client()
+    after = _latest(world, client)
+    entered: list[longpoll.Waiter] = []
+    hooked = "enter" in vars(longpoll.registry)
+    enter = longpoll.registry.enter  # the test's own hook on it, if any, stays inside
+
+    def entering(waiter: longpoll.Waiter) -> None:
+        entered.append(waiter)
+        enter(waiter)
+
+    # `during` starts after the wait's first read: what it changes is then seen by later passes
+    # only, in both runs alike, not by a first read that a slow start let come after it.
+    first_read = threading.Event()
+    read_up_to = longpoll.Waiter.read_up_to
+
+    def reading(self: longpoll.Waiter, examined: int) -> None:
+        read_up_to(self, examined)
+        first_read.set()
+
+    longpoll.registry.enter = entering  # type: ignore[method-assign]
+    longpoll.Waiter.read_up_to = reading  # type: ignore[method-assign]
+    try:
+        held = pool.submit(world.get, make_client(), f"after={after}&wait={wait}")
+        deadline = time.monotonic() + 10
+        while not (entered and first_read.is_set()) and not held.done():
+            assert time.monotonic() < deadline, "the wait never read"
+            time.sleep(0.01)
+        during()
+        got = held.result(timeout=60)
+    finally:
+        longpoll.Waiter.read_up_to = read_up_to  # type: ignore[method-assign]
+        if hooked:
+            longpoll.registry.enter = enter  # type: ignore[method-assign]
+        else:
+            del longpoll.registry.enter
+    if after_held is not None:
+        after_held()
+    first = _labelled(world, got)
+    items, last, cursor = _drain(world, client, got.json()["cursor"])
+    return Outcome(first, (first[0] + items, last), entered[0].skips, cursor)
+
+
+def _both(
+    monkeypatch: pytest.MonkeyPatch, scenario: Callable[[str], Outcome]
+) -> tuple[Outcome, Outcome]:
+    """The scenario as the oracle (every event wakes), then filtered."""
+    with monkeypatch.context() as patched:
+        patched.setattr(longpoll, "could_concern", lambda *_: True)
+        oracle = scenario(ORACLE)
+    filtered = scenario(FILTERED)
+    assert oracle.skips == 0
+    return oracle, filtered
+
+
+def _all(steps: list[Callable[[], int]]) -> Callable[[], None]:
+    def run() -> None:
+        for step in steps:
+            step()
+
+    return run
+
+
+# --- (a) the oracle: the same items and cursor ----------------------------------------------
+
+
+def test_a_held_wait_delivers_what_the_oracle_delivers_for_every_kind_of_audience(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    fast: None,
+    pool: ThreadPoolExecutor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two waits: one while only unrelated events come (it answers at its deadline, the cursor
+    past them all), one while everything comes (every delivering event reaches the client)."""
+
+    def scenario(mode: str) -> Outcome:
+        world = _world(migrated, owner)
+        quiet = _run(world, make_client, pool, _all(_unrelated(world)))
+        assert quiet.held == ([], "remote other"), (mode, quiet)  # the head, nothing woke
+        mixed = _run(world, make_client, pool, _all(_unrelated(world) + _delivered(world)))
+        return Outcome(
+            quiet.held, (quiet.delivered[0] + mixed.delivered[0], mixed.delivered[1]), quiet.skips
+        )
+
+    oracle, filtered = _both(monkeypatch, scenario)
+    assert filtered.held == oracle.held
+    assert filtered.delivered == oracle.delivered
+    assert oracle.delivered[0] == [
+        "all",
+        "member self",
+        "instance self",
+        "role held",
+        "watchers with",
+        "remote self",
+    ]
+    # Skipped: another member's and instance's tokens, another watcher list, another's held
+    # and waiting tokens, another runner; nothing else.
+    assert filtered.skips == 6, filtered
+
+
+# --- (b) races at each step of the loop, made certain by hooks ------------------------------
+
+
+def _once(action: Callable[[], Any]) -> Callable[[], None]:
+    """`action` at the first call only, in a thread the caller waits for: from the event loop's
+    thread the write must not run in it, but must be committed when the hook returns."""
+    fired: list[bool] = []
+
+    def fire() -> None:
+        if fired:
+            return
+        fired.append(True)
+        done = threading.Thread(target=action)
+        done.start()
+        done.join()
+
+    return fire
+
+
+def _nth(wanted: int, action: Callable[[], None]) -> Callable[[int], None]:
+    def at(n: int) -> None:
+        if n == wanted:
+            action()
+
+    return at
+
+
+def _hook(
+    monkeypatch: pytest.MonkeyPatch,
+    owner_of: Any,
+    name: str,
+    before: Callable[[int], None] | None = None,
+    after: Callable[[int], None] | None = None,
+) -> None:
+    """Calls `before(n)` and `after(n)` around the n-th call of `owner_of.name`."""
+    real = getattr(owner_of, name)
+    calls = [0]
+
+    def hooked(*args: Any, **kwargs: Any) -> Any:
+        calls[0] += 1
+        if before is not None:
+            before(calls[0])
+        result = real(*args, **kwargs)
+        if after is not None:
+            after(calls[0])
+        return result
+
+    monkeypatch.setattr(owner_of, name, hooked)
+
+
+@pytest.mark.parametrize("what", ["unrelated", "for the reader"])
+@pytest.mark.parametrize(
+    "where",
+    ["after the read", "after the clear", "before the copy", "after the copy", "before the enter"],
+)
+def test_an_event_at_each_step_of_the_loop_is_delivered_as_the_oracle_delivers_it(
+    where: str,
+    what: str,
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    fast: None,
+    pool: ThreadPoolExecutor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After the read and before the clear (`Waiter.read_up_to` runs between them); after the
+    clear (`Waiter.saturated_now` is asked right after it); in the look's thread before the copy
+    of the skipped set (`Waiter.skipped_now` is the copy); after the copy and before the look's
+    statement; and a notice before the waiter is registered at all."""
+
+    def scenario(mode: str) -> Outcome:
+        world = _world(migrated, owner)
+        audience = [f"member:{world.other.agent_id}" if what == "unrelated" else "all"]
+        fire = _once(lambda: _emit(world, "raced", audience))
+        with monkeypatch.context() as patched:
+            if where == "after the read":
+                _hook(patched, longpoll.Waiter, "read_up_to", after=_nth(1, fire))
+            elif where == "after the clear":
+                _hook(patched, longpoll.Waiter, "saturated_now", before=_nth(1, fire))
+            elif where == "before the copy":
+                _hook(patched, longpoll.Waiter, "skipped_now", before=_nth(1, fire))
+            elif where == "after the copy":
+                _hook(patched, longpoll.Waiter, "skipped_now", after=_nth(1, fire))
+            else:
+                _hook(patched, longpoll.registry, "enter", before=_nth(1, fire))
+            return _run(world, make_client, pool, lambda: None, wait=1)
+
+    oracle, filtered = _both(monkeypatch, scenario)
+    assert filtered.held == oracle.held
+    assert filtered.delivered == oracle.delivered
+    if what == "unrelated":
+        assert oracle.held == ([], "raced")  # the cursor past it at the deadline
+    else:
+        assert oracle.delivered[0] == ["raced"]
+    if what == "unrelated" and where != "before the enter":
+        assert filtered.skips == 1
+
+
+@pytest.mark.parametrize("when", ["just before it", "during it", "unordered"])
+def test_an_event_racing_the_final_read_is_delivered_as_the_oracle_delivers_it(
+    when: str,
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    fast: None,
+    pool: ThreadPoolExecutor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The wait skipped an event, so it reads once at its deadline; an event for the reader
+    comes just before that read (committed when it starts), during it (on SQLite its commit
+    waits for the read's lock), or from a thread nobody waits for. The oracle reads no final
+    time: there the event comes with the deadline, and the next poll gets it."""
+
+    def scenario(mode: str) -> Outcome:
+        world = _world(migrated, owner)
+        skipped = _once(lambda: _emit(world, "skipped", [f"member:{world.other.agent_id}"]))
+        fired: list[bool] = []
+
+        def raced() -> None:
+            _emit(world, "raced", [f"member:{world.principal}"])
+
+        def race() -> None:
+            if fired:
+                return
+            fired.append(True)
+            if when == "just before it":
+                _once(raced)()
+            else:
+                threading.Thread(target=raced).start()
+
+        armed: list[bool] = []
+
+        def during_the_final_read(_n: int) -> None:
+            if armed:
+                race()
+
+        with monkeypatch.context() as patched:
+            _hook(patched, longpoll.Waiter, "read_up_to", after=_nth(1, skipped))
+            if when == "during it":
+                _hook(patched, longpoll.Waiter, "skipped_any", after=lambda _n: armed.append(True))
+                _hook(patched, events, "read_waking", before=during_the_final_read)
+            else:
+                _hook(patched, longpoll.Waiter, "skipped_any", before=lambda _n: race())
+            # Where no final read comes (the oracle's), the event comes with the deadline.
+            outcome = _run(world, make_client, pool, lambda: None, wait=1, after_held=race)
+        deadline = time.monotonic() + 10
+        while "raced" not in world.labels.values():  # the thread nobody waits for has written
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        if "raced" not in outcome.delivered[0]:  # it came after the drain had ended
+            items, last, cursor = _drain(world, make_client(), outcome.cursor)
+            outcome.delivered = (outcome.delivered[0] + items, last)
+        return outcome
+
+    oracle, filtered = _both(monkeypatch, scenario)
+    assert oracle.delivered == filtered.delivered == (["raced"], "raced")
+    assert filtered.skips == 1
+
+
+# --- (c) a role or trust changed during the wait, before any refresh -------------------------
+
+
+@pytest.mark.parametrize(
+    "case", ["granted", "revoked", "trust", "bridge granted", "second instance granted"]
+)
+def test_a_role_or_trust_changed_while_waiting_decides_at_once(
+    case: str,
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    fast: None,
+    pool: ThreadPoolExecutor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The row changes and the event follows at once, no pass in between needed: a `role:` or
+    `trust:` token always wakes, and the read takes the row as it is now."""
+    revoked = case == "revoked"
+
+    def scenario(mode: str) -> Outcome:
+        world = _world(
+            migrated,
+            owner,
+            "reviewer" if revoked else "coder",
+            bridge=case.startswith("bridge"),
+            sibling=case.startswith("second"),
+        )
+        member = world.member_id
+
+        def during() -> None:
+            if case == "trust":
+                _set_member(migrated, member, trust="admin")
+                _emit(world, "changed", ["trust:admin"])
+            elif revoked:
+                _set_member(migrated, member, role="coder", role_base="coder")
+                _emit(world, "changed", ["role:reviewer"])
+            else:
+                _set_member(migrated, member, role="reviewer", role_base="reviewer")
+                _emit(world, "changed", ["role:reviewer"])
+
+        return _run(world, make_client, pool, during)
+
+    oracle, filtered = _both(monkeypatch, scenario)
+    assert filtered.held == oracle.held
+    assert filtered.delivered == oracle.delivered
+    assert oracle.held == (([], "changed") if revoked else (["changed"], "changed"))
+
+
+# --- (d) a burst past the bound: a forced read, at most 64 binds -----------------------------
+
+
+def _looks(engine: Engine) -> tuple[Callable[[], None], list[int]]:
+    """The size of each look's `NOT IN` list, 0 for a look without one."""
+    sizes: list[int] = []
+
+    def heard(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        if not _is_look(statement):
+            return
+        upper = statement.upper()
+        at = upper.find("NOT IN (")
+        if at < 0:
+            sizes.append(0)
+            return
+        inside = statement[at + len("NOT IN (") : statement.index(")", at)]
+        sizes.append(inside.count(",") + 1)
+
+    event.listen(engine, "before_cursor_execute", heard)
+    return (lambda: event.remove(engine, "before_cursor_execute", heard)), sizes
+
+
+def test_a_burst_past_the_bound_forces_a_read_and_binds_at_most_64(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    fast: None,
+    pool: ThreadPoolExecutor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The burst comes while the loop stands just after its clear on its second pass, before
+    it asks for the saturation: every notice of it is heard before that pass goes on, so 64
+    are kept, the 65th saturates and wakes, the rest are not kept. A smaller burst later (at
+    the fourth pass) shows the look leaving them out again."""
+    burst, later = longpoll.SKIPPED_MAX + 16, 10
+    # ("check", 0, saturated), ("copy", kept, saturated) and ("read", 0, False)
+    steps: list[tuple[str, int, bool]] = []
+
+    def scenario(mode: str) -> Outcome:
+        world = _world(migrated, owner)
+        other = world.other.agent_id
+
+        def emitting(first: int, count: int) -> Callable[[], None]:
+            def run() -> None:  # one transaction: announced one by one after its commit
+                with events.transaction(migrated) as conn:
+                    for n in range(first, first + count):
+                        audience = [f"member:{other}"]
+                        seq = events.emit(conn, world.project_id, "state_changed", audience, {})
+                        world.labels[seq] = f"unrelated {n}"
+
+            return _once(run)
+
+        real_check = longpoll.Waiter.saturated_now
+        real_copy, real_read = longpoll.Waiter.skipped_now, longpoll.Waiter.read_up_to
+        checks = [0]
+
+        def checked(self: longpoll.Waiter) -> bool:
+            checks[0] += 1  # the first is the second pass's: the first pass reads unasked
+            if checks[0] == 1:
+                emitting(0, burst)()
+            if checks[0] == 3:
+                emitting(burst, later)()
+            found = real_check(self)
+            if mode == FILTERED:
+                steps.append(("check", 0, found))
+            return found
+
+        def copied(self: longpoll.Waiter) -> tuple[frozenset[int], bool]:
+            found = real_copy(self)
+            if mode == FILTERED:
+                steps.append(("copy", len(found[0]), found[1]))
+            return found
+
+        def read_up_to(self: longpoll.Waiter, examined: int) -> None:
+            if mode == FILTERED:
+                steps.append(("read", 0, False))
+            real_read(self, examined)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(longpoll.Waiter, "saturated_now", checked)
+            patched.setattr(longpoll.Waiter, "skipped_now", copied)
+            patched.setattr(longpoll.Waiter, "read_up_to", read_up_to)
+            return _run(world, make_client, pool, lambda: None, wait=3)
+
+    unhook, sizes = _looks(migrated)
+    try:
+        oracle, filtered = _both(monkeypatch, scenario)
+    finally:
+        unhook()
+    last = f"unrelated {burst + later - 1}"
+    assert filtered.held == oracle.held == ([], last)
+    assert filtered.delivered == oracle.delivered
+    assert filtered.skips == burst + later
+    saturated_at = steps.index(("check", 0, True))
+    assert steps[saturated_at + 1] == ("read", 0, False), steps  # the forced full read
+    assert ("copy", later, False) in steps[saturated_at:], steps
+    assert max(kept for _, kept, _ in steps) <= longpoll.SKIPPED_MAX
+    assert sizes and max(sizes) <= longpoll.SKIPPED_MAX, sizes
+    assert later in sizes, sizes  # the look left the later burst out, one bind each
+
+
+# --- (e) the cost: N unrelated events, a bounded number of reads -----------------------------
+
+
+N_UNRELATED = 30
+
+
+def test_unrelated_events_during_a_held_wait_cost_no_read_each(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    fast: None,
+    pool: ThreadPoolExecutor,
+    reads: list[int],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Counting every statement the wait sends (not the writer's, not SQLite's `BEGIN IMMEDIATE`,
+    not the `long_poll` row): its first read, its looks, and one read at the deadline; no read
+    per event, and none forced, as 30 stay below the bound. On main each event costs a read.
+    Uses nothing new of the hub, so it runs on main as it is (red there)."""
+    project_id = _project(migrated)
+    reader = factory.agent(migrated, project_id, owner.id, "coder", instance="qt01")
+    other = factory.agent(migrated, project_id, owner.id, "coder", instance="ot01")
+    client = make_client()
+    after = _get(client, reader, f"{PROJECT}/events?after=latest").json()["cursor"]
+    writer = threading.get_ident()
+    seen: list[str] = []
+
+    def heard(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        if threading.get_ident() == writer:
+            return
+        if statement != "BEGIN IMMEDIATE" and "long_poll" not in statement:
+            seen.append(statement)
+
+    event.listen(migrated, "before_cursor_execute", heard)
+    try:
+        held = pool.submit(_get, make_client(), reader, f"{PROJECT}/events?after={after}&wait=3")
+        _until_waiting(reader.credential_id)
+        reads.clear()
+        for _ in range(N_UNRELATED):
+            with events.transaction(migrated) as conn:
+                last = events.emit(
+                    conn, project_id, "state_changed", [f"member:{other.agent_id}"], {}
+                )
+            time.sleep(0.03)  # a pass has time to run between two events
+        got = held.result(timeout=30)
+    finally:
+        event.remove(migrated, "before_cursor_execute", heard)
+    assert got.status_code == 200, got.text
+    assert (got.json()["items"], got.json()["cursor"]) == ([], last)
+    looks = sum(map(_is_look, seen))
+    with capsys.disabled():
+        print(
+            f"\n[wake-skip] N={N_UNRELATED}: statements={len(seen)} looks={looks} "
+            f"reads={len(reads)}"
+        )
+    # The first read may come before or after `reads.clear()`; then the deadline's one.
+    assert len(reads) <= 2 + N_UNRELATED // 64, (len(reads), looks, len(seen))
+
+
+# --- (f) what stays as it was ----------------------------------------------------------------
+
+
+def _me() -> longpoll.Identity:
+    """Built when called, not at import: (e) above also runs against main, which has neither."""
+    return longpoll.Identity(membership_id=7, principal="agt-me", instance="qt01")
+
+
+def _skippable() -> events.WakeHint:
+    return events.WakeHint(frozenset({"member:agt-other"}), frozenset(), False)
+
+
+def _woken(waiter_of: Callable[[asyncio.AbstractEventLoop], longpoll.Waiter], *notices: Any) -> Any:
+    """Registers a waiter, sends `notices` to the registry from another thread, and tells
+    whether the waiter was woken, with the waiter."""
+
+    async def waiting() -> tuple[bool, longpoll.Waiter]:
+        loop = asyncio.get_running_loop()
+        registry = longpoll.Registry()
+        waiter = waiter_of(loop)
+        registry.enter(waiter)
+
+        def send() -> None:
+            for notice in notices:
+                registry.notify(*notice)
+
+        sender = threading.Thread(target=send)
+        sender.start()
+        sender.join()
+        try:
+            await asyncio.wait_for(waiter.event.wait(), timeout=0.3)
+        except TimeoutError:
+            return False, waiter
+        return True, waiter
+
+    return asyncio.run(waiting())
+
+
+def _events_waiter(loop: asyncio.AbstractEventLoop) -> longpoll.Waiter:
+    return longpoll.Waiter(
+        key="k", project_id="p", session_id=None, loop=loop, membership_id=7, identity=_me()
+    )
+
+
+def test_an_unrelated_in_process_event_is_skipped_and_recorded() -> None:
+    woken, waiter = _woken(_events_waiter, ("p", 11, _skippable()))
+    assert not woken and waiter.skipped_now() == (frozenset({11}), False) and waiter.skips == 1
+
+
+def test_a_notice_without_a_hint_wakes_as_before() -> None:
+    """Another replica's event (`notify_from_elsewhere`) names only the project and seq."""
+    woken, waiter = _woken(_events_waiter, ("p", 11))
+    assert woken and waiter.skips == 0
+
+
+@pytest.mark.parametrize("kind", ["bell", "runner", "no identity"])
+def test_waiters_that_are_no_held_events_wait_wake_as_before(kind: str) -> None:
+    """A bell's or device's waiter and a runner's read several projects (`project_ids`); a
+    waiter without an identity is none of this route's. Each wakes on every notice."""
+
+    def waiter_of(loop: asyncio.AbstractEventLoop) -> longpoll.Waiter:
+        if kind == "no identity":
+            return longpoll.Waiter(key="k", project_id="p", session_id=None, loop=loop)
+        return longpoll.Waiter(
+            key="k",
+            project_id=None,
+            session_id=None,
+            loop=loop,
+            project_ids=frozenset({"p"}),
+            identity=longpoll.Identity(None, "agt-me", runner_id="rnr-1"),
+        )
+
+    woken, waiter = _woken(waiter_of, ("p", 11, _skippable()))
+    assert woken and waiter.skips == 0
+
+
+def test_the_skipped_set_saturates_past_the_bound_and_wakes() -> None:
+    notices = [("p", n, _skippable()) for n in range(1, longpoll.SKIPPED_MAX + 1)]
+    woken, waiter = _woken(_events_waiter, *notices)
+    assert not woken and len(waiter.skipped_now()[0]) == longpoll.SKIPPED_MAX
+    woken, waiter = _woken(_events_waiter, *notices, ("p", 999, _skippable()))
+    skipped, saturated = waiter.skipped_now()
+    assert woken and saturated and len(skipped) == longpoll.SKIPPED_MAX and 999 not in skipped
+    waiter.read_up_to(longpoll.SKIPPED_MAX // 2)
+    skipped, saturated = waiter.skipped_now()
+    assert not saturated and skipped == frozenset(
+        range(longpoll.SKIPPED_MAX // 2 + 1, longpoll.SKIPPED_MAX + 1)
+    )
+
+
+def test_supersede_end_and_wake_all_still_wake_a_waiter_that_skipped() -> None:
+    async def waiting() -> list[bool]:
+        loop = asyncio.get_running_loop()
+        registry = longpoll.Registry()
+        found = []
+        for how in ("supersede", "end", "wake_all"):
+            waiter = _events_waiter(loop)
+            registry.enter(waiter)
+            registry.notify("p", 3, _skippable())
+            assert waiter.skips == 1
+            if how == "supersede":
+                registry.supersede(waiter)
+            elif how == "end":
+                registry.end(7)
+            else:
+                registry.wake_all()
+            await asyncio.wait_for(waiter.event.wait(), timeout=2)
+            found.append(waiter.superseded or waiter.ended or how == "wake_all")
+            registry.leave(waiter)
+        return found
+
+    assert asyncio.run(waiting()) == [True, True, True]
+
+
+def test_the_notifier_hands_the_hint_only_to_a_hinted_listener() -> None:
+    plain: list[tuple[Any, ...]] = []
+    hinted: list[tuple[Any, ...]] = []
+    stop_plain = events.notifier.subscribe(lambda p, s: plain.append((p, s)))
+    stop_hinted = events.notifier.subscribe(lambda p, s, h: hinted.append((p, s, h)), hinted=True)
+    try:
+        events.notifier.notify("prj-hint", 1, _skippable())
+        events.notifier.notify("prj-hint", 2)
+        events.notifier.notify_from_elsewhere("prj-hint", 3)
+    finally:
+        stop_plain()
+        stop_hinted()
+    assert [n for n in plain if n[0] == "prj-hint"] == [
+        ("prj-hint", 1),
+        ("prj-hint", 2),
+        ("prj-hint", 3),
+    ]
+    assert [n for n in hinted if n[0] == "prj-hint"] == [
+        ("prj-hint", 1, _skippable()),
+        ("prj-hint", 2, None),
+        ("prj-hint", 3, None),
+    ]
+
+
+def test_emit_announces_its_audience_and_watchers_after_the_commit(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    world = _world(migrated, owner)
+    heard: list[tuple[Any, ...]] = []
+    stop = events.notifier.subscribe(lambda p, s, h: heard.append((p, s, h)), hinted=True)
+    try:
+        seq = _update(world, "update", [world.reader.membership_id])
+        merged = _emit(world, "merged", [f"member:{world.other.agent_id}"], kind="task_merged")
+    finally:
+        stop()
+    hints = {s: h for p, s, h in heard if p == world.project_id}
+    assert hints[seq] == events.WakeHint(
+        frozenset({f"member:{world.other.agent_id}", f"watchers:{world.card}"}),
+        frozenset({world.reader.membership_id}),
+        False,
+    )
+    assert hints[merged].always is True
+
+
+# --- (g) every audience form the hub writes is judged ----------------------------------------
+
+
+# Every audience token form `emit` and its helpers write (grep of the audience construction in
+# hub/src, 2026-12-02): `all`; `member:` (everywhere); `instance:` (instances, handover,
+# holder_stalled, chat_gate, jourfixe, requests, review_delivery); `role:` and `trust:`
+# (scopes.tokens_of, project_roles, availability.coordinator_token, routes/events `to`);
+# `watchers:` (events.emit); `held:` (chat_gate, ticker, requests); `waiting:` (group_chats);
+# `runner:` (runners.audience); `restricted:` (restricted.CARD_TOKEN, SET_TOKEN).
+ME, OTHER = "agt-me", "agt-other"
+FORMS: list[tuple[str, bool]] = [
+    ("all", True),
+    (f"member:{ME}", True),
+    (f"member:{OTHER}", False),
+    (f"member:hum-{OTHER}", False),
+    (f"instance:{ME}#qt01", True),
+    (f"instance:{ME}#zz99", True),  # a sibling's: the team reads it, so it may concern
+    (f"instance:{OTHER}#qt01", False),
+    (f"instance:{ME}", True),  # no `#`: no form it knows
+    ("role:coder", True),
+    ("role:never-held", True),
+    ("trust:admin", True),
+    ("trust:owner", True),
+    ("watchers:tsk-1", False),  # with the list below, which does not hold membership 7
+    (f"held:{ME}", True),
+    (f"held:{OTHER}", False),
+    (f"waiting:{ME}", True),
+    (f"waiting:{OTHER}", False),
+    ("runner:rnr-other", False),
+    ("restricted:tsk-1", True),
+    ("restricted:set", True),
+    ("zzz:1", True),
+    ("public_page:x", True),
+    ("nocolon", True),
+    ("", True),
+]
+
+
+@pytest.mark.parametrize(("token", "concerns"), FORMS)
+def test_every_audience_form_is_known_or_wakes(token: str, concerns: bool) -> None:
+    hint = events.WakeHint(frozenset({token}), frozenset({8}), False)
+    assert longpoll.could_concern(_me(), hint) is concerns
+
+
+def test_the_watchers_list_bridge_runner_and_always_rules() -> None:
+    def hint(*tokens: str, watchers: frozenset[int] = frozenset(), always: bool = False) -> Any:
+        return events.WakeHint(frozenset(tokens), watchers, always)
+
+    concern = longpoll.could_concern
+    assert concern(_me(), hint("watchers:tsk-1", watchers=frozenset({7})))
+    assert concern(_me(), hint("watchers:tsk-1"))  # an empty list: not proven, wakes
+    assert not concern(_me(), hint("watchers:tsk-1", watchers=frozenset({8})))
+    no_membership = replace(_me(), membership_id=None)
+    assert concern(no_membership, hint("watchers:tsk-1", watchers=frozenset({8})))
+    bridge = longpoll.Identity(7, "agt-served", served="agt-served2")
+    assert concern(bridge, hint("member:agt-served2"))
+    assert concern(bridge, hint("instance:agt-served2#x"))
+    assert not concern(bridge, hint("member:agt-other"))
+    runner = replace(_me(), runner_id="rnr-mine")
+    assert concern(runner, hint("runner:rnr-mine"))
+    assert not concern(runner, hint("runner:rnr-other"))
+    assert concern(_me(), hint("member:agt-other", always=True))
+    assert concern(replace(_me(), principal=None), hint("member:agt-other"))
+    assert not concern(_me(), hint())  # no token at all reaches nobody by audience
+    assert concern(_me(), hint("member:agt-other", "all"))
+
+
+def test_every_kind_that_wakes_outside_its_audience_is_always() -> None:
+    """`events.wakes` wakes without a token of the reader for these kinds only: a restricted
+    card change (private list), a merge (done authority's role), a forward (payload holder),
+    a ticker item (payload reasons)."""
+    assert {
+        "restricted_changed",
+        "task_merged",
+        "request_forwarded",
+        "ticker",
+    } == events.WAKES_OUTSIDE_AUDIENCE

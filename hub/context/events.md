@@ -926,3 +926,51 @@ the wait within one pass, and reading it inside the look keeps the cost the look
   of every held wait, against the one look a pass the earlier entry above settled.
 - Ending an agent's own wait on `active` off: changes a behaviour a test pins on purpose,
   and the removal that sets it revokes the credential, which ends the wait anyway.
+
+## A held wait skips the wakes of in-process events that cannot concern it, judged from its immutable identity, and reads once at the end
+
+**Id:** c6d62f26-c7a2-428d-81ec-1ae0223e5f07
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-x1rsd4r6htcv (design rev 2), notes nte-n98j849ej04p and nte-6m9z71v4t04c, lotse's and the review lead's go of 2026-12-02; prod: `GET …/events` with `wait` 32 % of the database time, about 4.5 statements a woken read for an event that did not concern the waiter; `tests/test_event_wake_skip.py`, its cost test red on main (30 unrelated events: 31 reads, 255 statements; with this, 1 read after the first, 99 statements, 57 of them looks)
+**See:** events.md — 2263cf0a-7f4d-44e8-9264-352005a8390f — as of 2026-12-02
+**Revisit when:** a wake rule in `events.wakes` comes to wake a reader without a token of the audience naming it (add its kind to `WAKES_OUTSIDE_AUDIENCE`), a new audience token form is written, the PostgreSQL notice is to carry who an event concerns (tsk-xfjac4902vh4), or a held wait's identity comes to change while it waits
+
+`events.emit` hands each event's audience tokens, its private watcher list and an `always`
+flag (`WakeHint`) to this process's notifier with the commit's announcement; the PostgreSQL
+notice stays `project:seq`, and a notice from another replica carries no hint. A held
+`…/events` waiter carries its identity, fixed at registration: its membership, principal,
+instance, a bridge's served agent (`longpoll.Identity`). `longpoll.could_concern` leaves it
+asleep only when no token can concern it: `all`, `role:`, `trust:` and `restricted:` always
+wake, as do its own `member:`, `instance:<id>#…`, `held:` and `waiting:` tokens, a
+`watchers:` list that holds it or is empty, its own `runner:`, any form the function does not
+know, and every kind `events.wakes` may wake outside its audience (`always`: a restricted
+card change, a merge, a forward, a ticker item). A skipped event's seq goes to the waiter's
+skipped set, under a lock (the notifier calls from the committing thread); the look of the
+next pass leaves those seqs out (`seq NOT IN …`, at most 64 binds), from a copy taken just
+before its statement; where the highest seq it finds turns out skipped in a fresh copy (an
+event committed, its notice not yet heard: on SQLite the look waits for that writer's lock),
+it looks once more with that copy, one statement against a read's four. The 65th saturates the set
+and wakes the waiter, whose next pass reads in full; every full read drops the seqs it
+examined and clears the saturation. At the deadline, after a look, a wait that skipped
+anything reads once more in full, so the items and the cursor are what a read on every wake
+gives (§8.3). Bells, devices and runners (several projects), supersession, an end, the
+shutdown and `wake_all` wake as before.
+
+**Reason:** a woken wait whose look saw an event past its cursor read in full even when the
+event could not concern it. Deciding by identity alone cannot go stale: a role or trust
+change and the event naming it can come in any order, so those tokens always wake and the
+read decides on the row as it is then. The bound keeps the look one statement within every
+driver's parameter limits, and the forced read on saturation keeps the skipped events from
+hiding behind a look that no longer lists them.
+
+**Rejected alternatives:**
+- A cached role or trust check in the waiter: stale between a role change and its refresh,
+  so a `role:` event could be skipped for a member who has just been given the role (review
+  A-lead 257020).
+- An unbounded `NOT IN`: the database's parameter limits; a burst would make the look fail
+  or cost more than the read it saves.
+- Hashed tokens on the PostgreSQL payload, so other replicas could skip too: the notice says
+  only where to look, never what happened (hub/context/replicas.md); left to follow-up
+  tsk-xfjac4902vh4, Oliver's decision.

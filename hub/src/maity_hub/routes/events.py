@@ -329,44 +329,64 @@ async def read_events(slug: str, request: Request, caller: EventsCaller) -> JSON
             cursor = rows[-1].seq if rows else max(examined, since)
             return event_views(conn, rows, mine), cursor
 
-    def quiet(since: int) -> bool:
+    def quiet(since: int, waiter: longpoll.Waiter) -> bool:
         """Whether a later pass of the wait may skip its read (tsk-x1rsd4r6htcv): no event of
-        the project past `since`, and the reader as the read would find it, an agent's row
+        the project past `since` but those the waiter skipped (its copy taken here, just
+        before the statement, at most `longpoll.SKIPPED_MAX`, each one an event this process
+        wrote that cannot concern it, `longpoll.could_concern`; one skipped after the copy is
+        in none, so the look sees it and the pass reads), and the reader as the read would
+        find it, an agent's row
         present and not isolated, a bridge's connection still carrying it. One statement
         (two with the bridge's check) where the read costs four for an agent or a bridge and
         two for a human, without `BEGIN IMMEDIATE` and the `long_poll` row. Under the project's lock
         `seq` follows commit order (`events.emit`), and the read reads only `seq > since`,
-        so it could only answer nothing. Anything else is not quiet and reads in full,
-        which ends the wait or delivers exactly as it does without this check."""
+        so it could only answer nothing that wakes. Anything else is not quiet and reads in
+        full, which ends the wait or delivers exactly as it does without this check."""
+        skipped, _ = waiter.skipped_now()
         with engine.begin() as conn:
             if carried and not _still_carried(conn, reader):
                 return False
-            head = (
-                select(func.max(t.event.c.seq))
-                .where(t.event.c.project_id == mine.project.id)
-                .scalar_subquery()
-            )
-            # In the same statement, so the look stays one: the caller's credential or
-            # session still holds (`gone`), not null where it does.
-            live = live_column()
-            if caller.kind == "agent":
-                found = conn.execute(
-                    select(t.membership, head.label("head"), live.label("live")).where(
-                        t.membership.c.id == mine.id
-                    )
-                ).first()
-                if found is None or not found.live or events.is_isolated(found):
-                    return False
-            else:
-                found = conn.execute(
-                    select(t.membership.c.active, head.label("head"), live.label("live")).where(
-                        t.membership.c.id == mine.id
-                    )
-                ).first()
-                if found is None or not found.live or found.active is not True:
-                    return False
-            top = found.head
-            return top is None or top <= since
+            top = look(conn, since, skipped)
+            if top is False or top is None or top <= since:
+                return top is not False
+            # The event the look found may have been skipped since the copy: committed, its
+            # notice not yet heard (on SQLite the look waits for that writer's lock). Asked
+            # once more with a fresh copy, one statement against a read's four.
+            again, _ = waiter.skipped_now()
+            if top not in again:
+                return False
+            top = look(conn, since, again)
+            return top is not False and (top is None or top <= since)
+
+    def look(conn: Connection, since: int, skipped: frozenset[int]) -> int | None | Literal[False]:
+        """`quiet`'s one statement: the project's highest `seq` past `since` but `skipped`, or
+        False where the reader's own checks fail."""
+        past = [t.event.c.project_id == mine.project.id, t.event.c.seq > since]
+        left_out = sorted(seq for seq in skipped if seq > since)
+        if left_out:
+            past.append(t.event.c.seq.not_in(left_out))
+        head = select(func.max(t.event.c.seq)).where(*past).scalar_subquery()
+        # In the same statement, so the look stays one: the caller's credential or
+        # session still holds (`gone`), not null where it does.
+        live = live_column()
+        if caller.kind == "agent":
+            found = conn.execute(
+                select(t.membership, head.label("head"), live.label("live")).where(
+                    t.membership.c.id == mine.id
+                )
+            ).first()
+            if found is None or not found.live or events.is_isolated(found):
+                return False
+        else:
+            found = conn.execute(
+                select(t.membership.c.active, head.label("head"), live.label("live")).where(
+                    t.membership.c.id == mine.id
+                )
+            ).first()
+            if found is None or not found.live or found.active is not True:
+                return False
+        top: int | None = found.head
+        return top
 
     if wait == 0:
         found = await run_in_threadpool(read, False, after)
@@ -384,6 +404,13 @@ async def read_events(slug: str, request: Request, caller: EventsCaller) -> JSON
         membership_id=reader.membership_id,
         bridge_id=reader.bridge.bridge_id if reader.bridge else None,
         bridge_membership_id=reader.bridge.membership_id if reader.bridge else None,
+        # Fixed for the wait: no trust or role, which may change while it waits (c6d62f26).
+        identity=longpoll.Identity(
+            membership_id=reader.membership_id,
+            principal=mine.principal_id,
+            instance=mine.instance,
+            served=reader.agent_id if carried else None,
+        ),
     )
     closed = await wakeups.opened(
         engine,
@@ -407,10 +434,16 @@ async def read_events(slug: str, request: Request, caller: EventsCaller) -> JSON
             waiter.event.clear()  # an event after this read wakes the next pass
             # The first pass reads; a later one first looks whether anything moved, after the
             # clear above, so an event committed after the look still wakes the pause below.
-            if passes and await run_in_threadpool(quiet, since):
+            # The look leaves out the events the waiter skipped (`Waiter.skip`, copied in
+            # `quiet`); a saturated set reads in full instead.
+            looked = bool(passes) and not waiter.saturated_now()
+            if looked and await run_in_threadpool(quiet, since, waiter):
                 found = ([], since)
             else:
+                looked = False
                 found = await run_in_threadpool(read, True, since)
+                if found is not None:
+                    waiter.read_up_to(found[1])
             passes += 1
             if found is None:
                 return answer([], since, superseded=False)
@@ -421,6 +454,20 @@ async def read_events(slug: str, request: Request, caller: EventsCaller) -> JSON
                 return answer(items, cursor, superseded=False)
             since = cursor  # nothing there wakes us: the next pass starts behind it
             remaining = deadline - time.monotonic()
+            if (
+                remaining <= 0
+                and not longpoll.stopping.is_set()
+                and looked
+                and waiter.skipped_any()
+            ):
+                # At the deadline after a look that left skipped events out: one read in full,
+                # so the items and the cursor are the ones a read on every wake gives (§8.3).
+                found = await run_in_threadpool(read, True, since)
+                if found is None:
+                    return answer([], since, superseded=False)
+                if waiter.superseded:
+                    return answer([], after, superseded=True)
+                return answer(*found, superseded=False)
             if remaining <= 0 or longpoll.stopping.is_set():
                 # Also when the process stops: the client simply waits again (§8.3).
                 return answer([], cursor, superseded=False)
