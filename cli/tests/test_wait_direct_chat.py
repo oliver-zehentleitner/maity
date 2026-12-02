@@ -166,3 +166,116 @@ def test_a_mention_of_a_replaced_instance_is_shown_to_its_successor() -> None:
 )
 def test_anything_else_prints_no_text(event: dict[str, Any]) -> None:
     assert cli._chat_body_lines(event, "agt-b", None) == []
+
+
+# --- @all in a project group chat (tsk-df7m92g6rq48) ---------------------------------------------
+# The hub stores a bare `@all` as its own `mentions` entry (`group: "all"`, member null, §8.6)
+# and counts it as a mention of every participant at write time but the writer: the reader's
+# `member:` token in the event's audience (`hub/src/maity_hub/mentions.py`, `reaches`).
+
+AUDIENCE = ["member:hum-1", "member:agt-b", "member:agt-c"]
+
+
+def _all() -> dict[str, Any]:
+    return {"member_id": None, "handle": None, "name": None, "instance": None, "group": "all",
+            "field": "body", "offset": 0, "length": 4}  # fmt: skip
+
+
+def _all_chat(
+    seq: int = 9,
+    body: str = "@all release at noon",
+    audience: Any = AUDIENCE,
+    author: str = "hum-1",
+    conversation: dict[str, Any] = GROUP,
+) -> dict[str, Any]:
+    event = _chat(seq, author, conversation_id=GROUP["id"], conversation=conversation, body=body,
+                  mentions=[_all()])  # fmt: skip
+    if audience is not None:
+        event["audience"] = audience
+    return event
+
+
+def test_an_all_that_reaches_the_agent_prints_its_text(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    err = _wait(fake, capsys, _all_chat())
+    line = next(x for x in err if x.startswith("maity: #9 message"))
+    assert line.endswith(f" in {GROUP['id']}: maity chat {GROUP['id']} --after 8")
+    assert _under(err, 9) == ["  > @all release at noon"]
+    assert err.index(f"maity: {cli.DATA_NOTE}") > err.index("  > @all release at noon")
+
+
+def test_an_all_reaches_a_bridge_as_the_served_agent(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Under `--for` the reader is the served agent, by its `member:` token (§13)."""
+    served = {"id": "agt-s", "kind": "agent", "handle": "designer", "aliases": []}
+    fake.routes[("GET", "/api/v1/projects/oliver/maity/members")] = lambda _seen: (
+        200,
+        {"items": [*fakehub.MEMBERS, served], "next_cursor": None},
+    )
+    fake.events = [_all_chat(audience=["member:hum-1", "member:agt-s"])]
+    assert cli.main(["--for", "agt-s", "wait", "--timeout", "5"]) == cli.EXIT_OK
+    assert _under(capsys.readouterr().err.splitlines(), 9) == ["  > @all release at noon"]
+
+
+def test_an_all_beside_a_mention_of_the_agent_prints_the_text_once() -> None:
+    event = _all_chat(body="@all and @agent-b")
+    event["payload"]["mentions"] = [_all(), _mention("agt-b")]
+    assert cli._chat_body_lines(event, "agt-b", "k7mq") == ["  > @all and @agent-b"]
+
+
+def test_an_all_counts_as_a_mention_of_the_agent() -> None:
+    event = _all_chat()
+    assert cli._mentions(event, "agt-b", None, False)
+    assert cli._mentions(event, "agt-b", "k7mq", False)  # every instance of the agent
+    assert cli._mentions(event, "agt-b", None, True)  # a bridge, by the `member:` token
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        _all_chat(author="agt-b"),  # the reader's own @all
+        _all_chat(audience=["member:hum-1", "waiting:agt-b"]),  # a waiting agent
+        _all_chat(audience=["member:hum-1", "member:agt-c"]),  # not a participant at write time
+        _all_chat(audience=None),  # no audience on the event
+        _all_chat(audience="member:agt-b"),  # an audience that is not a list
+        _all_chat(conversation={**GROUP, "kind": "cross"}),  # a cross-project chat
+    ],
+    ids=["own", "waiting", "not in audience", "no audience", "audience not a list", "cross"],
+)
+def test_an_all_that_does_not_reach_the_agent_keeps_the_one_line(event: dict[str, Any]) -> None:
+    assert cli._chat_body_lines(event, "agt-b", "k7mq") == []
+    assert not cli._mentions(event, "agt-b", "k7mq", False)
+
+
+def test_a_cross_chat_literal_all_without_an_entry_prints_no_text() -> None:
+    """A cross-project chat stores no `@all` entry; the word is text there."""
+    event = _all_chat(conversation={**GROUP, "kind": "cross"})
+    event["payload"]["mentions"] = []
+    assert cli._chat_body_lines(event, "agt-b", "k7mq") == []
+
+
+def test_a_direct_chats_literal_all_is_shown_as_a_direct_message_not_as_an_all(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A direct chat's `@all` is text and stores no entry: the body is shown because the chat
+    is direct, and `_mentions` does not count it."""
+    event = _chat(conversation_id="agt-b", body="@all hello", mentions=[])
+    event["audience"] = ["member:hum-1", "member:agt-b"]
+    assert not cli._mentions(event, "agt-b", None, False)
+    assert _under(_wait(fake, capsys, event), 141688) == ["  > @all hello"]
+
+
+def test_chats_prints_the_hubs_mention_count_an_all_included(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`maity chats` counts no mention itself: it prints the hub's `mentions_unread`, which
+    counts an `@all` that reached the reader (`mentions.reaches`), the same as a direct one."""
+    chat = {**GROUP, "participants": [], "unread": 3, "mentions_unread": 2}
+    fake.routes[("GET", "/api/v1/projects/oliver/maity/conversations")] = lambda _seen: (
+        200,
+        {"items": [chat], "next_cursor": None},
+    )
+    assert cli.main(["chats"]) == cli.EXIT_OK
+    assert capsys.readouterr().out.splitlines()[0].endswith("unread 3, mentions 2")
