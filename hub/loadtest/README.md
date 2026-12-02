@@ -30,10 +30,14 @@ p95 and p99 for each trend. In `limits` a login expects 401 or 429 and a replay 
 `replay_accepted` instead); its 5xx are counted, but fail nothing, as the database restarts during
 it. The other scenarios fail on any count but 0.
 
-**A 429 ends the run.** The waits, readers and writers of one credential are different VUs, and k6
+**A 429 of a wait, write or read ends the run.** The waits, readers and writers of one credential are different VUs, and k6
 VUs share no memory, so no VU can hold the others back for a `Retry-After`. A run that reaches a
 limit of the hub measures the limit, not the hub: the first 429 of a wait, write or read ends the
-whole test (`exec.test.abort`), and the log names its URL. Seed more humans.
+whole test (`exec.test.abort`), and the log names its URL. Seed more humans. `limits` ends on none: a login's 429 is what it
+measures, and a replay's is only counted.
+
+A wait's 200 without the fields it reads (a cursor and a list of items for an event wait, a
+`next_after` for the bell) is an unexpected answer; the wait tries again in its place.
 
 `mixed` stops the run once the writes' p95 is over 1 s, read from 2 minutes after the writes
 started. k6 reads that p95 over all writes so far, not over the last 2 minutes.

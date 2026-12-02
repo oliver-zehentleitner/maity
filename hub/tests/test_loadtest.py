@@ -539,23 +539,53 @@ def test_the_limits_scenario_counts_its_answers(node: str, tmp_path: Path, answe
     assert replay["metrics"]["replay_accepted"] == []
 
 
-@pytest.mark.parametrize("iteration", [0, 2])  # an event wait, the bell
-def test_a_wait_keeps_its_place_past_a_200_that_is_not_json(
-    node: str, tmp_path: Path, answering: Any, iteration: int
+EVENTS_GOOD = b'{"cursor": 1, "items": [{"payload": {"body": "hi"}}], "superseded": false}'
+BELL_GOOD = b'{"next_after": "n1", "items": [], "superseded": false}'
+
+
+@pytest.mark.parametrize(
+    ("iteration", "good", "bad", "first"),
+    [
+        (0, EVENTS_GOOD, b"<html>busy</html>", True),
+        (0, EVENTS_GOOD, b"<html>busy</html>", False),
+        (0, EVENTS_GOOD, b"null", False),
+        (0, EVENTS_GOOD, b'{"cursor": 1, "items": [null]}', False),  # threw at the payload
+        (0, EVENTS_GOOD, b'{"cursor": 1, "items": {"a": 1}}', False),  # threw at the loop
+        (0, EVENTS_GOOD, b'{"cursor": "1", "items": []}', True),
+        (0, EVENTS_GOOD, b'{"cursor": "1", "items": []}', False),
+        (0, EVENTS_GOOD, b'{"items": []}', False),
+        (2, BELL_GOOD, b"<html>busy</html>", True),
+        (2, BELL_GOOD, b"[]", False),
+        (2, BELL_GOOD, b'{"next_after": null}', True),
+        (2, BELL_GOOD, b'{"next_after": null}', False),
+        (2, BELL_GOOD, b'{"next_after": 5, "items": [null]}', False),
+    ],
+)
+def test_a_wait_keeps_its_place_past_a_200_it_cannot_read(
+    node: str,
+    tmp_path: Path,
+    answering: Any,
+    iteration: int,
+    good: bytes,
+    bad: bytes,
+    first: bool,
 ) -> None:
     """A waiter that threw would end its iteration, and the next would take another wait's
-    key: a 200 that is not a JSON object is unexpected, and the wait goes on in its place."""
+    key: a 200 without the fields the wait reads, in their shape, is unexpected, and the wait
+    goes on in its place. For its first read (`first`) or for a long-poll."""
     accounts = tmp_path / "accounts.json"
     accounts.write_text(json.dumps([a_human()]))
-    first = b'{"cursor": 1, "next_after": "n1"}'
-    url = answering((200, first), (200, b"<html>busy</html>"), (200, b"null"), (200, first))
+    order = [bad, good, good] if first else [good, bad, good]
+    url = answering(*[(200, body) for body in order])
     result = run_script(
-        node, accounts, url, [{"call": "waiter", "iteration": iteration, "requests": 4}]
+        node, accounts, url, [{"call": "waiter", "iteration": iteration, "requests": 3}]
     )
     assert result["aborted"] is None
-    assert [a["status"] for a in result["answers"]] == [200, 200, 200, 200]
+    assert [a["status"] for a in result["answers"]] == [200, 200, 200]
+    polls = [a["query"].count("wait=") for a in result["answers"]]
+    assert polls == ([0, 0, 1] if first else [0, 1, 1])  # the bad answer asked again
     assert len({a["path"] for a in result["answers"]}) == 1  # its own key throughout
-    assert result["metrics"]["unexpected_answers"] == [1, 1]
+    assert result["metrics"]["unexpected_answers"] == [1]
 
 
 def test_the_limits_scenario_needs_no_waits(node: str, tmp_path: Path) -> None:

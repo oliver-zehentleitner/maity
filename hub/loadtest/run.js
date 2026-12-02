@@ -62,7 +62,7 @@ const replayAccepted = new Counter("replay_accepted");
 const loginsAccepted = new Counter("logins_accepted");
 const unexpected = new Counter("unexpected_answers");
 const serverErrors = new Counter("server_errors"); // every 5xx, of any request
-const rateLimited = new Counter("rate_limited"); // every 429
+const rateLimited = new Counter("rate_limited"); // every 429 not expected
 const superseded = new Counter("superseded_waits"); // a wait another of its key ended
 
 // Counts a 5xx, a 429 the request did not expect and every other answer it did not expect. True
@@ -138,21 +138,29 @@ const pod = (n) => PODS[n % PODS.length];
 // The body of a wait's 200, or null after any other answer, counted. A 200 that is not a JSON
 // object (from a proxy, say) is unexpected too, and must not throw: a waiter that threw would end
 // its iteration, and the next one would take a place, and so a key, that another wait holds.
-function answered(answer) {
+// The same for a body without the fields the wait reads, in the shape it reads them (`valid`):
+// an items list that is not one, or holds a null, would throw just as well.
+function answered(answer, valid) {
   if (!checked(answer, 200)) return null;
   try {
     const value = answer.json();
-    if (value !== null && typeof value === "object") return value;
+    if (isObject(value) && valid(value)) return value;
   } catch (_) {
     // counted below
   }
   unexpected.add(1);
   return null;
 }
+const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+// routes/events.py answer_body: a cursor, and the items the wait reads the time of a write from.
+const isCursor = (v) => Number.isInteger(v.cursor) && v.cursor >= 0;
+const isEvents = (v) => isCursor(v) && Array.isArray(v.items) && v.items.every(isObject);
+// routes/notifications.py: the bell waits after `next_after`, an opaque position.
+const isBell = (v) => typeof v.next_after === "string" && v.next_after !== "";
 
 function latestCursor(account, h, target) {
   for (;;) {
-    const answer = answered(signed(account, "GET", target, eventsPath(h), [["after", "latest"]], null).send());
+    const answer = answered(signed(account, "GET", target, eventsPath(h), [["after", "latest"]], null).send(), isCursor);
     if (answer) return answer.cursor;
     sleep(1); // never from 0: that would read the project's whole history
   }
@@ -172,7 +180,7 @@ function eventWait(index, which) {
   const target = pod(index);
   let cursor = latestCursor(account, h, target);
   for (;;) {
-    const answer = answered(signed(account, "GET", target, eventsPath(h), [["after", String(cursor)], ["wait", String(WAIT)]], null, held).send());
+    const answer = answered(signed(account, "GET", target, eventsPath(h), [["after", String(cursor)], ["wait", String(WAIT)]], null, held).send(), isEvents);
     if (!answer) {
       sleep(1);
       continue;
@@ -183,7 +191,7 @@ function eventWait(index, which) {
       continue;
     }
     cursor = answer.cursor;
-    for (const item of answer.items || []) {
+    for (const item of answer.items) {
       const sent = Number(String((item.payload || {}).body || "").split("sent:")[1]);
       if (sent && addressed) wakeUp.add(Date.now() - sent);
     }
@@ -196,12 +204,12 @@ function bellWait(index) {
   const params = { headers: { Cookie: `maity_session=${h.session}` } };
   let after = null;
   while (after === null) {
-    const first = answered(http.get(`${target}/api/v1/me/notifications?limit=0`, params));
+    const first = answered(http.get(`${target}/api/v1/me/notifications?limit=0`, params), isBell);
     if (first) after = first.next_after;
     else sleep(1);
   }
   for (;;) {
-    const answer = answered(http.get(`${target}/api/v1/me/notifications?limit=50&after=${encodeURIComponent(after)}&wait=${WAIT}`, { ...params, ...held }));
+    const answer = answered(http.get(`${target}/api/v1/me/notifications?limit=50&after=${encodeURIComponent(after)}&wait=${WAIT}`, { ...params, ...held }), isBell);
     if (!answer) {
       sleep(1);
       continue;
@@ -211,7 +219,7 @@ function bellWait(index) {
       sleep(WAIT);
       continue;
     }
-    after = answer.next_after || after;
+    after = answer.next_after;
   }
 }
 
