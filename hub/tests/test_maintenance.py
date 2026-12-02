@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from sqlalchemy import Engine, insert, select, update
@@ -20,7 +20,7 @@ from maity_hub.config import Settings
 from maity_hub.notifications.address import HELD_FOR
 from maity_hub.render import FrameInputs
 from tests import factory, flow
-from tests.conftest import ClientFactory
+from tests.conftest import ClientFactory, LingeringFrameRead, settle_frame_reads
 from tests.statements import count_statements
 from tests.test_landing import HERO
 from tests.test_registration import SIGNING
@@ -377,6 +377,75 @@ def test_a_kept_frame_is_served_two_minutes_at_most_when_its_reads_fail(
     assert maintenance.cached_frame(migrated) is None
     clock_at[0] += 86_400  # a day later, still failing
     assert maintenance.cached_frame(migrated) is None
+
+
+def held_frame_read(
+    monkeypatch: pytest.MonkeyPatch, outcome: Callable[[], FrameInputs]
+) -> tuple[threading.Event, threading.Thread]:
+    """A real background frame read, started by `cached_frame`, that waits until the returned
+    event is set and then gives `outcome()`. The patched `frame_of` ignores the engine, so no
+    database is needed. Asserts the thread runs under the name `settle_frame_reads` looks for."""
+    release = threading.Event()
+
+    def frame_of(_engine: Engine) -> FrameInputs:
+        release.wait(10)
+        return outcome()
+
+    monkeypatch.setattr(maintenance, "frame_of", frame_of)
+    assert maintenance.cached_frame(cast(Engine, None)) is None
+    (reading,) = [t for t in threading.enumerate() if t.name == "maintenance-frame"]
+    assert reading.is_alive()
+    return release, reading
+
+
+def the_reset_between_tests_then_the_read_ends(reading: threading.Thread) -> None:
+    """What the conftest does between two tests, then what the next test would find once the
+    read had any chance to land (tsk-a9cds5kynax6)."""
+    settle_frame_reads(5)
+    maintenance.forget_frame()
+    reading.join(5)
+    assert not reading.is_alive()
+
+
+def test_a_frame_read_that_ends_late_lands_before_the_reset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # tsk-cpyqh9c2p9cs: a 503 page's read that outlived its test wrote its frame into the next.
+    release, reading = held_frame_read(monkeypatch, lambda: FrameInputs({}, {}, None))
+    threading.Timer(0.2, release.set).start()
+    the_reset_between_tests_then_the_read_ends(reading)
+    assert maintenance._frame is None
+    assert maintenance._frame_failed is None
+    assert maintenance._frame_reading is False
+
+
+def test_a_frame_read_that_fails_late_leaves_no_rest_behind(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A leaked failure would make the next test's first read rest RETRY_SECONDS and read nothing.
+    def failing() -> FrameInputs:
+        raise TimeoutError("no pooled connection")
+
+    release, reading = held_frame_read(monkeypatch, failing)
+    threading.Timer(0.2, release.set).start()
+    the_reset_between_tests_then_the_read_ends(reading)
+    assert maintenance._frame_failed is None
+    assert maintenance._frame is None
+    assert maintenance._frame_reading is False
+
+
+def test_a_frame_read_that_does_not_end_fails_the_settling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release, reading = held_frame_read(monkeypatch, lambda: FrameInputs({}, {}, None))
+    try:
+        with pytest.raises(LingeringFrameRead, match="did not end within 0.2 s"):
+            settle_frame_reads(0.2)
+        assert reading.is_alive()
+    finally:
+        release.set()
+        reading.join(5)
+    assert not reading.is_alive()
 
 
 def test_a_window_does_not_refuse_once_it_is_over_inside_the_cache(

@@ -13,6 +13,7 @@ import re
 import shutil
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -410,6 +411,28 @@ def process_limiters() -> Iterator[Limiter]:
                         yield inner
 
 
+class LingeringFrameRead(RuntimeError):
+    """A maintenance-frame read a 503 page started did not end in time; it would write its
+    frame, or its failure, after the reset between tests."""
+
+
+def settle_frame_reads(timeout: float = 15.0) -> None:
+    """Wait for every running `maintenance-frame` read, all of them within one deadline, and
+    raise `LingeringFrameRead` naming a read still alive after it (tsk-cpyqh9c2p9cs: a late
+    read wrote its frame into the next test). Joins nothing when the thread is renamed, so the
+    regression tests in `test_maintenance.py` assert the thread's name first."""
+    deadline = time.monotonic() + timeout
+    for reading in threading.enumerate():
+        if reading.name != "maintenance-frame":
+            continue
+        reading.join(max(0.0, deadline - time.monotonic()))
+        if reading.is_alive():
+            raise LingeringFrameRead(
+                f"the frame read {reading!r} did not end within {timeout:g} s; it would land"
+                " after the reset between tests"
+            )
+
+
 @pytest.fixture(autouse=True)
 def _fresh_process_state() -> Iterator[None]:
     """In-process state (limits, nonces, clock, the forge's repository visibility)
@@ -486,16 +509,19 @@ def _fresh_process_state() -> Iterator[None]:
 
     maintenance.forget()  # one test's window must not refuse the next test's requests
     # A frame read an earlier test's 503 page started may still run; it would write its frame,
-    # or its failure, after the reset below (tsk-cpyqh9c2p9cs), so it ends first.
-    for reading in threading.enumerate():
-        if reading.name == "maintenance-frame":
-            reading.join(15)
-            assert not reading.is_alive(), "an earlier test's frame read did not end"
+    # or its failure, after the reset below (tsk-cpyqh9c2p9cs), so it ends first. The teardown
+    # below already waits for a test's own reads; this one catches a read started outside a
+    # test's function scope.
+    settle_frame_reads()
     maintenance.forget_frame()
     # The window cache's clock stands still: a counting test must not see the window read
     # again because its runner is slow (tsk-aaprca1rs4ny); a test that wants expiry moves it.
     maintenance.monotonic = lambda: 0.0
     yield
+    # A read this test's 503 page started ends here, so a late result fails this test, not the
+    # next one. It runs before monkeypatch's undo (`_no_background_mail` brings monkeypatch in
+    # before this fixture), so a test's patched `frame_of` is still in place while it waits.
+    settle_frame_reads()
     maintenance.monotonic = maintenance._process_monotonic
     clock.reset()
     from maity_hub import longpoll
