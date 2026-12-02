@@ -190,19 +190,23 @@ def _emit(
     **options: Any,
 ) -> int:
     """One event, labelled. `remote`: committed as another replica's would reach this one, a
-    notice with no hint after the commit."""
+    notice with no hint after the commit.
+
+    The label is stored before the commit: a reader can see the event as soon as it commits,
+    and one written from a thread nobody waits for would otherwise read as its bare seq."""
     if not remote:
         with events.transaction(world.engine) as conn:
             seq = events.emit(conn, world.project_id, kind, audience, payload or {}, **options)
+            world.labels[seq] = label
     else:
         with world.engine.begin() as conn:
             conn.info[events._PENDING] = []
             try:
                 seq = events.emit(conn, world.project_id, kind, audience, payload or {}, **options)
+                world.labels[seq] = label
             finally:
                 conn.info.pop(events._PENDING, None)
         events.notifier.notify(world.project_id, seq)
-    world.labels[seq] = label
     return seq
 
 
@@ -569,6 +573,7 @@ def test_an_event_racing_the_final_read_is_delivered_as_the_oracle_delivers_it(
         world = _world(migrated, owner)
         skipped = _once(lambda: _emit(world, "skipped", [f"member:{world.other.agent_id}"]))
         fired: list[bool] = []
+        unwaited: list[threading.Thread] = []
 
         def raced() -> None:
             _emit(world, "raced", [f"member:{world.principal}"])
@@ -580,7 +585,8 @@ def test_an_event_racing_the_final_read_is_delivered_as_the_oracle_delivers_it(
             if when == "just before it":
                 _once(raced)()
             else:
-                threading.Thread(target=raced).start()
+                unwaited.append(threading.Thread(target=raced))
+                unwaited[0].start()
 
         armed: list[bool] = []
 
@@ -597,10 +603,9 @@ def test_an_event_racing_the_final_read_is_delivered_as_the_oracle_delivers_it(
                 _hook(patched, longpoll.Waiter, "skipped_past", before=lambda _n: race())
             # Where no final read comes (the oracle's), the event comes with the deadline.
             outcome = _run(world, make_client, pool, lambda: None, wait=1, after_held=race)
-        deadline = time.monotonic() + 10
-        while "raced" not in world.labels.values():  # the thread nobody waits for has written
-            assert time.monotonic() < deadline
-            time.sleep(0.02)
+        for thread in unwaited:  # the wait did not wait for it; the check here does
+            thread.join(timeout=10)
+            assert not thread.is_alive(), "the racing event was never committed"
         if "raced" not in outcome.delivered[0]:  # it came after the drain had ended
             items, last, cursor = _drain(world, make_client(), outcome.cursor)
             outcome.delivered = (outcome.delivered[0] + items, last)
