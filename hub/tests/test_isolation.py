@@ -3,12 +3,13 @@ once and lifts that again (tsk-8c6vdjpw82b1)."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, NamedTuple, cast
 
 import pytest
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, Update, func, select
+from sqlalchemy.dialects.mysql import pymysql as mysql_pymysql
 
-from maity_hub import availability, clock, events, longpoll, views
+from maity_hub import availability, clock, events, isolation, longpoll, views
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -257,6 +258,74 @@ def test_the_orphaned_wait_stays_open_and_its_end_moves_the_released_card_no_mor
     ended = owner.post(f"{PROJECT}/requests/{request_id}/{verb}", body)
     assert ended.status_code == 200, ended.text
     assert _card_state(migrated, card_id) == released
+
+
+class _Held(NamedTuple):
+    id: str
+    status: str
+
+
+class _Recording:
+    """A connection for `release_claims` alone: the held select answers `held`, and every
+    update is kept, not run."""
+
+    def __init__(self, held: list[_Held]) -> None:
+        self.held = held
+        self.updates: list[Any] = []
+
+    def execute(self, statement: Any) -> Any:
+        if isinstance(statement, Update):
+            self.updates.append(statement)
+            return None
+        held = self.held
+
+        class _Result:
+            def all(self) -> list[_Held]:
+                return held
+
+        return _Result()
+
+
+def _set_clause(statement: Update) -> list[str]:
+    """The SET assignments of `statement` as MariaDB gets them, in order, one string each."""
+    sql = str(
+        statement.compile(
+            dialect=mysql_pymysql.dialect(is_mariadb=True),
+            compile_kwargs={"literal_binds": True},
+        )
+    )
+    clause = sql.split(" SET ", 1)[1].split(" WHERE ", 1)[0]
+    parts, depth, start = [], 0, 0
+    for i, ch in enumerate(clause):
+        depth += {"(": 1, ")": -1}.get(ch, 0)
+        if ch == "," and depth == 0:
+            parts.append(clause[start:i].strip())
+            start = i + 1
+    parts.append(clause[start:].strip())
+    return parts
+
+
+def test_on_mariadb_no_release_assignment_reads_a_status_already_set() -> None:
+    """MariaDB runs a single-table UPDATE's SET left to right, so an assignment reads what an
+    earlier one of the statement wrote. The blocked cards' update sets `status` (reading
+    `status_before_block`) before it clears the block, and clears it with constants; no
+    update tests `status = 'blocked'` after `status` was set (review A3105; CI's hub tests
+    run on SQLite and PostgreSQL, so the order is held on the compiled SQL)."""
+    conn = _Recording(
+        [_Held("tsk-a", "blocked"), _Held("tsk-b", "in_progress"), _Held("tsk-c", "review")]
+    )
+    released = isolation.release_claims(cast(Any, conn), 7)
+    assert released == isolation.Released(moved=["tsk-a", "tsk-b"], kept=["tsk-c"])
+    clauses = [_set_clause(statement) for statement in conn.updates]
+    names = [[part.split("=", 1)[0] for part in clause] for clause in clauses]
+    blocked = next(clause for clause in clauses if any("status_before_block" in p for p in clause))
+    order = [part.split("=", 1)[0] for part in blocked]
+    assert order.index("status") < order.index("status_before_block"), blocked
+    for column in ("status_before_block", "blocked_by_request"):
+        assert blocked[order.index(column)] == f"{column}=NULL", blocked
+    for clause, columns in zip(clauses, names, strict=True):
+        after = clause[columns.index("status") + 1 :]
+        assert not any("card.status = 'blocked'" in part for part in after), clause
 
 
 def test_the_agent_leaves_its_group_chats_and_is_not_put_back(

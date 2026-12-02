@@ -331,10 +331,12 @@ memberships and called the history lost; corrected on the review of
 **Revisit when:** a release of the holder's claims by isolation, removal or a drop to `guest` should keep a card `blocked`, or `status_before_block` takes a value besides `in_progress` and `review`
 
 `isolation.release_claims`, which an isolation, a removal and a drop to `guest` call, clears the holder of every
-card the member holds and raises its claim generation in one `UPDATE`. In that statement a `blocked` card goes
-to the status it had before the block, without the holder: `review` when `status_before_block` is `review`,
-`open` otherwise (`in_progress`, or none remembered), and `status_before_block` and `blocked_by_request` are
-set to NULL for those rows only. `in_progress` still goes to `open` and `review` stays. A blocked card counts as
+card the member holds and raises its claim generation in two updates split by the card's status before the
+release, so no assignment reads a column another one already changed (MariaDB evaluates SET left to right,
+review A3105). In the one for `blocked` cards a card goes to the status it had before the block, without the
+holder: `review` when `status_before_block` is `review`, `open` otherwise (`in_progress`, or none remembered),
+assigned before `status_before_block` and `blocked_by_request` are set to NULL. The other one moves
+`in_progress` to `open` and keeps `review`. A blocked card counts as
 `moved` in `Released`, so `tell_released` emits its `task_updated` status event; one back in `review` also asks
 `merged.returned_to_review`, as an unblock does, so a merge remembered while it was blocked is told. The waiting
 request that blocked it stays open (§7 allows an orphaned request); its answer or withdrawal later goes through

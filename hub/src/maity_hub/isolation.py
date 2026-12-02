@@ -10,9 +10,10 @@ Lifting gives access back, nothing else. The seats that name it stay, and routin
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any, NamedTuple
 
-from sqlalchemy import Connection, case, func, select, update
+from sqlalchemy import Connection, Update, case, func, select, update
 
 from maity_hub import cards, clock, group_chats, longpoll, placements, restricted, takeovers
 from maity_hub import tables as t
@@ -52,6 +53,54 @@ class Released(NamedTuple):
 MOVES = ("in_progress", "blocked")  # the statuses a release changes
 
 
+def release_updates(membership_id: int, held: Sequence[tuple[str, str]]) -> list[Update]:
+    """The updates of `release_claims` for the held cards `held` (id, status before the
+    release): one for the `blocked` cards, one for the others, each only when it has cards.
+
+    Two updates split by the status before the release, so no assignment reads a column
+    another one of the same statement already changed: MariaDB and MySQL evaluate a
+    single-table UPDATE's SET left to right, so in one statement a `case` on
+    `status = 'blocked'` after the status assignment saw the new status and kept the block
+    (review A3105, hub/context/isolation.md 732e4c5d). Both keep `open_claims` beside the ids,
+    so nothing outside the held predicate is touched."""
+    c = t.card.c
+    now = clock.now()
+    holder: list[tuple[Any, Any]] = [
+        (c.claim_holder, None),
+        (c.claim_instance, None),
+        (c.claim_session_id, None),
+        (c.claim_since, None),
+        (c.lease_until, None),
+        (c.claims_epoch, c.claims_epoch + 1),
+        (c.updated_at, now),
+    ]
+    blocked = [card_id for card_id, status in held if status == "blocked"]
+    others = [card_id for card_id, status in held if status != "blocked"]
+    statements: list[Update] = []
+    if blocked:
+        statements.append(
+            update(t.card).where(cards.open_claims(membership_id), c.id.in_(blocked))
+            # `status` first: on MariaDB the SET runs left to right, so its `case` must read
+            # `status_before_block` before the next assignment clears it.
+            .ordered_values(
+                (c.status, case((c.status_before_block == "review", "review"), else_="open")),
+                (c.status_before_block, None),
+                (c.blocked_by_request, None),
+                *holder,
+            )
+        )
+    if others:
+        statements.append(
+            update(t.card)
+            .where(cards.open_claims(membership_id), c.id.in_(others))
+            .ordered_values(
+                (c.status, case((c.status == "in_progress", "open"), else_=c.status)),
+                *holder,
+            )
+        )
+    return statements
+
+
 def release_claims(conn: Connection, membership_id: int) -> Released:
     """Every open card the member holds goes back to the board (§6.5). Returns those cards,
     for `tell_released` after the caller's own event.
@@ -60,33 +109,14 @@ def release_claims(conn: Connection, membership_id: int) -> Released:
     before the block without the holder: `review` from `review`, else `open`, and its block
     ends (`status_before_block`, `blocked_by_request` cleared); the blocking request stays
     open, and its answer later finds the card not blocked (§7, hub/context/isolation.md 732e4c5d).
-    Every card whose holder goes has its claim generation raised in the same statement, the
-    ones that keep `review` too: a changed holder resets as a reopen does
-    (`claim_requests.reset`, review A3025)."""
+    Every card whose holder goes has its claim generation raised in the statements that clear
+    the holders, the ones that keep `review` too: a changed holder resets as a reopen does
+    (`claim_requests.reset`, review A3025). The blocked cards and the others are two updates
+    (`release_updates`, review A3105)."""
     c = t.card.c
     held = conn.execute(select(c.id, c.status).where(cards.open_claims(membership_id))).all()
-    blocked = c.status == "blocked"
-    conn.execute(
-        update(t.card)
-        .where(cards.open_claims(membership_id))
-        .values(
-            claim_holder=None,
-            claim_instance=None,
-            claim_session_id=None,
-            claim_since=None,
-            lease_until=None,
-            status=case(
-                (c.status == "in_progress", "open"),
-                (blocked & (c.status_before_block == "review"), "review"),
-                (blocked, "open"),
-                else_=c.status,
-            ),
-            status_before_block=case((blocked, None), else_=c.status_before_block),
-            blocked_by_request=case((blocked, None), else_=c.blocked_by_request),
-            claims_epoch=c.claims_epoch + 1,
-            updated_at=clock.now(),
-        )
-    )
+    for statement in release_updates(membership_id, [(row.id, row.status) for row in held]):
+        conn.execute(statement)
     return Released(
         moved=sorted(card_id for card_id, status in held if status in MOVES),
         kept=sorted(card_id for card_id, status in held if status not in MOVES),
