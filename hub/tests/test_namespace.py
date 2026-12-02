@@ -207,6 +207,50 @@ def test_a_reserved_first_segment_is_no_handle(migrated: Engine, handle: str) ->
         assert check_names(conn, handle, "Someone").get("handle") in ("reserved", "invalid")
 
 
+@pytest.mark.parametrize("word", ["outsiders", "claim-requests"])
+def test_a_project_renamed_away_from_a_reserved_word_passes_migrate_and_its_alias_still_resolves(
+    owner: flow.Human,
+    migrated: Engine,
+    database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    word: str,
+) -> None:
+    """A project that held a word a later release reserved (§16.11) renames away from it; the
+    rename keeps the old slug as an alias (§6.25, "Aliases"). That alias stops no migrate and
+    still leads to its project: the word is a third segment in every route, so nothing answers
+    `/projects/maintainer/<word>` in its place, and no project can take the word."""
+    from maity_hub import cli
+
+    assert word in namespace.ROUTE_WORDS
+    project_id = factory.project(migrated, word)  # inserted as before the word was reserved
+    factory.membership(migrated, project_id, "owner", human_id=owner.id)
+    with migrated.connect() as conn:
+        assert namespace.reserved_holders(conn) == [f"slug {word!r}"]
+    renamed = owner.patch(f"/projects/maintainer/{word}", {"slug": "renamed"})
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["aliases"] == [f"maintainer/{word}"]
+
+    with migrated.connect() as conn:
+        assert namespace.reserved_holders(conn) == []
+    monkeypatch.setenv("MAITY_DATABASE_URL", database_url)
+    assert cli.main(["migrate"]) == 0
+
+    old = owner.get(f"/projects/maintainer/{word}")
+    assert old.status_code == 200, old.text
+    assert (old.json()["id"], old.json()["full_name"]) == (project_id, "maintainer/renamed")
+    via_alias = owner.get(f"/projects/maintainer/{word}/outsiders")
+    current = owner.get("/projects/maintainer/renamed/outsiders")
+    assert via_alias.status_code == current.status_code == 200, via_alias.text
+    assert via_alias.json() == current.json()
+
+    created = owner.post("/projects", {"slug": word, "name": "Again"})
+    assert created.status_code == 400
+    assert created.json()["error"]["details"]["fields"] == {"slug": "reserved"}
+    back = owner.patch("/projects/maintainer/renamed", {"slug": word})
+    assert back.status_code == 400
+    assert back.json()["error"]["details"]["fields"] == {"slug": "reserved"}
+
+
 def test_factory_projects_default_to_the_maintainers_namespace(migrated: Engine) -> None:
     project_id = factory.project(migrated, "widget")
     with migrated.connect() as conn:

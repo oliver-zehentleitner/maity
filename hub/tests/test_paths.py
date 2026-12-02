@@ -135,15 +135,35 @@ def test_a_word_that_is_reserved_and_already_held_is_named_and_stops_the_migrati
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from maity_hub import cli, namespace
+    from sqlalchemy import insert, select
+
+    from maity_hub import cli, clock, namespace
+    from maity_hub import tables as t
     from tests import factory
 
     with migrated.connect() as conn:
         assert namespace.reserved_holders(conn) == []
     factory.human(migrated, "login")
-    factory.project(migrated, "board")
+    project_id = factory.project(migrated, "board")
+    # A project alias that holds a reserved word is not named and stops nothing: it cannot be
+    # renamed, and it keeps leading to its project (§16.11, "When the list grows").
+    with migrated.begin() as conn:
+        owner_id = conn.execute(
+            select(t.project.c.owner_id).where(t.project.c.id == project_id)
+        ).scalar_one()
+        for word in ("outsiders", "claim-requests"):
+            conn.execute(
+                insert(t.project_alias).values(
+                    project_id=project_id,
+                    **namespace.owner_values(owner_id),
+                    slug=word,
+                    created_at=clock.now(),
+                )
+            )
     with migrated.connect() as conn:
         assert namespace.reserved_holders(conn) == ["handle 'login'", "slug 'board'"]
     monkeypatch.setenv("MAITY_DATABASE_URL", database_url)
     assert cli.main(["migrate"]) != 0
-    assert "handle 'login', slug 'board'" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "handle 'login', slug 'board'" in err
+    assert "alias" not in err

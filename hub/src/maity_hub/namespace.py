@@ -391,9 +391,11 @@ def namespace_owner_of(conn: Connection, human_id: str, project_ids: Iterable[st
 
 def reserved_holders(conn: Connection) -> list[str]:
     """Who already holds a word that §16.11 reserves: a handle that is a reserved first
-    segment, a slug or a project alias that is a project view or a route word. A release
-    that reserves such a word does not go on; the operator renames the holder first. Tables
-    an older schema does not have yet are skipped."""
+    segment, or a slug that is a project view or a route word. A release that reserves such a
+    word does not go on; the operator renames the holder first. A project alias is not named:
+    it cannot be renamed, it collides with no page or route (each such word is a third
+    segment, after `{slug}`), and no project can take the word, so it stays and keeps leading
+    to its project (§16.11). Tables an older schema does not have yet are skipped."""
     present = set(inspect(conn).get_table_names())
     found: list[str] = []
     if "human" in present:
@@ -409,13 +411,12 @@ def reserved_holders(conn: Connection) -> list[str]:
             if handle in paths.RESERVED_FIRST
         ]
     slugs = ROUTE_WORDS | paths.PROJECT_VIEWS
-    for table, label in ((t.project, "slug"), (t.project_alias, "project alias")):
-        if table.name in present:
-            found += [
-                f"{label} {slug!r}"
-                for slug in conn.execute(select(table.c.slug)).scalars()
-                if slug in slugs
-            ]
+    if t.project.name in present:
+        found += [
+            f"slug {slug!r}"
+            for slug in conn.execute(select(t.project.c.slug)).scalars()
+            if slug in slugs
+        ]
     return sorted(found)
 
 

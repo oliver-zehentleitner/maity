@@ -442,9 +442,10 @@ The revisit point on organisations was settled by the organisations
 decision of 2026-10-28: they share this namespace as a second kind of
 owner. The aliases from a rename or a transfer stay (see e34ae588 for
 why they are a feature, not legacy).
-A narrow exception for 0.1.0: an alias equal to the reserved route word
-`outsiders` or `claim-requests` is deleted by hand after the rename
-(5486f02f-487e-44b4-9e21-2a1741e6327d, in the hub's `namespace.md`).
+An alias that holds a word reserved later is kept too and never stops
+`maity-hub migrate`; the 0.1.0 exception that deleted such an alias by
+hand (5486f02f-487e-44b4-9e21-2a1741e6327d) is not needed again
+(de128cf9-8e88-47b0-9e0d-eefa5e874cf9, in the hub's `namespace.md`).
 
 **Reason:** with self-registration on maity.team an instance-wide slug
 would let the first comer own `shop` or `blog` for everyone, the
