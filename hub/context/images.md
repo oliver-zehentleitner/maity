@@ -134,216 +134,95 @@ default budget is 512.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** security round 5, finding S184 (card tsk-edsfwhqd2rw4), 2026-12-02; the refused decoder (refuse rather than warn, the size fallback, the check at the start, the code's name): the maintainer's decision on the plan for PR #2350, 2026-12-02
+**Source:** hardening review of the hub's process isolation, 2026-12-02; the refused decoder (refuse rather than warn, the size fallback, the check at the start, the code's name): the maintainer's decision of 2026-12-02 on the decoder refusal
 **See:** images.md#an-avatar-is-decoded-in-a-process-of-its-own-that-limits-itself — 28da8cdf-5d46-4306-a49a-9ef02bb2185d — as of 2026-12-02
-**Revisit when:** the decoder gets a user of its own, seccomp or landlock (the card's follow-up), image uploads are needed on hosts whose seccomp profile forbids `prctl`, the hub starts another child process, uvicorn's supervisor stops building its workers by the name `multiprocess.Process`, stops passing the worker object as the spawn target or starts it other than through `Process.start`
+**Revisit when:** the decoder gets a user of its own, seccomp or landlock, image uploads are needed on hosts whose seccomp profile forbids `prctl`, the hub starts another child process, or the way several workers are started changes
 
-The decoder child runs as the hub's user, and the empty environment it
-is given (28da8cdf) did not keep it from the hub: a process of the same
-user reads `/proc/<hub>/environ`, the environment the hub started with,
-the database URL and keys included, and `maps`, `fd`, `mem` as far as
-ptrace rules let it. Three changes close that, in `process_guard`,
-`cli`, `serving` and `avatar_decode`:
+The decoder runs as the hub's user, and its empty environment (28da8cdf)
+does not keep it from the hub: on Linux a process of the same user can
+read the environment another such process started with, the database
+URL and keys included, and, as far as the kernel's ptrace rules allow,
+its memory and open files. Three behaviours narrow that:
 
-- Every serving process calls `prctl(PR_SET_DUMPABLE, 0)` (Linux) at its
-  start: `cli._serve` for one process and for the supervisor of several
-  workers, and each worker first thing in `cli._WorkerProcess.target`
-  (or in `serving.app` for a worker uvicorn runs without the hub's
-  supervisor; a worker of the hub's supervisor does not try twice, so a
-  refusal is logged once per worker), since a spawned worker is a fresh `exec`, which
-  sets the flag back to dumpable. Its `/proc/<pid>/`
-  entries then belong to root; a same-user child is refused `environ`,
-  `maps`, `mem` and `fd` (`test_process_guard`, against a stand-in hub
-  and with a counter-test that the same child reads the secret without
-  the flag). Only `serve` and `quickstart` set it; `migrate` and the
-  other commands start no decoder.
-- After `Settings.from_env`, a serving process removes from `os.environ`
-  the settings the admin overview lists as secret
-  (`settings_overview.ENTRIES`, one list). `os.environ.pop` does not
-  change the kernel's copy behind `/proc/self/environ` (the test shows
-  the process still finds its secret there), so the flag is what
-  protects the starting environment; the removal keeps the secrets out
-  of whatever the hub starts later without `env={}`. This includes the
-  supervisor of several workers, before uvicorn's `Multiprocess` starts
-  anything. It holds the secrets in memory only, and `cli._supervise`
-  binds uvicorn's `multiprocess.Process` name to `_WorkerProcess` with
-  them, for its run only (bound back afterwards, also when the run
-  fails). So every worker uvicorn builds hands them on: the first ones,
-  one started again after a crash, and those of SIGHUP and SIGTTIN.
-  The secrets do not travel with the worker object `spawn` writes for
-  the child (`_WorkerProcess.__getstate__` leaves them out; a test
-  pickles it as `spawn` does and finds no marker): the child reads that
-  object while it is still dumpable. Each worker has a channel of its
-  own instead, a pipe only it inherits. The worker first tries to make
-  itself not dumpable, then says it is ready on the channel; only then
-  does the supervisor (a thread per worker start, `_hand`) write the
-  secrets on it. A worker that does not say so in time gets nothing
-  and is killed, and uvicorn starts another; a worker whose channel
-  closes without the secrets exits with uvicorn's start failure rather
-  than serve without them. The word only says the worker *tried*: where
-  the kernel refuses the flag (the seccomp case below), the worker gets
-  the secrets all the same and serves dumpable, with the warning, so the
-  protection holds where the kernel allows it. Nothing passes through
-  the child's environment or arguments. The worker hands them to
-  `serving.worker_settings` (`serving.hand_over`), which builds
-  `Settings.from_env` from its environment plus them and drops them
-  once read, also when they do not make settings.
-- The process inventory of a multi-worker hub: the supervisor (not
-  dumpable, its starting environment holds the secrets), each worker
-  (started without them; not dumpable from its target's first line on
-  where the kernel allows it, and handed them only after that), and
-  CPython's resource tracker. `spawn` starts the tracker on the first
-  worker and again at the next worker start if it died. It is a fresh
-  `exec` of `python -c "from multiprocessing.resource_tracker import
-  main..."` with the supervisor's environment at that moment. It stays
-  dumpable and lives as long as the supervisor does. It holds no secret
-  only because the supervisor's environment holds none when it is
-  started. `test_worker_secrets` runs a real supervisor with a marker
-  made at run time. It kills the tracker and both first workers, so that
-  the tracker and every worker are replacements. A same-user process
-  with an empty environment then finds the marker in no readable
-  environment of that supervisor's family, before or after. It reads
-  only the test's own processes: the supervisor and what descends from
-  it, found from the supervisor's list of children before any of them
-  is opened, never the machine's other processes. Each worker, the
-  replacements too, built its settings with the marker and serves. A
-  counter-test that leaves the secrets in the supervisor's environment
-  finds the marker in the first and in the relaunched tracker.
-- The decoder child asks for `PR_SET_NO_NEW_PRIVS` itself, first of
-  all, before it imports Pillow, sets its limits or reads a byte of the
-  image. `prctl` refuses with -1 and `errno` rather than an exception.
-  Refused, the child writes `no_new_privs not set (errno N: ...)` to
-  stderr and exits with an exit code of its own (`NO_PRIVS`), its stdin
-  unread: it processes no image. The hub answers that exit with `503
-  decoder_unavailable` and logs an ERROR with the child's line, cut
-  short and its control characters replaced; the exit code alone
-  decides, so what an image makes a running decoder write is never
-  taken for a refusal. An avatar upload so refused counts nothing
-  against the per-avatar limit (only a 400 does), and an attachment's
-  image gives its upload-rate charge back, as a call without a free
-  slot does: nothing was decoded. A decode killed at its deadline is
-  `undecodable` as ever and logs no refusal, since a refused child
-  never gets as far as the image.
-- The process remembers a refusal (`avatars._refused`, set for the
-  process's life, as the kernel's answer stands). While it is set, a
-  smaller size (`?s=32/64/128`, a member's address and the public one)
-  that is not kept yet is served as the stored 256 px image: no child,
-  no ERROR, nothing kept, with `Cache-Control: private, no-cache` and
-  the stored image's `ETag`, so no cache keeps it as that size and the
-  scaled size takes its place once a decoder runs again. A size read
-  that meets the refusal before the process knew it logs the one ERROR
-  and is served the same way.
-- Each serving process asks once at its start whether the decoder may
-  run (`avatars.check_decoder`, the child in a `check` mode that stops
-  right after the question): `cli._serve` for one process, `serving.app`
-  for each of several workers, since what it learns is per process. It
-  runs in a daemon thread with its own timeout, so it never delays or
-  stops the start; Linux only; the test app factory does not run it.
-  A refusal is the ERROR in the log right after a deploy, before any
-  upload, and sets the process's latch.
+- On Linux every serving process of `serve` and `quickstart` (one
+  process, or the supervisor and each of several workers) marks itself
+  not dumpable. Where the kernel refuses (a seccomp profile that
+  forbids `prctl`), it logs a warning and serves without the mark. The
+  other commands start no decoder and do not set it.
+- Once a serving process has read its settings, it removes the secret
+  ones (those the admin overview shows only as set or not set) from its
+  environment, so no process it starts begins with them. With several
+  workers, the supervisor hands them to each worker it starts, also one
+  started again, privately, never through the worker's environment or
+  arguments.
+- The decoder asks for `no_new_privs` before it reads the image. Where
+  the kernel refuses (a seccomp profile that forbids `prctl`), it
+  decodes no image: avatar and attachment image uploads answer `503
+  decoder_unavailable`, and the hub logs an ERROR at each serving
+  process's start and for each refused upload. A refused upload counts
+  nothing against the per-avatar limit or the upload rate. A smaller
+  size of a picture that is not kept yet comes from the stored 256 px
+  picture, marked so that no cache keeps it as that size; the scaled
+  size takes its place once the decoder runs again.
 
-**Reason:** nothing needs the removed values after parsing. Every reader
-of `os.environ` in `hub/src` was listed: `Settings.from_env` (at the
-start of `maity-hub` and of each worker), and `cli._loadtest_refusal`
-(the `loadtest` commands, `MAITY_PUBLIC_URL`, not a secret). The admin
-overview reads `Settings.environment`, kept at parse time; alembic's
-`env.py` takes the engine from its caller; the Helm probes and the
-Compose health check are HTTP requests from other processes; no uvicorn
-reload is used; the hub's child processes are the decoder, and with
-several workers those workers and the resource tracker above; boto3
-and libpq read `AWS_*` and `PG*`, which are not removed. A failed
-`prctl` (a seccomp profile that forbids it) is logged and the hub serves
-anyway: the flag narrows what a compromised child reaches, and a hub
-that stopped for it would turn a hardening into an outage. A refused
+**Reason:** nothing in the hub needs the secret settings once they are
+parsed, so removing them from the environment costs nothing. A refused
+not-dumpable mark is logged and the hub serves anyway: stopping it
+would turn a hardening into an outage of everything. A refused
 `no_new_privs` in the decoder is the other way round, on the
 maintainer's decision: the decoder is the hub's most exposed parser,
 and running it without a hardening the operator believes is in place
-is worse than one feature being off and loudly reported. The trade is
-deliberate: the hub serves on dumpable with a warning, because
-stopping it would be an outage of everything, while a refused decoder
-turns off image uploads only. `503` rather than `400 invalid
-undecodable`: the kernel's refusal is not the caller's image, a 400
-would blame the image and count against the per-avatar limit, and no
-existing 503 code (`maintenance`, `forge_unavailable`,
-`probe_unavailable`, `ktw_unavailable`, `database_unavailable`,
-`upload_expired`, `schema_outdated`) names this cause. No
-`Retry-After`: only the operator's change helps. One ERROR per refused
-upload, since each is a failure a user may ask the operator about, and
-the decode slots, the per-avatar limit and the upload rate bound them.
-Size reads are the exception: anonymous on a public picture and
-without a limit, so the latch keeps them at one ERROR per process, and
-the stored image (already re-encoded, nothing new decoded) is a better
-answer than broken pictures across the dashboard and the public
-pages. Off Linux
-`sys.platform` is checked first and `ctypes` is not loaded (tested by
-setting it to `darwin` and `win32`). `ctypes` and the C library's
+is worse than image uploads being off and loudly reported. `503`
+rather than `400 invalid undecodable`: the host's refusal is not the
+caller's image, and a 400 would count against the per-avatar limit; no
+existing 503 code names this cause, and there is no `Retry-After`,
+since only the operator's change helps. One ERROR per refused upload,
+since each is a failure a user may ask the operator about. Size reads
+are anonymous on a public picture and have no limit, so they add no
+ERROR of their own, and the stored picture (nothing new decoded) is a
+better answer than broken pictures across the dashboard and the public
+pages. The check at each serving process's start only tells the
+operator sooner, before any upload; it never delays or stops the
+start. Off Linux none of this applies. `ctypes` and the C library's
 `prctl` rather than a dependency: two calls, no new package.
 
-**Consequences:** no core dump of the hub, and `gdb`, `py-spy` and the
-like attached as the hub's user are refused; an operator attaches as
-root or with `CAP_SYS_PTRACE` (hub/README.md; in Kubernetes an
-ephemeral debug container running as root). There is deliberately no
-setting to keep the hub dumpable: a switch an operator turns on to
-debug would also reopen the hub to the decoder it guards against, and
-root already gets in. A non-dumpable process
-cannot open its own `/proc/self/environ` either; nothing in the hub
-reads it. Tests that run `main(["serve"])` in the test process leave
-that process not dumpable, which no other test depends on. In a
-bubblewrap sandbox every process already has `no_new_privs`, so the
-end-to-end decoder test skips there and a unit test holds the call.
+**Consequences:** no core dump of the hub, and a debugger or profiler
+attached as the hub's user is refused; an operator attaches as root or
+with `CAP_SYS_PTRACE` (hub/README.md; in Kubernetes an ephemeral debug
+container running as root). There is deliberately no setting to keep
+the hub dumpable: a switch turned on to debug would also undo the
+protection, and root already gets in. The operator keeps Yama's
+`kernel.yama.ptrace_scope` at its default of 1 or higher, and allows
+`prctl` in the seccomp profile for image uploads to work. In a sandbox
+where every process already has `no_new_privs`, the end-to-end decoder
+test skips and a unit test holds the call.
 
 **Rejected alternatives:**
-- `preexec_fn` to set `no_new_privs` in the child: not safe in a
-  threaded server (as for the limits in 28da8cdf).
-- Keeping the secrets in the supervisor's environment, so that a worker
-  started again finds them (this change's first version). `spawn`'s
-  resource tracker inherits that environment and stays dumpable for the
-  supervisor's lifetime: a same-user process reads every secret in it
-  (found in review, reproduced by `test_worker_secrets`'s counter-test).
-  Each worker was also dumpable with the secrets in its starting
-  environment until its app was built.
-- Prestarting the resource tracker while the environment holds no
-  secrets, and putting them back into `os.environ` only around each
-  worker's start. That would close the tracker's first start and a
-  relaunch, but every worker would still start with the secrets in its
-  kernel-held environment, dumpable until its first line runs. It would
-  also depend on when the standard library decides to (re)start its
-  helper. A pipe keeps the secrets out of every child's starting
-  environment, whatever `spawn` starts.
-- Handing the secrets inside the worker object `spawn` pickles for the
-  child (this change's second version): the child reads it before its
-  first line of code runs, while it is still dumpable, so the secrets
-  sat in a dumpable worker for that moment (found in review). The
-  channel of its own costs one pipe and one short-lived thread per
-  worker start.
-- Waiting for the worker's word inside `start`, in uvicorn's supervisor
-  loop: workers would start one after another, each through its
-  imports, and a hung worker would hold up the loop's health checks.
-- A file for the secrets: it would have to be written, protected and
-  removed, and it outlives a crash.
-- Warning and decoding on when `no_new_privs` is refused (this change's
-  earlier, provisional versions: a WARNING on every decode, a timed-out
-  one included): superseded on the maintainer's decision. It ran the
-  most exposed parser without a hardening the operator believes is in
-  place, and a WARNING beside successful uploads is easy to miss.
+- Only removing the secret settings, without the not-dumpable mark: the
+  environment a process started with stays readable whatever the
+  process later does to its own.
+- Leaving the secret settings in the environment of the supervisor of
+  several workers, so that each worker inherits them: every process
+  started beside the workers would begin with them too.
+- Passing the secret settings to a worker in a file: it would have to
+  be written, protected and removed, and it outlives a crash.
+- Stopping the hub when the not-dumpable mark is refused, or blocking
+  the start when the start check finds the decoder refused: an outage
+  of everything for one hardening or one feature.
+- Warning and decoding on when `no_new_privs` is refused (earlier
+  versions of this change): it ran the most exposed parser without a
+  hardening the operator believes is in place, and a warning beside
+  successful uploads is easy to miss.
 - `400 invalid undecodable` for a refused decoder: blames the user's
-  image and counts against the per-avatar limit (see the reason).
+  image and counts against the per-avatar limit.
 - `503` for a size read under a refusal: every smaller picture in the
   dashboard and on the public pages would break, though the stored
-  image needs no new decode; and an ERROR and a child per read of a
-  public picture would be unbounded.
-- A check at the start that blocks the start or stops the hub on a
-  refusal: the same outage as stopping on a failed `prctl`; the check
-  only tells the operator sooner.
-- One check by the supervisor of several workers: the latch it sets
-  would not reach the workers, which are spawned processes; each worker
-  checks for itself, so a hub of N workers logs the ERROR N times at
-  its start.
-- Only removing the secrets, without the flag: `/proc/<pid>/environ`
-  keeps the starting values whatever Python does to `os.environ`.
-- Stopping the hub when `prctl` fails: see above.
-- A user of its own, seccomp or landlock for the decoder: the card's
-  follow-up, not this change.
+  picture needs no new decode.
+- One start check for all of several workers: what it learns holds per
+  process, so each serving process checks for itself, and a hub of N
+  workers logs the ERROR N times at its start.
+- A user of its own, seccomp or landlock for the decoder: a follow-up,
+  not this change.
 
 ## The avatar change limit is checked before decoding and counts refused images
 

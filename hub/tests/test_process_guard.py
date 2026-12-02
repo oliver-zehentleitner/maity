@@ -103,7 +103,7 @@ for name in ("environ", "maps", "mem", "fd"):
 
 
 def _seen(mode: str) -> dict[str, str]:
-    marker = "s184-marker-0f3a9c"
+    marker = "secret-marker-0f3a9c"
     done = subprocess.run(
         [sys.executable, "-c", HUB, mode, CHILD, marker],
         env={**os.environ, "MAITY_SECRET_KEY": marker},

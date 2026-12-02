@@ -169,7 +169,7 @@ def _tracker(seen: dict[str, Any]) -> tuple[int, str]:
 def _run(mode: str, tmp_path: Path) -> dict[str, Any]:
     """Start, scan; kill the resource tracker and both first workers, so that every worker and
     the tracker are replacements; scan again, ask a replacement worker over HTTP."""
-    marker = f"s184-{secrets.token_hex(16)}"
+    marker = f"secret-marker-{secrets.token_hex(16)}"
     probes = tmp_path / "probes"
     probes.mkdir()
     port = _port()
