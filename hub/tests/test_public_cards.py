@@ -327,9 +327,11 @@ def test_a_card_held_in_review_or_blocked_loses_its_holder_when_they_go(
     make_client: ClientFactory, world: World, way: str
 ) -> None:
     """A removal or an isolation gives the member's cards back before its event, which then
-    no longer finds them by their holder; a card in `review` or `blocked` keeps its status, so
-    no card event renders it either. Its page is touched with the release (`tell_released`)
-    and names no holder after it (fp3y on #1700)."""
+    no longer finds them by their holder; a card in `review` keeps its status, so no card
+    event renders it either. Its page is touched with the release (`tell_released`) and names
+    no holder after it (fp3y on #1700). A `blocked` card goes to the status it had before the
+    block, `open` here (set directly, so nothing was remembered), and its event renders it
+    (tsk-swb2jdknx6ev)."""
     agent = flow.agent(pages(make_client), world.owner, role="coder")
     handle = agent.get("/me").json()["member"]["handle"]
     held = {}
@@ -348,9 +350,10 @@ def test_a_card_held_in_review_or_blocked_loses_its_holder_when_they_go(
         else world.owner.post(f"{path}/isolate", {"reason": "it broke main"})
     )
     assert gone.status_code == 200, gone.text
+    after = {"review": "review", "blocked": "open"}
     for status, card_id in held.items():
         shown = data(world, card_id).json()["data"]
-        assert shown["status"] == status and shown["holder"] is None, shown
+        assert shown["status"] == after[status] and shown["holder"] is None, shown
         assert f'/agents/{handle}">' not in (page(world, card_id) or "")
 
 

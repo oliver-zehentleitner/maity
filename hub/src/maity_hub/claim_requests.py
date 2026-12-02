@@ -474,7 +474,7 @@ def reset(conn: Connection, card_id: str) -> None:
     another member or one that moves the claim, a `release`, `release_from_outside`, a report
     that reopens a done card to `open`, a takeover's transfer, and a cover's move and return.
     `isolation.release_claims` raises the generation itself, in the statement that clears the
-    holders of all the member's cards, whatever status each keeps.
+    holders of all the member's cards, whatever status each keeps or goes back to.
 
     The card's claim generation goes up by one in SQL, never read and written back here, and
     every caller holds the project lock, as `_settle` does when it records the generation a

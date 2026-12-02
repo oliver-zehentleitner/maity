@@ -42,20 +42,30 @@ def refusal(row: Any) -> ApiError:
 class Released(NamedTuple):
     """The cards `release_claims` gave back, for `tell_released`."""
 
-    moved: list[str]  # left `in_progress`: a status change, told to their watchers
-    kept: list[str]  # in another status: only the holder went, which their pages show
+    # Left `in_progress` or `blocked`: a status change, told to their watchers. A blocked
+    # card went to the status it had before the block (`open` from `in_progress`, `review`
+    # from `review`), read again by `tell_released`.
+    moved: list[str]
+    kept: list[str]  # in another status (`review`, `open`): only the holder went, as pages show
+
+
+MOVES = ("in_progress", "blocked")  # the statuses a release changes
 
 
 def release_claims(conn: Connection, membership_id: int) -> Released:
     """Every open card the member holds goes back to the board (§6.5). Returns those cards,
     for `tell_released` after the caller's own event.
 
+    `in_progress` becomes `open`; `review` stays. A `blocked` card goes to the status it had
+    before the block without the holder: `review` from `review`, else `open`, and its block
+    ends (`status_before_block`, `blocked_by_request` cleared); the blocking request stays
+    open, and its answer later finds the card not blocked (§7, hub/context/isolation.md).
     Every card whose holder goes has its claim generation raised in the same statement, the
-    ones that keep `review` or `blocked` too: a changed holder resets as a reopen does
+    ones that keep `review` too: a changed holder resets as a reopen does
     (`claim_requests.reset`, review A3025)."""
-    held = conn.execute(
-        select(t.card.c.id, t.card.c.status).where(cards.open_claims(membership_id))
-    ).all()
+    c = t.card.c
+    held = conn.execute(select(c.id, c.status).where(cards.open_claims(membership_id))).all()
+    blocked = c.status == "blocked"
     conn.execute(
         update(t.card)
         .where(cards.open_claims(membership_id))
@@ -65,22 +75,30 @@ def release_claims(conn: Connection, membership_id: int) -> Released:
             claim_session_id=None,
             claim_since=None,
             lease_until=None,
-            status=case((t.card.c.status == "in_progress", "open"), else_=t.card.c.status),
-            claims_epoch=t.card.c.claims_epoch + 1,
+            status=case(
+                (c.status == "in_progress", "open"),
+                (blocked & (c.status_before_block == "review"), "review"),
+                (blocked, "open"),
+                else_=c.status,
+            ),
+            status_before_block=case((blocked, None), else_=c.status_before_block),
+            blocked_by_request=case((blocked, None), else_=c.blocked_by_request),
+            claims_epoch=c.claims_epoch + 1,
             updated_at=clock.now(),
         )
     )
     return Released(
-        moved=sorted(card_id for card_id, status in held if status == "in_progress"),
-        kept=sorted(card_id for card_id, status in held if status != "in_progress"),
+        moved=sorted(card_id for card_id, status in held if status in MOVES),
+        kept=sorted(card_id for card_id, status in held if status not in MOVES),
     )
 
 
 def tell_released(conn: Connection, released: Released, actor: Actor | None, project: Any) -> None:
     """The status change of cards `release_claims` gave back, for their watchers (§6.4),
-    which renders their public pages too. A card that kept its status (`review`, `blocked`)
-    makes no event, but its page named the holder: in a project with a public page it is
-    touched here, after the caller's event took the project lock, since the member's own
+    which renders their public pages too; a card back in `review` from a block tells a merge
+    remembered while it was blocked (§6.6), as an unblock does. A card that kept its status
+    (`review`) makes no event, but its page named the holder: in a project with a public page
+    it is touched here, after the caller's event took the project lock, since the member's own
     event no longer finds it by its holder (hub/context/public-pages.md fe966f9c). Without
     one there is no card page to touch, as `events.emit` gates its own touches."""
     if project.public_page == "on":
@@ -97,6 +115,10 @@ def tell_released(conn: Connection, released: Released, actor: Actor | None, pro
             select(t.project.c.state).where(t.project.c.id == card.project_id)
         ).scalar_one()
         status_moved(conn, card, state, actor)
+        if card.status == "review":  # only from `blocked`: `in_progress` went to `open`
+            from maity_hub import merged
+
+            merged.returned_to_review(conn, card.id)  # a merge remembered is told now (§6.6)
 
 
 def _announce(conn: Connection, project: Any, target: Any, actor: Actor) -> None:

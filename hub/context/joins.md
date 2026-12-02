@@ -988,7 +988,8 @@ filed (`refuse_new_request`, after `refuse_own_claim`, inside the project lock):
   moves the claim, a `release`, `release_from_outside`, a report that reopens a done card to
   `open`, a takeover's transfer, and a cover's move and return. An isolation or removal
   (`isolation.release_claims`) raises it for every card whose holder it clears, in the same
-  statement, those that keep `review` or `blocked` too (A3025). The releases matter although the claim before them
+  statement, those that keep `review` too (A3025), and a `blocked` one that goes back to its
+  status before the block (isolation.md, tsk-swb2jdknx6ev). The releases matter although the claim before them
   raised it already: a card claimed before the upgrade was raised by nothing (A3026). A move
   to review, done, cancelled or blocked keeps the assignee and needs none. `_settle` writes the generation it reads into every declined
   request's `decided_epoch`, in the same statement. Every path that raises it or settles a

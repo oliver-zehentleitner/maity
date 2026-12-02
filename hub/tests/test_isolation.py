@@ -12,7 +12,8 @@ from maity_hub import availability, clock, events, longpoll, views
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
-from tests.test_tasks import task
+from tests.test_claims import _claim
+from tests.test_tasks import _report, task
 
 PROJECT = "/projects/maintainer/maity"
 
@@ -160,6 +161,102 @@ def test_the_claims_are_released_and_stay_released(
     assert shown["status"] == "open" and shown["claim"] is None
     lift(owner, agent.id)
     assert owner.get(f"{PROJECT}/tasks/{card['id']}").json()["claim"] is None
+
+
+GOING = ["isolated", "removed", "guest"]  # the three ways a member's claims are released
+
+
+def _goes(owner: flow.Human, agent: Any, way: str) -> None:
+    path = f"{PROJECT}/members/{agent.id}"
+    if way == "isolated":
+        gone = isolate(owner, agent.id)
+    elif way == "removed":
+        gone = owner.delete(path)
+    else:
+        gone = owner.patch(path, {"trust": "guest"})
+    assert gone.status_code == 200, gone.text
+
+
+def _blocked_card(owner: flow.Human, agent: Any, before: str) -> tuple[str, str]:
+    """A card the agent holds and blocks with a waiting request through the API (§7), from
+    `in_progress` or, after its report, from `review`: the card and the request."""
+    card = task(owner)
+    assert _claim(agent, card).status_code == 200
+    if before == "review":
+        reported = agent.post(f"{PROJECT}/tasks/{card['id']}/report", _report())
+        assert reported.status_code == 200, reported.text
+    asked = agent.post(
+        f"{PROJECT}/requests",
+        {"class": "decision", "title": "Which?", "task_id": card["id"], "while_open": "wait"},
+    )
+    assert asked.status_code == 201, asked.text
+    shown = owner.get(f"{PROJECT}/tasks/{card['id']}").json()
+    assert (shown["status"], shown["status_before_block"]) == ("blocked", before)
+    return card["id"], asked.json()["id"]
+
+
+def _card_state(engine: Engine, card_id: str) -> tuple[Any, ...]:
+    with engine.connect() as conn:
+        row = conn.execute(select(t.card).where(t.card.c.id == card_id)).one()
+    return (row.status, row.claim_holder, row.status_before_block, row.blocked_by_request)
+
+
+@pytest.mark.parametrize("way", GOING)
+@pytest.mark.parametrize(("before", "after"), [("in_progress", "open"), ("review", "review")])
+def test_a_held_blocked_card_goes_back_to_its_status_before_the_block(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    way: str,
+    before: str,
+    after: str,
+) -> None:
+    """A blocked card whose holder goes is released to the status it had before the block,
+    without the holder: `open` from `in_progress`, `review` from `review`. Its block ends,
+    and the move is told to its watchers (§6.2, §7; tsk-swb2jdknx6ev)."""
+    agent = flow.agent(make_client, owner)
+    agent.resume()
+    card_id, _ = _blocked_card(owner, agent, before)
+    _goes(owner, agent, way)
+    assert _card_state(migrated, card_id) == (after, None, None, None)
+    shown = owner.get(f"{PROJECT}/tasks/{card_id}").json()
+    assert (shown["status"], shown["claim"], shown["blocked_by_request"]) == (after, None, None)
+    with migrated.connect() as conn:
+        moves = [
+            e.payload
+            for e in conn.execute(
+                select(t.event).where(t.event.c.kind == "task_updated").order_by(t.event.c.seq)
+            )
+            if e.payload.get("id") == card_id
+        ]
+    assert moves[-1]["fields"] == ["status"] and moves[-1]["status"] == after
+
+
+@pytest.mark.parametrize("way", GOING)
+@pytest.mark.parametrize("before", ["in_progress", "review"])
+@pytest.mark.parametrize(
+    ("verb", "body"), [("answer", {"text": "go ahead"}), ("withdraw", {"reason": "moot"})]
+)
+def test_the_orphaned_wait_stays_open_and_its_end_moves_the_released_card_no_more(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    way: str,
+    before: str,
+    verb: str,
+    body: dict[str, str],
+) -> None:
+    """The request that blocked the card stays open after the release (§7); answering or
+    withdrawing it later finds the card not blocked and leaves it as the release did."""
+    agent = flow.agent(make_client, owner)
+    agent.resume()
+    card_id, request_id = _blocked_card(owner, agent, before)
+    _goes(owner, agent, way)
+    released = _card_state(migrated, card_id)
+    assert owner.get(f"{PROJECT}/requests/{request_id}").json()["status"] == "open"
+    ended = owner.post(f"{PROJECT}/requests/{request_id}/{verb}", body)
+    assert ended.status_code == 200, ended.text
+    assert _card_state(migrated, card_id) == released
 
 
 def test_the_agent_leaves_its_group_chats_and_is_not_put_back(
