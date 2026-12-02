@@ -342,6 +342,22 @@ def test_a_suspension_withdraws_the_open_invitations_and_a_lifting_restores_none
     _no_owner_seat(world, migrated)
 
 
+def test_a_suspension_frees_the_withdrawn_invitations_places_in_the_open_count(
+    world: dict[str, Any], migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The per-person count reads the open rows (§3.4): a withdrawn invitation holds no place.
+    from maity_hub import invitations
+
+    monkeypatch.setattr(invitations, "OPEN_INVITATIONS_PER_INVITEE", 1)
+    pat_id = world["pat"].id
+    _invited_as_owner(world)
+    with migrated.begin() as conn:
+        assert invitations.invitee_wait(conn, pat_id) is not None
+    assert resolve(world, filed(world), "suspend").status_code == 200
+    with migrated.begin() as conn:
+        assert invitations.invitee_wait(conn, pat_id) is None
+
+
 def test_a_suspension_archives_its_projects_before_it_touches_an_invitees_row(
     world: dict[str, Any], migrated: Engine
 ) -> None:
