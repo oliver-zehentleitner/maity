@@ -19424,6 +19424,60 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       M_.api.get = ocGet; M_.api.getAll = ocAll; M_.api.post = ocPost;
       await go("#/all"); for (let k = 0; k < 4; k++) await tick();
     }
+    // The asks of one's own agent from outside (trust outside) to its owner, who is no member (§7, "An outside asker";
+    // tsk-rgx0h4k2gzjx): the dashed tab offers Inbox to that owner alone, and it lists their personal requests of this
+    // project from GET /requests alone, never another project's or a non-personal one, and reads no project request
+    // route (the hub answers an outsider not_found there). The hub's answers are stood in for here.
+    {
+      const oiGet = M_.api.get, oiAll = M_.api.getAll;
+      let oiTrust = "outside";
+      const oiRead = [];
+      const oiAsk = (id, title, slug, personal) => ({ id, class: "decision", title, summary: null, tried: null,
+        options: [{ id: "a", label: "Left" }, { id: "b", label: "Right" }], replies: [{ id: "a", label: "Left" }, { id: "b", label: "Right" }],
+        priority: "normal", to: "profile_owner:agt-tool-mine", held: [], asked_by: { member_id: "agt-tool-mine", display_name: "Helper", trust: "outside",
+          role: "coder", session_id: null }, on_behalf_of: null, task_id: null, task: null, while_open: "proceed_provisionally", needs_in_session: null,
+        ktw_ref: null, report: null, personal, status: "open", answer: null, created_at: "2026-12-02T08:00:00Z", answered_at: null,
+        project: { slug: slug.split("/")[1], full_name: slug, name: slug, state: "build" } });
+      const oiMine = oiAsk("req-oi01", "Helper asks which way", "stranger/tool", true);
+      const oiItems = [oiMine, oiAsk("req-oi02", "Another project's ask", "maintainer/maity", true),
+        oiAsk("req-oi03", "Not personal at all", "stranger/tool", false)];
+      const oiMembers = (r) => Object.assign({}, r, { items: r.items.map((m) => (m.id === "agt-tool-mine" ? Object.assign({}, m, { trust: oiTrust }) : m)) });
+      const oiProjectRequests = (p) => /^\/projects\/stranger\/tool\/requests/.test(String(p));
+      M_.api.get = (p, o) => {
+        if (oiProjectRequests(p)) oiRead.push(p);
+        if (p === "/projects/stranger/tool/members") return oiGet(p, o).then(oiMembers);
+        if (p === "/requests/req-oi01") return Promise.resolve(Object.assign({}, oiMine));
+        return oiGet(p, o);
+      };
+      M_.api.getAll = (p, f) => {
+        if (oiProjectRequests(p)) oiRead.push(p);
+        if (p === "/projects/stranger/tool/members") return oiAll(p, f).then(oiMembers);
+        if (/^\/requests(\?|$)/.test(p)) return Promise.resolve({ items: oiItems.map((r) => Object.assign({}, r)), next_cursor: null });
+        return oiAll(p, f);
+      };
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/stranger/tool/inbox"); for (let k = 0; k < 10; k++) await tick();
+      const oiTabs = otShown().map((x) => x[0]);
+      const oiText = text(main);
+      expect(oiTabs.some((x) => x.startsWith("Inbox")) && oiText.includes("Helper asks which way")
+        && !oiText.includes("Another project's ask") && !oiText.includes("Not personal at all") && !main.querySelector(".page-failed"),
+        "outside inbox: the owner of an agent from outside gets the Inbox tab, listing that agent's personal asks of this project alone "
+        + JSON.stringify([oiTabs, oiText.slice(0, 160)]));
+      // Show all reads nothing more: the list already holds every status, and no project request route is read.
+      const oiShowAll = main.querySelectorAll("button").find((b) => /^(Show all|All)\b/.test(text(b)));
+      if (oiShowAll) { oiShowAll.click(); for (let k = 0; k < 6; k++) await tick(); }
+      expect(oiRead.length === 0,
+        "outside inbox: the dashed tab's Inbox reads no project request route " + JSON.stringify(oiRead));
+      // Their agent there as a member (not from outside): no Inbox tab for an outsider, and its address is not found.
+      oiTrust = "member";
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/stranger/tool/inbox"); for (let k = 0; k < 8; k++) await tick();
+      const oiTabsMember = otShown().map((x) => x[0]);
+      expect(!oiTabsMember.some((x) => x.startsWith("Inbox")) && !text(main).includes("Helper asks which way") && oiRead.length === 0,
+        "outside inbox: without an agent from outside, no Inbox tab and no inbox for an outsider " + JSON.stringify([oiTabsMember, oiRead]));
+      M_.api.get = oiGet; M_.api.getAll = oiAll;
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+    }
     // The owner of an agent from outside manages it from the dashed tab's Agents (tsk-s80r0zyp5ya3; §2.3 "What an
     // outsider reads", §6.2 "An outsider removes their own agent"): the tab offered beside Chat, their agent's row
     // read by id, its card with the credentials and Remove from the project alone (no role, boss, team, rest or

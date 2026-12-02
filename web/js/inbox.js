@@ -624,7 +624,21 @@ window.Maity = window.Maity || {};
     }, (err) => { r.unreadable = err; });
   }
 
+  // An outsider in a project's dashed tab: the owner of an agent there with trust `outside`
+  // (js/app.js, `outsider: "owner"`). Their inbox there is that agent's asks of them (§7, "An
+  // outside asker", tsk-rgx0h4k2gzjx): their personal requests of this project from GET
+  // /requests, every status at once, and no project request route is read, which answers an
+  // outsider not_found (§2.3).
+  const outside = (ctx) => ctx.scope === "project" && M.trust.outsider(ctx);
+
   async function load(ctx) {
+    if (outside(ctx)) {
+      const mine = await M.api.getAll("/requests?status=all");
+      const here = mine.items.filter((x) => x.personal && x.project && x.project.full_name === ctx.slug);
+      here.forEach((r) => { r.slug = ctx.slug; });
+      await Promise.all(here.filter((r) => r.status === "open").map(readInFull));
+      return here;
+    }
     if (ctx.scope === "project") {
       // The project's own requests, and the open personal requests about it
       // (§7: a project's list never holds them, the tab's count does, §18.2):
@@ -694,13 +708,14 @@ window.Maity = window.Maity || {};
     if (left) return;
     // What the open list lacks is read on its own: the answered ones when Show asks for all,
     // a linked request that is not open by its id (§7, GET …/requests/{id}).
-    let closedRead = ctx.scope !== "project";
+    // An outsider's list holds every status already (`load`): nothing more is read for it.
+    let closedRead = ctx.scope !== "project" || outside(ctx);
     let closedReading = null;
     const addClosed = (more) => {
       const have = new Set(items.map((r) => r.id));
       more.forEach((r) => { if (!have.has(r.id)) items.push(r); });
     };
-    const linked = ctx.scope === "project" && args && args[0] ? args[0] : null;
+    const linked = ctx.scope === "project" && !outside(ctx) && args && args[0] ? args[0] : null;
     if (linked && !items.some((r) => r.id === linked)) {
       try {
         const one = await M.api.get(ctx.base + "/requests/" + encodeURIComponent(linked));

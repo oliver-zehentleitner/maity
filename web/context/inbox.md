@@ -325,15 +325,15 @@ A body whose parsed form differs from its text (compared without the white space
 
 **Rejected alternatives:** the raw text only: hard to read, and the contract asks for pretty-printing. A sentence only under Exactly as sent, closed by default: the owner reads the open form first. An allow-list of printable ASCII for what counts as visible: a path or a body may carry real non-ASCII text the owner must read as it is. Refusing to show a body whose parsed form differs: the hub stores it as valid JSON, and the owner can say No.
 
-## A project's inbox reads its open requests first; the answered ones only when asked for
+## A project's inbox reads its open requests first, the answered ones only when asked for; the dashed tab's reads the owner's personal list alone
 
 **Id:** 874d4952-a257-4cd1-ac51-34b410b0a9a1
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the card tsk-y8gkq1kvt63c (the owner's request: the inbox took 7 s on prod); the measurement and plan on tsk-fxjtwmkc4md5 (notes nte-dpe78x619re6, nte-n1rj7s15xw3f: 4.6 s of the 7 s were three serial pages of the full request history); web/js/inbox.js `load`, `closedOf`
+**Source:** the card tsk-y8gkq1kvt63c (the owner's request: the inbox took 7 s on prod); the measurement and plan on tsk-fxjtwmkc4md5 (notes nte-dpe78x619re6, nte-n1rj7s15xw3f: 4.6 s of the 7 s were three serial pages of the full request history); the card tsk-rgx0h4k2gzjx and the maintainer's and the lead's go of 2026-12-02 (the dashed tab's Inbox for the owner of an agent from outside; docs/api.md §7 "An outside asker", §2.3); web/js/inbox.js `load`, `closedOf`, `outside`; web/js/app.js `NAV` (`outsider: "owner"`)
 **See:** inbox.md#the-inbox-is-the-requests-alone-activity-is-on-the-bell-the-chat-button-and-notifications — 2ff6afe9-ed47-4ffd-b12d-947cfb7774ca — as of 2026-11-08
-**Revisit when:** the hub's request list gets a page size or an order that makes the full history cheap, or the inbox shows the answered ones by default
+**Revisit when:** the hub's request list gets a page size or an order that makes the full history cheap, or the inbox shows the answered ones by default; or an outsider is to read any request of the project but their own agent's asks, or `GET /requests` gets a project filter
 
 A project's inbox asks its list with `status=open`. **Show** → all reads the
 answered and withdrawn requests then (`status=answered,withdrawn`, §7),
@@ -345,16 +345,34 @@ selection to the view that stands; so does every read on the way in. A link to a
 and shows it among the answered, as before. The cross-project inbox always
 showed the open ones alone and reads as it did.
 
+The dashed tab is the one exception (2026-12-02). An outsider who owns an
+agent there with trust `outside` gets the Inbox tab, as they get Chat
+(`outsider: "owner"`), and it lists that agent's asks of them: their personal
+requests of this project from `GET /requests` with `status=all`, filtered to
+`personal` and the project's full name, every status in the one read. It reads
+no project request route at all, neither the list, nor the closed ones on
+**Show** → all, nor a linked request by its id; the hub answers an outsider
+`not_found` on each. Answering and withdrawing go to `/requests/{id}` as for
+every personal request. The claim requests box stays a member's (below).
+
 **Reason:** the inbox read `status=all`, every request the project ever had,
 page after page, before it drew anything; what it shows by default is the
 open ones. Reading those alone keeps the first drawing's cost flat as the
-history grows.
+history grows. For the outsider the project's routes are closed (§2.3), and
+the personal list is exactly what is theirs, so it is the only source; it
+holds one human's own requests, not the project's history, so reading every
+status at once costs what the open ones would.
 
 **Rejected alternatives:** a smaller page of the full history, which still
 reads closed requests nobody asked to see and needs a second read for the
 open ones it cut off; reading the answered ones in the background after the
 first drawing, which spends the same reads on every visit. Both are
-inferred, the card did not discuss them.
+inferred, the card did not discuss them. For the dashed tab: reading the
+project's routes and showing what does not fail, which asks the hub for what
+it closes to an outsider and would show anything a route opened later by
+mistake; and a hub filter or route of its own for the project's personal
+requests, which the lead's scope did not take: the account list already
+answers it.
 
 ## An outsider's claim request stands in the inbox from the bell's item, while its card says it still waits
 
@@ -416,15 +434,17 @@ request waiting behind one failed read.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the card tsk-ab61bm1fbev6 (the web half of tsk-xrn8967mbrtk, PR 2317); docs/api.md §6.4 `can_confirm`, §6.5 "What waits for a confirmer"; web/js/inbox.js `claimRequestsPage`, web/js/board-edit.js `mayConfirm`; review A3080 of PR 2344 (focus after Show more, the fixture's cursor)
+**Source:** the card tsk-ab61bm1fbev6 (the web half of tsk-xrn8967mbrtk, PR 2317); docs/api.md §6.4 `can_confirm`, §6.5 "What waits for a confirmer"; web/js/inbox.js `claimRequestsPage`, web/js/board-edit.js `mayConfirm`; review A3080 of PR 2344 (focus after Show more, the fixture's cursor); the card tsk-rgx0h4k2gzjx, 2026-12-02 (the dashed tab's Inbox, which still asks no claim requests)
 **See:** inbox.md#an-outsiders-claim-request-stands-in-the-inbox-from-the-bells-item-while-its-card-says-it-still-waits — 3c9e4560-5b0f-4589-b572-2122b51088be — as of 2026-12-01
-**Revisit when:** the hub lists claim requests with counts or a filter, or a confirmer is told by a request of §7 rather than a bell item
+**See:** inbox.md#a-projects-inbox-reads-its-open-requests-first-the-answered-ones-only-when-asked-for-the-dashed-tabs-reads-the-owners-personal-list-alone — 874d4952-a257-4cd1-ac51-34b410b0a9a1 — as of 2026-12-02
+**Revisit when:** the hub lists claim requests with counts or a filter, or a confirmer is told by a request of §7 rather than a bell item, or an outsider is to confirm a claim request
 
 The **Claim requests** box stays where 3c9e4560 put it, above the requests in
 the project's inbox and in the inbox of all projects, each row leading to its
 card, whose panel holds Confirm and Decline. Its rows now come from the hub's
 lists: `GET …/claim-requests` inside a project (asked only by a member; an
-outsider in the dashed tab asks nothing), `GET /claim-requests` across
+outsider in the dashed tab asks nothing, also where the tab shows them an
+Inbox of their own agent's asks, 874d4952), `GET /claim-requests` across
 projects (a human's). The list comes oldest first with the requesting agent,
 the card and, across projects, the project, so no card is read for it. The
 first page is 50; **Show more (N loaded)** reads the next one by its

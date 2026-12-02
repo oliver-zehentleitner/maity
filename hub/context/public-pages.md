@@ -679,9 +679,9 @@ session, who still reads only `GET /public/pages/{path}`.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's decision of 2026-11-14 (tsk-yr3ckca01b9q, "public is public", `docs/api.md` §2.3); the lead's rulings of 2026-11-19 and 2026-11-20 (tsk-kqn8zhptf06k, #2001); split out of eb7fd1c7 on the card tsk-jk2psmarajjb; the owner's answer on req-adh287znbx64 (2026-11-21, o1: the stricter condition with the shared max_age window); the lead's decision, seq 186180, 2026-11-21 (the Why only where the instance's token serves the project)
+**Source:** the maintainer's decision of 2026-11-14 (tsk-yr3ckca01b9q, "public is public", `docs/api.md` §2.3); the lead's rulings of 2026-11-19 and 2026-11-20 (tsk-kqn8zhptf06k, #2001); split out of eb7fd1c7 on the card tsk-jk2psmarajjb; the owner's answer on req-adh287znbx64 (2026-11-21, o1: the stricter condition with the shared max_age window); the lead's decision, seq 186180, 2026-11-21 (the Why only where the instance's token serves the project); the maintainer's and the lead's go of 2026-12-02 (the asks of an outsider's agent reach them as personal requests, never through a project request route; card tsk-rgx0h4k2gzjx)
 **See:** public-pages.md#visitors-read-the-app-from-one-route-over-stored-rows-and-the-member-routes-stay-closed — eb7fd1c7-d4f1-478f-b77f-bb6878cd515a — as of 2026-11-21
-**Revisit when:** an outsider needs a project read outside `access.OUTSIDE_READS`, or the public page shows a member or project field the allow-lists do not name
+**Revisit when:** an outsider needs a project read outside `access.OUTSIDE_READS`, the public page shows a member or project field the allow-lists do not name, or an outsider is to read or answer any request of the project but their own agent's asks
 
 A signed-in human without an active membership reads a public project through the member routes (`docs/api.md`
 §2.3). The risk eb7fd1c7 names for a visitor caller in those routes (a field added later becomes public) is met
@@ -834,10 +834,17 @@ for the outsider by closing every list instead of filtering it (tsk-kqn8zhptf06k
   redaction's tombstone without its reason; no read of a card carries a restricted text; the outsider has no
   hidden window of its own. Reading a public project never makes the outsider a colleague for `links_visible`.
   `GET /bootstrap` stays with members.
+- No request route is on the list, also since an outsider's agent asks them (2026-12-02, card tsk-rgx0h4k2gzjx,
+  `docs/api.md` §7 "An outside asker"): those asks are personal requests, which the outsider reads and answers in
+  their personal inbox (`GET /requests`, `GET /requests/{id}`, `POST /requests/{id}/answer`, account routes that
+  need no membership), and the dashed tab's Inbox reads that list for the project alone (web/context/inbox.md).
+  `GET …/requests` and `GET …/requests/{id}` still answer them `not_found`.
 
 Rejected: filtering the member routes by a denylist for the outsider (the risk above, route by route); reusing the
 public page's stored `data` for the outsider (a visitor's projection of a few views, partly rendered on a timer,
-without the card history and the member and card fields the contract opens to an outsider).
+without the card history and the member and card fields the contract opens to an outsider); opening the project's
+request routes to an outsider for their agent's asks (2026-12-02): the list and the read by id would need a filter
+of their own for them, the route-by-route risk again, where the personal inbox already shows exactly their own.
 
 ## A visitor on the way to a public page never ends at the login
 

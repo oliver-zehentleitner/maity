@@ -26,7 +26,10 @@ window.Maity = window.Maity || {};
   // route is switched on here alone, Why's included (its reads open to an outsider only while
   // the repository is public, #2078); every other route is not found for an outsider.
   const NAV = [
-    { route: "inbox", get label() { return M.t("nav.inbox"); } },
+    // An outsider who owns an agent here (trust `outside`) reads that agent's asks of them here
+    // (§7, "An outside asker", tsk-rgx0h4k2gzjx): their personal requests of this project alone,
+    // from `GET /requests`, never a project request route (js/inbox.js, `outside`).
+    { route: "inbox", get label() { return M.t("nav.inbox"); }, outsider: "owner" },
     // Redrawn in place on task_*, request_*, probe_observed and member_* (js/overview.js).
     { route: "overview", get label() { return M.t("nav.overview"); }, outsider: true },
     { route: "board", get label() { return M.t("nav.board"); }, outsider: true, watch: /^task_/, get changed() { return M.t("nav.board.changed"); } },
