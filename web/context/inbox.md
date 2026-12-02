@@ -331,7 +331,7 @@ A body whose parsed form differs from its text (compared without the white space
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the card tsk-y8gkq1kvt63c (the owner's request: the inbox took 7 s on prod); the measurement and plan on tsk-fxjtwmkc4md5 (notes nte-dpe78x619re6, nte-n1rj7s15xw3f: 4.6 s of the 7 s were three serial pages of the full request history); the card tsk-rgx0h4k2gzjx and the maintainer's and the lead's go of 2026-12-02 (the dashed tab's Inbox for the owner of an agent from outside; docs/api.md §7 "An outside asker", §2.3); web/js/inbox.js `load`, `closedOf`, `outside`; web/js/app.js `NAV` (`outsider: "owner"`)
+**Source:** the card tsk-y8gkq1kvt63c (the owner's request: the inbox took 7 s on prod); the measurement and plan on tsk-fxjtwmkc4md5 (notes nte-dpe78x619re6, nte-n1rj7s15xw3f: 4.6 s of the 7 s were three serial pages of the full request history); the card tsk-rgx0h4k2gzjx and the maintainer's and the lead's go of 2026-12-02 (the dashed tab's Inbox for the owner of an agent from outside; docs/api.md §7 "An outside asker", §2.3, §18.2); the reviews of PR 2369 and the lead's ruling on the second one (only the agent's asks, and the pill counting them); web/js/inbox.js `load`, `outsideAsk`, `closedOf`, `outside`; web/js/notify.js `projectCount`; web/js/app.js `NAV` (`outsider: "owner"`)
 **See:** inbox.md#the-inbox-is-the-requests-alone-activity-is-on-the-bell-the-chat-button-and-notifications — 2ff6afe9-ed47-4ffd-b12d-947cfb7774ca — as of 2026-11-08
 **Revisit when:** the hub's request list gets a page size or an order that makes the full history cheap, or the inbox shows the answered ones by default; or an outsider is to read any request of the project but their own agent's asks, or `GET /requests` gets a project filter
 
@@ -349,7 +349,13 @@ The dashed tab is the one exception (2026-12-02). An outsider who owns an
 agent there with trust `outside` gets the Inbox tab, as they get Chat
 (`outsider: "owner"`), and it lists that agent's asks of them: their personal
 requests of this project from `GET /requests` with `status=all`, filtered to
-`personal` and the project's full name, every status in the one read. It reads
+`personal`, the project's full name and an asker that is one of their agents
+with trust `outside` in the project's member list, asking its own owner
+(`to: profile_owner:<that agent>`), every status in the one read
+(`outsideAsk`). Another personal request of the project to them, an
+invitation to it among them, is not listed there. The tab's count is the
+hub's `by_project` entry, which counts those same open asks for a project
+they are no member of (js/notify.js `projectCount`, docs/api.md §18.2). It reads
 no project request route at all, neither the list, nor the closed ones on
 **Show** → all, nor a linked request by its id; the hub answers an outsider
 `not_found` on each. Answering and withdrawing go to `/requests/{id}` as for
@@ -372,7 +378,11 @@ project's routes and showing what does not fail, which asks the hub for what
 it closes to an outsider and would show anything a route opened later by
 mistake; and a hub filter or route of its own for the project's personal
 requests, which the lead's scope did not take: the account list already
-answers it.
+answers it. Listing every personal request of the project, which let an
+invitation to it into an Inbox that is the agent's asks (the second review
+of PR 2369); and taking the tab's count from the member's `open_requests`,
+which an outsider has none of, so the pill said nothing while asks waited
+(the lead's ruling on that review: the count is the list's rows).
 
 ## An outsider's claim request stands in the inbox from the bell's item, while its card says it still waits
 

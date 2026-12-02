@@ -11,5 +11,13 @@
   not, reads and answers them in the personal inbox, and they stay personal when the owner
   joins (tsk-rgx0h4k2gzjx).
 - web: the dashed tab of a project offers Inbox to the owner of an agent there with trust
-  `outside`; it lists that agent's asks of them, their personal requests of this project from
-  `GET /requests`, and reads no project request route (tsk-rgx0h4k2gzjx).
+  `outside`; it lists that agent's asks of them alone from `GET /requests`, never another
+  personal request of the project such as an invitation, reads no project request route, and
+  its Inbox pill counts the same open asks (tsk-rgx0h4k2gzjx).
+
+### Changed
+
+- hub: `by_project` of `GET /me/notifications` counts, in the `inbox` of a project the human is
+  no member of (`member: false`), only the open asks of their agents there with trust `outside`;
+  their other open personal requests of that project count in `counts.inbox` alone (docs/api.md
+  §18.2, tsk-rgx0h4k2gzjx).

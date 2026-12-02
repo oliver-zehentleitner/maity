@@ -234,8 +234,9 @@ OUTSIDE_READS = frozenset(
 
 # The project routes an agent with trust `outside` reads (§2.3 "Outside"), as (method, path
 # template): an outsider's reads, and beyond them only its own credentials, the events it
-# reads (§8.2, `events.readable_by`) and its direct conversation with its owner
-# (`OUTSIDE_AGENT_CHAT`). A list, closed by construction as `OUTSIDE_READS` is: a
+# reads (§8.2, `events.readable_by`), its direct conversation with its owner
+# (`OUTSIDE_AGENT_CHAT`) and its own asks of its owner (`OUTSIDE_AGENT_REQUESTS`, §7). A list,
+# closed by construction as `OUTSIDE_READS` is: a
 # read of the project not named here, a route added later included, answers such an agent
 # `not_found` (`refuse_outside_call`).
 # The conversations routes of an agent with trust `outside`: its direct conversation with its own

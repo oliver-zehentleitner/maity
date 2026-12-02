@@ -266,6 +266,24 @@ def test_another_outsider_and_their_agent_find_nothing(
     assert ("request_created", theirs) not in _request_events(team.agent)
 
 
+def test_a_second_agent_of_the_same_owner_finds_nothing_of_the_firsts_asks(
+    team: Team, make_client: ClientFactory
+) -> None:
+    agent_b = _outside_agent(make_client, team.owner, team.outsider)
+    cursor = agent_b.get(f"{P}/events", params={"after": "latest"}).json()["cursor"]
+    mine = _asked(team.agent)
+    theirs = _asked(agent_b, title="The second agent's question")
+    _gone(agent_b.get(f"{P}/requests/{mine}"))
+    _gone(agent_b.post(f"{P}/requests/{mine}/withdraw", {}))
+    assert team.agent.get(f"{P}/requests/{mine}").json()["status"] == "open"
+    assert _request_events(agent_b, cursor) == [("request_created", theirs)]
+    packet = agent_b.resume(cursor=cursor).json()["requests"]
+    assert [r["id"] for r in packet["mine_open"]] == [theirs]
+    assert packet["answered_since_cursor"] == [] and packet["to_answer"] == []
+    # The owner they share reads both.
+    assert {mine, theirs} <= {r["id"] for r in _inbox(team.outsider)}
+
+
 def test_a_member_and_the_project_owner_find_it_not_on_the_project_routes(team: Team) -> None:
     mine = _asked(team.agent)
     for who in (team.owner, team.member):
@@ -337,6 +355,25 @@ def test_by_project_counts_only_its_asks_for_the_owner_outside(team: Team) -> No
     assert team.agent.post(f"{P}/requests/{second}/withdraw", {}).status_code == 200
     after = team.outsider.get("/me/notifications").json()["by_project"]
     assert after.get("maintainer/maity", {}).get("inbox", 0) == 0
+
+
+def test_by_project_leaves_another_personal_request_of_the_project_to_counts_alone(
+    team: Team,
+) -> None:
+    """The entry counts the rows the dashed tab's Inbox lists (the lead's ruling on #2369): an
+    invitation to the project, personal to the same human, counts in `counts.inbox` alone."""
+    invited = team.owner.post(
+        f"{P}/invitations", {"handle": team.outsider.handle, "trust": "member", "role": "coder"}
+    )
+    assert invited.status_code == 201, invited.text
+    bell = team.outsider.get("/me/notifications").json()
+    assert bell["counts"]["inbox"] == 1
+    assert "maintainer/maity" not in bell["by_project"]
+    _asked(team.agent)
+    bell = team.outsider.get("/me/notifications").json()
+    assert bell["counts"]["inbox"] == 2
+    entry = bell["by_project"]["maintainer/maity"]
+    assert entry["member"] is False and entry["inbox"] == 1 and entry["total"] == 1
 
 
 # --- the owner joins -----------------------------------------------------------------------------

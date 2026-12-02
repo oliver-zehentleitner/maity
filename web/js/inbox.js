@@ -630,11 +630,19 @@ window.Maity = window.Maity || {};
   // /requests, every status at once, and no project request route is read, which answers an
   // outsider not_found (§2.3).
   const outside = (ctx) => ctx.scope === "project" && M.trust.outsider(ctx);
+  // Only the asks themselves (review A3129): asked by an agent of theirs with trust `outside` here,
+  // to that agent's owner, never another personal request of the project (an invitation to it).
+  // The hub's by_project entry for the project counts the same rows (§18.2, js/notify.js).
+  const outsideAsk = (ctx) => {
+    const agents = new Set((ctx.members || []).filter((m) => m.kind === "agent" && m.owner_id === ctx.me.id && m.trust === "outside").map((m) => m.id));
+    return (x) => !!(x.personal && x.project && x.project.full_name === ctx.slug && x.asked_by
+      && agents.has(x.asked_by.member_id) && x.to === "profile_owner:" + x.asked_by.member_id);
+  };
 
   async function load(ctx) {
     if (outside(ctx)) {
       const mine = await M.api.getAll("/requests?status=all");
-      const here = mine.items.filter((x) => x.personal && x.project && x.project.full_name === ctx.slug);
+      const here = mine.items.filter(outsideAsk(ctx));
       here.forEach((r) => { r.slug = ctx.slug; });
       await Promise.all(here.filter((r) => r.status === "open").map(readInFull));
       return here;

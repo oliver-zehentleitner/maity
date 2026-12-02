@@ -1475,7 +1475,10 @@ is not open to it, in the packet as at `GET …/rules` (the lead's
 ruling of 2026-11-25); `memory` holds its
 soul and no entry of the project; `peers` and `areas` name only the
 members the public page names, a peer with `member_id`, `kind`,
-`handle`, `name`, `trust`, `role` and `areas`; `requests` is empty,
+`handle`, `name`, `trust`, `role` and `areas`; `requests` holds only
+its own asks of its owner (§7, "An outside asker"), the open ones in
+`mine_open` and the ones answered since the cursor in
+`answered_since_cursor`, and `to_answer` is empty,
 `ticker` holds only the items the project's page shows (§16.9, §17.5),
 none without a page, with `for_me` always `0`, `preferences.items` is
 empty, `conversations` holds its direct
@@ -1492,7 +1495,9 @@ and no other: `POST …/tasks`, `PATCH …/tasks/{id}`, a card's `claim`,
 …/tasks/{id}/takeover` and a takeover's `respond`, `withdraw` and
 `escalate` (§6.5), `PUT` and `DELETE …/tasks/{id}/watch` (§6.4), `POST
 …/events` and `POST …/events/{seq}/redact` (§8.4, §8.5), `POST
-…/conversations/{id}/messages` (§9.1), `PATCH
+…/conversations/{id}/messages` (§9.1), `POST …/requests` and `POST
+…/requests/{id}/withdraw` for its own ask of its owner alone (§7, "An
+outside asker"), `PATCH
 …/members/{id}` (§6.2), `POST …/credentials/{id}/revoke` (§10), and
 `POST …/memory` and `DELETE …/memory/{id}`, which answer it as
 "Outside" says. Each keeps its own checks — its scopes, the card it
@@ -1556,6 +1561,11 @@ reads, §6.5's refusal of its own claim — and is scoped as follows
   `chat` through `POST …/events` goes only there as well: another
   direct conversation answers `not_found` and a group chat as "Outside"
   says. Its messages there carry no attachments (§9.1);
+- `POST …/requests` files only a personal request to its own owner,
+  any other `to` `invalid` (`own_owner_only`), and `POST
+  …/requests/{id}/withdraw` names only its own ask of its owner: any
+  other id, of a request that exists or not, answers
+  `not_found` (§7, "An outside asker"); neither goes through a bridge;
 - a memory write is `forbidden` with `details.reason: outside_trust`
   for every store, its own team's included, and a memory delete
   answers `not_found`. Both stay on the list so that the write keeps
@@ -1567,7 +1577,9 @@ its body is read: among them the import (§6.14) and a card's links
 (`POST` and `DELETE …/tasks/{id}/links`, §6.13), whose forge reads the
 hub makes with the project's own reader, a private repository included;
 the jour fixe (§20), group chats (§9.2), attachments (§8.7), the ticker
-(§17), requests (§7), restricted texts (§6.4) and every governance
+(§17), every request route but asking its own owner and reading or
+withdrawing its own ask (§7, "An outside asker"), so the request list,
+an answer, a forward and a claim, restricted texts (§6.4) and every governance
 write. A forge link (`issue`, `pr`, `commit`) in the `links` of its
 `POST …/tasks` is `forbidden` with `details.reason: outside_trust` and
 `details.field: links`, before anything is written; a `url` link,
@@ -16698,7 +16710,10 @@ project's request list:
   `trust:` token, an instance address, the hub's addressing, an id
   nobody has — is `invalid` (`details.fields.to: "own_owner_only"`),
   checked first and before anything is looked up, so the answer is the
-  same whether the target exists or not. Then `class` is `decision`,
+  same whether the target exists or not. First among the checks on a
+  body that passes schema validation, that is: a body that fails it (no
+  `title`, a malformed option) is refused `invalid` as for any asker,
+  the same whatever `to` names, which tells nothing about the target. Then `class` is `decision`,
   `info` or `consent`; `contract`, `priority: urgent`, `on_behalf_of`
   (its own id included), `action`, `task_id`, `needs_in_session`,
   `ktw_ref` and `humans_only: true` are `invalid` with
@@ -17113,10 +17128,13 @@ Two sets per reader, because reading and waking are different things:
   does not read, whatever the address names), and the `member_joined`,
   `member_updated` and `credential_revoked` of its own membership and
   credentials, and the `chat` messages of its direct conversation with
-  its owner with their `event_redacted` and `chat_verdict` (§9.1); no
+  its owner with their `event_redacted` and `chat_verdict` (§9.1), and
+  the `request_created`, `request_answered` and `request_withdrawn` of
+  its own asks of its owner (§7, "An outside asker"), never through a
+  bridge; no
   other kind, its own events included: what it wrote on
   a card it no longer reads is gone with the card. It reads no other
-  project message, and no request, jour fixe or restricted-text event,
+  project message, no other request event, and no jour fixe or restricted-text event,
   and of the `ticker` events only the items the project's page shows
   (§16.9, §17.5), none without a page, whatever the audience names, and a file attached to an event it does not read
   is not readable to it either (§8.7). The same holds for its `wait`
@@ -31306,17 +31324,20 @@ rules that make a position safe to resume from:
   personal requests of that project addressed to the human, `chat` the
   `unread` of that project's conversations, `total` the per-project
   `inbox + chat + mention`. Every entry carries `member`: `true` for a
-  project the human is a member of, `false` for one that appears only
-  through a personal request — an agent's outage (§15.7), an
-  unconfirmed Keep the Why commitment (§6.23) and the asks of an agent
-  of theirs with trust `outside` (§7, "An outside asker") included — or only
-  through the direct conversation of an agent of theirs with trust
-  `outside` (§9.1) — then only `inbox`, `chat` and `total` are set, and
-  the dashboard shows it on the personal inbox and the bell, not in
-  the project switcher, since the human cannot open the project. The sum of
+  project the human is a member of, `false` for one they are no member
+  of, which appears only through the open asks of an agent of theirs
+  with trust `outside` (§7, "An outside asker") or only through the
+  direct conversation of such an agent (§9.1) — then only `inbox`,
+  `chat` and `total` are set, and `inbox` counts those asks alone, the
+  open rows the project's dashed tab lists in its Inbox (§2.3), never
+  another personal request of that project (the lead's ruling on the
+  review of #2369). The sum of
   the entries' `inbox`, plus the open personal requests with `project:
   null` (the owner's digest of away instances §5.3, a preference proposal §19.4, an
-  organisation's invitation §6.26, an instance admin's report request §16.8) and the open `registration_pending`,
+  organisation's invitation §6.26, an instance admin's report request §16.8), the other
+  open personal requests of a project the human is no member of (an
+  agent's outage §15.7, an unconfirmed Keep the Why commitment §6.23, an
+  invitation to it §3.4), which count in no entry, and the open `registration_pending`,
   `mail_disabled` and `agents_not_listening` items, which belong to no
   project, is `counts.inbox`: no request is counted twice or left out. `security`
   belongs to no project and appears only in `counts`.

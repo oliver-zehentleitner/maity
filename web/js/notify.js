@@ -133,9 +133,10 @@ window.Maity = window.Maity || {};
   function projectCount(p) {
     const c = state.byProject[p.full_name];
     if (!c) return { requests: p.open_requests || 0, chat: 0, total: p.open_requests || 0 };
-    // A project one is no member of: its requests as before, and the unread of the direct chat with one's
-    // agent from outside, which the hub counts in this entry (§9.1, §18.2), so its Chat tab says it too.
-    if (c.member === false) return { requests: p.open_requests || 0, chat: c.chat || 0, total: (p.open_requests || 0) + (c.chat || 0) };
+    // A project one is no member of: the open asks of one's agents there with trust `outside`, which its
+    // dashed tab's Inbox lists (§7, "An outside asker"), and the unread of the direct chat with such an
+    // agent; the hub counts exactly these in this entry (§9.1, §18.2), so its Inbox and Chat tabs say them,
+    // read as a member's entry is.
     return { requests: c.inbox || 0, chat: c.chat || 0, total: badgeCount(c) };
   }
 

@@ -174,7 +174,10 @@ def outside_ask(request: Any, mine: Membership) -> bool:
     routes and in its resume packet. Decided by the row's shape `create_request` gives it alone:
     personal, to the owner of the asking profile, not filed by the hub, asked by this membership
     in its own name, with no proposal, placement, organisation, takeover or claim notice. A
-    membership of any other trust, and any other request, is no outside ask (fail closed)."""
+    membership of any other trust, and any other request, is no outside ask (fail closed).
+
+    Restated in SQL by `events._outside_requests` and `notifications.listing._open_personal`
+    (the owner's `by_project` count): a change here is a change there."""
     from maity_hub.scopes import OUTSIDE
 
     return (
