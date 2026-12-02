@@ -73,6 +73,33 @@ def test_a_key_that_is_no_rsa_key_stops_the_hub() -> None:
         github_app.parse({**ENV, "MAITY_FORGE_GITHUB_APP_PRIVATE_KEY": "not a key"})
 
 
+NO_SLUGS = (
+    "apps/maity-test",
+    "github.com:maity-test",
+    "Maity-Test",
+    "maity test",
+    "https://github.com/apps/maity-test",
+)
+
+
+@pytest.mark.parametrize("slug", NO_SLUGS)
+def test_a_slug_that_is_no_slug_is_refused_by_name(slug: str) -> None:
+    with pytest.raises(github_app.AppConfigError, match="MAITY_FORGE_GITHUB_APP_SLUG") as raised:
+        github_app.parse({**ENV, "MAITY_FORGE_GITHUB_APP_SLUG": slug})
+    assert slug not in str(raised.value)
+
+
+def test_a_slug_with_digits_is_one() -> None:
+    found = github_app.parse({**ENV, "MAITY_FORGE_GITHUB_APP_SLUG": "maity-2-hub"})
+    assert found is not None and found.slug == "maity-2-hub"
+
+
+def test_a_slug_that_is_no_slug_stops_the_hub() -> None:
+    with pytest.raises(ConfigError, match="MAITY_FORGE_GITHUB_APP_SLUG") as raised:
+        Settings.from_env({**ENV, "MAITY_FORGE_GITHUB_APP_SLUG": NO_SLUGS[-1]})
+    assert NO_SLUGS[-1] not in str(raised.value)
+
+
 def test_neither_key_nor_secret_is_in_a_repr() -> None:
     shown = repr(APP) + repr(replace(Settings.from_env({}), github_app=APP))
     assert SECRET not in shown and "PRIVATE KEY" not in shown

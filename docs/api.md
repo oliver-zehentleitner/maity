@@ -21568,7 +21568,7 @@ instance and configures it in the environment:
 | Setting | Meaning |
 |---|---|
 | `MAITY_FORGE_GITHUB_APP_ID` | the App's id |
-| `MAITY_FORGE_GITHUB_APP_SLUG` | the App's URL name, for the installation link |
+| `MAITY_FORGE_GITHUB_APP_SLUG` | the App's URL name, for the installation link: lower-case letters, digits and `-`, not the App's URL; anything else stops the hub |
 | `MAITY_FORGE_GITHUB_APP_PRIVATE_KEY` | the App's private key (PEM), from a Secret, never logged, never in an answer |
 | `MAITY_FORGE_GITHUB_APP_CLIENT_ID`, `MAITY_FORGE_GITHUB_APP_CLIENT_SECRET` | the App's OAuth client, used once per link to confirm who installed it (below); the secret from a Secret |
 
