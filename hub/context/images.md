@@ -184,7 +184,11 @@ setting it to `darwin` and `win32`). `ctypes` and the C library's
 
 **Consequences:** no core dump of the hub, and `gdb`, `py-spy` and the
 like attached as the hub's user are refused; an operator attaches as
-root or with `CAP_SYS_PTRACE` (hub/README.md). A non-dumpable process
+root or with `CAP_SYS_PTRACE` (hub/README.md; in Kubernetes an
+ephemeral debug container running as root). There is deliberately no
+setting to keep the hub dumpable: a switch an operator turns on to
+debug would also reopen the hub to the decoder it guards against, and
+root already gets in. A non-dumpable process
 cannot open its own `/proc/self/environ` either; nothing in the hub
 reads it. Tests that run `main(["serve"])` in the test process leave
 that process not dumpable, which no other test depends on. In a
