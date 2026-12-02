@@ -142,7 +142,8 @@ def stamp(conn: Connection, human_id: str) -> tuple[Any, ...]:
     """A few aggregate reads that change whenever a notifications answer could: the
     human's memberships, each project's highest `seq` among the kinds that make items,
     the account records and their read marks, the event items' read marks, the
-    chats' marks and the projects' claim requests. A held long-poll compares it before it
+    chats' marks, the projects' claim requests and the projects where the human confirms
+    them. A held long-poll compares it before it
     derives everything again (§18.2). A pending registration's
     decision moves no record and no event, and is not a new item: the counts take it at
     the next answer."""
@@ -203,6 +204,11 @@ def stamp(conn: Connection, human_id: str) -> tuple[Any, ...]:
         if project_ids
         else (0, 0)
     )
+    # Who confirms them: the projects where the human confirms now, by the rule of the count
+    # (`claim_requests.confirming_ids`, the one `counts` asks through `confirms_in`). A promotion
+    # or demotion, an isolation, a seat taken or lost or a substitute standing in moves the
+    # count and no aggregate above; the seat's standing in moves no row at all (review A3131).
+    confirms = claim_requests.confirming_ids(conn, human_id) if project_ids else ()
     return (
         tuple(members),
         tuple(heads),
@@ -210,6 +216,7 @@ def stamp(conn: Connection, human_id: str) -> tuple[Any, ...]:
         tuple(reads),
         tuple(chats),
         tuple(claims),
+        confirms,
     )
 
 

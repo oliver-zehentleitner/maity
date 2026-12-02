@@ -306,6 +306,21 @@ def confirming(conn: Connection, human_id: str | None) -> list[tuple[Any, str]]:
     coordinator substitute and gives it no `tasks:admin` (`_seated`). The human is the `own` of
     each (`Confirms`): its own agents' requests are never its to confirm."""
     from maity_hub import namespace
+
+    found = _confirming_projects(conn, human_id)
+    names = namespace.full_names(conn, [p.id for p in found]) if found else {}
+    return [(project, names[project.id]) for project in found]
+
+
+def confirming_ids(conn: Connection, human_id: str) -> tuple[str, ...]:
+    """The ids of the projects where the human confirms now, sorted: `confirming`'s rule without
+    the names, for the bell's stamp (`notifications.listing.stamp`). A promotion, a demotion, an
+    isolation or a seat taken or lost moves it, where no count of claim requests moves."""
+    return tuple(sorted(project.id for project in _confirming_projects(conn, human_id)))
+
+
+def _confirming_projects(conn: Connection, human_id: str | None) -> list[Any]:
+    """The projects of `confirming` and `confirming_ids`, in two statements and the seat's."""
     from maity_hub.access import Membership
 
     if human_id is None:  # `HumanCaller` is a human; no human, no membership
@@ -322,7 +337,7 @@ def confirming(conn: Connection, human_id: str | None) -> list[tuple[Any, str]]:
             .where(active)
         )
     }
-    found = confirms_in(
+    return confirms_in(
         conn,
         [
             Membership(projects[row.project_id], row, "human")
@@ -330,8 +345,6 @@ def confirming(conn: Connection, human_id: str | None) -> list[tuple[Any, str]]:
             if row.project_id in projects
         ],
     )
-    names = namespace.full_names(conn, [p.id for p in found]) if found else {}
-    return [(project, names[project.id]) for project in found]
 
 
 def confirms_in(conn: Connection, memberships: Iterable[Any]) -> list[Any]:

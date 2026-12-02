@@ -10007,6 +10007,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   feed = [{ seq: 10004, kind: "request_created", actor: { member_id: "agt-b" }, payload: {} }];
   await fireIntervals(); await tick();
   expect(gets.slice(before).filter((p) => p === "/me").length >= 1, "a request event re-reads /me");
+  // A claim request filed or settled moves counts.inbox too (§18.2, tsk-ndmybdb2eeq7; a confirm settles
+  // through task_claimed): its event re-reads the counts at once as well. The round fired with it reads
+  // /me on its own, so the event's read is the one more than a card event's.
+  {
+    const meReads = async (kind) => {
+      const from = gets.length;
+      feed = [{ seq: 10004, kind, actor: { member_id: "agt-b" }, payload: {} }];
+      await fireIntervals(); await tick(); await tick();
+      return gets.slice(from).filter((p) => p === "/me").length;
+    };
+    const plain = await meReads("task_updated");
+    const claimKinds = {};
+    for (const kind of ["claim_requested", "claim_declined", "task_claimed"]) claimKinds[kind] = await meReads(kind);
+    feed = [];
+    expect(Object.values(claimKinds).every((n) => n > plain),
+      "a claim request's event (filed, declined, confirmed as task_claimed) re-reads the counts at once " + JSON.stringify({ plain, claimKinds }));
+  }
   const realGet4 = win.Maity.api.get;
   // One more open request: in /me and in §18.2's inbox count, which the list's reload follows.
   const bump = (slug) => (p) => (p === "/me"
@@ -20629,22 +20646,67 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
           look.allHref = all && all.querySelector("a.claim-card") ? (all.querySelector("a.claim-card").getAttribute("href") || "").replace(/^#/, "") : null;
           return look;
         };
+        // The pill and the tab title on the card, before the click and right after it: no round, no
+        // navigation between (Google's review of a836165d, finding 1).
+        const ctNow = () => ({ pill: chipCount("Maity"), title: (/^\((\d+)\) /.exec(document.title) || [])[1] || "" });
         const ctSettle = async (id, verb) => {
           await go("#/maintainer/maity/tasks/" + id); for (let k = 0; k < 8; k++) await tick();
+          const before = ctNow();
           if (verb === "Decline") crActions().querySelector("select").value = "not_a_fit";
           btn(crActions(), verb).click(); for (let k = 0; k < 8; k++) await tick();
+          return { before, after: ctNow() };
         };
         const ctSeen = {};
         ctSeen.none = await ctLook("tsk-req0b");
         fxTasks.push(card("tsk-req0b", { claim_requests: asking("b"), open_to_outsiders: true }));
         ctSeen.waiting = await ctLook("tsk-req0b");
-        await ctSettle("tsk-req0b", "Confirm");
+        ctSeen.onConfirm = await ctSettle("tsk-req0b", "Confirm");
         ctSeen.confirmed = await ctLook("tsk-req0b");
         fxTasks.push(card("tsk-req0c", { claim_requests: asking("c"), open_to_outsiders: true }));
         ctSeen.waitingAgain = await ctLook("tsk-req0c");
-        await ctSettle("tsk-req0c", "Decline");
+        ctSeen.onDecline = await ctSettle("tsk-req0c", "Decline");
         ctSeen.declined = await ctLook("tsk-req0c");
+        // Settled elsewhere while the card is open, the long-poll running (a watcher, as the Notifications
+        // page or the browser's notifications): its early answer with no item and the count of 0 moves
+        // the pill and the tab title at once, no round fired (finding 1 b). The project then has no
+        // entry in by_project, which means 0, not /me's older open_requests (finding 2).
+        fxTasks.push(card("tsk-req0d", { claim_requests: asking("d"), open_to_outsiders: true }));
+        await ctLook("tsk-req0d");
+        await go("#/maintainer/maity/tasks/tsk-req0d"); for (let k = 0; k < 8; k++) await tick();
+        const lpBefore = ctNow();
+        const lpGet = M_.api.get;
+        const lpMe = (await lpGet("/me")).projects.find((x) => x.slug === "maity");
+        let lpRelease = null;
+        let lpAsked = 0;
+        M_.api.get = (p, o) => {
+          if (p === "/me") return lpGet(p, o).then((m) => { m.projects.find((x) => x.slug === "maity").open_requests = 1; return m; });
+          if (!/^\/me\/notifications\?after=/.test(p)) return lpGet(p, o);
+          lpAsked += 1;
+          if (lpAsked > 1) return new Promise((done) => { lpRelease = () => done({ items: [], superseded: true }); });
+          return lpGet("/me/notifications?limit=0").then((a) => {
+            const byProject = Object.assign({}, a.by_project);
+            delete byProject["maintainer/maity"];
+            return Object.assign({}, a, { items: [], counts: Object.assign({}, a.counts, { inbox: 0, total: a.counts.chat }), by_project: byProject });
+          });
+        };
+        const lpStop = M_.notify.subscribe(() => {});
+        for (let k = 0; k < 10; k++) await tick();
+        ctSeen.longPoll = { before: lpBefore, after: ctNow(), asked: lpAsked, meOpen: lpMe.open_requests,
+          count: M_.notify.projectCount({ full_name: "maintainer/maity", open_requests: 1 }) };
+        lpStop();
+        if (lpRelease) lpRelease();
+        for (let k = 0; k < 4; k++) await tick();
+        M_.api.get = lpGet;
+        fxTasks.forEach((t) => { if (t.id === "tsk-req0d") t.claim_requests = []; });
         M_.api.get = ctGet;
+        const ctDrops = (seen) => seen.before.pill === "1" && seen.before.title === "1" && seen.after.pill === "" && seen.after.title === "";
+        expect(ctDrops(ctSeen.onConfirm) && ctDrops(ctSeen.onDecline),
+          "claim request: on the card, the pill and the tab title drop at once after Confirm and after Decline, before any round or navigation "
+            + JSON.stringify([ctSeen.onConfirm, ctSeen.onDecline]));
+        expect(ctDrops(ctSeen.longPoll) && ctSeen.longPoll.asked >= 1
+          && JSON.stringify(ctSeen.longPoll.count) === JSON.stringify({ requests: 0, chat: 0, total: 0 }),
+        "claim request: a long-poll's early answer with no item and the count of 0 drops the pill and the tab title at once, "
+          + "and a project the hub's by_project leaves out counts 0, not /me's open_requests " + JSON.stringify(ctSeen.longPoll));
         const ctWaits = (look, id) => look.inbox === 1 && look.project === 1 && look.pill === "1" && look.title === "1" && look.above
           && /^@asker#k2y8 asks to work on Asked /.test(look.here) && look.here.includes("Asked " + id) && look.hereHref === "/maintainer/maity/tasks/" + id
           && /Asker asks to work on Asked /.test(look.all) && look.all.includes("Asked " + id) && look.allHref === "/maintainer/maity/tasks/" + id;

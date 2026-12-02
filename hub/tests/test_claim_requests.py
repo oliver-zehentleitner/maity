@@ -819,6 +819,75 @@ def test_a_held_read_returns_when_a_request_is_filed_or_settled(
         assert "maintainer/maity" not in got["by_project"]
 
 
+def _held_through(who: flow.Human, change: Any) -> tuple[tuple[int, int], tuple[int, int]]:
+    """`(inbox, project inbox)` before a held read, and in its answer once `change` ran: the
+    answer is the change's, with no item, well before its deadline of 10 seconds (§18.2)."""
+    import time
+
+    start, answers, waiter = _held(who)
+    begun = time.monotonic()
+    time.sleep(0.6)
+    change()
+    waiter.join(timeout=15)
+    assert answers, "the held read did not answer"
+    assert time.monotonic() - begun < 5, "it answered at its deadline, not on the change"
+    got = answers[0]
+    assert got["items"] == []
+
+    def pair(body: dict[str, Any]) -> tuple[int, int]:
+        project = body["by_project"].get("maintainer/maity", {}).get("inbox", 0)
+        return body["counts"]["inbox"], project
+
+    return pair(start), pair(got)
+
+
+@pytest.mark.parametrize("trust", ["admin", "member"])
+def test_a_held_read_returns_when_the_readers_trust_makes_or_unmakes_a_confirmer(
+    trust: str, agent: flow.Agent, owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """Review A3131: a member promoted to admin while its held read waits confirms the waiting
+    request from then on, an admin demoted no longer does; the held read answers with the new
+    count at once, though no claim request and no item moved."""
+    reader = _human(make_client, migrated, "deputy", "member" if trust == "admin" else "admin")
+    _requested(agent, _card(owner))
+
+    def change() -> None:
+        done = owner.patch(f"{P}/members/{reader.id}", {"trust": trust})
+        assert done.status_code == 200, done.text
+
+    before, after = _held_through(reader, change)
+    assert (before, after) == (((0, 0), (1, 1)) if trust == "admin" else ((1, 1), (0, 0)))
+
+
+def test_a_held_read_returns_when_the_substitute_starts_to_stand_in(
+    agent: flow.Agent,
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The seat (§6.5, "Who confirms"): a member named the coordinator's substitute confirms
+    while it stands in, which follows the coordinator's presence and moves no row of the
+    human's; the held read answers when it starts, with the count of 1."""
+    from maity_hub import availability
+
+    reader = _human(make_client, migrated, "deputy", "member")
+    project_id = _project_id(migrated)
+    with migrated.begin() as conn:  # a human substitute: the policy PATCH names agents alone
+        conn.execute(
+            update(t.project)
+            .where(t.project.c.id == project_id)
+            .values(coordinator_substitute=reader.id)
+        )
+    _requested(agent, _card(owner))
+    monkeypatch.setattr(availability, "substitute_stands_in", lambda conn, project: False)
+
+    def change() -> None:
+        monkeypatch.setattr(availability, "substitute_stands_in", lambda conn, project: True)
+
+    assert _held_through(reader, change) == ((0, 0), (1, 1))
+
+
 def test_the_outsiders_read_lists_holds_and_requests(
     agent: flow.Agent, owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:

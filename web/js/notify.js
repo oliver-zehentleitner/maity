@@ -56,6 +56,20 @@ window.Maity = window.Maity || {};
     revWatchers.add(fn);
     return () => { revWatchers.delete(fn); };
   }
+  // Who draws the counts without asking for the long-poll (the header, js/app.js): told when a
+  // long-poll's answer moves them, an early one with no item included (§18.2). A counts read
+  // (read) tells nobody: its caller draws what it read (refreshCounts).
+  const countWatchers = new Set();
+  function knowCounts(answer) {
+    const was = JSON.stringify([state.counts, state.byProject]);
+    state.counts = answer.counts || state.counts;
+    state.byProject = answer.by_project || state.byProject;
+    if (JSON.stringify([state.counts, state.byProject]) !== was) countWatchers.forEach((fn) => fn());
+  }
+  function onCounts(fn) {
+    countWatchers.add(fn);
+    return () => { countWatchers.delete(fn); };
+  }
 
   // The page's address for an item, from its target. Account records lead
   // to the account: a security alert to the sessions, one about forge access
@@ -132,6 +146,9 @@ window.Maity = window.Maity || {};
   // What asks for the human in one project of theirs, as the hub counts it.
   function projectCount(p) {
     const c = state.byProject[p.full_name];
+    // Once the hub's counts are read, a project it leaves out has nothing that asks: its last count
+    // dropped to 0 (a claim request settled), and /me's open_requests may still be the older one.
+    if (!c && state.counts) return { requests: 0, chat: 0, total: 0 };
     if (!c) return { requests: p.open_requests || 0, chat: 0, total: p.open_requests || 0 };
     // A project one is no member of: its requests as before, and the unread of the direct chat with one's
     // agent from outside, which the hub counts in this entry (§9.1, §18.2), so its Chat tab says it too.
@@ -391,8 +408,7 @@ window.Maity = window.Maity || {};
             const head = await M.api.get("/me/notifications?limit=0");
             after = head.next_after;
             countsApplied = ++countsAsked;
-            state.counts = head.counts || state.counts;
-            state.byProject = head.by_project || state.byProject;
+            knowCounts(head);
             if ("sessions_rev" in head) knowSessionsRev(head.sessions_rev);
           }
           if (!wanted() || halted) break;
@@ -421,8 +437,7 @@ window.Maity = window.Maity || {};
         const items = answer.items || [];
         if (answer.next_after) after = answer.next_after;
         countsApplied = ++countsAsked;
-        state.counts = answer.counts || state.counts;
-        state.byProject = answer.by_project || state.byProject;
+        knowCounts(answer);
         if ("sessions_rev" in answer) knowSessionsRev(answer.sessions_rev);
         // Refresh the snapshot, including removals/read flags; never insert a
         // long-poll item into a request form or assume its count is complete.
@@ -495,5 +510,5 @@ window.Maity = window.Maity || {};
     return () => { watchers.delete(fn); wakeLoop(); };
   }
 
-  M.notify = { known, keepsUnread, skippedWhy, state, read, projectCount, badgeCount, title, bell, chatButton, linkOf, startBrowser, stopBrowser, halt, resume, running: () => !!browserConfig && !!browserLoop, subscribe, changed, onSessionsRev, KIND_WORDS };
+  M.notify = { known, keepsUnread, skippedWhy, state, read, projectCount, badgeCount, title, bell, chatButton, linkOf, startBrowser, stopBrowser, halt, resume, running: () => !!browserConfig && !!browserLoop, subscribe, changed, onSessionsRev, onCounts, KIND_WORDS };
 })(window.Maity);
