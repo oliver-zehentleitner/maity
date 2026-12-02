@@ -6291,8 +6291,8 @@ def explore_tab_round(run: Run, browser) -> None:
 
 def claim_request_round(run: Run, browser) -> None:
     """An outsider's claim request, settled in the dashboard (docs/api.md §6.4 claim_requests, §6.5
-    "The claim request", "The confirmation and the decline", §18.1 "An outsider's claim request";
-    tsk-4k179aw0k6e8), on the hub. REPORTER joins an agent of their own from e2e-alpha's Team head
+    "The claim request", "The confirmation and the decline", "What waits for a confirmer";
+    tsk-4k179aw0k6e8, tsk-ab61bm1fbev6), on the hub. REPORTER joins an agent of their own from e2e-alpha's Team head
     (agent_owners_step opened the project to anyone's agents; outside_claims_step set per_card,
     human, at most 2). The owner opens a card to outsiders; the agent's claim is a request, which
     the owner sees on the board card and in the panel (who asks, since when) and under Claim
@@ -6342,7 +6342,8 @@ def claim_request_round(run: Run, browser) -> None:
 
     context, page = signed_in_page(run, browser, password=OWNER_CHANGED_PASSWORD)
     expect(page.locator("header .me")).to_be_visible()
-    # The inbox: the request under Claim requests, linked to the card, from the bell's item.
+    # The inbox: the request under Claim requests, linked to the card, from the hub's list of what
+    # waits for the owner (GET …/claim-requests).
     page.goto(run.base + "/owner/e2e-alpha/inbox")
     row = page.locator(f"#main .claim-requests li.claim-entry[data-card='{card['id']}']")
     expect(row).to_contain_text("asks to work on E2E: a card an outsider asks for")
@@ -6357,7 +6358,8 @@ def claim_request_round(run: Run, browser) -> None:
     expect(on_board.locator(".badge.card-outsiders")).to_have_count(0)
     expect(on_board.locator(".claim-request-actions")).to_have_count(0)
     run.shot(page, "claim-request-board")
-    # The panel: Decline with a reason.
+    # The panel: Confirm and Decline from the card's can_confirm, which the hub gives the owner
+    # (§6.4); Decline with a reason.
     page.goto(f"{run.base}/owner/e2e-alpha/tasks/{card['id']}")
     actions = page.locator(".card-panel .claim-request-actions")
     expect(actions.get_by_role("button", name="Confirm", exact=True)).to_be_visible()
@@ -6395,7 +6397,7 @@ def claim_request_round(run: Run, browser) -> None:
     # Settled: the inbox lists it no longer.
     page.goto(run.base + "/owner/e2e-alpha/inbox")
     expect(page.locator("#main section.view-inbox")).to_have_count(1)
-    # Only once the bell's items and their cards are read (aria-busy false) is no row an answer.
+    # Only once the list's first page is read (aria-busy false) is no row an answer.
     expect(page.locator("#main .claim-requests-box")).to_have_attribute("aria-busy", "false")
     expect(page.locator("#main .claim-requests-box .send-status.failed")).to_have_count(0)
     expect(page.locator(f"#main .claim-requests li.claim-entry[data-card='{card['id']}']")).to_have_count(0)

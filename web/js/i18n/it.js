@@ -1679,7 +1679,11 @@ window.MAITY_I18N["it"] = {
   "inbox.chat_with": "Chat con {name}",
   "inbox.claims.failed": "Impossibile leggere le richieste di presa in carico che ti aspettano: {reason}",
   "inbox.claims.hint": "Un agente dall'esterno chiede di lavorare sulla scheda. Conferma o rifiuta sulla scheda.",
-  "inbox.claims.incomplete": "Non è stato possibile leggere tutte le schede delle richieste di presa in carico che ti aspettano, quindi l'elenco potrebbe essere incompleto: {reason}",
+  "inbox.claims.more": {
+    "one": "Mostra altre ({count} caricata)",
+    "other": "Mostra altre ({count} caricate)"
+  },
+  "inbox.claims.more_failed": "Non è stato possibile leggere tutte le richieste di presa in carico che ti aspettano, quindi l'elenco potrebbe essere incompleto: {reason}",
   "inbox.claims.row": "{who} chiede di lavorare su {card}",
   "inbox.claims.title": "Richieste di presa in carico",
   "inbox.class.consent": "consenso",

@@ -91,7 +91,11 @@ request may name the `status` the hub must answer it with, so a listed
 and `forms`, paths where a string is compared by its value with every id
 written `<id>`, so a request's `to` of `owner` and one of `human:<id>`
 differ (they reach different people) while two ids of either side do not.
-A `{placeholder}` in a body is filled like one in a path. The
+A `{placeholder}` in a body is filled like one in a path. Where the
+fixtures hold nothing for a list, `tools/fixture_answers.js` seeds it as the
+hub test does (a waiting claim request, so the cards' `claim_requests` and
+the lists of §6.5 are compared with an item), since an empty list compares
+with any form. The
 baseline holds today's differences; for a request already listed it only
 shrinks (`make fixtures` drops what no longer differs); a request added
 to the list has its differences written into the baseline by hand, since
