@@ -17,7 +17,7 @@ from sqlalchemy import Connection, case, func, select, update
 from maity_hub import cards, clock, group_chats, longpoll, placements, restricted, takeovers
 from maity_hub import tables as t
 from maity_hub.errors import ApiError
-from maity_hub.events import Actor, emit, lock_project, on_commit
+from maity_hub.events import Actor, emit, lock_project, newest_seq, on_commit
 from maity_hub.views import isolated, member_view
 
 REASON = "membership_isolated"
@@ -154,7 +154,7 @@ def isolate(
             isolated_since=clock.now(),
             isolated_by=human_id,
             # Where a hidden window would start: the first event this isolation makes (§6.2).
-            isolated_from_seq=_head(conn, project.id) + 1,
+            isolated_from_seq=newest_seq(conn, project.id) + 1,
         )
     )
     released = release_claims(conn, target.id)
@@ -182,14 +182,6 @@ def isolate(
     on_commit(conn, lambda: longpoll.registry.end(target.id))
 
 
-def _head(conn: Connection, project_id: str) -> int:
-    """The project's newest event seq, 0 for none."""
-    head = conn.execute(
-        select(func.max(t.event.c.seq)).where(t.event.c.project_id == project_id)
-    ).scalar()
-    return int(head or 0)
-
-
 def lift(
     conn: Connection,
     project: Any,
@@ -208,7 +200,7 @@ def lift(
         return
     in_set_before = restricted.resolve(conn, project)
     windows = list(target.isolation_windows or [])
-    to_seq = _head(conn, project.id)  # before the lift's own events: the agent reads those
+    to_seq = newest_seq(conn, project.id)  # before the lift's own events: the agent reads those
     from_seq = target.isolated_from_seq
     if hide and from_seq is None:
         # An isolation made before the column existed: its first event is the first one at or
