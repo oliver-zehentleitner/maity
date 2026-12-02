@@ -3,14 +3,17 @@ the ceilings they set, and the quota details of a refusal."""
 
 from __future__ import annotations
 
+import sqlite3
+from datetime import timedelta
 from typing import Any
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, event, insert, select, update
 
 from maity_hub import chunks, clock, limit_overrides
 from maity_hub import tables as t
+from maity_hub.ids import new_id
 from maity_hub.views import ts
 from tests import factory, flow
 from tests.concurrency import finished, race, waiting
@@ -338,8 +341,12 @@ def test_the_overview_s_agents_read_at_once_answer_as_one_by_one(
     admin: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
     """§6.31: the agents of three owners, one with an account override above, one below a
-    stored value, revoked and never-listened instances: the answer is key for key what the
-    reads per agent gave, for the instance admin and for an owner who sees only their own."""
+    stored value, revoked and never-listened instances, and placements: one on a live
+    credential (counted once, as the instance), one waiting with no credential, one waiting on
+    a revoked credential; and one membership with three never-listened credentials, two of
+    them made at the same moment (oldest first, then by id). The answer is key for key what
+    the reads per agent gave, for the instance admin and for an owner who sees only their
+    own."""
     project_id = conn_project_id(migrated)
     other = flow.human(make_client, migrated, handle="second-owner")
     factory.membership(migrated, project_id, "member", human_id=other.id)
@@ -370,6 +377,63 @@ def test_the_overview_s_agents_read_at_once_answer_as_one_by_one(
             .where(t.credential.c.id == agents[1].credential_id)
             .values(revoked_at=clock.now())
         )
+        # Placements of the admin's agents: on agents[0]'s live credential, waiting with no
+        # credential on agents[0], waiting on agents[1]'s revoked credential.
+        runner_id = new_id("runner")
+        now = clock.now()
+        conn.execute(
+            insert(t.runner).values(
+                id=runner_id, owner_id=admin.id, name=runner_id, created_at=now, updated_at=now
+            )
+        )
+        for clone, agent, credential_id in (
+            ("live", agents[0], agents[0].credential_id),
+            ("waiting", agents[0], None),
+            ("revoked", agents[1], agents[1].credential_id),
+        ):
+            conn.execute(
+                insert(t.placement).values(
+                    id=new_id("placement"),
+                    project_id=project_id,
+                    membership_id=agent.membership_id,
+                    runner_id=runner_id,
+                    harness="claude-code",
+                    mode="headless",
+                    clone=clone,
+                    desired="running",
+                    generation=1,
+                    rejoin=False,
+                    stop_grace_seconds=30,
+                    approval_status="approved",
+                    credential_id=credential_id,
+                    reported_seq=0,
+                    created_by=admin.id,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+        # Two more never-listened instances of agents[3]'s membership, made at one moment
+        # before its first: the order is (created_at, id).
+        earlier = now - timedelta(minutes=5)
+        for instance in ("wlf2", "wlf3"):
+            credential_id = new_id("credential")
+            conn.execute(
+                insert(t.credential).values(
+                    id=credential_id,
+                    agent_id=agents[3].agent_id,
+                    instance=instance,
+                    verifier="x",
+                    created_at=earlier,
+                )
+            )
+            conn.execute(
+                insert(t.instance_attachment).values(
+                    credential_id=credential_id,
+                    membership_id=agents[3].membership_id,
+                    instance=instance,
+                    attached_at=earlier,
+                )
+            )
     assert admin.patch(f"/admin/users/{other.id}/limits", {"max_instances": 2}).status_code == 200
     assert admin.patch(f"/admin/users/{third}/limits", {"max_instances": 8}).status_code == 200
     for reader in (admin, other):
@@ -392,6 +456,16 @@ def test_the_overview_s_agents_read_at_once_answer_as_one_by_one(
         assert [list(r["max_instances"]) for r in answer] == [
             list(r["max_instances"]) for r in expected
         ]
+        if reader is admin:  # the cases are there, not only equal
+            by_member = {r["member"]: r for r in answer}
+            # agents[0]: its live instance once, and the waiting placement: 2.
+            assert by_member[agents[0].agent_id]["max_instances"]["count"] == 2
+            # agents[1]: its instance revoked, the placement on it waits: 1.
+            assert by_member[agents[1].agent_id]["max_instances"]["count"] == 1
+            never = by_member[agents[3].agent_id]["never_listened"]
+            assert len(never) == 3
+            assert [n["instance"] for n in never][2] == "wle2"
+            assert never[0]["credential_id"] < never[1]["credential_id"]
 
 
 def _account_reads(engine: Engine, call: Any) -> tuple[Any, list[int]]:
@@ -464,6 +538,51 @@ def test_the_owners_account_overrides_are_read_a_chunk_at_a_time(
     }
 
 
+def test_the_overview_answers_many_owners_under_a_low_bound_parameter_limit(
+    admin: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The route itself, with the batch at 2 and SQLite's limit on bound parameters lowered to
+    6 on every connection it gets: seven owners' agents answer as with the default batch and no
+    limit, where one IN list of the seven owners (8 parameters) fails under that limit
+    (persistence.md 63ffb6dc; the pattern of test_public_card_naming and
+    test_public_lists_cost)."""
+    if migrated.dialect.name != "sqlite":
+        pytest.skip("the bound-parameter limit is lowered on a SQLite connection")
+    project_id = conn_project_id(migrated)
+    owners = [admin.id, *(factory.human(migrated, f"bound-owner-{n}") for n in range(6))]
+    for owner in owners:
+        factory.agent(migrated, project_id, owner)
+    for owner in owners[::2]:
+        assert admin.patch(f"/admin/users/{owner}/limits", {"max_instances": 9}).status_code == 200
+    whole = admin.get(f"{PROJECT}/limits")
+    assert whole.status_code == 200, whole.text
+
+    def low(dbapi_connection: Any, _record: Any) -> None:
+        dbapi_connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 6)
+
+    monkeypatch.setattr(chunks, "CHUNK", 2)
+    # New connections only: a pooled one keeps the plans of the statements it ran before.
+    migrated.dispose()
+    event.listen(migrated, "connect", low)
+    try:
+        batched = admin.get(f"{PROJECT}/limits")
+        with migrated.connect() as conn:
+            lo = t.limit_override.c
+            with pytest.raises(Exception, match="too many SQL variables"):
+                conn.execute(
+                    select(t.limit_override).where(
+                        lo.human_id.in_(owners), lo.name == "max_instances"
+                    )
+                ).all()
+    finally:
+        event.remove(migrated, "connect", low)
+        migrated.dispose()
+    assert batched.status_code == 200, batched.text
+    assert batched.json() == whole.json()
+    sources = [r["max_instances"]["ceiling"]["source"] for r in batched.json()["agents"]]
+    assert sorted(sources).count("account_override") == 4 and len(sources) == 7
+
+
 def conn_project_id(engine: Engine) -> str:
     with engine.connect() as conn:
         found: str = conn.execute(
@@ -481,6 +600,7 @@ def test_the_override_clause_names_a_project_or_an_account() -> None:
     with pytest.raises(AssertionError):
         ceilings.on(project_id="prj-x", human_id="hum-x")
     assert ceilings.on(project_id="prj-x") is not None
+    assert ceilings.on(human_id="hum-x") is not None
 
 
 @pytest.mark.parametrize("on", ["project", "account"])

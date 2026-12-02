@@ -83,8 +83,9 @@ def overrides(
 def account_overrides(
     conn: Connection, human_ids: set[str], name: str
 ) -> dict[str, dict[str, Any]]:
-    """`overrides` of `name` on several accounts, by human id, in one statement per `chunks`
-    of ids: an account with no row is not in the answer."""
+    """`overrides` of `name` on several accounts, by human id: an account with no row is not in
+    the answer. The query runs once per chunk of at most `chunks.CHUNK` ids, as every IN list
+    over ids does (hub/context/persistence.md 63ffb6dc), and none runs for no ids."""
     lo = t.limit_override.c
     found: dict[str, dict[str, Any]] = {}
     for ids in chunks(human_ids):
