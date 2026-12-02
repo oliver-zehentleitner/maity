@@ -504,8 +504,9 @@ width.
 
 **Id:** 6db07445-b0db-4473-8e24-fc6bb3506ee6
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** inferred
+**Verification:** contradicted — card tsk-vasrspg5j681 (release 0.1.1): no row of the head wraps any more; on a phone the links and the state are one scrolling line above the views, not wrapping under them (`fitViews` in `js/app.js`, `.views-row.stacked` in `css/app.css`)
 **Source:** the owner's card tsk-v1hb8543hxa1, 2026-11-29, with his rulings relayed by the lead the same day: two phone screenshots of release a12 (upright at 1080 device px, Pull Requests cut off in the scrolling row; on its side at 2340 device px, the block squeezing the tabs to two and its own Build onto a second line); the tabs come first and have priority on width, the links go to a row of their own under them and wrap there, nothing cut off; the desktop layout stays as it is
 **Revisit when:** a phone wider than 960 CSS px on its side becomes common, or the header gives the links another place on a phone
 **See:** shell.md#a-projects-tabs-share-one-line-with-its-links-and-state-and-scroll-there-with-a-fade-no-arrow-buttons — 7c3e9a41-2b6d-4f08-9e5a-d1f4b2c87a30 — as of 2026-11-29
@@ -542,8 +543,9 @@ the width query over a landscape one are the author's.
 
 **Id:** 7c3e9a41-2b6d-4f08-9e5a-d1f4b2c87a30
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** inferred
+**Verification:** contradicted — card tsk-vasrspg5j681 (release 0.1.1): the block no longer gives way beside the tabs on a desktop, and is no longer under them on a phone; once the views would not show whole beside it, it takes a line of its own above them, first in the page (`fitViews` in `js/app.js`)
 **Source:** the maintainer's request in a direct chat, 2026-11-22 (screenshot at about 1590 px: the tabs and the links on two lines), the proposal agreed the same day; card tsk-dradpje67ak1; the phone width raised to 960 px by the owner's card tsk-v1hb8543hxa1, 2026-11-29
 **Revisit when:** the header gets another part in the tabs' line, a project gets so many links that they leave no room for the tabs on a desktop, the tab rows get arrow buttons after all, or the maintainer wants the block above the tabs on a phone
 **See:** shell.md#on-a-phone-upright-or-on-its-side-the-tabs-keep-their-line-and-the-links-wrap-whole-under-them — 6db07445-b0db-4473-8e24-fc6bb3506ee6 — as of 2026-11-29

@@ -566,9 +566,48 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       nav.dispatch("scroll");
     }
     expect(sizeWatchers.length === 1 && watcher && header.querySelectorAll("nav").every((n) => watcher.watched.has(n))
-      && watcher.watched.has(header.querySelector(".project-links"))
+      && watcher.watched.has(header.querySelector(".project-state")) && watcher.watched.has(vRow)
       && seen.fits === "views" && seen.unseen === "views" && seen.narrowed === "views more-after",
-      "header: one ResizeObserver watches every header row with a fade, and a narrowed tab row gets its fade from it " + JSON.stringify(seen));
+      "header: one ResizeObserver watches every header row with a fade and the views' row, and a narrowed tab row gets its fade from it " + JSON.stringify(seen));
+  }
+  // The views keep the bottom line whole (tsk-vasrspg5j681): the block stands beside them while both
+  // fit, above them (first in the row, as Tab reaches it) once they do not, by the parts' natural widths,
+  // so a row measured again in its new form keeps it; the same observer decides.
+  {
+    const nav = vRow.querySelector("nav.views");
+    const block = vRow.querySelector(".project-state");
+    const watcher = sizeWatchers.find((w) => w.watched.has(vRow));
+    const items = nav.querySelectorAll("a").concat(block.querySelectorAll("a.header-link"), block.childNodes.filter((c) => c.nodeType === 1 && c.className !== "project-links"));
+    const box = (left, right) => () => ({ left, right, top: 0, bottom: 30, width: right - left, height: 30 });
+    // Every view 100 px wide, 4 px apart; every link or state part 80 px, 6 px apart. A box for each,
+    // whatever the row's form: they are the parts' natural widths.
+    nav.querySelectorAll("a").forEach((a, i) => { a.getBoundingClientRect = box(i * 104, i * 104 + 100); });
+    const blockItems = items.filter((el) => !nav.contains(el));
+    blockItems.forEach((el, i) => { el.getBoundingClientRect = box(2000 + i * 86, 2000 + i * 86 + 80); });
+    // display: contents draws no box: an empty rectangle, as a browser gives it.
+    block.querySelector(".project-links").getBoundingClientRect = () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 });
+    const need = nav.querySelectorAll("a").length * 104 - 4 + 25 + blockItems.length * 86 - 6;
+    const order = () => vRow.childNodes.map((c) => c.className.split(" ")[0]).join();
+    const seen = {};
+    try {
+      vRow.clientWidth = need + 10;
+      watcher.fn([{ target: vRow }]); seen.wide = [vRow.className, order()];
+      vRow.clientWidth = need - 10;
+      watcher.fn([{ target: vRow }]); seen.narrow = [vRow.className, order()];
+      watcher.fn([{ target: vRow }]); seen.again = [vRow.className, order()];
+      vRow.clientWidth = need + 10;
+      watcher.fn([{ target: vRow }]); seen.back = [vRow.className, order()];
+    } finally {
+      delete vRow.clientWidth;
+      items.forEach((el) => { delete el.getBoundingClientRect; });
+      delete block.querySelector(".project-links").getBoundingClientRect;
+    }
+    expect(blockItems.length >= 2
+      && seen.wide.join("|") === "views-row|views,project-state"
+      && seen.narrow.join("|") === "views-row stacked|project-state,views"
+      && seen.again.join("|") === seen.narrow.join("|")
+      && seen.back.join("|") === "views-row|views,project-state",
+      "header: the block beside the views while both fit, above them once the views would not show whole, steady when measured again " + JSON.stringify(seen));
   }
   // Project tabs (tsk-p6aye59z0k7g, docs/api.md §5.1 "Start tabs"): this browser's own, per viewer;
   // the account's list only seeds a browser that has none.
@@ -4868,7 +4907,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(hlBlock[0] === "project-links" && hlBlock.findIndex((c) => c.split(" ").includes("state")) > 0
     && header.querySelector(".project-links").childNodes.length === hlLinks().length
     && !header.querySelector(".project-links").querySelector(".state"),
-    "header: the state stands to the right of the project's links (tsk-hf70q6maf8cv), outside the row that scrolls: " + hlBlock.join());
+    "header: the state stands to the right of the project's links (tsk-hf70q6maf8cv), after them in the block's one line: " + hlBlock.join());
   // Pull Requests per forge (tsk-hf70q6maf8cv) and Actions (tsk-kdkdy864q11r): none for a forge the table does not
   // know; Actions only where the forge calls its workflows so (GitHub, Gitea), between Repository and Pull Requests.
   const hlPulls = win.Maity.api.get;
