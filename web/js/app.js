@@ -103,7 +103,9 @@ window.Maity = window.Maity || {};
 
   // Events that change the header of every project view.
   const PROJECT_KINDS = /^(state_changed|absence_changed|policy_changed|rules_changed|project_updated)$/;
-  const REQUEST_KINDS = /^request_/;
+  // Events that move counts.inbox (§18.2): a request's, and a claim request's filing and settling,
+  // a confirm settling through `task_claimed` (§6.5, tsk-ndmybdb2eeq7).
+  const REQUEST_KINDS = /^(request_.*|claim_requested|claim_declined|task_claimed)$/;
 
   const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 
@@ -3717,6 +3719,9 @@ window.Maity = window.Maity || {};
     // Any answer that moves `sessions_rev` builds the banner again, the long-poll's too where
     // it runs (the Notifications page), not only the count round (§2.6.5 "shows at once").
     ctx.onDispose(M.notify.onSessionsRev(() => { if (seq === renderSeq && !bannerWaits && sessionsRev() !== bannerFor) renderBanner(ctx); }));
+    // The long-poll's counts, where it runs: an early answer with no item and new counts (a claim
+    // request settled, §18.2) moves the pills and the tab title at once, not at the next round.
+    ctx.onDispose(M.notify.onCounts(() => { if (seq === renderSeq) renderCounts(ctx); }));
     // Settings → Runners says when the runners changed, as their own route did (runner_ events).
     const runnersTab = known && !!item && item.route === "settings" && (where.args || [])[0] === "runners";
     watch(ctx, where, runnersTab ? { watch: /^runner_/, changed: M.t("nav.runners.changed") } : known ? item : null, main, countsRead, () => seq === renderSeq);

@@ -492,6 +492,11 @@ class Supervisor:
     # target name -> the running Claude Code placements last logged as still on the former
     # scratch layout there (`_note_former_layout`), so the line is written once per change.
     former_noted: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # (placement id, target name, workspaces root) whose start in the holder already asked for
+    # the Codex daemon left in the former-layout home there, in this runner process
+    # (_stop_former_codex_daemon, tsk-51ee14fexd7f). Kept here, never in the saved Record (A3094);
+    # a placement's entries go with its record.
+    former_codexd_checked: set[tuple[str, str, str]] = field(default_factory=set)
     # Targets whose scratch layout could not be told, each logged once with its cause until an
     # answer comes (_host_layout; review A2069).
     layout_unknown: set[str] = field(default_factory=set)
@@ -1233,6 +1238,9 @@ class Supervisor:
                         del self.records[pid]  # closed or gone: nothing left to report
                         self.notes.forget(pid)  # and nothing of the watch's kept for it
                         self.watching.pop(pid, None)
+                        self.former_codexd_checked = {
+                            k for k in self.former_codexd_checked if k[0] != pid
+                        }
                 self.first_tick = False
             running = {
                 name: sum(1 for s in found.values() if not s.dead and s.placement in labelled)
@@ -2346,6 +2354,7 @@ class Supervisor:
                 rec.skill_key = skill.parent.name if skill is not None else None
             # Before `_context` removes the old TMPDIR leaf and before the session starts.
             self._stop_codex_daemon(p, harness, target, scratch, view)
+            self._stop_former_codex_daemon(p, harness, target, scratch, view)
             built = self._venvs(p, harness, place, target)
             if not self._wants(p["id"], p["generation"]):  # so may a build of the venvs
                 with self.lock:
@@ -2734,6 +2743,32 @@ class Supervisor:
             return target.agent_files.parent
         return config.home_of(target.as_user.user) if target.as_user.user else Path.home()
 
+    def _stop_former_codex_daemon(
+        self,
+        p: dict[str, Any],
+        harness: config.Harness,
+        target: Target,
+        scratch: Path | None,
+        view: GateView | None,
+    ) -> None:
+        """A placement that started in the former per-project layout and moved into the holder
+        left that home's daemon running: only its close stopped it, and a placement that keeps
+        running never closes (tsk-51ee14fexd7f). The first Codex start in the holder in this
+        runner process, per target and workspaces root, stops it too (`_stop_codex_daemon` with
+        `former_home`); that home is usually gone, which says nothing. The mark is not saved, so
+        the next runner process asks again (A3094), and it is per target, so a placement moved
+        to another host has that host's former home checked (A3095)."""
+        if harness.id != "codex" or scratch_layout(scratch) != "holder":
+            return
+        key = (p["id"], target.name, str(target.workspaces))
+        with self.lock:
+            if key in self.former_codexd_checked:
+                return
+            self.former_codexd_checked.add(key)
+        old = workspace.scratch_of(target.workspaces, p["project_id"], p["id"], target.host,
+                                   former=True)  # fmt: skip
+        self._stop_codex_daemon(p, harness, target, old, view, former_home=True)
+
     def _stop_codex_daemon(
         self,
         p: dict[str, Any],
@@ -2742,6 +2777,7 @@ class Supervisor:
         scratch: Path | None,
         view: GateView | None,
         closing: bool = False,
+        former_home: bool = False,
     ) -> None:
         """A Codex start stops the app-server daemon an earlier start left in the placement's
         CODEX_HOME (codexd): it is detached from the pane's process group, so a stop's TERM
@@ -2749,7 +2785,10 @@ class Supervisor:
         remove (tsk-n6sajs3gyh8h). In the start thread, outside the lock: it may take seconds.
         With the binary the session starts and the home its launch env names. A failed stop is
         logged and the start goes on. `closing`: the same stop when the placement is closed,
-        before its scratch goes (`_clear_scratch`); its log lines say the close goes on."""
+        before its scratch goes (`_clear_scratch`); its log lines say the close goes on.
+        `former_home`: the former layout's home, which a start in the holder also checks
+        (tsk-51ee14fexd7f). It is usually gone, which is no news, so that line is not logged;
+        every other line says it is about the former-layout home."""
         if harness.id != "codex":
             return
         found = (view or GateView.of(target, harness.id)).found
@@ -2759,7 +2798,10 @@ class Supervisor:
         going = "the close goes on" if closing else "the start goes on"
 
         def say(line: str) -> None:
-            self.log(f"{p['id']}: {line}")
+            if former_home and line.startswith("no codex-home yet"):
+                return
+            self.log(f"{p['id']}: former-layout home: {line}" if former_home
+                     else f"{p['id']}: {line}")  # fmt: skip
 
         # The agents' home as the target found it when it was set up or connected: no account
         # lookup or remote call outside the stop's deadline.
@@ -2779,7 +2821,7 @@ class Supervisor:
                 target.agents_home, target.agent_path, say, going,
             )  # fmt: skip
         except Exception as exc:  # noqa: BLE001 - a daemon stop never refuses the start
-            self.log(f"{p['id']}: the Codex app-server daemon stop failed: {type(exc).__name__}")
+            say(f"the Codex app-server daemon stop failed: {type(exc).__name__}")
 
     def _tmpdir(self, p: dict[str, Any], scratch: Path | None, target: Target) -> Path | None:
         """A short TMPDIR of the placement's own where its scratch's `tmp` leaves no room for a

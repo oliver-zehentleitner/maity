@@ -65,25 +65,54 @@ CHANNEL = "maity_events"  # PostgreSQL's wake-ups across replicas (`wakeups`, re
 ANNOUNCED_KEPT = 4096  # events this process announced itself, so their wake-up is not repeated
 
 
+@dataclass(frozen=True)
+class WakeHint:
+    """Who an event this process wrote can concern, for its own long-poll waiters only
+    (`longpoll.could_concern`, hub/context/events.md c6d62f26): never on the
+    PostgreSQL notice, whose payload stays `project:seq`. `tokens` is the audience as written,
+    `watchers` the private watcher list written to `event_watcher` (§6.4), and `always` marks
+    an event that may wake a reader its audience does not name (`WAKES_OUTSIDE_AUDIENCE`)."""
+
+    tokens: frozenset[str]
+    watchers: frozenset[int]
+    always: bool
+
+
+# Kinds `wakes` may wake a reader for without a token of the audience naming it: a card's
+# restricted change by its private list and `row.wakes` (§6.4), a merge by the done authority's
+# role (§6.6), a forward by its payload's holder (§7), a ticker item by its payload's reasons
+# (§17.5). Their hint wakes every waiter of the project, as every event did before.
+WAKES_OUTSIDE_AUDIENCE = frozenset({restricted.KIND, "task_merged", "request_forwarded", "ticker"})
+
+
+Listener = Callable[[str, int], None]
+HintedListener = Callable[[str, int, "WakeHint | None"], None]
+
+
 class Notifier:
     """Post-commit fan-out of new events to whoever waits on a project.
 
     Listeners are called from the committing thread; the long-poll
     (slice 5) registers one that wakes its asyncio waiters thread-safely.
+    A listener subscribed with `hinted=True` also gets the event's `WakeHint`, or None
+    for an event another replica wrote; any other is called with the project and seq alone.
     """
 
     def __init__(self) -> None:
-        self._listeners: list[Callable[[str, int], None]] = []
+        self._listeners: list[tuple[Callable[..., None], bool]] = []
         self._lock = threading.Lock()
         self._announced: OrderedDict[tuple[str, int], None] = OrderedDict()
 
-    def subscribe(self, listener: Callable[[str, int], None]) -> Callable[[], None]:
+    def subscribe(
+        self, listener: Listener | HintedListener, *, hinted: bool = False
+    ) -> Callable[[], None]:
+        entry = (listener, hinted)
         with self._lock:
-            self._listeners.append(listener)
+            self._listeners.append(entry)
 
         def unsubscribe() -> None:
             with self._lock:
-                self._listeners.remove(listener)
+                self._listeners.remove(entry)
 
         return unsubscribe
 
@@ -97,21 +126,33 @@ class Notifier:
             if len(self._announced) > ANNOUNCED_KEPT:
                 self._announced.popitem(last=False)
 
-    def notify(self, project_id: str, seq: int) -> None:
+    def notify(self, project_id: str, seq: int, hint: WakeHint | None = None) -> None:
         with self._lock:
             listeners = list(self._listeners)
-        for listener in listeners:
-            listener(project_id, seq)
+        self._call(listeners, project_id, seq, hint)
 
     def notify_from_elsewhere(self, project_id: str, seq: int) -> None:
         """An event another replica committed (`wakeups`); this process's own (`own`), which
-        it announces at its commit itself, comes back through PostgreSQL too and is skipped."""
+        it announces at its commit itself, comes back through PostgreSQL too and is skipped.
+        It carries no hint: the notice names only the project and the seq."""
         with self._lock:
             if (project_id, seq) in self._announced:
                 return
             listeners = list(self._listeners)
-        for listener in listeners:
-            listener(project_id, seq)
+        self._call(listeners, project_id, seq, None)
+
+    @staticmethod
+    def _call(
+        listeners: list[tuple[Callable[..., None], bool]],
+        project_id: str,
+        seq: int,
+        hint: WakeHint | None,
+    ) -> None:
+        for listener, hinted in listeners:
+            if hinted:
+                listener(project_id, seq, hint)
+            else:
+                listener(project_id, seq)
 
 
 notifier = Notifier()
@@ -121,7 +162,8 @@ notifier = Notifier()
 class _Open:
     """What a `transaction` gathers while it is open, under `conn.info` keys its helpers read."""
 
-    pending: list[tuple[str, int]]
+    # `(project_id, seq)`, or `(project_id, seq, hint)` as `emit` appends it.
+    pending: list[tuple[str, int] | tuple[str, int, WakeHint]]
     undo: list[Callable[[], None]]
     after: list[Callable[[], None]]
     scratch: dict[str, Any]
@@ -142,8 +184,11 @@ class _Open:
             step()
 
     def announce(self) -> None:
-        for project_id, seq in self.pending:
-            notifier.notify(project_id, seq)
+        for entry in self.pending:
+            if len(entry) == 3:
+                notifier.notify(entry[0], entry[1], entry[2])
+            else:
+                notifier.notify(entry[0], entry[1])
 
     def run_after(self) -> None:
         for step in self.after:
@@ -460,7 +505,15 @@ def emit(
     pending = conn.info.get(_PENDING)
     if pending is None:
         raise RuntimeError("events.emit outside events.transaction(): nobody would be woken")
-    pending.append((project_id, seq))
+    # Only this process's waiters read the hint; a token that is no string cannot be judged,
+    # so its event wakes every waiter, as `always` does.
+    hint = WakeHint(
+        tokens=frozenset(token for token in audience if isinstance(token, str)),
+        watchers=frozenset(watchers),
+        always=kind in WAKES_OUTSIDE_AUDIENCE
+        or any(not isinstance(token, str) for token in audience),
+    )
+    pending.append((project_id, seq, hint))
     notifier.own(project_id, seq)
     if conn.dialect.name == "postgresql":
         # Every replica's listener hears it at commit, never for a rollback, so a wake-up

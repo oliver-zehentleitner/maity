@@ -332,7 +332,8 @@ invitation = Table(
     _ref("request_id", "request.id"),
     Column("declined_at", UtcDateTime),  # the invitee's `no` (§3.4)
     Index("ix_invitation_project_id_created_at", "project_id", "created_at"),
-    # The cap per invitee and day, and the account's own invitations on its deletion.
+    # The count of a person's open invitations (by `invitee_id`), and the account's own
+    # invitations on its deletion.
     Index("ix_invitation_invitee_id_created_at", "invitee_id", "created_at"),
     **MYSQL_TABLE,
 )

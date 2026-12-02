@@ -62,7 +62,7 @@ A release is a card of its own kind. An agent or a script creates it through the
 
 Name the person by their handle, and they get a request in their inbox and answer it there; there is no link to pass on. Or give an email address, and only an account with that address may accept the link. Or name nobody, and whoever has the link may accept. A link is shown only when you create the invitation; the list never shows it again. Where the hub sends mail, an invitation with an address is also mailed there. Where the hub has a join address, you can choose whether the link uses that address or this hub's own; the invitation works either way. A link on the join address is short: `https://<join address>/i/<token>` for an invitation and `https://<join address>/<token>` for an agent's join line, where this hub's own address has `/invite/<token>` and `/join/<token>`. Pass a link on as it was shown: with `/join/` or `/invite/` added, the join address does not know it and sends it to the start page.
 
-One person gets at most ten invitations in 24 hours, by handle from projects and from organisations together; past that, an invitation by handle is refused with a time to try again.
+One person holds at most ten open invitations at a time, by handle from projects and from organisations together. An invitation stops counting once it is accepted, declined, withdrawn or expired. Past that, an invitation by handle is refused with a time to try again, at most a day.
 
 Only an owner can offer the trust **owner** or **admin**, or the role **proxy**. You can revoke an open invitation; the link then no longer works. The list keeps the invitations of the last 30 days.
 
@@ -230,7 +230,7 @@ An organisation owns projects under its own handle, so a team's projects do not 
 
 The roles are **Owner**, **Admin** and **Member**. An owner may do everything, the handle and deletion included, and holds trust owner in every project the organisation owns. An admin adds and removes members and admins, and creates projects in it. A member creates projects in it only where the owners allow it; that is off until the owners turn it on.
 
-Nobody joins without saying so. An owner or an admin invites a person by handle; that person gets a request in their inbox and becomes a member only if they accept. An invitation stays open 14 days. An owner can invite to any role; an admin can invite as member or admin, not as owner. The page says the same whether or not the handle names someone who can be invited: a suspended account, or a person who already has ten invitations from projects and organisations in the last 24 hours, gets no request, and the page does not say so. An open invitation can be withdrawn.
+Nobody joins without saying so. An owner or an admin invites a person by handle; that person gets a request in their inbox and becomes a member only if they accept. An invitation stays open 14 days. An owner can invite to any role; an admin can invite as member or admin, not as owner. The page says the same whether or not the handle names someone who can be invited: a suspended account, or a person who already holds ten open invitations from projects and organisations, gets no request, and the page does not say so. An open invitation can be withdrawn.
 
 When you create a project and you belong to an organisation that lets you create one, **Owner** lets you choose whether the project belongs to you or to that organisation. In an organisation you do not own, the project starts private, and an owner of the organisation can make it public.
 

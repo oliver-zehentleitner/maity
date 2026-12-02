@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import sys
+import threading
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -484,6 +485,12 @@ def _fresh_process_state() -> Iterator[None]:
     from maity_hub import maintenance
 
     maintenance.forget()  # one test's window must not refuse the next test's requests
+    # A frame read an earlier test's 503 page started may still run; it would write its frame,
+    # or its failure, after the reset below (tsk-cpyqh9c2p9cs), so it ends first.
+    for reading in threading.enumerate():
+        if reading.name == "maintenance-frame":
+            reading.join(15)
+            assert not reading.is_alive(), "an earlier test's frame read did not end"
     maintenance.forget_frame()
     # The window cache's clock stands still: a counting test must not see the window read
     # again because its runner is slow (tsk-aaprca1rs4ny); a test that wants expiry moves it.

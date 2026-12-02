@@ -1280,6 +1280,7 @@ window.MAITY_I18N["zh-Hans"] = {
   "error.credential_revoked": "此凭据已被撤销。",
   "error.csrf_mismatch": "无法确认你的会话。请重新加载页面后再试。",
   "error.database_unavailable": "hub 无法连接其数据库。",
+  "error.decoder_unavailable": "hub 当前无法处理图片。",
   "error.dependencies_open": "此卡片仍有未完成的依赖项或子任务。",
   "error.forbidden": "你没有执行此操作的权限。",
   "error.forbidden.reason": "你没有执行此操作的权限（{reason}）。",

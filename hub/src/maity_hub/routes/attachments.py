@@ -139,8 +139,9 @@ def upload(slug: str, request: Request, caller: AnyCaller) -> JSONResponse:
     except ApiError as refused:
         # An image the decoder refused (undecodable, its size, its time) was decoded: it
         # counts, as a refused avatar does, or a stream of malformed images would run the
-        # decoder for free. Only a call that found no decode slot ran nothing.
-        if refused.code == "rate_limited":
+        # decoder for free. A call that found no decode slot ran nothing, and one whose decoder
+        # was refused `no_new_privs` read no byte of the image (`decoder_unavailable`).
+        if refused.code in ("rate_limited", "decoder_unavailable"):
             attachments.give_back(rate_key, charged)
         raise
     name = attachments.clean_name(raw_name, image_type=sniffed)
