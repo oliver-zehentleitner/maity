@@ -8353,18 +8353,96 @@ def registration_admin_step(run: Run, page: Page) -> None:
     no_problems(run, "registration admin")
 
 
-def header_links_whole(page: Page, where) -> None:
-    """On a phone, upright or on its side (≤ 960 px): the tabs a line of their own first, the links and
-    the state under them, every link whole inside the window, none scrolled or cut (tsk-v1hb8543hxa1)."""
-    seen = page.evaluate("""() => { const r = (e) => e.getBoundingClientRect();
-      const t = r(document.querySelector('header nav.views'));
-      const parts = Array.from(document.querySelectorAll('header .project-state a.header-link, header .project-state > .state')).map(r);
-      return { tabs: [t.top, t.bottom], parts: parts.map((p) => [p.top, p.left, p.right]), width: document.documentElement.clientWidth,
-        clipped: Array.from(document.querySelectorAll('header .project-state a.header-link')).filter((a) => a.scrollWidth > a.clientWidth + 1).length }; }""")
-    assert seen["parts"], f"no links or state at {where}: {seen}"
-    assert all(top >= seen["tabs"][1] - 1 for top, _, _ in seen["parts"]), f"a link or the state is not under the tabs at {where}: {seen}"
-    assert all(left >= 0 and right <= seen["width"] + 1 for _, left, right in seen["parts"]), f"a link or the state is cut off at {where}: {seen}"
-    assert not seen["clipped"], f"a link's text is cut at {where}: {seen}"
+def one_line(items) -> str | None:
+    """Whether boxes given as (top, height) stand on one line: every box's vertical extent overlaps
+    every other's, and their centres agree within 1 px. Items of different heights centred on one
+    line pass (the head's 28 px links beside its 22 px state pill start 3 px apart, tsk-vasrspg5j681);
+    a second line does not. None when they do, else the reason with each item's top, height and centre."""
+    boxes = [(top, height, top + height / 2) for top, height in items]
+    if not boxes:
+        return None
+    centres = [c for _, _, c in boxes]
+    overlap = max(top for top, _, _ in boxes) < min(top + height for top, height, _ in boxes)
+    if overlap and max(centres) - min(centres) <= 1:
+        return None
+    shown = [[round(t, 1), round(h, 1), round(c, 1)] for t, h, c in boxes]
+    return f"not one line: [top, height, centre] {shown}"
+
+
+def head_settled(page: Page, stacked: bool | None) -> None:
+    """After a resize the head's ResizeObserver fits the views' row in the next frame, not inside its
+    own round (js/app.js fitSoon, review A3134), so a measure taken at once can see the form before.
+    With the form known, wait for it as the keyboard check below does (the row's `stacked` class), at
+    most 5 s: a form that never comes is header_rows' to report, with what it measured. Then, and
+    without a known form, wait three frames: the observer's round, the frame it asks for, and one to
+    read in. A resize that keeps the form (1280 px to a phone, both stacked) changes no class, yet its
+    frame brings a focused item back into its line (review 258641): the frames are waited for, not
+    that outcome, so a reveal that never happens is the check's to find, not a timeout's."""
+    if stacked is not None:
+        try:
+            page.wait_for_function(
+                "(want) => { const row = document.querySelector('header .views-row'); return !!row && row.classList.contains('stacked') === want; }",
+                arg=stacked, timeout=5000)
+        except PlaywrightError:
+            pass
+    page.evaluate("""() => new Promise((done) => requestAnimationFrame(() =>
+      requestAnimationFrame(() => requestAnimationFrame(done))))""")
+
+
+def header_rows(page: Page, where, stacked: bool | None = None) -> dict:
+    """The head's three kinds of rows (tsk-vasrspg5j681): the project tabs, the project's links and
+    state (the block) and its views each take one line, never wrapped; a row wider than its room
+    scrolls sideways, and scrolled to its end shows its last item, so nothing is cut off without a way
+    to it. While the views show whole beside the block, the block stands at their right on their line;
+    once they would not, it stands on a line of its own, top to bottom the tabs, the block, the views
+    (the maintainer's order), and comes first in the page, as Tab reaches it. `stacked` is the form the
+    width must give; None takes the one the parts' natural widths call for (js/app.js fitViews). The
+    current view stands inside its row. Returns what was measured."""
+    head_settled(page, stacked)
+    seen = page.evaluate("""() => {
+      const r = (e) => e.getBoundingClientRect();
+      const row = document.querySelector('header .views-row');
+      const views = row.querySelector('nav.views'), block = row.querySelector('.project-state');
+      const tabRow = document.querySelector('header nav.switcher');
+      const els = (sel) => Array.from(document.querySelectorAll(sel)).filter((e) => r(e).width > 0);
+      const viewEls = els('header .views-row nav.views > a');
+      const blockEls = els('header .project-state a.header-link, header .project-state > :not(.project-links)');
+      const tabEls = els('header nav.switcher > *');
+      // [top, height] per item; one_line reads one line from their extents and centres.
+      const tops = (list) => list.map((e) => { const b = r(e); return [b.top, b.height]; });
+      const span = (list) => list.length ? Math.max(...list.map((e) => r(e).right)) - Math.min(...list.map((e) => r(e).left)) : 0;
+      const reach = (box, last) => { const keep = box.scrollLeft; box.scrollLeft = box.scrollWidth;
+        const a = r(box), c = r(last); box.scrollLeft = keep; return c.left >= a.left - 1 && c.right <= a.right + 1; };
+      const rowOf = (box, list) => ({ over: box.scrollWidth > box.clientWidth + 1, overflow: getComputedStyle(box).overflowX,
+        tops: tops(list), reached: list.length ? reach(box, list[list.length - 1]) : true });
+      const current = views.querySelector('[aria-current="page"]');
+      const s = r(document.querySelector('header .switcher-row')), v = r(views), b = r(block);
+      return { stacked: row.classList.contains('stacked'), blockFirst: row.firstElementChild === block,
+        tabRow: [s.top, s.bottom], views: [v.top, v.bottom, v.left, v.right], block: [b.top, b.bottom, b.left, b.right],
+        need: span(viewEls) + 25 + span(blockEls), room: row.clientWidth, counts: [tabEls.length, blockEls.length, viewEls.length],
+        rows: { tabs: rowOf(tabRow, tabEls), block: rowOf(block, blockEls), views: rowOf(views, viewEls) },
+        current: current ? [r(current).left, r(current).right] : null,
+        page: [document.documentElement.scrollWidth, window.innerWidth] };
+    }""")
+    assert all(seen["counts"]), f"a row is empty at {where}: {seen}"
+    for name, row in seen["rows"].items():
+        wrapped = one_line(row["tops"])
+        assert not wrapped, f"the {name} row takes more than one line at {where}: {wrapped}; {seen}"
+        assert not row["over"] or row["overflow"] in ("auto", "scroll"), f"the {name} row is cut off and does not scroll at {where}: {seen}"
+        assert row["reached"], f"the {name} row's last item cannot be scrolled to at {where}: {seen}"
+    expected = seen["need"] > seen["room"] if stacked is None else stacked
+    assert seen["stacked"] == expected and seen["blockFirst"] == expected, (
+        f"the block {'is not' if expected else 'is'} on its own line above the views at {where}: {seen}")
+    views, block = seen["views"], seen["block"]
+    if expected:
+        # Top to bottom: the tabs, the block, the views.
+        assert seen["tabRow"][1] <= block[0] + 1 and block[1] <= views[0] + 1, f"the rows are not tabs, links, views from the top at {where}: {seen}"
+    else:
+        assert block[0] < views[1] and views[0] < block[1] and views[3] <= block[2] + 1, f"the block is not at the views' right on their line at {where}: {seen}"
+    assert views[1] >= block[1] - 1, f"the views are not the bottom line at {where}: {seen}"
+    assert seen["current"] and seen["current"][0] >= views[2] - 1 and seen["current"][1] <= views[3] + 1, f"the current view is out of sight at {where}: {seen}"
+    assert seen["page"][0] <= seen["page"][1], f"the page scrolls sideways at {where}: {seen}"
+    return seen
 
 
 def project_links_step(run: Run, page: Page) -> None:
@@ -8390,15 +8468,15 @@ def project_links_step(run: Run, page: Page) -> None:
     docs = page.locator("header .project-state a.header-link", has_text="Docs")
     expect(docs).to_have_attribute("href", "https://docs.example.org/e2e")
     expect(docs).to_have_attribute("aria-label", "Docs (opens in a new tab)")
-    # On a phone, upright or on its side, the links and the state wrap as one list under the tabs,
-    # every link inside the window, none cut off (tsk-v1hb8543hxa1).
+    # On a phone, upright or on its side, the links and the state are one line above the views, each
+    # row scrolling, nothing wrapped (tsk-vasrspg5j681).
     for width in (360, 390, 412, 890):
         page.set_viewport_size({"width": width, "height": 780})
-        header_links_whole(page, width)
+        header_rows(page, width, stacked=True)
     # With a GitHub repository the row holds Repository, Actions and Pull Requests before the own
     # links (tsk-kdkdy864q11r). The e2e project has none, so the project's read is answered with
     # one for this check alone; at 412, 390 and 360 px and on a phone's side (890 px), light and
-    # dark, the links wrap whole under the tabs (tsk-v1hb8543hxa1).
+    # dark, the links and the state are one scrolling line above the views (tsk-vasrspg5j681).
     project_read = re.compile(r"/api/v1/projects/owner/e2e-alpha$")
 
     def repo_on(body) -> None:
@@ -8413,16 +8491,76 @@ def project_links_step(run: Run, page: Page) -> None:
     page.route(project_read, with_repo)
     page.route(BOOTSTRAP, repo_in_bundle)
     try:
-        # At the owner's desktop width (about 1590 px) the tabs and the links share one line, the
-        # links at the right; the tabs take what is left and scroll there (tsk-dradpje67ak1).
+        # The head's rows at three widths (tsk-vasrspg5j681), with the GitHub links: wide, the block at
+        # the views' right on one line, as before (tsk-dradpje67ak1); a narrow desktop and a phone, the
+        # tabs, the block and the views each on a line of their own, in that order from the top.
+        for name, size, stacked in (
+            ("wide", {"width": 1920, "height": 1000}, False),
+            ("narrow-desktop", {"width": 1280, "height": 900}, True),
+            ("phone", {"width": 390, "height": 844}, True),
+        ):
+            page.set_viewport_size(size)
+            page.reload()
+            expect(page.locator("header .project-links a.header-link", has_text="Actions")).to_be_visible()
+            # The picture first, of the settled head, so a failing check below still leaves it.
+            head_settled(page, stacked)
+            run.shot(page, f"head-rows-{name}")
+            seen = header_rows(page, f"{name} {size['width']} px", stacked)
+            print(f"   head rows {name} {size['width']} px: stacked {seen['stacked']}, views and block need"
+                  f" {seen['need']:.0f} px of {seen['room']}, tops of tabs/links/views {seen['tabRow'][0]:.0f}"
+                  f"/{seen['block'][0]:.0f}/{seen['views'][0]:.0f}", flush=True)
+        # A view reached with the keyboard keeps its focus and its place in sight when the head switches
+        # (reviews A3133, A3134): on Inbox, Tab onto Settings beside the block at 1920 px, then narrow to
+        # 1280 and to a phone, where the block goes above and the views scroll; Settings, not Inbox,
+        # stays in sight and focused. Then a link of the block, which is what moves: focused at 1920 px,
+        # still focused at 390. A ResizeObserver loop is reported on window only (not as a page error),
+        # so a listener there collects it across these resizes, none reloading the page.
+        page.set_viewport_size({"width": 1920, "height": 1000})
+        page.goto(f"{run.base}/owner/e2e-alpha/inbox")
+        problems_before = len(run.problems)
+        page.evaluate("""() => { window.__headLoop = []; window.addEventListener('error', (e) => {
+          if (String(e.message).startsWith('ResizeObserver loop')) window.__headLoop.push(String(e.message)); }); }""")
+        head_settled(page, False)
+        views = page.locator("header .views-row nav.views a")
+        expect(views.first).to_have_attribute("aria-current", "page")
+        views.nth(views.count() - 2).focus()
+        page.keyboard.press("Tab")
+        expect(views.last).to_be_focused()
+        in_sight = """(sel) => { const a = document.querySelector(sel), n = a.parentElement.closest('nav, .project-state');
+          const r = n.getBoundingClientRect(), c = a.getBoundingClientRect();
+          return [document.activeElement === a, c.left >= r.left - 1 && c.right <= r.right + 1, [r.left, r.right, c.left, c.right]]; }"""
+        for width, height in ((1280, 900), (390, 844)):
+            page.set_viewport_size({"width": width, "height": height})
+            head_settled(page, True)
+            kept = page.evaluate(in_sight, "header .views-row nav.views > a:last-child")
+            assert kept[0] and kept[1], f"the focused Settings is not in sight, or not focused, after the switch at {width} px: {kept}"
+        page.set_viewport_size({"width": 1920, "height": 1000})
+        head_settled(page, False)
+        page.locator("header .project-state a.header-link").first.focus()
+        page.set_viewport_size({"width": 390, "height": 844})
+        head_settled(page, True)
+        kept = page.evaluate(in_sight, "header .project-state a.header-link")
+        assert kept[0] and kept[1], f"the focused Repository link is not in sight, or not focused, after the block moved: {kept}"
+        # A round trip without a focus, so the current view leads (reviews A3134, 258551): wide, phone,
+        # wide again, each settled and measured; the links back at the views' right at the end.
+        page.evaluate("() => document.activeElement && document.activeElement.blur()")
+        for width, height, stacked in ((1920, 1000, False), (390, 844, True), (1920, 1000, False)):
+            page.set_viewport_size({"width": width, "height": height})
+            header_rows(page, f"{width} px in the round trip", stacked)
+        # The loop is reported on window only, not as a page error (the chat step's collector says the
+        # same), so the listener is what shows it; page errors land in run.problems (the page's own).
+        loops = page.evaluate("() => window.__headLoop")
+        assert not loops, f"the head's resizes reported a ResizeObserver loop: {loops}"
+        errors = [p for p in run.problems[problems_before:] if p.startswith("page error")]
+        assert not errors, f"the head's resizes raised page errors: {errors}"
+        page.goto(f"{run.base}/owner/e2e-alpha/settings")
+        # At the owner's desktop width (about 1590 px) the form follows the parts' widths (tsk-vasrspg5j681).
         page.set_viewport_size({"width": 1590, "height": 900})
         page.reload()
         expect(page.locator("header .project-links a.header-link", has_text="Actions")).to_be_visible()
-        line = page.evaluate("""() => { const r = (s) => document.querySelector(s).getBoundingClientRect();
-          const t = r('header nav.views'), l = r('header .project-links');
-          return [t.top, t.bottom, l.top, l.bottom, t.right, l.left]; }""")
-        assert line[2] < line[1] and line[0] < line[3] and line[4] <= line[5], f"the tabs and the links are not one line at 1590 px: {line}"
+        head_settled(page, None)
         run.shot(page, "project-tabs-links-desktop")
+        header_rows(page, "1590 px")
         # Narrowed so they overflow: the fade marks the side with more, the mouse wheel turns the row
         # and lets the page scroll once the row is at its end, a tab reached with Tab is scrolled clear
         # of the 32 px fade, and a mouse click near the edge opens the tab clicked (review, PR #2115).
@@ -8493,10 +8631,8 @@ def project_links_step(run: Run, page: Page) -> None:
                   .map((a) => [a.textContent.trim(), Math.round(a.getBoundingClientRect().top)])""")
                 # Docs after the issues link, before Chat and Why (tsk-qeftb8bg0yt6), on the row at phone width.
                 assert [t for t, _ in row][:5] == ["Repository", "Actions", "Pull Requests", "Issues", "Docs"], f"the links' order at {width} px {scheme}: {row}"
-                # The tabs first, the block under them, its links wrapping whole (tsk-v1hb8543hxa1).
-                header_links_whole(page, f"{width} px {scheme}")
-                width_now = page.evaluate("[document.documentElement.scrollWidth, window.innerWidth]")
-                assert width_now[0] <= width_now[1], f"the page scrolls sideways at {width} px {scheme}: {width_now}"
+                # The tabs, the block and the views, each one line that scrolls (tsk-vasrspg5j681).
+                header_rows(page, f"{width} px {scheme}", stacked=True)
         run.shot(page, "project-links-actions-phone")
         run.a11y(page, "project links with Actions")
     finally:
@@ -8505,8 +8641,8 @@ def project_links_step(run: Run, page: Page) -> None:
         page.emulate_media(color_scheme="light")
         page.set_viewport_size({"width": 360, "height": 780})
         page.reload()
-    # With an absence beside the state it needs more room than the row leaves, so it wraps under
-    # the row; the row keeps a usable width and nothing scrolls the page sideways (spq4 at #1271).
+    # With an absence beside the state the block is longer than a phone: it stays one line that
+    # scrolls to the absence, and nothing scrolls the page sideways (spq4 at #1271, tsk-vasrspg5j681).
     # The absence is set here, on Settings' Mine, and ended after the check, so the steps after see none.
     page.set_viewport_size({"width": 1280, "height": 900})
     page.goto(f"{run.base}/owner/e2e-alpha/settings/mine")
@@ -8520,9 +8656,7 @@ def project_links_step(run: Run, page: Page) -> None:
     page.set_viewport_size({"width": 360, "height": 780})
     width = page.evaluate("[document.documentElement.scrollWidth, window.innerWidth]")
     assert width[0] <= width[1], f"the page is {width[0]} px wide at {width[1]} px with an absence"
-    header_links_whole(page, "360 px with an absence")
-    parts = page.evaluate("Array.from(document.querySelectorAll('header .project-state > :not(.project-links)')).map((e) => { const r = e.getBoundingClientRect(); return [e.className, r.left, r.right]; })")
-    assert parts and all(left >= 0 and right <= 361 for _, left, right in parts), f"the state leaves the screen: {parts}"
+    header_rows(page, "360 px with an absence", stacked=True)
     run.shot(page, "project-links-phone")
     page.set_viewport_size({"width": 1280, "height": 900})
     page.get_by_role("button", name="I am back", exact=True).click()
