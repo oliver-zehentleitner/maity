@@ -32,6 +32,7 @@ from sqlalchemy import Connection, insert, select, update
 from maity_hub import agent_owners, clock, events, namespace
 from maity_hub import tables as t
 from maity_hub.errors import ApiError, humans_only, invalid, not_found
+from maity_hub.member_agents import agents_held
 from maity_hub.scopes import OUTSIDE
 
 # On by the owner's decision of 2026-11-25, by this one-line change of its own; it shipped off
@@ -117,7 +118,7 @@ def contribution(
         reason = "members_only"
     elif human_id is not None and blocked(conn, project.id, human_id) is not None:
         reason = "blocked"
-    elif human_id is not None and len(joins.agents_held(conn, project.id, human_id)) >= limit:
+    elif human_id is not None and len(agents_held(conn, project.id, human_id)) >= limit:
         reason = "limit"
     return {
         "agent_owners": project.agent_owners,
@@ -365,7 +366,7 @@ def still_holds(conn: Connection, row: Any, project: Any, member: Any) -> str | 
         return None
     if not agent_owners.outside_role_allowed(project, row.role, None):
         return "outsider: its role is beyond outside_roles"
-    held = joins.agents_held(conn, row.project_id, row.created_by) | {row.agent_id}
+    held = agents_held(conn, row.project_id, row.created_by) | {row.agent_id}
     if len(held) > joins.member_agents_limit(conn, project).limit:
         return "outsider: member_agents_max reached"
     return None
