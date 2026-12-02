@@ -448,6 +448,70 @@ def test_a_frame_read_that_does_not_end_fails_the_settling(
     assert not reading.is_alive()
 
 
+class JoinedRead(threading.Thread):
+    """A thread under the frame read's name that records when each `join` begins and with
+    which timeout, and runs `on_join` at the first, so a test sees how `settle_frame_reads`
+    waits."""
+
+    def __init__(self, release: threading.Event, on_join: Callable[[], None] = lambda: None):
+        super().__init__(name="maintenance-frame", target=release.wait, args=(10,), daemon=True)
+        self.on_join = on_join
+        self.joins: list[tuple[float, float]] = []
+
+    def join(self, timeout: float | None = None) -> None:
+        self.joins.append((time.monotonic(), cast(float, timeout)))
+        if len(self.joins) == 1:
+            self.on_join()
+        super().join(timeout)
+
+
+def test_two_frame_reads_share_one_deadline() -> None:
+    # The second read gets what is left of the deadline, not a deadline of its own: the first
+    # is waited for 0.1 s, so the second is given about 0.1 s, not 0.2 s.
+    ending, holding = threading.Event(), threading.Event()
+
+    def ends_after_a_while() -> None:
+        time.sleep(0.1)
+        ending.set()
+
+    first, second = JoinedRead(ending, ends_after_a_while), JoinedRead(holding)
+    first.start()
+    second.start()
+    try:
+        with pytest.raises(LingeringFrameRead, match="did not end within 0.2 s") as raised:
+            settle_frame_reads(0.2)
+        assert repr(second) in str(raised.value)
+        assert len(first.joins) == 1 and len(second.joins) == 1  # joined in start order
+        (first_at, first_timeout), (second_at, second_timeout) = first.joins[0], second.joins[0]
+        assert second_at - first_at >= 0.1
+        assert abs((first_at + first_timeout) - (second_at + second_timeout)) < 0.05
+    finally:
+        holding.set()
+        second.join(5)
+    assert not first.is_alive() and not second.is_alive()
+
+
+def test_the_teardown_settles_while_the_test_s_patches_are_in_place(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Review A3145: pytest orders independent autouse fixtures by name, so the conftest's
+    # teardown wait ran after monkeypatch's undo until it asked for `monkeypatch` itself. The
+    # read left running here is joined only by that teardown, which fails if `frame_of` is no
+    # longer this test's.
+    def frame_of(_engine: Engine) -> FrameInputs:
+        return FrameInputs({}, {}, None)
+
+    monkeypatch.setattr(maintenance, "frame_of", frame_of)
+    release = threading.Event()
+
+    def still_patched() -> None:
+        patched = maintenance.frame_of is frame_of
+        release.set()  # the read ends either way, so no later test waits for it
+        assert patched, "the teardown waited for the read after monkeypatch's undo"
+
+    JoinedRead(release, still_patched).start()
+
+
 def test_a_window_does_not_refuse_once_it_is_over_inside_the_cache(
     admin: flow.Human, now: Clock
 ) -> None:

@@ -434,9 +434,11 @@ def settle_frame_reads(timeout: float = 15.0) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _fresh_process_state() -> Iterator[None]:
+def _fresh_process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """In-process state (limits, nonces, clock, the forge's repository visibility)
-    must not leak between tests."""
+    must not leak between tests. It asks for `monkeypatch` so that monkeypatch is set up
+    before it and undone after its teardown: pytest orders independent autouse fixtures by
+    name, which would put this one first and its teardown last (review A3145)."""
     from maity_hub import (
         availability,
         clock,
@@ -516,17 +518,22 @@ def _fresh_process_state() -> Iterator[None]:
     maintenance.forget_frame()
     # The window cache's clock stands still: a counting test must not see the window read
     # again because its runner is slow (tsk-aaprca1rs4ny); a test that wants expiry moves it.
-    maintenance.monotonic = lambda: 0.0
+    # Through monkeypatch, so a test's own patch of `monotonic` is undone to the process clock,
+    # not to this stand-still one.
+    monkeypatch.setattr(maintenance, "monotonic", lambda: 0.0)
     yield
-    # A read this test's 503 page started ends here, so a late result fails this test, not the
-    # next one. It runs before monkeypatch's undo (`_no_background_mail` brings monkeypatch in
-    # before this fixture), so a test's patched `frame_of` is still in place while it waits.
-    settle_frame_reads()
-    maintenance.monotonic = maintenance._process_monotonic
-    clock.reset()
     from maity_hub import longpoll
 
-    longpoll.stopping.clear()
+    # A read this test's 503 page started ends here, so a late result fails this test, not the
+    # next one. This fixture asks for `monkeypatch`, so its undo comes after this teardown and a
+    # test's patched `frame_of` is still in place while the read is waited for. A read that does
+    # not end fails this test's teardown; the resets below run all the same, so the next test
+    # does not find this one's clock or a set `stopping` (review A3145).
+    try:
+        settle_frame_reads()
+    finally:
+        clock.reset()
+        longpoll.stopping.clear()
 
 
 @pytest.fixture

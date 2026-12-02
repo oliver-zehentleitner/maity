@@ -638,8 +638,8 @@ time.
 **Type:** incident
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-cpyqh9c2p9cs (`test_a_failing_frame_read_is_tried_again_only_after_a_rest` failed on MariaDB 11.4 on pull request #2357, run 46821921661, job 143257604562, 2026-12-02) and its deterministic reproduction in one process on SQLite; `_fresh_process_state` in `hub/tests/conftest.py`; card tsk-a9cds5kynax6 (review A3120 of #2362, P3 1 and 2: the join in teardown too, a helper and single-test regression tests; plan accepted by the lead, 2026-12-02), `settle_frame_reads` in `hub/tests/conftest.py` and its tests in `hub/tests/test_maintenance.py`
-**Revisit when:** the 503 page's frame stops being read in a thread of its own, `maintenance.forget_frame` stops being the tests' only reset of the frame, the read's thread is renamed, `settle_frame_reads` is no longer called in both setup and teardown of `_fresh_process_state`, or `_fresh_process_state` stops being set up after `monkeypatch`
+**Source:** card tsk-cpyqh9c2p9cs (`test_a_failing_frame_read_is_tried_again_only_after_a_rest` failed on MariaDB 11.4 on pull request #2357, run 46821921661, job 143257604562, 2026-12-02) and its deterministic reproduction in one process on SQLite; `_fresh_process_state` in `hub/tests/conftest.py`; card tsk-a9cds5kynax6 (review A3120 of #2362, P3 1 and 2: the join in teardown too, a helper and single-test regression tests; plan accepted by the lead, 2026-12-02), `settle_frame_reads` in `hub/tests/conftest.py` and its tests in `hub/tests/test_maintenance.py`; review A3145 of #2375 (P2 1: the teardown ran after monkeypatch's undo; P2 2: a lingering read skipped the resets; P3 1: tests of the order and of the shared deadline) and `pytest --setup-plan` on pytest 9.1.1, 2026-12-02
+**Revisit when:** the 503 page's frame stops being read in a thread of its own, `maintenance.forget_frame` stops being the tests' only reset of the frame, the read's thread is renamed, `settle_frame_reads` is no longer called in both setup and teardown of `_fresh_process_state`, or `_fresh_process_state` stops asking for `monkeypatch`
 **See:** maintenance.md#the-hubs-503-page-stands-in-the-frame-where-it-can-and-stays-the-small-page-where-it-cannot — 60989914-5970-4892-a84a-7da016e73402 — as of 2026-12-02
 **See:** maintenance.md#tests-hold-the-window-caches-clock-still — 09a4b0f6-6185-4765-bb6d-ea0280d2cc78 — as of 2026-12-02
 
@@ -665,12 +665,21 @@ result or a hang is charged to the test that started the read; the setup call
 remains the backstop for a read started outside a test's function scope. With no
 read running the cost is one `threading.enumerate()` per call, two per test.
 
-The teardown call relies on the fixture order. Autouse fixtures are set up before
-a test's own fixtures, in definition order, and `monkeypatch` comes in early
-through `_no_background_mail`, so it is set up before `_fresh_process_state` and
-torn down after it: a test's patched `frame_of` is still in place while the
-teardown waits, and on a worker's last test the wait also comes before the
-session-scoped `_leave_the_server_database_empty`. The test's own fixtures
+The teardown call relies on the fixture order, and `_fresh_process_state` asks for
+`monkeypatch` as a parameter to fix it: monkeypatch is then set up before it and
+undone after its teardown, so a test's patched `frame_of` is still in place while
+the teardown waits. The first version argued from definition order, with
+`monkeypatch` brought in early by `_no_background_mail`; that was wrong (review
+A3145). pytest 9.1.1 sets up independent autouse fixtures of one scope by name,
+so `_fresh_process_state` came first, before `monkeypatch`, and its teardown ran
+after monkeypatch's undo, with `frame_of` already restored; `pytest --setup-plan`
+shows both orders. The stand-still `maintenance.monotonic` is set through the same
+monkeypatch, so a test that patches `monotonic` itself is undone to the process
+clock, not to the still one. The wait is in a `try` whose `finally` resets
+`clock` and `longpoll.stopping`: a read that does not end fails the leaking test's
+teardown, and the next test still starts with the real clock and `stopping`
+clear. On a worker's last test the wait also comes before the session-scoped
+`_leave_the_server_database_empty`. The test's own fixtures
 (`client`, `make_client`, `engine`) are torn down before ours, so a read can still
 meet a disposed engine or a downgraded schema; that read fails, logs a warning and
 ends inside the wait, so nothing leaks. A read stuck for more than 15 s is charged
@@ -693,10 +702,17 @@ event, asserts that a thread named `maintenance-frame` runs (so a renamed thread
 which the helper would silently skip, fails them), and then plays the reset
 between tests (`settle_frame_reads`, `forget_frame()`) and waits for the read. A
 late success and a late failure leave no frame and no rest behind; a stuck read
-makes `settle_frame_reads(0.2)` raise. Each test starts and ends its own thread,
-so they hold under xdist in any order. Counter-check: without the helper call in
-that reset, the late success fails with the frame kept and the late failure with
-`_frame_failed` set, both landed after the reset.
+makes `settle_frame_reads(0.2)` raise. Two more start a thread under the read's
+name whose `join` records when it is called and with which timeout: one shows the
+second of two reads gets what is left of one deadline, not a deadline of its own;
+the other leaves its thread for the fixture's teardown, whose `join` fails the
+test if the test's patched `frame_of` is gone by then. Each test starts and ends
+its own thread, so they hold under xdist in any order. Counter-checks: without
+the helper call in that reset, the late success fails with the frame kept and the
+late failure with `_frame_failed` set, both landed after the reset; without the
+`monkeypatch` parameter the order test errors in teardown; without the `finally`,
+a probe whose teardown raises `LingeringFrameRead` leaves its clock to the next
+test.
 
 The MariaDB failure on run 46821921661 is consistent with this mechanism; that
 job did not capture the order of the threads, so a read outliving the test before
