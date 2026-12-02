@@ -13,8 +13,9 @@ without the hub's supervisor.
 `drop_secrets` removes the settings that hold secrets from `os.environ` once `Settings` holds
 them, and returns them, so that no process the hub starts later inherits them: not the image
 decoder, not the workers of `MAITY_WORKERS` and not the resource tracker CPython's `spawn` starts
-beside them. The supervisor of several workers hands the secrets to each worker it starts over
-the spawn pipe instead (`cli._WorkerProcess`, `serving.hand_over`). The kernel's copy of the
+beside them. The supervisor of several workers hands the secrets to each worker it starts on a
+channel of the worker's own instead, once the worker tried to make itself not dumpable
+(`cli._WorkerProcess`, `serving.hand_over`). The kernel's copy of the
 environment the process started with (`/proc/<pid>/environ`) is not changed by it; that copy is
 what `undumpable` closes.
 """

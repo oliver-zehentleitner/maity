@@ -136,7 +136,7 @@ default budget is 512.
 **Evidence:** inferred
 **Source:** security round 5, finding S184 (card tsk-edsfwhqd2rw4), 2026-12-02
 **See:** images.md#an-avatar-is-decoded-in-a-process-of-its-own-that-limits-itself — 28da8cdf-5d46-4306-a49a-9ef02bb2185d — as of 2026-12-02
-**Revisit when:** the decoder gets a user of its own, seccomp or landlock (the card's follow-up), the hub starts another child process, or uvicorn's supervisor stops building its workers by the name `multiprocess.Process` or stops passing the worker object as the spawn target
+**Revisit when:** the decoder gets a user of its own, seccomp or landlock (the card's follow-up), the hub starts another child process, or uvicorn's supervisor stops building its workers by the name `multiprocess.Process`, stops passing the worker object as the spawn target or starts it other than through `Process.start`
 
 The decoder child runs as the hub's user, and the empty environment it
 is given (28da8cdf) did not keep it from the hub: a process of the same
@@ -148,8 +148,9 @@ ptrace rules let it. Three changes close that, in `process_guard`,
 - Every serving process calls `prctl(PR_SET_DUMPABLE, 0)` (Linux) at its
   start: `cli._serve` for one process and for the supervisor of several
   workers, and each worker first thing in `cli._WorkerProcess.target`
-  (and again in `serving.app`, for a worker uvicorn runs without the
-  hub's supervisor), since a spawned worker is a fresh `exec`, which
+  (or in `serving.app` for a worker uvicorn runs without the hub's
+  supervisor; a worker of the hub's supervisor does not try twice, so a
+  refusal is logged once per worker), since a spawned worker is a fresh `exec`, which
   sets the flag back to dumpable. Its `/proc/<pid>/`
   entries then belong to root; a same-user child is refused `environ`,
   `maps`, `mem` and `fd` (`test_process_guard`, against a stand-in hub
@@ -166,16 +167,31 @@ ptrace rules let it. Three changes close that, in `process_guard`,
   supervisor of several workers, before uvicorn's `Multiprocess` starts
   anything. It holds the secrets in memory only, and `cli._supervise`
   binds uvicorn's `multiprocess.Process` name to `_WorkerProcess` with
-  them. So every worker uvicorn builds carries them: the first ones, one
-  started again after a crash, and those of SIGHUP and SIGTTIN. The
-  worker object is the spawned process's target, so `spawn` pickles it,
-  secrets included, into the anonymous pipe the child reads at start.
-  Nothing passes through the child's environment or arguments. The worker
-  hands them to `serving.worker_settings` (`serving.hand_over`), which
-  builds `Settings.from_env` from its environment plus them.
+  them, for its run only (bound back afterwards, also when the run
+  fails). So every worker uvicorn builds hands them on: the first ones,
+  one started again after a crash, and those of SIGHUP and SIGTTIN.
+  The secrets do not travel with the worker object `spawn` writes for
+  the child (`_WorkerProcess.__getstate__` leaves them out; a test
+  pickles it as `spawn` does and finds no marker): the child reads that
+  object while it is still dumpable. Each worker has a channel of its
+  own instead, a pipe only it inherits. The worker first tries to make
+  itself not dumpable, then says it is ready on the channel; only then
+  does the supervisor (a thread per worker start, `_hand`) write the
+  secrets on it. A worker that does not say so in time gets nothing
+  and is killed, and uvicorn starts another; a worker whose channel
+  closes without the secrets exits with uvicorn's start failure rather
+  than serve without them. The word only says the worker *tried*: where
+  the kernel refuses the flag (the seccomp case below), the worker gets
+  the secrets all the same and serves dumpable, with the warning, so the
+  protection holds where the kernel allows it. Nothing passes through
+  the child's environment or arguments. The worker hands them to
+  `serving.worker_settings` (`serving.hand_over`), which builds
+  `Settings.from_env` from its environment plus them and drops them
+  once read, also when they do not make settings.
 - The process inventory of a multi-worker hub: the supervisor (not
   dumpable, its starting environment holds the secrets), each worker
-  (started without them, not dumpable from its first line on), and
+  (started without them; not dumpable from its target's first line on
+  where the kernel allows it, and handed them only after that), and
   CPython's resource tracker. `spawn` starts the tracker on the first
   worker and again at the next worker start if it died. It is a fresh
   `exec` of `python -c "from multiprocessing.resource_tracker import
@@ -186,16 +202,25 @@ ptrace rules let it. Three changes close that, in `process_guard`,
   made at run time. It kills the tracker and both first workers, so that
   the tracker and every worker are replacements. A same-user process
   with an empty environment then finds the marker in no readable
-  `/proc/*/environ`, before or after. Each worker, the replacements too,
-  built its settings with the marker and serves. A counter-test that
-  leaves the secrets in the supervisor's environment finds the marker in
-  the first and in the relaunched tracker.
+  environment of that supervisor's family, before or after. It reads
+  only the test's own processes: the supervisor and what descends from
+  it, found from the supervisor's list of children before any of them
+  is opened, never the machine's other processes. Each worker, the
+  replacements too, built its settings with the marker and serves. A
+  counter-test that leaves the secrets in the supervisor's environment
+  finds the marker in the first and in the relaunched tracker.
 - The decoder child asks for `PR_SET_NO_NEW_PRIVS` itself, first of its
   limits, before it reads a byte of the image. `prctl` refuses with -1
   and `errno` rather than an exception. The child then writes
   `no_new_privs not set (errno N: ...)` as its first stderr line and
   decodes under its other limits. The hub logs a WARNING for every
-  decode whose child reported it, a successful one included.
+  decode whose child reported it, whatever the outcome: a successful
+  decode, a refused or crashed one, and one killed at its deadline
+  (`run` keeps what the child wrote before it was killed). Only that
+  first line in its own form counts, so that what an image makes the
+  decoder write later is no such warning, and what is logged from the
+  decoder's stderr is cut short and has its control characters
+  replaced (`avatars._warn_without_no_new_privs`).
 
 **Reason:** nothing needs the removed values after parsing. Every reader
 of `os.environ` in `hub/src` was listed: `Settings.from_env` (at the
@@ -251,11 +276,19 @@ end-to-end decoder test skips there and a unit test holds the call.
   relaunch, but every worker would still start with the secrets in its
   kernel-held environment, dumpable until its first line runs. It would
   also depend on when the standard library decides to (re)start its
-  helper. The pipe keeps the secrets out of every child's starting
+  helper. A pipe keeps the secrets out of every child's starting
   environment, whatever `spawn` starts.
-- Passing the secrets through a file or an inherited descriptor of
-  their own: `spawn` already has the private pipe, and a file would
-  have to be written and removed.
+- Handing the secrets inside the worker object `spawn` pickles for the
+  child (this change's second version): the child reads it before its
+  first line of code runs, while it is still dumpable, so the secrets
+  sat in a dumpable worker for that moment (found in review). The
+  channel of its own costs one pipe and one short-lived thread per
+  worker start.
+- Waiting for the worker's word inside `start`, in uvicorn's supervisor
+  loop: workers would start one after another, each through its
+  imports, and a hung worker would hold up the loop's health checks.
+- A file for the secrets: it would have to be written, protected and
+  removed, and it outlives a crash.
 - Refusing the decode when `no_new_privs` is refused: a seccomp profile
   that forbids `prctl` would end every avatar and image upload, for a
   flag that only matters beside the other limits (see the reason).

@@ -30,7 +30,7 @@ def test_off_linux_nothing_is_loaded_or_called(
     monkeypatch.setattr(process_guard, "_prctl", refused)
     assert process_guard.undumpable() is False
     assert process_guard.dumpable() is None
-    avatar_decode._no_new_privs()  # reaches neither stand-in
+    assert avatar_decode._no_new_privs() is None  # reaches neither stand-in, reports nothing
 
 
 def test_a_refused_prctl_is_logged_and_the_hub_serves_anyway(

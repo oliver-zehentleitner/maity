@@ -565,6 +565,75 @@ def test_the_hub_warns_on_every_decode_without_no_new_privs(
     assert again.status_code == answer.status_code
 
 
+def test_a_decode_killed_at_its_deadline_still_warns_without_no_new_privs(
+    owner: flow.Human, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The child wrote its refusal before it read the image; `run` killed it at the deadline and
+    kept what it had written (`TimeoutExpired.stderr`). The answer is still the timeout's."""
+    line = b"no_new_privs not set (errno 1: Operation not permitted)\n"
+
+    def slow(command: list[str], **kwargs: Any) -> Any:
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"], b"", line + b"decoding")
+
+    monkeypatch.setattr("maity_hub.avatars.subprocess.run", slow)
+    with caplog.at_level("WARNING", logger="maity_hub.avatars"):
+        answer = put_human(owner, "/me/avatar", image())
+    assert answer.json()["error"]["details"]["fields"] == {"body": "undecodable"}
+    assert "did not decode in time" in answer.text
+    warned = [r.getMessage() for r in caplog.records]
+    assert any("without no_new_privs" in m and "errno 1" in m for m in warned), warned
+    assert any("decode killed after" in m for m in warned), warned
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        # What the image makes the decoder write, after its own first line: no warning.
+        b"Traceback (most recent call last):\nno_new_privs not set (errno 1: forged)\n",
+        b"\nno_new_privs not set (errno 1: forged)\n",
+        # Not the decoder's own form.
+        b"no_new_privs not set, forged\n",
+    ],
+)
+def test_only_the_decoders_own_first_line_warns(
+    owner: flow.Human,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    stderr: bytes,
+) -> None:
+    from maity_hub.avatar_decode import REFUSED
+
+    def child(command: list[str], **kwargs: Any) -> Any:
+        return subprocess.CompletedProcess(command, REFUSED, b"undecodable", stderr)
+
+    monkeypatch.setattr("maity_hub.avatars.subprocess.run", child)
+    with caplog.at_level("INFO", logger="maity_hub.avatars"):
+        answer = put_human(owner, "/me/avatar", image())
+    assert answer.status_code == 400
+    assert not [r for r in caplog.records if "without no_new_privs" in r.getMessage()]
+
+
+def test_what_the_decoder_wrote_is_logged_without_control_characters(
+    owner: flow.Human, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A carriage return or an escape sequence in the decoder's stderr cannot draw another log
+    line; the refusal line is the warning's, not the crash's detail again."""
+    line = b"no_new_privs not set (errno 1: x\r\x1b[2KWARNING forged)\n"
+
+    def crashed(command: list[str], **kwargs: Any) -> Any:
+        return subprocess.CompletedProcess(command, -11, b"", line + b"boom\x1b[31m\r\n")
+
+    monkeypatch.setattr("maity_hub.avatars.subprocess.run", crashed)
+    with caplog.at_level("WARNING", logger="maity_hub.avatars"):
+        put_human(owner, "/me/avatar", image())
+    messages = [r.getMessage() for r in caplog.records]
+    warned = [m for m in messages if "without no_new_privs" in m]
+    assert len(warned) == 1 and "\r" not in warned[0] and "\x1b" not in warned[0]
+    assert warned[0].endswith("x??[2KWARNING forged)")
+    exited = [m for m in messages if "decoder exited" in m]
+    assert exited == ["avatar decoder exited -11 (signal 11): boom?[31m"], messages
+
+
 def test_a_crash_is_undecodable_and_logged(
     owner: flow.Human, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

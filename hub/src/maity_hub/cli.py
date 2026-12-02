@@ -7,9 +7,12 @@ import argparse
 import asyncio
 import functools
 import getpass
+import json
 import logging
+import multiprocessing
 import os
 import sys
+import threading
 from pathlib import Path
 from types import FrameType
 from typing import Any
@@ -675,8 +678,9 @@ def _serve(settings: Settings, banner: list[str] | None = None) -> int:
         return _fail(refused, EXIT_CONFIG)
     # Neither the decoder nor any other process of the hub's user reads this one's /proc
     # entries (`process_guard`). The secrets leave the environment before anything is started:
-    # the supervisor of several workers holds them in memory and hands them to each worker over
-    # the spawn pipe; neither a worker nor the resource tracker `spawn` starts inherits them.
+    # the supervisor of several workers holds them in memory and hands them to each worker on a
+    # channel of the worker's own (`_WorkerProcess`); neither a worker nor the resource tracker
+    # `spawn` starts inherits them.
     process_guard.undumpable()
     secrets = process_guard.drop_secrets()
     if settings.workers > 1:
@@ -748,12 +752,17 @@ def _supervise(
     config: uvicorn.Config, sockets: list[Any], secrets: dict[str, str]
 ) -> multiprocess.Multiprocess:
     """Run uvicorn's supervisor until the stop signal. Every worker uvicorn starts, at the start,
-    again after one died, on SIGHUP or SIGTTIN, is a `_WorkerProcess` holding `secrets`."""
+    again after one died, on SIGHUP or SIGTTIN, is a `_WorkerProcess` that hands it `secrets`.
+    uvicorn builds them by the module's name `Process`, which is bound for this run only."""
+    uvicorns = multiprocess.Process
     multiprocess.Process = functools.partial(  # type: ignore[misc,assignment]
         _WorkerProcess, secrets=secrets
     )
-    supervisor = multiprocess.Multiprocess(config, sockets=sockets)
-    supervisor.run()
+    try:
+        supervisor = multiprocess.Multiprocess(config, sockets=sockets)
+        supervisor.run()
+    finally:
+        multiprocess.Process = uvicorns  # type: ignore[misc]
     return supervisor
 
 
@@ -805,21 +814,75 @@ class _WorkerProcess(multiprocess.Process):
     """One of the `MAITY_WORKERS` processes: uvicorn's worker, serving with `_Server`, so that
     the stop signal releases its long-polls first, as a hub of one process does.
 
-    It carries the secret settings to the worker: the object is the spawned process's target, so
-    `spawn` pickles it, `secrets` with it, into the pipe it starts the worker with, never into its
-    environment or arguments. The worker hands them to `serving.app` before uvicorn loads it."""
+    It hands the secret settings to the worker, but not with itself: the object is the spawned
+    process's target, which the worker reads before any of its own code runs, while an `exec`
+    has made it dumpable again (`__getstate__` leaves them out). Each worker has a channel of its
+    own instead, a pipe only it inherits: the worker first tries to make itself not dumpable,
+    then says so on the channel (`READY`), and only then does the supervisor write the secrets
+    on it (`_hand`). A worker that does not say so in `ready_seconds` gets nothing and is killed;
+    uvicorn starts another. The worker hands them to `serving.app` before uvicorn loads it
+    (hub/context/images.md, "The hub's process is not dumpable")."""
+
+    READY = b"r"
+    ready_seconds: float = 60.0
 
     def __init__(
         self, config: uvicorn.Config, sockets: list[Any], secrets: dict[str, str] | None = None
     ) -> None:
-        self.secrets = dict(secrets or {})
+        self._secrets = dict(secrets or {})
+        # The supervisor's end and the worker's; the worker's travels with the target.
+        self._handing, self._channel = multiprocessing.Pipe()
         super().__init__(config, sockets)
 
+    def __getstate__(self) -> dict[str, Any]:
+        """What `spawn` writes for the worker: no secret, not the supervisor's end."""
+        state = self.__dict__.copy()
+        state.pop("_secrets", None)
+        state.pop("_handing", None)
+        return state
+
+    def start(self) -> None:
+        super().start()
+        self._channel.close()  # the worker holds its own copy now
+        threading.Thread(target=self._hand, name=f"hand-{self.pid}", daemon=True).start()
+
+    def _hand(self) -> None:
+        """In the supervisor: the secrets, once the worker said it tried to make itself not
+        dumpable; nothing, and the worker killed, when it does not say so in time."""
+        secrets, self._secrets = self._secrets, {}
+        try:
+            if self._handing.poll(self.ready_seconds) and self._handing.recv_bytes(8) == self.READY:
+                self._handing.send_bytes(json.dumps(secrets).encode())
+                return
+            logging.getLogger(__name__).error(
+                "worker [%s] did not report ready in %ss; killed, it got no settings",
+                self.pid,
+                self.ready_seconds,
+            )
+            self.process.kill()
+        except (OSError, EOFError):  # it ended before; uvicorn starts another
+            pass
+        finally:
+            self._handing.close()
+
+    def _receive(self) -> dict[str, str]:
+        """In the worker, once it tried to make itself not dumpable: the secrets, from the
+        supervisor. A worker that gets none exits with uvicorn's start failure."""
+        try:
+            self._channel.send_bytes(self.READY)
+            secrets: dict[str, str] = json.loads(self._channel.recv_bytes())
+        except (OSError, EOFError, ValueError):
+            logging.getLogger(__name__).error("the supervisor handed this worker no settings")
+            raise SystemExit(STARTUP_FAILURE) from None
+        finally:
+            self._channel.close()
+        return secrets
+
     def target(self, sockets: list[Any] | None = None) -> None:  # pragma: no cover  in the child
-        # First: an `exec` made the worker dumpable again, and it now holds the secrets.
+        # First: an `exec` made the worker dumpable again. A refusal is logged and it serves on,
+        # as the supervisor does (`process_guard.undumpable`).
         process_guard.undumpable()
-        serving.hand_over(self.secrets)
-        self.secrets = {}
+        serving.hand_over(self._receive())
         super().target(sockets)
 
     @property

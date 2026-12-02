@@ -3,12 +3,12 @@ pod", "Several pods").
 
 With `MAITY_WORKERS` above 1, uvicorn's supervisor starts that many processes on one socket, and
 each builds its app here from the environment and the secret settings the supervisor hands it
-over the spawn pipe (`hand_over`): a spawned process inherits none of the parent's objects, and
-no secret is left in the supervisor's environment for it to inherit (`process_guard`). They share
-what they must through PostgreSQL, as replicas do, so more than one worker is refused on any
-other database (`refusal`). The connection pool of the settings is the hub's
-whole budget; each process holds its share (`per_worker`), and splits it between its sync and
-its async engine (`pool_shares`).
+on a channel of the worker's own (`hand_over`): a spawned process inherits none of the parent's
+objects, and no secret is left in the supervisor's environment for it to inherit
+(`process_guard`). They share what they must through PostgreSQL, as replicas do, so more than one
+worker is refused on any other database (`refusal`). The connection pool of the settings is the
+hub's whole budget; each process holds its share (`per_worker`), and splits it between its sync
+and its async engine (`pool_shares`).
 """
 
 from __future__ import annotations
@@ -177,27 +177,34 @@ def per_worker(settings: Settings) -> Settings:
     )
 
 
-# The secret settings the hub's supervisor handed this worker over the spawn pipe
+# The secret settings the hub's supervisor handed this worker on the worker's own channel
 # (`cli._WorkerProcess`); empty in a worker uvicorn starts on its own, which reads its environment.
 _handed: dict[str, str] = {}
+# Whether the hub's supervisor started this worker, which tried to make itself not dumpable
+# before it got them.
+_from_supervisor = False
 
 
 def hand_over(secrets: dict[str, str]) -> None:
     """In a worker of the hub's supervisor, before uvicorn loads the app: the secret settings,
     which the supervisor holds outside its environment (`process_guard.drop_secrets`)."""
+    global _from_supervisor
+    _from_supervisor = True
     _handed.clear()
     _handed.update(secrets)
 
 
 def worker_settings() -> Settings:
     """One worker's settings: its environment and what the supervisor handed it, its share of
-    the pool (`per_worker`). The secrets are dropped from both once read."""
+    the pool (`per_worker`). The secrets are dropped from both once read, also when they do not
+    make settings."""
     from maity_hub import process_guard
 
-    settings = per_worker(Settings.from_env({**os.environ, **_handed}))
-    _handed.clear()
-    process_guard.drop_secrets()  # a worker uvicorn started on its own: its own environment
-    return settings
+    try:
+        return per_worker(Settings.from_env({**os.environ, **_handed}))
+    finally:
+        _handed.clear()
+        process_guard.drop_secrets()  # a worker uvicorn started on its own: its own environment
 
 
 def app() -> FastAPI:
@@ -212,8 +219,10 @@ def app() -> FastAPI:
 
     configure_logging()
     # A spawned worker is dumpable again (the flag does not survive `exec`); the hub's own
-    # worker set it already (`cli._WorkerProcess.target`), one uvicorn started on its own not.
-    process_guard.undumpable()
+    # worker tried already (`cli._WorkerProcess.target`) and logged a refusal, one uvicorn
+    # started on its own not.
+    if not _from_supervisor:
+        process_guard.undumpable()
     try:
         settings = worker_settings()
         return create_app(settings, serving_engine(settings), started=True)

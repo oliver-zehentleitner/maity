@@ -166,29 +166,18 @@ def decode(
             check=False,
             env={},
         )
-    except subprocess.TimeoutExpired:  # run() has killed it
+    except subprocess.TimeoutExpired as expired:  # run() has killed it
+        _warn_without_no_new_privs(mode, expired.stderr)  # it wrote that line before the image
         log.warning("%s decode killed after %ss", mode, settings.avatar_decode_seconds)
         raise invalid({"body": "undecodable"}, "the image did not decode in time") from None
     finally:
         slots.release(holder)
-    # On every decode the kernel refused it, the decode's outcome aside: each is its own child,
-    # and an operator learns from it that a seccomp profile takes the flag away.
-    refused_privs = next(
-        (
-            line
-            for line in done.stderr.decode("utf-8", "replace").splitlines()
-            if line.startswith(NO_NEW_PRIVS_REFUSED)
-        ),
-        None,
-    )
-    if refused_privs is not None:
-        log.warning("%s decoder ran without no_new_privs: %s", mode, refused_privs[:200])
+    detail = _warn_without_no_new_privs(mode, done.stderr)
     if done.returncode == 0 and done.stdout:
         return done.stdout
-    detail = done.stderr.decode("utf-8", "replace").strip().splitlines()[-1:] or [""]
     if done.returncode == REFUSED:
         reason = done.stdout.decode("ascii", "replace")
-        log.info("%s refused: %s (%s)", mode, reason, detail[0][:200])
+        log.info("%s refused: %s (%s)", mode, reason, detail)
         reason = reason if reason in REASONS else "undecodable"
         raise invalid({"body": reason}, "the image was not accepted")
     # Killed by a signal (past its memory or CPU limit, or a crash) or failed otherwise:
@@ -199,9 +188,42 @@ def decode(
         mode,
         done.returncode,
         f" (signal {signal})" if signal else "",
-        detail[0][:200],
+        detail,
     )
     raise invalid({"body": "undecodable"}, "the image could not be decoded")
+
+
+# How much of the decoder's stderr is read, and how much of one line is logged.
+STDERR_READ = 4096
+LINE_LOGGED = 200
+
+
+def _printable(line: str) -> str:
+    """A line of the decoder's stderr as it may go into the log: no control character (a
+    carriage return, an escape sequence, a newline) that could forge another line, at most
+    `LINE_LOGGED` characters."""
+    return "".join(c if c.isprintable() else "?" for c in line[:LINE_LOGGED])
+
+
+def _warn_without_no_new_privs(mode: str, stderr: bytes | str | None) -> str:
+    """Log a warning when the decoder said the kernel refused it `no_new_privs`, on every
+    outcome, a timeout too: each decode is its own child, and the warning is how an operator
+    learns that a seccomp profile takes the flag away. Only the decoder's first line counts, in
+    its own form (`avatar_decode.main` writes it before it reads the image), so that what the
+    image makes the decoder write later is no such warning. Returns the last other line, the
+    detail of a refusal or a crash, printable. Reads `STDERR_READ` bytes at each end at most."""
+    if isinstance(stderr, str):
+        stderr = stderr.encode("utf-8", "replace")
+    stderr = stderr or b""
+    first, _, rest = stderr[:STDERR_READ].partition(b"\n")
+    line = first.decode("utf-8", "replace")
+    refused = line.startswith(NO_NEW_PRIVS_REFUSED + " (")
+    if refused:
+        log.warning("%s decoder ran without no_new_privs: %s", mode, _printable(line))
+    # The detail: the last line, never the refusal itself again.
+    tail = rest if refused and len(stderr) <= STDERR_READ else stderr[-STDERR_READ:]
+    lines = [text for text in tail.decode("utf-8", "replace").splitlines() if text.strip()]
+    return _printable(lines[-1].strip()) if lines else ""
 
 
 def check_rate(owner_id: str) -> None:

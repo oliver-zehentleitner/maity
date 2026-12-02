@@ -5,8 +5,8 @@ hub's process is not dumpable").
 A real supervisor (`cli._supervise`, as `maity-hub serve` runs it) in a fresh process, a secret
 setting holding a marker made at run time, two workers whose app is `probe`: it builds the
 worker's settings as `serving.app` does and reports them. A same-user process with an empty
-environment then reads every `/proc/<pid>/environ` it can, before and after a worker and the
-resource tracker are replaced."""
+environment then reads the `/proc/<pid>/environ` of that supervisor and of what descends from
+it, and of nothing else, before and after a worker and the resource tracker are replaced."""
 
 from __future__ import annotations
 
@@ -48,28 +48,45 @@ cli._supervise(config, [config.bind_socket()], secrets)
 """
 
 # A process of the hub's user, as an exploited decoder would be: an empty environment, the marker
-# on stdin (not in its own arguments). Every process whose environment it can read, and the
-# supervisor's family: its workers and its resource tracker.
+# on stdin (not in its own arguments). It reads the test's own processes only: the supervisor this
+# test started and what descends from it (its workers, its resource tracker), found from the
+# supervisor's list of children, before any of them is opened; no other process on the machine.
 SCAN = r"""
 import json, os, sys
 marker, supervisor = sys.stdin.buffer.read(), sys.argv[1]
-found, family = [], {}
-for pid in filter(str.isdigit, os.listdir("/proc")):
+
+def children(pid):
+    found = []
+    for tid in os.listdir(f"/proc/{pid}/task"):
+        try:
+            with open(f"/proc/{pid}/task/{tid}/children") as f:
+                found += f.read().split()
+        except OSError:  # the thread ended meanwhile
+            pass
+    return found
+
+def parent(pid):
+    with open(f"/proc/{pid}/stat", "rb") as f:
+        return f.read().rsplit(b")", 1)[1].split()[1].decode()
+
+family, todo = {}, [(supervisor, None)]
+while todo:
+    pid, expected = todo.pop()
     try:
-        with open(f"/proc/{pid}/stat", "rb") as f:
-            parent = f.read().rsplit(b")", 1)[1].split()[1].decode()
+        if expected is not None and parent(pid) != expected:
+            continue  # gone, and its number taken by another process: not the test's
         with open(f"/proc/{pid}/cmdline", "rb") as f:
             command = f.read().replace(b"\0", b" ").decode("utf-8", "replace")
-        with open(f"/proc/{pid}/environ", "rb") as f:
-            state = "secret" if marker in f.read() else "clean"
-    except PermissionError:
-        state = "denied"
-    except OSError:  # gone meanwhile
+        try:
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                state = "secret" if marker in f.read() else "clean"
+        except PermissionError:
+            state = "denied"
+        todo += [(child, pid) for child in children(pid)]
+    except FileNotFoundError:  # gone meanwhile
         continue
-    if state == "secret":
-        found.append(pid)
-    if parent == supervisor:
-        family[pid] = {"state": state, "tracker": "resource_tracker" in command}
+    family[pid] = {"state": state, "tracker": "resource_tracker" in command, "parent": expected}
+found = [pid for pid, p in family.items() if p["state"] == "secret"]
 print(json.dumps({"found": found, "family": family}))
 """
 
@@ -192,6 +209,7 @@ def _run(mode: str, tmp_path: Path) -> dict[str, Any]:
             "before": before,
             "after": after,
             "tracker": tracker,
+            "supervisor": process.pid,
             "answers": answers,
             "log": log,
         }
@@ -207,8 +225,13 @@ def _run(mode: str, tmp_path: Path) -> dict[str, Any]:
 
 def test_no_worker_and_no_helper_of_the_supervisor_starts_with_a_secret(tmp_path: Path) -> None:
     run = _run("guarded", tmp_path)
-    # Nowhere on the machine a readable environment holds the marker: not the tracker, not a
-    # worker, at the start and after both were replaced.
+    # The scan reached every worker of the test's supervisor, the first ones and the replacements,
+    # and the supervisor's own environment is closed to it.
+    assert set(map(str, run["first"])) <= set(run["before"]["family"]), run
+    assert set(map(str, run["replacements"])) <= set(run["after"]["family"]), run
+    assert run["before"]["family"][str(run["supervisor"])]["state"] == "denied"
+    # No readable environment of the supervisor's family holds the marker: not the tracker, not
+    # a worker, at the start and after both were replaced.
     assert run["before"]["found"] == [] and run["after"]["found"] == [], run
     assert _tracker(run["before"])[1] == "clean"
     relaunched, state = _tracker(run["after"])
