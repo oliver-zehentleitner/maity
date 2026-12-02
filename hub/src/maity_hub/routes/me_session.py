@@ -1116,7 +1116,7 @@ def patch_me(body: MePatch, request: Request, caller: AnyCaller) -> JSONResponse
             )
         assert caller.human_id is not None
         if body.handle is not None:  # a human renames themselves (§6.24)
-            alias_limit = limits.aliases(conn, settings_of(request))
+            alias_limit = limits.bounded(conn, settings_of(request), limits.ALIASES)
             done = handles.rename(conn, caller.human_id, None, body.handle, alias_limit=alias_limit)
             if done is not None:
                 handles.announce(conn, caller, caller.human_id, None, *done)
@@ -1167,7 +1167,7 @@ def patch_me(body: MePatch, request: Request, caller: AnyCaller) -> JSONResponse
         if "start_tabs" in given:
             values["start_tabs"] = start_tabs.checked(conn, caller.human_id, body.start_tabs)
         if "starred" in given:  # private: no event, no notice (§5.1 "Stars")
-            bound = limits.starred(conn, settings_of(request))
+            bound = limits.bounded(conn, settings_of(request), limits.STARRED)
             values["starred"] = stars.checked(conn, caller.human_id, body.starred, bound)
         if "experiment_notice_understood" in given:
             # §5.1, "Experiment notice": only a confirmation, and the first one is kept.

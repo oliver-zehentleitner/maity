@@ -57,7 +57,7 @@ from typing import Any
 
 from sqlalchemy import Connection, Engine, select
 
-from maity_hub import chat_gate, clock, listening
+from maity_hub import chat_gate, clock, listening, mentions
 from maity_hub import tables as t
 from maity_hub.events import emit, lock_project, transaction
 
@@ -203,6 +203,7 @@ def _rows_after(conn: Connection, stay: Any, after: int, upto: int, limit: int) 
                 e.redacted,
                 m.human_id,
                 e.payload["mentions"].label("mentions"),
+                e.audience,  # whom an `@all` reached (§8.6)
             )
             .select_from(t.event.outerjoin(t.membership, m.id == e.actor_membership))
             .where(
@@ -279,11 +280,9 @@ def _redactions_after(conn: Connection, stay: Any, after: int, upto: int, limit:
 
 
 def _mentions(row: Any, agent_id: str) -> bool:
-    """Whether the message mentions the agent or one of its instances (§8.6)."""
-    return any(
-        isinstance(mention, dict) and mention.get("member_id") == agent_id
-        for mention in row.mentions or []
-    )
+    """Whether the message mentions the agent or one of its instances (§8.6), an `@all`
+    that reached it included; a counted message is a human's, never the agent's own."""
+    return mentions.reaches(row.mentions, agent_id, row.audience, own=False)
 
 
 def _scanned(conn: Connection, stay: Any, mark: int, extend: bool = True) -> _Scan | None:

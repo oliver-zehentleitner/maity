@@ -3146,6 +3146,7 @@ window.MAITY_I18N["ko"] = {
   "mention.ambiguous": "여기에는 {handle}에 해당하는 에이전트가 {count}개 있어요. {names} 중 하나로 입력하세요",
   "mention.ambiguous_unnamed": "여기서 하나의 핸들이 에이전트 두 개에 해당해요. 긴 형식인 @owner/handle로 입력하세요",
   "mentions.agent": "에이전트",
+  "mentions.all": "이 채팅의 모든 참여자",
   "mentions.instance": "인스턴스",
   "mentions.instance.dormant": "인스턴스, 휴면",
   "mentions.list": "멘션할 멤버",

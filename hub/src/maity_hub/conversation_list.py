@@ -21,7 +21,7 @@ from typing import Any
 from sqlalchemy import Connection, String, and_, case, cast, func, insert, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
-from maity_hub import chat_gate, chat_meat_proxy, events, group_chats, outside_chat
+from maity_hub import chat_gate, chat_meat_proxy, events, group_chats, mentions, outside_chat
 from maity_hub import tables as t
 from maity_hub.access import Membership
 from maity_hub.views import principal_ids, ts
@@ -575,12 +575,13 @@ def _unread(
     unread = _counts(conn, mines, seen)
     mentioned: dict[Key, int] = {}
     for batch in _chunks(list(seen)):
-        for project_id, chat, redacted, payload in conn.execute(
+        for project_id, chat, redacted, payload, audience in conn.execute(
             select(
                 t.event.c.project_id,
                 t.event.c.conversation_id,
                 t.event.c.redacted,
                 t.event.c.payload,
+                t.event.c.audience,
             ).where(
                 t.event.c.kind == "message",
                 or_(
@@ -595,8 +596,9 @@ def _unread(
             )
         ):
             principal = mines[project_id].principal_id
-            if not redacted and any(
-                m.get("member_id") == principal for m in (payload or {}).get("mentions") or []
+            # Never the caller's own message (above): an `@all` that reached it counts (§8.6).
+            if not redacted and mentions.reaches(
+                (payload or {}).get("mentions"), principal, audience, own=False
             ):
                 mentioned[project_id, chat] = mentioned.get((project_id, chat), 0) + 1
     return unread, mentioned
@@ -651,13 +653,17 @@ def _participations(conn: Connection, mines: Sequence[Any]) -> dict[Key, int]:
 
 
 def _may_name(principals: set[str]) -> Any:
-    """A payload whose text has a `member_id` and one of the principals' ids: a superset of
-    the messages that mention one (the exact test is on the rows read). The id alone would
-    not do, a chat message names its addressee in `to`."""
+    """A payload whose text has a `member_id` and one of the principals' ids, or an `@all`
+    entry's `"all"` (§8.6): a superset of the messages that mention one (the exact test is
+    on the rows read). The id alone would not do, a chat message names its addressee in
+    `to`."""
     text = cast(t.event.c.payload, String)
     return and_(
         text.contains("member_id", autoescape=True),
-        or_(*(text.contains(p, autoescape=True) for p in sorted(principals))),
+        or_(
+            text.contains(f'"{mentions.ALL}"', autoescape=True),
+            *(text.contains(p, autoescape=True) for p in sorted(principals)),
+        ),
     )
 
 

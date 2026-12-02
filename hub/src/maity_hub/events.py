@@ -609,6 +609,12 @@ def notification_recipients(
         and isinstance(m.get("member_id"), str)
         and m["member_id"].startswith(_HUMAN)
     }
+    from maity_hub import mentions  # mentions counts its pings through this module
+
+    if mentions.has_all(payload.get("mentions")):
+        # `@all` in a group chat mentions every human participant (§8.6); the writer's own
+        # row is left out where the items are read, as for every message of its own.
+        mention |= chat
     return [
         {"human_id": human_id, "chat": human_id in chat, "mention": human_id in mention}
         for human_id in sorted(chat | mention)
@@ -1195,6 +1201,7 @@ def read(
     only when it mentions `principal` and lies in that window; any other is passed over
     and does not count against `limit`. `carried`: a bridge's read for the agent
     (`readable_by`)."""
+    from maity_hub import mentions  # mentions counts its pings through this module
 
     def wanted(row: Any, hidden: frozenset[str]) -> bool:
         if (
@@ -1208,7 +1215,9 @@ def read(
             mentioned = (row.payload or {}).get("mentions") or []
             if window is None or row.seq <= window:
                 return False
-            if not any(m.get("member_id") == principal for m in mentioned):
+            # An `@all` mentions every participant it reached, the writer not (§8.6).
+            own = row.actor_membership == getattr(membership, "id", None)
+            if not mentions.reaches(mentioned, principal, row.audience, own=own):
                 return False
         return readable_by(row, membership, principal, hidden, carried=carried)
 
@@ -1455,6 +1464,19 @@ def wakes(
         resolved = instance is not None and f"instance:{principal}#{instance}" in (
             row.audience or []
         )
+        from maity_hub import mentions  # mentions counts its pings through this module
+
+        if (
+            row.kind == "message"
+            and row.actor_membership != membership.id
+            and getattr(membership, "trust", None) != OUTSIDE  # in no group chat (§2.3)
+            and mentions.has_all(mentioned)
+            and f"member:{principal}" in (row.audience or [])
+        ):
+            # `@all` (§8.6) wakes each participant it reached as a mention of the agent
+            # would, not of an instance: the writer's team not, a waiting agent's token
+            # being `waiting:` (§9.6); a dormant instance returned above.
+            return True
         return row.kind == "message" and any(
             m.get("member_id") == principal
             and (

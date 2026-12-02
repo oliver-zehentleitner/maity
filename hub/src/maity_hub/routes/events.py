@@ -47,6 +47,7 @@ from maity_hub.deps import AnyCaller, EventsCaller, engine_of, settings_of, wait
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
 from maity_hub.models import Strict, Written, markdown
 from maity_hub.namespace import ProjectRoute
+from maity_hub.scopes import OUTSIDE
 from maity_hub.views import event_views
 
 router = APIRouter(route_class=ProjectRoute)
@@ -840,9 +841,22 @@ def post_message(
         # each participant mentioned but the writer counts one ping (§8.6).
         inside = {group_chats.principal(s) for s in current if not s.waiting}  # §9.6
         mentioned = mentions.resolve(
-            conn, mine.project.id, body.body, "body", reader=mine, among=inside
+            conn, mine.project.id, body.body, "body", reader=mine, among=inside, groups=True
         )
-        mentions.charge(conn, mine.id, len([m for m in mentions.members(mentioned) if m != me]))
+        charged = set(mentions.members(mentioned))
+        if mentions.has_all(mentioned):
+            # `@all` reaches every participant but the writer, a waiting agent (§9.6) and an
+            # agent with trust `outside`, which takes part in no group chat (§2.3): one ping
+            # each, together with the names the text gives, the write charged whole (§8.6).
+            # Names resolve among the non-waiting participants only, so the union with the
+            # names is this one eligible set: an outside agent named beside `@all` is not
+            # charged either (§8.6 "Rate"; review A3104).
+            charged = {
+                group_chats.principal(s)
+                for s in current
+                if not s.waiting and not (s.agent_id and s.trust == OUTSIDE)
+            }
+        mentions.charge(conn, mine.id, len(charged - {me}))
         # An instance mention wakes the instance it comes down to, a successor when the one
         # named was replaced (§8.2, §8.6): `events.wakes` reads that token, not the written id.
         audience = list(

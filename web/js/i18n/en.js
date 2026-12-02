@@ -3216,6 +3216,7 @@ window.MAITY_I18N["en"] = {
   "mention.ambiguous": "{handle} is {count} agents here: write {names}",
   "mention.ambiguous_unnamed": "a handle here is two agents: write its long form, @owner/handle",
   "mentions.agent": "agent",
+  "mentions.all": "everyone in this chat",
   "mentions.instance": "instance",
   "mentions.instance.dormant": "instance, dormant",
   "mentions.list": "Members to mention",

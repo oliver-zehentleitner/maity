@@ -27,20 +27,18 @@ UNLIMITED = ceilings.UNLIMITED
 # member bring an agent, but a claim limit and an instance limit start at 1.
 LOWEST = {"max_placements": 0, "member_agents_max": 0, "max_open_claims": 1, "max_instances": 1}
 ACCOUNT_VALUES = ("max_agents_per_human", "max_orgs_per_human", "max_projects_per_owner")
+# The four values up to the hub's bound, the storage and account values in the instance's own
+# ranges (`limits.RANGES`).
 RANGES: dict[str, tuple[int, int]] = {
     **{name: (LOWEST[name], ceilings.BOUND) for name in ceilings.VALUES},
-    limits.PROJECT_STORAGE: (1024**2, 1024**5),
-    **{name: (1, 10000) for name in ACCOUNT_VALUES},
+    **{name: limits.RANGES[name] for name in (limits.PROJECT_STORAGE, *ACCOUNT_VALUES)},
 }
 ON_PROJECT = (*ceilings.VALUES, limits.PROJECT_STORAGE)
 ON_ACCOUNT = (*ceilings.VALUES, *ACCOUNT_VALUES)
 
 
 def _valid(name: str, value: object) -> bool:
-    if value == UNLIMITED:
-        return True
-    low, high = RANGES[name]
-    return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+    return value == UNLIMITED or limits.in_range(value, *RANGES[name])
 
 
 def _lock(conn: Connection, *, project_id: str | None, human_id: str | None) -> None:
@@ -83,10 +81,9 @@ def patch(
     if errors:
         raise invalid(errors)
     _lock(conn, project_id=project_id, human_id=human_id)
-    lo = t.limit_override.c
-    target = lo.project_id == project_id if project_id is not None else lo.human_id == human_id
+    target = ceilings.on(project_id=project_id, human_id=human_id)
     for name, value in body.items():
-        conn.execute(delete(t.limit_override).where(target, lo.name == name))
+        conn.execute(delete(t.limit_override).where(target, t.limit_override.c.name == name))
         if value is None:
             continue
         conn.execute(
@@ -101,25 +98,24 @@ def patch(
         )
 
 
-def _rows(conn: Connection, *, project_id: str | None, human_id: str | None) -> dict[str, Any]:
-    lo = t.limit_override.c
-    target = lo.project_id == project_id if project_id is not None else lo.human_id == human_id
-    return {row.name: row for row in conn.execute(select(t.limit_override).where(target))}
+def _handles(conn: Connection, rows: dict[str, Any]) -> dict[str, str | None]:
+    """The handles of the humans who set `rows`, in one statement."""
+    ids = {row.updated_by for row in rows.values() if row.updated_by is not None}
+    if not ids:
+        return {}
+    found = conn.execute(select(t.human.c.id, t.human.c.handle).where(t.human.c.id.in_(ids)))
+    return {row.id: row.handle for row in found}
 
 
-def _by(conn: Connection, human_id: str | None) -> dict[str, Any] | None:
-    if human_id is None:
-        return None
-    handle = conn.execute(select(t.human.c.handle).where(t.human.c.id == human_id)).scalar()
-    return {"kind": "human", "id": human_id, "handle": handle}
-
-
-def _field(conn: Connection, row: Any, value: object, source: str) -> dict[str, Any]:
+def _field(handles: dict[str, str | None], row: Any, value: object, source: str) -> dict[str, Any]:
+    by = None
+    if row is not None and row.updated_by is not None:
+        by = {"kind": "human", "id": row.updated_by, "handle": handles.get(row.updated_by)}
     return {
         "override": None if row is None else row.value,
         "value": value,
         "source": source,
-        "updated_by": None if row is None else _by(conn, row.updated_by),
+        "updated_by": by,
         "updated_at": None if row is None else ts(row.updated_at),
     }
 
@@ -127,41 +123,39 @@ def _field(conn: Connection, row: Any, value: object, source: str) -> dict[str, 
 def project_view(conn: Connection, hub: Settings, project: Any) -> dict[str, Any]:
     """`GET /admin/projects/{owner}/{slug}/limits`: each field as `{override, value, source,
     updated_by, updated_at}`. `max_instances` has no single account here: its value is the
-    project override's or the default ceiling."""
-    rows = _rows(conn, project_id=project.id, human_id=None)
+    project override's or the default ceiling. The ceilings come from the project's rows and
+    the project owner's account rows, each read once (`ceilings.of_rows`)."""
+    rows = ceilings.overrides(conn, project_id=project.id)
+    owner = ceilings.account_of(project, "max_placements", None)  # the project owner's account
+    on_account = {} if owner is None else ceilings.overrides(conn, human_id=owner)
+    handles = _handles(conn, rows)
     view: dict[str, Any] = {}
     for name in ceilings.VALUES:
-        if name == "max_instances" and name not in rows:
-            cap = ceilings.Ceiling(ceilings.DEFAULT_CEILINGS[name], "default")
-        else:
-            cap = ceilings.ceiling(conn, name, project)
-        view[name] = _field(conn, rows.get(name), cap.value, cap.source)
+        cap = ceilings.of_rows(name, rows, {} if name == "max_instances" else on_account)
+        view[name] = _field(handles, rows.get(name), cap.value, cap.source)
     storage = rows.get(limits.PROJECT_STORAGE)
     if storage is not None:
-        view[limits.PROJECT_STORAGE] = _field(conn, storage, storage.value, "project_override")
+        view[limits.PROJECT_STORAGE] = _field(handles, storage, storage.value, "project_override")
     else:
         value, source = limits.resolve(conn, hub)[limits.PROJECT_STORAGE]
-        view[limits.PROJECT_STORAGE] = _field(conn, None, value, source)
+        view[limits.PROJECT_STORAGE] = _field(handles, None, value, source)
     return view
 
 
 def account_view(conn: Connection, hub: Settings, human_id: str) -> dict[str, Any]:
     """`GET /admin/users/{id}/limits`: the same fields for one account."""
-    rows = _rows(conn, project_id=None, human_id=human_id)
+    rows = ceilings.overrides(conn, human_id=human_id)
+    handles = _handles(conn, rows)
     view: dict[str, Any] = {}
     for name in ceilings.VALUES:
-        row = rows.get(name)
-        if row is None:
-            view[name] = _field(conn, None, ceilings.DEFAULT_CEILINGS[name], "default")
-        else:
-            value = ceilings.BOUND if row.value == UNLIMITED else row.value
-            view[name] = _field(conn, row, value, "account_override")
+        cap = ceilings.of_rows(name, {}, rows)
+        view[name] = _field(handles, rows.get(name), cap.value, cap.source)
     instance = limits.resolve(conn, hub)
     for name in ACCOUNT_VALUES:
         row = rows.get(name)
         if row is None:
             value, source = instance[name]
-            view[name] = _field(conn, None, value, source)
+            view[name] = _field(handles, None, value, source)
         else:
-            view[name] = _field(conn, row, row.value, "account_override")
+            view[name] = _field(handles, row, row.value, "account_override")
     return view

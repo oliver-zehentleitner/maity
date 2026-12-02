@@ -890,6 +890,7 @@ def _resolve(conn: Any, chat_id: str, text: str) -> list[dict[str, Any]]:
                 "handle": named["handle"],
                 "name": named.get("name"),
                 "instance": candidate.instance,
+                "group": None,  # `@all` stays text in a cross-project chat (§9.5)
                 "field": "body",
                 "offset": candidate.offset,
                 "length": candidate.length,

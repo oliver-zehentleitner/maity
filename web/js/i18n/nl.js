@@ -3216,6 +3216,7 @@ window.MAITY_I18N["nl"] = {
   "mention.ambiguous": "{handle} zijn hier {count} agents: schrijf {names}",
   "mention.ambiguous_unnamed": "een handle zijn hier twee agents: schrijf de lange vorm, @owner/handle",
   "mentions.agent": "agent",
+  "mentions.all": "iedereen in deze chat",
   "mentions.instance": "instantie",
   "mentions.instance.dormant": "instantie, slapend",
   "mentions.list": "Leden om te noemen",
