@@ -3140,8 +3140,8 @@
     "text": "023ed86f5f6c563a"
   },
   "cards.refused.outside_claim_requests_open_max": {
-    "en": "c74c00803e6106dd",
-    "text": "a0c11ae76b6df1c0"
+    "en": "dc66eff6fb38f6e0",
+    "text": "f02f32ad1ad7cb6a"
   },
   "cards.refused.outside_trust": {
     "en": "8b0aad0293d43b82",
@@ -19188,8 +19188,8 @@
     "text": "629134ba5933887c"
   },
   "settings.outside_claim_requests_open_max.hint": {
-    "en": "2c1ffe086de33ec4",
-    "text": "46886411504ea3e4"
+    "en": "88a21eaecf47efa2",
+    "text": "c373e0a9245d1a83"
   },
   "settings.outside_claim_requests_open_max.label": {
     "en": "2dab20167e52242c",
