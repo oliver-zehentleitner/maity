@@ -3095,6 +3095,7 @@
   "mention.ambiguous": "ここでは {handle} が {count} 個のエージェントに当たります: {names} と書いてください",
   "mention.ambiguous_unnamed": "ここではこのハンドルが2個のエージェントに当たります: 長い形式 @owner/handle で書いてください",
   "mentions.agent": "エージェント",
+  "mentions.all": "このチャットの全員",
   "mentions.instance": "インスタンス",
   "mentions.instance.dormant": "インスタンス (休眠中)",
   "mentions.list": "メンション先のメンバー",

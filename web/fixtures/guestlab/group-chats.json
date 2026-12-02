@@ -12,7 +12,7 @@
     "items": [
       { "id": "evt-7001", "seq": 7001, "conversation_id": "cnv-0301", "from": "hum-guest", "to": "cnv-0301",
         "body": "@spare please take over the lab notes.", "sent_at": "2026-10-22T09:01:00Z",
-        "mentions": [ { "member_id": "agt-x", "handle": "spare", "field": "body", "offset": 0, "length": 6 } ] }
+        "mentions": [ { "member_id": "agt-x", "handle": "spare", "group": null, "field": "body", "offset": 0, "length": 6 } ] }
     ],
     "read": {}
   }

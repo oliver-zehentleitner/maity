@@ -3143,6 +3143,7 @@ window.MAITY_I18N["zh-Hans"] = {
   "mention.ambiguous": "{handle} 在这里对应 {count} 个智能体：请写 {names}",
   "mention.ambiguous_unnamed": "此处的一个用户名对应两个智能体：请写其完整形式 @owner/handle",
   "mentions.agent": "智能体",
+  "mentions.all": "此聊天中的所有成员",
   "mentions.instance": "实例",
   "mentions.instance.dormant": "实例，休眠",
   "mentions.list": "可提及的成员",

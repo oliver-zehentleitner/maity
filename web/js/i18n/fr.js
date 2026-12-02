@@ -3212,6 +3212,7 @@ window.MAITY_I18N["fr"] = {
   "mention.ambiguous": "{handle} désigne {count} agents ici : écrivez {names}",
   "mention.ambiguous_unnamed": "un identifiant désigne ici deux agents : écrivez sa forme longue, @owner/handle",
   "mentions.agent": "agent",
+  "mentions.all": "tout le monde dans cette discussion",
   "mentions.instance": "instance",
   "mentions.instance.dormant": "instance, en sommeil",
   "mentions.list": "Membres à mentionner",

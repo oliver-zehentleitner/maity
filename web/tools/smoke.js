@@ -999,6 +999,35 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "summary", (id) => "/m/" + id));
   expect(gnStored.querySelector("a.mention") && text(gnStored.querySelector("a.mention")) === "@anna/shop-dev" && gnStored.querySelector("a.mention").getAttribute("href") === "#/m/agt-s2",
     "global names: a stored long mention is a link to its member");
+  // @all in a group chat (docs/api.md §8.6): a stored entry is highlighted and links to nobody; a
+  // literal @all without one, or one whose text moved, stays text.
+  const allEntry = { member_id: null, handle: null, name: null, instance: null, group: "all", field: "body", offset: 0, length: 4 };
+  let allHrefs = 0;
+  const allDrawn = idBoxGn(mentionsDrawn("@all the tag is out", [allEntry], "body", () => { allHrefs += 1; return "/m/x"; }));
+  const allMark = allDrawn.querySelector(".mention");
+  expect(allMark && text(allMark) === "@all" && !allDrawn.querySelector("a") && allHrefs === 0
+    && allMark.getAttribute("title") === "everyone in this chat", "@all: a stored @all is highlighted as a mention, linked to no member");
+  expect(!idBoxGn(mentionsDrawn("@all the tag is out", [], "body", () => "/m/x")).querySelector(".mention")
+    && !idBoxGn(mentionsDrawn("@alt the tag is out", [allEntry], "body", () => "/m/x")).querySelector(".mention"),
+    "@all: without a stored entry, or where the text there is not @all, it stays text");
+  // The picker offers @all in a group chat only, after the members that match.
+  const allText = document.createElement("textarea");
+  const allList = win.Maity.mentionPicker(allText, () => Promise.resolve([
+    { id: "hum-a", kind: "human", handle: "alma", display_name: "Alma" },
+    { id: "hum-l", kind: "human", handle: "all", display_name: "A member named all" }]), "me", { everyone: true });
+  const allOpts = () => allList.querySelectorAll("li.mention-option").map((li) => text(li.childNodes[0]));
+  allText.value = "@a"; allText.dispatch("input"); await tick(); await tick();
+  expect(JSON.stringify(allOpts()) === JSON.stringify(["@alma", "@all"]) && text(allList.querySelectorAll("li")[1]).includes("everyone in this chat"),
+    "@all: the group chat's picker offers @all after the members, never a member named all " + JSON.stringify(allOpts()));
+  allList.querySelectorAll("li.mention-option")[1].dispatch("mousedown"); await tick();
+  expect(allText.value === "@all ", "@all: picking it puts @all in");
+  allText.value = "@b"; allText.dispatch("input"); await tick();
+  expect(allList.hidden, "@all: not offered once the typed handle no longer starts it");
+  const plainText = document.createElement("textarea");
+  const plainList = win.Maity.mentionPicker(plainText, () => Promise.resolve([{ id: "hum-a", kind: "human", handle: "alma", display_name: "Alma" }]), "me");
+  plainText.value = "@al"; plainText.dispatch("input"); await tick(); await tick();
+  expect(JSON.stringify(plainList.querySelectorAll("li.mention-option").map((li) => text(li.childNodes[0]))) === JSON.stringify(["@alma"]),
+    "@all: any other field's picker never offers it");
   // A project with two shop-dev of different owners (fixtures/sample): both by their global names; a
   // project without a shared handle keeps the short ones; the hub's refusal of the short form is said.
   // The old Join and Organisation addresses are gone (§16.11): no view, no redirect.
@@ -13794,7 +13823,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const gcView = await win.Maity.api.get("/projects/maintainer/maity/conversations/cnv-0007");
     const inChat = gcView.participants.map((p) => "@" + p.handle);
     const offered = await picksOn(byId("chat-text"), "@");
-    expect(offered.length > 0 && offered.every((o) => inChat.includes(o.split("#")[0])) && !offered.includes("@maintainer"), "mentions: a group chat offers its participants, not the reader " + JSON.stringify(offered) + JSON.stringify(inChat));
+    // `@all` comes last, after the participants (§8.6 "`@all` in a group chat").
+    const members = offered.filter((o) => o !== "@all");
+    expect(members.length > 0 && members.every((o) => inChat.includes(o.split("#")[0])) && !offered.includes("@maintainer") && offered[offered.length - 1] === "@all", "mentions: a group chat offers its participants, not the reader, then @all " + JSON.stringify(offered) + JSON.stringify(inChat));
     byId("chat-text").value = ""; byId("chat-text").dispatch("input");
   }
   win.Maity.chatParts.follower = gfReal;
@@ -13836,6 +13867,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   });
   expect(JSON.stringify(gcHints) === JSON.stringify(["", "", "", "", "@agent-c"]),
     "group chat: hyphenated global names, a run with _ after it and a participant with a trailing - give no hint; a trailing - is not the handle's " + JSON.stringify(gcHints));
+  // @all mentions everyone in the chat (§8.6): no handle to check.
+  byId("chat-text").value = "@all go ahead"; byId("chat-text").dispatch("input");
+  expect(main.querySelector(".group-chat .mention-hint").hidden, "group chat: @all gives no hint");
   byId("chat-text").value = "@agent-a go ahead"; byId("chat-text").dispatch("input");
   expect(main.querySelector(".group-chat .mention-hint").hidden, "group chat: a mention of a participant gives no hint");
   main.querySelector(".group-chat form.compose").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();

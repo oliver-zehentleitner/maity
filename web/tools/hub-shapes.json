@@ -601,6 +601,7 @@
        "array": {
         "object": {
          "field": "string",
+         "group": "null",
          "handle": "string",
          "instance": "null",
          "length": "number",
@@ -1064,6 +1065,7 @@
        "array": {
         "object": {
          "field": "string",
+         "group": "null",
          "handle": "string",
          "instance": "null",
          "length": "number",
@@ -1154,6 +1156,7 @@
     "array": {
      "object": {
       "field": "string",
+      "group": "null",
       "handle": "string",
       "instance": "null",
       "length": "number",
@@ -1260,6 +1263,7 @@
        "array": {
         "object": {
          "field": "string",
+         "group": "null",
          "handle": "string",
          "instance": "null",
          "length": "number",
@@ -1334,6 +1338,7 @@
        "array": {
         "object": {
          "field": "string",
+         "group": "null",
          "handle": "string",
          "instance": "null",
          "length": "number",

@@ -2178,7 +2178,8 @@ window.Maity = window.Maity || {};
           participants: g.participants.map((x) => withMeat(m[1], g.id, { member_id: x.member_id, kind: x.kind, handle: x.handle }, path)),
           last_message_at: last ? last.sent_at : null, last_message: preview(last),
           unread: g.access === "observer" ? null : theirs.length,
-          mentions_unread: g.access === "observer" ? null : theirs.filter((x) => (x.mentions || []).some((mm) => mm.member_id === me().member.id)).length,
+          // An @all reached every participant but its writer (§8.6); `theirs` holds no own message.
+          mentions_unread: g.access === "observer" ? null : theirs.filter((x) => (x.mentions || []).some((mm) => mm.member_id === me().member.id || mm.group === "all")).length,
         });
       });
     const at = (c) => c.last_message_at || c.created_at || c.joined_at || "";
@@ -6938,7 +6939,15 @@ window.Maity = window.Maity || {};
       const last = Math.max(5000, ...Object.values(groupChats(m[1])).flatMap((x) => x.items.map((y) => y.seq)),
         ...Object.values(file(m[1], "conversations.json", path)).flatMap((x) => x.items.map((y) => y.seq)));
       if ((!body.body || !String(body.body).trim()) && !(body.attachments || []).length) fail(400, "invalid", "the message is empty", path, { fields: { body: "missing" } });
-      const msg = { id: "evt-" + (last + 1), seq: last + 1, conversation_id: m[2], from: me().member.id, to: m[2], body: body.body || "", sent_at: nowIso(), mentions: [],
+      // §8.6: of the mentions the fixture resolves @all alone, a group chat's group word: one
+      // entry per occurrence outside code, `group: "all"` and no member.
+      const said = String(body.body || "");
+      const code = M.mentionCode ? M.mentionCode(said) : [];
+      const everyone = [...said.matchAll(/(^|[^A-Za-z0-9_.@/+-])@all(?![A-Za-z0-9_/#-])/g)]
+        .map((x) => x.index + x[1].length)
+        .filter((at) => !code.some(([a, b]) => at >= a && at < b))
+        .map((at) => ({ member_id: null, handle: null, name: null, instance: null, group: "all", field: "body", offset: Array.from(said.slice(0, at)).length, length: 4 }));
+      const msg = { id: "evt-" + (last + 1), seq: last + 1, conversation_id: m[2], from: me().member.id, to: m[2], body: body.body || "", sent_at: nowIso(), mentions: everyone,
         attachments: bindAttachments(m[1], body.attachments, last + 1, path) };
       c.items.push(msg);
       c.read[me().member.id] = msg.seq;

@@ -930,14 +930,14 @@ current verdict on the message spares a client from replaying it.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the maintainer's decision by request `req-yvhkmrah6332`, option "yes, but without the limit", as quoted on the card tsk-n0x226d34y7f (`@all` only in group chats, every participant notified once, humans and agents, shown as a mention; no member cap; an agent waiting under the agent firewall gets nothing; direct chats and `@here`, `@everyone` stay text; the rate limit must not become a way around itself, to be settled in the contract step); the rate rule, the stored shape and the rooms besides direct chats where `@all` stays text are this contract's reading, `docs/api.md` §8.6 and §9.2, 2026-11-28, until the contract review approves them
+**Source:** the maintainer's decision by request `req-yvhkmrah6332`, option "yes, but without the limit", as quoted on the card tsk-n0x226d34y7f (`@all` only in group chats, every participant notified once, humans and agents, shown as a mention; no member cap; an agent waiting under the agent firewall gets nothing; direct chats and `@here`, `@everyone` stay text; the rate limit must not become a way around itself, to be settled in the contract step); the rate rule, the stored shape and the rooms besides direct chats where `@all` stays text are this contract's reading, `docs/api.md` §8.6 and §9.2, 2026-11-28, approved in the contract review and merged as #2261; built in the hub and the dashboard on the same card, 2026-12-02
 **Revisit when:** the participant cap of a group chat (§1.7, 12) rises above 31, so that one `@all` no longer fits a writer's empty window; people ask for `@all` in cross-project group chats or anywhere else; or `@all` wakes agents so often that it costs more than naming them did
 **See:** messages.md#mentions-are-resolved-by-the-hub-at-write-time-a-requests-mention-links-but-never-pings-a-chats-is-not-resolved — f0420440-3572-4771-a358-dc47fea0a707 — as of 2026-11-28
 **See:** chat.md#group-chats-beside-the-private-agent-chat-created-by-humans-waking-agents-only-by-mention — c1af6c8f-9d69-4afe-b233-fa8f437faaa6 — as of 2026-11-28
 
 Until now no group word was a mention (f0420440), and reaching everyone
 worked only with `to: all` on a work message. In a group chat, `@all`
-(not built yet) mentions every current participant other than the
+mentions every current participant other than the
 writer, each once, humans and agents alike: each agent is woken as
 by a mention of it, each human gets one `mention` notification, and
 the dashboard shows it highlighted. It is not held to the ten
@@ -960,12 +960,26 @@ window the writer has not used. Each occurrence is stored as one
 `mentions` entry with `group: "all"` and no member; every member entry
 gains `group: null`.
 
+As built, whom an `@all` reached is read where it counts, never stored:
+the writer charges the union of the members named and every participant
+that is neither waiting nor an agent with trust `outside`
+(`routes/events.py`), and each reader that asks "does this message
+mention me" (the wake, the resume packet, `mentions_unread`, the unread
+nudge, the `mention` notification) takes an `@all` as a mention of a
+principal whose `member:` token is in the message's audience and who did
+not write it (`mentions.reaches`). The audience already is the
+participants at write time with a waiting agent as `waiting:`, so this
+needs no new column and no migration; an agent with trust `outside`
+reads no group chat event at all, and the wake leaves it out besides.
+The SQL prefilter of `mentions_unread` lets a payload with `"all"`
+through to that exact test.
+
 Evidence is split. What `@all` reaches, the missing member cap, the
 waiting agent and the direct chat are the maintainer's decision
 (confirmed through the card's quote; the request itself is readable to
 humans only). The rate rule, the stored shape, and the cross-project
 group chat and jour fixe thread as places where it stays text are this
-contract's reading, not yet approved. Leaving out an agent with trust
+contract's reading, approved in its review (#2261). Leaving out an agent with trust
 `outside`, and its still counting toward the cap, is the lead's ruling
 as arbiter (2026-11-29).
 

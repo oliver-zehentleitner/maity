@@ -59,7 +59,7 @@ MESSAGE = {
     "redacted",
     "redaction",
 }
-MENTION = {"member_id", "handle", "name", "instance", "field", "offset", "length"}
+MENTION = {"member_id", "handle", "name", "instance", "group", "field", "offset", "length"}
 PREVIEW = {"seq", "from", "body", "sent_at", "redacted"}
 STAY = {"conversation_id", "member_id", "joined_at", "left_at", "by", "reason"}
 

@@ -62,8 +62,11 @@ window.Maity = window.Maity || {};
 
   // Attaches the picker to a textarea; loadMembers() answers the project's
   // members once, when the first @ is typed. selfId is left out.
+  // opts.everyone: a project group chat's field, where @all mentions every
+  // participant (§8.6, "@all in a group chat"); the picker offers it there,
+  // and nowhere else, after the members that match.
   M.mentionPicker = function (textarea, loadMembers, selfId, opts) {
-    const { allowed, onPick } = opts || {};
+    const { allowed, onPick, everyone } = opts || {};
     serial += 1;
     const listId = "mention-list-" + serial;
     const list = h("ul", { class: "mention-list", id: listId, role: "listbox", "aria-label": M.t("mentions.list"), hidden: true });
@@ -85,7 +88,7 @@ window.Maity = window.Maity || {};
       textarea.removeAttribute("aria-activedescendant");
     }
 
-    // An option: a member, or one of an agent's instances ({m, inst}).
+    // An option: a member, one of an agent's instances ({m, inst}), or @all ({all: true}).
     function pick(option) {
       const at = caret();
       const before = textarea.value.slice(0, at);
@@ -93,7 +96,7 @@ window.Maity = window.Maity || {};
       if (!typed) { close(); return; }
       const start = at - (typed[0].length - typed[1].length);
       // The long form where the short one is two agents' (§8.6), then the instance's #id.
-      const said = M.dom.handleIn(members, option.m) + (option.inst ? "#" + option.inst.id : "");
+      const said = option.all ? "all" : M.dom.handleIn(members, option.m) + (option.inst ? "#" + option.inst.id : "");
       textarea.value = textarea.value.slice(0, start) + "@" + said + " " + textarea.value.slice(at);
       const next = start + said.length + 2;
       if (textarea.setSelectionRange) textarea.setSelectionRange(next, next);
@@ -108,14 +111,19 @@ window.Maity = window.Maity || {};
       shown.forEach((option, i) => {
         const { m, inst } = option;
         const id = listId + "-" + i;
-        append(list, h("li", {
+        const attrs = {
           id,
           role: "option",
           class: "mention-option" + (i === active ? " active" : ""),
           "aria-selected": i === active ? "true" : "false",
           // mousedown, not click: the textarea keeps its focus and caret.
           onmousedown: (e) => { e.preventDefault(); pick(option); },
-        }, h("span", { class: "mention-handle" }, "@" + M.dom.handleIn(members, m) + (inst ? "#" + inst.id : "")), " ",
+        };
+        if (option.all) {
+          append(list, h("li", attrs, h("span", { class: "mention-handle" }, "@all"), " ", h("span", { class: "muted" }, M.t("mentions.all"))));
+          return;
+        }
+        append(list, h("li", attrs, h("span", { class: "mention-handle" }, "@" + M.dom.handleIn(members, m) + (inst ? "#" + inst.id : "")), " ",
         h("span", { class: "muted" }, inst
           ? [m.display_name, inst.dormant ? M.t("mentions.instance.dormant") : M.t("mentions.instance")].join(" · ")
           : m.display_name + (m.kind === "agent" ? " · " + M.t("mentions.agent") : ""))));
@@ -153,20 +161,24 @@ window.Maity = window.Maity || {};
       const q = typed[2];
       const iq = typed[3];
       // With a "/" typed the long form is matched; before it, the handle.
-      const matching = members.filter((m) => m.id !== selfId && (!allowed || allowed(m)) && (q.includes("/") ? M.dom.handleIn(members, m).startsWith(q) : m.handle.startsWith(q)));
+      // Where @all is the group word, a member whose handle is "all" is reached by it, never named (§8.6).
+      const matching = members.filter((m) => m.id !== selfId && (!allowed || allowed(m)) && (q.includes("/") ? M.dom.handleIn(members, m).startsWith(q) : m.handle.startsWith(q))
+        && !(everyone && M.dom.handleIn(members, m) === "all"));
       // An agent's instances follow it, those not revoked; with a "#" typed only
       // the instances of the agent named in full, by the id typed so far.
       const instancesOf = (m) => (m.kind === "agent" ? (m.instances || []).filter((i) => !i.revoked_at && typeof i.id === "string") : []);
       if (iq === undefined) {
+        // @all keeps one slot where it is offered and what is typed starts it.
+        const all = everyone && !q.includes("/") && "all".startsWith(q) ? [{ all: true }] : [];
         // The members come first, as many as fit; instances only fill the slots
         // left, each after its agent, so a short @ still shows every member it did.
-        const base = matching.slice(0, SHOWN);
-        let room = SHOWN - base.length;
+        const base = matching.slice(0, SHOWN - all.length);
+        let room = SHOWN - all.length - base.length;
         shown = [].concat(...base.map((m) => {
           const extra = room > 0 ? instancesOf(m).slice(0, room) : [];
           room -= extra.length;
           return [{ m }].concat(extra.map((inst) => ({ m, inst })));
-        }));
+        })).concat(all);
       } else {
         shown = [].concat(...matching.filter((m) => M.dom.handleIn(members, m) === q || m.handle === q)
           .map((m) => instancesOf(m).filter((i) => i.id.startsWith(iq)).map((inst) => ({ m, inst })))).slice(0, SHOWN);
