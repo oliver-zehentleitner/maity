@@ -769,3 +769,37 @@ keeps the list in one place for both targets.
 - A second, sdist-only `force-include` table in `pyproject.toml`: the
   wheel's table would still name `../` paths, which the unpacked sdist
   does not have.
+
+## The kind smoke's PostgreSQL is ready only over TCP, and the smoke waits until psql reaches its socket
+
+**Id:** e4784670-e8f7-4fb5-8fe1-343273a775d2
+**Type:** workaround
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-gwf46fr5kj8p; CI's `helm` job on PR #2341 (run 46759512259, 2026-12-01 22:58Z): the rollout done at 22:58:23.83 and the first `psql` failing at 22:58:24.02 with "connection to server on socket … failed: No such file or directory"; `deploy/helm/kind-smoke.sh`
+**Revisit when:** the postgres image's entrypoint stops running a socket-only server for its init, or the smoke runs PostgreSQL some other way (a chart, an operator)
+**See:** packaging.md#the-chart-pulls-by-digest-by-default-a-tag-is-an-explicit-opt-in — b62d9e4a-3c17-4a8f-9e50-d4a1f7c28b93 — as of 2026-12-02
+
+The smoke's PostgreSQL Deployment is ready when `pg_isready -h 127.0.0.1`
+answers, over TCP. After the rollout, the smoke runs `psql -c 'SELECT 1'`
+in the pod over the socket, at most 30 times 2 s apart, before its first
+real `psql`; on timeout it says so and prints the pod's last 40 log lines.
+
+**Reason:** the postgres image's entrypoint first runs a temporary server
+for its init that listens on the socket only, then stops it and starts
+the real one. A readiness probe over the socket can pass against the
+temporary server, and the next `psql` lands in the gap, with no socket.
+The temporary server never listens on TCP, so a TCP probe is ready only
+for the real server. That this is the cause is inferred from the timing
+and the error, not seen in a log of the failing run. The loop guards the
+same `psql` path the roles use, so a cause other than the init restart
+still waits instead of failing the job.
+
+**Rejected alternatives:**
+- A fixed `sleep` after the rollout: either too short on a slow runner or
+  wasted on a fast one.
+- The bounded loop alone, with the socket probe kept: the rollout would
+  still finish against the temporary server, and the loop would carry
+  every such run.
+- Retrying the roles' `psql` itself: it is not idempotent to retry blindly
+  after a partial run, and a failure would read like a script error.
