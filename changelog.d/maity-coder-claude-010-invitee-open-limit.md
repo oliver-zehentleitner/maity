@@ -5,5 +5,6 @@
   instead of every invitation of the last 24 hours. An invitation accepted,
   declined, revoked, voided or expired no longer holds a place, so one issuer's
   revoked invitations no longer keep everyone else from reaching the person.
-  Over the limit, `Retry-After` is the time until the first open invitation
-  expires, at most 24 hours (tsk-1vxx9p9gmjjp).
+  One whose expiry a maintenance window moved counts for as long as it stays
+  open. Over the limit, `Retry-After` is the seconds until the first open
+  invitation expires, rounded up, at most 24 hours (tsk-1vxx9p9gmjjp).

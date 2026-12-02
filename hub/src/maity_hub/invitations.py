@@ -18,6 +18,7 @@ a `go` that no longer applies.
 from __future__ import annotations
 
 import logging
+import math
 import re
 import threading
 from collections.abc import Callable, Sequence
@@ -454,18 +455,16 @@ def invitee_wait(conn: Connection, human_id: str) -> int | None:
     has ended it yet. Counted under the person's row lock, so two projects or organisations
     at once count both; the paths that close an invitation do not take that lock, so a count
     taken just before one commits can only refuse once too often, never let an eleventh in."""
-    from maity_hub import org_invitations
     from maity_hub.notifications import records
 
     records.lock_human(conn, human_id)
     now = clock.now()
     c = t.invitation.c
-    # An open one is never older than its longest lifetime: the bound lets the invitee's
-    # index give a range instead of every invitation the person ever had.
+    # No bound on `created_at`: a maintenance window moves an open invitation's `expires_at`
+    # (`maintenance.shift`), so an open one can be older than its lifetime and still count.
     by_projects = conn.execute(
         select(c.expires_at).where(
             c.invitee_id == human_id,
-            c.created_at > now - timedelta(seconds=TTL_MAX),
             c.used_at.is_(None),
             c.revoked_at.is_(None),
             c.voided_at.is_(None),
@@ -474,14 +473,16 @@ def invitee_wait(conn: Connection, human_id: str) -> int | None:
         )
     ).scalars()
     o = t.org_invitation.c
-    # The row decides, not its request's status: an expired row stays `live` until the
-    # sweep, and is not counted from its `expires_at` on.
+    # The row decides: an expired row stays `live`, and its request open, until the sweep,
+    # and is not counted from its `expires_at` on. A live row's request is always open (every
+    # close of the request settles the row in its transaction), so the request's status
+    # narrows the person's requests without leaving out one that counts.
     by_orgs = conn.execute(
         select(o.expires_at)
         .join(t.request, t.request.c.id == o.request_id)
         .where(
             t.request.c.to_human == human_id,
-            o.created_at > now - org_invitations.LIFETIME,
+            t.request.c.status == "open",
             o.live.is_(True),
             o.expires_at > now,
         )
@@ -489,8 +490,8 @@ def invitee_wait(conn: Connection, human_id: str) -> int | None:
     expiries = [*by_projects, *by_orgs]
     if len(expiries) < OPEN_INVITATIONS_PER_INVITEE:
         return None
-    wait = min(expiries) - now
-    return min(INVITEE_WAIT_MAX, max(1, int(wait.total_seconds()) + 1))
+    wait: timedelta = min(expiries) - now
+    return min(INVITEE_WAIT_MAX, max(1, math.ceil(wait.total_seconds())))
 
 
 def check_invitee_rate(conn: Connection, human_id: str) -> None:

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -479,7 +479,7 @@ def test_ten_open_invitations_to_one_person_and_the_eleventh_waits_for_the_first
     fill(by[:1], "anna", ttl_seconds=3600)
     fill(by[1:], "anna")
     wait = retry_after(invite(owner, "anna"))
-    assert 3600 - 60 < wait <= 3601
+    assert 3600 - 60 < wait <= 3600
 
 
 def test_retry_after_is_at_most_a_day_when_the_first_expiry_is_further(
@@ -495,7 +495,7 @@ def test_retry_after_is_at_most_a_day_when_the_first_expiry_is_further(
 def test_another_projects_revoked_invitations_leave_the_person_reachable(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
-    """§3.4 (S187): a project that issues and revokes up to its own hourly limit holds no
+    """§3.4: a project that issues and revokes up to its own hourly limit holds no
     place in the person's count; this project and an organisation still reach the person."""
     make_org(owner)
     anna = flow.human(make_client, migrated, "anna")
@@ -605,13 +605,194 @@ def test_throwaway_issuers_hold_the_count_until_the_person_declines_or_the_first
     assert answer(anna, row_of(migrated, last["id"]).request_id, "no").status_code == 200
     assert invite(owner, "anna").status_code == 201
     wait = retry_after(bea.invite("anna"))
-    assert 7200 - 60 < wait <= 7201
+    assert 7200 - 60 < wait <= 7200
     # nothing frees on its own before the first expiry, and it does when `Retry-After` says
     clock.set_source(lambda: start + timedelta(seconds=wait - 120))
     retry_after(bea.invite("anna"))
     clock.set_source(lambda: start + timedelta(seconds=wait))
     made = bea.invite("anna")
     assert made.status_code == 201, made.text
+
+
+def freeze(at: datetime | None = None) -> datetime:
+    """Stop the clock at `at`, by default the next whole second, and return it."""
+    if at is None:
+        at = (clock.now() + timedelta(seconds=1)).replace(microsecond=0)
+    clock.set_source(lambda: at)
+    return at
+
+
+@pytest.mark.parametrize(
+    ("ttl", "later", "expected"),
+    [
+        (3600, 0.0, 3600),  # exactly N seconds away: N, not N + 1
+        (3600, 0.5, 3600),  # N - 0.5 seconds away: N
+        (60, 59.75, 1),  # less than a second away: 1
+        (invitations.TTL_MAX, 0.0, invitations.INVITEE_WAIT_MAX),  # beyond a day: the cap
+    ],
+)
+def test_retry_after_is_the_exact_wait_until_the_first_expiry(
+    ttl: int,
+    later: float,
+    expected: int,
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+) -> None:
+    """§3.4: `Retry-After` is the seconds until the first open invitation expires, rounded
+    up, at least 1 and at most a day; an issue exactly that much later gets through."""
+    flow.human(make_client, migrated, "anna")
+    by = issuers(make_client, migrated, LIMIT)
+    start = freeze()
+    fill(by[:1], "anna", ttl_seconds=ttl)
+    fill(by[1:], "anna", ttl_seconds=invitations.TTL_MAX)
+    asked = freeze(start + timedelta(seconds=later))
+    wait = retry_after(invite(owner, "anna"))
+    assert wait == expected
+    if expected == invitations.INVITEE_WAIT_MAX:
+        return
+    freeze(asked + timedelta(seconds=wait - 1))
+    retry_after(invite(owner, "anna"))
+    freeze(asked + timedelta(seconds=wait))
+    made = invite(owner, "anna")
+    assert made.status_code == 201, made.text
+
+
+def org_invite(by: flow.Human, handle: str) -> dict[str, Any]:
+    made = by.post(ORG_INVITATIONS, {"handle": handle, "role": "member"})
+    assert made.status_code == 202, made.text
+    body: dict[str, Any] = made.json()
+    return body
+
+
+def org_row(engine: Engine, invitation_id: str) -> Any:
+    with engine.connect() as conn:
+        return conn.execute(
+            select(t.org_invitation).where(t.org_invitation.c.id == invitation_id)
+        ).one()
+
+
+def org_expires(engine: Engine, invitation_id: str, at: datetime) -> None:
+    """Move an organisation's invitation's expiry, as the lifetime of 14 days cannot be
+    waited out with live sessions."""
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.org_invitation)
+            .where(t.org_invitation.c.id == invitation_id)
+            .values(expires_at=at)
+        )
+
+
+@pytest.mark.parametrize("how", ["revoked", "declined", "accepted", "expired"])
+def test_every_way_an_organisations_invitation_closes_frees_its_place(
+    how: str, owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§3.4, §6.26: an organisation's invitation counts only while it is open; revoked,
+    declined or accepted it frees its place, and so does its expiry before the sweep ends
+    it."""
+    make_org(owner)
+    anna = flow.human(make_client, migrated, "anna")
+    by = issuers(make_client, migrated, LIMIT)
+    fill(by[: LIMIT - 1], "anna")
+    made = org_invite(owner, "anna")
+    retry_after(invite(owner, "anna"))
+    if how == "revoked":
+        gone = owner.delete(f"{ORG_INVITATIONS}/{made['id']}")
+        assert gone.status_code == 204, gone.text
+    elif how in ("declined", "accepted"):
+        request_id = org_row(migrated, made["id"]).request_id
+        reply = "no" if how == "declined" else "go"
+        assert answer(anna, request_id, reply).status_code == 200
+    else:
+        start = freeze()
+        org_expires(migrated, made["id"], start + timedelta(seconds=60))
+        freeze(start + timedelta(seconds=60))
+        row = org_row(migrated, made["id"])
+        assert row.live is True and request_status(migrated, row.request_id) == "open"
+    mine = invite(owner, "anna")
+    assert mine.status_code == 201, mine.text
+    retry_after(by[LIMIT - 1].invite("anna"))  # one place, and it is taken again
+
+
+def test_a_superseded_organisations_invitation_frees_its_place(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§6.26: the person accepts an organisation's invitation to one of their names; the
+    one to their other name is superseded, and both places free."""
+    make_org(owner)
+    anna = flow.human(make_client, migrated, "anna")
+    with migrated.begin() as conn:
+        conn.execute(
+            insert(t.handle_alias).values(
+                human_id=anna.id, scope="human", handle="anna-old", created_at=clock.now()
+            )
+        )
+    by = issuers(make_client, migrated, LIMIT)
+    fill(by[: LIMIT - 2], "anna")
+    accepted = org_invite(owner, "anna")
+    superseded = org_invite(owner, "anna-old")
+    retry_after(invite(owner, "anna"))
+    request_id = org_row(migrated, accepted["id"]).request_id
+    assert answer(anna, request_id, "go").status_code == 200
+    assert org_row(migrated, superseded["id"]).closed_by == "superseded"
+    mine = invite(owner, "anna")
+    assert mine.status_code == 201, mine.text
+    made = by[LIMIT - 2].invite("anna")
+    assert made.status_code == 201, made.text
+    retry_after(by[LIMIT - 1].invite("anna"))
+
+
+@pytest.mark.parametrize(
+    ("expires_in", "expected"),
+    [(1800, 1800), (2 * 86_400, invitations.INVITEE_WAIT_MAX)],
+)
+def test_an_organisations_invitation_expiring_first_names_the_wait(
+    expires_in: int,
+    expected: int,
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+) -> None:
+    """§3.4: when an organisation's invitation is the first of the person's open ones to
+    expire, `Retry-After` is the time until it does, at most a day."""
+    make_org(owner)
+    flow.human(make_client, migrated, "anna")
+    by = issuers(make_client, migrated, LIMIT - 1)
+    start = freeze()
+    fill(by, "anna", ttl_seconds=invitations.TTL_MAX)
+    made = org_invite(owner, "anna")
+    org_expires(migrated, made["id"], start + timedelta(seconds=expires_in))
+    assert retry_after(invite(owner, "anna")) == expected
+
+
+def test_open_invitations_moved_by_a_maintenance_window_still_count(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§16.12: a maintenance window moves the expiry of open invitations, a project's and an
+    organisation's; past their usual lifetime they are still open, and still counted: a
+    project's issue gets 429, an organisation's the same 202 with no request filed."""
+    from maity_hub import maintenance
+
+    make_org(owner)
+    make_org(owner, "oz-two", "OZ Two")
+    anna = flow.human(make_client, migrated, "anna")
+    by = issuers(make_client, migrated, LIMIT - 1)
+    start = freeze()
+    fill(by, "anna", ttl_seconds=invitations.TTL_MAX)
+    org_invite(owner, "anna")
+    with events.transaction(migrated) as conn:
+        maintenance.shift(conn, start, start + timedelta(days=14))
+    # past a project's lifetime of 7 days; the owner's session is used, so it stays live
+    freeze(start + timedelta(days=7, hours=1))
+    assert retry_after(invite(owner, "anna")) == invitations.INVITEE_WAIT_MAX
+    assert len(requests_of(anna)) == LIMIT
+    # past an organisation's lifetime of 14 days too
+    freeze(start + timedelta(days=14, hours=1))
+    assert retry_after(invite(owner, "anna")) == invitations.INVITEE_WAIT_MAX
+    quiet = owner.post("/orgs/oz-two/members/invitations", {"handle": "anna", "role": "member"})
+    assert quiet.status_code == 202, quiet.text
+    assert org_row(migrated, quiet.json()["id"]).request_id is None
+    assert len(requests_of(anna)) == LIMIT
 
 
 def test_two_issuers_racing_for_the_last_place_leave_ten_open(
