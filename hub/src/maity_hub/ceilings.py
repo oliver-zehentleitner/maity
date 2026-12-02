@@ -26,6 +26,7 @@ from typing import Any
 from sqlalchemy import Connection, and_, select
 
 from maity_hub import tables as t
+from maity_hub.chunks import chunks
 
 BOUND = 1000
 UNLIMITED = "unlimited"
@@ -82,15 +83,15 @@ def overrides(
 def account_overrides(
     conn: Connection, human_ids: set[str], name: str
 ) -> dict[str, dict[str, Any]]:
-    """`overrides` of `name` on several accounts in one statement, by human id: an account
-    with no row is not in the answer."""
-    if not human_ids:
-        return {}
+    """`overrides` of `name` on several accounts, by human id, in one statement per `chunks`
+    of ids: an account with no row is not in the answer."""
     lo = t.limit_override.c
-    rows = conn.execute(
-        select(t.limit_override).where(lo.human_id.in_(sorted(human_ids)), lo.name == name)
-    )
-    return {row.human_id: {row.name: row} for row in rows}
+    found: dict[str, dict[str, Any]] = {}
+    for ids in chunks(human_ids):
+        rows = conn.execute(select(t.limit_override).where(lo.human_id.in_(ids), lo.name == name))
+        for row in rows:
+            found.setdefault(row.human_id, {})[row.name] = row
+    return found
 
 
 def _number(value: object) -> int:

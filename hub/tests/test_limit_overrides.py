@@ -9,7 +9,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy import Engine, select, update
 
-from maity_hub import clock, limit_overrides
+from maity_hub import chunks, clock, limit_overrides
 from maity_hub import tables as t
 from maity_hub.views import ts
 from tests import factory, flow
@@ -392,6 +392,46 @@ def test_the_overview_s_agents_read_at_once_answer_as_one_by_one(
         assert [list(r["max_instances"]) for r in answer] == [
             list(r["max_instances"]) for r in expected
         ]
+
+
+@pytest.mark.parametrize("per_query", [chunks.CHUNK, 2])
+def test_the_owners_account_overrides_are_read_a_chunk_at_a_time(
+    admin: flow.Human, migrated: Engine, monkeypatch: pytest.MonkeyPatch, per_query: int
+) -> None:
+    """`ceilings.account_overrides` binds at most `chunks.CHUNK` owners per statement: at the
+    default bound five owners take one statement, with the batch lowered to 2 they take three,
+    and every owner's override still reaches its agents' rows."""
+    monkeypatch.setattr(chunks, "CHUNK", per_query)
+    project_id = conn_project_id(migrated)
+    owners = [admin.id, *(factory.human(migrated, f"chunk-owner-{n}") for n in range(4))]
+    for owner in owners:
+        factory.agent(migrated, project_id, owner)
+    caps = {owner: 10 + n for n, owner in enumerate(owners) if n % 2 == 0}
+    for owner, cap in caps.items():
+        assert (
+            admin.patch(f"/admin/users/{owner}/limits", {"max_instances": cap}).status_code == 200
+        )
+    reads: list[int] = []
+
+    def heard(conn: Any, cursor: Any, statement: str, parameters: Any, *_: Any) -> None:
+        text = " ".join(statement.split())
+        if "FROM limit_override" in text and "limit_override.human_id IN" in text:
+            reads.append(len(parameters) - 1)  # the owners bound, beside the value's name
+
+    with listening(migrated, heard, async_engines=False):
+        answer = admin.get(f"{PROJECT}/limits")
+    assert answer.status_code == 200, answer.text
+    assert len(reads) == -(-len(owners) // per_query)
+    assert max(reads) <= per_query and sum(reads) == len(owners)
+    with migrated.connect() as conn:
+        profiles = conn.execute(select(t.agent_profile.c.id, t.agent_profile.c.owner_id)).all()
+    owner_of = {profile.id: profile.owner_id for profile in profiles}
+    for row in answer.json()["agents"]:
+        ceiling = row["max_instances"]["ceiling"]
+        owner = owner_of[row["member"]]
+        assert ceiling["source"] == ("account_override" if owner in caps else "default")
+        if owner == admin.id:  # the admin owns this agent and reads the ceiling's value
+            assert ceiling["value"] == caps[admin.id]
 
 
 def conn_project_id(engine: Engine) -> str:
