@@ -20018,7 +20018,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         "Claiming failed: Only a person can give a card to an agent from outside, not an agent.",
         "Claiming failed: Only a member who manages the project's cards (tasks:admin) can do this.",
         "Claiming failed: Your claim request for this card was declined; you can ask again once the card is reopened or reassigned.",
-        "Claiming failed: This agent already has 3 claim requests waiting in this project; one must be answered before it asks again.",
+        "Claiming failed: This agent is at or over this project's limit of 3 waiting claim requests; it can ask again once fewer than 3 wait.",
         // Without a whole max the hub's own words, never "undefined claim requests".
         "Claiming failed: refused"]),
       "claim for: not_open_to_outsiders, humans_only, the missing tasks:admin, declined_on_card and outside_claim_requests_open_max are said in words, not codes " + JSON.stringify(refusals));
