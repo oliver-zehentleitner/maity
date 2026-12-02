@@ -1,5 +1,6 @@
 """`maity-hub serve` and `maity-hub migrate`, the operator's account commands, the copy of the
-attachments into a bucket, the sealing of stored verifiers, and the load test's seed."""
+attachments into a bucket, the sealing of stored verifiers, the rotation of the instance key,
+and the load test's seed."""
 
 from __future__ import annotations
 
@@ -83,6 +84,14 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="only count the sealed and the plain verifiers; writes nothing, needs no setting",
     )
+    rekey_parser = commands.add_parser(
+        "rekey",
+        help="rotate the instance key: reseal with MAITY_SECRET_KEY what MAITY_SECRET_KEY_OLD "
+        "sealed (hub/context/secrets.md); a second run reseals nothing",
+    )
+    rekey_parser.add_argument(
+        "--dry-run", action="store_true", help="only count what a run would change; writes nothing"
+    )
     owner = commands.add_parser("owner", help="manage human accounts")
     owner_commands = owner.add_subparsers(dest="owner_command", required=True)
     create = owner_commands.add_parser(
@@ -156,6 +165,8 @@ def main(argv: list[str] | None = None) -> int:
         return _migrate(settings)
     if args.command == "seal-verifiers":
         return _seal_verifiers(settings, args.dry_run)
+    if args.command == "rekey":
+        return _rekey(settings, args.dry_run)
     if args.command == "owner":
         return _owner_create(settings, args.handle, args.display_name, args.email)
     if args.command == "second-factor":
@@ -592,6 +603,41 @@ def _seal_verifiers(settings: Settings, dry_run: bool = False) -> int:
     if total.left:
         return _fail(
             f"{total.left} plain verifier(s) left: written while this ran; run it again",
+            EXIT_FAILURE,
+        )
+    return 0
+
+
+def _rekey(settings: Settings, dry_run: bool = False) -> int:
+    """`maity-hub rekey` (`maity_hub.rekey`): exit 1 when a value opens with neither key
+    (nothing written), or when values are left under the old key after a real run (written
+    meanwhile by a pod without the new key: run it again)."""
+    from maity_hub import rekey
+
+    if settings.secret_key is None:
+        return _fail(
+            "refused: MAITY_SECRET_KEY is not set: there is no key to rekey to", EXIT_CONFIG
+        )
+    try:
+        engine = make_engine(settings.database_url)
+    except (SQLAlchemyError, ImportError) as error:
+        return _database_error(settings, error)
+    try:
+        require_current_schema(engine)
+        report = rekey.run(engine, settings.secret_key, settings.secret_key_old, dry_run=dry_run)
+    except SchemaNotCurrentError as error:
+        return _fail(str(error), EXIT_FAILURE)
+    except SQLAlchemyError as error:
+        return _database_error(settings, error)
+    finally:
+        engine.dispose()
+    for line in rekey.lines(report, dry_run):
+        print(line)
+    if report.refused:
+        return EXIT_FAILURE
+    if not dry_run and report.left:
+        return _fail(
+            f"{report.left} value(s) left with the old key: written while this ran; run it again",
             EXIT_FAILURE,
         )
     return 0

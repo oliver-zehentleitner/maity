@@ -2972,3 +2972,51 @@ def test_claims_epoch_arrives_0_old_declines_get_epoch_0_and_the_downgrade_drops
         assert "decided_epoch" not in columns("claim_request")
         assert "outside_claim_requests_open_max" not in columns("project")
     migrate(engine)
+
+
+def test_key_ids_arrive_null_on_old_rows_and_the_downgrade_drops_them(engine: Engine) -> None:
+    """hub/context/secrets.md: a recovery code and a known source from before the revision
+    keep their rows and read `key_id` None (no backfill); a row written after it names its
+    key. The downgrade drops both columns and keeps the rows, and the upgrade adds them
+    again."""
+    from sqlalchemy import inspect, select, update
+
+    from maity_hub import clock
+    from maity_hub import tables as t
+    from tests import factory
+
+    rev = "20261202130000_key_ids"
+    migrate(engine)
+    downgrade(engine, _before(engine, rev))
+
+    def columns(table: str) -> set[str]:
+        return {c["name"] for c in inspect(engine).get_columns(table)}
+
+    assert "key_id" not in columns("recovery_code")
+    assert "key_id" not in columns("known_source")
+    human = factory.human(engine, "o")
+    with engine.begin() as conn:  # the rows as they are before the revision
+        conn.execute(t.recovery_code.insert().values(human_id=human, code_hash="c" * 64))
+        conn.execute(
+            t.known_source.insert().values(
+                human_id=human, fingerprint="f" * 64, last_at=clock.now()
+            )
+        )
+    for _ in range(2):  # up, down, up
+        migrate(engine)
+        assert current_revision(engine) == head_revision(engine)
+        with engine.connect() as conn:
+            codes = conn.execute(select(t.recovery_code.c.code_hash, t.recovery_code.c.key_id))
+            sources = conn.execute(select(t.known_source.c.fingerprint, t.known_source.c.key_id))
+            assert [tuple(r) for r in codes] == [("c" * 64, None)]
+            assert [tuple(r) for r in sources] == [("f" * 64, None)]
+        with engine.begin() as conn:
+            conn.execute(update(t.recovery_code).values(key_id="0123456789ab"))
+            conn.execute(update(t.known_source).values(key_id="0123456789ab"))
+        downgrade(engine, _before(engine, rev))
+        assert "key_id" not in columns("recovery_code")
+        assert "key_id" not in columns("known_source")
+        with engine.connect() as conn:
+            assert conn.execute(select(t.recovery_code.c.code_hash)).scalars().all() == ["c" * 64]
+            assert conn.execute(select(t.known_source.c.fingerprint)).scalars().all() == ["f" * 64]
+    migrate(engine)

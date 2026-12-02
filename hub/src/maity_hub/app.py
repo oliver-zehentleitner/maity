@@ -58,6 +58,7 @@ from maity_hub import (
     request_stats,
     route_limits,
     rules,
+    secretbox,
     shared_budget,
     shared_counts,
     takeovers,
@@ -441,6 +442,17 @@ def create_app(
     )
     shared_counts.configure(shared_engine)
     shared_budget.configure(shared_engine)
+    # During a rotation the key being replaced still reads what it sealed or keyed (§16.2,
+    # hub/context/secrets.md); nothing is written with it.
+    secretbox.configure(settings.secret_key_old)
+    if settings.secret_key is not None and settings.secret_key_old is not None:
+        log.warning(
+            "a key rotation is running: MAITY_SECRET_KEY_OLD (key id %s) is read next to "
+            "MAITY_SECRET_KEY (key id %s); run `maity-hub rekey`, and remove the old key once "
+            "it prints `left with old key 0`",
+            secretbox.key_id(settings.secret_key_old),
+            secretbox.key_id(settings.secret_key),
+        )
     known_sources.configure(settings.secret_key)  # the key of the sources' fingerprints (§2.1)
     read_limits.configure(settings.secret_key)  # the key of the read limit's log tags (§1.7)
     # Reads sealed verifiers with the key; seals new ones only with MAITY_SEAL_VERIFIERS, and

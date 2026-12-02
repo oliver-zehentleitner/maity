@@ -11,6 +11,12 @@ HKDF, the purpose as `info`, or where no instance key is set it is a random 32-b
 fallback key the hub stores in `instance_secret` at first use (`prepare_fallback`), not
 sealed: there is no key to seal it with. `purpose_key` picks one of the two, so every
 keyed value the hub stores comes from one derivation.
+
+A rotation (`maity-hub rekey`, hub/context/secrets.md) sets the key being replaced as
+`MAITY_SECRET_KEY_OLD` next to the new `MAITY_SECRET_KEY`. While it is set (`configure`)
+the hub reads what either key sealed (`open_either`) and writes with the new key only, so
+pods with and without the new key can serve side by side until `rekey` has resealed
+everything. `key_id` names a key without revealing it.
 """
 
 from __future__ import annotations
@@ -30,25 +36,47 @@ from maity_hub import instance_settings as store
 
 KEY_BYTES = 32
 NONCE_BYTES = 12
+KEY_ID_PURPOSE = "maity.key_id"
+KEY_ID_BYTES = 6  # 12 hex characters
+
+# The instance key a rotation replaces (MAITY_SECRET_KEY_OLD), set by `configure` from
+# `create_app` while the operator has it set: read with, never written with.
+_previous: list[bytes | None] = [None]
 
 
 class SealedError(Exception):
     """A stored secret the current key does not open. Carries no secret material."""
 
 
-def parse_key(value: str) -> bytes | None:
-    """`MAITY_SECRET_KEY`: unset is None; anything but 32 base64 bytes is `ValueError`,
-    whose message names the variable and never its value."""
+def parse_key(value: str, name: str = "MAITY_SECRET_KEY") -> bytes | None:
+    """An instance key setting (`name`): unset is None; anything but 32 base64 bytes is
+    `ValueError`, whose message names the variable and never its value."""
     text = value.strip()
     if not text:
         return None
     try:
         key = base64.b64decode(text, validate=True)
     except (binascii.Error, ValueError):
-        raise ValueError("MAITY_SECRET_KEY is not base64") from None
+        raise ValueError(f"{name} is not base64") from None
     if len(key) != KEY_BYTES:
-        raise ValueError(f"MAITY_SECRET_KEY must be {KEY_BYTES} bytes, base64")
+        raise ValueError(f"{name} must be {KEY_BYTES} bytes, base64")
     return key
+
+
+def configure(previous: bytes | None) -> None:
+    """The previous instance key of the app that serves, None outside a rotation."""
+    _previous[0] = previous
+
+
+def previous() -> bytes | None:
+    return _previous[0]
+
+
+def key_id(key: bytes) -> str:
+    """A short public name of `key`: the first bytes of a key derived for this purpose
+    alone, hex. It tells which key wrote a row or which key a pod holds, and nothing about
+    the key itself; safe in output and in the database, never a secret."""
+    return derive(key, KEY_ID_PURPOSE)[:KEY_ID_BYTES].hex()
 
 
 def seal(key: bytes, field: str, plaintext: bytes) -> bytes:
@@ -63,6 +91,19 @@ def open_sealed(key: bytes, field: str, sealed: bytes) -> bytes:
         return AESGCM(key).decrypt(sealed[:NONCE_BYTES], sealed[NONCE_BYTES:], field.encode())
     except InvalidTag:
         raise SealedError(f"the stored {field} does not open with this MAITY_SECRET_KEY") from None
+
+
+def open_either(key: bytes, field: str, sealed: bytes) -> bytes:
+    """`open_sealed` with the instance key `key`, else, during a rotation, with the previous
+    key. For a value sealed with the raw instance key only: a purpose key has its own old
+    form (`derive(previous(), purpose)`). Raises `SealedError` when neither opens it."""
+    try:
+        return open_sealed(key, field, sealed)
+    except SealedError:
+        old = _previous[0]
+        if old is None or old == key:
+            raise
+        return open_sealed(old, field, sealed)
 
 
 def derive(base: bytes, purpose: str) -> bytes:

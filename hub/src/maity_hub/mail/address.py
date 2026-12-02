@@ -83,6 +83,25 @@ def lock_key(conn: Any, secret_key: bytes | None, value: str) -> str:
     return hmac.new(key, normalized(value).encode(), hashlib.sha256).hexdigest()
 
 
+def _old_lock_key(secret_key: bytes | None, value: str) -> str | None:
+    """The row under the previous instance key while a rotation runs, else None."""
+    old = secretbox.previous()
+    if old is None or secret_key is None or old == secret_key:
+        return None
+    key = secretbox.derive(old, LOCK_PURPOSE)
+    return hmac.new(key, normalized(value).encode(), hashlib.sha256).hexdigest()
+
+
+def lock_keys(conn: Any, secret_key: bytes | None, value: str) -> list[str]:
+    """The rows a lock of `value` takes, in the order it takes them. During a rotation pods
+    with the old key alone and pods with both serve side by side; one that knows both takes
+    the old-key row first, then the new one, so it serialises with either kind, and the one
+    order deadlocks no one (hub/context/secrets.md). `maity-hub rekey` deletes the old rows."""
+    keys = [lock_key(conn, secret_key, value)]
+    old = _old_lock_key(secret_key, value)
+    return keys if old is None else [old, *keys]
+
+
 def forget_locks(conn: Any, secret_key: bytes | None, values: set[str]) -> None:
     """Remove the lock rows of these addresses where nothing else needs them, for an
     account deletion (§2.9): without an instance key the pepper sits in the same
@@ -93,6 +112,10 @@ def forget_locks(conn: Any, secret_key: bytes | None, values: set[str]) -> None:
     if key is None or not values:
         return
     digests = {hmac.new(key, normalized(v).encode(), hashlib.sha256).hexdigest(): v for v in values}
+    for v in values:  # during a rotation the old-key rows go too
+        old = _old_lock_key(secret_key, v)
+        if old is not None:
+            digests[old] = v
     conn.execute(delete(t.address_lock).where(t.address_lock.c.digest.in_(digests)))
     waiting = set(
         conn.execute(
@@ -108,8 +131,9 @@ def forget_locks(conn: Any, secret_key: bytes | None, values: set[str]) -> None:
 def lock(conn: Any, secret_key: bytes | None, value: str) -> None:
     """The per-address lock that verifying, changing and registering an address take
     (§18.4, §2.7.1): the address's row in `address_lock`, made if absent, then locked
-    until commit."""
-    take_lock(conn, t.address_lock, lock_key(conn, secret_key, value))
+    until commit. During a key rotation two rows, the old-key one first (`lock_keys`)."""
+    for key in lock_keys(conn, secret_key, value):
+        take_lock(conn, t.address_lock, key)
 
 
 def take_lock(conn: Any, table: Any, key: str) -> None:

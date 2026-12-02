@@ -266,7 +266,7 @@ and whether they are set decides whether mail arrives, which the test send shows
 
 **Id:** dbeb3ff3-a9a8-480b-92e8-13fcaa41b8f9
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** inferred
 **Source:** the coordinating agent's decision after the review of the mail wiring, 2026-10-29 (the contract promised it; the chart README sent it through `extraEnv`); hub/context/persistence.md and notifications.md for what the key seals
 **See:** kubernetes.md#mail-the-signing-key-and-the-smtp-password-come-from-secrets-by-reference-the-rest-are-plain-values — f1c9c8ad-96ad-408d-b536-fdf027c5fe35 — as of 2026-10-29

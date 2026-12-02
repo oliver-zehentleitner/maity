@@ -156,9 +156,10 @@ example; any cluster with the same pieces works.
 
    A value that is not exactly 32 bytes of base64 stops the hub and the
    migrate Job from starting, so a typo shows at once. Keep a copy outside
-   the cluster: a lost or changed key makes every stored secret unusable (the hub logs it at startup, and each webhook
+   the cluster: a lost key makes every stored secret unusable (the hub logs it at startup, and each webhook
    needs a new secret). With sealed credential verifiers it also means that every agent and runner
-   must join again. In the values it is `secretKey.existingSecret`
+   must join again. To change the key, rotate it (see "Rotating the instance key"); a key swapped
+   without that has the same effect as a lost one. In the values it is `secretKey.existingSecret`
    (below); the Secret's key defaults to `secret-key`, set `secretKey.key` if you named it differently.
 
 4. **Values.** A `values.yaml` behind an ingress controller with
@@ -257,6 +258,7 @@ silently ignored. These are the values that matter:
 | `secretKey.existingSecret`, `.key` | none, `secret-key` | the Secret holding `MAITY_SECRET_KEY`, the instance key for stored secrets; moving it from `extraEnv`: drop it there in the same upgrade, the chart does not dedupe; a Secret created with the first README holds the key as `MAITY_SECRET_KEY`, then set `secretKey.key: MAITY_SECRET_KEY` |
 | `secretKey.sealVerifiers` | `false` | `MAITY_SEAL_VERIFIERS=1`: the hub seals the verifiers of agent and runner credentials with the instance key (docs/api.md §2.2); needs `secretKey.existingSecret`. Opt-in, default off; sealed verifiers are read either way. After switching it on, run `maity-hub seal-verifiers` once in a hub pod to seal the verifiers stored before (idempotent, prints a count); the migrate Job seals nothing |
 | `secretKey.sealedVerifiersOnly` | `false` | `MAITY_SEALED_VERIFIERS_ONLY=1`: a plain verifier verifies nothing, and a hub pod does not start while a live one is left (docs/api.md §2.2); needs `secretKey.sealVerifiers`. Default off. Switch it on in a rollout of its own, after `maity-hub seal-verifiers` printed `plain left 0` |
+| `secretKey.old.existingSecret`, `.key` | none, `secret-key` | the Secret holding `MAITY_SECRET_KEY_OLD`, the key a rotation replaces, set only while it runs; needs `secretKey.existingSecret`, which then holds the new key. The hub reads with both and writes with the new one; remove it once `maity-hub rekey` printed `left with old key 0` ("Rotating the instance key") |
 | `mail.signingKeySecret.existingSecret`, `.key` | none, `mail-signing-key` | the Secret holding `MAITY_MAIL_SIGNING_KEY` (32 bytes or more, base64); without it the hub sends no mail |
 | `mail.host`, `.port`, `.tls` | none, `587`, `starttls` | `MAITY_SMTP_HOST`, `_PORT`, `_TLS` (`starttls`, `implicit` or `none`); empty host: no SMTP env, the admin settings apply; with a host, port and TLS always come from here. Moving these from `extraEnv`: drop them from `extraEnv` in the same upgrade, the chart does not dedupe |
 | `mail.username`, `.from`, `.replyTo` | none | `MAITY_SMTP_USERNAME`, `_FROM`, `_REPLY_TO` |
@@ -438,6 +440,87 @@ still needed before emptying it.
 
 With the bucket's versioning on, a deletion by the hub leaves a noncurrent version behind: a
 lifecycle rule that expires noncurrent versions is what makes a deleted attachment gone.
+
+## Rotating the instance key
+
+Replace the instance key when a copy of it may have reached someone who should not have
+it. While the key being replaced is set as `MAITY_SECRET_KEY_OLD` next to the new
+`MAITY_SECRET_KEY`, the hub reads what either key sealed and writes with the new one, and
+`maity-hub rekey` reseals what is stored (hub/context/secrets.md). Nothing prints a key or a
+stored value: the hub and the command name each key by its key id, 12 hex characters.
+
+1. **The new key next to the old one.** Make the new key in a Secret of its own and keep the
+   old Secret:
+
+   ```sh
+   head -c 32 /dev/urandom | base64 > ./secret-key-new
+   kubectl -n maity create secret generic maity-secret-key-new --from-file=secret-key=./secret-key-new
+   ```
+
+   In the values the new Secret becomes `secretKey.existingSecret` and the old one
+   `secretKey.old.existingSecret`:
+
+   ```yaml
+   secretKey:
+     existingSecret: maity-secret-key-new
+     old:
+       existingSecret: maity-secret-key
+   ```
+
+2. **Roll out.** `helm upgrade` with these values. Each pod logs a warning with both key ids.
+   With `replicas: 1` (the default) the pod is replaced, so this step has no gap. With more
+   replicas the pods roll one at a time, and while they roll a pod that still has only the old
+   key cannot open what an updated pod sealed with the new one. In those minutes, an agent or
+   runner that joins (with `sealVerifiers`) is refused by an old pod and joins again, and a
+   second factor enrolled, recovery codes made, or a forge token, webhook secret or SMTP
+   password set does not work on an old pod. All of it works again once the rollout is
+   through. To avoid the gap, run this upgrade with `replicas: 1` (the pod is stopped before
+   its successor starts: a few seconds without the hub), and go back afterwards; or run it at
+   a quiet time.
+3. **Rekey.** In a hub pod, first count, then run:
+
+   ```sh
+   kubectl -n maity exec deploy/maity-maity-hub -- maity-hub rekey --dry-run
+   kubectl -n maity exec deploy/maity-maity-hub -- maity-hub rekey
+   ```
+
+   It prints a line per kind: what it resealed or deleted, and what was under the new key
+   already. Each batch is a short transaction of its own, so the command can be stopped and run
+   again at any time, and a second run reseals nothing. Exit 1 with `refused: value(s) that open
+   with neither key: …` means nothing was written: the old Secret is not the key those values
+   were sealed with, or a stored row was altered. Check `secretKey.old` before anything else.
+4. **Check.** The last line is `left with old key 0`. Another number means a pod without the
+   new key wrote meanwhile: run the command again. A line `recovery codes on another key: N
+   human(s)` names how many humans hold recovery codes the next step ends. The hub never stored
+   those codes, so nothing can reseal them. Ask those humans to make new ones (account
+   settings, second factor) before you go on. After step 5 an old code gets the answer of
+   any wrong code.
+5. **Remove the old key.** Drop `secretKey.old` from the values and `helm upgrade` again. Then
+   run `maity-hub rekey` once more: it reseals nothing and deletes the address lock rows that
+   were taken under the old key during the rotation. Delete the old Secret and every copy of the
+   old key.
+
+What the rotation does not carry over: a notification position a client kept from before step 5
+answers `invalid`, and the client starts again without it. A known source that did not sign
+in during the rotation counts as new at its next sign-in (docs/api.md §2.1). Counts keyed by a
+mail address start fresh. Mail links are signed with the mail signing key, not the instance
+key, and keep working.
+
+Things to keep in mind while the rotation runs:
+
+- **Every pod and the migrate Job run a hub version with `maity-hub rekey`.** An older version
+  ignores `MAITY_SECRET_KEY_OLD` and reads with the new key only.
+- **No rollback to the old key alone once step 3 has run.** A `helm rollback` of the step 1
+  upgrade would give the pods the old key alone, and everything `rekey` resealed would not
+  open. To abort a rotation, keep both keys and swap them: the old key in
+  `secretKey.existingSecret`, the new one in `secretKey.old`, roll out, and run `rekey`. That
+  reseals everything back.
+- **No migration downgrade across `20261114020000_sealed_verifiers`** while values are sealed
+  with two keys. Its downgrade opens every sealed verifier with `MAITY_SECRET_KEY` and refuses
+  on one it cannot open.
+- **Setting a first key** on an instance that had none is not a rotation. There is no old key
+  to name, and the hub's own fallback keys (positions, address locks, known sources) are
+  replaced as before (docs/api.md §16.2, §18.2).
 
 ## Behaviour worth knowing
 

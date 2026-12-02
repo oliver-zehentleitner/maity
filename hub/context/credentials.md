@@ -7,7 +7,7 @@ it looks up.
 
 **Id:** 0ce47fbe-77f9-4576-8e20-bb7f4d2a4ff2
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** the card tsk-d9r02hn5n32y and the lead's go on its five open points, 2026-11-14; the switch: card tsk-47b7fwkvft30 by the lead, 2026-11-15, and the lead's decision to edit the migration in place (seq 136270, 136323); sealed-only, the counts and reseal on use: card tsk-ebc2fhdxttm7, its plan and the lead's approval, 2026-11-17 (seq 152498, 152518, 152522, 153623)
 **Revisit when:** sealing is switched on for good (both settings on in production, or made the default), `MAITY_SECRET_KEY` becomes mandatory, the hub gets a previous-key mechanism for its sealed values, or credentials move to asymmetric keys

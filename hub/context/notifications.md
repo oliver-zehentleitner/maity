@@ -157,7 +157,7 @@ the exact test stays at read time.
 
 **Id:** bb74a85e-1bd2-40ee-8c13-5a9ab7eaa74f
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** inferred
 **Source:** docs/api.md §18.2 (the opaque position, #257); the implementation of tsk-32jx98jzne6z, part N1, 2026-10-23
 **Revisit when:** the contract's position rules change, or positions need to survive a change of `MAITY_SECRET_KEY`
@@ -534,7 +534,7 @@ answered `False` and failed closed).
 
 **Id:** 25f27b8d-6405-400f-b2f0-c561a4dce360
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** the schema check of #607, which found that `address_lock` and `registration_lock` kept a row per address after the account deletion, while docs/api.md §2.9 says the addresses are deleted; the coordinator's ruling on the card (an HMAC, a stored pepper without an instance key, made as similar keys are; migration 0085)
 **Revisit when:** something has to read the address back from a lock row, or the hub runs replicas that may hold different instance keys

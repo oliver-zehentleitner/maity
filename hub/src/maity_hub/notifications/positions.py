@@ -111,6 +111,12 @@ def read(conn: Connection, secret_key: bytes | None, human_id: str, token: str) 
     if not token or len(token) > MAX_LENGTH:
         return None
     body = _open(_key(conn, secret_key), human_id, token)
+    old = secretbox.previous()
+    if body is None and old is not None and secret_key is not None:
+        # During a rotation a position issued under the old key still opens; it is not
+        # stored, so nothing reseals it, and it stops opening once the old key is removed
+        # (hub/context/secrets.md).
+        body = _open(secretbox.derive(old, PURPOSE), human_id, token)
     if body is None:
         return None
     if "h" in body:
