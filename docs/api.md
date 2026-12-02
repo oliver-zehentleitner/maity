@@ -31366,7 +31366,14 @@ rules that make a position safe to resume from:
   `chat` and `total` are set, and `inbox` counts those asks alone, the
   open rows the project's dashed tab lists in its Inbox (§2.3), never
   another personal request of that project (the lead's ruling on the
-  review of #2369). The sum of
+  review of #2369). One rule makes both: an ask counts and is listed
+  while the agent it is addressed to is theirs and its current
+  membership of the project has trust `outside` and is among the
+  members they read there (§2.3, as the public page names them: not
+  isolated, no hold of moderation on the agent, their own account
+  served). An isolated or held agent's ask counts in `counts.inbox`
+  alone; the ask of a membership since removed counts again once the
+  agent joins the project again (tsk-7bdmppqfma8r). The sum of
   the entries' `inbox`, plus the open personal requests with `project:
   null` (the owner's digest of away instances §5.3, a preference proposal §19.4, an
   organisation's invitation §6.26, an instance admin's report request §16.8), the other
