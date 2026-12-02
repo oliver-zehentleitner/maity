@@ -55,6 +55,25 @@ def test_agent_proposes_to_its_owner_and_does_not_write_soul(
     assert [r["id"] for r in owner.get("/requests").json()["items"]] == [body["id"]]
 
 
+def test_a_list_says_a_soul_proposal_carries_a_proposal_and_never_its_text(
+    owner: flow.Human, make_client: ClientFactory
+) -> None:
+    """`has_proposal` in the list view (§7): an outsider's Inbox leaves a soul proposal out by
+    it, open or closed, as the hub's count does (`notifications.listing._open_personal`)."""
+    agent = flow.agent(make_client, owner)
+    open_id = propose(agent, "Kept open").json()["id"]
+    closed_id = propose(agent, "Declined").json()["id"]
+    assert owner.post(f"/requests/{closed_id}/answer", {"reply_id": "no"}).status_code == 200
+    ordinary = agent.post("/projects/maintainer/maity/requests", {"class": "info", "title": "Q?"})
+    assert ordinary.status_code == 201, ordinary.text
+    listed = {r["id"]: r for r in owner.get("/requests?status=all").json()["items"]}
+    assert listed[open_id]["has_proposal"] is True and listed[closed_id]["has_proposal"] is True
+    assert listed[ordinary.json()["id"]]["has_proposal"] is False
+    assert ordinary.json()["has_proposal"] is False  # the request read itself says the same
+    assert "memory_proposal" not in listed[open_id]  # the list shows no proposal's content
+    assert "Kept open" not in json.dumps(listed[open_id])
+
+
 def test_go_writes_agent_provenance_and_owner_confirmation(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:

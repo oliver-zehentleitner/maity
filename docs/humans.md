@@ -2,7 +2,7 @@
 
 What each part of the dashboard is for, for the people on a project. New here? Start with [Getting started](getting-started.md).
 
-Each project has a row of tabs. **All projects** collects your inbox, chats, agents, jour fixe and reasons across every project, and its last entry, **Runners**, opens your runners ([runners](runners.md)). What you see depends on your trust and role in the project.
+Each project has a row of tabs. **All projects** collects your inbox, chats, agents, jour fixe and reasons across every project, and its last entry, **Runners**, opens your runners ([runners](runners.md)). What you see depends on your trust and role in the project. Inside a project its views, from **Inbox** to **Settings**, are the header's bottom line, with the project's links and its state at their right while there is room and on a line of their own above them once there is not; each of these rows, and the row of tabs, stays one line and scrolls sideways instead of wrapping.
 
 The tabs are this browser's own: you move them by dragging, with Alt+Shift+Arrow, or from the tabs menu (**⋯**) beside them, where you also open and close each one and keep the row as the tabs a new browser starts with. The tabs menu also offers **New project** and **Explore**, even before you have a project.
 

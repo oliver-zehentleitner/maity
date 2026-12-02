@@ -306,6 +306,21 @@ def confirming(conn: Connection, human_id: str | None) -> list[tuple[Any, str]]:
     coordinator substitute and gives it no `tasks:admin` (`_seated`). The human is the `own` of
     each (`Confirms`): its own agents' requests are never its to confirm."""
     from maity_hub import namespace
+
+    found = _confirming_projects(conn, human_id)
+    names = namespace.full_names(conn, [p.id for p in found]) if found else {}
+    return [(project, names[project.id]) for project in found]
+
+
+def confirming_ids(conn: Connection, human_id: str) -> tuple[str, ...]:
+    """The ids of the projects where the human confirms now, sorted: `confirming`'s rule without
+    the names, for the bell's stamp (`notifications.listing.stamp`). A promotion, a demotion, an
+    isolation or a seat taken or lost moves it, where no count of claim requests moves."""
+    return tuple(sorted(project.id for project in _confirming_projects(conn, human_id)))
+
+
+def _confirming_projects(conn: Connection, human_id: str | None) -> list[Any]:
+    """The projects of `confirming` and `confirming_ids`, in two statements and the seat's."""
     from maity_hub.access import Membership
 
     if human_id is None:  # `HumanCaller` is a human; no human, no membership
@@ -322,16 +337,25 @@ def confirming(conn: Connection, human_id: str | None) -> list[tuple[Any, str]]:
             .where(active)
         )
     }
-    found = []
-    for row in rows:
-        project = projects.get(row.project_id)
-        if project is None:
-            continue
-        mine = Membership(project, row, "human")
-        if mine.may("project:read") and _confirms(conn, mine, row):
-            found.append(project)
-    names = namespace.full_names(conn, [p.id for p in found]) if found else {}
-    return [(project, names[project.id]) for project in found]
+    return confirms_in(
+        conn,
+        [
+            Membership(projects[row.project_id], row, "human")
+            for row in rows
+            if row.project_id in projects
+        ],
+    )
+
+
+def confirms_in(conn: Connection, memberships: Iterable[Any]) -> list[Any]:
+    """The projects of a human's `memberships` (`access.Membership`, kind `human`) where it
+    confirms now: `confirming`'s rule, for a caller that holds the memberships already (the
+    bell's counts, `notifications.listing.counts`), so the count and the list cannot drift."""
+    return [
+        mine.project
+        for mine in memberships
+        if mine.may("project:read") and _confirms(conn, mine, mine.row)
+    ]
 
 
 def waiting_rows(
@@ -367,8 +391,8 @@ def _waiting_chunk(
 ) -> list[Any]:
     """`waiting_rows` for one list of at most `chunks.CHUNK` projects, in one statement."""
     c, card, m, p = t.claim_request.c, t.card.c, t.membership.c, t.agent_profile.c
-    query = (
-        select(
+    query = _waiting(
+        [
             c.id,
             c.project_id,
             c.task_id,
@@ -378,7 +402,24 @@ def _waiting_chunk(
             card.status,
             m.agent_id,
             p.display_name,
-        )
+        ],
+        project_ids,
+        own,
+    )
+    if after is not None:
+        at, after_id = after
+        query = query.where((c.requested_at > at) | ((c.requested_at == at) & (c.id > after_id)))
+    return list(conn.execute(query.order_by(c.requested_at, c.id).limit(limit + 1)).all())
+
+
+def _waiting(columns: list[Any], project_ids: list[str], own: str | None) -> Any:
+    """The waiting requests of `project_ids` a reader with this `own` confirms, with the card
+    and the requesting agent joined: the one rule of the list (`waiting_rows`) and of its count
+    (`waiting_counts`)."""
+    c, card, m, p = t.claim_request.c, t.card.c, t.membership.c, t.agent_profile.c
+    query = (
+        select(*columns)
+        .select_from(t.claim_request)
         .join(t.card, card.id == c.task_id)
         .join(t.membership, m.id == c.member_id)
         .join(t.agent_profile, p.id == m.agent_id)
@@ -386,10 +427,20 @@ def _waiting_chunk(
     )
     if own is not None:  # `Confirms.__call__`: a request without an owner is anyone's to confirm
         query = query.where(c.owner_id.is_(None) | (c.owner_id != own))
-    if after is not None:
-        at, after_id = after
-        query = query.where((c.requested_at > at) | ((c.requested_at == at) & (c.id > after_id)))
-    return list(conn.execute(query.order_by(c.requested_at, c.id).limit(limit + 1)).all())
+    return query
+
+
+def waiting_counts(conn: Connection, project_ids: list[str], own: str | None) -> dict[str, int]:
+    """Per project, how many requests `waiting_rows` would list for the same `project_ids` and
+    `own`: one grouped count per `chunks.CHUNK` projects, no row read (§18.2, `counts.inbox`)."""
+    from maity_hub.chunks import chunks
+
+    c = t.claim_request.c
+    found: dict[str, int] = {}
+    for ids in chunks(project_ids):
+        query = _waiting([c.project_id, func.count()], ids, own).group_by(c.project_id)
+        found.update({project_id: int(n) for project_id, n in conn.execute(query).all()})
+    return found
 
 
 def waiting_items(conn: Connection, rows: list[Any]) -> list[dict[str, Any]]:
