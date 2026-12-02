@@ -624,9 +624,10 @@ block cannot cause a ResizeObserver loop (the window's resize is the fallback; r
 stacked, only the block is moved in the page, in front of the views, so the order Tab reaches them
 matches what is seen. The views never move, so a focused view keeps its focus, and a focused link
 of the block gets its focus back (a real browser drops the focus of a node it moves). A
-focused item and the current view are scrolled into their line. After each switch, a focused view
-or link is brought back into sight in its line, and the current view only where the views hold no
-focus (review A3133).
+focused item and the current view are scrolled into their line. After each switch or size change, a
+focused view or link is brought back into sight in its line. Only a switch brings the current view
+into sight, and only when the views hold no focus, so a line the reader scrolled by hand stays where
+they left it (reviews A3133, 258641).
 
 **Reason:** the views are what a reader moves between inside a project, and on 0.1.0 the block
 took their room: at a narrow desktop width only three views were left, on a phone they were cut.

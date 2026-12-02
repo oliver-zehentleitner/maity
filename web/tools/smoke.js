@@ -659,6 +659,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       seen.focused = document.activeElement === settings;
       seen.settings = [box.left, box.right];
       seen.current = views[0].getAttribute("aria-current");
+      // The same form, a narrower line (review 258641): still stacked, the views' line shrinks from 300
+      // to 150 px, and Settings, focused at 168..268, would stand outside it; it is brought back.
+      nav.clientWidth = 150;
+      nav.getBoundingClientRect = () => ({ left: 0, right: 150, top: 0, bottom: 30, width: 150, height: 30 });
+      vRow.clientWidth = need - 20;
+      watcher.fn([{ target: vRow }]);
+      await frame();
+      const shrunk = settings.getBoundingClientRect();
+      seen.shrunk = [vRow.className, document.activeElement === settings, shrunk.left, shrunk.right];
+      nav.clientWidth = 300;
+      nav.getBoundingClientRect = () => ({ left: 0, right: 300, top: 0, bottom: 30, width: 300, height: 30 });
       // A link of the block, which is what moves: focused beside the views, still focused above them.
       vRow.clientWidth = need + 10;
       watcher.fn([{ target: vRow }]);
@@ -685,8 +696,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     }
     expect(seen.stacked === "views-row stacked" && seen.focused && seen.current === "page"
       && seen.settings[0] >= 0 && seen.settings[1] <= 300
+      && seen.shrunk[0] === "views-row stacked" && seen.shrunk[1] && seen.shrunk[2] >= 0 && seen.shrunk[3] <= 150
       && seen.repo.join() === "views-row stacked,true,true" && vRow.childNodes.length === 2,
-      "header: a focused view far from the current one keeps its focus and stays in sight when the block goes above the views, the views never moved; a focused link of the moved block gets its focus back " + JSON.stringify(seen));
+      "header: a focused view far from the current one keeps its focus and stays in sight when the block goes above the views, the views never moved, and when the line shrinks in the same form; a focused link of the moved block gets its focus back " + JSON.stringify(seen));
   }
   // Project tabs (tsk-p6aye59z0k7g, docs/api.md §5.1 "Start tabs"): this browser's own, per viewer;
   // the account's list only seeds a browser that has none.

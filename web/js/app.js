@@ -2382,7 +2382,15 @@ window.Maity = window.Maity || {};
     // Not laid out (not in the page yet, or a shim without layout): left as drawn, one line that scrolls.
     if (!nav || !block || !row.clientWidth) return;
     const stack = naturalSpan(nav) + VIEWS_GAP + naturalSpan(block) > row.clientWidth;
-    if (stack === row.classList.contains("stacked")) return;
+    if (stack === row.classList.contains("stacked")) {
+      // The same form, a narrower line (1280 px to a phone, both stacked): a focused view or link
+      // that now stands outside its line is brought back into it (review 258641). Nothing else moves:
+      // a line the reader scrolled by hand, with no focus in it, stays where they left it.
+      const held = document.activeElement && document.activeElement.closest ? document.activeElement.closest("a, button") : null;
+      if (held && nav.contains(held)) intoRow(nav, held);
+      else if (held && block.contains(held)) intoRow(block, held);
+      return;
+    }
     row.classList.toggle("stacked", stack);
     // Only the block moves, never the views: a node moved in the page loses the focus, and a view is
     // where a keyboard reader most often stands (the views moved before, and Chromium dropped the

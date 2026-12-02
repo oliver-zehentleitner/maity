@@ -8373,18 +8373,20 @@ def head_settled(page: Page, stacked: bool | None) -> None:
     """After a resize the head's ResizeObserver fits the views' row in the next frame, not inside its
     own round (js/app.js fitSoon, review A3134), so a measure taken at once can see the form before.
     With the form known, wait for it as the keyboard check below does (the row's `stacked` class), at
-    most 5 s: a form that never comes is header_rows' to report, with what it measured. Without it,
-    wait three frames: the observer's round, the frame it asks for, and one to read in."""
-    if stacked is None:
-        page.evaluate("""() => new Promise((done) => requestAnimationFrame(() =>
-          requestAnimationFrame(() => requestAnimationFrame(done))))""")
-        return
-    try:
-        page.wait_for_function(
-            "(want) => { const row = document.querySelector('header .views-row'); return !!row && row.classList.contains('stacked') === want; }",
-            arg=stacked, timeout=5000)
-    except PlaywrightError:
-        pass
+    most 5 s: a form that never comes is header_rows' to report, with what it measured. Then, and
+    without a known form, wait three frames: the observer's round, the frame it asks for, and one to
+    read in. A resize that keeps the form (1280 px to a phone, both stacked) changes no class, yet its
+    frame brings a focused item back into its line (review 258641): the frames are waited for, not
+    that outcome, so a reveal that never happens is the check's to find, not a timeout's."""
+    if stacked is not None:
+        try:
+            page.wait_for_function(
+                "(want) => { const row = document.querySelector('header .views-row'); return !!row && row.classList.contains('stacked') === want; }",
+                arg=stacked, timeout=5000)
+        except PlaywrightError:
+            pass
+    page.evaluate("""() => new Promise((done) => requestAnimationFrame(() =>
+      requestAnimationFrame(() => requestAnimationFrame(done))))""")
 
 
 def header_rows(page: Page, where, stacked: bool | None = None) -> dict:
