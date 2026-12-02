@@ -1007,6 +1007,7 @@
       "forwarding": {
        "array": null
       },
+      "has_proposal": "boolean",
       "held": {
        "array": null
       },
@@ -1487,6 +1488,7 @@
       "forwarding": {
        "array": null
       },
+      "has_proposal": "boolean",
       "held": {
        "array": null
       },
@@ -1794,6 +1796,7 @@
    "forwarding": {
     "array": null
    },
+   "has_proposal": "boolean",
    "held": {
     "array": null
    },
@@ -2034,6 +2037,7 @@
    "forwarding": {
     "array": null
    },
+   "has_proposal": "boolean",
    "held": {
     "array": null
    },

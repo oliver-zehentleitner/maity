@@ -12,8 +12,11 @@
   joins (tsk-rgx0h4k2gzjx).
 - web: the dashed tab of a project offers Inbox to the owner of an agent there with trust
   `outside`; it lists that agent's asks of them alone from `GET /requests`, never another
-  personal request of the project such as an invitation, reads no project request route, and
-  its Inbox pill counts the same open asks (tsk-rgx0h4k2gzjx).
+  personal request of the project such as an invitation, nor a hub notice or a soul proposal of
+  that agent, reads no project request route, and its Inbox pill counts the same open asks
+  (tsk-rgx0h4k2gzjx).
+- hub: a request's view carries `has_proposal`, `true` when it carries a proposal, also in a list,
+  whose content `GET …/requests/{id}` alone shows (docs/api.md §7, tsk-rgx0h4k2gzjx).
 
 ### Changed
 

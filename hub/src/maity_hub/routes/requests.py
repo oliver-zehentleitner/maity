@@ -481,6 +481,10 @@ def _view(conn: Connection, row: Any, known: _Known) -> dict[str, Any]:
         # An outsider's claim request (§6.5): the lapse's decision and the owner's notice.
         "claim_request_id": row.claim_request_id,
         "claim_notice": claim_notice,
+        # That it carries a proposal (§19), never the proposal itself, which stays in the hub
+        # (tests/test_proposals.py): a list shows that much, so an outsider's Inbox leaves one
+        # out as the count does (`listing._open_personal`).
+        "has_proposal": row.proposal is not None,
     }
 
 

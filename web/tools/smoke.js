@@ -19447,14 +19447,28 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         oiAnswered(oiAsk("req-oi05", "Another project's answered ask", "maintainer/maity", true)),
         // A personal request of the same project to the same human that no agent of theirs asked: an invitation.
         Object.assign(oiAsk("req-oi06", "Join stranger/tool as coder", "stranger/tool", true), { class: "consent", to: "human:hum-maintainer",
-          asked_by: { member_id: "hum-olga", display_name: "Olga", trust: "owner", role: "owner", session_id: null } })];
+          asked_by: { member_id: "hum-olga", display_name: "Olga", trust: "owner", role: "owner", session_id: null } }),
+        // What the hub's count leaves out though that agent is its asker, to its owner, of this project (review of #2369,
+        // listing.py `_open_personal`): the hub's notices (a declined claim request's, an outage's) and a soul proposal,
+        // open or closed, whose list item says `has_proposal` and whose own read alone carries `memory_proposal`.
+        Object.assign(oiAsk("req-oi07", "Hub notice: claim declined", "stranger/tool", true), { filed_by: "hub",
+          claim_notice: { claim_request_id: "clr-oi07", reason: "not_a_fit", decided_by: "olga" } }),
+        Object.assign(oiAsk("req-oi08", "Hub notice: Helper is offline", "stranger/tool", true), { filed_by: "hub", claim_notice: null }),
+        Object.assign(oiAsk("req-oi09", "Helper proposes a new soul", "stranger/tool", true), { class: "consent", filed_by: null, has_proposal: true }),
+        oiAnswered(Object.assign(oiAsk("req-oi10", "Helper proposed a soul earlier", "stranger/tool", true), { class: "consent", filed_by: null, has_proposal: true }))];
+      const oiLeftOut = ["Hub notice: claim declined", "Hub notice: Helper is offline", "Helper proposes a new soul", "Helper proposed a soul earlier"];
+      // The reads of a request by its id: the asks alone are read, never a row left out.
+      const oiById = [];
       const oiMembers = (r) => Object.assign({}, r, { items: r.items.map((m) => (m.id === "agt-tool-mine" ? Object.assign({}, m, { trust: oiTrust }) : m)) });
       // Any request or claim-requests route of the project: the hub answers an outsider not_found on each.
       const oiProjectRequests = (p) => /^\/projects\/stranger\/tool\/(requests|claim-requests)(\/|\?|$)/.test(String(p));
       M_.api.get = (p, o) => {
         if (oiProjectRequests(p)) oiRead.push(p);
         if (p === "/projects/stranger/tool/members") return oiGet(p, o).then(oiMembers);
+        if (/^\/requests\/req-/.test(String(p))) oiById.push(p);
         if (p === "/requests/req-oi01") return Promise.resolve(Object.assign({}, oiMine));
+        const oiFull = oiItems.find((r) => p === "/requests/" + r.id && r.has_proposal);
+        if (oiFull) return Promise.resolve(Object.assign({}, oiFull, { memory_proposal: { store: "soul", agent_id: "agt-tool-mine", markdown: "New soul", base_version: 0 } }));
         return oiGet(p, o);
       };
       M_.api.getAll = (p, f) => {
@@ -19464,6 +19478,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         return oiAll(p, f);
       };
       await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      oiById.length = 0; // the inbox of all projects reads its open personal requests in full; the dashed tab's from here
       await go("#/stranger/tool/inbox"); for (let k = 0; k < 10; k++) await tick();
       const oiTabs = otShown().map((x) => x[0]);
       const oiText = text(main);
@@ -19472,6 +19487,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         && !main.querySelector(".page-failed"),
         "outside inbox: the owner of an agent from outside gets the Inbox tab, listing that agent's personal asks of this project alone "
         + JSON.stringify([oiTabs, oiText.slice(0, 160)]));
+      expect(oiText.includes("Helper asks which way") && oiLeftOut.every((x) => !oiText.includes(x))
+        && oiById.every((p) => p === "/requests/req-oi01"),
+        "outside inbox: no hub notice (a claim request's, an outage's) and no soul proposal of that agent is listed, as the count leaves them out, "
+        + "and none is read by its id " + JSON.stringify([oiLeftOut.filter((x) => oiText.includes(x)), oiById]));
       // Show all reads nothing more: the list already holds every status, and no project request route is read.
       const oiShow = byId("inbox-show");
       expect(!!oiShow, "outside inbox: the dashed tab's Inbox offers Show");
@@ -19481,6 +19500,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         && !oiAllText.includes("Join stranger/tool as coder") && oiRead.length === 0,
         "outside inbox: Show all lists that agent's answered ask of this project, no other project's, and reads no project request route "
         + JSON.stringify([oiRead, oiAllText.slice(0, 200)]));
+      expect(oiAllText.includes("Helper asked earlier") && oiLeftOut.every((x) => !oiAllText.includes(x))
+        && oiById.every((p) => p === "/requests/req-oi01"),
+        "outside inbox: Show all lists no hub notice and no soul proposal of that agent, open or closed, and reads none by its id "
+        + JSON.stringify([oiLeftOut.filter((x) => oiAllText.includes(x)), oiById]));
       if (byId("inbox-show")) { byId("inbox-show").value = "open"; byId("inbox-show").dispatch("change"); for (let k = 0; k < 4; k++) await tick(); }
       // A link to a request the list does not hold is said, never read by its id from the project.
       await go("#/stranger/tool/inbox/req-unknown"); for (let k = 0; k < 10; k++) await tick();

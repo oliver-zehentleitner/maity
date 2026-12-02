@@ -632,11 +632,16 @@ window.Maity = window.Maity || {};
   const outside = (ctx) => ctx.scope === "project" && M.trust.outsider(ctx);
   // Only the asks themselves (review A3129): asked by an agent of theirs with trust `outside` here,
   // to that agent's owner, never another personal request of the project (an invitation to it).
-  // The hub's by_project entry for the project counts the same rows (§18.2, js/notify.js).
+  // The hub's by_project entry for the project counts the same rows (§18.2, js/notify.js): none
+  // the hub filed (a claim request's notice, an outage), none carrying a proposal (an agent's soul
+  // proposal) or an organisation, takeover, placement or relayed asker, as
+  // notifications/listing.py `_open_personal` has them; the list item carries each (§7).
+  const NOT_AN_ASK = ["filed_by", "has_proposal", "claim_notice", "claim_request_id", "on_behalf_of", "placement", "takeover_id", "org"];
   const outsideAsk = (ctx) => {
     const agents = new Set((ctx.members || []).filter((m) => m.kind === "agent" && m.owner_id === ctx.me.id && m.trust === "outside").map((m) => m.id));
     return (x) => !!(x.personal && x.project && x.project.full_name === ctx.slug && x.asked_by
-      && agents.has(x.asked_by.member_id) && x.to === "profile_owner:" + x.asked_by.member_id);
+      && agents.has(x.asked_by.member_id) && x.to === "profile_owner:" + x.asked_by.member_id
+      && NOT_AN_ASK.every((k) => !x[k]));
   };
 
   async function load(ctx) {
