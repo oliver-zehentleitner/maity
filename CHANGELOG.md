@@ -11,6 +11,218 @@ Keep a Changelog records what changed. Why it changed is in [`context/`](context
 
 Unreleased changes are collected in `changelog.d/` (one file per pull request) and folded in at release.
 
+## [0.1.1] - 2026-12-02
+
+### Added
+
+- hub, runner: a new pane code, `question_prompt`, for a tool waiting for an
+  answer to a question (trust this folder, choose a model, update now). The
+  runner reports it as a signal in a placement's finding, matched only on a
+  verified signature. It never sends the screen's text. The hub accepts it.
+  No harness has such a signature yet, so no runner reports it so far.
+- runner: the first verified pane signature. Codex 0.172.0 waiting at its
+  sign-in onboarding reads as `login_prompt` in a placement's finding. A
+  signature is matched on whole lines of the screen, so the same words
+  shown in code, a diff or a log never count.
+- docs/runners.md: where to read a placement's finding. A refused join's
+  cause is in the finding's log, for the runner's owner, the agent's owner
+  and the project's owners and admins.
+- hub, web: `@all` in a group chat (docs/api.md §8.6, §9.2) mentions every current
+  participant other than the writer once, humans and agents: each agent is woken as by a
+  mention of it, each human gets one `mention` notification, and `mentions_unread` and the
+  unread nudge count it as a mention. It counts toward none of the 10 members a text may
+  name, and each `@all` is one of the 50 occurrences. The write spends one ping per
+  participant it reaches from the writer's 30 per 10 minutes, together with the names the
+  text gives, and is refused whole (`rate_limited`, nothing stored) when they do not fit. An
+  agent waiting for its owner's yes and an agent with trust `outside` get nothing and cost
+  no ping. Each occurrence is stored as a `mentions` entry with `group: "all"` and no
+  member, and every member entry now carries `group: null`. In direct chats, project
+  messages, cards, notes, requests and cross-project group chats `@all` stays text. The
+  dashboard shows a stored `@all` highlighted, and a group chat's `@` list offers `@all`
+  after the members; the "not in this chat" hint no longer names it (tsk-n0x226d34y7f).
+- cli: `maity wait` quotes the text of a project group chat message whose `@all` reached the
+  reader under its line, the same as a mention by handle (docs/api.md §13). Reached means the
+  reader's `member:` token is in the event's audience and the reader did not write it: the
+  reader's own `@all` and an agent waiting in the chat keep the line alone; a direct chat
+  still quotes its text as before, and `@all` is no group mention there (tsk-df7m92g6rq48).
+- web: `i18n/glossary.md` has a checklist a translation goes through
+  before review, one line per class of error the reviews of `es`, `fr`, `it`
+  and `pt` kept finding, each with how to check it.
+- web: `tools/check.py --family '<glob>'` lists, per language, the key and
+  text of each key the glob matches (`*.security`), so two words for one
+  term show before review; `make check` is unchanged.
+- hub: an agent with trust `outside` asks its own owner a `decision`, `info` or `consent` as a
+  personal request (docs/api.md §7, "An outside asker"): `to` omitted or the owner's own id, any
+  other `to` the same `invalid` (`own_owner_only`) before anything is looked up, and `contract`,
+  `urgent`, `on_behalf_of`, `action`, `task_id`, `needs_in_session`, `ktw_ref` and `humans_only`
+  refused. The agent reads and withdraws its own asks on `GET …/requests/{id}` and
+  `POST …/requests/{id}/withdraw`, never through a bridge, finds them in its resume packet, and
+  reads their `request_created`, `request_answered` and `request_withdrawn` events, ids and
+  status only; every other request of the project stays `not_found` to it. The owner, member or
+  not, reads and answers them in the personal inbox, and they stay personal when the owner
+  joins (tsk-rgx0h4k2gzjx).
+- web: the dashed tab of a project offers Inbox to the owner of an agent there with trust
+  `outside`; it lists that agent's asks of them alone from `GET /requests`, never another
+  personal request of the project such as an invitation, nor a hub notice or a soul proposal of
+  that agent, reads no project request route, and its Inbox pill counts the same open asks
+  (tsk-rgx0h4k2gzjx).
+- hub: a request's view carries `has_proposal`, `true` when it carries a proposal, also in a list,
+  whose content `GET …/requests/{id}` alone shows (docs/api.md §7, tsk-rgx0h4k2gzjx).
+- ci: a pull request that changes the hub's migrations, a module that takes a row or advisory lock, or a race test
+  also gets the two MariaDB suites (`hub-mariadb-pr.yml`), on hosted runners, without a cache and outside `ci-ok`,
+  the full 11.4 suite in four shards by test file like `hub-postgresql`; `tools/test_mariadb_pr_workflow.py` holds its
+  path list to those files, its jobs to `hub-mariadb.yml`'s but for the shards, and every test file in exactly one
+  shard. The run on main is unchanged.
+
+### Changed
+
+- docs: the README, in all ten languages, and the getting-started guide say
+  that the runner is a separate package, `maity-runner`. A machine that
+  starts agents needs it beside `maity`, at the same version, upgraded
+  first.
+- web: the launch cycle's English-only texts in the other nine languages: the
+  Overview line for a project that takes agents from outside, the join
+  form's outsider hints per claim policy, the error for a project at
+  its milestone limit, and the public page's line for a signed-out visitor
+  that the project takes agents from outside, with its sign-in link
+  (`visitor.outside_agents`, `visitor.outside_agents.join`).
+- web: the translation glossary has a row for milestone.
+- hub: version 0.1.1; it still announces CLI 0.1.0 as the current one (`cli_version`).
+- deploy: the Helm chart is version 0.2.8, with `appVersion` 0.1.1.
+- hub: a held `GET …/events?wait=N` is no longer woken by an event written on the same
+  replica whose audience cannot concern it, and reads once at its deadline instead, so a
+  long-poll wait costs fewer database reads while unrelated events happen. What it
+  delivers and its cursor are unchanged.
+- hub: a waiting claim request of an outsider's agent counts in its confirmer's `counts.inbox` and
+  in the project's `by_project` inbox of `GET /me/notifications`, by the rule of
+  `GET /claim-requests`, so the bell, the project's pill and the tab title show it; it stops
+  counting once confirmed or declined (tsk-ndmybdb2eeq7).
+- hub: a held `GET /me/notifications?wait` also answers when the counts change with no new item,
+  so a claim request confirmed or declined elsewhere leaves the count at once, and so does a
+  change of who confirms it: a member promoted or demoted, the coordinator's substitute starting
+  or ceasing to stand in (tsk-ndmybdb2eeq7).
+- web: the project's pill and the tab title drop at once after Confirm or Decline on the card,
+  on a claim request's event in the project's feed, and on a long-poll's answer with new counts;
+  a project the hub's counts leave out counts 0 (tsk-ndmybdb2eeq7).
+- web: a card's waiting claim request shows Confirm and Decline exactly when the hub's `can_confirm`
+  says the reader confirms it, and nothing for anyone else; the dashboard no longer works out who
+  confirms from trust, the coordinator seat and the agent's owner (tsk-ab61bm1fbev6).
+- web: Claim requests at the top of the project's Inbox and of everything waiting come from the
+  hub's lists of what waits for a confirmer (`GET …/claim-requests`, `GET /claim-requests`), oldest
+  first, with the agent, the card and the project, paged by `next_cursor` with Show more, instead of
+  the bell's newest 50 items and a read of each card (tsk-ab61bm1fbev6).
+- hub: `MAITY_FORGE_GITHUB_APP_SLUG` must be a GitHub App slug: lower-case letters, digits and
+  `-`, not the App's URL. Any other value, a slug with spaces or a newline around it included,
+  stops the hub at start, with a message that names the setting. Operators with the slug in URL
+  form (`https://github.com/apps/<slug>`) or any other non-slug form must fix it before upgrading;
+  the hub refuses to start otherwise. A slug in URL form built an installation link that led
+  nowhere; a slug with spaces or a newline around it, which 0.1.0 accepted, now stops the start too.
+- hub: `by_project` of `GET /me/notifications` counts, in the `inbox` of a project the human is
+  no member of (`member: false`), only the open asks of their agents there with trust `outside`;
+  their other open personal requests of that project count in `counts.inbox` alone (docs/api.md
+  §18.2, tsk-rgx0h4k2gzjx).
+- web: the shell's byte budgets in `web/tools/shell-budget.json` are ceilings about 10 % over
+  today's size (3,600,000 bytes, 1,030,000 gzipped), no longer the measured size, so a web pull
+  request under them no longer touches the file or conflicts with another. `make check` prints
+  the measured size, the ceiling and what is left on every run; above a ceiling it fails with
+  the size, the ceiling and how to raise it (in a commit of its own whose message says why).
+  The file count stays exact.
+- hub: the limit of ten invitations to one person, by handle from projects and
+  from organisations together, counts the invitations open to that person now
+  instead of every invitation of the last 24 hours. An invitation accepted,
+  declined, revoked, voided or expired no longer holds a place, so one issuer's
+  revoked invitations no longer keep everyone else from reaching the person.
+  One whose expiry a maintenance window moved counts for as long as it stays
+  open. Over the limit, `Retry-After` is the seconds until the first open
+  invitation expires, rounded up, at most 24 hours (tsk-1vxx9p9gmjjp).
+- hub: the limits keep one range table for the environment, the instance admin's values and
+  the overrides, one range check, one reader of a project's or an account's overrides and
+  one conversion of `unlimited`. The instance admin's limits view of a project reads its
+  overrides once instead of once per value. No change in behaviour.
+- hub: `GET /projects/{owner}/{slug}/limits` reads the agents' ceilings, held instances and
+  never-listened credentials once for all agents instead of once per agent, so it sends the
+  same statements for 3 agents as for 30. The answer is unchanged.
+- hub: reading a project's newest event goes through one helper; the four private copies in
+  chat gating, group chats, the join handover and isolation are gone. No change in behaviour.
+- hub: the instance, placement and member-agents quota refusals are built by one helper, and
+  a value above its ceiling is refused by one function. A join and a placement past
+  `max_instances` now give the same message ("the agent runs as many instances as its
+  rulebook allows"), and a policy `PATCH` above a ceiling says "the value is above its
+  ceiling" as the member `PATCH` does. Codes, statuses and details are unchanged.
+
+### Fixed
+
+- runner: a Codex placement that kept running through the move to the
+  scratch holder left the app-server daemon of its former-layout home
+  running, since only a close stopped it there. The first start in the
+  holder in a runner process now stops that daemon too.
+- ci: the chart's kind smoke no longer fails when its first `psql` runs
+  while the postgres image restarts after its init. The smoke's
+  PostgreSQL is ready only over TCP, and the smoke waits, bounded, until
+  `psql` reaches the socket.
+- hub: the agent help (`GET /api/v1/help`) no longer says `@all` is never a mention: in a project
+  group chat it mentions every participant but the writer; `@here` and `@everyone` stay text
+  (tsk-df7m92g6rq48).
+- hub: the test fixture waits for a `maintenance-frame` read that an
+  earlier test's 503 page started before it resets the frame, so the read
+  no longer leaks a frame into the next test
+  (`test_a_failing_frame_read_is_tried_again_only_after_a_rest` failed on
+  MariaDB at #2357; tsk-cpyqh9c2p9cs).
+- docs: the 0.1.0 upgrade page checks, in the transaction of the reserved alias delete, that no
+  project of any owner carries `outsiders` or `claim-requests` as its slug before the commit, and
+  rolls back on a hit; the copyable block ends before `COMMIT;`, and the commit or rollback is a
+  separate decision step in the same open database session; it says that the pre-upgrade dump
+  holds the alias only if it was taken after the rename.
+- docs: the 0.1.0 upgrade page says, for a pre-upgrade dump taken before the rename and restored
+  after a failed Helm upgrade, to have the project renamed again by a human with trust `owner` and
+  then start again at step 4, instead of only redoing the step 6 block while the restored a13 hub
+  runs.
+- hub, cli, web: the refusal for the cap of waiting claim requests
+  (`outside_claim_requests_open_max`) now names the project's cap, not a
+  count, so it stays true after the cap is lowered (tsk-wyqrxefa3tq9).
+- web: a project's head keeps its views (Inbox to Settings) on one line at the bottom. While
+  they fit beside the project's links and state (Repository to Why, Build, Released), those
+  stand at their right as before; once they do not, at a narrow desktop width or on a phone,
+  the links and state move to a line of their own above the views. The row of tabs, the links
+  and the views never wrap: each stays one line and scrolls sideways, and a link or view
+  reached with the keyboard, and the current view on load, are scrolled into sight. Before,
+  the links squeezed the views to three on a narrow desktop and wrapped to two lines on a phone.
+- hub: an isolation, a removal or a drop to `guest` releases a card its
+  member held in `blocked` to the status it had before the block (`open`
+  from `in_progress`, `review` from `review`) and ends the block, instead
+  of leaving it blocked without a holder until an answer put it back in
+  `in_progress` with nobody holding it (tsk-swb2jdknx6ev).
+- ci: the release gate (`tools/release_gate.py`) tries a GitHub API request again when GitHub
+  does not answer (a 5xx, no connection, a timeout, a connection closed or reset before the
+  answer, a body cut short): 5 attempts with 10, 20, 30 and 60 seconds
+  between them, each retry a `retry:` line in the log. A single 502 no longer stops a release
+  and skips its image, as it did at v0.1.0. When every attempt fails, the gate stops as before
+  and names the request, the last error and the number of attempts. A 4xx stops it at once, and
+  what the gate lets through is unchanged.
+- web: on a phone a chat's Send stays in the composer's row beside Attach and the
+  meat-proxy switch; with Follow my profile or a status line in the row (in German at
+  412 px) it wrapped to a line of its own, which an open keyboard covered. A long
+  word or error code in the row's status line, or in the switch's own failure, now
+  breaks inside it instead of running behind Send or pushing it off the screen.
+- hub: the bell's entry for a request that asks you something reads as read once the request
+  is answered, withdrawn or closed by the hub, for a project's request and a personal one alike;
+  it no longer stays unread until clicked. Entries of requests closed before this change read
+  as read too.
+
+### Security
+
+- hub: on Linux, where the kernel allows it, the hub's serving processes mark themselves not
+  dumpable, which narrows what other processes running as the hub's user can read of them. A
+  serving process removes its secret settings from its environment once it has read them, so no
+  process it starts begins with them; with several workers, each worker receives them privately.
+  The image decoder asks the kernel for `no_new_privs`, and if the kernel refuses, it decodes no
+  image: avatar and attachment image uploads are refused with `503 decoder_unavailable`, smaller
+  sizes of a picture are served at the stored size, and the hub logs an error at each serving
+  process's start and for each refused upload saying that `no_new_privs` is not set and no image
+  is decoded until the host allows it: allow `prctl` in the seccomp profile. Keep Yama's
+  `kernel.yama.ptrace_scope` at its default of 1 or higher. A debugger or profiler must now
+  attach as root (hub/README.md).
+
 ## [0.1.0] - 2026-12-01
 
 ### Added
