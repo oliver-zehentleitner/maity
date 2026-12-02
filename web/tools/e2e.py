@@ -8353,6 +8353,22 @@ def registration_admin_step(run: Run, page: Page) -> None:
     no_problems(run, "registration admin")
 
 
+def one_line(items) -> str | None:
+    """Whether boxes given as (top, height) stand on one line: every box's vertical extent overlaps
+    every other's, and their centres agree within 1 px. Items of different heights centred on one
+    line pass (the head's 28 px links beside its 22 px state pill start 3 px apart, tsk-vasrspg5j681);
+    a second line does not. None when they do, else the reason with each item's top, height and centre."""
+    boxes = [(top, height, top + height / 2) for top, height in items]
+    if not boxes:
+        return None
+    centres = [c for _, _, c in boxes]
+    overlap = max(top for top, _, _ in boxes) < min(top + height for top, height, _ in boxes)
+    if overlap and max(centres) - min(centres) <= 1:
+        return None
+    shown = [[round(t, 1), round(h, 1), round(c, 1)] for t, h, c in boxes]
+    return f"not one line: [top, height, centre] {shown}"
+
+
 def header_rows(page: Page, where, stacked: bool | None = None) -> dict:
     """The head's three kinds of rows (tsk-vasrspg5j681): the project tabs, the project's links and
     state (the block) and its views each take one line, never wrapped; a row wider than its room
@@ -8371,7 +8387,8 @@ def header_rows(page: Page, where, stacked: bool | None = None) -> dict:
       const viewEls = els('header .views-row nav.views > a');
       const blockEls = els('header .project-state a.header-link, header .project-state > :not(.project-links)');
       const tabEls = els('header nav.switcher > *');
-      const tops = (list) => list.map((e) => Math.round(r(e).top));
+      // [top, height] per item; one_line reads one line from their extents and centres.
+      const tops = (list) => list.map((e) => { const b = r(e); return [b.top, b.height]; });
       const span = (list) => list.length ? Math.max(...list.map((e) => r(e).right)) - Math.min(...list.map((e) => r(e).left)) : 0;
       const reach = (box, last) => { const keep = box.scrollLeft; box.scrollLeft = box.scrollWidth;
         const a = r(box), c = r(last); box.scrollLeft = keep; return c.left >= a.left - 1 && c.right <= a.right + 1; };
@@ -8388,7 +8405,8 @@ def header_rows(page: Page, where, stacked: bool | None = None) -> dict:
     }""")
     assert all(seen["counts"]), f"a row is empty at {where}: {seen}"
     for name, row in seen["rows"].items():
-        assert max(row["tops"]) - min(row["tops"]) <= 1, f"the {name} row takes more than one line at {where}: {seen}"
+        wrapped = one_line(row["tops"])
+        assert not wrapped, f"the {name} row takes more than one line at {where}: {wrapped}; {seen}"
         assert not row["over"] or row["overflow"] in ("auto", "scroll"), f"the {name} row is cut off and does not scroll at {where}: {seen}"
         assert row["reached"], f"the {name} row's last item cannot be scrolled to at {where}: {seen}"
     expected = seen["need"] > seen["room"] if stacked is None else stacked
@@ -8463,17 +8481,35 @@ def project_links_step(run: Run, page: Page) -> None:
             page.set_viewport_size(size)
             page.reload()
             expect(page.locator("header .project-links a.header-link", has_text="Actions")).to_be_visible()
+            # The picture first, so a failing check below still leaves it.
+            run.shot(page, f"head-rows-{name}")
             seen = header_rows(page, f"{name} {size['width']} px", stacked)
             print(f"   head rows {name} {size['width']} px: stacked {seen['stacked']}, views and block need"
-                  f" {seen['need']:.0f} px of {seen['room']}, tabs/links/views/block {seen['tabRow'][0]:.0f}"
+                  f" {seen['need']:.0f} px of {seen['room']}, tops of tabs/links/views {seen['tabRow'][0]:.0f}"
                   f"/{seen['block'][0]:.0f}/{seen['views'][0]:.0f}", flush=True)
-            run.shot(page, f"head-rows-{name}")
+        # A view reached with the keyboard keeps its place in sight when the head switches (review
+        # A3133): on Inbox, Tab onto Settings beside the block at 1920 px, then narrow to a phone, where
+        # the block goes above and the views scroll; Settings, not Inbox, stays in sight and focused.
+        page.set_viewport_size({"width": 1920, "height": 1000})
+        page.goto(f"{run.base}/owner/e2e-alpha/inbox")
+        views = page.locator("header .views-row nav.views a")
+        expect(views.first).to_have_attribute("aria-current", "page")
+        views.nth(views.count() - 2).focus()
+        page.keyboard.press("Tab")
+        expect(views.last).to_be_focused()
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.wait_for_function("() => document.querySelector('header .views-row').classList.contains('stacked')")
+        kept = page.evaluate("""() => { const n = document.querySelector('header .views-row nav.views'), a = n.lastElementChild;
+          const r = n.getBoundingClientRect(), c = a.getBoundingClientRect();
+          return [document.activeElement === a, c.left >= r.left - 1 && c.right <= r.right + 1, [r.left, r.right, c.left, c.right]]; }""")
+        assert kept[0] and kept[1], f"the focused Settings is not in sight, or not focused, after the switch: {kept}"
+        page.goto(f"{run.base}/owner/e2e-alpha/settings")
         # At the owner's desktop width (about 1590 px) the form follows the parts' widths (tsk-vasrspg5j681).
         page.set_viewport_size({"width": 1590, "height": 900})
         page.reload()
         expect(page.locator("header .project-links a.header-link", has_text="Actions")).to_be_visible()
-        header_rows(page, "1590 px")
         run.shot(page, "project-tabs-links-desktop")
+        header_rows(page, "1590 px")
         # Narrowed so they overflow: the fade marks the side with more, the mouse wheel turns the row
         # and lets the page scroll once the row is at its end, a tab reached with Tab is scrolled clear
         # of the 32 px fade, and a mouse click near the edge opens the tab clicked (review, PR #2115).

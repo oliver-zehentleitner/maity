@@ -609,6 +609,53 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && seen.back.join("|") === "views-row|views,project-state",
       "header: the block beside the views while both fit, above them once the views would not show whole, steady when measured again " + JSON.stringify(seen));
   }
+  // A view that has the focus keeps its place in sight when the head switches, not the current view
+  // (review A3133): the reader tabbed past Inbox, the current view, to Settings; the window narrows,
+  // the block goes above, and the views' line shows Settings, not Inbox.
+  {
+    const nav = vRow.querySelector("nav.views");
+    const block = vRow.querySelector(".project-state");
+    const watcher = sizeWatchers.find((w) => w.watched.has(vRow));
+    const views = nav.querySelectorAll("a");
+    const settings = views[views.length - 1];
+    const links = block.querySelectorAll("a.header-link").concat(block.childNodes.filter((c) => c.nodeType === 1 && c.className !== "project-links"));
+    // The views' line shows 300 px; each view's box follows its scroll, as on screen.
+    const at = (x, w) => () => ({ left: x - nav.scrollLeft, right: x + w - nav.scrollLeft, top: 0, bottom: 30, width: w, height: 30 });
+    views.forEach((a, i) => { a.getBoundingClientRect = at(i * 104, 100); a.closest = () => a; });
+    links.forEach((el, i) => { el.getBoundingClientRect = () => ({ left: 2000 + i * 86, right: 2080 + i * 86, top: 0, bottom: 28, width: 80, height: 28 }); });
+    block.querySelector(".project-links").getBoundingClientRect = () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 });
+    const need = views.length * 104 - 4 + 25 + links.length * 86 - 6;
+    const seen = {};
+    try {
+      Object.assign(nav, { clientWidth: 300, scrollWidth: views.length * 104 - 4, scrollLeft: 0 });
+      nav.getBoundingClientRect = () => ({ left: 0, right: 300, top: 0, bottom: 30, width: 300, height: 30 });
+      vRow.clientWidth = need + 10;
+      watcher.fn([{ target: vRow }]);
+      // Tabbed along to Settings: the line scrolled to its end, Settings in sight, Inbox (current) out of it.
+      nav.scrollLeft = views.length * 104 - 4 - 300;
+      document.activeElement = settings;
+      vRow.clientWidth = need - 10;
+      watcher.fn([{ target: vRow }]);
+      const box = settings.getBoundingClientRect();
+      seen.stacked = vRow.className;
+      seen.focused = document.activeElement === settings;
+      seen.settings = [box.left, box.right];
+      seen.current = views[0].getAttribute("aria-current");
+    } finally {
+      // Back to the one line, the views first, for the cases after this one.
+      document.activeElement = undefined;
+      vRow.clientWidth = need + 10;
+      watcher.fn([{ target: vRow }]);
+      delete vRow.clientWidth;
+      ["clientWidth", "scrollWidth", "scrollLeft", "getBoundingClientRect"].forEach((k) => { delete nav[k]; });
+      views.forEach((a) => { delete a.getBoundingClientRect; delete a.closest; });
+      links.forEach((el) => { delete el.getBoundingClientRect; });
+      delete block.querySelector(".project-links").getBoundingClientRect;
+    }
+    expect(seen.stacked === "views-row stacked" && seen.focused && seen.current === "page"
+      && seen.settings[0] >= 0 && seen.settings[1] <= 300,
+      "header: a focused view far from the current one stays in sight when the block goes above the views " + JSON.stringify(seen));
+  }
   // Project tabs (tsk-p6aye59z0k7g, docs/api.md §5.1 "Start tabs"): this browser's own, per viewer;
   // the account's list only seeds a browser that has none.
   {

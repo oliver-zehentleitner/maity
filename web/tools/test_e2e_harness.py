@@ -35,6 +35,7 @@ WANTED = {
     "LOCK_PATH", "_machine_lock", "open_lock_file", "take_machine_lock",
     "BOOT_HEAD", "BootHeads",
     "free_port", "port_taken", "MailCatcher",
+    "one_line",
 }
 
 
@@ -623,6 +624,28 @@ def unguarded_round(run):
     return failed
 
 
+def one_line_cases(ns: dict) -> int:
+    """The head's one-line measure (tsk-vasrspg5j681): items of different heights centred on one line
+    pass, a second line fails, and the reason names each item's top, height and centre."""
+    one_line = ns["one_line"]
+    mixed = [(0, 28), (0, 28), (3, 22)]  # 28 px links and a 22 px state pill, centred: CI's 128/131
+    second = [(0, 28), (0, 28), (40, 28)]  # a link wrapped onto a line 40 px lower
+    equal = [(0, 36)] * 12
+    wrapped = one_line(second)
+    cases = [
+        ("one line: 28 and 22 px pills centred on one line, tops 3 px apart, pass", one_line(mixed) is None, one_line(mixed)),
+        ("one line: an item on a second line 40 px lower fails", wrapped is not None, wrapped),
+        ("one line: the reason prints each item's top, height and centre",
+         wrapped == "not one line: [top, height, centre] [[0, 28, 14.0], [0, 28, 14.0], [40, 28, 54.0]]", wrapped),
+        ("one line: equal items pass", one_line(equal) is None, one_line(equal)),
+    ]
+    failed = 0
+    for name, ok, detail in cases:
+        failed += not ok
+        print(("ok   " if ok else "FAIL ") + name + ("" if ok else f": {detail}"))
+    return failed
+
+
 def main() -> int:
     ns = load()
     cases = [
@@ -643,6 +666,7 @@ def main() -> int:
     failed += lock_cases(ns)
     failed += a11y_cases()
     failed += port_cases(ns)
+    failed += one_line_cases(ns)
     print("all ok" if not failed else f"{failed} failure(s)")
     return 1 if failed else 0
 

@@ -621,8 +621,9 @@ cannot flip back and forth. It runs once synchronously after the head is drawn, 
 size change through the row's existing ResizeObserver (the window's resize as the fallback), a
 tab count change and the fonts' load. When stacked, the block is moved in the page in front of the
 views, so the order Tab reaches them matches what is seen; a focus the move took is put back. A
-focused item and the current view are scrolled into their line, the current view again after each
-switch.
+focused item and the current view are scrolled into their line. After each switch, a focused view
+or link is brought back into sight in its line, and the current view only where the views hold no
+focus (review A3133).
 
 **Reason:** the views are what a reader moves between inside a project, and on 0.1.0 the block
 took their room: at a narrow desktop width only three views were left, on a phone they were cut.

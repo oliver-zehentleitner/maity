@@ -2372,7 +2372,13 @@ window.Maity = window.Maity || {};
     row.appendChild(moved);
     // A move takes the focus from what it moved; it goes back where it was, the row unscrolled.
     if (focused && focused !== document.activeElement && moved.contains(focused)) focused.focus({ preventScroll: true });
-    showCurrent(nav);
+    // The new form scrolls both lines afresh. A view or link that has the focus is brought into sight
+    // in its line, rather than the current view: a keyboard reader who went past it keeps their place
+    // (review A3133). Only the views without the focus bring the current view into sight.
+    const item = focused && focused.closest ? focused.closest("a, button") : null;
+    if (item && nav.contains(item)) intoRow(nav, item);
+    else showCurrent(nav);
+    if (item && block.contains(item)) intoRow(block, item);
     updateCue(nav);
     updateCue(block);
   }
