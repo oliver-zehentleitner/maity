@@ -173,13 +173,32 @@ def details(
     }
 
 
-def above_ceiling(field: str, cap: Ceiling) -> Any:
-    """`invalid` for a value set above its ceiling (§6.31)."""
+def refuse(
+    status: int,
+    code: str,
+    message: str,
+    limit: Limit,
+    count: int,
+    project: str,
+    *,
+    sees_ceiling: bool,
+    member_id: str | None = None,
+    reason: str | None = None,
+) -> Any:
+    """The refusal of a quota (§6.31): `code` with the quota details of `limit` (`details`),
+    after `reason` where the code is a general one (`forbidden`)."""
+    from maity_hub.errors import ApiError
+
+    quota = details(limit, count, project, sees_ceiling=sees_ceiling, member_id=member_id)
+    return ApiError(status, code, message, {"reason": reason, **quota} if reason else quota)
+
+
+def above_ceiling(fields: dict[str, str], ceiling: int) -> Any:
+    """`invalid` for a value set above its ceiling (§6.31): `fields` names the field with
+    `above_ceiling`, beside any other field of the same request that does not validate, and
+    `ceiling` is the ceiling in effect."""
     from maity_hub.errors import ApiError
 
     return ApiError(
-        400,
-        "invalid",
-        "the value is above its ceiling",
-        {"fields": {field: "above_ceiling"}, "ceiling": cap.value},
+        400, "invalid", "the value is above its ceiling", {"fields": fields, "ceiling": ceiling}
     )

@@ -86,6 +86,20 @@ def test_the_instance_limit_refuses_a_placement_at_its_creation(setup: Setup) ->
         assert conn.execute(select(t.placement.c.id)).first() is None  # nothing created
 
 
+def test_a_join_and_a_placement_meet_one_instance_refusal(setup: Setup) -> None:
+    """§6.31, §15.5: a new instance by a join and one by a placement are refused by the same
+    `max_instances` with the same answer, the count each path counts aside."""
+    joined = setup.owner.post(
+        "/projects/maintainer/maity/joins", {"agent": {"id": setup.agent.id}, "new_instance": True}
+    )
+    placement = place(setup)
+    answers = [joined.json()["error"], placement.json()["error"]]
+    assert {(a["code"], a["message"]) for a in answers} == {
+        ("instance_quota", "the agent runs as many instances as its rulebook allows")
+    }
+    assert joined.json()["error"]["details"] == placement.json()["error"]["details"]
+
+
 def test_a_waiting_placement_counts_toward_the_limit(setup: Setup) -> None:
     allow_instances(setup.engine, setup.agent.id, 2)
     placed(setup)  # no credential yet: it will start the second instance
