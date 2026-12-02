@@ -6,10 +6,15 @@ user, the image decoder (`avatar_decode`) above all, cannot read the hub's own s
 `/proc/<pid>/` entries (`environ`, `mem`, `maps`, `fd`, ...) then belong to root, so a process of
 the hub's user can neither read them nor attach to it, and no core dump is written. The flag is
 per process and an `exec` sets it back, so every serving process sets it itself: `maity-hub
-serve` (one process, or the supervisor of `MAITY_WORKERS`) and each worker (`serving.app`).
+serve` (one process, or the supervisor of `MAITY_WORKERS`) and each worker, first thing in its
+target (`cli._WorkerProcess.target`) and again in `serving.app` for a worker uvicorn starts
+without the hub's supervisor.
 
 `drop_secrets` removes the settings that hold secrets from `os.environ` once `Settings` holds
-them, so that no process the hub starts later inherits them. The kernel's copy of the
+them, and returns them, so that no process the hub starts later inherits them: not the image
+decoder, not the workers of `MAITY_WORKERS` and not the resource tracker CPython's `spawn` starts
+beside them. The supervisor of several workers hands the secrets to each worker it starts over
+the spawn pipe instead (`cli._WorkerProcess`, `serving.hand_over`). The kernel's copy of the
 environment the process started with (`/proc/<pid>/environ`) is not changed by it; that copy is
 what `undumpable` closes.
 """
@@ -32,8 +37,11 @@ def _prctl(option: int, value: int) -> int:
     elsewhere. Raises OSError with the errno when the call fails."""
     import ctypes
 
-    libc = ctypes.CDLL(None, use_errno=True)
-    result = int(libc.prctl(option, value, 0, 0, 0))
+    prctl = ctypes.CDLL(None, use_errno=True).prctl
+    # int prctl(int option, unsigned long arg2, ..., unsigned long arg5)
+    prctl.argtypes = (ctypes.c_int, *[ctypes.c_ulong] * 4)
+    prctl.restype = ctypes.c_int
+    result = int(prctl(option, value, 0, 0, 0))
     if result < 0:
         errno = ctypes.get_errno()
         raise OSError(errno, os.strerror(errno))
@@ -69,9 +77,11 @@ def secret_names() -> tuple[str, ...]:
     return tuple(entry.name for entry in ENTRIES if entry.secret)
 
 
-def drop_secrets(environ: MutableMapping[str, str] | None = None) -> tuple[str, ...]:
+def drop_secrets(environ: MutableMapping[str, str] | None = None) -> dict[str, str]:
     """Remove the secret settings from the environment (`os.environ` by default) and return
-    the names removed. Only after `Settings.from_env` read them: nothing in the process reads
-    them from the environment again (`Settings.environment` keeps the overview's copy)."""
+    them, name and value. Only after `Settings.from_env` read them: nothing in the process reads
+    them from the environment again (`Settings.environment` keeps the overview's copy); the
+    supervisor of several workers hands what it returns to each worker (`cli._WorkerProcess`)."""
     env = os.environ if environ is None else environ
-    return tuple(name for name in secret_names() if env.pop(name, None) is not None)
+    taken = {name: env.pop(name, None) for name in secret_names()}
+    return {name: value for name, value in taken.items() if value is not None}

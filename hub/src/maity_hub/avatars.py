@@ -35,7 +35,7 @@ from sqlalchemy.exc import IntegrityError
 
 from maity_hub import avatar_decode, avatar_generated, clock, images, motifs
 from maity_hub import tables as t
-from maity_hub.avatar_decode import REFUSED
+from maity_hub.avatar_decode import NO_NEW_PRIVS_REFUSED, REFUSED
 from maity_hub.config import Settings
 from maity_hub.errors import invalid, rate_limited
 from maity_hub.ratelimit import Limiter
@@ -141,8 +141,9 @@ def decode(
     `sys.path` reach the process that parses untrusted bytes. It keeps the hub's user,
     so this narrows what an exploited decoder holds; it is not a sandbox. That user could
     read the hub's own `/proc/<pid>/` (its starting environment, its memory) but for the
-    hub's process being not dumpable (`process_guard`, Linux); the child sets
-    `no_new_privs` itself (`avatar_decode`)."""
+    hub's process being not dumpable (`process_guard`, Linux); the child asks for
+    `no_new_privs` itself (`avatar_decode`), and a refusal of it is logged as a warning here,
+    whatever the decode's outcome."""
     slots = _slots_for(settings.avatar_decodes)
     if not slots.acquire(blocking=False, holder=holder):
         raise rate_limited(max(1, math.ceil(settings.avatar_decode_seconds)))
@@ -170,6 +171,18 @@ def decode(
         raise invalid({"body": "undecodable"}, "the image did not decode in time") from None
     finally:
         slots.release(holder)
+    # On every decode the kernel refused it, the decode's outcome aside: each is its own child,
+    # and an operator learns from it that a seccomp profile takes the flag away.
+    refused_privs = next(
+        (
+            line
+            for line in done.stderr.decode("utf-8", "replace").splitlines()
+            if line.startswith(NO_NEW_PRIVS_REFUSED)
+        ),
+        None,
+    )
+    if refused_privs is not None:
+        log.warning("%s decoder ran without no_new_privs: %s", mode, refused_privs[:200])
     if done.returncode == 0 and done.stdout:
         return done.stdout
     detail = done.stderr.decode("utf-8", "replace").strip().splitlines()[-1:] or [""]

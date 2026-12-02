@@ -426,7 +426,8 @@ def test_the_decoder_sets_no_new_privs_before_it_reads_the_image(
     """The child the hub starts, by the command and environment the hub gives it, holding the
     image back on stdin: its `/proc/<pid>/status` says `NoNewPrivs: 1` while it waits. Where
     this test runs with the flag already set (a bubblewrap sandbox sets it), the child inherits
-    it and the test proves nothing: skipped; `test_the_decoder_asks_for_no_new_privs` holds."""
+    it and the test proves nothing: skipped;
+    `test_the_decoder_asks_for_no_new_privs_before_its_limits` holds."""
     with open("/proc/self/status") as own:
         if "NoNewPrivs:\t1" in own.read():
             pytest.skip("this test process already has no_new_privs; the child would inherit it")
@@ -475,20 +476,93 @@ def test_the_decoder_asks_for_no_new_privs_before_its_limits(
     from maity_hub import avatar_decode
 
     calls: list[tuple[Any, ...]] = []
-
-    class Libc:
-        def prctl(self, *args: int) -> int:
-            calls.append(("prctl", *args))
-            return 0
-
+    libc = _Libc(calls, 0)
     monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setattr(ctypes, "CDLL", lambda name, use_errno=False: Libc())
+    monkeypatch.setattr(ctypes, "CDLL", lambda name, use_errno=False: libc)
     monkeypatch.setattr(
         resource, "setrlimit", lambda which, limits: calls.append(("rlimit", which))
     )
-    avatar_decode._limit(128 * 1024 * 1024, 5)
+    assert avatar_decode._limit(128 * 1024 * 1024, 5) is None
     assert calls[0] == ("prctl", avatar_decode.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
     assert avatar_decode.PR_SET_NO_NEW_PRIVS == 38 and len(calls) == 5
+    # The C prototype, not ctypes' guess from the Python values.
+    assert libc.prctl.argtypes == (ctypes.c_int, *[ctypes.c_ulong] * 4)
+    assert libc.prctl.restype is ctypes.c_int
+
+
+class _Libc:
+    """The C library's stand-in: a `prctl` that records its call and answers `answer`."""
+
+    def __init__(self, calls: list[tuple[Any, ...]], answer: int) -> None:
+        def prctl(*args: int) -> int:
+            calls.append(("prctl", *args))
+            return answer
+
+        self.prctl: Any = prctl
+
+
+def test_a_refused_no_new_privs_is_reported_and_the_decode_goes_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`prctl` answers -1 and sets errno, it raises nothing: the child reports it as its first
+    line on stderr and decodes under its other limits (hub/context/images.md)."""
+    import ctypes
+    import errno
+    import io
+    import resource
+
+    from maity_hub import avatar_decode
+
+    calls: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(ctypes, "CDLL", lambda name, use_errno=False: _Libc(calls, -1))
+    monkeypatch.setattr(ctypes, "get_errno", lambda: errno.EPERM)
+    monkeypatch.setattr(resource, "setrlimit", lambda which, limits: None)
+    refused = avatar_decode._limit(0, 0)
+    assert refused == f"no_new_privs not set (errno {errno.EPERM}: Operation not permitted)"
+
+    # The child's whole protocol: the line first, the image after it all the same.
+    monkeypatch.setattr(avatar_decode, "_limit", lambda memory, seconds: refused)
+    stdin = io.TextIOWrapper(io.BytesIO(image()))
+    stdout, stderr = io.TextIOWrapper(io.BytesIO()), io.StringIO()
+    monkeypatch.setattr(sys, "stdin", stdin)
+    monkeypatch.setattr(sys, "stdout", stdout)
+    monkeypatch.setattr(sys, "stderr", stderr)
+    monkeypatch.setattr(sys, "argv", ["avatar_decode.py", "image/png", "0", "0"])
+    assert avatar_decode.main() == 0
+    stdout.flush()
+    assert stdout.buffer.getvalue().startswith(b"\x89PNG")
+    assert stderr.getvalue() == f"{refused}\n"
+
+
+@pytest.mark.parametrize("outcome", ["decoded", "refused"])
+def test_the_hub_warns_on_every_decode_without_no_new_privs(
+    owner: flow.Human,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    outcome: str,
+) -> None:
+    """A successful decode too: the warning is the only sign the flag is missing."""
+    from maity_hub.avatar_decode import REFUSED
+
+    line = b"no_new_privs not set (errno 1: Operation not permitted)\n"
+    real = subprocess.run
+
+    def child(command: list[str], **kwargs: Any) -> Any:
+        done = real(command, **kwargs)
+        if outcome == "refused":
+            return subprocess.CompletedProcess(command, REFUSED, b"undecodable", line + b"bad")
+        return subprocess.CompletedProcess(command, done.returncode, done.stdout, line)
+
+    monkeypatch.setattr("maity_hub.avatars.subprocess.run", child)
+    with caplog.at_level("WARNING", logger="maity_hub.avatars"):
+        answer = put_human(owner, "/me/avatar", image())
+        again = put_human(owner, "/me/avatar", image(size=(20, 20)))
+    assert answer.status_code == (200 if outcome == "decoded" else 400), answer.text
+    warned = [r for r in caplog.records if "without no_new_privs" in r.getMessage()]
+    assert len(warned) == 2 and all(r.levelname == "WARNING" for r in warned)
+    assert "errno 1" in warned[0].getMessage()
+    assert again.status_code == answer.status_code
 
 
 def test_a_crash_is_undecodable_and_logged(

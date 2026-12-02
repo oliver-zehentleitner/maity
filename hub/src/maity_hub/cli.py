@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import functools
 import getpass
 import logging
 import os
@@ -673,12 +674,13 @@ def _serve(settings: Settings, banner: list[str] | None = None) -> int:
     if refused is not None:
         return _fail(refused, EXIT_CONFIG)
     # Neither the decoder nor any other process of the hub's user reads this one's /proc
-    # entries (`process_guard`); the supervisor of several workers as well, whose environment
-    # stays whole: it starts a worker again from it.
+    # entries (`process_guard`). The secrets leave the environment before anything is started:
+    # the supervisor of several workers holds them in memory and hands them to each worker over
+    # the spawn pipe; neither a worker nor the resource tracker `spawn` starts inherits them.
     process_guard.undumpable()
+    secrets = process_guard.drop_secrets()
     if settings.workers > 1:
-        return _serve_workers(settings, banner)
-    process_guard.drop_secrets()
+        return _serve_workers(settings, banner, secrets)
     try:
         engine = serving_engine(settings)
         require_current_schema(engine)
@@ -709,11 +711,12 @@ def _config(settings: Settings, app: Any, workers: int = 1) -> uvicorn.Config:
     )
 
 
-def _serve_workers(settings: Settings, banner: list[str] | None) -> int:
+def _serve_workers(settings: Settings, banner: list[str] | None, secrets: dict[str, str]) -> int:
     """`MAITY_WORKERS` processes on one socket under uvicorn's supervisor, which starts a worker
     again when one dies and passes the stop signal on; each worker releases its long-polls on it,
     as one process does (`_Server`). The parent checks the database and the schema once, so a hub
-    that cannot start says so once, not once per worker, and holds no connection itself."""
+    that cannot start says so once, not once per worker, and holds no connection itself. Each
+    worker gets the `secrets` the parent took out of its environment (`_WorkerProcess`)."""
     try:
         check_web_dir(settings)
         engine = serving_engine(serving.per_worker(settings))
@@ -735,13 +738,23 @@ def _serve_workers(settings: Settings, banner: list[str] | None) -> int:
     # Printed once, by the parent: each worker would print it again.
     for line in [*(banner or []), _where(settings), f"maity-hub: {settings.workers} workers"]:
         print(line, flush=True)
-    # Every worker uvicorn starts, also one started again, is a `_WorkerProcess`.
-    multiprocess.Process = _WorkerProcess  # type: ignore[misc]
-    supervisor = multiprocess.Multiprocess(config, sockets=[socket])
-    supervisor.run()
+    supervisor = _supervise(config, [socket], secrets)
     # uvicorn stops every worker when one fails before it serves; the hub then fails too.
     failed = any(p.process.exitcode == STARTUP_FAILURE for p in supervisor.processes)
     return EXIT_FAILURE if failed else 0
+
+
+def _supervise(
+    config: uvicorn.Config, sockets: list[Any], secrets: dict[str, str]
+) -> multiprocess.Multiprocess:
+    """Run uvicorn's supervisor until the stop signal. Every worker uvicorn starts, at the start,
+    again after one died, on SIGHUP or SIGTTIN, is a `_WorkerProcess` holding `secrets`."""
+    multiprocess.Process = functools.partial(  # type: ignore[misc,assignment]
+        _WorkerProcess, secrets=secrets
+    )
+    supervisor = multiprocess.Multiprocess(config, sockets=sockets)
+    supervisor.run()
+    return supervisor
 
 
 def _where(settings: Settings) -> str:
@@ -790,7 +803,24 @@ class _Server(uvicorn.Server):
 
 class _WorkerProcess(multiprocess.Process):
     """One of the `MAITY_WORKERS` processes: uvicorn's worker, serving with `_Server`, so that
-    the stop signal releases its long-polls first, as a hub of one process does."""
+    the stop signal releases its long-polls first, as a hub of one process does.
+
+    It carries the secret settings to the worker: the object is the spawned process's target, so
+    `spawn` pickles it, `secrets` with it, into the pipe it starts the worker with, never into its
+    environment or arguments. The worker hands them to `serving.app` before uvicorn loads it."""
+
+    def __init__(
+        self, config: uvicorn.Config, sockets: list[Any], secrets: dict[str, str] | None = None
+    ) -> None:
+        self.secrets = dict(secrets or {})
+        super().__init__(config, sockets)
+
+    def target(self, sockets: list[Any] | None = None) -> None:  # pragma: no cover  in the child
+        # First: an `exec` made the worker dumpable again, and it now holds the secrets.
+        process_guard.undumpable()
+        serving.hand_over(self.secrets)
+        self.secrets = {}
+        super().target(sockets)
 
     @property
     def server(self) -> uvicorn.Server:

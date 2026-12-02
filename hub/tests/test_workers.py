@@ -161,10 +161,10 @@ def test_a_worker_that_cannot_build_its_app_stops_the_supervisor(
 
 
 def test_a_worker_drops_the_secrets_once_read_and_is_not_dumpable(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Each worker is a fresh `exec`, dumpable again, and holds its own environment
-    (`process_guard`); the supervisor's stays whole, it starts a worker again from it."""
+    """A worker uvicorn starts on its own (no hub supervisor) is a fresh `exec`, dumpable again,
+    and reads its own environment (`process_guard`)."""
     from maity_hub import process_guard
 
     built: list[Settings] = []
@@ -181,6 +181,43 @@ def test_a_worker_drops_the_secrets_once_read_and_is_not_dumpable(
     assert "MAITY_DATABASE_URL" not in os.environ and "MAITY_FORGE_GITHUB_TOKEN" not in os.environ
     assert built[0].database_url == PG and built[0].forge_github_token == "ghp_x"
     assert process_guard.dumpable() is (False if sys.platform == "linux" else None)
+
+
+def test_a_worker_of_the_hub_builds_its_settings_from_what_it_was_handed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The supervisor's environment holds no secret; the worker's settings take them from the
+    spawn pipe (`_WorkerProcess.secrets`, `serving.hand_over`), and keep nothing once read."""
+    monkeypatch.delenv("MAITY_DATABASE_URL", raising=False)
+    monkeypatch.delenv("MAITY_FORGE_GITHUB_TOKEN", raising=False)
+    monkeypatch.setenv("MAITY_WORKERS", "2")
+    serving.hand_over({"MAITY_DATABASE_URL": PG, "MAITY_FORGE_GITHUB_TOKEN": "ghp_y"})
+    settings = serving.worker_settings()
+    assert settings.database_url == PG and settings.forge_github_token == "ghp_y"
+    assert settings.workers == 2 and serving._handed == {}  # the environment's, and per worker
+    assert "MAITY_FORGE_GITHUB_TOKEN" not in os.environ
+
+
+def test_every_worker_the_supervisor_starts_carries_the_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first ones and the replacement of a dead one alike: uvicorn builds each by the name
+    `multiprocess.Process`, which `_supervise` binds to the secrets."""
+    built: list[Any] = []
+
+    def run(self: multiprocess.Multiprocess) -> None:
+        self.init_processes()
+        built.extend(self.processes)
+        built.append(multiprocess.Process(self.config, self.sockets))  # a replacement
+
+    monkeypatch.setattr(multiprocess, "Process", multiprocess.Process)  # restored after
+    monkeypatch.setattr(multiprocess.Multiprocess, "run", run)
+    monkeypatch.setattr(_WorkerProcess, "start", lambda self: None)
+    monkeypatch.setattr(signal, "signal", lambda sig, handler: None)  # the test process's own
+    config = cli._config(_settings(), "maity_hub.serving:app", 2)
+    cli._supervise(config, [], {"MAITY_FORGE_GITHUB_TOKEN": "ghp_z"})
+    assert len(built) == 3 and all(type(p) is _WorkerProcess for p in built)
+    assert all(p.secrets == {"MAITY_FORGE_GITHUB_TOKEN": "ghp_z"} for p in built)
 
 
 def test_a_missing_dashboard_stops_several_workers_before_any_starts(
