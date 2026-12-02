@@ -360,7 +360,8 @@ inferred, the card did not discuss them.
 
 **Id:** 3c9e4560-5b0f-4589-b572-2122b51088be
 **Type:** decision
-**Status:** active
+**Status:** superseded
+**Superseded by:** d5068315-8d24-43b3-a414-dc789da2be64
 **Evidence:** inferred
 **Source:** the card tsk-4k179aw0k6e8 (the tester's stranger run, seq 250641: the owner's inbox said "No open requests" while a claim request waited); docs/api.md §6.5 "Who confirms", §18.1 "An outsider's claim request", §18.8 "Waiting for you"; web/js/inbox.js `claimRequestsOf`
 **See:** inbox.md#the-inbox-is-the-requests-alone-activity-is-on-the-bell-the-chat-button-and-notifications — 2ff6afe9-ed47-4ffd-b12d-947cfb7774ca — as of 2026-11-30
@@ -408,6 +409,70 @@ carries `aria-busy` until its reads are in, so neither a reader nor the browser
 test takes an empty box for an answer before then. Rejected: every failed read
 as an absent row, the first version, which said "No open requests" with a
 request waiting behind one failed read.
+
+## The claim requests in the inbox are the hub's list of what waits for the reader, and Confirm follows `can_confirm`
+
+**Id:** d5068315-8d24-43b3-a414-dc789da2be64
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the card tsk-ab61bm1fbev6 (the web half of tsk-xrn8967mbrtk, PR 2317); docs/api.md §6.4 `can_confirm`, §6.5 "What waits for a confirmer"; web/js/inbox.js `claimRequestsPage`, web/js/board-edit.js `mayConfirm`; review A3080 of PR 2344 (focus after Show more, the fixture's cursor)
+**See:** inbox.md#an-outsiders-claim-request-stands-in-the-inbox-from-the-bells-item-while-its-card-says-it-still-waits — 3c9e4560-5b0f-4589-b572-2122b51088be — as of 2026-12-01
+**Revisit when:** the hub lists claim requests with counts or a filter, or a confirmer is told by a request of §7 rather than a bell item
+
+The **Claim requests** box stays where 3c9e4560 put it, above the requests in
+the project's inbox and in the inbox of all projects, each row leading to its
+card, whose panel holds Confirm and Decline. Its rows now come from the hub's
+lists: `GET …/claim-requests` inside a project (asked only by a member; an
+outsider in the dashed tab asks nothing), `GET /claim-requests` across
+projects (a human's). The list comes oldest first with the requesting agent,
+the card and, across projects, the project, so no card is read for it. The
+first page is 50; **Show more (N loaded)** reads the next one by its
+`next_cursor` and puts its rows after the ones shown. A failed first read says
+so and the list's "No open requests" is left out; a failed further page keeps
+the rows read and says the list may lack some. Show more's redraw takes the
+focused button away, so the focus is put back each time: after a failed page
+on the new Show more, which retries it; after a read one on the first new row
+the project filter shows, else on Show more, else on the box's heading, else
+on the view's title (the last page under a filter that hides all of its rows
+leaves neither). A read page also ends what a failed one said: the box counts
+as complete again, and "No open requests" returns where nothing else waits. In
+the fixture hub the cursor is the hub's own form (the last row's
+`requested_at` and id, bound to its list), so a request settled between two
+pages does not shift the rest of the list out of reach, as an offset did. In
+the card's panel, Confirm and Decline stand exactly when the
+request's `can_confirm` is `true`; the web no longer works out who confirms
+from `tasks:admin`, the coordinator seat and the agent's owner.
+
+**Reason:** the hub now answers both questions with the check that answers
+`not_a_confirmer` (a substitute standing in, `outside_claims: agent`, the
+owner's own agents), so the web's own reading could only be narrower or wider
+than the hub's, never the same. The list also lifts the known limit of
+3c9e4560: a request whose bell item was older than the newest 50 was not
+listed. The inbox is where the requests that wait for an answer already
+stand, so the list stays there rather than in a place of its own.
+
+**Rejected alternatives:**
+- Keeping the bell's items with a read of each card: the hub's list says the
+  same in one read, and the card reads were the source of the incomplete-list
+  case.
+- Reading every page at once (as the request lists do with `getAll`): a
+  project with many outside agents would cost the inbox many reads before
+  anything is drawn; one page and Show more follows the board's closed
+  columns.
+- A list of its own on the bell or the Overview: the bell keeps its items as
+  notices, and the Overview leads to the inbox for what needs the reader.
+- Keeping the web's check of who confirms beside `can_confirm`: two rules for
+  one decision, and the narrower one would hide buttons the hub would honour.
+- Leaving the focus where the redraw put it (on the page), or always on Show
+  more: a keyboard reader would lose their place after a failure, and on the
+  last page there is no Show more to land on (review A3080).
+- An offset as the fixture's cursor: a row settled between two reads made the
+  next page skip waiting rows, and an offset fits any list (review A3080).
+
+The board still reads the member list again when a request names an agent the
+kept list does not know (js/board.js `knowRequesters`), now only so that the
+claim line names the agent; the buttons do not wait for it.
 
 ## The request to chat with one's agents: boxes from its full read, the allows waiting for a ticked agent, a rule sent only when written
 

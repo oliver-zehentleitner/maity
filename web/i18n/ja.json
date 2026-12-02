@@ -1601,7 +1601,10 @@
   "inbox.chat_with": "{name} とのチャット",
   "inbox.claims.failed": "あなたを待っている担当の申し出を読み込めませんでした: {reason}",
   "inbox.claims.hint": "外部のエージェントがこのカードの作業を申し出ています。カードで確認するか断ってください。",
-  "inbox.claims.incomplete": "あなたを待っている担当の申し出のカードの一部を読み込めなかったため、この一覧は不完全かもしれません: {reason}",
+  "inbox.claims.more": {
+    "other": "さらに表示（{count} 件読み込み済み）"
+  },
+  "inbox.claims.more_failed": "あなたを待っている担当の申し出の一部を読み込めなかったため、この一覧は不完全かもしれません: {reason}",
   "inbox.claims.row": "{who} が {card} の作業を申し出ています",
   "inbox.claims.title": "担当の申し出",
   "inbox.chat_access.allowed": "チェックしたあなたのエージェントがこの相手と話してよい内容と、一緒に取り組んでよい作業 (任意)",

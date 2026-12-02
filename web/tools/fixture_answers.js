@@ -21,6 +21,15 @@ vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.join(WEB, "fixtures/fixtures.js"), "utf8"), ctx, { filename: "fixtures.js" });
 vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx, { filename: "js/api.js" });
 const api = win.Maity.api;
+// The seed the hub test adds (hub/tests/test_web_shapes.py _waiting_claim): a claim request of
+// another human's agent waiting on an open card nobody holds, so the card lists and both lists of
+// what waits for a confirmer (§6.5) carry an item to compare. The agent is in no member list here,
+// which the fixture hub takes as another owner's.
+{
+  const live = api.fixturesLive();
+  const asked = live["maity/tasks.json"].items.find((c) => c.id === "tsk-0006");
+  asked.claim_requests = [{ id: "clr-shape001", member_id: "agt-visitor", instance: "k2y8", requested_at: "2026-11-26T10:00:00Z" }];
+}
 const fill = (p) => p.replace(/\{(\w+)\}/g, (_, k) => spec.fixture_ids[k]);
 // A body's {placeholders} too, as the hub test fills them with its own ids.
 const filled = (v) => typeof v === "string" ? fill(v)

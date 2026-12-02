@@ -6267,9 +6267,13 @@
     "en": "ff754837544912da",
     "text": "0e925854e6754e69"
   },
-  "inbox.claims.incomplete": {
-    "en": "c3226fe514f6b6e8",
-    "text": "38cfd1fda3dfe8bf"
+  "inbox.claims.more": {
+    "en": "dda1304e917dddb0",
+    "text": "171082232ceb8e35"
+  },
+  "inbox.claims.more_failed": {
+    "en": "02cba27a90ecb91d",
+    "text": "7228eba49e203923"
   },
   "inbox.claims.row": {
     "en": "321e8a1750d57af6",
