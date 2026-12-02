@@ -9,11 +9,13 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine
+from sqlalchemy import Engine, func, select
 
 from maity_hub import access, listening
-from tests import flow
+from maity_hub import tables as t
+from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.test_bridge_calls import Calls
 from tests.test_outside_agent_reads import Team
 from tests.test_outside_agent_reads import labels as labels  # noqa: F401  (fixtures)
 from tests.test_outside_agent_reads import team as team  # noqa: F401
@@ -357,6 +359,43 @@ def test_the_asks_stay_personal_after_the_owner_becomes_a_member(
     assert answered.status_code == 200, answered.text
     assert ("request_answered", after) in _request_events(team.agent)
     assert _fields(_ask(team.agent, to="owner")) == OWN_OWNER_ONLY
+
+
+# --- a bridge ------------------------------------------------------------------------------------
+
+
+def _request_rows(engine: Engine) -> int:
+    with engine.connect() as conn:
+        return int(conn.execute(select(func.count()).select_from(t.request)).scalar_one())
+
+
+def test_a_bridge_serving_an_outside_agent_asks_reads_and_withdraws_nothing(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    owner = flow.human(make_client, migrated)
+    flow.project(owner)
+    with migrated.connect() as conn:
+        project_id = conn.execute(select(t.project.c.id)).scalar_one()
+    served = factory.agent(migrated, project_id, owner.id, "coder", trust="outside")
+    bridge = factory.agent(migrated, project_id, owner.id, "coder", instance="brg1")
+    made = owner.post(
+        f"{P}/members/{served.agent_id}/bridges", {"bridge": bridge.agent_id, "purpose": "git"}
+    )
+    assert made.status_code == 201, made.text
+    agent = Calls(make_client(), served)
+    asked = agent.post(f"{P}/requests", {"class": "decision", "title": "Which way?"})
+    assert asked.status_code == 201, asked.text
+    mine = asked.json()["id"]
+    rows = _request_rows(migrated)
+    calls = Calls(make_client(), bridge)
+    body = {"class": "decision", "title": "Through the bridge"}
+    _gone(calls.post(f"{P}/requests", body, served.agent_id))
+    _gone(calls.get(f"{P}/requests/{mine}", served.agent_id))
+    _gone(calls.post(f"{P}/requests/{mine}/withdraw", {}, served.agent_id))
+    # Nothing written: no request row, and the own ask still open to the agent itself.
+    assert _request_rows(migrated) == rows
+    own = agent.get(f"{P}/requests/{mine}")
+    assert own.status_code == 200 and own.json()["status"] == "open", own.text
 
 
 # --- the lists -----------------------------------------------------------------------------------
