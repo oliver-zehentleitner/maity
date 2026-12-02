@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from typing import Any
 
-from sqlalchemy import Connection, false, func, insert, null, select, true, update
+from sqlalchemy import Connection, false, insert, null, select, true, update
 from sqlalchemy.sql.elements import ColumnElement
 
 from maity_hub import chat_access, chat_access_history, clock
@@ -323,13 +323,6 @@ def owner_yes(conn: Connection, conversation: Any, current: list[Any], agent_id:
         )
 
 
-def _highest_seq(conn: Connection, project_id: str) -> int:
-    found = conn.execute(
-        select(func.max(t.event.c.seq)).where(t.event.c.project_id == project_id)
-    ).scalar()
-    return int(found or 0)
-
-
 def settle(
     conn: Connection,
     conversation: Any,
@@ -343,7 +336,7 @@ def settle(
     stops, which the caller removes. An agent admitted now reads from here on: its window
     starts at the admission (§9.6). While the gate is off nothing is written or asked: the
     stored marks stay as they are, and every read sees them as no one waiting."""
-    from maity_hub import group_chats
+    from maity_hub import events, group_chats
 
     if not ON:
         return [], []
@@ -368,7 +361,7 @@ def settle(
             continue
         values: dict[str, Any] = {"waiting_for": wanted, "waiting": bool(wanted)}
         if s.waiting and not wanted:
-            top = _highest_seq(conn, conversation.project_id) if top is None else top
+            top = events.newest_seq(conn, conversation.project_id) if top is None else top
             values["window_after"] = top
         conn.execute(
             update(t.conversation_participant)
