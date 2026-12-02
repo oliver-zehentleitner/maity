@@ -1297,6 +1297,7 @@
   "error.credential_revoked": "Questa credenziale è stata revocata.",
   "error.csrf_mismatch": "Non è stato possibile confermare la tua sessione. Ricarica la pagina e riprova.",
   "error.database_unavailable": "L'hub non riesce a raggiungere il suo database.",
+  "error.decoder_unavailable": "L'hub non può elaborare immagini in questo momento.",
   "error.dependencies_open": "Questa scheda ha ancora dipendenze o sottoattività aperte.",
   "error.forbidden": "Non hai i diritti per farlo.",
   "error.forbidden.reason": "Non hai i diritti per questo ({reason}).",

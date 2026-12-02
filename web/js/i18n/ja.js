@@ -1280,6 +1280,7 @@ window.MAITY_I18N["ja"] = {
   "error.credential_revoked": "この認証情報は失効しています。",
   "error.csrf_mismatch": "セッションを確認できませんでした。ページを再読み込みして、もう一度お試しください。",
   "error.database_unavailable": "ハブがデータベースに接続できません。",
+  "error.decoder_unavailable": "ハブは現在、画像を処理できません。",
   "error.dependencies_open": "このカードには、まだ未完了の依存先またはサブタスクがあります。",
   "error.forbidden": "これを行う権限がありません。",
   "error.forbidden.reason": "この操作を行う権限がありません ({reason})。",

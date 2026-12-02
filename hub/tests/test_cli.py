@@ -587,6 +587,55 @@ def test_serve_keeps_idle_connections_longer_than_a_proxy_does(
     assert seen == [cli.KEEP_ALIVE_SECONDS] and cli.KEEP_ALIVE_SECONDS > 90  # Traefik's pool
 
 
+def test_serve_asks_whether_the_decoder_may_run_without_waiting_for_it(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`serve` starts the decoder's check and serves while the check still runs; the refusal it
+    finds is one ERROR in the log (`avatars.check_decoder`)."""
+    import subprocess
+    import sys
+    import threading
+
+    from maity_hub import avatars, cli
+    from maity_hub.avatar_decode import NO_PRIVS
+
+    assert main(["migrate"]) == 0
+    release = threading.Event()
+    checks: list[threading.Thread] = []
+    started = avatars.start_decoder_check
+
+    def start() -> threading.Thread | None:
+        thread = started()
+        if thread is not None:
+            checks.append(thread)
+        return thread
+
+    def slow_refused(command: list[str], **kwargs: Any) -> Any:
+        assert release.wait(30)
+        return subprocess.CompletedProcess(command, NO_PRIVS, b"", b"no_new_privs not set (x)\n")
+
+    served: list[bool] = []
+    if sys.platform != "linux":
+        pytest.skip("the check is Linux's")
+    monkeypatch.setattr(avatars, "start_decoder_check", start)
+    monkeypatch.setattr("maity_hub.avatars.subprocess.run", slow_refused)
+    monkeypatch.setattr(
+        cli._Server, "run", lambda self, sockets=None: served.append(checks[0].is_alive())
+    )
+    try:
+        with caplog.at_level("ERROR", logger="maity_hub.avatars"):
+            assert main(["serve"]) == 0
+            release.set()
+            checks[0].join(30)
+        assert served == [True]  # it served while the check still ran
+        errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+        assert len(errors) == 1 and errors[0].startswith("image decoder refused (check at start)")
+        assert avatars.decoder_refused()
+    finally:
+        release.set()
+        avatars._refused.clear()
+
+
 def test_serve_drops_the_secrets_from_its_environment_and_still_serves(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

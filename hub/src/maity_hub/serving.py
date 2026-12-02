@@ -214,7 +214,7 @@ def app() -> FastAPI:
     starting it again and again."""
     from uvicorn.config import STARTUP_FAILURE
 
-    from maity_hub import process_guard
+    from maity_hub import avatars, process_guard
     from maity_hub.app import create_app, serving_engine
 
     configure_logging()
@@ -225,7 +225,11 @@ def app() -> FastAPI:
         process_guard.undumpable()
     try:
         settings = worker_settings()
-        return create_app(settings, serving_engine(settings), started=True)
+        built = create_app(settings, serving_engine(settings), started=True)
     except Exception:
         logging.getLogger(__name__).exception("a worker could not build its app")
         raise SystemExit(STARTUP_FAILURE) from None
+    # Each worker asks once whether its image decoder may run, off its start's path: what it
+    # learns (`avatars.decoder_refused`) is this process's (`avatars.check_decoder`).
+    avatars.start_decoder_check()
+    return built

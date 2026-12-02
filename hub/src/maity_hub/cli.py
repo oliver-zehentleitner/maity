@@ -27,6 +27,7 @@ from maity_hub import (
     __version__,
     attachment_store,
     attachments,
+    avatars,
     clock,
     handle_register,
     handles,
@@ -697,6 +698,9 @@ def _serve(settings: Settings, banner: list[str] | None = None) -> int:
         return _fail(str(error), EXIT_CONFIG)
     except (SQLAlchemyError, ImportError) as error:
         return _database_error(settings, error)
+    # Whether the image decoder may run here, asked once in a thread of its own: a refusal is in
+    # the log right after the start, which it never delays (`avatars.check_decoder`).
+    avatars.start_decoder_check()
     _Server(_config(settings, app), banner=[*(banner or []), _where(settings)]).run()
     return 0
 

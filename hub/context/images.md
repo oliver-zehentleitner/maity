@@ -134,9 +134,9 @@ default budget is 512.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** security round 5, finding S184 (card tsk-edsfwhqd2rw4), 2026-12-02
+**Source:** security round 5, finding S184 (card tsk-edsfwhqd2rw4), 2026-12-02; the refused decoder (refuse rather than warn, the size fallback, the check at the start, the code's name): the maintainer's decision on the plan for PR #2350, 2026-12-02
 **See:** images.md#an-avatar-is-decoded-in-a-process-of-its-own-that-limits-itself — 28da8cdf-5d46-4306-a49a-9ef02bb2185d — as of 2026-12-02
-**Revisit when:** the decoder gets a user of its own, seccomp or landlock (the card's follow-up), the hub starts another child process, or uvicorn's supervisor stops building its workers by the name `multiprocess.Process`, stops passing the worker object as the spawn target or starts it other than through `Process.start`
+**Revisit when:** the decoder gets a user of its own, seccomp or landlock (the card's follow-up), image uploads are needed on hosts whose seccomp profile forbids `prctl`, the hub starts another child process, uvicorn's supervisor stops building its workers by the name `multiprocess.Process`, stops passing the worker object as the spawn target or starts it other than through `Process.start`
 
 The decoder child runs as the hub's user, and the empty environment it
 is given (28da8cdf) did not keep it from the hub: a process of the same
@@ -209,18 +209,38 @@ ptrace rules let it. Three changes close that, in `process_guard`,
   replacements too, built its settings with the marker and serves. A
   counter-test that leaves the secrets in the supervisor's environment
   finds the marker in the first and in the relaunched tracker.
-- The decoder child asks for `PR_SET_NO_NEW_PRIVS` itself, first of its
-  limits, before it reads a byte of the image. `prctl` refuses with -1
-  and `errno` rather than an exception. The child then writes
-  `no_new_privs not set (errno N: ...)` as its first stderr line and
-  decodes under its other limits. The hub logs a WARNING for every
-  decode whose child reported it, whatever the outcome: a successful
-  decode, a refused or crashed one, and one killed at its deadline
-  (`run` keeps what the child wrote before it was killed). Only that
-  first line in its own form counts, so that what an image makes the
-  decoder write later is no such warning, and what is logged from the
-  decoder's stderr is cut short and has its control characters
-  replaced (`avatars._warn_without_no_new_privs`).
+- The decoder child asks for `PR_SET_NO_NEW_PRIVS` itself, first of
+  all, before it imports Pillow, sets its limits or reads a byte of the
+  image. `prctl` refuses with -1 and `errno` rather than an exception.
+  Refused, the child writes `no_new_privs not set (errno N: ...)` to
+  stderr and exits with an exit code of its own (`NO_PRIVS`), its stdin
+  unread: it processes no image. The hub answers that exit with `503
+  decoder_unavailable` and logs an ERROR with the child's line, cut
+  short and its control characters replaced; the exit code alone
+  decides, so what an image makes a running decoder write is never
+  taken for a refusal. An avatar upload so refused counts nothing
+  against the per-avatar limit (only a 400 does), and an attachment's
+  image gives its upload-rate charge back, as a call without a free
+  slot does: nothing was decoded. A decode killed at its deadline is
+  `undecodable` as ever and logs no refusal, since a refused child
+  never gets as far as the image.
+- The process remembers a refusal (`avatars._refused`, set for the
+  process's life, as the kernel's answer stands). While it is set, a
+  smaller size (`?s=32/64/128`, a member's address and the public one)
+  that is not kept yet is served as the stored 256 px image: no child,
+  no ERROR, nothing kept, with `Cache-Control: private, no-cache` and
+  the stored image's `ETag`, so no cache keeps it as that size and the
+  scaled size takes its place once a decoder runs again. A size read
+  that meets the refusal before the process knew it logs the one ERROR
+  and is served the same way.
+- Each serving process asks once at its start whether the decoder may
+  run (`avatars.check_decoder`, the child in a `check` mode that stops
+  right after the question): `cli._serve` for one process, `serving.app`
+  for each of several workers, since what it learns is per process. It
+  runs in a daemon thread with its own timeout, so it never delays or
+  stops the start; Linux only; the test app factory does not run it.
+  A refusal is the ERROR in the log right after a deploy, before any
+  upload, and sets the process's latch.
 
 **Reason:** nothing needs the removed values after parsing. Every reader
 of `os.environ` in `hub/src` was listed: `Settings.from_env` (at the
@@ -235,14 +255,26 @@ and libpq read `AWS_*` and `PG*`, which are not removed. A failed
 `prctl` (a seccomp profile that forbids it) is logged and the hub serves
 anyway: the flag narrows what a compromised child reaches, and a hub
 that stopped for it would turn a hardening into an outage. A refused
-`no_new_privs` in the decoder follows the same policy for the same
-reason. The decoder's other limits (the empty environment, `-I`, the
-memory, CPU, file and descriptor limits) still hold, and
-`no_new_privs` only matters if an exploited decoder `exec`s a setuid
-or file-capability binary. It is warned on every decode rather than
-once per process: each decode is its own child, and a warning only on
-failed decodes would hide the case from an operator whose images all
-decode. Off Linux
+`no_new_privs` in the decoder is the other way round, on the
+maintainer's decision: the decoder is the hub's most exposed parser,
+and running it without a hardening the operator believes is in place
+is worse than one feature being off and loudly reported. The trade is
+deliberate: the hub serves on dumpable with a warning, because
+stopping it would be an outage of everything, while a refused decoder
+turns off image uploads only. `503` rather than `400 invalid
+undecodable`: the kernel's refusal is not the caller's image, a 400
+would blame the image and count against the per-avatar limit, and no
+existing 503 code (`maintenance`, `forge_unavailable`,
+`probe_unavailable`, `ktw_unavailable`, `database_unavailable`,
+`upload_expired`, `schema_outdated`) names this cause. No
+`Retry-After`: only the operator's change helps. One ERROR per refused
+upload, since each is a failure a user may ask the operator about, and
+the decode slots, the per-avatar limit and the upload rate bound them.
+Size reads are the exception: anonymous on a public picture and
+without a limit, so the latch keeps them at one ERROR per process, and
+the stored image (already re-encoded, nothing new decoded) is a better
+answer than broken pictures across the dashboard and the public
+pages. Off Linux
 `sys.platform` is checked first and `ctypes` is not loaded (tested by
 setting it to `darwin` and `win32`). `ctypes` and the C library's
 `prctl` rather than a dependency: two calls, no new package.
@@ -289,12 +321,24 @@ end-to-end decoder test skips there and a unit test holds the call.
   imports, and a hung worker would hold up the loop's health checks.
 - A file for the secrets: it would have to be written, protected and
   removed, and it outlives a crash.
-- Refusing the decode when `no_new_privs` is refused: a seccomp profile
-  that forbids `prctl` would end every avatar and image upload, for a
-  flag that only matters beside the other limits (see the reason).
-- Warning once per process about the refused flag: the hub process
-  never sets it itself, every decode's child does, so the operator
-  would see it once per restart.
+- Warning and decoding on when `no_new_privs` is refused (this change's
+  earlier, provisional versions: a WARNING on every decode, a timed-out
+  one included): superseded on the maintainer's decision. It ran the
+  most exposed parser without a hardening the operator believes is in
+  place, and a WARNING beside successful uploads is easy to miss.
+- `400 invalid undecodable` for a refused decoder: blames the user's
+  image and counts against the per-avatar limit (see the reason).
+- `503` for a size read under a refusal: every smaller picture in the
+  dashboard and on the public pages would break, though the stored
+  image needs no new decode; and an ERROR and a child per read of a
+  public picture would be unbounded.
+- A check at the start that blocks the start or stops the hub on a
+  refusal: the same outage as stopping on a failed `prctl`; the check
+  only tells the operator sooner.
+- One check by the supervisor of several workers: the latch it sets
+  would not reach the workers, which are spawned processes; each worker
+  checks for itself, so a hub of N workers logs the ERROR N times at
+  its start.
 - Only removing the secrets, without the flag: `/proc/<pid>/environ`
   keeps the starting values whatever Python does to `os.environ`.
 - Stopping the hub when `prctl` fails: see above.

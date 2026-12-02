@@ -15,7 +15,9 @@ kept in `avatar_size` until the picture they were made from changes.
 An upload is decoded and encoded again in a process of its own (`avatar_decode`), under
 the operator's time and memory budgets, at most `avatar_decodes` at once, of which one
 human's calls take at most all but one; the hub stores and serves only the PNG that comes
-out. Changes are limited per avatar, whichever credential makes them.
+out. Changes are limited per avatar, whichever credential makes them. Where the kernel refuses
+the decoder `no_new_privs`, no image is decoded: uploads are `decoder_unavailable`, and a
+smaller size is the stored image as it is (`at_size`).
 """
 
 from __future__ import annotations
@@ -35,9 +37,9 @@ from sqlalchemy.exc import IntegrityError
 
 from maity_hub import avatar_decode, avatar_generated, clock, images, motifs
 from maity_hub import tables as t
-from maity_hub.avatar_decode import NO_NEW_PRIVS_REFUSED, REFUSED
+from maity_hub.avatar_decode import NO_PRIVS, REFUSED
 from maity_hub.config import Settings
-from maity_hub.errors import invalid, rate_limited
+from maity_hub.errors import ApiError, decoder_unavailable, invalid, rate_limited
 from maity_hub.ratelimit import Limiter
 from maity_hub.scopes import OUTSIDE, has_scope
 
@@ -54,6 +56,12 @@ VERSIONED_HEADERS = {**images.HEADERS, "Cache-Control": "private, max-age=315360
 # shared cache keeps it no longer than a public page (§16.9), so it leaves a proxy within a
 # minute once it stops being public.
 PUBLIC_HEADERS = {**images.HEADERS, "Cache-Control": "public, max-age=86400, s-maxage=60"}
+# The stored image served in place of a smaller size while the decoder is refused (`at_size`),
+# at a member's address and at a public one alike: no cache keeps it as that size, a browser
+# asks again each time (its `ETag` is the stored image's, so that costs no bytes), and the
+# scaled size takes its place once the decoder runs again. `private`: no shared cache stores
+# the stand-in at all.
+STAND_IN_HEADERS = {**images.HEADERS, "Cache-Control": "private, no-cache"}
 STORED_SIDE = 256  # the stored image's side at most (§6.10, Upload)
 SIZES = (*avatar_decode.SIZES, STORED_SIDE)  # what `?s=` may ask for
 # At most 10 changes an hour for one avatar, whichever credential (or owner) makes them.
@@ -134,7 +142,8 @@ def decode(
 ) -> bytes:
     """The PNG to store (with `mode` `attachment`: the re-encoded image file), or `invalid`
     (`details.fields.body`) for an image that is not accepted, or `rate_limited` when
-    every decode slot is taken, or `holder` already holds its share of them (§6.10).
+    every decode slot is taken, or `holder` already holds its share of them (§6.10), or
+    `decoder_unavailable` when the kernel refused the decoder `no_new_privs` (§1.3).
 
     The child runs the decoder file by path under `python -I` with an empty
     environment: neither the hub's settings (the database URL, the forge token) nor its
@@ -142,8 +151,9 @@ def decode(
     so this narrows what an exploited decoder holds; it is not a sandbox. That user could
     read the hub's own `/proc/<pid>/` (its starting environment, its memory) but for the
     hub's process being not dumpable (`process_guard`, Linux); the child asks for
-    `no_new_privs` itself (`avatar_decode`), and a refusal of it is logged as a warning here,
-    whatever the decode's outcome."""
+    `no_new_privs` itself (`avatar_decode`) and, refused it, reads no image and exits with
+    `NO_PRIVS`: an ERROR here for each such call, and the process's `decoder_refused` is set.
+    The exit code alone tells it; what the child wrote decides nothing."""
     slots = _slots_for(settings.avatar_decodes)
     if not slots.acquire(blocking=False, holder=holder):
         raise rate_limited(max(1, math.ceil(settings.avatar_decode_seconds)))
@@ -166,13 +176,14 @@ def decode(
             check=False,
             env={},
         )
-    except subprocess.TimeoutExpired as expired:  # run() has killed it
-        _warn_without_no_new_privs(mode, expired.stderr)  # it wrote that line before the image
+    except subprocess.TimeoutExpired:  # run() has killed it
         log.warning("%s decode killed after %ss", mode, settings.avatar_decode_seconds)
         raise invalid({"body": "undecodable"}, "the image did not decode in time") from None
     finally:
         slots.release(holder)
-    detail = _warn_without_no_new_privs(mode, done.stderr)
+    if done.returncode == NO_PRIVS:
+        raise _refused_decoder(mode, done.stderr)
+    detail = _detail(done.stderr)
     if done.returncode == 0 and done.stdout:
         return done.stdout
     if done.returncode == REFUSED:
@@ -205,25 +216,81 @@ def _printable(line: str) -> str:
     return "".join(c if c.isprintable() else "?" for c in line[:LINE_LOGGED])
 
 
-def _warn_without_no_new_privs(mode: str, stderr: bytes | str | None) -> str:
-    """Log a warning when the decoder said the kernel refused it `no_new_privs`, on every
-    outcome, a timeout too: each decode is its own child, and the warning is how an operator
-    learns that a seccomp profile takes the flag away. Only the decoder's first line counts, in
-    its own form (`avatar_decode.main` writes it before it reads the image), so that what the
-    image makes the decoder write later is no such warning. Returns the last other line, the
-    detail of a refusal or a crash, printable. Reads `STDERR_READ` bytes at each end at most."""
-    if isinstance(stderr, str):
-        stderr = stderr.encode("utf-8", "replace")
-    stderr = stderr or b""
-    first, _, rest = stderr[:STDERR_READ].partition(b"\n")
-    line = first.decode("utf-8", "replace")
-    refused = line.startswith(NO_NEW_PRIVS_REFUSED + " (")
-    if refused:
-        log.warning("%s decoder ran without no_new_privs: %s", mode, _printable(line))
-    # The detail: the last line, never the refusal itself again.
-    tail = rest if refused and len(stderr) <= STDERR_READ else stderr[-STDERR_READ:]
+def _detail(stderr: bytes | None) -> str:
+    """The last line the decoder wrote, the detail of a refusal or a crash, printable; read
+    from the last `STDERR_READ` bytes at most."""
+    tail = (stderr or b"")[-STDERR_READ:]
     lines = [text for text in tail.decode("utf-8", "replace").splitlines() if text.strip()]
     return _printable(lines[-1].strip()) if lines else ""
+
+
+def _first_line(stderr: bytes | None) -> str:
+    """The first line the decoder wrote, printable; read from the first `STDERR_READ` bytes."""
+    first = (stderr or b"")[:STDERR_READ].partition(b"\n")[0]
+    return _printable(first.decode("utf-8", "replace").strip())
+
+
+# Set once a decoder this process started was refused `no_new_privs`, at the start
+# (`check_decoder`) or on a call; it stays set for the life of the process, as the kernel's
+# answer does. While it is, a smaller size of a picture is the stored image as it is
+# (`at_size`): a public page's pictures start no child and log no error per read.
+_refused = threading.Event()
+
+
+def decoder_refused() -> bool:
+    """Whether this process knows the decoder is refused `no_new_privs` (`_refused`)."""
+    return _refused.is_set()
+
+
+def _refused_decoder(mode: str, stderr: bytes | None) -> ApiError:
+    """The kernel refused the decoder `no_new_privs`, so it read no image: one ERROR with what
+    the decoder said (the errno), the process remembers it, and the call gets
+    `decoder_unavailable` (§1.3; hub/context/images.md)."""
+    log.error(
+        "image decoder refused (%s): %s; no image is decoded until the host allows it",
+        mode,
+        _first_line(stderr),
+    )
+    _refused.set()
+    return decoder_unavailable()
+
+
+# The check at the start waits this long for the decoder, in a thread of its own.
+CHECK_SECONDS = 15
+
+
+def check_decoder() -> None:
+    """Whether the kernel lets the decoder set `no_new_privs`, asked once as a serving process
+    starts (`start_decoder_check`), so that a refusal is in the log right after a deploy, before
+    the first upload: the decoder in `check` mode, with no image, which stops right after the
+    question. A refusal logs the ERROR and sets `_refused`; a decoder that passes logs nothing.
+    Off Linux there is nothing to ask."""
+    if sys.platform != "linux":
+        return
+    command = [sys.executable, "-I", str(DECODER), "image/png", "0", "0", "check"]
+    try:
+        done = subprocess.run(
+            command, input=b"", capture_output=True, timeout=CHECK_SECONDS, check=False, env={}
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        log.warning("the image decoder's check did not finish: %s", type(error).__name__)
+        return
+    if done.returncode == NO_PRIVS:
+        _refused_decoder("check at start", done.stderr)
+    elif done.returncode != 0:
+        log.warning(
+            "the image decoder's check exited %s: %s", done.returncode, _detail(done.stderr)
+        )
+
+
+def start_decoder_check() -> threading.Thread | None:
+    """`check_decoder` in a daemon thread, off the start's path: a slow or failing check never
+    delays or stops the start. None off Linux."""
+    if sys.platform != "linux":
+        return None
+    thread = threading.Thread(target=check_decoder, name="decoder-check", daemon=True)
+    thread.start()
+    return thread
 
 
 def check_rate(owner_id: str) -> None:
@@ -491,24 +558,33 @@ def at_size(
     owner_id: str,
     found: tuple[bytes, str, str],
     side: int,
-) -> tuple[bytes, str]:
+) -> tuple[bytes, str, bool]:
     """The picture `found` (bytes, `ETag`, source) at `side` pixels (§6.10, Sizes): the
     stored image at 256 and for a picture no larger than `side`; a motif's sizes from the set;
     any other size scaled once by the decoder, outside a transaction, and kept, then served
-    from what was kept."""
+    from what was kept. The third value is False when the answer stands in for the size: the
+    decoder is refused (`decoder_refused`, or this call finds it so), and the stored image is
+    served as it is, nothing kept, so the caller marks it not to be kept as that size."""
     data, etag, source = found
     if side >= STORED_SIDE or side_of(data) <= side:
-        return data, etag
+        return data, etag, True
     if source == "motif":
         motif = motifs.current().with_digest(etag.strip('"'))
-        return motif.at(side) if motif is not None else (data, etag)
+        return (*motif.at(side), True) if motif is not None else (data, etag, True)
     with engine.begin() as conn:
         kept = kept_size(conn, owner_id, source, etag, side)
     if kept is not None:
-        return kept
-    png = decode(settings, data, "image/png", mode=f"size{side}")
+        return (*kept, True)
+    if decoder_refused():  # no child, no error per read: the start or a call logged it
+        return data, etag, False
+    try:
+        png = decode(settings, data, "image/png", mode=f"size{side}")
+    except ApiError as error:
+        if error.code != "decoder_unavailable":
+            raise
+        return data, etag, False
     with engine.begin() as conn:
-        return png, keep_size(conn, owner_id, source, etag, side, png)
+        return png, keep_size(conn, owner_id, source, etag, side, png), True
 
 
 def lock_owner(conn: Connection, owner_id: str) -> None:

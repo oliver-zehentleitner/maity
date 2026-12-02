@@ -24,8 +24,11 @@ REVALIDATED = "private, no-cache"  # any other request for a picture
 
 
 @pytest.fixture(autouse=True)
-def _fresh_changes() -> None:
+def _fresh_changes() -> typing.Iterator[None]:
     avatars.CHANGES.reset()
+    avatars._refused.clear()  # a refused decoder is the process's: no test leaves it to another
+    yield
+    avatars._refused.clear()
 
 
 @pytest.fixture
@@ -145,14 +148,24 @@ def test_over_the_memory_budget_is_refused(make_client: ClientFactory, migrated:
 
 
 def test_over_the_time_budget_is_refused(
-    owner: flow.Human, monkeypatch: pytest.MonkeyPatch
+    owner: flow.Human, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """A decoder refused `no_new_privs` exits before it reads the image, so one that ran out of
+    time was not refused: whatever it wrote, the answer is the timeout's and no ERROR follows."""
+    line = b"no_new_privs not set (errno 1: Operation not permitted)\n"
+
     def slow(command: list[str], **kwargs: Any) -> Any:  # the deadline passed
-        raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+        raise subprocess.TimeoutExpired(command, kwargs["timeout"], b"", line + b"decoding")
 
     monkeypatch.setattr("maity_hub.avatars.subprocess.run", slow)
-    answer = put_human(owner, "/me/avatar", image())
+    with caplog.at_level("INFO", logger="maity_hub.avatars"):
+        answer = put_human(owner, "/me/avatar", image())
     assert answer.json()["error"]["details"]["fields"] == {"body": "undecodable"}
+    assert "did not decode in time" in answer.text
+    messages = [r.getMessage() for r in caplog.records]
+    assert not [m for m in messages if "no_new_privs" in m], messages
+    assert not [r for r in caplog.records if r.levelname == "ERROR"]
+    assert not avatars.decoder_refused()
 
 
 def test_every_decode_slot_taken_is_rate_limited(
@@ -468,8 +481,9 @@ def test_the_decoder_sets_no_new_privs_before_it_reads_the_image(
 def test_the_decoder_asks_for_no_new_privs_before_its_limits(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)` on Linux, first of the child's limits; nothing
-    of the test process is changed (the C library and `setrlimit` stand-ins)."""
+    """`prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)` on Linux, first of all the child does, before its
+    limits and before it reads the image; nothing of the test process is changed (the C library,
+    `setrlimit` and the streams are stand-ins)."""
     import ctypes
     import resource
 
@@ -482,9 +496,15 @@ def test_the_decoder_asks_for_no_new_privs_before_its_limits(
     monkeypatch.setattr(
         resource, "setrlimit", lambda which, limits: calls.append(("rlimit", which))
     )
-    assert avatar_decode._limit(128 * 1024 * 1024, 5) is None
+    stdin = _Stdin(image(), calls)
+    stdout = io.TextIOWrapper(io.BytesIO())
+    monkeypatch.setattr(sys, "stdin", stdin)
+    monkeypatch.setattr(sys, "stdout", stdout)
+    monkeypatch.setattr(sys, "argv", ["avatar_decode.py", "image/png", str(128 << 20), "5"])
+    assert avatar_decode.main() == 0
     assert calls[0] == ("prctl", avatar_decode.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)
-    assert avatar_decode.PR_SET_NO_NEW_PRIVS == 38 and len(calls) == 5
+    assert [c[0] for c in calls[1:]] == ["rlimit"] * 4 + ["read"]
+    assert avatar_decode.PR_SET_NO_NEW_PRIVS == 38
     # The C prototype, not ctypes' guess from the Python values.
     assert libc.prctl.argtypes == (ctypes.c_int, *[ctypes.c_ulong] * 4)
     assert libc.prctl.restype is ctypes.c_int
@@ -501,14 +521,29 @@ class _Libc:
         self.prctl: Any = prctl
 
 
-def test_a_refused_no_new_privs_is_reported_and_the_decode_goes_on(
-    monkeypatch: pytest.MonkeyPatch,
+class _Stdin:
+    """The child's stdin: records each read, and fails it where the image must stay unread."""
+
+    def __init__(self, data: bytes, calls: list[tuple[Any, ...]], readable: bool = True) -> None:
+        self.buffer = self
+        self._data, self._calls, self._readable = data, calls, readable
+
+    def read(self, *size: int) -> bytes:
+        self._calls.append(("read",))
+        if not self._readable:
+            raise AssertionError("the image was read")
+        return self._data
+
+
+@pytest.mark.parametrize("mode", [[], ["attachment"], ["size64"], ["check"]])
+def test_a_refused_no_new_privs_decodes_nothing(
+    monkeypatch: pytest.MonkeyPatch, mode: list[str]
 ) -> None:
-    """`prctl` answers -1 and sets errno, it raises nothing: the child reports it as its first
-    line on stderr and decodes under its other limits (hub/context/images.md)."""
+    """`prctl` answers -1 and sets errno, it raises nothing: the child writes the refusal on
+    stderr and exits with `NO_PRIVS` at once, its stdin never read and no limit set, in every
+    mode (hub/context/images.md)."""
     import ctypes
     import errno
-    import io
     import resource
 
     from maity_hub import avatar_decode
@@ -517,121 +552,306 @@ def test_a_refused_no_new_privs_is_reported_and_the_decode_goes_on(
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(ctypes, "CDLL", lambda name, use_errno=False: _Libc(calls, -1))
     monkeypatch.setattr(ctypes, "get_errno", lambda: errno.EPERM)
-    monkeypatch.setattr(resource, "setrlimit", lambda which, limits: None)
-    refused = avatar_decode._limit(0, 0)
-    assert refused == f"no_new_privs not set (errno {errno.EPERM}: Operation not permitted)"
-
-    # The child's whole protocol: the line first, the image after it all the same.
-    monkeypatch.setattr(avatar_decode, "_limit", lambda memory, seconds: refused)
-    stdin = io.TextIOWrapper(io.BytesIO(image()))
+    monkeypatch.setattr(
+        resource, "setrlimit", lambda which, limits: calls.append(("rlimit", which))
+    )
     stdout, stderr = io.TextIOWrapper(io.BytesIO()), io.StringIO()
-    monkeypatch.setattr(sys, "stdin", stdin)
+    monkeypatch.setattr(sys, "stdin", _Stdin(image(), calls, readable=False))
     monkeypatch.setattr(sys, "stdout", stdout)
     monkeypatch.setattr(sys, "stderr", stderr)
-    monkeypatch.setattr(sys, "argv", ["avatar_decode.py", "image/png", "0", "0"])
-    assert avatar_decode.main() == 0
+    monkeypatch.setattr(sys, "argv", ["avatar_decode.py", "image/png", "0", "0", *mode])
+    assert avatar_decode.main() == avatar_decode.NO_PRIVS == 4
+    assert calls == [("prctl", avatar_decode.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)]
     stdout.flush()
-    assert stdout.buffer.getvalue().startswith(b"\x89PNG")
-    assert stderr.getvalue() == f"{refused}\n"
+    assert stdout.buffer.getvalue() == b""
+    wanted = f"no_new_privs not set (errno {errno.EPERM}: Operation not permitted)\n"
+    assert stderr.getvalue() == wanted
 
 
-@pytest.mark.parametrize("outcome", ["decoded", "refused"])
-def test_the_hub_warns_on_every_decode_without_no_new_privs(
-    owner: flow.Human,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-    outcome: str,
-) -> None:
-    """A successful decode too: the warning is the only sign the flag is missing."""
-    from maity_hub.avatar_decode import REFUSED
+def test_the_decoders_check_stops_after_the_question(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`check`: the flag granted, the child exits 0 without reading stdin or setting a limit."""
+    import ctypes
+    import resource
 
-    line = b"no_new_privs not set (errno 1: Operation not permitted)\n"
-    real = subprocess.run
+    from maity_hub import avatar_decode
+
+    calls: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(ctypes, "CDLL", lambda name, use_errno=False: _Libc(calls, 0))
+    monkeypatch.setattr(
+        resource, "setrlimit", lambda which, limits: calls.append(("rlimit", which))
+    )
+    monkeypatch.setattr(sys, "stdin", _Stdin(b"", calls, readable=False))
+    monkeypatch.setattr(sys, "argv", ["avatar_decode.py", "image/png", "0", "0", "check"])
+    assert avatar_decode.main() == 0
+    assert calls == [("prctl", avatar_decode.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)]
+
+
+REFUSED_LINE = b"no_new_privs not set (errno 1: Operation not permitted)\n"
+
+
+def _refused_child(calls: list[list[str]], stderr: bytes = REFUSED_LINE) -> Any:
+    """A stand-in for the decoder's process that the kernel refused `no_new_privs`."""
+    from maity_hub.avatar_decode import NO_PRIVS
 
     def child(command: list[str], **kwargs: Any) -> Any:
-        done = real(command, **kwargs)
-        if outcome == "refused":
-            return subprocess.CompletedProcess(command, REFUSED, b"undecodable", line + b"bad")
-        return subprocess.CompletedProcess(command, done.returncode, done.stdout, line)
+        calls.append(command)
+        return subprocess.CompletedProcess(command, NO_PRIVS, b"", stderr)
 
-    monkeypatch.setattr("maity_hub.avatars.subprocess.run", child)
+    return child
+
+
+def _logged(caplog: pytest.LogCaptureFixture) -> list[Any]:
+    """What `avatars` logged; the app's own start may log warnings of its own."""
+    return [r for r in caplog.records if r.name == "maity_hub.avatars"]
+
+
+def _errors(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in _logged(caplog) if r.levelname == "ERROR"]
+
+
+@pytest.mark.parametrize("whose", ["me", "agent", "org"])
+def test_a_refused_decoder_refuses_the_upload_and_logs_an_error_each_time(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    whose: str,
+) -> None:
+    """The child exits with `NO_PRIVS`: 503 `decoder_unavailable`, not the image's fault, so no
+    change is counted against the avatar's limit; one ERROR with the errno for each upload."""
+    from maity_hub.ratelimit import Limiter
+    from tests.test_orgs import make_org
+
+    path = "/me/avatar"
+    if whose == "agent":
+        path = f"/agents/{flow.agent(make_client, owner).id}/avatar"
+    elif whose == "org":
+        path = f"/orgs/{make_org(owner)['handle']}/avatar"
+    monkeypatch.setattr(avatars, "CHANGES", Limiter(1, 3600, name="avatars.CHANGES"))
+    calls: list[list[str]] = []
+    real = subprocess.run
+    monkeypatch.setattr("maity_hub.avatars.subprocess.run", _refused_child(calls))
     with caplog.at_level("WARNING", logger="maity_hub.avatars"):
-        answer = put_human(owner, "/me/avatar", image())
-        again = put_human(owner, "/me/avatar", image(size=(20, 20)))
-    assert answer.status_code == (200 if outcome == "decoded" else 400), answer.text
-    warned = [r for r in caplog.records if "without no_new_privs" in r.getMessage()]
-    assert len(warned) == 2 and all(r.levelname == "WARNING" for r in warned)
-    assert "errno 1" in warned[0].getMessage()
-    assert again.status_code == answer.status_code
+        answers = [put_human(owner, path, image()) for _ in range(2)]
+    for answer in answers:
+        assert answer.status_code == 503, answer.text
+        error = answer.json()["error"]
+        assert (error["code"], error["details"]) == ("decoder_unavailable", {})
+        assert "retry-after" not in answer.headers
+    errors = _errors(caplog)
+    assert len(errors) == 2 and len(calls) == 2
+    assert errors[0] == (
+        "image decoder refused (avatar): no_new_privs not set (errno 1: Operation not "
+        "permitted); no image is decoded until the host allows it"
+    )
+    assert not [r for r in _logged(caplog) if r.levelname == "WARNING"]
+    assert avatars.decoder_refused()
+    monkeypatch.setattr("maity_hub.avatars.subprocess.run", real)
+    # Nothing was counted: the one change the limit allows is still there.
+    assert put_human(owner, path, image()).status_code == 200
 
 
-def test_a_decode_killed_at_its_deadline_still_warns_without_no_new_privs(
+def test_the_exit_code_alone_says_the_decoder_was_refused(
     owner: flow.Human, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The child wrote its refusal before it read the image; `run` killed it at the deadline and
-    kept what it had written (`TimeoutExpired.stderr`). The answer is still the timeout's."""
-    line = b"no_new_privs not set (errno 1: Operation not permitted)\n"
-
-    def slow(command: list[str], **kwargs: Any) -> Any:
-        raise subprocess.TimeoutExpired(command, kwargs["timeout"], b"", line + b"decoding")
-
-    monkeypatch.setattr("maity_hub.avatars.subprocess.run", slow)
-    with caplog.at_level("WARNING", logger="maity_hub.avatars"):
+    """A decoder that exits with `NO_PRIVS` and wrote anything, or nothing, is refused; what it
+    wrote decides nothing."""
+    calls: list[list[str]] = []
+    monkeypatch.setattr("maity_hub.avatars.subprocess.run", _refused_child(calls, b""))
+    with caplog.at_level("ERROR", logger="maity_hub.avatars"):
         answer = put_human(owner, "/me/avatar", image())
-    assert answer.json()["error"]["details"]["fields"] == {"body": "undecodable"}
-    assert "did not decode in time" in answer.text
-    warned = [r.getMessage() for r in caplog.records]
-    assert any("without no_new_privs" in m and "errno 1" in m for m in warned), warned
-    assert any("decode killed after" in m for m in warned), warned
+    assert answer.json()["error"]["code"] == "decoder_unavailable"
+    assert _errors(caplog) == [
+        "image decoder refused (avatar): ; no image is decoded until the host allows it"
+    ]
 
 
-@pytest.mark.parametrize(
-    "stderr",
-    [
-        # What the image makes the decoder write, after its own first line: no warning.
-        b"Traceback (most recent call last):\nno_new_privs not set (errno 1: forged)\n",
-        b"\nno_new_privs not set (errno 1: forged)\n",
-        # Not the decoder's own form.
-        b"no_new_privs not set, forged\n",
-    ],
-)
-def test_only_the_decoders_own_first_line_warns(
+def test_a_body_past_the_pipe_buffer_meets_a_child_that_read_none_of_it(
+    settings: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refused child exits before it reads a byte; the hub's write of a body far larger
+    than a pipe holds ends in a broken pipe, which `run` passes over: the answer is still
+    `decoder_unavailable`, not a 500. A real child, not a stand-in."""
+    from maity_hub.errors import ApiError
+
+    exits = "import sys; sys.stderr.write('no_new_privs not set (errno 1: x)\\n'); sys.exit(4)"
+    real = subprocess.run
+
+    def refused(command: list[str], **kwargs: Any) -> Any:
+        return real([sys.executable, "-I", "-c", exits], **kwargs)
+
+    monkeypatch.setattr("maity_hub.avatars.subprocess.run", refused)
+    body = b"\x89PNG\r\n\x1a\n" + os.urandom(1024 * 1024 - 8)  # 1 MiB, a pipe holds 64 KiB
+    with pytest.raises(ApiError) as raised:
+        avatars.decode(settings, body, "image/png")
+    assert (raised.value.status, raised.value.code) == (503, "decoder_unavailable")
+
+
+@pytest.mark.parametrize("code", ["refused", "crash"])
+def test_the_refusal_line_from_another_exit_is_no_error(
     owner: flow.Human,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    stderr: bytes,
+    code: str,
 ) -> None:
+    """What an image makes the decoder write, the refusal's own line too, is a detail: a plain
+    refusal or a crash that wrote it is a 400, with no ERROR and nothing remembered."""
     from maity_hub.avatar_decode import REFUSED
 
+    returncode = REFUSED if code == "refused" else -11
+
     def child(command: list[str], **kwargs: Any) -> Any:
-        return subprocess.CompletedProcess(command, REFUSED, b"undecodable", stderr)
+        return subprocess.CompletedProcess(command, returncode, b"undecodable", REFUSED_LINE)
 
     monkeypatch.setattr("maity_hub.avatars.subprocess.run", child)
     with caplog.at_level("INFO", logger="maity_hub.avatars"):
         answer = put_human(owner, "/me/avatar", image())
     assert answer.status_code == 400
-    assert not [r for r in caplog.records if "without no_new_privs" in r.getMessage()]
+    assert answer.json()["error"]["details"]["fields"] == {"body": "undecodable"}
+    assert not _errors(caplog) and not avatars.decoder_refused()
 
 
 def test_what_the_decoder_wrote_is_logged_without_control_characters(
     owner: flow.Human, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A carriage return or an escape sequence in the decoder's stderr cannot draw another log
-    line; the refusal line is the warning's, not the crash's detail again."""
-    line = b"no_new_privs not set (errno 1: x\r\x1b[2KWARNING forged)\n"
-
-    def crashed(command: list[str], **kwargs: Any) -> Any:
-        return subprocess.CompletedProcess(command, -11, b"", line + b"boom\x1b[31m\r\n")
-
-    monkeypatch.setattr("maity_hub.avatars.subprocess.run", crashed)
+    line: not in the refusal's ERROR, and not in a crash's detail."""
+    line = b"no_new_privs not set (errno 1: x\r\x1b[2KWARNING forged)\nmore\n"
+    calls: list[list[str]] = []
+    monkeypatch.setattr("maity_hub.avatars.subprocess.run", _refused_child(calls, line))
     with caplog.at_level("WARNING", logger="maity_hub.avatars"):
         put_human(owner, "/me/avatar", image())
-    messages = [r.getMessage() for r in caplog.records]
-    warned = [m for m in messages if "without no_new_privs" in m]
-    assert len(warned) == 1 and "\r" not in warned[0] and "\x1b" not in warned[0]
-    assert warned[0].endswith("x??[2KWARNING forged)")
-    exited = [m for m in messages if "decoder exited" in m]
-    assert exited == ["avatar decoder exited -11 (signal 11): boom?[31m"], messages
+    errors = _errors(caplog)
+    assert len(errors) == 1 and "\r" not in errors[0] and "\x1b" not in errors[0]
+    assert "(errno 1: x??[2KWARNING forged);" in errors[0] and "more" not in errors[0]
+
+    def crashed(command: list[str], **kwargs: Any) -> Any:
+        return subprocess.CompletedProcess(command, -11, b"", b"first\nboom\x1b[31m\r\n")
+
+    monkeypatch.setattr("maity_hub.avatars.subprocess.run", crashed)
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="maity_hub.avatars"):
+        put_human(owner, "/me/avatar", image())
+    exited = [r.getMessage() for r in caplog.records if "decoder exited" in r.getMessage()]
+    assert exited == ["avatar decoder exited -11 (signal 11): boom?[31m"]
+
+
+def test_a_known_refused_decoder_serves_the_stored_picture_for_a_size(
+    owner: flow.Human,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Once the process knows its decoder is refused, `?s=` answers the stored 256 px image as
+    it is: no child, no ERROR per read, nothing kept, and no cache keeps it as that size."""
+    url = put_human(owner, "/me/avatar", image(size=(300, 300))).json()["avatar_url"]
+    stored = owner.client.get(url)
+    avatars._refused.set()
+    calls: list[list[str]] = []
+    monkeypatch.setattr("maity_hub.avatars.subprocess.run", _refused_child(calls))
+    with caplog.at_level("WARNING", logger="maity_hub.avatars"):
+        for side in (32, 64, 128):
+            got = owner.client.get(f"{url}&s={side}")
+            assert got.status_code == 200, got.text
+            assert got.content == stored.content
+            assert got.headers["content-type"] == "image/png"
+            assert got.headers["etag"] == stored.headers["etag"]
+            assert got.headers["cache-control"] == REVALIDATED  # not KEPT under `v`
+            assert got.headers["content-security-policy"] == "default-src 'none'; sandbox"
+        again = owner.client.get(f"{url}&s=64", headers={"If-None-Match": stored.headers["etag"]})
+    assert again.status_code == 304 and again.headers["cache-control"] == REVALIDATED
+    assert calls == [] and not _logged(caplog)
+    with migrated.connect() as conn:
+        assert conn.execute(select(t.avatar_size)).first() is None
+    # The stored size itself is served as ever.
+    assert owner.client.get(f"{url}&s=256").headers["cache-control"] == KEPT
+
+
+def test_a_size_that_finds_the_decoder_refused_serves_the_stored_picture_once_logged(
+    owner: flow.Human, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Before the process knows it, the first size read that meets the refusal logs the one
+    ERROR and is served the stored image; the reads after it start no child."""
+    url = put_human(owner, "/me/avatar", image(size=(300, 300))).json()["avatar_url"]
+    stored = owner.client.get(url)
+    calls: list[list[str]] = []
+    monkeypatch.setattr("maity_hub.avatars.subprocess.run", _refused_child(calls))
+    with caplog.at_level("WARNING", logger="maity_hub.avatars"):
+        first = owner.client.get(f"{url}&s=64")
+        later = [owner.client.get(f"{url}&s={side}") for side in (32, 64, 128)]
+    assert first.status_code == 200 and first.content == stored.content
+    assert first.headers["cache-control"] == REVALIDATED
+    assert all(got.content == stored.content for got in later)
+    assert len(calls) == 1 and calls[0][-1] == "size64"
+    errors = _errors(caplog)
+    assert len(errors) == 1 and errors[0].startswith("image decoder refused (size64): ")
+
+
+def test_a_decoder_that_runs_again_replaces_the_stand_in(owner: flow.Human) -> None:
+    """The stand-in was never kept: the next process, whose decoder runs, scales the size; the
+    browser's copy, asked again by the stored image's `ETag`, is replaced."""
+    url = put_human(owner, "/me/avatar", image(size=(300, 300))).json()["avatar_url"]
+    tag = owner.client.get(url).headers["etag"]
+    avatars._refused.set()
+    assert owner.client.get(f"{url}&s=64").headers["etag"] == tag
+    avatars._refused.clear()  # a restart on a host that allows it
+    got = owner.client.get(f"{url}&s=64", headers={"If-None-Match": tag})
+    assert got.status_code == 200 and got.headers["etag"] != tag
+    assert Image.open(io.BytesIO(got.content)).size == (64, 64)
+
+
+def test_the_check_at_the_start_logs_a_refusal_once_and_never_waits(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """`start_decoder_check` returns while the decoder still runs; the refusal it finds is one
+    ERROR, and the process knows its decoder is refused."""
+    import threading
+
+    from maity_hub.avatar_decode import NO_PRIVS
+
+    release = threading.Event()
+    calls: list[list[str]] = []
+
+    def slow_refused(command: list[str], **kwargs: Any) -> Any:
+        calls.append(command)
+        assert release.wait(30)
+        return subprocess.CompletedProcess(command, NO_PRIVS, b"", REFUSED_LINE)
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr("maity_hub.avatars.subprocess.run", slow_refused)
+    with caplog.at_level("WARNING", logger="maity_hub.avatars"):
+        thread = avatars.start_decoder_check()
+        assert thread is not None and thread.daemon
+        assert thread.is_alive() and not avatars.decoder_refused()  # the start went on
+        release.set()
+        thread.join(30)
+    assert not thread.is_alive()
+    assert calls and calls[0][2].endswith("avatar_decode.py") and calls[0][-1] == "check"
+    assert _errors(caplog) == [
+        "image decoder refused (check at start): no_new_privs not set (errno 1: Operation not "
+        "permitted); no image is decoded until the host allows it"
+    ]
+    assert avatars.decoder_refused()
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="no_new_privs is Linux's")
+def test_the_check_at_the_start_says_nothing_where_the_decoder_may_run(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The real decoder, in `check` mode: the kernel grants the flag, nothing is logged."""
+    with caplog.at_level("DEBUG", logger="maity_hub.avatars"):
+        avatars.check_decoder()
+    assert not _logged(caplog) and not avatars.decoder_refused()
+
+
+def test_there_is_no_check_off_linux(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[list[str]] = []
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr("maity_hub.avatars.subprocess.run", _refused_child(calls))
+    assert avatars.start_decoder_check() is None
+    avatars.check_decoder()
+    assert calls == [] and not avatars.decoder_refused()
 
 
 def test_a_crash_is_undecodable_and_logged(

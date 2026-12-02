@@ -1280,6 +1280,7 @@ window.MAITY_I18N["ko"] = {
   "error.credential_revoked": "이 자격 증명은 폐기되었습니다.",
   "error.csrf_mismatch": "세션을 확인할 수 없습니다. 페이지를 새로 고친 뒤 다시 시도하세요.",
   "error.database_unavailable": "허브가 데이터베이스에 접속할 수 없습니다.",
+  "error.decoder_unavailable": "허브가 지금은 이미지를 처리할 수 없습니다.",
   "error.dependencies_open": "이 카드에는 아직 열린 의존 대상이나 하위 작업이 있습니다.",
   "error.forbidden": "이 작업을 할 권한이 없습니다.",
   "error.forbidden.reason": "이 작업을 할 권한이 없습니다 ({reason}).",

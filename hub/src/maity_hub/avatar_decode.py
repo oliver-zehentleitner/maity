@@ -26,9 +26,9 @@ when the source was) for WebP, built from raw pixels so nothing else of the inpu
 and an empty environment: the operator's memory budget is that process's address-space
 limit, it may write no file, and the time budget is its CPU limit and the parent's
 deadline. It imports nothing of the hub, so the process holds Pillow and nothing else. On
-Linux it asks for `no_new_privs` before it reads the image (a refusal is reported to the hub,
-which logs a warning, and the decode goes on under its other limits), and the hub that starts it
-is not dumpable (`process_guard`), so it cannot read the hub's `/proc` entries either.
+Linux it asks for `no_new_privs` first, before Pillow or the image; where the kernel refuses
+it, it processes no image at all (`NO_PRIVS`), and the hub refuses the upload. The hub that
+starts it is not dumpable (`process_guard`), so it cannot read the hub's `/proc` entries either.
 """
 
 from __future__ import annotations
@@ -49,6 +49,7 @@ FILE_PIXELS = 40_000_000  # ... and in all, in the header and decoded
 FILE_FORMATS = {**FORMATS, "image/gif": "GIF"}
 FILE_JPEG_QUALITY = 90
 REFUSED = 3  # the exit code of a refusal; the reason is on stdout
+NO_PRIVS = 4  # the kernel refused `no_new_privs`: no image was read (`main`)
 
 
 class Refused(Exception):
@@ -304,8 +305,7 @@ def process_file(data: bytes, content_type: str) -> bytes:
 
 
 PR_SET_NO_NEW_PRIVS = 38  # <linux/prctl.h>
-# The first line on stderr when the kernel refused `no_new_privs`; the hub logs it as a warning,
-# on a decode that succeeds as on one that does not (`avatars.decode`).
+# The line on stderr when the kernel refused `no_new_privs`, which the hub logs as an error.
 NO_NEW_PRIVS_REFUSED = "no_new_privs not set"
 
 
@@ -315,8 +315,8 @@ def _no_new_privs() -> str | None:
     hub's threaded server. Elsewhere nothing is loaded (None).
 
     A refusal (`prctl` answers -1, a seccomp profile that forbids it) is returned, not raised:
-    the decode goes on under its other limits, as the hub serves on when it cannot be made not
-    dumpable (`process_guard`), and the hub logs the refusal (hub/context/images.md)."""
+    `main` then decodes nothing and exits with `NO_PRIVS`, which the hub answers with
+    `decoder_unavailable` (hub/context/images.md)."""
     if sys.platform != "linux":
         return None
     try:
@@ -333,25 +333,34 @@ def _no_new_privs() -> str | None:
         return f"{NO_NEW_PRIVS_REFUSED} ({type(error).__name__}: {error})"
 
 
-def _limit(memory: int, seconds: int) -> str | None:
-    """The child's own budgets, set before it reads a byte of the image; returns the refusal of
-    `no_new_privs`, if any (`_no_new_privs`)."""
-    refused = _no_new_privs()
+def _limit(memory: int, seconds: int) -> None:
+    """The child's own budgets, set before it reads a byte of the image."""
     if memory > 0:
         resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
     if seconds > 0:
         resource.setrlimit(resource.RLIMIT_CPU, (seconds, seconds))
     resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))  # it writes no file
     resource.setrlimit(resource.RLIMIT_NOFILE, (16, 16))
-    return refused
 
 
 def main() -> int:
     """`python -I avatar_decode.py <content type> <memory bytes> <cpu seconds> [mode]`, the
-    mode `attachment` or `size<side>`: the image on stdin; the stored PNG on stdout and exit
-    0, or the reason on stdout and `REFUSED` with a detail for the log on stderr."""
+    mode `attachment`, `size<side>` or `check`: the image on stdin; the stored PNG on stdout and
+    exit 0, or the reason on stdout and `REFUSED` with a detail for the log on stderr.
+
+    First of all, before Pillow is imported and before a byte of stdin is read, it asks for
+    `no_new_privs`: where the kernel refuses it, the refusal goes to stderr and it exits with
+    `NO_PRIVS`, the image unread. `check` stops right after that question, with 0 (the hub's
+    check at its start, `avatars.check_decoder`)."""
     content_type, memory, seconds = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
     mode = sys.argv[4] if len(sys.argv) > 4 else "avatar"
+    refused_privs = _no_new_privs()
+    if refused_privs is not None:
+        sys.stderr.write(refused_privs[:200] + "\n")
+        sys.stderr.flush()
+        return NO_PRIVS
+    if mode == "check":
+        return 0
     handle: Callable[[bytes, str], bytes] = process
     if mode == "attachment":
         handle = process_file
@@ -365,10 +374,7 @@ def main() -> int:
     try:
         from PIL import Image, ImageCms, ImageOps, PngImagePlugin  # noqa: F401  before the limits
 
-        refused_privs = _limit(memory, seconds)
-        if refused_privs is not None:  # its own line, before any detail the decode writes
-            sys.stderr.write(refused_privs[:200] + "\n")
-            sys.stderr.flush()
+        _limit(memory, seconds)
         result = handle(sys.stdin.buffer.read(), content_type)
     except Refused as refused:
         sys.stdout.write(refused.reason)

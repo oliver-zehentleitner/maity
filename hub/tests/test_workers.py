@@ -183,6 +183,26 @@ def test_a_worker_drops_the_secrets_once_read_and_is_not_dumpable(
     assert process_guard.dumpable() is (False if sys.platform == "linux" else None)
 
 
+def test_each_worker_asks_whether_its_decoder_may_run_once_its_app_is_built(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What the check learns is the worker's own (`avatars.decoder_refused`), so each worker
+    asks, once; one that cannot build its app does not."""
+    from maity_hub import avatars
+
+    asked: list[bool] = []
+    monkeypatch.setattr(avatars, "start_decoder_check", lambda: asked.append(True))
+    monkeypatch.setattr("maity_hub.app.create_app", lambda settings, engine, started: object())
+    monkeypatch.setattr("maity_hub.app.serving_engine", lambda settings: None)
+    monkeypatch.setenv("MAITY_DATABASE_URL", PG)
+    serving.app()
+    assert asked == [True]
+    monkeypatch.setattr("maity_hub.app.create_app", lambda settings, engine, started: 1 / 0)
+    with pytest.raises(SystemExit):
+        serving.app()
+    assert asked == [True]
+
+
 def test_a_worker_of_the_hub_builds_its_settings_from_what_it_was_handed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
