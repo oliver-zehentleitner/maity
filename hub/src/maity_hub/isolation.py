@@ -59,7 +59,7 @@ def release_claims(conn: Connection, membership_id: int) -> Released:
     `in_progress` becomes `open`; `review` stays. A `blocked` card goes to the status it had
     before the block without the holder: `review` from `review`, else `open`, and its block
     ends (`status_before_block`, `blocked_by_request` cleared); the blocking request stays
-    open, and its answer later finds the card not blocked (§7, hub/context/isolation.md).
+    open, and its answer later finds the card not blocked (§7, hub/context/isolation.md 732e4c5d).
     Every card whose holder goes has its claim generation raised in the same statement, the
     ones that keep `review` too: a changed holder resets as a reopen does
     (`claim_requests.reset`, review A3025)."""
