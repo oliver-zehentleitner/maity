@@ -167,6 +167,43 @@
    "version": "string"
   }
  },
+ "GET /claim-requests": {
+  "object": {
+   "items": {
+    "array": {
+     "object": {
+      "agent": {
+       "object": {
+        "avatar_url": "string",
+        "display_name": "string",
+        "member_id": "string"
+       }
+      },
+      "id": "string",
+      "instance": "string",
+      "member_id": "string",
+      "project": {
+       "object": {
+        "full_name": "string",
+        "name": "string",
+        "slug": "string",
+        "state": "string"
+       }
+      },
+      "requested_at": "string",
+      "task": {
+       "object": {
+        "id": "string",
+        "status": "string",
+        "title": "string"
+       }
+      }
+     }
+    }
+   },
+   "next_cursor": "null"
+  }
+ },
  "GET /me": {
   "object": {
    "deletion": "null",
@@ -515,6 +552,35 @@
    "state": "string",
    "state_changed_at": "string",
    "state_note": "null"
+  }
+ },
+ "GET /projects/{project}/claim-requests": {
+  "object": {
+   "items": {
+    "array": {
+     "object": {
+      "agent": {
+       "object": {
+        "avatar_url": "string",
+        "display_name": "string",
+        "member_id": "string"
+       }
+      },
+      "id": "string",
+      "instance": "string",
+      "member_id": "string",
+      "requested_at": "string",
+      "task": {
+       "object": {
+        "id": "string",
+        "status": "string",
+        "title": "string"
+       }
+      }
+     }
+    }
+   },
+   "next_cursor": "null"
   }
  },
  "GET /projects/{project}/conversations/{agent}/messages?before=9007199254740991&limit=50": {
@@ -1030,7 +1096,15 @@
       },
       "claim": "null",
       "claim_requests": {
-       "array": null
+       "array": {
+        "object": {
+         "can_confirm": "boolean",
+         "id": "string",
+         "instance": "string",
+         "member_id": "string",
+         "requested_at": "string"
+        }
+       }
       },
       "closed_at": "null",
       "contract": "null",
@@ -1303,7 +1377,15 @@
       },
       "claim": "null",
       "claim_requests": {
-       "array": null
+       "array": {
+        "object": {
+         "can_confirm": "boolean",
+         "id": "string",
+         "instance": "string",
+         "member_id": "string",
+         "requested_at": "string"
+        }
+       }
       },
       "closed_at": "null",
       "contract": "null",

@@ -248,7 +248,7 @@ window.Maity = window.Maity || {};
     (nameChanges[p.id] = nameChanges[p.id] || []).push(Date.now());
   }
   // The words that follow a project in a route (§6.25): never a slug.
-  const ROUTE_WORDS = ["agents", "attachments", "banner", "contracts", "conversations", "credentials", "events", "forge", "group-chats",
+  const ROUTE_WORDS = ["agents", "attachments", "banner", "claim-requests", "contracts", "conversations", "credentials", "events", "forge", "group-chats",
     "invitations", "joins", "jour-fixe", "keep-the-why", "logo", "members", "memory", "messages", "placements", "probe", "releases",
     "requests", "rules", "runners", "swarm", "takeovers", "tasks", "ticker", "transfer"];
   // /projects/{owner}/{slug}/… reads the fixture of that full name; an old
@@ -997,6 +997,67 @@ window.Maity = window.Maity || {};
   // Trust owner or admin, never a proxy (§2.3, hub/scopes.py).
   const governing = (x) => !!x && ["owner", "admin"].includes(x.trust) && x.role !== "proxy";
   const tasksAdmin = (slug) => governing(mineIn(slug));
+  // §6.5 "Who confirms", as the fixture hub plays it: a human member, not from outside, with
+  // tasks:admin or seated as policy.coordinator, and never the human who owns the requesting agent
+  // (one the member list does not hold is taken as another owner's). The one check behind
+  // `not_a_confirmer`, a card's `can_confirm` (§6.4) and the lists of "What waits for a confirmer".
+  function confirmsClaim(slug, asked) {
+    if (!asked || me().member.kind !== "human" || trustIn(slug) === "outside" || !trustIn(slug)) return false;
+    const policy = (fixtures()[slug + "/project.json"] || {}).policy || {};
+    if (!tasksAdmin(slug) && policy.coordinator !== me().member.id) return false;
+    const requester = ((fixtures()[slug + "/members.json"] || {}).items || []).find((x) => x.id === asked.member_id);
+    return !(requester && requester.owner_id === me().member.id);
+  }
+  // §6.5 "What waits for a confirmer": a project's waiting claim requests this caller confirms, as
+  // the lists give them: the request without can_confirm, its agent as a bell item's actor, its card
+  // as {id, title, status}.
+  function waitingIn(slug, path) {
+    const members = (fixtures()[slug + "/members.json"] || { items: [] }).items;
+    return file(slug, "tasks.json", path).items.filter((c) => (c.claim_requests || []).length && confirmsClaim(slug, c.claim_requests[0]))
+      .map((c) => {
+        const r = c.claim_requests[0];
+        const agent = members.find((x) => x.id === r.member_id) || {};
+        return { id: r.id, member_id: r.member_id, instance: r.instance || null, requested_at: r.requested_at,
+          agent: { member_id: r.member_id, display_name: agent.display_name || r.member_id, avatar_url: agent.avatar_url || null },
+          task: { id: c.id, title: c.title, status: c.status } };
+      });
+  }
+  // Oldest requested_at first, then by id, across projects too; `limit` as §1.4 (a test reads a
+  // short page with limit=). The cursor is the hub's (routes/tasks.py _waiting_page, paging.cursor):
+  // the last row's (requested_at, id) and the list's scope, `project <slug>` or `all`, so the next
+  // page resumes after that row however many before it were settled meanwhile, and a cursor of
+  // another list, or none this list gave, is `invalid` (read before the list, as the hub does).
+  function waitingPage(items, query, path, scope) {
+    const limit = pageLimit(query, path);
+    const given = query.get("cursor");
+    let after = null;
+    if (given !== null) {
+      try {
+        after = JSON.parse(atob(given.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (given.length % 4)) % 4)));
+      } catch (e) { after = null; }
+      if (!Array.isArray(after) || after.length !== 3 || after[2] !== scope || typeof after[0] !== "string" || typeof after[1] !== "string") {
+        fail(400, "invalid", "not a cursor of this list", path, { fields: { cursor: "invalid" } });
+      }
+    }
+    const key = (r) => [r.requested_at, r.id];
+    const before = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
+    const sorted = items.slice().sort((a, b) => (before(key(a), key(b)) ? -1 : before(key(b), key(a)) ? 1 : 0));
+    const rest = after ? sorted.filter((r) => before(after, key(r))) : sorted;
+    const page = rest.slice(0, limit);
+    const last = page[page.length - 1];
+    return { items: page, next_cursor: rest.length > limit ? cursorText(last.requested_at, last.id, scope) : null };
+  }
+  // §6.4 can_confirm: the reader's own, put on every item of a card's claim_requests in an answer
+  // (a card, or a page of cards), computed at the read and never stored. From outside (fromOutside)
+  // it is false.
+  function withCanConfirm(slug, answer, fromOutside) {
+    const mark = (c) => {
+      if (c && Array.isArray(c.claim_requests)) c.claim_requests.forEach((r) => { r.can_confirm = !fromOutside && confirmsClaim(slug, r); });
+    };
+    mark(answer);
+    if (answer && Array.isArray(answer.items)) answer.items.forEach(mark);
+    return answer;
+  }
   // tasks:review: a reviewer or the purple team (§2.3), or the governance scopes.
   const tasksReview = (slug) => tasksAdmin(slug) || (mineIn(slug).trust !== "guest" && ["reviewer", "purple-team"].includes(mineIn(slug).role));
 
@@ -5848,10 +5909,8 @@ window.Maity = window.Maity || {};
       const card = file(m[1], "tasks.json", path).items.find((x) => x.id === m[2]);
       if (!card) fail(404, "not_found", "no such card", path);
       const asked = (card.claim_requests || [])[0] || null;
-      const requester = asked ? file(m[1], "members.json", path).items.find((x) => x.id === asked.member_id) : null;
-      const policy = project(m[1], path).policy || {};
-      const seated = tasksAdmin(m[1]) || policy.coordinator === me().member.id;
-      if (me().member.kind !== "human" || !seated || (requester && requester.owner_id === me().member.id)) {
+      // Before the request is looked up (step 3): with none waiting, the caller's standing alone.
+      if (!confirmsClaim(m[1], asked || { member_id: null })) {
         fail(403, "forbidden", "only a confirmer of the project confirms or declines an outsider's claim", path, { reason: "not_a_confirmer" });
       }
       if (!asked || asked.id !== body.request_id) fail(404, "not_found", "no such claim request", path);
@@ -5872,6 +5931,22 @@ window.Maity = window.Maity || {};
       card.claim_requests = [];
       card.updated_at = at;
       return card;
+    }],
+    // §6.5 "What waits for a confirmer": the project's waiting claim requests the caller confirms
+    // (a member's list, `not_found` from outside, `[]` for a member who confirms nothing), and the
+    // same across the human's memberships with each item's `project` (an agent `forbidden`).
+    ["GET", /^\/projects\/([^/]+)\/claim-requests$/, (m, body, path, query) => {
+      if (!trustIn(m[1]) || trustIn(m[1]) === "outside") fail(404, "not_found", "Not found", path);
+      return waitingPage(waitingIn(m[1], path), query, path, "project " + m[1]);
+    }],
+    ["GET", /^\/claim-requests$/, (m, body, path, query) => {
+      if (me().member.kind !== "human") fail(403, "forbidden", "only a human lists this", path, { reason: "humans_only" });
+      const all = me().projects.filter((p) => p.trust && p.trust !== "outside" && fixtures()[p.slug + "/tasks.json"])
+        .flatMap((p) => {
+          const pr = (fixtures()[p.slug + "/project.json"] || {});
+          return waitingIn(p.slug, path).map((x) => Object.assign(x, { project: { slug: p.slug, full_name: p.full_name, name: pr.name || p.name || p.slug, state: pr.state || "build" } }));
+        });
+      return waitingPage(all, query, path, "all");
     }],
     // §6.5: a claim, the caller's own or an admin's with `holder` naming a member (by its id, or an
     // instance as `<id>#<instance>`), with the refusals of "Only a human, or a confirmation, puts an
@@ -7108,13 +7183,17 @@ window.Maity = window.Maity || {};
       if (stepUpOwed(method, path, body)) fail(403, "forbidden", "this call needs your second factor first", fullPath, { reason: "step_up_required" });
       // A public project read from outside (§2.3): its own routes, before any other.
       const outside = outsideRead(method, path, query, fullPath, body);
-      if (outside !== undefined) return JSON.parse(JSON.stringify(outside));
+      if (outside !== undefined) return withCanConfirm(null, JSON.parse(JSON.stringify(outside)), true);
       path = namespaced(path, fullPath);
       for (const [verb, pattern, handler] of routes) {
         if (verb !== method) continue;
         const match = pattern.exec(path);
-        // Hand out copies, like a network answer would.
-        if (match) return JSON.parse(JSON.stringify(handler(match, body || {}, fullPath, query, headers || null)));
+        // Hand out copies, like a network answer would; a card's can_confirm is the reader's (§6.4).
+        if (match) {
+          const answer = JSON.parse(JSON.stringify(handler(match, body || {}, fullPath, query, headers || null)));
+          const cards = /^\/projects\/([^/]+)\/tasks(\/|$)/.exec(path);
+          return cards ? withCanConfirm(cards[1], answer, false) : answer;
+        }
       }
       return fail(404, "not_found", "No fixture for " + method + " " + path, fullPath);
     });

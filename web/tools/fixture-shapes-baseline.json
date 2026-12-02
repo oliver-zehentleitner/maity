@@ -109,7 +109,6 @@
  "GET /projects/{project}/tasks": [
   ".items[].approvals: the fixture leaves it out",
   ".items[].assigned_instance: the fixture leaves it out",
-  ".items[].claim_requests: the fixture leaves it out",
   ".items[].cover: the fixture leaves it out",
   ".items[].imported_from: the fixture leaves it out",
   ".items[].jour_fixe: the fixture leaves it out",
@@ -139,7 +138,6 @@
  "GET /projects/{project}/tasks?status=all": [
   ".items[].approvals: the fixture leaves it out",
   ".items[].assigned_instance: the fixture leaves it out",
-  ".items[].claim_requests: the fixture leaves it out",
   ".items[].cover: the fixture leaves it out",
   ".items[].imported_from: the fixture leaves it out",
   ".items[].jour_fixe: the fixture leaves it out",
