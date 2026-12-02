@@ -265,6 +265,9 @@ window.Maity = window.Maity || {};
   // handle (or the long @owner/handle, or an alias the members in `ctx` know,
   // §6.24), with an instance's #id after it; nothing the writer typed becomes
   // a member link. js/markdown.js draws them as links.
+  // A stored @all (`group: "all"`, a group chat's) is highlighted where the
+  // text says exactly "@all", and links to nobody; a literal @all with no
+  // stored entry stays text.
   function mentionSpans(text, mentions, field, ctx) {
     const chars = Array.from(String(text || ""));
     const out = [];
@@ -275,6 +278,13 @@ window.Maity = window.Maity || {};
       .forEach((x) => {
         if (x.offset < from || x.offset + x.length > chars.length) return;
         const said = chars.slice(x.offset, x.offset + x.length).join("");
+        if (x.group === "all") {
+          if (said !== "@all") return;
+          out.push({ offset: x.offset, length: x.length, said, member_id: null, instance: null, group: "all" });
+          from = x.offset + x.length;
+          return;
+        }
+        if (x.group) return;  // a group this dashboard does not know: text
         const suffix = x.instance ? "#" + x.instance : "";
         if (said !== "@" + x.handle + suffix && !(x.name && said === "@" + x.name + suffix) && !aliasSaid(ctx, x, said, suffix)) return;
         out.push({ offset: x.offset, length: x.length, said, member_id: x.member_id, instance: x.instance || null });

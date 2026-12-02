@@ -1176,6 +1176,7 @@ window.MAITY_FIXTURES = {
           "mentions": [
             {
               "field": "body",
+              "group": null,
               "handle": "spare",
               "length": 6,
               "member_id": "agt-x",
@@ -2050,6 +2051,7 @@ window.MAITY_FIXTURES = {
           "mentions": [
             {
               "field": "body",
+              "group": null,
               "handle": "maintainer",
               "length": 11,
               "member_id": "hum-maintainer",
@@ -5445,6 +5447,7 @@ window.MAITY_FIXTURES = {
         "mentions": [
           {
             "field": "body",
+            "group": null,
             "handle": "agent-b",
             "length": 8,
             "member_id": "agt-b",
