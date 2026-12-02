@@ -946,7 +946,9 @@ asleep only when no token can concern it: `all`, `role:`, `trust:` and `restrict
 wake, as do its own `member:`, `instance:<id>#…`, `held:` and `waiting:` tokens, a
 `watchers:` list that holds it or is empty, its own `runner:`, any form the function does not
 know, and every kind `events.wakes` may wake outside its audience (`always`: a restricted
-card change, a merge, a forward, a ticker item). A skipped event's seq goes to the waiter's
+card change, a merge, a forward, a ticker item). An `@all` in a group chat (§8.6) wakes a
+participant through its own `member:` token in the chat's audience, so it needs no rule of
+its own. A skipped event's seq goes to the waiter's
 skipped set, under a lock (the notifier calls from the committing thread); the look of the
 next pass leaves those seqs out (`seq NOT IN …`, at most 64 binds), from a copy taken just
 before its statement; where the highest seq it finds turns out skipped in a fresh copy (an

@@ -30,6 +30,7 @@ from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.test_bridge_reads import PROJECT, _get, _pair, _project
 from tests.test_event_quiet_passes import FAST, _is_look, _until_waiting
+from tests.test_group_chats import create, say
 
 FILTERED, ORACLE = "filtered", "oracle"
 
@@ -410,6 +411,45 @@ def test_a_held_wait_delivers_what_the_oracle_delivers_for_every_kind_of_audienc
     # Skipped: another member's and instance's tokens, another watcher list, another's held
     # and waiting tokens, another runner; nothing else.
     assert filtered.skips == 6, filtered
+
+
+@pytest.mark.parametrize("case", ["participant", "not a participant", "bridge", "second instance"])
+def test_an_all_in_a_group_chat_is_delivered_as_the_oracle_delivers_it(
+    case: str,
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    fast: None,
+    pool: ThreadPoolExecutor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`@all` (§8.6) reaches each participant through its own `member:` token, which the
+    message's audience holds (`events.wakes`): a participant, the agent a bridge reads for and
+    another instance of a participant are woken; an agent outside the chat may be skipped."""
+
+    def scenario(mode: str) -> Outcome:
+        world = _world(migrated, owner, bridge=case == "bridge", sibling=case == "second instance")
+        third = factory.agent(migrated, world.project_id, owner.id, "coder", instance="th03")
+        inside = [world.other.agent_id, third.agent_id]
+        if case != "not a participant":
+            inside.append(world.principal)
+        chat = create(owner, *inside)
+        assert chat.status_code == 201, chat.text
+
+        def during() -> None:
+            sent = say(owner, chat.json()["id"], "@all the release is tagged")
+            assert sent.status_code == 201, sent.text
+            world.labels[sent.json()["seq"]] = "@all"
+
+        return _run(world, make_client, pool, during)
+
+    oracle, filtered = _both(monkeypatch, scenario)
+    assert filtered.held == oracle.held
+    assert filtered.delivered == oracle.delivered
+    if case == "not a participant":
+        assert oracle.held == ([], "@all") and filtered.skips == 1
+    else:
+        assert oracle.held == (["@all"], "@all") and filtered.skips == 0
 
 
 # --- (b) races at each step of the loop, made certain by hooks ------------------------------
@@ -979,6 +1019,23 @@ FORMS: list[tuple[str, bool]] = [
 def test_every_audience_form_is_known_or_wakes(token: str, concerns: bool) -> None:
     hint = events.WakeHint(frozenset({token}), frozenset({8}), False)
     assert longpoll.could_concern(_me(), hint) is concerns
+
+
+def test_an_all_in_a_group_chat_concerns_exactly_its_participants() -> None:
+    """`@all` adds no token (§8.6): its message's audience is the chat's, `member:` for each
+    participant and `waiting:` for a waiting agent (`group_chats.audience`), and `wakes` wakes
+    through the reader's own `member:` token only. Its mention entry is payload, not audience."""
+
+    def chat(*tokens: str) -> events.WakeHint:
+        return events.WakeHint(frozenset(tokens), frozenset(), False)
+
+    assert longpoll.could_concern(_me(), chat(f"member:{ME}", f"member:{OTHER}", "member:hum-x"))
+    assert not longpoll.could_concern(_me(), chat(f"member:{OTHER}", "member:hum-x"))
+    assert longpoll.could_concern(_me(), chat(f"waiting:{ME}", "member:hum-x"))  # not proven
+    assert not longpoll.could_concern(_me(), chat(f"waiting:{OTHER}", "member:hum-x"))
+    served = longpoll.Identity(9, "agt-served", served="agt-served")
+    assert longpoll.could_concern(served, chat("member:agt-served", "member:hum-x"))
+    assert "message" not in events.WAKES_OUTSIDE_AUDIENCE  # an `@all` wakes by its audience
 
 
 def test_the_watchers_list_bridge_runner_and_always_rules() -> None:
