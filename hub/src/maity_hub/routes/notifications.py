@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import Connection, delete, insert, select
 from starlette.concurrency import run_in_threadpool
 
-from maity_hub import card_watches, clock, longpoll, namespace, wakeups
+from maity_hub import card_watches, claim_requests, clock, longpoll, namespace, wakeups
 from maity_hub import tables as t
 from maity_hub.access import membership, reads_from_outside
 from maity_hub.auth.caller import Caller, session_alive
@@ -149,7 +149,15 @@ async def list_notifications(
             # Every snapshot, a held one included, checks the session again: one ended
             # while the request waited receives nothing more (§18.2).
             _require_live(conn, session)
-            found = _answer(conn, request, human_id, limit, older, unread, kinds, slugs, after)
+            # A call that can hold looks once at who confirms, for its counts and its stamp
+            # alike: a seat's standing in follows the clock, and two looks could straddle the
+            # grace's end, the stamp seeing what the counts did not, so the held loop would see
+            # nothing move until its deadline (tsk-xgpebf72w2bc). Each answer, the opening one
+            # and every re-derivation, takes its own look; `unchanged` takes a fresh one.
+            confirming = claim_requests.confirming_ids(conn, human_id) if wait else None
+            found = _answer(
+                conn, request, human_id, limit, older, unread, kinds, slugs, after, confirming
+            )
             # Only a call that can hold compares stamps; any other reads none (review of #1623),
             # nor does an answer with items, which a held call returns at once and a held loop
             # returns as moved: nothing compares its stamp.
@@ -159,7 +167,7 @@ async def list_notifications(
             # later, the record of the session's own end answered this live snapshot with a
             # 200 (tsk-dry8zarwzrv8).
             recorded = opening and a_session_record_past_after(conn, found["sessions_rev"])
-            return found, listing.held_stamp(conn, human_id), recorded
+            return found, listing.held_stamp(conn, human_id, confirming), recorded
 
     def unchanged(seen: tuple[Any, ...]) -> tuple[bool, tuple[Any, ...]]:
         """Whether nothing an answer reads moved since `seen`, and the stamp to compare
@@ -266,6 +274,7 @@ def _answer(
     kinds: set[str] | None,
     slugs: set[str] | None,
     after: str | None,
+    confirming: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     hub = settings_of(request)
     since = _open(conn, request, human_id, after, "after") if after is not None else None
@@ -300,7 +309,7 @@ def _answer(
         if limit
         else []
     )
-    answer: dict[str, Any] = listing.counts(conn, where, items.count_items(conn, where))
+    answer: dict[str, Any] = listing.counts(conn, where, items.count_items(conn, where), confirming)
     chosen = listing.select_items(found, kinds=kinds, projects=project_ids, unread=unread)
     head = listing.head(conn, where)
     next_cursor = None

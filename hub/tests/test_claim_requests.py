@@ -888,6 +888,62 @@ def test_a_held_read_returns_when_the_substitute_starts_to_stand_in(
     assert _held_through(reader, change) == ((0, 0), (1, 1))
 
 
+def test_a_held_read_whose_substitute_starts_between_its_counts_and_its_stamp_answers_early(
+    agent: flow.Agent,
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The seat's standing in follows the clock (§6.5, "Who confirms"): when the coordinator's
+    grace runs out after the opening answer counted and before it stamped, the stamp says what
+    the counts said, so the held read's next look sees the change and answers with the count
+    of 1 well before its deadline (§18.2, tsk-xgpebf72w2bc). Looked at twice, the stamp held
+    the new seat already and the read ran to its deadline."""
+    import threading
+    import time
+
+    from maity_hub import availability
+    from maity_hub.notifications import listing
+
+    reader = _human(make_client, migrated, "deputy", "member")
+    project_id = _project_id(migrated)
+    with migrated.begin() as conn:  # a human substitute: the policy PATCH names agents alone
+        conn.execute(
+            update(t.project)
+            .where(t.project.c.id == project_id)
+            .values(coordinator_substitute=reader.id)
+        )
+    _requested(agent, _card(owner))
+    stands_in = [False]
+    monkeypatch.setattr(availability, "substitute_stands_in", lambda conn, project: stands_in[0])
+    start = reader.get("/me/notifications", params={"limit": 0}).json()
+    assert start["counts"]["inbox"] == 0
+    stamped = listing.held_stamp
+
+    def flipping(*args: Any) -> Any:  # the grace runs out right after the counts
+        stands_in[0] = True
+        return stamped(*args)
+
+    monkeypatch.setattr(listing, "held_stamp", flipping)
+    answers: list[dict[str, Any]] = []
+    waiter = threading.Thread(
+        target=lambda: answers.append(
+            reader.get("/me/notifications", params={"after": start["next_after"], "wait": 4}).json()
+        )
+    )
+    begun = time.monotonic()
+    waiter.start()
+    waiter.join(timeout=10)
+    took = time.monotonic() - begun
+    assert answers, "the held read did not answer"
+    assert stands_in[0], "the opening answer stamped nothing"
+    assert answers[0]["items"] == []
+    assert answers[0]["counts"]["inbox"] == 1
+    assert answers[0]["by_project"]["maintainer/maity"]["inbox"] == 1
+    assert took < 3, f"it answered at its deadline ({took:.2f} s), not on the change"
+
+
 def test_the_outsiders_read_lists_holds_and_requests(
     agent: flow.Agent, owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:

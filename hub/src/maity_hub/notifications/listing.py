@@ -37,12 +37,19 @@ COUNTED = ("inbox", "chat", "mention")
 # --- counts --------------------------------------------------------------------------
 
 
-def counts(conn: Connection, where: Scope, found: list[Item]) -> dict[str, Any]:
+def counts(
+    conn: Connection,
+    where: Scope,
+    found: list[Item],
+    confirming: tuple[str, ...] | None = None,
+) -> dict[str, Any]:
     """§18.2: `inbox` from open requests, the waiting claim requests the human confirms and
     the open inbox records, `chat` from the
     chats' own unread (`conversation_list.unread_chats`, the number of the chat list),
     `mention` and `security` from unread items; `total` is what asks for the human. The
-    keys are exactly these five."""
+    keys are exactly these five. `confirming`: the projects where the human confirms, as
+    `claim_requests.confirming_ids` observed them for the stamp of the same answer
+    (`held_stamp`); without it the counts look themselves."""
     by_project: dict[str, dict[str, Any]] = {}
     chats = conversation_list.unread_chats(conn, where.memberships, where.human_id)
     for mine in where.memberships:
@@ -57,8 +64,13 @@ def counts(conn: Connection, where: Scope, found: list[Item]) -> dict[str, Any]:
         entry["chat"] += unread
     # The waiting claim requests the human confirms (§6.5, §18.1): the count of the list
     # `GET /claim-requests` gives, by its own rule, one grouped count; a confirming project is
-    # one of these memberships.
-    confirmed = [project.id for project in claim_requests.confirms_in(conn, where.memberships)]
+    # one of these memberships. Given the observation of the answer's stamp, the counts take
+    # it: a seat's standing in follows the clock, and a second look could see the grace run
+    # out where the stamp did not, leaving a held read to its deadline (tsk-xgpebf72w2bc).
+    if confirming is None:
+        confirmed = [p.id for p in claim_requests.confirms_in(conn, where.memberships)]
+    else:
+        confirmed = [p for p in confirming if by_project.get(p, {}).get("member")]
     if confirmed:
         for project_id, waiting in claim_requests.waiting_counts(
             conn, confirmed, where.human_id
@@ -164,13 +176,16 @@ QUIET_KINDS = frozenset(
 )
 
 
-def stamp(conn: Connection, human_id: str) -> tuple[Any, ...]:
+def stamp(
+    conn: Connection, human_id: str, confirming: tuple[str, ...] | None = None
+) -> tuple[Any, ...]:
     """A few aggregate reads that change whenever a notifications answer could: the
     human's memberships, each project's highest `seq` among the kinds that make items,
     the account records and their read marks, the event items' read marks, the
     chats' marks, the projects' claim requests and the projects where the human confirms
     them. A held long-poll compares it before it
-    derives everything again (§18.2). A pending registration's
+    derives everything again (§18.2). `confirming`: that last part as the caller observed it
+    for its counts (`claim_requests.confirming_ids`), else read here. A pending registration's
     decision moves no record and no event, and is not a new item: the counts take it at
     the next answer."""
     members = sorted(
@@ -234,7 +249,12 @@ def stamp(conn: Connection, human_id: str) -> tuple[Any, ...]:
     # (`claim_requests.confirming_ids`, the one `counts` asks through `confirms_in`). A promotion
     # or demotion, an isolation, a seat taken or lost or a substitute standing in moves the
     # count and no aggregate above; the seat's standing in moves no row at all (review A3131).
-    confirms = claim_requests.confirming_ids(conn, human_id) if project_ids else ()
+    if not project_ids:
+        confirms: tuple[str, ...] = ()
+    elif confirming is None:
+        confirms = claim_requests.confirming_ids(conn, human_id)
+    else:
+        confirms = confirming
     return (
         tuple(members),
         tuple(heads),
@@ -246,12 +266,16 @@ def stamp(conn: Connection, human_id: str) -> tuple[Any, ...]:
     )
 
 
-def held_stamp(conn: Connection, human_id: str) -> tuple[Any, ...]:
+def held_stamp(
+    conn: Connection, human_id: str, confirming: tuple[str, ...] | None = None
+) -> tuple[Any, ...]:
     """What a held long-poll compares between passes: `stamp`, and each member project's
     highest `seq` of any kind, the position `quietly_moved` looks past. Only a call with `wait`
     reads it, its first answer included when that answer lists no item; the mail pass stores
-    `stamp` alone, which card churn does not move."""
-    found = stamp(conn, human_id)
+    `stamp` alone, which card churn does not move. An answer passes the `confirming` its counts
+    took, so its stamp says what it answered; a comparison between passes passes none and
+    looks afresh, so the next change of who confirms moves it."""
+    found = stamp(conn, human_id, confirming)
     project_ids = [project_id for _, project_id in found[0]]
     tops = (
         sorted(
