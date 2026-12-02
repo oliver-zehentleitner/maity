@@ -10,7 +10,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, and_, func, insert, or_, select, update
+from sqlalchemy import Connection, and_, case, func, insert, or_, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 
 from maity_hub import (
@@ -29,6 +29,7 @@ from maity_hub.notifications import items as derived
 from maity_hub.notifications import records
 from maity_hub.notifications.items import EVENT_KINDS, REQUEST_EVENTS, Item, Scope
 from maity_hub.notifications.positions import Position
+from maity_hub.scopes import OUTSIDE
 
 COUNTED = ("inbox", "chat", "mention")
 
@@ -64,12 +65,19 @@ def counts(conn: Connection, where: Scope, found: list[Item]) -> dict[str, Any]:
         ).items():
             by_project[project_id]["inbox"] += waiting
     loose = 0
-    for project_id, open_count in _open_personal(conn, where.human_id):
+    for project_id, open_count, outside_asks in _open_personal(conn, where.human_id):
         if project_id is None:  # an organisation's invitation: no project's count
             loose += open_count
             continue
         entry = by_project.setdefault(project_id, {"member": False, **dict.fromkeys(COUNTED, 0)})
-        entry["inbox"] += open_count
+        if entry["member"]:
+            entry["inbox"] += open_count
+            continue
+        # A project they are no member of: its entry counts what its dashed tab's Inbox lists, the
+        # asks of their agents there with trust `outside` (§7, "An outside asker"); the rest of its
+        # personal requests counts in `counts.inbox` alone, as one with no project does.
+        entry["inbox"] += int(outside_asks or 0)
+        loose += open_count - int(outside_asks or 0)
     for item in found:
         if item.read or item.kind != "mention" or item.project_id is None:
             continue
@@ -104,11 +112,29 @@ def counts(conn: Connection, where: Scope, found: list[Item]) -> dict[str, Any]:
 
 
 def _open_personal(conn: Connection, human_id: str) -> list[Any]:
-    """`(project_id, count)` of the human's open personal requests, counted in SQL."""
+    """`(project_id, count, outside_asks)` of the human's open personal requests, counted in
+    SQL: `outside_asks` the ones an agent of theirs with trust `outside` asked them in its own
+    name, the shape `inbox.outside_ask` reads (restated here: a change there is a change here)."""
     c = t.request.c
+    m = t.membership.c
+    outside_ask = and_(
+        m.trust == OUTSIDE,
+        m.active.is_(True),
+        c.filed_by.is_(None),
+        c.to_kind == "profile_owner",
+        c.to_profile == m.agent_id,
+        c.on_behalf_of.is_(None),
+        c.proposal.is_(None),
+        c.placement_id.is_(None),
+        c.org_id.is_(None),
+        c.takeover_id.is_(None),
+        c.claim_notice.is_(None),
+        c.claim_request_id.is_(None),
+    )
     return list(
         conn.execute(
-            select(c.project_id, func.count())
+            select(c.project_id, func.count(), func.sum(case((outside_ask, 1), else_=0)))
+            .select_from(t.request.outerjoin(t.membership, m.id == c.asked_by))
             .where(c.personal.is_(True), c.to_human == human_id, c.status == "open")
             .group_by(c.project_id)
         ).all()

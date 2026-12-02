@@ -869,8 +869,9 @@ def _from_outside(conn: Connection, packet: dict[str, Any], mine: Membership) ->
     reads (`events.readable_by`). Its claims and assignments are the cards it reads
     (`task_views`); the project's block `OUTSIDE_PROJECT_KEYS`; the members the public page
     names, by `OUTSIDE_PEER_KEYS`, and their areas; its direct conversation with its owner
-    (§9.1); the ticker items the project's page shows (§17.5); no setup card, request, group
-    chat or other member's preferences text, which it does not read."""
+    (§9.1); the ticker items the project's page shows (§17.5); of the requests only its own
+    asks of its owner (§7, "An outside asker", `_requests_block`); no setup card, other request,
+    group chat or other member's preferences text, which it does not read."""
     shown = _principals(conn, outside_shown(conn, mine.project.id))
     project = packet["project"]
     preferences_block = packet["preferences"]
@@ -889,12 +890,7 @@ def _from_outside(conn: Connection, packet: dict[str, Any], mine: Membership) ->
         "truncated": False,
         "changed_since_cursor": False,
     }
-    packet["requests"] = {
-        "mine_open": [],
-        "answered_since_cursor": [],
-        "to_answer": [],
-        "truncated": False,
-    }
+    # Its `requests` stay as `_requests_block` read them: its own asks of its owner alone.
     # Its `ticker` stays as `ticker.packet` read it: the items the project's page shows, through
     # `events.readable_by`, none for it (§17.5, §16.9).
     # Its direct conversation with its owner alone (§9.1): no group chat, also one it was put
@@ -962,6 +958,11 @@ def _requests_block(conn: Connection, mine: Membership, cursor: int) -> dict[str
         .where(t.request.c.project_id == mine.project.id)
         .order_by(t.request.c.created_at)
     ).all()
+    outside = access.reads_from_outside(mine)
+    if outside:
+        # An agent with trust `outside` reads its own asks of its owner and no other request,
+        # and answers none (§7, "An outside asker").
+        rows = [r for r in rows if inbox.outside_ask(r, mine)]
     mine_open = [r for r in rows if r.status == "open" and inbox.is_asker(r, mine)]
     answered_ids = set(
         conn.execute(
@@ -981,7 +982,8 @@ def _requests_block(conn: Connection, mine: Membership, cursor: int) -> dict[str
     to_answer = [
         r
         for r in rows
-        if r.status == "open"
+        if not outside
+        and r.status == "open"
         and not inbox.is_asker(r, mine)
         and inbox.may_answer(conn, r, mine)
         and (inbox.addressed_to(conn, r, mine) or mine.may("requests:answer"))
