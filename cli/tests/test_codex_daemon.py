@@ -143,7 +143,7 @@ def test_the_former_home_check_is_asked_again_by_the_next_runner_process(
     nothing, failed or was skipped is retried after a restart of the runner."""
     sup, backend, reports, clock, logs = world
     started(world)  # the former home is not there yet: asked, nothing stopped
-    assert "plc-0003" in sup.former_codexd_checked
+    assert ("plc-0003", "local") in sup.former_codexd_checked
     sup.save()
     old = workspaces(sup) / "maity" / ".scratch" / "plc-0003" / "codex-home"
     old.mkdir(parents=True)
@@ -165,6 +165,37 @@ def test_the_former_home_check_is_asked_again_by_the_next_runner_process(
         f"app-server daemon stop|{old}",
         f"launch|{home}",
     ]
+
+
+def test_a_former_layout_home_behind_a_link_is_not_stopped_and_says_which_home(
+    world: Any, tmp_path: Path
+) -> None:
+    """The former path goes through the same checks as the holder's: a link there is refused
+    and nothing is stopped. Its line names the former-layout home (A3095)."""
+    sup, backend, _, _, logs = world
+    elsewhere = tmp_path / "elsewhere" / "codex-home"
+    elsewhere.mkdir(parents=True)
+    place = workspaces(sup) / "maity" / ".scratch" / "plc-0003"
+    place.mkdir(parents=True)
+    (place / "codex-home").symlink_to(elsewhere)
+    started(world)
+    home = codex_home(sup)
+    assert (tmp_path / "calls.log").read_text().splitlines() == [f"launch|{home}"]
+    said = [line for line in logs if "is a link" in line]
+    assert said and all(line.startswith("plc-0003: former-layout home: ") for line in said), logs
+
+
+def test_a_placements_former_home_mark_goes_with_its_record(world: Any) -> None:
+    """Once the placement is gone from the hub's wanted list and its record is dropped, its
+    marks go too, so the set does not grow with every placement a runner ever ran."""
+    sup, backend, *_ = world
+    started(world)
+    assert ("plc-0003", "local") in sup.former_codexd_checked
+    backend.kill(SESSION)
+    sup.update([])
+    sup.tick()
+    assert "plc-0003" not in sup.records
+    assert not any(pid == "plc-0003" for pid, _ in sup.former_codexd_checked)
 
 
 def test_a_former_layout_home_that_is_not_there_says_nothing(world: Any, tmp_path: Path) -> None:

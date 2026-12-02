@@ -492,12 +492,14 @@ class Supervisor:
     # target name -> the running Claude Code placements last logged as still on the former
     # scratch layout there (`_note_former_layout`), so the line is written once per change.
     former_noted: dict[str, tuple[str, ...]] = field(default_factory=dict)
-    # The placements whose start in the holder already asked for the Codex daemon left in their
-    # former-layout home, in this runner process (tsk-51ee14fexd7f): such a daemon dates from
-    # before the move, so once per process is enough, and a hung host costs that check once.
-    # Kept here, never in the saved Record: a check that failed is asked again by the next
-    # runner process (A3094).
-    former_codexd_checked: set[str] = field(default_factory=set)
+    # (placement id, target name) pairs whose start in the holder already asked for the Codex
+    # daemon left in the former-layout home on that target, in this runner process
+    # (tsk-51ee14fexd7f): such a daemon dates from before the move, so once per process and
+    # target is enough, and a hung host costs that check once. Per target, since a placement
+    # that moves to another ssh host has that host's former home to check (A3095). Kept here,
+    # never in the saved Record: a check that failed is asked again by the next runner process
+    # (A3094). A placement's pairs go with its record.
+    former_codexd_checked: set[tuple[str, str]] = field(default_factory=set)
     # Targets whose scratch layout could not be told, each logged once with its cause until an
     # answer comes (_host_layout; review A2069).
     layout_unknown: set[str] = field(default_factory=set)
@@ -1239,6 +1241,9 @@ class Supervisor:
                         del self.records[pid]  # closed or gone: nothing left to report
                         self.notes.forget(pid)  # and nothing of the watch's kept for it
                         self.watching.pop(pid, None)
+                        self.former_codexd_checked = {
+                            k for k in self.former_codexd_checked if k[0] != pid
+                        }
                 self.first_tick = False
             running = {
                 name: sum(1 for s in found.values() if not s.dead and s.placement in labelled)
@@ -2357,12 +2362,12 @@ class Supervisor:
             # that keeps running never closes (tsk-51ee14fexd7f). The first start in the holder
             # in this runner process stops it too; that home is usually gone, which says nothing.
             if (harness.id == "codex" and scratch_layout(scratch) == "holder"
-                    and p["id"] not in self.former_codexd_checked):  # fmt: skip
+                    and (p["id"], target.name) not in self.former_codexd_checked):  # fmt: skip
                 with self.lock:
-                    self.former_codexd_checked.add(p["id"])
+                    self.former_codexd_checked.add((p["id"], target.name))
                 old = workspace.scratch_of(target.workspaces, p["project_id"], p["id"],
                                            target.host, former=True)  # fmt: skip
-                self._stop_codex_daemon(p, harness, target, old, view, quiet_absent=True)
+                self._stop_codex_daemon(p, harness, target, old, view, former_home=True)
             built = self._venvs(p, harness, place, target)
             if not self._wants(p["id"], p["generation"]):  # so may a build of the venvs
                 with self.lock:
@@ -2759,7 +2764,7 @@ class Supervisor:
         scratch: Path | None,
         view: GateView | None,
         closing: bool = False,
-        quiet_absent: bool = False,
+        former_home: bool = False,
     ) -> None:
         """A Codex start stops the app-server daemon an earlier start left in the placement's
         CODEX_HOME (codexd): it is detached from the pane's process group, so a stop's TERM
@@ -2768,8 +2773,9 @@ class Supervisor:
         With the binary the session starts and the home its launch env names. A failed stop is
         logged and the start goes on. `closing`: the same stop when the placement is closed,
         before its scratch goes (`_clear_scratch`); its log lines say the close goes on.
-        `quiet_absent`: a home that is not there is no news (the former layout's, which a
-        start also checks and which is usually gone), so that line is not logged."""
+        `former_home`: the former layout's home, which a start in the holder also checks
+        (tsk-51ee14fexd7f). It is usually gone, which is no news, so that line is not logged;
+        every other line says it is about the former-layout home."""
         if harness.id != "codex":
             return
         found = (view or GateView.of(target, harness.id)).found
@@ -2779,9 +2785,10 @@ class Supervisor:
         going = "the close goes on" if closing else "the start goes on"
 
         def say(line: str) -> None:
-            if quiet_absent and line.startswith("no codex-home yet"):
+            if former_home and line.startswith("no codex-home yet"):
                 return
-            self.log(f"{p['id']}: {line}")
+            self.log(f"{p['id']}: former-layout home: {line}" if former_home
+                     else f"{p['id']}: {line}")  # fmt: skip
 
         # The agents' home as the target found it when it was set up or connected: no account
         # lookup or remote call outside the stop's deadline.
@@ -2801,7 +2808,7 @@ class Supervisor:
                 target.agents_home, target.agent_path, say, going,
             )  # fmt: skip
         except Exception as exc:  # noqa: BLE001 - a daemon stop never refuses the start
-            self.log(f"{p['id']}: the Codex app-server daemon stop failed: {type(exc).__name__}")
+            say(f"the Codex app-server daemon stop failed: {type(exc).__name__}")
 
     def _tmpdir(self, p: dict[str, Any], scratch: Path | None, target: Target) -> Path | None:
         """A short TMPDIR of the placement's own where its scratch's `tmp` leaves no room for a
