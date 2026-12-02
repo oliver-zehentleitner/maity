@@ -878,9 +878,9 @@ also stops the daemon in the former home on that target, the same stop,
 quiet when that home is not there (the usual case); its other lines say
 `former-layout home:`. Later starts in that process on that target do not
 ask again: such a daemon dates from before the move, and a host whose
-check hangs costs that deadline once. The mark is per placement and target,
-since a placement that moves to another ssh host has that host's former
-home to check (review A3095). It lives on the supervisor, not in the saved
+check hangs costs that deadline once. The mark is per placement, target and
+workspaces root, since a placement that moves to another ssh host has that
+host's former home to check (review A3095). It lives on the supervisor, not in the saved
 records, so the next runner process asks again after a check that failed
 or was skipped (review A3094), and it goes with the placement's record.
 

@@ -492,14 +492,11 @@ class Supervisor:
     # target name -> the running Claude Code placements last logged as still on the former
     # scratch layout there (`_note_former_layout`), so the line is written once per change.
     former_noted: dict[str, tuple[str, ...]] = field(default_factory=dict)
-    # (placement id, target name) pairs whose start in the holder already asked for the Codex
-    # daemon left in the former-layout home on that target, in this runner process
-    # (tsk-51ee14fexd7f): such a daemon dates from before the move, so once per process and
-    # target is enough, and a hung host costs that check once. Per target, since a placement
-    # that moves to another ssh host has that host's former home to check (A3095). Kept here,
-    # never in the saved Record: a check that failed is asked again by the next runner process
-    # (A3094). A placement's pairs go with its record.
-    former_codexd_checked: set[tuple[str, str]] = field(default_factory=set)
+    # (placement id, target name, workspaces root) whose start in the holder already asked for
+    # the Codex daemon left in the former-layout home there, in this runner process
+    # (_stop_former_codex_daemon, tsk-51ee14fexd7f). Kept here, never in the saved Record (A3094);
+    # a placement's entries go with its record.
+    former_codexd_checked: set[tuple[str, str, str]] = field(default_factory=set)
     # Targets whose scratch layout could not be told, each logged once with its cause until an
     # answer comes (_host_layout; review A2069).
     layout_unknown: set[str] = field(default_factory=set)
@@ -2357,17 +2354,7 @@ class Supervisor:
                 rec.skill_key = skill.parent.name if skill is not None else None
             # Before `_context` removes the old TMPDIR leaf and before the session starts.
             self._stop_codex_daemon(p, harness, target, scratch, view)
-            # A placement that started in the former per-project layout and moved into the
-            # holder left that home's daemon running: only its close stopped it, and a placement
-            # that keeps running never closes (tsk-51ee14fexd7f). The first start in the holder
-            # in this runner process stops it too; that home is usually gone, which says nothing.
-            if (harness.id == "codex" and scratch_layout(scratch) == "holder"
-                    and (p["id"], target.name) not in self.former_codexd_checked):  # fmt: skip
-                with self.lock:
-                    self.former_codexd_checked.add((p["id"], target.name))
-                old = workspace.scratch_of(target.workspaces, p["project_id"], p["id"],
-                                           target.host, former=True)  # fmt: skip
-                self._stop_codex_daemon(p, harness, target, old, view, former_home=True)
+            self._stop_former_codex_daemon(p, harness, target, scratch, view)
             built = self._venvs(p, harness, place, target)
             if not self._wants(p["id"], p["generation"]):  # so may a build of the venvs
                 with self.lock:
@@ -2755,6 +2742,32 @@ class Supervisor:
             assert target.agent_files is not None  # noqa: S101 - connected before a start
             return target.agent_files.parent
         return config.home_of(target.as_user.user) if target.as_user.user else Path.home()
+
+    def _stop_former_codex_daemon(
+        self,
+        p: dict[str, Any],
+        harness: config.Harness,
+        target: Target,
+        scratch: Path | None,
+        view: GateView | None,
+    ) -> None:
+        """A placement that started in the former per-project layout and moved into the holder
+        left that home's daemon running: only its close stopped it, and a placement that keeps
+        running never closes (tsk-51ee14fexd7f). The first Codex start in the holder in this
+        runner process, per target and workspaces root, stops it too (`_stop_codex_daemon` with
+        `former_home`); that home is usually gone, which says nothing. The mark is not saved, so
+        the next runner process asks again (A3094), and it is per target, so a placement moved
+        to another host has that host's former home checked (A3095)."""
+        if harness.id != "codex" or scratch_layout(scratch) != "holder":
+            return
+        key = (p["id"], target.name, str(target.workspaces))
+        with self.lock:
+            if key in self.former_codexd_checked:
+                return
+            self.former_codexd_checked.add(key)
+        old = workspace.scratch_of(target.workspaces, p["project_id"], p["id"], target.host,
+                                   former=True)  # fmt: skip
+        self._stop_codex_daemon(p, harness, target, old, view, former_home=True)
 
     def _stop_codex_daemon(
         self,

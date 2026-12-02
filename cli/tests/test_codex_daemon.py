@@ -12,7 +12,7 @@ import sys
 import time
 import types
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -143,7 +143,7 @@ def test_the_former_home_check_is_asked_again_by_the_next_runner_process(
     nothing, failed or was skipped is retried after a restart of the runner."""
     sup, backend, reports, clock, logs = world
     started(world)  # the former home is not there yet: asked, nothing stopped
-    assert ("plc-0003", "local") in sup.former_codexd_checked
+    assert any(k[:2] == ("plc-0003", "local") for k in sup.former_codexd_checked)
     sup.save()
     old = workspaces(sup) / "maity" / ".scratch" / "plc-0003" / "codex-home"
     old.mkdir(parents=True)
@@ -190,12 +190,39 @@ def test_a_placements_former_home_mark_goes_with_its_record(world: Any) -> None:
     marks go too, so the set does not grow with every placement a runner ever ran."""
     sup, backend, *_ = world
     started(world)
-    assert ("plc-0003", "local") in sup.former_codexd_checked
+    assert any(k[0] == "plc-0003" for k in sup.former_codexd_checked)
     backend.kill(SESSION)
     sup.update([])
     sup.tick()
     assert "plc-0003" not in sup.records
-    assert not any(pid == "plc-0003" for pid, _ in sup.former_codexd_checked)
+    assert not any(k[0] == "plc-0003" for k in sup.former_codexd_checked)
+
+
+def test_a_placement_moved_to_another_target_has_that_targets_former_home_stopped(
+    world: Any, tmp_path: Path
+) -> None:
+    """The mark is per target and workspaces root (A3095): a placement whose former home was
+    checked on target A and that then starts on target B has B's former home stopped too, and
+    a second start on either asks nothing again in this process."""
+    sup, *_ = world
+    a = sup.targets["local"]
+    b = replace(a, name="other-host", workspaces=tmp_path / "ws-b")
+    p = placement(harness="codex")
+    codex = sup.cfg.harnesses["codex"]
+    homes = {}
+    for target in (a, b):
+        held = workspace.scratch_of(target.workspaces, "maity", "plc-0003", target.host)
+        old = workspace.scratch_of(target.workspaces, "maity", "plc-0003", target.host,
+                                   former=True)  # fmt: skip
+        (old / "codex-home").mkdir(parents=True)
+        homes[target.name] = (held, old / "codex-home")
+    for target in (a, b, a, b):
+        sup._stop_former_codex_daemon(p, codex, target, homes[target.name][0], None)
+    calls = (tmp_path / "calls.log").read_text().splitlines()
+    assert calls == [
+        f"app-server daemon stop|{homes['local'][1]}",
+        f"app-server daemon stop|{homes['other-host'][1]}",
+    ]
 
 
 def test_a_former_layout_home_that_is_not_there_says_nothing(world: Any, tmp_path: Path) -> None:
