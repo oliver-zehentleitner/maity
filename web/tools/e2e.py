@@ -8542,9 +8542,10 @@ def project_links_step(run: Run, page: Page) -> None:
             assert tab_counts.count() == 0, f"a tab count is drawn while the counts read is held: {tab_counts.count()}"
             header_rows(page, "phone 390 px, the counts read held", True)
             heads["hold"] = False
-            for route in held:
-                with_counts(route)
-            held.clear()
+            # Each route leaves the list before it is answered: one already fulfilled is never handed to
+            # continue_() below, which would raise over the error that brought the run there.
+            while held:
+                with_counts(held.pop(0))
             expect(tab_counts.first).to_be_visible()
             head_settled(page, True)
             seen = header_rows(page, "phone 390 px, once the held counts are drawn", True)
@@ -8555,6 +8556,13 @@ def project_links_step(run: Run, page: Page) -> None:
             for route in held:
                 route.continue_()
             page.unroute(head_read, hold_heads)
+        # The line widened and narrowed again without a focus (review A3152): on its side (890 px) the
+        # views' line has more room, and the browser pulls its scroll back on its own; upright again
+        # (390 px), Settings, the current view, must be back in sight, the same check as above.
+        page.evaluate("() => document.activeElement && document.activeElement.blur()")
+        for width, height in ((390, 844), (890, 412), (390, 844)):
+            page.set_viewport_size({"width": width, "height": height})
+            header_rows(page, f"{width} px, the line widened and narrowed again", True)
         # A view reached with the keyboard keeps its focus and its place in sight when the head switches
         # (reviews A3133, A3134): on Inbox, Tab onto Settings beside the block at 1920 px, then narrow to
         # 1280 and to a phone, where the block goes above and the views scroll; Settings, not Inbox,

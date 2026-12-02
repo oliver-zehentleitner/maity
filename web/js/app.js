@@ -2439,6 +2439,9 @@ window.Maity = window.Maity || {};
   // Where showCurrent left each row's scroll. A row still there was moved by nobody since: no wheel,
   // no touch, no Tab, no focus brought into sight. Such a row brings its current view into sight
   // again when its items widen (keepCurrent); one the reader moved stays where they left it.
+  // A row whose scroll range shrank (counts cleared, the line widened) was pulled back to its end by
+  // the browser, with no reader involved: that end counts as untouched too, and the reveal it leads
+  // to records the row afresh, so the next pass compares with where the row really is (review A3152).
   const shownAt = new WeakMap();
   function showCurrent(nav) {
     if (!nav) return;
@@ -2447,7 +2450,12 @@ window.Maity = window.Maity || {};
   }
   function keepCurrent(nav) {
     const at = shownAt.get(nav);
-    if (typeof at !== "number" || !(Math.abs(nav.scrollLeft - at) <= 1)) return;
+    if (typeof at !== "number") return;
+    const now = nav.scrollLeft;
+    // scrollLeft runs from 0 to the end, negative in a right-to-left row; the browser keeps it there.
+    const end = Math.max(0, (nav.scrollWidth || 0) - (nav.clientWidth || 0));
+    const clamped = Math.abs(at) > end ? Math.sign(at) * end : at;
+    if (!(Math.abs(now - at) <= 1 || Math.abs(now - clamped) <= 1)) return;
     if (document.activeElement && nav.contains(document.activeElement)) return;
     showCurrent(nav);
   }
@@ -2528,9 +2536,11 @@ window.Maity = window.Maity || {};
         const fresh = allCount(page);
         if (fresh) a.appendChild(fresh);
       });
-      // A count that came or went changed the row's width: the current page stays in sight in a row
-      // nobody moved (keepCurrent), and the fade follows.
-      keepCurrent(nav);
+      // A count that came or went changed the row's width: a focused page is brought back into sight,
+      // else the current page in a row nobody moved (keepCurrent), as fitViews does; the fade follows.
+      const held = document.activeElement && document.activeElement.closest ? document.activeElement.closest("a, button") : null;
+      if (held && nav.contains(held)) intoRow(nav, held);
+      else keepCurrent(nav);
       updateCue(nav);
       return;
     }

@@ -769,11 +769,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   // it) gives Inbox and Chat their counts, and Settings must still stand inside the line. The shim lays
   // the head's views row out as a 390 px browser would: the line at 16..374, each view 20 px of padding
   // and 8 px a character, 4 px apart, a count 6 px of margin and 8 px a digit, scrollLeft kept within
-  // the line; the block's parts 80 px each, far to the right, so the row stacks.
+  // the line; the block's parts 80 px each, far to the right, so the row stacks. As a browser does,
+  // scrollLeft is kept within the row when it is read too, and stays where it was pulled back: a row
+  // whose range shrank (counts cleared, the line widened) has its scroll clamped with no reader
+  // involved (review A3152). All projects' row of pages is laid out the same way.
   {
-    const LEFT = 16, RIGHT = 374, ROOM = RIGHT - LEFT;
+    const LEFT = 16;
+    let room = 358;
     const rowOf = (el) => { for (let x = el; x; x = x.parentNode) if (x.classList && x.classList.contains("views-row")) return x; return null; };
-    const isViews = (el) => el.tagName === "NAV" && el.classList.contains("views") && !!rowOf(el);
+    const isViews = (el) => el.tagName === "NAV" && el.classList.contains("views") && header.contains(el);
     const width = (a) => {
       const count = a.childNodes.find((c) => c.nodeType === 1 && c.classList.contains("count"));
       const label = a.textContent.length - (count ? count.textContent.length : 0);
@@ -786,23 +790,32 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     let nextPart = 0;
     const box = (left, w) => ({ left, right: left + w, top: 0, bottom: 30, width: w, height: 30 });
     const none = { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
+    // Right to left as in Chromium: the first view at the line's right, scrollLeft 0 at the start and
+    // negative toward the end.
+    let rtl = false;
+    const within = (nav, v) => (rtl ? Math.min(0, Math.max(v, room - content(nav))) : Math.max(0, Math.min(v, content(nav) - room)));
     const layout = {
-      clientWidth: { configurable: true, get() { return this.classList.contains("views-row") || isViews(this) ? ROOM : undefined; } },
-      scrollWidth: { configurable: true, get() { return isViews(this) ? Math.max(ROOM, content(this)) : undefined; } },
+      clientWidth: { configurable: true, get() { return this.classList.contains("views-row") || isViews(this) ? room : undefined; } },
+      scrollWidth: { configurable: true, get() { return isViews(this) ? Math.max(room, content(this)) : undefined; } },
       scrollLeft: {
         configurable: true,
-        get() { return scrolled.has(this) ? scrolled.get(this) : isViews(this) ? 0 : undefined; },
-        set(v) { scrolled.set(this, isViews(this) ? Math.max(0, Math.min(v, content(this) - ROOM)) : v); },
+        get() {
+          if (!isViews(this)) return scrolled.get(this);
+          const v = within(this, scrolled.has(this) ? scrolled.get(this) : 0);
+          scrolled.set(this, v);
+          return v;
+        },
+        set(v) { scrolled.set(this, isViews(this) ? within(this, v) : v); },
       },
       getBoundingClientRect: {
         configurable: true, writable: true,
         value: function () {
-          if (this.classList.contains("views-row") || isViews(this)) return box(LEFT, ROOM);
+          if (this.classList.contains("views-row") || isViews(this)) return box(LEFT, room);
           const nav = this.parentNode;
           if (nav && nav.nodeType === 1 && isViews(nav)) {
             const tabs = tabsOf(nav);
             const at = tabs.slice(0, tabs.indexOf(this)).reduce((n, a) => n + width(a) + 4, 0);
-            return box(LEFT + at - nav.scrollLeft, width(this));
+            return rtl ? box(LEFT + room - at - width(this) - nav.scrollLeft, width(this)) : box(LEFT + at - nav.scrollLeft, width(this));
           }
           if (this.classList.contains("project-links")) return none;
           const block = rowOf(this) && rowOf(this).querySelector(".project-state");
@@ -820,15 +833,28 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const ncCounts = win.Maity.notify.state.counts;
     let ncRelease = null;
     const seen = {};
+    // The first nav.views of the head: a project's views, or All projects' pages.
     const settingsNow = () => {
-      const nav = header.querySelector(".views-row nav.views");
+      const nav = header.querySelector("nav.views");
       const cur = nav && nav.querySelector('[aria-current="page"]');
       const b = cur ? cur.getBoundingClientRect() : null;
-      return { label: cur ? cur.textContent : null, last: !!cur && tabsOf(nav).indexOf(cur) === tabsOf(nav).length - 1,
-        box: b ? [b.left, b.right] : null, inSight: !!b && b.left >= LEFT - 1 && b.right <= RIGHT + 1,
+      return { label: cur ? cur.textContent.replace(/\d+$/, "") : null, last: !!cur && tabsOf(nav).indexOf(cur) === tabsOf(nav).length - 1,
+        box: b ? [b.left, b.right] : null, line: [LEFT, LEFT + room], inSight: !!b && b.left >= LEFT - 1 && b.right <= LEFT + room + 1,
         scrollLeft: nav ? nav.scrollLeft : null, counts: nav ? nav.querySelectorAll(".count").length : -1,
         stacked: !!header.querySelector(".views-row.stacked") };
     };
+    // Counts read later (a refresh round, fireIntervals): none at all, or 12 open requests and 3
+    // unread chats in Maity and across projects; null answers as the fixture does.
+    let answer = null;
+    const cleared = (r) => {
+      const by = { ...(r.by_project || {}) };
+      delete by["maintainer/maity"];
+      return { ...r, by_project: by, counts: { ...r.counts, inbox: 0, chat: 0 } };
+    };
+    const back = (r) => ({ ...r, counts: { ...r.counts, inbox: 12, chat: 3 },
+      by_project: { ...(r.by_project || {}), "maintainer/maity": { ...((r.by_project || {})["maintainer/maity"] || {}), inbox: 12, chat: 3 } } });
+    const refresh = async (to) => { answer = to; await fireIntervals(); for (let k = 0; k < 4; k++) await tick(); };
+    const frame = () => new Promise((resolve) => setTimeout(resolve, 0));
     try {
       win.Maity.notify.state.counts = null;
       win.Maity.api.get = (p, ...rest) => (p.startsWith("/me/notifications?limit=0")
@@ -839,7 +865,46 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       if (ncRelease) ncRelease();
       for (let k = 0; k < 6; k++) await tick();
       seen.counted = settingsNow();
+      win.Maity.api.get = (p, ...rest) => (p.startsWith("/me/notifications?limit=0") && answer
+        ? ncGet(p, ...rest).then(answer) : ncGet(p, ...rest));
+      // The counts cleared (the row's range shrinks, the browser pulls its scroll back), then back.
+      await refresh(cleared); seen.cleared = settingsNow();
+      await refresh(back); seen.back = settingsNow();
+      // The phone turned on its side and back, still stacked, no focus: the line widens to 858 px,
+      // which clamps the scroll, and narrows again to 358.
+      const vRowNow = header.querySelector(".views-row");
+      const watcher = sizeWatchers.find((w) => w.watched.has(vRowNow));
+      room = 858; watcher.fn([{ target: vRowNow }]); await frame(); seen.side = settingsNow();
+      room = 358; watcher.fn([{ target: vRowNow }]); await frame(); seen.upright = settingsNow();
+      // Right to left, drawn afresh with the counts: Settings at the line's left end, scrollLeft
+      // negative; the counts cleared pull it back toward 0, then they come back.
+      rtl = true;
+      await go("#/maintainer/maity/settings"); for (let k = 0; k < 6; k++) await tick();
+      seen.rtl = settingsNow();
+      await refresh(cleared); seen.rtlCleared = settingsNow();
+      await refresh(back); seen.rtlBack = settingsNow();
+      rtl = false;
+      // All projects' pages, Runners the current and last one: counts there, cleared, back.
+      await go("#/runners"); for (let k = 0; k < 6; k++) await tick();
+      seen.all = settingsNow();
+      await refresh(cleared); seen.allCleared = settingsNow();
+      await refresh(back); seen.allBack = settingsNow();
+      // A page of that row with the focus, scrolled out by the current one: a count change brings it
+      // back into sight, not the current page.
+      const allNav = header.querySelector("nav.views");
+      const first = tabsOf(allNav)[0];
+      first.closest = () => first;
+      document.activeElement = first;
+      try {
+        await refresh(cleared);
+        const b = first.getBoundingClientRect();
+        seen.allFocused = [b.left, b.right, b.left >= LEFT - 1 && b.right <= LEFT + room + 1];
+      } finally {
+        document.activeElement = undefined;
+        delete first.closest;
+      }
     } finally {
+      rtl = false;
       win.Maity.api.get = ncGet;
       if (!win.Maity.notify.state.counts) win.Maity.notify.state.counts = ncCounts;
       Object.keys(layout).forEach((k) => { if (kept[k]) Object.defineProperty(El.prototype, k, kept[k]); else delete El.prototype[k]; });
@@ -847,7 +912,19 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(seen.held && seen.drawn.label === "Settings" && seen.drawn.last && seen.drawn.stacked && seen.drawn.counts === 0
       && seen.drawn.scrollLeft > 0 && seen.drawn.inSight
       && seen.counted.counts > 0 && seen.counted.stacked && seen.counted.inSight,
-      "header: on a phone the current view brought into sight before the counts were read stays in sight once renderCounts draws them " + JSON.stringify(seen));
+      "header: on a phone the current view brought into sight before the counts were read stays in sight once renderCounts draws them " + JSON.stringify({ drawn: seen.drawn, held: seen.held, counted: seen.counted }));
+    expect(seen.cleared && seen.cleared.counts === 0 && seen.cleared.inSight && seen.back.counts === 2 && seen.back.stacked && seen.back.inSight,
+      "header: counts cleared, then back: the browser's own pull-back of the scroll is no reader's, and Settings comes back into sight " + JSON.stringify({ cleared: seen.cleared, back: seen.back }));
+    expect(seen.side && seen.side.stacked && seen.side.label === "Settings" && seen.side.inSight && seen.upright.stacked && seen.upright.inSight,
+      "header: the line widened on the phone's side and narrowed again, stacked and without a focus: Settings stays in sight " + JSON.stringify({ side: seen.side, upright: seen.upright }));
+    expect(seen.all && seen.all.label === "Runners" && seen.all.last && seen.all.counts > 0 && seen.all.scrollLeft > 0 && seen.all.inSight
+      && seen.allCleared.counts === 0 && seen.allCleared.inSight && seen.allBack.counts > 0 && seen.allBack.inSight,
+      "header: All projects' pages, counts cleared, then back: Runners, the current page, stays in sight " + JSON.stringify({ all: seen.all, cleared: seen.allCleared, back: seen.allBack }));
+    expect(seen.rtl && seen.rtl.label === "Settings" && seen.rtl.scrollLeft < 0 && seen.rtl.inSight && seen.rtl.counts === 2
+      && seen.rtlCleared.counts === 0 && seen.rtlCleared.inSight && seen.rtlBack.counts === 2 && seen.rtlBack.scrollLeft < 0 && seen.rtlBack.inSight,
+      "header: right to left, counts cleared, then back: the pull-back keeps its sign and Settings comes back into sight " + JSON.stringify({ drawn: seen.rtl, cleared: seen.rtlCleared, back: seen.rtlBack }));
+    expect(seen.allFocused && seen.allFocused[2],
+      "header: All projects' pages, a focused page scrolled out of the line comes back into sight when a count changes " + JSON.stringify(seen.allFocused));
   }
   // Project tabs (tsk-p6aye59z0k7g, docs/api.md §5.1 "Start tabs"): this browser's own, per viewer;
   // the account's list only seeds a browser that has none.

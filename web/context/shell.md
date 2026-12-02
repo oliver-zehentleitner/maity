@@ -627,8 +627,9 @@ of the block gets its focus back (a real browser drops the focus of a node it mo
 focused item and the current view are scrolled into their line. After each switch or size change, a
 focused view or link is brought back into sight in its line. A switch brings the current view into
 sight when the views hold no focus. So does any later pass in the same form, such as a tab count
-drawn after the head or a narrower line, but only while the line is still where that reveal left it
-(`keepCurrent`; tsk-v3rn9ekkn1jm, where counts arriving after the head pushed Settings 29 px out of
+drawn after the head or a narrower line, but only while the line is still where that reveal left it,
+or where the browser pulled it back on its own when the line's scroll range shrank (counts cleared,
+a wider line; review A3152) (`keepCurrent`; tsk-v3rn9ekkn1jm, where counts arriving after the head pushed Settings 29 px out of
 a phone's line). A line the reader scrolled by hand stays where they left it (reviews A3133, 258641).
 
 **Reason:** the views are what a reader moves between inside a project, and on 0.1.0 the block
