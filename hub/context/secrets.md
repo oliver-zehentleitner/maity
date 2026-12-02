@@ -152,9 +152,8 @@ through. With the chart's default of one replica the pod is replaced (Recreate),
 no gap; with more, the chart README advises running that upgrade with one replica, or at a
 quiet time.
 
-**Reason:** a rotation is rare and short, the maintainers' own deploy stops the world anyway,
-and one replica for one upgrade is simpler and safer than a setting the operator can get
-wrong.
+**Reason:** a rotation is rare and short, and one replica for one upgrade is simpler and
+safer than a setting the operator can get wrong.
 
 **Rejected alternatives:**
 - A third setting (`MAITY_SECRET_KEY_NEXT`, read with, not written with) and two rollouts: no
