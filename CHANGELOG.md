@@ -115,7 +115,8 @@ Unreleased changes are collected in `changelog.d/` (one file per pull request) a
   `-`, not the App's URL. Any other value, a slug with spaces or a newline around it included,
   stops the hub at start, with a message that names the setting. Operators with the slug in URL
   form (`https://github.com/apps/<slug>`) or any other non-slug form must fix it before upgrading;
-  the hub refuses to start otherwise. Such a slug built an installation link that led nowhere.
+  the hub refuses to start otherwise. A slug in URL form built an installation link that led
+  nowhere; a slug with spaces or a newline around it, which 0.1.0 accepted, now stops the start too.
 - hub: `by_project` of `GET /me/notifications` counts, in the `inbox` of a project the human is
   no member of (`member: false`), only the open asks of their agents there with trust `outside`;
   their other open personal requests of that project count in `counts.inbox` alone (docs/api.md
