@@ -90,13 +90,20 @@ def test_every_write_of_the_project_off_the_list_answers_not_found_before_its_bo
 
 
 def test_the_list_names_only_writes_the_app_routes() -> None:
-    """Every entry is a write of a project route; none is a read, a request write, a jour fixe
-    or group chat route, an attachment, the ticker or a link. Of the conversations routes only
-    the post into a conversation by its id, which `refuse_outside_call` scopes to the agent's
-    own direct one (§9.1)."""
+    """Every entry is a write of a project route; none is a read, a jour fixe or group chat
+    route, an attachment, the ticker or a link. Of the conversations routes only the post into
+    a conversation by its id, which `refuse_outside_call` scopes to the agent's own direct one
+    (§9.1); of the request writes only its ask of its own owner and the withdrawal of it
+    (`OUTSIDE_AGENT_REQUESTS`, §7, "An outside asker"), never an answer, a forward or a claim."""
     chat = ("POST", f"{access.API_PROJECT}/conversations/{{conversation_id}}/messages")
     assert chat in access.OUTSIDE_AGENT_WRITES
-    for method, path in access.OUTSIDE_AGENT_WRITES - {chat}:
+    asks = {(m, p) for m, p in access.OUTSIDE_AGENT_REQUESTS if m != "GET"}
+    assert asks == {
+        ("POST", f"{access.API_PROJECT}/requests"),
+        ("POST", f"{access.API_PROJECT}/requests/{{request_id}}/withdraw"),
+    }
+    assert asks <= access.OUTSIDE_AGENT_WRITES
+    for method, path in access.OUTSIDE_AGENT_WRITES - {chat} - asks:
         assert method in ("POST", "PUT", "PATCH", "DELETE"), path
         assert path.startswith(access.API_PROJECT + "/"), path
         for closed in (

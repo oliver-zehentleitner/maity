@@ -780,6 +780,47 @@ PROBE_KINDS = frozenset({"task_merged"})
 # chat messages and their redactions and verdicts, of that conversation alone.
 OUTSIDE_CHAT_KINDS = frozenset({"message", "event_redacted", "chat_verdict"})
 
+# The request events an agent with trust `outside` reads (§7, "An outside asker"), of its own
+# asks of its owner alone (`_outside_requests`): a personal request is never forwarded or
+# claimed, and nothing else closes one.
+OUTSIDE_REQUEST_KINDS = frozenset({"request_created", "request_answered", "request_withdrawn"})
+# A request of the batch that reader asked of its owner (`inbox.outside_ask`), read once.
+OUTSIDE_REQUEST = "outside_request:"
+
+
+def _outside_requests(conn: Connection, rows: Sequence[Any], membership: Any) -> set[str]:
+    """For a reader with trust `outside`, `outside_request:<id>` for each request the batch's
+    request events name that it asked of its own owner, decided in one statement on the rows
+    by the shape `inbox.outside_ask` reads; nothing for any other reader."""
+    if getattr(membership, "trust", None) != OUTSIDE or membership.agent_id is None:
+        return set()
+    named = {
+        r.subject_id
+        for r in rows
+        if r.kind in OUTSIDE_REQUEST_KINDS and r.subject_type == "request" and r.subject_id
+    }
+    if not named:
+        return set()
+    r = t.request.c
+    found = conn.execute(
+        select(r.id).where(
+            r.id.in_(named),
+            r.personal.is_(True),
+            r.filed_by.is_(None),
+            r.to_kind == "profile_owner",
+            r.to_profile == membership.agent_id,
+            r.asked_by == membership.id,
+            r.on_behalf_of.is_(None),
+            r.proposal.is_(None),
+            r.placement_id.is_(None),
+            r.org_id.is_(None),
+            r.takeover_id.is_(None),
+            r.claim_notice.is_(None),
+            r.claim_request_id.is_(None),
+        )
+    ).scalars()
+    return {f"{OUTSIDE_REQUEST}{request_id}" for request_id in found}
+
 
 def _outside_reads(row: Any, principal: str, hidden: frozenset[str], carried: bool) -> bool:
     """Whether a reader with trust `outside` reads `row` (§2.3 "Outside", §8.2): an event of a
@@ -787,8 +828,16 @@ def _outside_reads(row: Any, principal: str, hidden: frozenset[str], carried: bo
     included), but of `PROBE_KINDS` only while the hub last found the project's repository
     public, a change of its own membership or credentials, a ticker item the project's page
     shows (`_outside_ticker`), or an event of its direct conversation with its owner
-    (`OUTSIDE_CHAT_KINDS`, §9.1), whose id is its own member id, but never through a bridge
-    (`carried`); the rules after this one still decide by the audience."""
+    (`OUTSIDE_CHAT_KINDS`, §9.1), whose id is its own member id, or an event of a request it
+    asked of its own owner (`OUTSIDE_REQUEST_KINDS`, `_outside_requests`, §7), but never through
+    a bridge (`carried`); the rules after this one still decide by the audience."""
+    if row.kind in OUTSIDE_REQUEST_KINDS:
+        # Its own asks of its owner alone, never a member's request, nor through a bridge (§7).
+        return (
+            not carried
+            and row.subject_type == "request"
+            and f"{OUTSIDE_REQUEST}{row.subject_id}" in hidden
+        )
     if row.kind == "ticker":
         # Only what the project's page shows, never through a bridge (§17.5).
         return not carried and f"{OUTSIDE_TICKER}{row.seq}" in hidden
@@ -837,9 +886,11 @@ def hidden_redactions(
     - with a `membership` with trust `outside`, `outside_card:<id>` for each card a card or
       note event of the batch names that it reads now (§2.3 "Outside", `_outside_cards`),
       and `outside_ticker:<seq>` for each ticker item the project's page shows now
-      (§17.5, `_outside_ticker`)."""
+      (§17.5, `_outside_ticker`), and `outside_request:<id>` for each request it asked of
+      its own owner that a request event of the batch names (§7, `_outside_requests`)."""
     hidden = {f"ticker:{seq}" for seq in ticker_read.withheld(conn, rows, membership)}
     hidden |= _outside_cards(conn, rows, membership)
+    hidden |= _outside_requests(conn, rows, membership)
     hidden |= _outside_ticker(conn, rows, membership)
     hidden |= {f"watching:{seq}" for seq in watched_seqs(conn, rows, membership)}
     hidden |= {f"restricted:{seq}" for seq in restricted.readable_seqs(conn, rows, membership)}

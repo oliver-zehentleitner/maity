@@ -26,7 +26,10 @@ window.Maity = window.Maity || {};
   // route is switched on here alone, Why's included (its reads open to an outsider only while
   // the repository is public, #2078); every other route is not found for an outsider.
   const NAV = [
-    { route: "inbox", get label() { return M.t("nav.inbox"); } },
+    // An outsider who owns an agent here (trust `outside`) reads that agent's asks of them here
+    // (§7, "An outside asker", tsk-rgx0h4k2gzjx): their personal requests of this project alone,
+    // from `GET /requests`, never a project request route (js/inbox.js, `outside`).
+    { route: "inbox", get label() { return M.t("nav.inbox"); }, outsider: "owner" },
     // Redrawn in place on task_*, request_*, probe_observed and member_* (js/overview.js).
     { route: "overview", get label() { return M.t("nav.overview"); }, outsider: true },
     { route: "board", get label() { return M.t("nav.board"); }, outsider: true, watch: /^task_/, get changed() { return M.t("nav.board.changed"); } },
@@ -3073,11 +3076,12 @@ window.Maity = window.Maity || {};
   function watch(ctx, where, item, main, countsRead, live) {
     // The inbox count as §18.2 keeps it (counts.inbox, by_project's inbox),
     // which counts the personal requests the list holds; /me's open_requests
-    // does not. Until the counts are read: open_requests.
+    // does not. Until the counts are read: open_requests. A dashed tab's project is none of
+    // ctx.projects: its by_project entry by name, as tabCount reads it.
     const notified = () => M.notify.state.counts;
     const openNow = () => (where.scope === "all"
       ? (notified() ? M.notify.state.counts.inbox || 0 : ctx.projects.reduce((n, p) => n + (p.open_requests || 0), 0))
-      : (() => { const p = ctx.projects.find((x) => x.full_name === ctx.slug); return p ? (notified() ? M.notify.projectCount(p).requests : p.open_requests) : undefined; })());
+      : (() => { const p = ctx.projects.find((x) => x.full_name === ctx.slug) || { full_name: ctx.slug }; return notified() ? M.notify.projectCount(p).requests : p.open_requests; })());
     // Where the count is offered (the inbox), its list was read after the page's own counts read
     // answered (render): the count starts there, and a later difference is a change.
     let seen = openNow();
