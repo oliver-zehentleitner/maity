@@ -936,6 +936,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(CR("a `b` c") === "[[2,5]]" && CR("x ``a`b`` y") === "[[2,9]]" && CR("`open") === "[]"
     && CR("t\n```js\n@x\n```\nz") === "[[2,15]]" && CR("~~~\n@x") === "[[0,6]]" && CR("``a`") === "[]",
     "mentions: code as §8.6 reads it — spans by matching runs, fences to their close or the end, an unclosed run is text");
+  // The group word as the hub scans it, the cases of hub/tests/test_chat_at_all.py (§8.6, A3104).
+  const allCases = [["@all release is tagged", [0]], ["ping @all.", [5]], ["(@all) and @all again", [1, 11]], ["@all-", [0]],
+    ["@all-- now", [0]], ["@all-x", []], ["@All @ALL", []], ["@all#wqe2", []], ["@all/agent-b", []], ["x@all a/@all @allx @all_", []],
+    ["`@all` and\n```\n@all\n```", []], ["@here @everyone @owner", []]];
+  const allWrong = allCases.filter(([t, want]) => JSON.stringify(win.Maity.mentionAll(t)) !== JSON.stringify(want));
+  expect(!allWrong.length, "mentions: @all is one whole candidate as the hub reads it, a trailing - not part of it " + JSON.stringify(allWrong));
   freeText.value = "`@age` and more"; freeText.selectionStart = 5; freeText.dispatch("input"); await tick();
   expect(pickList.hidden, "mentions: nothing inside an inline code span");
   freeText.selectionStart = undefined;

@@ -57,7 +57,9 @@ def chat_messages(engine: Engine, chat_id: str) -> int:
         ("@all release is tagged", [0]),
         ("ping @all.", [5]),
         ("(@all) and @all again", [1, 11]),
-        ("@all-", [0]),
+        ("@all-", [0]),  # a trailing `-` is not part of the run; web/js/mentions.js reads it so
+        ("@all-- now", [0]),
+        ("@all-x", []),  # the whole run is `all-x`
         ("@All @ALL", []),  # lower case only
         ("@all#wqe2", []),  # an instance form is not the group word
         ("@all/agent-b", []),  # a long form resolves as any long form does
@@ -178,6 +180,38 @@ def test_an_agent_with_trust_outside_is_neither_woken_nor_counted(
     row = event_row(migrated, sent[0].json()["seq"])
     assert not events.wakes(row, membership_row(migrated, agent.id), agent.id)
     assert say(owner, chat["id"], "@all go").status_code == 429
+
+
+def test_an_outside_agent_named_beside_all_costs_no_ping(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§8.6 "Rate": the union of what `@all` and the other mentions reach leaves an agent
+    with trust `outside` out also when the text names it (review A3104)."""
+    agent = flow.agent(make_client, owner, agent={"handle": "outsider", "display_name": "Out"})
+    chat = create(owner, *crowd(migrated, 10), agent.id).json()
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.membership).where(t.membership.c.agent_id == agent.id).values(trust="outside")
+        )
+    sent = [say(owner, chat["id"], "@all go, @outsider") for _ in range(3)]  # 10 each: 30 fit
+    assert [s.status_code for s in sent] == [201] * 3, sent[-1].text
+    # The handle resolves (the agent is a participant), and still costs nothing.
+    assert [m["member_id"] for m in sent[0].json()["mentions"]] == [None, agent.id]
+    assert say(owner, chat["id"], "@all go").status_code == 429
+
+
+def test_an_eligible_participant_named_beside_all_is_charged_once(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The positive control of the case above: a participant `@all` reaches and the text
+    also names is one ping, not two, and the window still refuses past 30."""
+    people = crowd(migrated, 10)
+    chat = create(owner, *people).json()
+    sent = [say(owner, chat["id"], "@all go, @crowd-0") for _ in range(3)]  # 10 each: 30 fit
+    assert [s.status_code for s in sent] == [201] * 3, sent[-1].text
+    assert [m["member_id"] for m in sent[0].json()["mentions"]] == [None, people[0]]
+    refused = say(owner, chat["id"], "@crowd-1")  # one more does not fit
+    assert refused.status_code == 429 and int(refused.headers["Retry-After"]) > 0
 
 
 def test_the_unread_nudge_does_not_count_an_all() -> None:

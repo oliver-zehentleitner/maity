@@ -6940,12 +6940,10 @@ window.Maity = window.Maity || {};
         ...Object.values(file(m[1], "conversations.json", path)).flatMap((x) => x.items.map((y) => y.seq)));
       if ((!body.body || !String(body.body).trim()) && !(body.attachments || []).length) fail(400, "invalid", "the message is empty", path, { fields: { body: "missing" } });
       // §8.6: of the mentions the fixture resolves @all alone, a group chat's group word: one
-      // entry per occurrence outside code, `group: "all"` and no member.
+      // entry per occurrence outside code, `group: "all"` and no member, read as the hub reads
+      // a whole candidate (js/mentions.js).
       const said = String(body.body || "");
-      const code = M.mentionCode ? M.mentionCode(said) : [];
-      const everyone = [...said.matchAll(/(^|[^A-Za-z0-9_.@/+-])@all(?![A-Za-z0-9_/#-])/g)]
-        .map((x) => x.index + x[1].length)
-        .filter((at) => !code.some(([a, b]) => at >= a && at < b))
+      const everyone = (M.mentionAll ? M.mentionAll(said) : [])
         .map((at) => ({ member_id: null, handle: null, name: null, instance: null, group: "all", field: "body", offset: Array.from(said.slice(0, at)).length, length: 4 }));
       const msg = { id: "evt-" + (last + 1), seq: last + 1, conversation_id: m[2], from: me().member.id, to: m[2], body: body.body || "", sent_at: nowIso(), mentions: everyone,
         attachments: bindAttachments(m[1], body.attachments, last + 1, path) };

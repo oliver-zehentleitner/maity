@@ -60,6 +60,33 @@ window.Maity = window.Maity || {};
   const inCode = (text, caret) => codeRanges(text).some(([a, b]) => caret > a && caret < b + 1 && caret <= b);
   M.mentionCode = codeRanges;
 
+  // The group word @all of a project group chat as the hub scans it (§8.6,
+  // hub/src/maity_hub/mentions.py `candidates`): one whole candidate, the
+  // run of [a-z0-9-] after the @ with a trailing "-" not part of it, no long
+  // form (@all/agent-b) and no instance (@all#wqe2), the usual boundaries,
+  // nothing inside code. Answers the UTF-16 index of each such @, in order.
+  function allAt(text) {
+    const code = codeRanges(text);
+    const found = [];
+    const word = /[A-Za-z0-9_]/;
+    for (let at = text.indexOf("@"); at >= 0; at = text.indexOf("@", at + 1)) {
+      if (at > 0 && /[A-Za-z0-9_.@/+-]/.test(text[at - 1])) continue;
+      const run = /^[a-z0-9-]+/.exec(text.slice(at + 1));
+      if (!run || run[0].replace(/-+$/, "") !== "all") continue;
+      const end = at + 1 + run[0].length;
+      const second = text[end] === "/" ? /^[a-z0-9-]+/.exec(text.slice(end + 1)) : null;
+      if (second && second[0].replace(/-+$/, "")) continue; // a long form
+      const after = at + 4;
+      const suffix = /^#[2-9a-hjkmnp-z]{4,5}/.exec(text.slice(after));
+      if (suffix && !word.test(text[after + suffix[0].length] || "")) continue; // an instance
+      if (word.test(text[after] || "")) continue;
+      if (code.some(([a, b]) => at >= a && at < b)) continue;
+      found.push(at);
+    }
+    return found;
+  }
+  M.mentionAll = allAt;
+
   // Attaches the picker to a textarea; loadMembers() answers the project's
   // members once, when the first @ is typed. selfId is left out.
   // opts.everyone: a project group chat's field, where @all mentions every

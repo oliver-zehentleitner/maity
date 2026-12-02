@@ -801,7 +801,10 @@ def post_message(
             # `@all` reaches every participant but the writer, a waiting agent (§9.6) and an
             # agent with trust `outside`, which takes part in no group chat (§2.3): one ping
             # each, together with the names the text gives, the write charged whole (§8.6).
-            charged |= {
+            # Names resolve among the non-waiting participants only, so the union with the
+            # names is this one eligible set: an outside agent named beside `@all` is not
+            # charged either (§8.6 "Rate"; review A3104).
+            charged = {
                 group_chats.principal(s)
                 for s in current
                 if not s.waiting and not (s.agent_id and s.trust == OUTSIDE)

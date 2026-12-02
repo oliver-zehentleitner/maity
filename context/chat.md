@@ -961,9 +961,14 @@ window the writer has not used. Each occurrence is stored as one
 gains `group: null`.
 
 As built, whom an `@all` reached is read where it counts, never stored:
-the writer charges the union of the members named and every participant
-that is neither waiting nor an agent with trust `outside`
-(`routes/events.py`), and each reader that asks "does this message
+the writer of a text with `@all` charges every participant that is
+neither waiting nor an agent with trust `outside` (`routes/events.py`).
+Names resolve among the non-waiting participants only, so that one set
+already is the union with the names, and an outside agent named beside
+`@all` costs nothing either: the first build seeded the union with the
+names and charged such a name, against §8.6 "Rate" (review A3104). A
+text without `@all` keeps charging each named participant, as before.
+Each reader that asks "does this message
 mention me" (the wake, the resume packet, `mentions_unread`, the unread
 nudge, the `mention` notification) takes an `@all` as a mention of a
 principal whose `member:` token is in the message's audience and who did
