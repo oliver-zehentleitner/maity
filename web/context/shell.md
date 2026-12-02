@@ -504,9 +504,9 @@ width.
 
 **Id:** 6db07445-b0db-4473-8e24-fc6bb3506ee6
 **Type:** decision
-**Status:** needs-review
+**Status:** superseded
+**Superseded by:** 7e0f50aa-0656-4079-b77c-8b0de04b72b4
 **Evidence:** inferred
-**Verification:** contradicted — card tsk-vasrspg5j681 (release 0.1.1): no row of the head wraps any more; on a phone the links and the state are one scrolling line above the views, not wrapping under them (`fitViews` in `js/app.js`, `.views-row.stacked` in `css/app.css`)
 **Source:** the owner's card tsk-v1hb8543hxa1, 2026-11-29, with his rulings relayed by the lead the same day: two phone screenshots of release a12 (upright at 1080 device px, Pull Requests cut off in the scrolling row; on its side at 2340 device px, the block squeezing the tabs to two and its own Build onto a second line); the tabs come first and have priority on width, the links go to a row of their own under them and wrap there, nothing cut off; the desktop layout stays as it is
 **Revisit when:** a phone wider than 960 CSS px on its side becomes common, or the header gives the links another place on a phone
 **See:** shell.md#a-projects-tabs-share-one-line-with-its-links-and-state-and-scroll-there-with-a-fade-no-arrow-buttons — 7c3e9a41-2b6d-4f08-9e5a-d1f4b2c87a30 — as of 2026-11-29
@@ -543,9 +543,9 @@ the width query over a landscape one are the author's.
 
 **Id:** 7c3e9a41-2b6d-4f08-9e5a-d1f4b2c87a30
 **Type:** decision
-**Status:** needs-review
+**Status:** superseded
+**Superseded by:** 7e0f50aa-0656-4079-b77c-8b0de04b72b4
 **Evidence:** inferred
-**Verification:** contradicted — card tsk-vasrspg5j681 (release 0.1.1): the block no longer gives way beside the tabs on a desktop, and is no longer under them on a phone; once the views would not show whole beside it, it takes a line of its own above them, first in the page (`fitViews` in `js/app.js`)
 **Source:** the maintainer's request in a direct chat, 2026-11-22 (screenshot at about 1590 px: the tabs and the links on two lines), the proposal agreed the same day; card tsk-dradpje67ak1; the phone width raised to 960 px by the owner's card tsk-v1hb8543hxa1, 2026-11-29
 **Revisit when:** the header gets another part in the tabs' line, a project gets so many links that they leave no room for the tabs on a desktop, the tab rows get arrow buttons after all, or the maintainer wants the block above the tabs on a phone
 **See:** shell.md#on-a-phone-upright-or-on-its-side-the-tabs-keep-their-line-and-the-links-wrap-whole-under-them — 6db07445-b0db-4473-8e24-fc6bb3506ee6 — as of 2026-11-29
@@ -595,6 +595,51 @@ the account's rows and All projects' tabs it took the page's scroll from a reade
 to scroll the page, and the request was about the project's tabs (review of PR #2115). The fade
 recomputed only on scroll and window resize: a row narrowed by itself kept a stale fade, or none
 (review of PR #2115, seen in the e2e run).
+
+## The project's views are always the head's bottom line; its links share it while the views fit whole, else take a line of their own above; no row wraps
+
+**Id:** 7e0f50aa-0656-4079-b77c-8b0de04b72b4
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the maintainer's card tsk-vasrspg5j681, 2026-12-02 (screenshots of prod 0.1.0 on a desktop, a narrow desktop and a phone: at a narrow desktop width the links squeezed the views to Inbox, Overview and Board and cut the rest off; on a phone the links wrapped onto two lines and the views' row was cut); the order of the three lines when stacked (the switcher's tabs, the links, the views) confirmed by the maintainer through the lead the same day
+**Revisit when:** the head gets a fourth kind of row, the views get a place other than the head's bottom line, or a reader cannot find a link that scrolled out of sight in its line
+**See:** shell.md#a-projects-tabs-share-one-line-with-its-links-and-state-and-scroll-there-with-a-fade-no-arrow-buttons — 7c3e9a41-2b6d-4f08-9e5a-d1f4b2c87a30 — as of 2026-12-02
+
+The head has three kinds of row: the switcher's tabs (All projects, the project tabs, the tabs
+menu), the project's views (`nav.views`: Inbox to Settings) and the project's block of links,
+state, released mark and absence (`.project-state`). The views are always the bottom line. While
+the views fit whole beside it, the block stands at their right in one line, as before. Once they
+would not, the block takes a line of its own above the views (`.views-row.stacked`). No row ever
+takes more than one line: each scrolls sideways with the tab rows' fade, nothing wraps, at any
+width. A phone keeps only the smaller pills.
+
+`fitViews(row)` in `js/app.js` decides. It adds the views' and the block's natural widths (first
+item's start to last item's end, plus the separator and gap) and compares the sum with the row's
+own width. None of these change with the layout, the scroll or a squeezed part, so the decision
+cannot flip back and forth. It runs once synchronously after the head is drawn, then on each
+size change through the row's existing ResizeObserver (the window's resize as the fallback), a
+tab count change and the fonts' load. When stacked, the block is moved in the page in front of the
+views, so the order Tab reaches them matches what is seen; a focus the move took is put back. A
+focused item and the current view are scrolled into their line, the current view again after each
+switch.
+
+**Reason:** the views are what a reader moves between inside a project, and on 0.1.0 the block
+took their room: at a narrow desktop width only three views were left, on a phone they were cut.
+A line that scrolls hides nothing a reader cannot reach, where a wrapping one grows the sticky
+header and takes the page's room (6db07445's own measure: a group chat's composer pushed out of the
+window). The views at the bottom, the block beside them while they fit and above them otherwise,
+one line per row and the horizontal scroll are the maintainer's; measuring the natural widths
+rather than the overflow, moving the block in the page rather than by `order`, and reusing the
+row's ResizeObserver are the author's.
+
+**Rejected alternatives:** CSS alone: it cannot tell whether the views would fit whole beside the
+block, and putting the block above the views by flex `order` makes the Tab order and what is seen
+disagree (WCAG 2.4.3, review of PR #2115). Deciding by the views' overflow (`scrollWidth >
+clientWidth`): the block's move changes the views' room, so the decision would flip with its own
+result. A fixed width breakpoint: how much room the views need depends on the project's links and
+the language, so any one width is wrong for some project. The block wrapping under the tabs on a
+phone (6db07445) and giving way beside the views on a desktop (7c3e9a41): what the card asked to end.
 
 ## The dashboard keys a project by its full name, everywhere
 
