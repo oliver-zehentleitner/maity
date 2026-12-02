@@ -1939,7 +1939,9 @@ alternative; an edit that drops the check, or a new job that checks out `inputs.
 is three kinds of file: the migrations (the whole `migrations/` directory, `tables.py` and the migration, schema and
 reserved-word tests); every module under `hub/src/maity_hub/` that calls `.with_for_update(` or `xact_lock(`, and the
 deadlock retry's test; and the race tests (`hub/tests/concurrency.py`, every test file that imports it, and those named
-for a race, a lock or concurrency); plus both MariaDB workflows. `tools/test_mariadb_pr_workflow.py` holds the list
+for a race, a lock or concurrency); plus both MariaDB workflows, and the claim release (`isolation.py`) with its tests
+(`test_isolation.py`, `test_merged_closes.py`), whose UPDATE once read a column it set, which MariaDB's left-to-right
+SET got wrong (review A3105, tsk-swb2jdknx6ev). `tools/test_mariadb_pr_workflow.py` holds the list
 equal to what those rules find in the tree, so a new locking module fails the tools tests until it is listed, and holds
 the run's form: `pull_request` with `paths` only, a literal `ubuntu-*` runner in every job, no `self-hosted` and no
 repository variable anywhere, no cache, the default checkout without credentials, and each job equal to

@@ -1356,8 +1356,10 @@ def test_an_isolation_that_releases_the_card_reopens_it(
 def test_an_isolation_raises_the_generation_of_every_card_whose_holder_it_clears(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
-    """A card in `review` or `blocked` keeps its status but loses its holder, which changes
-    the card's holder as a reopen does: its generation rises too, once (review A3025)."""
+    """A card in `review` keeps its status but loses its holder, which changes the card's
+    holder as a reopen does: its generation rises too, once (review A3025). A `blocked` one
+    goes to the status before its block, `open` here with none remembered (tsk-swb2jdknx6ev),
+    and its generation rises with the rest."""
     member = flow.agent(make_client, owner)
     held = {status: _card(owner, status) for status in ("in_progress", "review", "blocked")}
     for status, card in held.items():
@@ -1376,7 +1378,7 @@ def test_an_isolation_raises_the_generation_of_every_card_whose_holder_it_clears
     assert {was: after[card] for was, card in held.items()} == {
         "in_progress": ("open", None, 8),
         "review": ("review", None, 8),
-        "blocked": ("blocked", None, 8),
+        "blocked": ("open", None, 8),
     }
 
 

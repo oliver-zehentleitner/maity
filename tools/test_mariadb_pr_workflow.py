@@ -62,6 +62,9 @@ FIXED = {
     "hub/tests/test_schema.py": "the migrated schema against tables.py, on 11.4 and 11.8",
     "hub/tests/test_reserved_words.py": "the names MariaDB reserves (vector since 11.7), on 11.4 and 11.8",
     "hub/tests/test_retrying.py": "the deadlock retry (1213, 1305 behind 1213), InnoDB's answer to a lock cycle",
+    "hub/src/maity_hub/isolation.py": "the claim release, whose UPDATE reads columns it sets: MariaDB runs SET left to right (A3105)",
+    "hub/tests/test_isolation.py": "the claim release of a blocked card, on MariaDB's SET order (A3105)",
+    "hub/tests/test_merged_closes.py": "a blocked card released back to review, on MariaDB's SET order (A3105)",
     ".github/workflows/hub-mariadb-pr.yml": "this run itself",
     ".github/workflows/hub-mariadb.yml": "the suites it mirrors: a change there must be followed here",
 }
