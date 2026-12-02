@@ -1039,7 +1039,7 @@ but the scan does not would carry an escaped credential past it.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** docs/api.md §2.5, §2.6.4, §2.7.3; tsk-q4zynccy5t0b and its review (a single source spent an address's hour under the first design), counting in networks decided by the maintainer on 2026-11-17, counting at request time on 2026-11-18; `hub/src/maity_hub/net.py` `Origin.limit_key`, `hub/src/maity_hub/auth/email_links.py` `recipient_over`; tests in `hub/tests/test_email_link_state.py`, `test_password_reset.py` and `test_registration.py`, red when every mail counts
+**Source:** docs/api.md §2.5, §2.6.4, §2.7.3; tsk-q4zynccy5t0b and its review (a single source spent an address's hour under the first design), counting in networks decided by the maintainer on 2026-11-17, counting at request time on 2026-11-18; `hub/src/maity_hub/net.py` `Origin.limit_key`, `hub/src/maity_hub/auth/single_use.py` `recipient_over`; tests in `hub/tests/test_email_link_state.py`, `test_password_reset.py` and `test_registration.py`, red when every mail counts
 **See:** auth.md#the-resets-request-limits-are-buckets-of-their-own-and-an-empty-code-is-no-guess — 0e98bef7-6601-4f00-b10c-6c1a4c19222e — as of 2026-11-13
 
 `POST /auth/email-link`, `POST /auth/password-reset` and `POST /auth/register` each keep, beside the pair limits, a silent limit per recipient, in buckets of each path's own: 5 places per hour and 20 per day, counted in source networks, not in mails, and at most 50 mails queued for the address in any hour and 200 in any day from all networks together. Places and mail counts are taken when the request is answered and its mail queued, not when the outbox delivers it: the outbox checks only the path's instance-wide hourly budget, so mails queued in different windows can go out together after a delay. A network is `Origin.limit_key` (an IPv4 address as it is, an IPv6 address as its /64, an IPv4-mapped address as its IPv4); its first mail to the address in a window takes a place, its further ones take none and are held by its pair limit alone. A request counts only once its pair limit let it through. The places are taken first, then the mails, and the mark that a network holds a place is set only after both, at its place's own moment and in the same window, so that it ends with the place, and never given back; two or three concurrent first requests of one network (its quarter limit) each take a place, and each that finds the mark set gives its own back. The two mail counts keep a row per mail across replicas (`Limiter(exact=True)`). Every limit keyed on the caller's address takes `Origin.limit_key`; the session's address, a mail's text and the known sources keep the whole address.
@@ -1163,7 +1163,7 @@ test instead.
 
 The login's bucket for an address of no account (`password_limits.account_key`), the pair and
 per-recipient limits of `POST /auth/email-link` and `POST /auth/password-reset`
-(`RequestLimits.take`, `email_links.recipient_over`), those of `POST /auth/register` and the
+(`RequestLimits.take`, `single_use.recipient_over`), those of `POST /auth/register` and the
 per-recipient limits of a verification mail (`notifications.address._recipient_over`) all count the
 address by `known_sources.address_key`: an HMAC-SHA-256 of the address as each path normalises
 it, under a key derived by HKDF (purpose `rate_count.address`) from `MAITY_SECRET_KEY`, else from
@@ -1213,10 +1213,11 @@ a spent row clears with `used_at`: `email_sign_in` clears `code_mac`, so a used 
 code dies with it. The statements, their order and the locks are those the two modules had.
 `email_links` keeps the code, its MAC, the per-day count of wrong codes, `live` and the mail,
 and draws the code between `start` and `add`, as before; `password_resets` keeps the token,
-`live`, the password generation and the wrong codes at resets. Both keep their former names as
+`live`, the password generation and the wrong codes at resets. Both kept their former names as
 thin wrappers or re-exports (`RequestLimits` a subclass that passes `auth.email_links` or
-`auth.password_resets`), so callers, tests and their monkeypatches are unchanged, and
-`single_use` imports neither module. Nothing changes for users.
+`auth.password_resets`), so callers, tests and their monkeypatches were unchanged, and
+`single_use` imports neither module. Nothing changes for users. The re-exports were dropped
+later, the wrappers stay (de3ce123, below).
 
 **Reason:** the two modules held the same issue, use and void code and the same nine limiters,
 so a fix to one (a lock, a condition of single use) could miss the other on a security path.
@@ -1237,6 +1238,42 @@ different keys (a nonce hash or a browser's pending value; a token's nonce and h
   later column of that name in another table would be cleared unasked.
 - `RequestLimits` taking a full name per limiter: nine strings per path to keep in step, where
   one prefix cannot drift.
+
+## Callers import `single_use` directly, and registration counts through its `RequestLimits` under one pair rule
+
+**Id:** de3ce123-f49e-45f1-a1ec-90391721f492
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-w9wy6x7s3p5a (audit round 3, tsk-hgnbapyw7hnh); the lead's decisions of 2026-12-02 on its plan (accepting that the limiter names change and that one pair rule holds for all three paths); `hub/src/maity_hub/auth/single_use.py` `RequestLimits.take_source`, `take_pair_and_recipient`; `hub/src/maity_hub/routes/registration.py` `LIMITS`; tests `test_request_limits_keep_their_names` and `test_a_refusal_by_the_quarter_limit_counts_toward_the_pair_s_day` in `test_single_use.py`
+**See:** auth.md#single-use-mail-links-have-one-implementation-the-table-a-parameter — 3b8e5f21-9c47-4d6a-b0e3-71a2c9d84f56 — as of 2026-12-02
+
+The lock, `digest`, `recipient_over` and the recipient's limits are imported from
+`auth/single_use.py` by every caller; `auth/email_links.py` no longer re-exports them. Its
+wrappers that do work for its table (`issue`, `use`, `void_human`, `void_open`, `RequestLimits`)
+stay. `POST /auth/register` counts through `single_use.RequestLimits("routes.registration")`:
+`take_source` before the password's hash, `take_pair_and_recipient` after the answer, the split
+of `take` that the sign-in link and the reset still call whole. Its nine module limiters are
+gone, and with them their names (`routes.registration.BY_*`): the shared counts are keyed by
+name, so the registration counts in flight started again once at the deploy. The pair rule is
+now the class's for all three paths: both pair limits count every request, so a request the
+quarter limit refuses also spends one of the pair's 10 a day. Registration counted the day only
+past the quarter before, so it is a little stricter now.
+
+**Reason:** 3b8e5f21 kept the old names so its diff stayed small on a security path; with the
+implementation settled, the re-exports were a second spelling to keep in step and a test that
+only asserted the aliases. Registration's limiters had exactly the class's numbers and repeated
+its sequence, so a fix to one could miss the other, as 3b8e5f21 said of the two modules. One
+pair rule for the three anonymous mail paths leaves one rule to reason about; the stricter day
+only touches a source that is past three requests for one address in 15 minutes.
+
+**Rejected alternatives:**
+- A flag on `take_pair_and_recipient` that keeps registration's short-circuit (the day counted
+  only when the quarter lets the request through): two rules again for the same nine limiters,
+  for a difference that only a source already over its quarter limit can feel.
+- Keeping registration's limiter names by passing them one by one: the class builds its names
+  from a prefix (3b8e5f21), and a second way to name them would be the drift it ruled out; the
+  counts start again only once.
 
 ## The forge's setup callback is the one cross-site cookie call, and only as a top-level navigation
 

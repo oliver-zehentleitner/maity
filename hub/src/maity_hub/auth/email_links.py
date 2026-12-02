@@ -5,11 +5,11 @@ before consuming a flow. A human row lock serialises issuance, guesses and use o
 three engines; a conditional update remains the final single-use check.
 
 The single-use rows themselves, the human row lock and the request limits are implemented
-once, for this table and `password_reset` alike, in auth/single_use.py; the names here
-(`issue`, `use`, `void_human`, `void_open`, `RequestLimits`, `lock_human`, `digest`,
-`recipient_over` and the recipient's limits) are thin wrappers over it or re-exports of it.
-This module holds what only the sign-in link has: the code, its MAC, the per-day count of
-wrong codes, the reading of a row by nonce or browser (`live`) and the mail.
+once, for this table and `password_reset` alike, in auth/single_use.py; `issue`, `use`,
+`void_human`, `void_open` and `RequestLimits` here are this table's wrappers over it, and the
+lock, `digest`, `recipient_over` and the recipient's limits are imported from there by their
+callers. This module holds what only the sign-in link has: the code, its MAC, the per-day
+count of wrong codes, the reading of a row by nonce or browser (`live`) and the mail.
 """
 
 from __future__ import annotations
@@ -26,14 +26,7 @@ from sqlalchemy import Connection, insert, select, update
 from maity_hub import catalog, clock
 from maity_hub import tables as t
 from maity_hub.auth import single_use, totp
-from maity_hub.auth.single_use import RECIPIENT_MAILS_PER_DAY as RECIPIENT_MAILS_PER_DAY
-from maity_hub.auth.single_use import RECIPIENT_MAILS_PER_HOUR as RECIPIENT_MAILS_PER_HOUR
-from maity_hub.auth.single_use import RECIPIENT_PER_DAY as RECIPIENT_PER_DAY
-from maity_hub.auth.single_use import RECIPIENT_PER_HOUR as RECIPIENT_PER_HOUR
-from maity_hub.auth.single_use import Recipient as Recipient
-from maity_hub.auth.single_use import digest as digest
-from maity_hub.auth.single_use import lock_human as lock_human
-from maity_hub.auth.single_use import recipient_over as recipient_over
+from maity_hub.auth.single_use import digest, lock_human
 
 LIFETIME = timedelta(minutes=15)
 # A spent row's code dies with it.

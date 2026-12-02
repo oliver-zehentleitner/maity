@@ -148,7 +148,7 @@ class Limiter:
 
         `at`, another exact limiter's mark from `place`, records the attempts at that moment
         instead of now, so that they leave the window together with those (the mark that a
-        network holds a place, `email_links.recipient_over`). Only for a limit of 1, where an
+        network holds a place, `single_use.recipient_over`). Only for a limit of 1, where an
         attempt at a later moment refuses it anyway: an earlier moment behind a later one
         would break the order the window relies on. Checked here: the limit of 1, and the
         kind of moment (shared: an exact limit and a time; in the process: its own clock).
