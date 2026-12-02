@@ -416,16 +416,20 @@ class LingeringFrameRead(RuntimeError):
     frame, or its failure, after the reset between tests."""
 
 
-def settle_frame_reads(timeout: float = 15.0) -> None:
+def settle_frame_reads(
+    timeout: float = 15.0, *, monotonic: Callable[[], float] = time.monotonic
+) -> None:
     """Wait for every running `maintenance-frame` read, all of them within one deadline, and
     raise `LingeringFrameRead` naming a read still alive after it (tsk-cpyqh9c2p9cs: a late
-    read wrote its frame into the next test). Joins nothing when the thread is renamed, so the
-    regression tests in `test_maintenance.py` assert the thread's name first."""
-    deadline = time.monotonic() + timeout
+    read wrote its frame into the next test). A read that ends within the wait, with its frame
+    or its failure, is accepted. Joins nothing when the thread is renamed, so the regression
+    tests in `test_maintenance.py` assert the thread's name first. `monotonic` is the clock of
+    the deadline, which a test gives to check each join's share of it (review A3144)."""
+    deadline = monotonic() + timeout
     for reading in threading.enumerate():
         if reading.name != "maintenance-frame":
             continue
-        reading.join(max(0.0, deadline - time.monotonic()))
+        reading.join(max(0.0, deadline - monotonic()))
         if reading.is_alive():
             raise LingeringFrameRead(
                 f"the frame read {reading!r} did not end within {timeout:g} s; it would land"
@@ -524,11 +528,12 @@ def _fresh_process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     yield
     from maity_hub import longpoll
 
-    # A read this test's 503 page started ends here, so a late result fails this test, not the
-    # next one. This fixture asks for `monkeypatch`, so its undo comes after this teardown and a
-    # test's patched `frame_of` is still in place while the read is waited for. A read that does
-    # not end fails this test's teardown; the resets below run all the same, so the next test
-    # does not find this one's clock or a set `stopping` (review A3145).
+    # A read this test's 503 page started is waited for here, so its late result lands in this
+    # test, not the next one; a read that ends within the wait is accepted. This fixture asks for
+    # `monkeypatch`, so its undo comes after this teardown and a test's patched `frame_of` is
+    # still in place while the read is waited for. Only a read still alive after the wait fails
+    # this test's teardown; the resets below run all the same, so the next test does not find
+    # this one's clock or a set `stopping` (reviews A3144, A3145).
     try:
         settle_frame_reads()
     finally:

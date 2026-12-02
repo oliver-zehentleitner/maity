@@ -449,45 +449,66 @@ def test_a_frame_read_that_does_not_end_fails_the_settling(
 
 
 class JoinedRead(threading.Thread):
-    """A thread under the frame read's name that records when each `join` begins and with
-    which timeout, and runs `on_join` at the first, so a test sees how `settle_frame_reads`
-    waits."""
+    """A thread under the frame read's name that records when each `join` begins, on `clock`,
+    and with which timeout, and runs `on_join` at the first, so a test sees how
+    `settle_frame_reads` waits. `wait`, when given, is how long the join really waits instead
+    of the timeout, for a test whose timeouts count on a clock of its own."""
 
-    def __init__(self, release: threading.Event, on_join: Callable[[], None] = lambda: None):
+    def __init__(
+        self,
+        release: threading.Event,
+        on_join: Callable[[], None] = lambda: None,
+        clock: Callable[[], float] = time.monotonic,
+        wait: float | None = None,
+    ):
         super().__init__(name="maintenance-frame", target=release.wait, args=(10,), daemon=True)
         self.on_join = on_join
+        self.clock = clock
+        self.wait = wait
         self.joins: list[tuple[float, float]] = []
 
     def join(self, timeout: float | None = None) -> None:
-        self.joins.append((time.monotonic(), cast(float, timeout)))
+        self.joins.append((self.clock(), cast(float, timeout)))
         if len(self.joins) == 1:
             self.on_join()
-        super().join(timeout)
+        super().join(timeout if self.wait is None else self.wait)
 
 
-def test_two_frame_reads_share_one_deadline() -> None:
-    # The second read gets what is left of the deadline, not a deadline of its own: the first
-    # is waited for 0.1 s, so the second is given about 0.1 s, not 0.2 s.
+@pytest.mark.parametrize(
+    ("first_takes", "left_for_the_second"), [(0.5, 1.5), (3.0, 0.0)], ids=["share", "exhausted"]
+)
+def test_two_frame_reads_share_one_deadline(first_takes: float, left_for_the_second: float) -> None:
+    # The second read gets what is left of the deadline, not a deadline of its own, and nothing
+    # once the first used it all up (review A3144). The deadline counts on a clock of the test's,
+    # which only the first join moves, so a slow runner changes none of the timeouts; the
+    # threads, their order and the read the error names are real.
+    now = [100.0]
     ending, holding = threading.Event(), threading.Event()
 
     def ends_after_a_while() -> None:
-        time.sleep(0.1)
+        now[0] += first_takes
         ending.set()
 
-    first, second = JoinedRead(ending, ends_after_a_while), JoinedRead(holding)
+    def clock() -> float:
+        return now[0]
+
+    first = JoinedRead(ending, ends_after_a_while, clock, wait=5)
+    second = JoinedRead(holding, clock=clock, wait=0)
     first.start()
     second.start()
     try:
-        with pytest.raises(LingeringFrameRead, match="did not end within 0.2 s") as raised:
-            settle_frame_reads(0.2)
+        with pytest.raises(LingeringFrameRead, match="did not end within 2 s") as raised:
+            settle_frame_reads(2.0, monotonic=clock)
         assert repr(second) in str(raised.value)
-        assert len(first.joins) == 1 and len(second.joins) == 1  # joined in start order
-        (first_at, first_timeout), (second_at, second_timeout) = first.joins[0], second.joins[0]
-        assert second_at - first_at >= 0.1
-        assert abs((first_at + first_timeout) - (second_at + second_timeout)) < 0.05
+        assert repr(first) not in str(raised.value)
+        assert first.joins == [(100.0, 2.0)]  # joined in start order, the whole deadline first
+        assert second.joins == [(100.0 + first_takes, left_for_the_second)]
+        assert not first.is_alive() and second.is_alive()
     finally:
         holding.set()
-        second.join(5)
+        ending.set()
+        threading.Thread.join(first, 5)
+        threading.Thread.join(second, 5)
     assert not first.is_alive() and not second.is_alive()
 
 
