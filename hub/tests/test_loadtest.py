@@ -4,6 +4,7 @@ of anything not named, and the seed, `maity-hub loadtest seed` (hub/context/repl
 
 from __future__ import annotations
 
+import http.server
 import json
 import os
 import secrets
@@ -11,6 +12,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -325,11 +327,11 @@ def test_a_seeded_human_makes_the_calls_of_the_scripts(
 STAND_IN = Path(__file__).resolve().parent / "k6_stand_in" / "driver.mjs"
 
 
-def run_script(
+def start_script(
     node: str, accounts: Path, url: str, steps: list[dict[str, Any]], **env: str
-) -> dict[str, Any]:
-    """run.js's init and then `steps` (driver.mjs) against `url`; the driver's result."""
-    made = subprocess.run(
+) -> subprocess.CompletedProcess[str]:
+    """run.js's init and then `steps` (driver.mjs) against `url`, as it ended."""
+    return subprocess.run(
         [node, str(STAND_IN), str(LOADTEST / "run.js"), json.dumps(steps)],
         capture_output=True,
         text=True,
@@ -344,6 +346,13 @@ def run_script(
             **env,
         },
     )
+
+
+def run_script(
+    node: str, accounts: Path, url: str, steps: list[dict[str, Any]], **env: str
+) -> dict[str, Any]:
+    """run.js's init and then `steps` (driver.mjs) against `url`; the driver's result."""
+    made = start_script(node, accounts, url, steps, **env)
     assert made.returncode == 0, made.stderr
     result: dict[str, Any] = json.loads(made.stdout.strip().splitlines()[-1])
     return result
@@ -385,21 +394,183 @@ def test_the_script_refuses_a_run_past_the_credentials_read_limit(
 ) -> None:
     accounts = tmp_path / "accounts.json"
     accounts.write_text(json.dumps([{"handle": "lt-0"}]))
-    made = subprocess.run(
-        [node, str(STAND_IN), str(LOADTEST / "run.js"), "[]"],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        env={
-            "PATH": os.environ.get("PATH", ""),
-            "SCENARIO": "mixed",
-            "LOADTEST_TARGETS": "https://test.example",
-            "LOADTEST_CONFIRMED_TEST_SYSTEM": "test.example",
-            "LOADTEST_ACCOUNTS": str(accounts),
-            "LOADTEST_READ_LIMIT": "60",
-        },
+    made = start_script(
+        node, accounts, "https://test.example", [], LOADTEST_WAIT="55", LOADTEST_READ_LIMIT="60"
     )
     assert made.returncode != 0 and "reads a minute per credential" in made.stderr
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("LOADTEST_WAIT", "0.5"),  # the hub refuses a wait that is not whole seconds
+        ("LOADTEST_WAIT", "-1"),
+        ("LOADTEST_WAIT", "0"),
+        ("LOADTEST_WAIT", "soon"),
+        ("LOADTEST_READ_LIMIT", "many"),  # NaN passed the read limit's refusal before
+        ("LOADTEST_READ_LIMIT", "0"),
+        ("LOADTEST_READ_LIMIT", "-5"),
+        ("LOADTEST_READ_LIMIT", "Infinity"),
+        ("LOADTEST_SCALE", "0"),
+        ("LOADTEST_SCALE", "half"),
+        ("LOADTEST_GENERATORS", "0"),
+        ("LOADTEST_GENERATORS", "1.5"),
+        ("LOADTEST_GENERATOR", "1"),  # of one generator, numbered from 0
+        ("LOADTEST_GENERATOR", "-1"),
+        ("LOADTEST_RAMP_MINUTES", "-1"),
+        ("LOADTEST_RAMP_MINUTES", "ten"),
+        ("LOADTEST_HOLD_MINUTES", "0"),
+    ],
+)
+def test_the_script_refuses_an_invalid_setting_in_its_init(
+    node: str, tmp_path: Path, name: str, value: str
+) -> None:
+    """Refused before the first request: the steps would send one."""
+    accounts = tmp_path / "accounts.json"
+    accounts.write_text(json.dumps([{"handle": f"lt-{n}"} for n in range(500)]))
+    made = start_script(node, accounts, "https://test.example", [{"call": "read"}], **{name: value})
+    assert made.returncode != 0 and f"{name}={value} is not" in made.stderr, made.stderr
+
+
+def test_the_script_keeps_a_wait_to_the_hubs_maximum(node: str, tmp_path: Path) -> None:
+    accounts = tmp_path / "accounts.json"
+    accounts.write_text(json.dumps([{"handle": f"lt-{n}"} for n in range(500)]))
+    options = run_script(node, accounts, "https://test.example", [], LOADTEST_WAIT="120")["options"]
+    assert options["thresholds"]["http_req_duration{held:yes}"] == ["p(99)<60000"]  # 55 + 5 s
+
+
+class Answers(http.server.BaseHTTPRequestHandler):
+    """A stand-in hub that answers each request with the next of `answers`, the last again:
+    a status, or a status and its body (a JSON cursor otherwise)."""
+
+    answers: list[int | tuple[int, bytes]] = []
+
+    def answer(self) -> None:
+        given = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        status, body = given if isinstance(given, tuple) else (given, b'{"cursor": 1}')
+        self.send_response(status)
+        self.send_header("Retry-After", "60")
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_GET = do_POST = answer
+
+    def log_message(self, *_: Any) -> None:
+        pass
+
+
+@pytest.fixture
+def answering() -> Any:
+    """`answering(*answers)`: the URL of a stand-in hub answering with them (`Answers`)."""
+    servers: list[http.server.ThreadingHTTPServer] = []
+
+    def start(*answers: int | tuple[int, bytes]) -> str:
+        handler = type("Answering", (Answers,), {"answers": list(answers)})
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        servers.append(server)
+        return f"http://127.0.0.1:{server.server_address[1]}"
+
+    yield start
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+def a_human() -> dict[str, Any]:
+    agent = {"credential_id": "crd-1", "verifier": VERIFIER, "agent_id": "agt-1"}
+    return {
+        "handle": "lt-0",
+        "owner": "lt-0",
+        "slug": "load",
+        "session": "s",
+        "agents": [agent, {**agent, "agent_id": "agt-2"}],
+    }
+
+
+def test_a_429_ends_the_run_at_once(node: str, tmp_path: Path, answering: Any) -> None:
+    """Every VU that holds a credential would go on sending on it while one sleeps a
+    Retry-After, and k6 VUs share no memory: so the first 429 ends the run, and the read after
+    it, on the same credential, is never sent."""
+    accounts = tmp_path / "accounts.json"
+    accounts.write_text(json.dumps([a_human()]))
+    url = answering(429)
+    began = time.monotonic()
+    result = run_script(
+        node,
+        accounts,
+        url,
+        [{"call": "waiter", "iteration": 0, "requests": 5}, {"call": "read", "iteration": 0}],
+    )
+    assert time.monotonic() - began < 30  # not the 60 s of its Retry-After
+    assert result["aborted"] and "429" in result["aborted"]
+    assert [a["status"] for a in result["answers"]] == [429]
+    assert result["metrics"]["rate_limited"] == [1]
+
+
+def test_the_limits_scenario_counts_its_answers(node: str, tmp_path: Path, answering: Any) -> None:
+    """The logins and the replay go through the counters too: a 5xx is a server error and an
+    unexpected answer, a 429 of a login is expected and ends nothing."""
+    accounts = tmp_path / "accounts.json"
+    accounts.write_text(json.dumps([a_human()]))
+    logins = run_script(
+        node,
+        accounts,
+        answering(429, 503, 401),
+        [{"call": "logins"}, {"call": "logins"}, {"call": "logins"}],
+        SCENARIO="limits",
+    )
+    assert logins["aborted"] is None
+    assert [a["status"] for a in logins["answers"]] == [429, 503, 401]
+    assert logins["metrics"]["server_errors"] == [1]
+    assert logins["metrics"]["unexpected_answers"] == [1]
+    assert logins["metrics"]["logins_accepted"] == [1]
+    assert logins["metrics"]["rate_limited"] == []
+
+    # The request to replay, once accepted, then its replay against a failing database.
+    replay = run_script(
+        node, accounts, answering(200, 500), [{"call": "replay", "requests": 2}], SCENARIO="limits"
+    )
+    assert [a["status"] for a in replay["answers"]] == [200, 500]
+    assert replay["metrics"]["server_errors"] == [1]
+    assert replay["metrics"]["unexpected_answers"] == [1]
+    assert replay["metrics"]["replay_accepted"] == []
+
+
+@pytest.mark.parametrize("iteration", [0, 2])  # an event wait, the bell
+def test_a_wait_keeps_its_place_past_a_200_that_is_not_json(
+    node: str, tmp_path: Path, answering: Any, iteration: int
+) -> None:
+    """A waiter that threw would end its iteration, and the next would take another wait's
+    key: a 200 that is not a JSON object is unexpected, and the wait goes on in its place."""
+    accounts = tmp_path / "accounts.json"
+    accounts.write_text(json.dumps([a_human()]))
+    first = b'{"cursor": 1, "next_after": "n1"}'
+    url = answering((200, first), (200, b"<html>busy</html>"), (200, b"null"), (200, first))
+    result = run_script(
+        node, accounts, url, [{"call": "waiter", "iteration": iteration, "requests": 4}]
+    )
+    assert result["aborted"] is None
+    assert [a["status"] for a in result["answers"]] == [200, 200, 200, 200]
+    assert len({a["path"] for a in result["answers"]}) == 1  # its own key throughout
+    assert result["metrics"]["unexpected_answers"] == [1, 1]
+
+
+def test_the_limits_scenario_needs_no_waits(node: str, tmp_path: Path) -> None:
+    """`limits` holds no waits: the read limit of the waits' plan does not refuse it."""
+    accounts = tmp_path / "accounts.json"
+    accounts.write_text(json.dumps([a_human()]))
+    options = run_script(
+        node,
+        accounts,
+        "https://test.example",
+        [],
+        SCENARIO="limits",
+        LOADTEST_READ_LIMIT="60",
+    )["options"]
+    assert sorted(options["scenarios"]) == ["logins", "replay"]
 
 
 def test_the_scripts_own_requests_pass_on_a_running_hub(

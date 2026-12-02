@@ -5,7 +5,8 @@
 // {"call": <exported function>, "iteration": n, "requests": budget, "write_before_wait": k,
 // "write_iteration": m}: a waiter loops forever, so a step ends when its budget of requests is
 // spent; `write_before_wait` runs `write` (iteration m) before the step's k-th long-poll, so the
-// wait has something to wake for. The last line printed is the result as JSON.
+// wait has something to wake for. An exec.test.abort ends the steps. The last line printed is the
+// result as JSON, with the abort's reason in `aborted` (null without one).
 import { execFileSync } from "node:child_process";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -15,8 +16,11 @@ import { pathToFileURL } from "node:url";
 register("./hooks.mjs", import.meta.url);
 
 class Spent extends Error {}
+// exec.test.abort: in k6 it ends the whole test, here it ends the steps; the result names it.
+class Aborted extends Error {}
 
 const state = { iteration: 0, budget: Infinity, before: null, inHook: false };
+let aborted = null;
 const metrics = {};
 const answers = [];
 
@@ -56,9 +60,14 @@ function request(method, url, body, params = {}) {
   answers.push({ method, path: parsed.pathname, query: parsed.search, status, tags: params.tags || {} });
   return {
     status,
+    url,
     body: text,
     headers,
-    json: (path) => path.split(".").reduce((v, k) => (v == null ? v : v[k]), JSON.parse(text)),
+    // As k6's: the whole body without a path, and a throw on a body that is not JSON.
+    json: (path) =>
+      path === undefined
+        ? JSON.parse(text)
+        : path.split(".").reduce((v, k) => (v == null ? v : v[k]), JSON.parse(text)),
   };
 }
 
@@ -85,6 +94,11 @@ globalThis.__k6 = {
     },
   },
   execution: {
+    test: {
+      abort: (reason) => {
+        throw new Aborted(reason);
+      },
+    },
     scenario: {
       get iterationInTest() {
         return state.iteration;
@@ -126,8 +140,10 @@ for (const step of JSON.parse(stepsJson || "[]")) {
   try {
     run[step.call]();
   } catch (error) {
-    if (!(error instanceof Spent)) throw error;
+    if (error instanceof Aborted) aborted = error.message;
+    else if (!(error instanceof Spent)) throw error;
   }
   state.before = null;
+  if (aborted !== null) break;
 }
-console.log(JSON.stringify({ options: run.options, metrics, answers }));
+console.log(JSON.stringify({ options: run.options, metrics, answers, aborted }));

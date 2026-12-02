@@ -19,13 +19,24 @@ line `run.js` logs names what this generator holds. To carry more, seed more hum
 **Settings for a short or local try:** `LOADTEST_RAMP_MINUTES` (10) and `LOADTEST_HOLD_MINUTES` (20)
 set the ramp of the waits and the hold in which writes and reads run; `LOADTEST_WAIT` (55) shortens
 the long-polls; `LOADTEST_READ_LIMIT` (1000) is the hub's reads per credential and minute, and
-`run.js` refuses a plan whose busiest credential would come near it.
+`run.js` refuses a plan whose busiest credential would come near it. It refuses an invalid setting
+before the first request: a wait that is not a whole number of seconds from 1 (more than 55 counts
+as 55), a read limit or scale that is not a positive number, a ramp or hold under a second.
 
-**What the summary counts:** `server_errors` (every 5xx), `rate_limited` (every 429; the script then
-sleeps its `Retry-After`), `superseded_waits`, `unexpected_answers`, and `http_req_duration{held:yes}`
-for the long-polls, which answer by their `wait`; p95 and p99 for each trend. `mixed` stops the run
-once the writes' p95 is over 1 s, read from 2 minutes after the writes started. k6 reads that p95
-over all writes so far, not over the last 2 minutes.
+**What the summary counts:** `server_errors` (every 5xx), `rate_limited` (every 429 not expected),
+`unexpected_answers` (every answer not expected), of every request in every scenario;
+`superseded_waits`; `http_req_duration{held:yes}` for the long-polls, which answer by their `wait`;
+p95 and p99 for each trend. In `limits` a login expects 401 or 429 and a replay 401 (a 200 is
+`replay_accepted` instead); its 5xx are counted, but fail nothing, as the database restarts during
+it. The other scenarios fail on any count but 0.
+
+**A 429 ends the run.** The waits, readers and writers of one credential are different VUs, and k6
+VUs share no memory, so no VU can hold the others back for a `Retry-After`. A run that reaches a
+limit of the hub measures the limit, not the hub: the first 429 of a wait, write or read ends the
+whole test (`exec.test.abort`), and the log names its URL. Seed more humans.
+
+`mixed` stops the run once the writes' p95 is over 1 s, read from 2 minutes after the writes
+started. k6 reads that p95 over all writes so far, not over the last 2 minutes.
 
 **One address:** where the ingress limits requests per client address (`ingress.requestLimit`,
 hub/context/kubernetes.md), one generator is held to that limit, about 100 open connections, long

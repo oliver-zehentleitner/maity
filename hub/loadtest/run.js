@@ -8,18 +8,31 @@ import { sleep } from "k6";
 import { canonicalQuery, signedHeaders } from "./sign.js";
 import { targetsRefusal } from "./target.js";
 
+// A numeric setting, refused in the init, before any request, unless `valid`: Number() turns a
+// typo into NaN, and NaN passes every later comparison that should have refused it.
+function setting(name, fallback, valid, what) {
+  const given = __ENV[name];
+  const value = Number(given === undefined || given === "" ? fallback : given);
+  if (!valid(value)) throw new Error(`${name}=${given} is not ${what}`);
+  return value;
+}
+const positive = (v) => Number.isFinite(v) && v > 0;
+const whole = (v) => Number.isInteger(v) && v >= 1;
+const atLeastASecond = (v) => Number.isFinite(v) && Math.round(v * 60) >= 1;
+
 const PODS = (__ENV.LOADTEST_TARGETS || "").split(",").filter(Boolean);
-const SCALE = Number(__ENV.LOADTEST_SCALE || "0.25");
-const GENERATOR = Number(__ENV.LOADTEST_GENERATOR || "0");
-const GENERATORS = Number(__ENV.LOADTEST_GENERATORS || "1");
+const SCALE = setting("LOADTEST_SCALE", "0.25", positive, "a positive number");
+const GENERATORS = setting("LOADTEST_GENERATORS", "1", whole, "a positive whole number");
+const GENERATOR = setting("LOADTEST_GENERATOR", "0", (v) => Number.isInteger(v) && v >= 0 && v < GENERATORS, `a whole number from 0 to ${GENERATORS - 1}`);
 const SCENARIO = __ENV.SCENARIO || "idle";
-// A long-poll's `wait`; the hub clamps it to 55 (deps.WAIT_MAX). Shorter only for a local try.
-const WAIT = Math.min(55, Number(__ENV.LOADTEST_WAIT || "55"));
+// A long-poll's `wait`, whole seconds (the hub refuses anything else, deps.py); the hub clamps it
+// to 55 (deps.WAIT_MAX), and so does this. Shorter only for a local try.
+const WAIT = Math.min(55, setting("LOADTEST_WAIT", "55", whole, "a positive whole number of seconds"));
 // The ramp of the waits and the hold after it, in minutes; writes and reads run in the hold.
-const RAMP_SECONDS = Math.round(Number(__ENV.LOADTEST_RAMP_MINUTES || "10") * 60);
-const HOLD_SECONDS = Math.round(Number(__ENV.LOADTEST_HOLD_MINUTES || "20") * 60);
+const RAMP_SECONDS = Math.round(setting("LOADTEST_RAMP_MINUTES", "10", atLeastASecond, "a number of minutes of at least a second") * 60);
+const HOLD_SECONDS = Math.round(setting("LOADTEST_HOLD_MINUTES", "20", atLeastASecond, "a number of minutes of at least a second") * 60);
 // Reads one credential may make per minute (MAITY_MAX_READS_PER_MINUTE, 1000 by default).
-const READ_LIMIT = Number(__ENV.LOADTEST_READ_LIMIT || "1000");
+const READ_LIMIT = setting("LOADTEST_READ_LIMIT", "1000", positive, "a positive number");
 
 // The assumed peak (cac80c88), before SCALE and the share of this generator.
 const EVENT_WAITS = 40000;
@@ -52,17 +65,27 @@ const serverErrors = new Counter("server_errors"); // every 5xx, of any request
 const rateLimited = new Counter("rate_limited"); // every 429
 const superseded = new Counter("superseded_waits"); // a wait another of its key ended
 
-// Counts a 5xx and a 429 of every answer; after a 429 sleeps its Retry-After, so that a refused
-// credential does not read again at once. True when the answer is the one expected.
-function checked(answer, expected) {
+// Counts a 5xx, a 429 the request did not expect and every other answer it did not expect. True
+// when the answer is one of `expected`.
+function counted(answer, ...expected) {
   if (answer.status >= 500) serverErrors.add(1);
-  if (answer.status === 429) {
-    rateLimited.add(1);
-    sleep(Number(answer.headers["Retry-After"]) || 1);
-  }
-  if (answer.status === expected) return true;
+  if (answer.status === 429 && !expected.includes(429)) rateLimited.add(1);
+  if (expected.includes(answer.status)) return true;
   unexpected.add(1);
   return false;
+}
+
+// `counted` for the waits, writes and reads, and a 429 ends the whole run. A credential is used by
+// several VUs at once (its waits, the readers, the writers), and k6 VUs share no memory, so no
+// VU can hold the others back for a Retry-After: one sleeping would leave the rest sending on the
+// refused credential. A run that reaches a limit measures the limit, not the hub, and fails its
+// rate_limited threshold anyway, so it stops at once.
+function checked(answer, expected) {
+  const ok = counted(answer, expected);
+  if (answer.status === 429) {
+    exec.test.abort(`429 on ${answer.url}: a credential reached a limit of the hub; seed more humans`);
+  }
+  return ok;
 }
 
 const hash = {
@@ -105,15 +128,32 @@ const held = { timeout: `${WAIT + 30}s`, tags: { held: "yes" } };
 const PLANNED_WAITS = Math.ceil((EVENT_WAITS + BELL_WAITS) * SCALE / GENERATORS);
 const WAITS = Math.min(PLANNED_WAITS, 3 * seeded.length);
 const HUMANS_WAITING = Math.min(seeded.length, Math.floor((WAITS + 1) / 3)); // with a place-1 wait
-if (HUMANS_WAITING === 0) throw new Error("no human waits: seed more accounts or raise LOADTEST_SCALE");
+const WAITING = SCENARIO !== "limits"; // the one scenario without waits, on the first human
+if (seeded.length === 0) throw new Error("no human seeded for this generator: seed more accounts");
+if (WAITING && HUMANS_WAITING === 0) throw new Error("no human waits: seed more accounts or raise LOADTEST_SCALE");
 const PER_WAIT = WAITS / (EVENT_WAITS + BELL_WAITS);
 const eventsPath = (h) => `/api/v1/projects/${h.owner}/${h.slug}/events`;
 const pod = (n) => PODS[n % PODS.length];
 
+// The body of a wait's 200, or null after any other answer, counted. A 200 that is not a JSON
+// object (from a proxy, say) is unexpected too, and must not throw: a waiter that threw would end
+// its iteration, and the next one would take a place, and so a key, that another wait holds.
+function answered(answer) {
+  if (!checked(answer, 200)) return null;
+  try {
+    const value = answer.json();
+    if (value !== null && typeof value === "object") return value;
+  } catch (_) {
+    // counted below
+  }
+  unexpected.add(1);
+  return null;
+}
+
 function latestCursor(account, h, target) {
   for (;;) {
-    const answer = signed(account, "GET", target, eventsPath(h), [["after", "latest"]], null).send();
-    if (checked(answer, 200)) return answer.json("cursor");
+    const answer = answered(signed(account, "GET", target, eventsPath(h), [["after", "latest"]], null).send());
+    if (answer) return answer.cursor;
     sleep(1); // never from 0: that would read the project's whole history
   }
 }
@@ -132,18 +172,18 @@ function eventWait(index, which) {
   const target = pod(index);
   let cursor = latestCursor(account, h, target);
   for (;;) {
-    const answer = signed(account, "GET", target, eventsPath(h), [["after", String(cursor)], ["wait", String(WAIT)]], null, held).send();
-    if (!checked(answer, 200)) {
+    const answer = answered(signed(account, "GET", target, eventsPath(h), [["after", String(cursor)], ["wait", String(WAIT)]], null, held).send());
+    if (!answer) {
       sleep(1);
       continue;
     }
-    if (answer.json("superseded")) {
+    if (answer.superseded) {
       superseded.add(1);
       sleep(WAIT); // not at once: the other wait would be superseded in turn
       continue;
     }
-    cursor = answer.json("cursor");
-    for (const item of answer.json("items") || []) {
+    cursor = answer.cursor;
+    for (const item of answer.items || []) {
       const sent = Number(String((item.payload || {}).body || "").split("sent:")[1]);
       if (sent && addressed) wakeUp.add(Date.now() - sent);
     }
@@ -156,22 +196,22 @@ function bellWait(index) {
   const params = { headers: { Cookie: `maity_session=${h.session}` } };
   let after = null;
   while (after === null) {
-    const first = http.get(`${target}/api/v1/me/notifications?limit=0`, params);
-    if (checked(first, 200)) after = first.json("next_after");
+    const first = answered(http.get(`${target}/api/v1/me/notifications?limit=0`, params));
+    if (first) after = first.next_after;
     else sleep(1);
   }
   for (;;) {
-    const answer = http.get(`${target}/api/v1/me/notifications?limit=50&after=${encodeURIComponent(after)}&wait=${WAIT}`, { ...params, ...held });
-    if (!checked(answer, 200)) {
+    const answer = answered(http.get(`${target}/api/v1/me/notifications?limit=50&after=${encodeURIComponent(after)}&wait=${WAIT}`, { ...params, ...held }));
+    if (!answer) {
       sleep(1);
       continue;
     }
-    if (answer.json("superseded")) {
+    if (answer.superseded) {
       superseded.add(1);
       sleep(WAIT);
       continue;
     }
-    after = answer.json("next_after") || after;
+    after = answer.next_after || after;
   }
 }
 
@@ -200,6 +240,7 @@ export function logins() {
     headers: { "Content-Type": "application/json" },
     responseCallback: http.expectedStatuses(401, 429),
   });
+  counted(answer, 401, 429);
   if (answer.status === 401) loginsAccepted.add(1); // past the limit, at the password
 }
 
@@ -208,7 +249,7 @@ export function logins() {
 export function replay() {
   const h = seeded[0];
   const first = signed(h.agents[0], "GET", PODS[0], eventsPath(h), [["after", "latest"]], null);
-  if (first.send().status !== 200) throw new Error("the request to replay was refused");
+  if (!counted(first.send(), 200)) throw new Error("the request to replay was refused");
   const end = Date.now() + 280 * 1000; // inside the timestamp's window of 300 s
   while (Date.now() < end) {
     for (const target of PODS) {
@@ -216,7 +257,8 @@ export function replay() {
         headers: first.headers,
         responseCallback: http.expectedStatuses(401),
       });
-      if (again.status === 200) replayAccepted.add(1);
+      if (again.status === 200) replayAccepted.add(1); // counted there, not twice
+      else counted(again, 401);
     }
     sleep(5);
   }
@@ -251,11 +293,12 @@ const RATES = {
 if (!RATES[SCENARIO]) throw new Error(`no scenario ${SCENARIO}`);
 const { writes: WRITES, reads: READS } = RATES[SCENARIO];
 
-// Reads per minute of the busiest credential, the first agent's: its share of the reads, its
-// event wait's re-polls and one more for each write that wakes it. Near the hub's limit the run
-// would measure 429s, not the hub.
+// Reads per minute of a credential, at most: the first agent reads and the second is woken by
+// each write (the hub wakes no sender), each beside its own event wait's re-polls. Both shares
+// summed for one credential, a bound above either. Near the hub's limit the run would measure
+// 429s, not the hub. `limits` holds no waits and reads nothing of it.
 const CREDENTIAL_READS = Math.ceil(((READS + WRITES) * 60) / HUMANS_WAITING + 60 / WAIT);
-if (CREDENTIAL_READS > READ_LIMIT / 2) {
+if (WAITING && CREDENTIAL_READS > READ_LIMIT / 2) {
   throw new Error(
     `about ${CREDENTIAL_READS} reads a minute per credential, over half of LOADTEST_READ_LIMIT=${READ_LIMIT}: seed more humans`,
   );
@@ -273,8 +316,9 @@ const SCENARIOS = {
 
 // The thresholds cac80c88 fixes before the run, for 100 % on 4 pods. The rest of its targets are
 // read on the server (README.md).
-// Every scenario with waits also counts 5xx, 429s and superseded waits, which the summary then
-// lists; a held wait answers by its `wait` at the latest.
+// Every scenario with waits fails on any 5xx, 429, unexpected answer or superseded wait; a held
+// wait answers by its `wait` at the latest. `limits` counts its 5xx and unexpected answers too,
+// for the summary, without failing on them: the database restarts during it.
 const ANSWERS = {
   unexpected_answers: ["count==0"],
   server_errors: ["count==0"],
@@ -307,5 +351,7 @@ export const options = {
 // What this generator holds, so that the run's numbers can be read against it: once, in the
 // first init (every VU runs the init code again, with its own number).
 if (__VU === 0) console.log(
-  `scenario=${SCENARIO} humans=${seeded.length} waits=${WAITS} (planned ${PLANNED_WAITS}) writes/s=${WRITES} reads/s=${READS} reads/min per credential≈${CREDENTIAL_READS}`,
+  WAITING
+    ? `scenario=${SCENARIO} humans=${seeded.length} waits=${WAITS} (planned ${PLANNED_WAITS}) writes/s=${WRITES} reads/s=${READS} reads/min per credential≈${CREDENTIAL_READS}`
+    : `scenario=${SCENARIO} humans=${seeded.length}, of which the first logs in and replays`,
 );
