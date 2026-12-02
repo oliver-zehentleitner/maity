@@ -751,8 +751,53 @@ class Retry(unittest.TestCase):
                 self.assertIs(result, error)
                 self.assertEqual((calls, slept, out), (1, [], ""))
 
+    def test_a_connection_closed_or_reset_before_the_answer_then_an_answer_passes(self):
+        """urllib does not wrap these in URLError: they come from reading the response."""
+        import http.client
+
+        for error in (
+            http.client.RemoteDisconnected("Remote end closed connection without response"),
+            ConnectionResetError(104, "Connection reset by peer"),
+            http.client.IncompleteRead(b'{"jo', 8),
+        ):
+            with self.subTest(error=type(error).__name__):
+                result, calls, slept, out = self.get([error, answer({"jobs": []})])
+                self.assertEqual(result, {"jobs": []})
+                self.assertEqual((calls, slept), (2, [10]))
+                self.assertIn("attempt 1 of 5; next in 10s", out)
+
+    @staticmethod
+    def response(raw):
+        """http.client's own parser over raw bytes from the server, status line read."""
+        import http.client
+
+        class Sock:
+            def makefile(self, mode):
+                return io.BytesIO(raw)
+
+        resp = http.client.HTTPResponse(Sock())
+        resp.begin()
+        return resp
+
+    def test_the_real_parser_on_a_closed_or_cut_short_response_is_retried(self):
+        """The errors as http.client raises them, not as a test builds them."""
+        cut = b'HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n{"jobs"'
+        for raw in (b"", cut):
+            with self.subTest(raw=raw):
+                effects = iter([lambda: self.response(raw), lambda: answer({"jobs": []})])
+                result, calls, slept, _ = self.get(lambda *a, **k: next(effects)())
+                self.assertEqual(result, {"jobs": []})
+                self.assertEqual((calls, slept), (2, [10]))
+
     def test_a_body_that_is_not_json_is_not_retried(self):
         result, calls, slept, _ = self.get([io.BytesIO(b"<html>"), answer({})])
+        self.assertIsInstance(result, ValueError)
+        self.assertEqual((calls, slept), (1, []))
+
+    def test_a_whole_body_that_is_not_json_is_not_retried_through_the_real_parser(self):
+        raw = b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n<html>"
+        effects = iter([lambda: self.response(raw), lambda: answer({})])
+        result, calls, slept, _ = self.get(lambda *a, **k: next(effects)())
         self.assertIsInstance(result, ValueError)
         self.assertEqual((calls, slept), (1, []))
 

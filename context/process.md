@@ -552,8 +552,9 @@ commit in its title (`hub-mariadb hand <sha>`, or `hand head`): its
 head_sha is the head of the ref it ran on, not the `sha` it tested, and
 the title is the only place the run list carries it.
 
-A request GitHub's API does not answer, a 5xx, no connection or a
-timeout, is tried again before it stops the gate: 5 attempts, with 10,
+A request GitHub's API does not answer, a 5xx, no connection, a
+timeout, a connection closed or reset before the answer or a body cut
+short, is tried again before it stops the gate: 5 attempts, with 10,
 20, 30 and 60 seconds between them (2 minutes of waiting), each retry a
 `retry:` line in the log. When the last one fails too, the gate stops
 as before, exit 1, with an `::error::` line naming the request, the last

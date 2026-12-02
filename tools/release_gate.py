@@ -33,14 +33,16 @@ While the ci run, or a hub-mariadb run, is still queued or running, it waits
 matching MariaDB run still going is waited for even when an older one is
 green. Anything missing, red or impossible to compare stops the release with
 a message naming what to do. A request GitHub does not answer (a 5xx, no
-connection, a timeout) is tried again, 5 attempts over 2 minutes (RETRY_DELAYS),
-before it stops the gate; a 4xx stops it at once.
+connection, a timeout, a connection closed or reset before the answer, a body
+cut short) is tried again, 5 attempts over 2 minutes (RETRY_DELAYS), before it
+stops the gate; a 4xx stops it at once.
 Standard library only; the token is the job's own, read-only.
 """
 
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
@@ -92,16 +94,27 @@ class State:
 
 
 # Seconds to wait before each retry of a GET that GitHub did not answer (a 5xx, no
-# connection, a timeout): 5 attempts, 2 minutes of waiting in all. A 4xx is an answer
-# and is never retried; neither is a body that is not JSON.
+# connection, a timeout, a connection closed or reset before the answer, a body cut
+# short): 5 attempts, 2 minutes of waiting in all. A 4xx is an answer and is never
+# retried; neither is a body that is not JSON.
 RETRY_DELAYS = (10, 20, 30, 60)
 
 
 def transient(error: Exception) -> bool:
-    """Whether error is GitHub not answering, which a later attempt may get past."""
+    """Whether error is GitHub not answering, which a later attempt may get past.
+
+    urllib wraps a failure to connect in URLError, but not one after the request is
+    sent: a peer that closes before the status line raises http.client's
+    RemoteDisconnected (a ConnectionResetError), a reset raises ConnectionResetError,
+    and a body shorter than its Content-Length raises IncompleteRead from json.load.
+    A body that is whole but not JSON is a ValueError and stays an answer.
+    """
     if isinstance(error, urllib.error.HTTPError):
         return error.code >= 500
-    return isinstance(error, (urllib.error.URLError, TimeoutError))
+    return isinstance(
+        error,
+        (urllib.error.URLError, TimeoutError, ConnectionError, http.client.IncompleteRead),
+    )
 
 
 class Api:
