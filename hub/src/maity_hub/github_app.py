@@ -293,7 +293,9 @@ def parse(env: dict[str, str]) -> GitHubApp | None:
         raise AppConfigError(
             "the GitHub App needs all five settings or none; missing: " + ", ".join(missing)
         )
-    if SLUG.fullmatch(values["MAITY_FORGE_GITHUB_APP_SLUG"]) is None:
+    # The raw value, not the stripped one: a slug padded with spaces or ending in a newline
+    # is no slug either (A3107); a value of whitespace only already counts as missing above.
+    if SLUG.fullmatch(env["MAITY_FORGE_GITHUB_APP_SLUG"]) is None:
         raise AppConfigError(
             "MAITY_FORGE_GITHUB_APP_SLUG is no GitHub App slug (lower-case letters, digits and -)"
         )

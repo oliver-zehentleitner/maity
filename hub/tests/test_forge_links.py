@@ -73,12 +73,19 @@ def test_a_key_that_is_no_rsa_key_stops_the_hub() -> None:
         github_app.parse({**ENV, "MAITY_FORGE_GITHUB_APP_PRIVATE_KEY": "not a key"})
 
 
+APP_URL = "https://github.com/apps/maity-test"
 NO_SLUGS = (
     "apps/maity-test",
     "github.com:maity-test",
     "Maity-Test",
     "maity test",
-    "https://github.com/apps/maity-test",
+    APP_URL,
+    " maity-test",
+    "maity-test ",
+    "maity-test\n",
+    "maity-test\t",
+    "-maity",
+    "mai\nty",
 )
 
 
@@ -96,8 +103,19 @@ def test_a_slug_with_digits_is_one() -> None:
 
 def test_a_slug_that_is_no_slug_stops_the_hub() -> None:
     with pytest.raises(ConfigError, match="MAITY_FORGE_GITHUB_APP_SLUG") as raised:
-        Settings.from_env({**ENV, "MAITY_FORGE_GITHUB_APP_SLUG": NO_SLUGS[-1]})
-    assert NO_SLUGS[-1] not in str(raised.value)
+        Settings.from_env({**ENV, "MAITY_FORGE_GITHUB_APP_SLUG": APP_URL})
+    assert APP_URL not in str(raised.value)
+
+
+def test_a_padded_slug_stops_the_hub() -> None:
+    with pytest.raises(ConfigError, match="MAITY_FORGE_GITHUB_APP_SLUG") as raised:
+        Settings.from_env({**ENV, "MAITY_FORGE_GITHUB_APP_SLUG": " maity-test\n"})
+    assert "maity-test" not in str(raised.value)
+
+
+def test_a_slug_of_whitespace_only_is_missing() -> None:
+    with pytest.raises(github_app.AppConfigError, match="missing: MAITY_FORGE_GITHUB_APP_SLUG"):
+        github_app.parse({**ENV, "MAITY_FORGE_GITHUB_APP_SLUG": " \n"})
 
 
 def test_neither_key_nor_secret_is_in_a_repr() -> None:
