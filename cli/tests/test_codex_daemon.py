@@ -20,6 +20,7 @@ import pytest
 from maity_runner import capabilities, codexd, config, supervisor, workspace
 from maity_runner.asuser import AsUser
 from test_supervisor import (
+    HEALTH,
     SESSION,
     Clock,
     FakeTmux,
@@ -132,6 +133,38 @@ def test_a_start_in_the_holder_also_stops_the_daemon_left_in_the_former_layouts_
         f"launch|{home}",
     ]
     assert logs.count("plc-0003: no codex-home yet, so no Codex app-server daemon to stop") == 1
+
+
+def test_the_former_home_check_is_asked_again_by_the_next_runner_process(
+    world: Any, tmp_path: Path
+) -> None:
+    """The once-per-process mark is not part of the saved records (A3094): a runner that saved
+    after its first start and comes back over the same state asks again, so a check that found
+    nothing, failed or was skipped is retried after a restart of the runner."""
+    sup, backend, reports, clock, logs = world
+    started(world)  # the former home is not there yet: asked, nothing stopped
+    assert "plc-0003" in sup.former_codexd_checked
+    sup.save()
+    old = workspaces(sup) / "maity" / ".scratch" / "plc-0003" / "codex-home"
+    old.mkdir(parents=True)
+    again = supervisor.Supervisor(
+        sup.cfg, backend, reports, logs.append, sup.probes, now=clock, rand=lambda: 0.5
+    )
+    again.load()
+    assert again.former_codexd_checked == set()
+    backend.exit(SESSION, 0)
+    again.update([placement(mode="interactive", harness="codex", health=HEALTH)])
+    again.tick()
+    clock.now += 600
+    settle(again)
+    assert SESSION in backend.live and len(backend.started) == 2, again.records
+    home = codex_home(sup)
+    calls = (tmp_path / "calls.log").read_text().splitlines()
+    assert calls[-3:] == [
+        f"app-server daemon stop|{home}",
+        f"app-server daemon stop|{old}",
+        f"launch|{home}",
+    ]
 
 
 def test_a_former_layout_home_that_is_not_there_says_nothing(world: Any, tmp_path: Path) -> None:

@@ -374,10 +374,6 @@ class Record:
     # holder. A Claude Code session not started in the holder does not deny it
     # (_note_former_layout).
     scratch_layout: str | None = None
-    # Whether a start in the holder already stopped the Codex daemon left in this placement's
-    # former-layout home, in this runner process (tsk-51ee14fexd7f): such a daemon dates from
-    # before the move, so once per process is enough, and a hung host costs that check once.
-    former_codexd_checked: bool = False
     # Codex's folder prompt at an interactive start: None while looked for, else `answered`,
     # `left` (a prompt the runner does not answer, until it is gone) or `none` (not seen in
     # time, or gone).
@@ -496,6 +492,12 @@ class Supervisor:
     # target name -> the running Claude Code placements last logged as still on the former
     # scratch layout there (`_note_former_layout`), so the line is written once per change.
     former_noted: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # The placements whose start in the holder already asked for the Codex daemon left in their
+    # former-layout home, in this runner process (tsk-51ee14fexd7f): such a daemon dates from
+    # before the move, so once per process is enough, and a hung host costs that check once.
+    # Kept here, never in the saved Record: a check that failed is asked again by the next
+    # runner process (A3094).
+    former_codexd_checked: set[str] = field(default_factory=set)
     # Targets whose scratch layout could not be told, each logged once with its cause until an
     # answer comes (_host_layout; review A2069).
     layout_unknown: set[str] = field(default_factory=set)
@@ -2355,9 +2357,9 @@ class Supervisor:
             # that keeps running never closes (tsk-51ee14fexd7f). The first start in the holder
             # in this runner process stops it too; that home is usually gone, which says nothing.
             if (harness.id == "codex" and scratch_layout(scratch) == "holder"
-                    and not rec.former_codexd_checked):  # fmt: skip
+                    and p["id"] not in self.former_codexd_checked):  # fmt: skip
                 with self.lock:
-                    rec.former_codexd_checked = True
+                    self.former_codexd_checked.add(p["id"])
                 old = workspace.scratch_of(target.workspaces, p["project_id"], p["id"],
                                            target.host, former=True)  # fmt: skip
                 self._stop_codex_daemon(p, harness, target, old, view, quiet_absent=True)

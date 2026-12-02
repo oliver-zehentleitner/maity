@@ -875,7 +875,9 @@ nte-3bz7rja78wnt on tsk-n6sajs3gyh8h). So the first start in the holder in
 a runner process also stops the daemon in the former home, the same stop,
 quiet when that home is not there (the usual case). Later starts in that
 process do not ask again: such a daemon dates from before the move, and a
-host whose check hangs costs that deadline once.
+host whose check hangs costs that deadline once. The mark lives on the
+supervisor, not in the saved records, so the next runner process asks
+again after a check that failed or was skipped (review A3094).
 
 **Reason:** Codex 0.171 runs its turns in a managed daemon per `CODEX_HOME` that it
 detaches from the TUI's process group. The runner ends a session with a
