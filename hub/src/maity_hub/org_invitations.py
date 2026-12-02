@@ -148,7 +148,8 @@ def create(
     if invitee is not None:
         from maity_hub import invitations
 
-        # One count with the projects' invitations by handle (§3.4). Over it the inviter
+        # One count of the person's open invitations, shared with the projects' invitations
+        # by handle (§3.4); this one counts while it is open. Over it the inviter
         # gets the same answer and no request is filed: a 429 here would tell an active
         # person from every other name, which the answer never does (§6.26).
         if invitations.invitee_wait(conn, invitee) is not None:

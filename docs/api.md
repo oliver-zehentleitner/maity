@@ -5899,13 +5899,20 @@ announces every join.
 (`rate_limited`; every request that passes the body's checks and the
 caller's authority counts, before the handle is looked at, so a refused
 handle costs one too; a body refused by those checks, `with_address`
-included, does not), ten invitations to one person in 24 hours across
-the instance (`rate_limited` with `Retry-After`), and the `GET /invitations/{token}` and accept calls
-under the join exchange's per-source limit. The ten are one count for a
-project's invitations by handle and an organisation's invitations whose
-request went to that person (§6.26): a person invited by organisations
-up to the count gets no invitation by handle until the oldest of them
-is 24 hours old, and the other way round. Only a project's inviter
+included, does not), at most ten open invitations to one person across
+the instance (`rate_limited`, with `Retry-After` the seconds until the
+first of them expires, but at most 24 hours: an accept, a decline or a
+revocation can free a place sooner, so a client asks again a day later at
+most), and the `GET /invitations/{token}` and accept calls
+under the join exchange's per-source limit. An invitation counts only
+while it is open: once it is accepted, declined, revoked, voided or
+expired it no longer counts, whoever issued it and however it closed.
+The ten are one count for a project's invitations by handle and an
+organisation's invitations whose request went to that person (§6.26): a
+person holding ten open invitations from organisations gets no
+invitation by handle until one of them closes, and the other way round.
+The invited person sees each open one in their inbox and can free its
+place by declining it. Only a project's inviter
 hears of the count; an organisation's inviter gets the same `202` over
 it, and no request is filed (§6.26). An unknown, used, expired
 or revoked token is one uniform `not_found` on the page and on accept,
@@ -14835,7 +14842,7 @@ be invited, so the call tells nobody who has an account: for a handle
 that names no approved, active human — nobody, an organisation, a
 pending, suspended or deleted account — no request is filed, and the
 invitation stays open until it expires. The same holds for a person who
-already has ten invitations of the last 24 hours, the one count shared
+already has ten open invitations, the one count shared
 with the projects' invitations by handle (§3.4, "Limits and secrecy"):
 the inviter gets the same `202`, no request is filed, and nothing tells
 them why, since a `429` here would tell an active person from every
