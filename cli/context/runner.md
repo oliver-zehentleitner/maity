@@ -867,6 +867,23 @@ A stop that fails, does not answer or is skipped leaves the
 old daemon running, so the new session may still reach it and fail as it
 did before this change; the next start tries again.
 
+A placement that started in the former per-project scratch layout and kept
+running through the move into the holder left that home's daemon running:
+only a close stopped the former home, and such a placement never closed.
+Ops found one such placement's former home on a host on 2026-12-01 with
+its three Codex processes still running (`pid-update-loop`, `app-server`,
+`code-mode-host`; tsk-51ee14fexd7f, note nte-3bz7rja78wnt on
+tsk-n6sajs3gyh8h). So the first start in the holder in a runner process
+also stops the daemon in the former home on that target, the same stop,
+quiet when that home is not there (the usual case); its other lines say
+`former-layout home:`. Later starts in that process on that target do not
+ask again: such a daemon dates from before the move, and a host whose
+check hangs costs that deadline once. The mark is per placement, target and
+workspaces root, since a placement that moves to another ssh host has that
+host's former home to check (review A3095). It lives on the supervisor, not in the saved
+records, so the next runner process asks again after a check that failed
+or was skipped (review A3094), and it goes with the placement's record.
+
 **Reason:** Codex 0.171 runs its turns in a managed daemon per `CODEX_HOME` that it
 detaches from the TUI's process group. The runner ends a session with a
 SIGTERM to the pane's process group (`Tmux.terminate`), so that TERM never

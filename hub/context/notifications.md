@@ -299,6 +299,68 @@ reads them.
   its own part; the list of kinds passed over fails safe for a kind nobody thought of.
 - Other alternatives were not weighed in this change.
 
+## A waiting claim request counts in its confirmer's inbox by the list's own rule, and its settlement answers a held call
+
+**Id:** 2e119c89-d60b-43a1-b53f-f25744bb5a0c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-ndmybdb2eeq7 and the lead's order of 2026-12-02 (count the waiting claim requests the human confirms into `counts.inbox` and `by_project`, the rule of `GET /claim-requests`; a settled request leaves the count at once), from a 0.1.0 report of a confirmer who saw no sign of an outsider's claim request; `docs/api.md` §18.1, §18.2, §6.5 "What waits for a confirmer"; `claim_requests.confirms_in`, `waiting_counts`, `_waiting`; `listing.counts`, `listing.stamp`; `routes/notifications.py` `moved`; `tests/test_claim_requests.py`, red without each part
+**See:** joins.md#who-confirms-is-asked-once-per-reader-the-filter-before-the-scope-and-read-by-two-routes — 6a31fae8-ca7f-483e-8b05-6afa3ba27924 — as of 2026-12-02
+**See:** notifications.md#a-held-long-poll-looks-past-the-moved-heads-before-it-derives-again — e98b2d42-4d1d-4cbe-89a8-4793db05205a — as of 2026-12-02
+**Revisit when:** §6.5 changes who confirms or what settles a request; the lapse comes to settle a request (it would then stop counting, and its decision would be the one count); the counts gain a key of their own for claim requests; agents come to read notifications
+
+A claim request of an outsider's agent counts in `counts.inbox` and in its project's
+`by_project` inbox while it waits and the human confirms it, read or not. The count is the
+length of `GET /claim-requests`: `confirms_in` is `confirming`'s rule over the memberships the
+bell already holds, and `waiting_counts` groups `_waiting`, the query `waiting_rows` pages, by
+project, one statement per chunk of projects. A lapsed request still waits and counts; its
+decision to `trust:admin` counts beside it for a member with trust `admin` as the open request
+it is.
+
+The stamp gains two parts: per human, the number of claim requests in its projects and how many
+of them wait. A filing moves the first, every settlement the second, so a held call derives
+again. The second part is who confirms them: the sorted ids of the projects where the human
+confirms now (`claim_requests.confirming_ids`, the rule `counts` asks through `confirms_in`).
+A promotion or demotion through the member `PATCH`, an isolation, and the coordinator
+substitute starting or ceasing to stand in change the count with no request moved; the last
+moves no row at all, since standing in follows the coordinator's presence. Without this part
+a held call promoted to admin held the old count to its deadline (review A3131; red in
+`tests/test_claim_requests.py` without it). A held call now also answers when its counts or `by_project` differ from its first
+answer's with no new item: before, it answered only on an item or a session record, and a
+confirm or decline, which makes no item of the confirmer, held the old count to the deadline.
+The rule is the counts', not the claim's: a read mark that lowers a count (a chat read in
+another tab) now answers a held call at that pass too, where it held to the deadline.
+
+**Reason:** the confirmer had no number anywhere: the bell item was counted in no count by
+§18.1, and the dashboard's pills and tab title read the counts. One rule for the list and the
+count keeps them from drifting, as the confirm route, `can_confirm` and the lists already share
+`confirmer_check`.
+
+The count and the early answer are the lead's order; the stamp's part in place of event heads
+is this change's reading of it, hence `inferred`.
+
+**Rejected alternatives:**
+- `claim_declined` and `task_claimed` among the stamp's heads (the order's wording): a confirm
+  writes `task_claimed`, one of `QUIET_KINDS`, so the look past the heads would pass over it
+  and the held call keep holding (read from the code; without the stamp's part the confirm
+  case of the test is red); taking it off
+  `QUIET_KINDS` would derive every held bell of the project on every agent's own claim, and the
+  mail pass, which stores the stamp, again as well.
+- Counting the bell items of kind `claim_requested`: an item counts until read, not while the
+  request waits, and the count would disagree with the list.
+- The inputs of who confirms in the stamp (each membership's trust, role and isolation, the
+  project's coordinator and substitute) in place of the computed set: it misses the substitute
+  standing in, which no row records, and has to follow every input the rule may gain, where the
+  computed set follows the rule itself. Its cost is the same two statements, plus the presence
+  read only in a project that names the human its substitute.
+- A web-only count (the dashboard adding the length of `GET /claim-requests`): one more call on
+  every counts read and on the long-poll, and a second source of the number.
+- Why §18.1 first said "counted in no `inbox` count" is unknown: the change that built the
+  item records no reason for it.
+- Leaving the lapse's decision out of the count beside its request: not decided here, open to
+  the lead.
+
 ## Deriving items reads each kind of lookup once per batch, not once per event
 
 **Id:** b4a7c2f0-e8c8-4e9d-a093-95f07b4eb411

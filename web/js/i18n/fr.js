@@ -1312,6 +1312,7 @@ window.MAITY_I18N["fr"] = {
   "error.credential_revoked": "Ces informations d'identification ont été révoquées.",
   "error.csrf_mismatch": "Votre session n'a pas pu être confirmée. Rechargez la page et réessayez.",
   "error.database_unavailable": "Le hub ne peut pas joindre sa base de données.",
+  "error.decoder_unavailable": "Le hub ne peut pas traiter d'images pour le moment.",
   "error.dependencies_open": "Cette carte a encore des dépendances ou des sous-tâches ouvertes.",
   "error.forbidden": "Vous n'avez pas les droits pour cela.",
   "error.forbidden.reason": "Vous n'avez pas les droits pour cela ({reason}).",

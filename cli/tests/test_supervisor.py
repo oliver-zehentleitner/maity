@@ -179,7 +179,7 @@ def _no_codex_daemon_stop(monkeypatch: pytest.MonkeyPatch) -> None:
     """No Codex start in this module runs the daemon stop: its probes name `/usr/bin/codex`,
     which no test may start (conftest's `codex_guard`). The stop's own behaviour is tested
     with a fake codex in test_codex_daemon.py, whose tests this fixture does not reach."""
-    monkeypatch.setattr(supervisor.Supervisor, "_stop_codex_daemon", lambda *args: None)
+    monkeypatch.setattr(supervisor.Supervisor, "_stop_codex_daemon", lambda *args, **kwargs: None)
 
 
 @pytest.fixture

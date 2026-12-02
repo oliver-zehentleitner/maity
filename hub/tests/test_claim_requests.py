@@ -658,6 +658,236 @@ def test_the_human_confirmers_get_one_inbox_item(
     assert not [i for i in theirs if (i.get("target") or {}).get("type") == "task"]
 
 
+# --- the count of what waits for a confirmer (§18.2, tsk-ndmybdb2eeq7) ------------------------
+
+
+def _counts(who: flow.Human) -> tuple[int, int]:
+    """`counts.inbox` and the project's `by_project` inbox (0 when the entry is left out)."""
+    got = who.get("/me/notifications", params={"limit": 0})
+    assert got.status_code == 200, got.text
+    body = got.json()
+    return body["counts"]["inbox"], body["by_project"].get("maintainer/maity", {}).get("inbox", 0)
+
+
+def _listed(who: flow.Human, path: str = "/claim-requests") -> int:
+    got = who.get(path, params={"limit": 50})
+    assert got.status_code == 200, got.text
+    return len(got.json()["items"])
+
+
+def _due(engine: Engine, request_id: str) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.claim_request)
+            .where(t.claim_request.c.id == request_id)
+            .values(lapses_at=clock.now() - timedelta(minutes=1))
+        )
+
+
+def test_a_waiting_request_counts_in_the_confirmers_inbox_until_it_settles(
+    agent: flow.Agent, owner: flow.Human, migrated: Engine
+) -> None:
+    """0 before, 1 while it waits, 0 after a confirm, a decline and the sweep's decline, each on
+    a card of its own; in `counts.inbox` and in the project's `by_project` entry alike."""
+    assert _counts(owner) == (0, 0)
+    confirmed, declined, swept = _card(owner, "One"), _card(owner, "Two"), _card(owner, "Three")
+    for card, settle in (
+        (confirmed, "confirm"),
+        (declined, "decline"),
+        (swept, "sweep"),
+    ):
+        request = _requested(agent, card)
+        assert _counts(owner) == (1, 1), settle
+        if settle == "sweep":
+            with migrated.begin() as conn:  # the card left `open` past the PATCH's settlement
+                conn.execute(update(t.card).where(t.card.c.id == card).values(status="cancelled"))
+            claim_requests.sweep(migrated)
+            assert _row(migrated, request["id"]).status == "declined"
+        else:
+            done = owner.post(f"{TASKS}/{card}/claim/{settle}", {"request_id": request["id"]})
+            assert done.status_code == 200, done.text
+        assert _counts(owner) == (0, 0), settle
+
+
+def test_a_lapsed_request_still_waits_and_counts_beside_its_decision(
+    agent: flow.Agent, owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The lapse settles nothing (§6.5, "The lapse"): the request stays listed and counted, and
+    its decision to `trust:admin` is an open request of §7, counted as every one is: for a
+    member with trust `admin`, whom `trust:admin` names, not for the owner (§8.2)."""
+    admin = _human(make_client, migrated, "deputy", "admin")
+    card = _card(owner)
+    request = _requested(agent, card)
+    _due(migrated, request["id"])
+    claim_requests.sweep(migrated)
+    assert _row(migrated, request["id"]).lapse_request_id is not None
+    for who in (owner, admin):
+        assert _listed(who) == 1
+    assert _counts(owner) == (1, 1)
+    assert _counts(admin) == (2, 2)  # the waiting request and its open decision
+    done = owner.post(f"{TASKS}/{card}/claim/decline", {"request_id": request["id"]})
+    assert done.status_code == 200, done.text
+    for who in (owner, admin):
+        assert _counts(who) == (0, 0)  # the decline withdraws the decision as well
+
+
+def test_who_confirms_nothing_counts_nothing(
+    agent: flow.Agent,
+    owner: flow.Human,
+    outsider: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+) -> None:
+    """A member who confirms nothing, the requesting agent's owner (an admin here, yet never a
+    confirmer of its own agent) and the agent itself count nothing; the confirmer counts it."""
+    member = _human(make_client, migrated, "plain", "member")
+    factory.membership(
+        migrated, _project_id(migrated), "coder", trust="admin", human_id=outsider.id
+    )
+    _requested(agent, _card(owner))
+    assert _counts(owner) == (1, 1)
+    for who in (member, outsider):
+        assert _counts(who) == (0, 0)
+        assert _listed(who) == 0
+    refused = agent.get("/me/notifications")
+    assert refused.status_code == 403, refused.text  # notifications are for humans
+
+
+def test_the_count_is_the_length_of_the_list(
+    agent: flow.Agent, owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """For each reader, per project and across projects, the count is what the lists give."""
+    admin = _human(make_client, migrated, "deputy", "admin")
+    member = _human(make_client, migrated, "plain", "member")
+    for title in ("One", "Two"):
+        _requested(agent, _card(owner, title))
+    for who in (owner, admin, member):
+        total, project = _counts(who)
+        assert total == _listed(who)
+        assert project == _listed(who, f"{P}/claim-requests")
+    assert _counts(owner) == (2, 2)
+
+
+def _held(who: flow.Human) -> tuple[dict[str, Any], list[dict[str, Any]], Any]:
+    import threading
+
+    start = who.get("/me/notifications", params={"limit": 0}).json()
+    answers: list[dict[str, Any]] = []
+    waiter = threading.Thread(
+        target=lambda: answers.append(
+            who.get("/me/notifications", params={"after": start["next_after"], "wait": 10}).json()
+        )
+    )
+    waiter.start()
+    return start, answers, waiter
+
+
+@pytest.mark.parametrize("settle", ["filed", "confirm", "decline"])
+def test_a_held_read_returns_when_a_request_is_filed_or_settled(
+    settle: str,
+    agent: flow.Agent,
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+) -> None:
+    """A held `GET /me/notifications?wait` answers at once: on `claim_requested` with its item
+    and the count of 1, on the confirm's `task_claimed` and on `claim_declined` with no item
+    and the count of 0 (§18.2), not at its deadline."""
+    import time
+
+    card = _card(owner)
+    admin = _human(make_client, migrated, "deputy", "admin")
+    request = _requested(agent, card) if settle != "filed" else None
+    start, answers, waiter = _held(owner)
+    begun = time.monotonic()
+    time.sleep(0.6)
+    if request is None:
+        _requested(agent, card)
+    else:
+        done = admin.post(f"{TASKS}/{card}/claim/{settle}", {"request_id": request["id"]})
+        assert done.status_code == 200, done.text
+    waiter.join(timeout=15)
+    assert answers, "the held read did not answer"
+    assert time.monotonic() - begun < 8, "it answered at its deadline, not on the change"
+    got = answers[0]
+    if request is None:
+        assert [i["target"] for i in got["items"]] == [{"type": "task", "id": card}]
+        assert (start["counts"]["inbox"], got["counts"]["inbox"]) == (0, 1)
+    else:
+        assert got["items"] == []
+        assert (start["counts"]["inbox"], got["counts"]["inbox"]) == (1, 0)
+        assert "maintainer/maity" not in got["by_project"]
+
+
+def _held_through(who: flow.Human, change: Any) -> tuple[tuple[int, int], tuple[int, int]]:
+    """`(inbox, project inbox)` before a held read, and in its answer once `change` ran: the
+    answer is the change's, with no item, well before its deadline of 10 seconds (§18.2)."""
+    import time
+
+    start, answers, waiter = _held(who)
+    begun = time.monotonic()
+    time.sleep(0.6)
+    change()
+    waiter.join(timeout=15)
+    assert answers, "the held read did not answer"
+    assert time.monotonic() - begun < 5, "it answered at its deadline, not on the change"
+    got = answers[0]
+    assert got["items"] == []
+
+    def pair(body: dict[str, Any]) -> tuple[int, int]:
+        project = body["by_project"].get("maintainer/maity", {}).get("inbox", 0)
+        return body["counts"]["inbox"], project
+
+    return pair(start), pair(got)
+
+
+@pytest.mark.parametrize("trust", ["admin", "member"])
+def test_a_held_read_returns_when_the_readers_trust_makes_or_unmakes_a_confirmer(
+    trust: str, agent: flow.Agent, owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """Review A3131: a member promoted to admin while its held read waits confirms the waiting
+    request from then on, an admin demoted no longer does; the held read answers with the new
+    count at once, though no claim request and no item moved."""
+    reader = _human(make_client, migrated, "deputy", "member" if trust == "admin" else "admin")
+    _requested(agent, _card(owner))
+
+    def change() -> None:
+        done = owner.patch(f"{P}/members/{reader.id}", {"trust": trust})
+        assert done.status_code == 200, done.text
+
+    before, after = _held_through(reader, change)
+    assert (before, after) == (((0, 0), (1, 1)) if trust == "admin" else ((1, 1), (0, 0)))
+
+
+def test_a_held_read_returns_when_the_substitute_starts_to_stand_in(
+    agent: flow.Agent,
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The seat (§6.5, "Who confirms"): a member named the coordinator's substitute confirms
+    while it stands in, which follows the coordinator's presence and moves no row of the
+    human's; the held read answers when it starts, with the count of 1."""
+    from maity_hub import availability
+
+    reader = _human(make_client, migrated, "deputy", "member")
+    project_id = _project_id(migrated)
+    with migrated.begin() as conn:  # a human substitute: the policy PATCH names agents alone
+        conn.execute(
+            update(t.project)
+            .where(t.project.c.id == project_id)
+            .values(coordinator_substitute=reader.id)
+        )
+    _requested(agent, _card(owner))
+    monkeypatch.setattr(availability, "substitute_stands_in", lambda conn, project: False)
+
+    def change() -> None:
+        monkeypatch.setattr(availability, "substitute_stands_in", lambda conn, project: True)
+
+    assert _held_through(reader, change) == ((0, 0), (1, 1))
+
+
 def test_the_outsiders_read_lists_holds_and_requests(
     agent: flow.Agent, owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:

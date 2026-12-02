@@ -10,10 +10,18 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, and_, func, insert, or_, select, update
+from sqlalchemy import Connection, and_, case, func, insert, or_, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 
-from maity_hub import clock, conversation_list, events, namespace, outside_chat, wakeups
+from maity_hub import (
+    claim_requests,
+    clock,
+    conversation_list,
+    events,
+    namespace,
+    outside_chat,
+    wakeups,
+)
 from maity_hub import tables as t
 from maity_hub.auth import sessions
 from maity_hub.inbox import open_requests
@@ -21,6 +29,7 @@ from maity_hub.notifications import items as derived
 from maity_hub.notifications import records
 from maity_hub.notifications.items import EVENT_KINDS, REQUEST_EVENTS, Item, Scope
 from maity_hub.notifications.positions import Position
+from maity_hub.scopes import OUTSIDE
 
 COUNTED = ("inbox", "chat", "mention")
 
@@ -29,7 +38,8 @@ COUNTED = ("inbox", "chat", "mention")
 
 
 def counts(conn: Connection, where: Scope, found: list[Item]) -> dict[str, Any]:
-    """§18.2: `inbox` from open requests and the open inbox records, `chat` from the
+    """§18.2: `inbox` from open requests, the waiting claim requests the human confirms and
+    the open inbox records, `chat` from the
     chats' own unread (`conversation_list.unread_chats`, the number of the chat list),
     `mention` and `security` from unread items; `total` is what asks for the human. The
     keys are exactly these five."""
@@ -45,13 +55,29 @@ def counts(conn: Connection, where: Scope, found: list[Item]) -> dict[str, Any]:
     for project_id, unread in outside_chat.unread_by_project(conn, where.human_id).items():
         entry = by_project.setdefault(project_id, {"member": False, **dict.fromkeys(COUNTED, 0)})
         entry["chat"] += unread
+    # The waiting claim requests the human confirms (§6.5, §18.1): the count of the list
+    # `GET /claim-requests` gives, by its own rule, one grouped count; a confirming project is
+    # one of these memberships.
+    confirmed = [project.id for project in claim_requests.confirms_in(conn, where.memberships)]
+    if confirmed:
+        for project_id, waiting in claim_requests.waiting_counts(
+            conn, confirmed, where.human_id
+        ).items():
+            by_project[project_id]["inbox"] += waiting
     loose = 0
-    for project_id, open_count in _open_personal(conn, where.human_id):
+    for project_id, open_count, outside_asks in _open_personal(conn, where.human_id):
         if project_id is None:  # an organisation's invitation: no project's count
             loose += open_count
             continue
         entry = by_project.setdefault(project_id, {"member": False, **dict.fromkeys(COUNTED, 0)})
-        entry["inbox"] += open_count
+        if entry["member"]:
+            entry["inbox"] += open_count
+            continue
+        # A project they are no member of: its entry counts what its dashed tab's Inbox lists, the
+        # asks of their agents there with trust `outside` (§7, "An outside asker"); the rest of its
+        # personal requests counts in `counts.inbox` alone, as one with no project does.
+        entry["inbox"] += int(outside_asks or 0)
+        loose += open_count - int(outside_asks or 0)
     for item in found:
         if item.read or item.kind != "mention" or item.project_id is None:
             continue
@@ -86,11 +112,29 @@ def counts(conn: Connection, where: Scope, found: list[Item]) -> dict[str, Any]:
 
 
 def _open_personal(conn: Connection, human_id: str) -> list[Any]:
-    """`(project_id, count)` of the human's open personal requests, counted in SQL."""
+    """`(project_id, count, outside_asks)` of the human's open personal requests, counted in
+    SQL: `outside_asks` the ones an agent of theirs with trust `outside` asked them in its own
+    name, the shape `inbox.outside_ask` reads (restated here: a change there is a change here)."""
     c = t.request.c
+    m = t.membership.c
+    outside_ask = and_(
+        m.trust == OUTSIDE,
+        m.active.is_(True),
+        c.filed_by.is_(None),
+        c.to_kind == "profile_owner",
+        c.to_profile == m.agent_id,
+        c.on_behalf_of.is_(None),
+        c.proposal.is_(None),
+        c.placement_id.is_(None),
+        c.org_id.is_(None),
+        c.takeover_id.is_(None),
+        c.claim_notice.is_(None),
+        c.claim_request_id.is_(None),
+    )
     return list(
         conn.execute(
-            select(c.project_id, func.count())
+            select(c.project_id, func.count(), func.sum(case((outside_ask, 1), else_=0)))
+            .select_from(t.request.outerjoin(t.membership, m.id == c.asked_by))
             .where(c.personal.is_(True), c.to_human == human_id, c.status == "open")
             .group_by(c.project_id)
         ).all()
@@ -123,9 +167,10 @@ QUIET_KINDS = frozenset(
 def stamp(conn: Connection, human_id: str) -> tuple[Any, ...]:
     """A few aggregate reads that change whenever a notifications answer could: the
     human's memberships, each project's highest `seq` among the kinds that make items,
-    the account records and their read marks, the event items' read marks and the
-    chats' marks. A held long-poll compares it before it derives everything again
-    (§18.2). A pending registration's
+    the account records and their read marks, the event items' read marks, the
+    chats' marks, the projects' claim requests and the projects where the human confirms
+    them. A held long-poll compares it before it
+    derives everything again (§18.2). A pending registration's
     decision moves no record and no event, and is not a new item: the counts take it at
     the next answer."""
     members = sorted(
@@ -173,12 +218,31 @@ def stamp(conn: Connection, human_id: str) -> tuple[Any, ...]:
         if readers
         else (0, None)
     )
+    # The claim requests of the human's projects, filed and still waiting: a filing moves the
+    # first, every settlement (a confirm's `task_claimed`, every `claim_declined`, the sweep's
+    # declines) the second, so `counts.inbox` drops at once (§18.2). A head of those kinds
+    # would move with every agent's own claim, a quiet kind (`QUIET_KINDS`).
+    c = t.claim_request.c
+    claims = (
+        conn.execute(
+            select(func.count(), func.count(c.pending)).where(c.project_id.in_(project_ids))
+        ).one()
+        if project_ids
+        else (0, 0)
+    )
+    # Who confirms them: the projects where the human confirms now, by the rule of the count
+    # (`claim_requests.confirming_ids`, the one `counts` asks through `confirms_in`). A promotion
+    # or demotion, an isolation, a seat taken or lost or a substitute standing in moves the
+    # count and no aggregate above; the seat's standing in moves no row at all (review A3131).
+    confirms = claim_requests.confirming_ids(conn, human_id) if project_ids else ()
     return (
         tuple(members),
         tuple(heads),
         tuple(records),
         tuple(reads),
         tuple(chats),
+        tuple(claims),
+        confirms,
     )
 
 

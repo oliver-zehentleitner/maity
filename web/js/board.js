@@ -1034,12 +1034,16 @@ window.Maity = window.Maity || {};
       const d = err.code === "conflict" && err.details ? err.details : null;
       return d && Object.hasOwn(RECHECK, d.reason || "") ? () => RECHECK[d.reason](d) : null;
     };
+    // Either way, settled or found settled (`not_found`, a re-check's `conflict`), the request no
+    // longer waits: the header's counts are read again, so the pill and the tab title drop at
+    // once, as after answering a request in the inbox (js/inbox.js).
+    const recount = (wrote) => { if (ctx.refreshCounts) ctx.refreshCounts().catch(() => {}); return wrote; };
     const confirm = (c, asked, focusKey) => write({ busy: M.t("board.claim_request.confirm.busy"), failed: M.t("board.claim_request.confirm.failed") },
       M.t("board.claim_request.confirm.done", { id: c.id, name: ctx.nameOf(asked.member_id) }),
-      () => M.api.post(cardPath(c) + "/claim/confirm", { request_id: asked.id }), focusKey, settled);
+      () => M.api.post(cardPath(c) + "/claim/confirm", { request_id: asked.id }), focusKey, settled).then(recount);
     const decline = (c, asked, reason, focusKey) => write({ busy: M.t("board.claim_request.decline.busy"), failed: M.t("board.claim_request.decline.failed") },
       M.t("board.claim_request.decline.done", { id: c.id, name: ctx.nameOf(asked.member_id) }),
-      () => M.api.post(cardPath(c) + "/claim/decline", { request_id: asked.id, reason }), focusKey, settled);
+      () => M.api.post(cardPath(c) + "/claim/decline", { request_id: asked.id, reason }), focusKey, settled).then(recount);
 
     // Dragging: the columns the card may go to are marked, the others refused.
     // A browser fires drop only where dragover allowed it, so a card let go

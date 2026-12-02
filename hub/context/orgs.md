@@ -202,26 +202,47 @@ stale. Refusing without closing keeps the invitee's word for when they can give 
 **Rejected alternative:** a `409 invalid_transition` with `invitation_stale`, as for an invitation that is no longer
 open: a stale `go` withdraws the request, so the suspension would close the path for good although it may be lifted.
 
-## One count of invitations per person across projects and organisations; an organisation's inviter over it gets the same 202
+## One count of open invitations per person across projects and organisations; an organisation's inviter over it gets the same 202
 
 **Id:** 440a01b9-9d47-4dbe-a3e9-a746c7191b0d
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** `docs/api.md` §3.4 "Limits and secrecy", §6.26 "Adding a member"; the plan the lead agreed on the card tsk-7zwnra89t5a3 (seq 206930); `invitations.invitee_wait`, `invitations.check_invitee_rate`, `org_invitations.create`
+**Source:** `docs/api.md` §3.4 "Limits and secrecy", §6.26 "Adding a member"; the plan the lead agreed on the card tsk-7zwnra89t5a3 (seq 206930); the card tsk-1vxx9p9gmjjp (the lead's go with the 24-hour cap on `Retry-After`); `invitations.invitee_wait`, `invitations.check_invitee_rate`, `org_invitations.create`
 **See:** joins.md#an-invitation-by-handle-tells-an-active-person-from-every-other-name-as-adding-a-contact-does — 810c8189-95d8-4b6c-be3b-4ef7f425490c — as of 2026-11-24
-**Revisit when:** an organisation's invitation answer starts telling an active person from other names, or the per-invitee count moves out of the rows
+**Revisit when:** an organisation's invitation answer starts telling an active person from other names, the per-invitee count moves out of the rows, or a declined invitation starts keeping its issuer from inviting the same person again (tsk-0tw1qe1nhmg3)
 
-`invitations.invitee_wait` counts, under the person's row lock, a project's invitations by handle and an organisation's
-invitations whose request went to the person in the last 24 hours, one count of 10 for both. A project's inviter over it
-gets 429 with `Retry-After`, as before. An organisation's inviter gets the same 202 with the item as for any other name,
-and no request is filed: the invitation stays open, unseen, until it expires.
+`invitations.invitee_wait` counts, under the person's row lock, the invitations open to the person right now: a project's
+invitations by handle not used, revoked, voided or declined, and an organisation's invitations whose request went to the
+person and that are still `live`; either only while its `expires_at` is in the future, so a slot frees at the expiry,
+not when the sweep runs. One count of 10 for both kinds (`OPEN_INVITATIONS_PER_INVITEE`), no time window and no bound on
+when an invitation was made: a maintenance window moves an open invitation's expiry (§16.12), and it counts for as long
+as it stays open. A project's inviter over it gets 429 with `Retry-After` the seconds until the first counted invitation
+expires, rounded up, at most 24 hours (`INVITEE_WAIT_MAX`). An organisation's inviter gets the same 202 with the item as for any other name, and no request is
+filed: the invitation stays open, unseen, until it expires.
 
 **Reason:** the limit protects the invitee from being flooded, whichever kind of invitation does it. The organisation's
 answer never tells an active person from other names (§6.26), unlike an invitation by handle, which may (joins.md
-810c8189); a 429 only for real, active people over the count would be the one answer that does.
+810c8189); a 429 only for real, active people over the count would be the one answer that does. Counting what is open:
+the person sees every open invitation in the inbox and can decline it, so what they can act on is what holds
+their place; a closed one floods nobody. The cap on `Retry-After`: the first expiry can be 7 days away (a project's
+invitation) or 14 (an organisation's), while an accept, decline or revocation may free a place at any time, so a client
+is told to ask again a day later at most.
 
-**Rejected alternative:** a 429 on the organisation path too: it would reveal that the handle names an active account.
+**Rejected alternatives:**
+- A 429 on the organisation path too: it would reveal that the handle names an active account.
+- 10 invitations in 24 hours over every row, the earlier rule: one issuer issuing and revoking used up the person's day
+  for every other project and organisation while the person saw nothing.
+- Two counts, all issuers together without the revoked ones plus each project's or organisation's own with them: built
+  first on the card and reverted after review in favour of the open count.
+- `Retry-After` as the full time to the first expiry, uncapped: days of waiting for a place a decline may free in
+  minutes.
+- Counting only invitations made within their usual lifetime: one whose expiry a maintenance window moved stays open
+  past it and would have stopped counting while the person still held it.
+
+**Known limit:** the count holds whatever is open to the person now, whoever issued it, so open invitations hold their
+places until they close. Every invitation expires, and the invited person sees each open one in their inbox and can
+decline it. A cooldown on inviting the same person again after a decline is the follow-up card tsk-0tw1qe1nhmg3.
 
 ## A project's owner is a human or an organisation: `owner_id` for readers, two foreign keys for the database
 

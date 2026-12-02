@@ -481,6 +481,10 @@ def _view(conn: Connection, row: Any, known: _Known) -> dict[str, Any]:
         # An outsider's claim request (§6.5): the lapse's decision and the owner's notice.
         "claim_request_id": row.claim_request_id,
         "claim_notice": claim_notice,
+        # That it carries a proposal (§19), never the proposal itself, which stays in the hub
+        # (tests/test_proposals.py): a list shows that much, so an outsider's Inbox leaves one
+        # out as the count does (`listing._open_personal`).
+        "has_proposal": row.proposal is not None,
     }
 
 
@@ -576,7 +580,7 @@ def may_see(conn: Connection, request_id: str, caller: Caller) -> bool:
     except ApiError:
         return False
     if reads_from_outside(mine):
-        return False
+        return inbox.outside_ask(row, mine)  # its own ask of its owner alone (§7)
     if _withdrew_the_pair(conn, row, mine):
         return True
     if row.personal and (row.filed_by == "hub" or not inbox.is_asker(row, mine)):
@@ -613,6 +617,10 @@ def _project_request(conn: Connection, mine: Membership, request_id: str) -> Any
         )
     ).first()
     if row is None:
+        raise not_found()
+    if reads_from_outside(mine) and not inbox.outside_ask(row, mine):
+        # An agent with trust `outside` finds its own ask of its owner and nothing else: any
+        # other request of the project is one that does not exist (§2.3, §7).
         raise not_found()
     if inbox.owners_alone(conn, [row]) and not inbox.may_read(conn, row, mine):
         raise not_found()  # the project route never tells anyone else it exists (§20.7)
@@ -796,6 +804,13 @@ def create_request(
     def action(conn: Connection) -> idempotency.Outcome:
         mine = membership(conn, caller, slug)
         mine.require("requests:ask")
+        if reads_from_outside(mine):
+            # An agent with trust `outside` asks its own owner alone, as a personal request
+            # (§7, "An outside asker"): refused before anything of the project is looked up.
+            owner = _refuse_outside_ask(conn, mine, body)
+            mine = _locked(conn, mine)
+            mine.require("requests:ask")
+            return _file_outside_ask(conn, mine, caller, body, owner)
         mine = _locked(conn, mine)
         # Again on the row read under the lock: a role change to expert that committed
         # since the first read leaves no `requests:ask` (§2.3 "The expert"), and the
@@ -906,6 +921,97 @@ def create_request(
         return idempotency.Outcome(201, "request", request_id, view)
 
     return idempotency.run(engine_of(request), request, caller, action)
+
+
+# What an agent with trust `outside` may not set on its ask (§7, "An outside asker"): every
+# field that reaches into the project or names someone, refused whatever its value names.
+OUTSIDE_REFUSED_FIELDS = ("on_behalf_of", "action", "task_id", "needs_in_session", "ktw_ref")
+
+
+def _refuse_outside_ask(conn: Connection, mine: Membership, body: RequestCreate) -> str:
+    """The checks of an outside agent's ask (§7, "An outside asker"), before anything of the
+    project is read; returns the human who owns the asking profile, the only one it asks.
+
+    `to` is omitted or that human's own id: any other value, a member, `owner`, a token, a
+    name or an id nobody has, is the same `invalid` before any lookup, so the answer tells
+    nothing of who exists. Then the class (`decision`, `info`, `consent`; a `contract` is the
+    arbiter's), `urgent`, and every field of `OUTSIDE_REFUSED_FIELDS` and `humans_only`,
+    all refused in one answer; the rest is checked as any asker's (`_validate`)."""
+    agent_id = mine.row.agent_id
+    if agent_id is None:  # trust `outside` is an agent's alone (§2.3): never reached
+        raise not_found()
+    owner: str = conn.execute(
+        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
+    ).scalar_one()
+    if body.to is not None and body.to != owner:
+        raise invalid({"to": "own_owner_only"}, "an outside agent asks its own owner alone")
+    errors: dict[str, str] = {}
+    if body.class_ not in inbox.CLASSES:
+        errors["class"] = "unknown"
+    elif body.class_ not in inbox.OUTSIDE_CLASSES:
+        errors["class"] = "outside_agent"
+    if body.priority == "urgent":
+        errors["priority"] = "outside_agent"
+    for field in OUTSIDE_REFUSED_FIELDS:
+        if getattr(body, field) is not None:
+            errors[field] = "outside_agent"
+    if body.humans_only:
+        errors["humans_only"] = "outside_agent"
+    if errors:
+        raise invalid(errors, "an outside agent asks its own owner a decision, info or consent")
+    _validate(body, mine)
+    return owner
+
+
+def _file_outside_ask(
+    conn: Connection, mine: Membership, caller: Caller, body: RequestCreate, owner: str
+) -> idempotency.Outcome:
+    """An outside agent's ask (§7, "An outside asker"), checked by `_refuse_outside_ask`: a
+    personal request `to: profile_owner:<its agent id>`, filed as the hub's personal requests
+    are (`_file_personal`) but with the asker's class, text, options, priority and
+    `while_open`, and the agent as its asker. It stays personal whatever the owner's membership
+    becomes; its events carry ids and status only (`_payload`) and reach the asking instance,
+    and the owner while a member (`_asker_audience`): no audience rule of its own."""
+    agent_id = mine.principal_id
+    request_id = new_id("request")
+    conn.execute(
+        insert(t.request).values(
+            {
+                "id": request_id,
+                "project_id": mine.project.id,
+                "class": body.class_,
+                "title": body.title,
+                "summary": body.summary,
+                "tried": body.tried,
+                "options": [o.model_dump() for o in body.options],
+                "priority": body.priority,
+                "to_kind": "profile_owner",
+                "to_profile": agent_id,
+                "to_human": owner,
+                "personal": True,
+                "asked_by": mine.id,
+                "asked_session_id": caller.session_id,
+                "while_open": _while_open(body),
+                "status": "open",
+                "changed_by_credential": caller.credential_id,
+                "changed_via": caller.via,
+                "created_at": clock.now(),
+            }
+        )
+    )
+    row = _row(conn, request_id)
+    records.personal_request(conn, row)
+    view = request_view(conn, row)
+    emit(
+        conn,
+        mine.project.id,
+        "request_created",
+        _asker_audience(conn, row),
+        _payload(row, view),
+        actor=caller.actor(mine.id),
+        subject=("request", request_id),
+    )
+    return idempotency.Outcome(201, "request", request_id, view)
 
 
 def _is_addressee(conn: Connection, mine: Membership, to: inbox.Addressee, member: int) -> bool:
@@ -2646,7 +2752,13 @@ def withdraw(
                     "an agent that did not ask for the edge does not end the owners' decision",
                     {"reason": "pending_consent"},
                 )
-        elif row.personal and not org_transfer and not _foreign_asker(row, mine):
+        elif (
+            row.personal
+            and not org_transfer
+            and not _foreign_asker(row, mine)
+            # An outside agent withdraws its own ask of its owner (§7, "An outside asker").
+            and not inbox.outside_ask(row, mine)
+        ):
             raise not_found()
         if not pair and not (inbox.is_asker(row, mine) or mine.may("requests:answer")):
             raise forbidden("requests:answer")
