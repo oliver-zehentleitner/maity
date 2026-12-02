@@ -1177,8 +1177,9 @@ the principal held in the project (`public_cards.naming`: claim holder, note aut
 editor is in JSON, so the project's few edited notes are matched in Python, as for a person's cards).
 `events.emit` hands that list to `public_pages.touch` as `others`, read only when pages are rendered at all.
 A removal and an isolation give the member's cards back (`isolation.release_claims`) before their event, so
-the holder is no longer there to be found: a card that left `in_progress` is rendered by its own status event,
-and one that kept its status (`review`, `blocked`, `open`) is touched by `isolation.tell_released` after the
+the holder is no longer there to be found: a card that left `in_progress` or `blocked` (back to its status
+before the block, isolation.md, tsk-swb2jdknx6ev) is rendered by its own status event, and one that kept its
+status (`review`, `open`) is touched by `isolation.tell_released` after the
 member's event, under the project lock that event took (a review found the gap on #1700; a test holds both).
 Every page that named the member is still taken off in the writer's transaction and rendered after its commit;
 every other card page is left as it is, since it shows nothing of the member. A test holds the statement

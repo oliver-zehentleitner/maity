@@ -26,6 +26,7 @@ from maity_hub import (
 )
 from maity_hub import tables as t
 from maity_hub.access import Membership
+from maity_hub.mentions import reaches as mention_reaches
 from maity_hub.notifications import records
 from maity_hub.plain_text import plain_line
 from maity_hub.text_language import text_language
@@ -631,7 +632,13 @@ def _classify(
             **base,
         )
     if row.kind == "message" and readable:
-        mentioned = principal in [m.get("member_id") for m in payload.get("mentions") or []]
+        # An `@all` in a group chat mentions every participant it reached (§8.6).
+        mentioned = mention_reaches(
+            payload.get("mentions"),
+            principal,
+            row.audience if row.conversation_id is not None else None,
+            own=row.actor_membership == mine.id,
+        )
         writer = look.name(row.actor_membership)
         if row.conversation_id is not None and f"member:{principal}" in (row.audience or []):
             room = look.room(row.conversation_id)

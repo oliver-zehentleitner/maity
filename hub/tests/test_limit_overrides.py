@@ -13,6 +13,7 @@ from maity_hub import tables as t
 from tests import factory, flow
 from tests.concurrency import finished, race, waiting
 from tests.conftest import ClientFactory
+from tests.statements import listening
 
 PROJECT = "/projects/maintainer/maity"
 ADMIN_PROJECT = "/admin/projects/maintainer/maity/limits"
@@ -62,11 +63,14 @@ def test_a_project_override_sets_the_ceiling_and_unlimited_is_the_bound(
     assert (row["override"], row["value"], row["source"]) == (50, 50, "project_override")
     assert row["updated_by"] == {"kind": "human", "id": admin.id, "handle": "maintainer"}
     assert policy(admin, member_agents_max=50).status_code == 200
-    assert error(policy(admin, member_agents_max=51)) == (
+    above = policy(admin, member_agents_max=51)
+    assert error(above) == (
         400,
         "invalid",
         {"fields": {"policy.member_agents_max": "above_ceiling"}, "ceiling": 50},
     )
+    # The same refusal as a rulebook's `max_instances` above its ceiling (§6.31).
+    assert above.json()["error"]["message"] == "the value is above its ceiling"
     lifted = admin.patch(ADMIN_PROJECT, {"member_agents_max": "unlimited"}).json()
     assert (lifted["member_agents_max"]["override"], lifted["member_agents_max"]["value"]) == (
         "unlimited",
@@ -97,6 +101,45 @@ def test_an_account_override_reaches_the_projects_the_human_owns(admin: flow.Hum
     assert admin.patch(ADMIN_PROJECT, {"member_agents_max": None}).status_code == 200
     view = admin.get(ADMIN_PROJECT).json()["member_agents_max"]
     assert (view["value"], view["source"]) == (30, "account_override")
+
+
+def test_the_admin_project_view_reads_its_overrides_once(
+    admin: flow.Human, migrated: Engine
+) -> None:
+    """§16.5.1: the project view reads the project's and the owner's override rows once and
+    their setters' handles together, so it sends as many statements for one override as for
+    every value set."""
+
+    def statements() -> int:
+        seen = [0]
+
+        def heard(conn: Any, cursor: Any, statement: str, *_: Any) -> None:
+            if not statement.lstrip().upper().startswith("PRAGMA"):
+                seen[0] += 1
+
+        with listening(migrated, heard, async_engines=False):
+            answer = admin.get(ADMIN_PROJECT)
+        assert answer.status_code == 200, answer.text
+        return seen[0]
+
+    assert admin.patch(ADMIN_PROJECT, {"max_placements": 20}).status_code == 200
+    admin.get(ADMIN_PROJECT)  # a first read's one-time writes are not counted
+    one = statements()
+    every = {"member_agents_max": 15, "max_open_claims": 30, "max_instances": 4}
+    assert admin.patch(ADMIN_PROJECT, every).status_code == 200
+    account = f"/admin/users/{admin.id}/limits"
+    assert admin.patch(account, {"max_open_claims": 40}).status_code == 200
+    view = admin.get(ADMIN_PROJECT).json()
+    assert {name: view[name]["value"] for name in ("max_placements", *every)} == {
+        "max_placements": 20,
+        **every,
+    }
+    assert view["max_instances"]["updated_by"] == {
+        "kind": "human",
+        "id": admin.id,
+        "handle": "maintainer",
+    }
+    assert statements() == one
 
 
 def test_an_account_override_comes_before_the_instance_value(admin: flow.Human) -> None:

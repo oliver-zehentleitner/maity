@@ -497,8 +497,8 @@ pinned uv instead of a second tool.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-qcsd79map0yq (the maintainer's approval, 2026-11-09, after the v0.1.0a1 release run spent most of its time rerunning the hub suite; the MariaDB rule, the hand-run title and gating the image approved by the team lead); card tsk-5cah3a82dv63 (the 11.8 job beside the 11.4 suite, #2022); card tsk-07hb18s4j47f (from the reviews of #2022 and #2025: the reader, then the table of introducing commits, the lead's decision of 2026-11-20 after three review rounds); `tools/release_gate.py`, `.github/workflows/release-hub.yml`, `release-cli.yml`, `publish-image.yml`, `hub-mariadb.yml`
-**Revisit when:** ci stops running on every push to main, hub-mariadb comes back into the pull request gate, or GitHub's run list starts carrying a dispatch's inputs
+**Source:** card tsk-qcsd79map0yq (the maintainer's approval, 2026-11-09, after the v0.1.0a1 release run spent most of its time rerunning the hub suite; the MariaDB rule, the hand-run title and gating the image approved by the team lead); card tsk-5cah3a82dv63 (the 11.8 job beside the 11.4 suite, #2022); card tsk-07hb18s4j47f (from the reviews of #2022 and #2025: the reader, then the table of introducing commits, the lead's decision of 2026-11-20 after three review rounds); card tsk-jm1kgypy9rd7 (2026-12-01, the retry: at the v0.1.0 release the gate of publish-image run 46729852790 got `HTTP Error 502: Bad Gateway` at 20:12:05Z and ended, so `image` and `sign` were skipped; the lead counted two such 502s that night); `tools/release_gate.py`, `.github/workflows/release-hub.yml`, `release-cli.yml`, `publish-image.yml`, `hub-mariadb.yml`
+**Revisit when:** ci stops running on every push to main, hub-mariadb comes back into the pull request gate, or GitHub's run list starts carrying a dispatch's inputs; or a release gate still ends on a 5xx after the 5 attempts, or a look's retries come near the 10 minutes between `--wait-minutes` and the job's `timeout-minutes`
 **See:** process.md#the-cli-is-published-to-pypi-as-maity-from-a-cli-v-tag-through-trusted-publishing — 227cd75c-bfc7-4cd8-9ba8-cf877cd3bf21 — as of 2026-11-09
 **See:** process.md#mariadb-checks-main-after-every-ci-run-and-every-hour-not-every-pull-request-postgresql-and-sqlite-stay-in-the-gate — 75a2382c-6a3d-450d-873e-8aade80d6e3b — as of 2026-11-09
 **See:** https://github.com/oliver-zehentleitner/maity — 843b8d35-45c7-4b91-827f-7109f470ca54 — as of 2026-11-09
@@ -552,6 +552,21 @@ commit in its title (`hub-mariadb hand <sha>`, or `hand head`): its
 head_sha is the head of the ref it ran on, not the `sha` it tested, and
 the title is the only place the run list carries it.
 
+A request GitHub's API does not answer, a 5xx, no connection, a
+timeout, a connection closed or reset before the answer or a body cut
+short, is tried again before it stops the gate: 5 attempts, with 10,
+20, 30 and 60 seconds between them (2 minutes of waiting), each retry a
+`retry:` line in the log. When the last one fails too, the gate stops
+as before, exit 1, with an `::error::` line naming the request, the last
+error and the number of attempts. A 4xx is an answer (no access, no such
+run) and stops the gate at once, as does a body that is not JSON. The
+retries only decide whether a look gets its answer, never what the
+answer means. Their time counts against `--wait-minutes` like any other
+part of a look, since the deadline is read from the same clock between
+looks; it does not cut a retry short, so a look that starts before the
+deadline still ends with its verdict, as a slow look always did. The
+job's `timeout-minutes` leaves 10 minutes above the wait for that.
+
 **Reason:** the tagged commit has already passed ci, PostgreSQL
 included; running the suite again on it only costs the release an hour
 and tests nothing new. What the rerun did guard was a tag on a commit
@@ -561,9 +576,24 @@ MariaDB is not in ci-ok and runs after main moves on, so its run is
 often on a later commit; a later commit counts only when the files the
 suite reads are the same, since a change there could be the very fix
 the tag lacks.
+The gate polls for up to four hours, so one bad answer from GitHub in
+that time is likely; without a retry a single 502 cost the release its
+image (v0.1.0, below), though nothing about the release was wrong.
 
 **Rejected alternatives:**
 - Keeping the rerun: the cost above, for a result ci already has.
+- No retry, re-running the job by hand after a 5xx: what v0.1.0 had; it
+  restarts the whole wait and leaves the image unbuilt until someone
+  notices.
+- Retrying a 4xx too: a 4xx is GitHub's answer (a token without access,
+  a run that does not exist, a rate limit), and asking again two minutes
+  later hides a real fault behind a delay.
+- Retrying until the gate's deadline, or without a bound: an outage
+  then holds the job for hours and ends in the job's timeout instead of
+  a message naming the request.
+- Cutting a retry short at the deadline: a passing release would then
+  fail on a 502 in its last minutes that one more attempt would have
+  answered; the job's timeout already bounds the overrun.
 - Any green hub-mariadb run on a later commit of main: it may have
   passed only because of a fix in hub files the tag does not have.
 - Only a hub-mariadb run on exactly the tagged commit: an hour with
@@ -1909,7 +1939,9 @@ alternative; an edit that drops the check, or a new job that checks out `inputs.
 is three kinds of file: the migrations (the whole `migrations/` directory, `tables.py` and the migration, schema and
 reserved-word tests); every module under `hub/src/maity_hub/` that calls `.with_for_update(` or `xact_lock(`, and the
 deadlock retry's test; and the race tests (`hub/tests/concurrency.py`, every test file that imports it, and those named
-for a race, a lock or concurrency); plus both MariaDB workflows. `tools/test_mariadb_pr_workflow.py` holds the list
+for a race, a lock or concurrency); plus both MariaDB workflows, and the claim release (`isolation.py`) with its tests
+(`test_isolation.py`, `test_merged_closes.py`), whose UPDATE once read a column it set, which MariaDB's left-to-right
+SET got wrong (review A3105, tsk-swb2jdknx6ev). `tools/test_mariadb_pr_workflow.py` holds the list
 equal to what those rules find in the tree, so a new locking module fails the tools tests until it is listed, and holds
 the run's form: `pull_request` with `paths` only, a literal `ubuntu-*` runner in every job, no `self-hosted` and no
 repository variable anywhere, no cache, the default checkout without credentials, and each job equal to

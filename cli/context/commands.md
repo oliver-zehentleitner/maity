@@ -2292,7 +2292,7 @@ rules the resume already printed.
 **Type:** incident
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-kk0ay1an04cf; the owner's decision in his direct chat (2026-11-16, seq 141688): "wenn ich mit einem agenten in einem privaten chat bin, muss er lesen, es ist nur für ihn bestimmt"; `cli/tests/test_wait_direct_chat.py`; contract `docs/api.md` §8.2 (a message's payload carries `body`, `mentions`), §8.6, §9.1, §13; `docs/agents.md` rule 7
+**Source:** card tsk-kk0ay1an04cf; the owner's decision in his direct chat (2026-11-16, seq 141688): "wenn ich mit einem agenten in einem privaten chat bin, muss er lesen, es ist nur für ihn bestimmt"; card tsk-df7m92g6rq48 and the lead's go on its plan (seq 257108) for `@all`; `cli/tests/test_wait_direct_chat.py`; contract `docs/api.md` §8.2 (a message's payload carries `body`, `mentions`), §8.6, §9.1, §13; `docs/agents.md` rule 7
 **Revisit when:** the hub stops carrying a chat message's `body` in its event, or the agents still miss direct messages with the text in front of them
 **See:** commands.md#a-chat-messages-wait-line-names-its-conversation-and-reads-it-with---after-seq---1 — a9289738-f4e5-4568-939b-6c7fdbd55a7e — as of 2026-11-16
 
@@ -2309,6 +2309,13 @@ the write resolved to this one, a replaced instance's successor, whose token is 
 event's `audience`; any instance for a session without an instance of its own. A bridge
 (`--for`) reads as the agent's `member:` token (§2.3), so only a mention of the agent is
 meant for it (A857 on #1885 found both the successor and the bridge differing from the hub).
+An `@all` (a `mentions` entry with `group: "all"`, §8.6) counts the same way since
+tsk-df7m92g6rq48, by the hub's own rule (`hub/src/maity_hub/mentions.py`, `reaches`): in a
+project group chat (`conversation.kind == "group"`), not the reader's own, and the reader's
+`member:` token in the event's `audience`, the participants at write time. A waiting agent's
+token there is `waiting:` and never matches; an outside agent gets no group chat event at
+all; a missing or malformed audience counts as not reached. It reaches the agent, not an
+instance, so every listening instance prints it.
 The reader's own messages, a group chat's messages that mention someone else, and a redacted
 message keep the line alone: the hub's tombstone replaces the payload (§8.5), so there is no
 text to show. The line
@@ -2336,6 +2343,13 @@ printed text makes it possible to follow.
   bundles; printed in full they would hide the direct one.
 - Putting direct messages into `maity messages`: a hub change (§8.8 lists the project's
   messages, not chats) that the card ruled out; who is woken stays as it is.
+- For `@all`, matching the word in the body: the hub decides whether the word is the group
+  word (case, boundaries, code, the kind of chat) and stores the entry; a text match would
+  also take a direct or cross-project chat's `@all`, which is text there (§8.6).
+- For `@all`, also marking the messages that mention the reader in `maity chat`: new output
+  §13 does not describe, so a contract step; the lead left it out of tsk-df7m92g6rq48. `maity
+  chats` and the wait's unread line already print the hub's `mentions_unread`, which counts an
+  `@all` that reached the reader.
 
 ## `maity roles` lists the project's roles and what each means; it does not set them
 

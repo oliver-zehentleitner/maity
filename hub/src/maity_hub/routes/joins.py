@@ -40,7 +40,6 @@ from maity_hub import (
     cross_owner,
     events,
     handles,
-    handover,
     idempotency,
     instances,
     invitations,
@@ -756,7 +755,9 @@ def _check_instance(conn: Connection, body: JoinCreate, existing: Any, caller_id
         return
     if not body.new_instance:
         raise invalid({"instance": "required"}, "the agent is a member: new_instance or replaces")
-    instances.refuse_over_quota(conn, existing, caller_id=caller_id)
+    instances.refuse_over_instances(
+        conn, existing, instances.active_count(conn, existing.id), caller_id=caller_id
+    )
 
 
 # --- bringing your own agent (§3.1) ------------------------------------------------
@@ -902,18 +903,16 @@ def _require_slot(conn: Connection, project: Any, owner_id: str, agent_id: str) 
     held = agents_held(conn, project.id, owner_id)
     limit = member_agents_limit(conn, project)
     if agent_id not in held and len(held) >= limit.limit:
-        quota = ceilings.details(
+        raise ceilings.refuse(
+            403,
+            "forbidden",
+            "you hold as many agents in this project as its policy allows",
             limit,
             len(held),
             namespace.full_name(conn, project),
             sees_ceiling=False,  # a member under the member rule holds no project:admin
             member_id=owner_id,
-        )
-        raise ApiError(
-            403,
-            "forbidden",
-            "you hold as many agents in this project as its policy allows",
-            {"reason": "member_agents_max", **quota},
+            reason="member_agents_max",
         )
 
 
@@ -1838,7 +1837,7 @@ def _consume(conn: Connection, row: Any, client: str) -> tuple[str, str, str, st
             attached_at=now,
             attached_by=row.created_by,
             join_id=row.id,
-            exchange_seq=handover.newest_seq(conn, row.project_id),  # §5.2 handover
+            exchange_seq=newest_seq(conn, row.project_id),  # §5.2 handover
         )
     )
     conn.execute(update(t.join_link).where(t.join_link.c.id == row.id).values(instance=instance))
@@ -2051,15 +2050,15 @@ def _recheck_instance(conn: Connection, row: Any, member: Any) -> None:
     if row.replaces is not None and row.placement_id is not None:
         # A placement's rejoin: a revoked instance, and one more active instance (§15.9).
         instances.require_replaceable(conn, member, row.replaces, "replaces", revoked=True)
-        instances.refuse_over_quota(conn, member)
+        instances.refuse_over_instances(conn, member, instances.active_count(conn, member.id))
     elif row.replaces is not None:
         instances.require_active(conn, member, row.replaces, "replaces")
     elif row.new_instance:
-        instances.refuse_over_quota(conn, member)
+        instances.refuse_over_instances(conn, member, instances.active_count(conn, member.id))
     else:
         # A join made before instances existed, for a member: it adds one. So does the
         # pickup of a profile placed while not a member that is one by now (§15.9).
-        instances.refuse_over_quota(conn, member)
+        instances.refuse_over_instances(conn, member, instances.active_count(conn, member.id))
 
 
 def _move_to_replacement(

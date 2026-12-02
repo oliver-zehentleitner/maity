@@ -338,21 +338,16 @@ window.Maity = window.Maity || {};
     return looking === "all" || (looking === "per_card" && c.open_to_outsiders === true);
   }
 
-  // Whether this human is offered Confirm and Decline (§6.5 "Who confirms"): a human who holds
-  // tasks:admin (no proxy) or sits in policy.coordinator, and is not the human who owns the
-  // requesting agent. The hub knows more (a substitute standing in, `outside_claims: agent`, an
-  // isolation) and decides at the call; its `not_a_confirmer` is said in words. The request itself
-  // is shown to every reader, as the hub lists it to every reader of the card. While the member
-  // list does not know the requesting agent (a switch within the project keeps the list of the
-  // last drawing, js/app.js `kept`), its owner is unknown and neither is offered: the board reads
-  // the list again (js/board.js knowRequesters) and draws them once the owner is known.
-  function mayConfirm(ctx, c) {
+  // Whether this reader is offered Confirm and Decline: exactly when the hub says the reader
+  // confirms the waiting request, its `can_confirm` (§6.4, computed by the check that answers
+  // `not_a_confirmer`, tsk-xrn8967mbrtk). The web decides nothing about who confirms (a
+  // substitute standing in, `outside_claims: agent`, the requesting agent's owner): a missing or
+  // false `can_confirm` offers neither. The request itself is shown to every reader, as the hub
+  // lists it to every reader of the card.
+  const mayConfirm = (c) => {
     const asked = claimRequest(c);
-    if (!asked || c.status !== "open" || !ctx.me || ctx.me.kind !== "human" || !M.trust.writes(ctx)) return false;
-    const agent = (ctx.memberById || {})[asked.member_id];
-    if (!agent || typeof agent.owner_id !== "string" || agent.owner_id === ctx.me.id) return false;
-    return isAdmin(ctx) || ((ctx.project.policy || {}).coordinator || null) === ctx.me.id;
-  }
+    return !!asked && asked.can_confirm === true;
+  };
 
   // A confirmer's reasons for a decline (§6.5, "The confirmation and the decline"), no free text.
   const DECLINE_REASONS = [["declined", () => M.t("cards.claim_request.reason.declined")],
@@ -362,7 +357,7 @@ window.Maity = window.Maity || {};
   // the request's id, Decline the id and the reason chosen. confirm(c, request) and decline(c,
   // request, reason) are the board's writes. Null where this human is offered neither.
   function claimRequestControl(ctx, c, confirm, decline) {
-    if (!confirm || !decline || !mayConfirm(ctx, c)) return null;
+    if (!confirm || !decline || !mayConfirm(c)) return null;
     const asked = claimRequest(c);
     const name = ctx.nameOf(asked.member_id);
     const reasonId = "claim-decline-reason-" + c.id;

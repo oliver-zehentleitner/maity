@@ -3140,8 +3140,8 @@
     "text": "a36f985f43812683"
   },
   "cards.refused.outside_claim_requests_open_max": {
-    "en": "c74c00803e6106dd",
-    "text": "eca9b7d685f30381"
+    "en": "dc66eff6fb38f6e0",
+    "text": "2924703dcea091f2"
   },
   "cards.refused.outside_trust": {
     "en": "8b0aad0293d43b82",
@@ -6267,9 +6267,13 @@
     "en": "ff754837544912da",
     "text": "04297e9e516bd605"
   },
-  "inbox.claims.incomplete": {
-    "en": "c3226fe514f6b6e8",
-    "text": "a84a9f9a372d7f80"
+  "inbox.claims.more": {
+    "en": "dda1304e917dddb0",
+    "text": "aa58ccc847ea85ba"
+  },
+  "inbox.claims.more_failed": {
+    "en": "02cba27a90ecb91d",
+    "text": "b93a85e058918a6a"
   },
   "inbox.claims.row": {
     "en": "321e8a1750d57af6",
@@ -12002,6 +12006,10 @@
   "mentions.agent": {
     "en": "7649b444a37e5ea5",
     "text": "7649b444a37e5ea5"
+  },
+  "mentions.all": {
+    "en": "f6e9500d8fb4bf9d",
+    "text": "2d01778bd7fe85d6"
   },
   "mentions.instance": {
     "en": "bd1496cecb90d7d9",
@@ -19188,8 +19196,8 @@
     "text": "143def8df379facc"
   },
   "settings.outside_claim_requests_open_max.hint": {
-    "en": "2c1ffe086de33ec4",
-    "text": "ece3ced96e5b24d4"
+    "en": "88a21eaecf47efa2",
+    "text": "15207743a0f59ff0"
   },
   "settings.outside_claim_requests_open_max.label": {
     "en": "2dab20167e52242c",

@@ -219,7 +219,8 @@ def test_the_cap_of_waiting_claim_requests_is_said_with_its_number(
 ) -> None:
     """docs/api.md §6.5: an outsider's agent with the project's
     `outside_claim_requests_open_max` requests waiting: one line in words with the number,
-    exit 1, and the machine line still the hub's code and reason."""
+    named as the project's cap and not as a count (it stays true after the cap is lowered,
+    tsk-wyqrxefa3tq9), exit 1, and the machine line still the hub's code and reason."""
     nonce = "0" * 32
     monkeypatch.setenv("MAITY_ERROR_LINE", nonce)
     details = {"reason": "outside_claim_requests_open_max", "max": 3}
@@ -228,15 +229,16 @@ def test_the_cap_of_waiting_claim_requests_is_said_with_its_number(
     out, err = capsys.readouterr()
     assert out == ""
     assert (
-        "this agent already has 3 claim requests waiting in this project; ask again once one "
-        "is answered (outside_claim_requests_open_max)"
+        "this project allows 3 waiting claim requests per agent and this agent has that many "
+        "or more; ask again once fewer wait (outside_claim_requests_open_max)"
     ) in err
+    assert "has 3" not in err
     assert "the hub's own words" not in err
     assert err.splitlines()[-1] == f"maity-error {nonce}: forbidden outside_claim_requests_open_max"
     assert [s.method for s in fake.signed()] == ["POST"]
 
 
-@pytest.mark.parametrize("cap", ["three", True, 2.5, None])
+@pytest.mark.parametrize("cap", ["three", True, 2.5, None, 0, -1])
 def test_the_cap_of_waiting_claim_requests_without_its_number_says_none(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str], cap: Any
 ) -> None:
@@ -247,10 +249,12 @@ def test_the_cap_of_waiting_claim_requests_without_its_number_says_none(
     assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
     err = capsys.readouterr().err
     assert (
-        "this agent has the most claim requests waiting that this project allows; ask again "
-        "once one is answered (outside_claim_requests_open_max)"
+        "this agent is at or over this project's limit of waiting claim requests; ask again "
+        "once fewer wait (outside_claim_requests_open_max)"
     ) in err
+    assert "the most" not in err
     assert "three" not in err and "True" not in err and "2.5" not in err
+    assert "allows" not in err  # a cap of 0 or less is no number to say
 
 
 def test_another_forbidden_or_rate_limited_claim_keeps_the_hubs_words(
