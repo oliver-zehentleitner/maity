@@ -204,9 +204,15 @@ async def list_notifications(
         return JSONResponse(first)
 
     def moved(again: dict[str, Any]) -> bool:
-        """An answer a held long-poll returns: an item past `after`, or a session record,
-        which lists no item but moves `sessions_rev` (§18.2)."""
-        return bool(again["items"]) or again["sessions_rev"] != first["sessions_rev"]
+        """An answer a held long-poll returns: an item past `after`, a session record,
+        which lists no item but moves `sessions_rev`, or counts that changed with no item, as
+        a claim request settled (§18.2)."""
+        return (
+            bool(again["items"])
+            or again["sessions_rev"] != first["sessions_rev"]
+            or again["counts"] != first["counts"]
+            or again["by_project"] != first["by_project"]
+        )
 
     engine = engine_of(request)
     shared = engine.dialect.name == "postgresql"
