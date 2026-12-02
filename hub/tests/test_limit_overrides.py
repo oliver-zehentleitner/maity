@@ -62,11 +62,14 @@ def test_a_project_override_sets_the_ceiling_and_unlimited_is_the_bound(
     assert (row["override"], row["value"], row["source"]) == (50, 50, "project_override")
     assert row["updated_by"] == {"kind": "human", "id": admin.id, "handle": "maintainer"}
     assert policy(admin, member_agents_max=50).status_code == 200
-    assert error(policy(admin, member_agents_max=51)) == (
+    above = policy(admin, member_agents_max=51)
+    assert error(above) == (
         400,
         "invalid",
         {"fields": {"policy.member_agents_max": "above_ceiling"}, "ceiling": 50},
     )
+    # The same refusal as a rulebook's `max_instances` above its ceiling (§6.31).
+    assert above.json()["error"]["message"] == "the value is above its ceiling"
     lifted = admin.patch(ADMIN_PROJECT, {"member_agents_max": "unlimited"}).json()
     assert (lifted["member_agents_max"]["override"], lifted["member_agents_max"]["value"]) == (
         "unlimited",

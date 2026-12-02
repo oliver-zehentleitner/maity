@@ -1013,30 +1013,23 @@ def instances_held(conn: Connection, membership_id: int) -> int:
     return instances.active_count(conn, membership_id) + int(waiting)
 
 
-def refuse_over_instances(
-    conn: Connection, member: Any, *, adding: int, caller_id: str | None = None
-) -> None:
-    """`instance_quota` with the quota details (§6.31) when a placement would bring the
-    membership past `max_instances` in effect (§15.5), the same ceiling a join meets
-    (`instances.refuse_over_quota`): what it holds (`instances_held`) plus `adding`. The
-    ceiling's value is shown to the agent profile's owner; `caller_id` names the caller."""
-    from maity_hub import ceilings, instances
+def refuse_over_placements(conn: Connection, project: Any, *, sees_ceiling: bool) -> None:
+    """`placement_quota` with the quota details (§6.31) when the project holds as many
+    active placements as `max_placements` in effect allows. The details name the project
+    by its current full name, never the alias the request came by (§6.25)."""
+    from maity_hub import ceilings
 
-    count = instances_held(conn, member.id)
-    project = conn.execute(select(t.project).where(t.project.c.id == member.project_id)).one()
-    limit, owner = instances.max_instances_limit(conn, member, project)
-    if count + adding > limit.limit:
-        raise ApiError(
+    limit = ceilings.resolve(conn, "max_placements", project, project.max_placements)
+    count = active_count(conn, project.id)
+    if count >= limit.limit:
+        raise ceilings.refuse(
             409,
-            "instance_quota",
-            "the agent runs as many instances as its rulebook allows",
-            ceilings.details(
-                limit,
-                count,
-                namespace.full_name(conn, project),
-                sees_ceiling=caller_id is not None and caller_id == owner,
-                member_id=member.agent_id,
-            ),
+            "placement_quota",
+            "the project's placements are at its limit",
+            limit,
+            count,
+            namespace.full_name(conn, project),
+            sees_ceiling=sees_ceiling,
         )
 
 

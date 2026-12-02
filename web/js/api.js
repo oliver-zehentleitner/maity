@@ -550,7 +550,7 @@ window.Maity = window.Maity || {};
       } else if (!body.new_instance) {
         fail(400, "invalid", "the agent is a member: new_instance or replaces", path, { fields: { instance: "required" } });
       } else if (active.length >= ((member.team && member.team.max_instances) || 1)) {
-        fail(409, "instance_quota", "the team has as many instances as its rulebook allows", path, { max: (member.team && member.team.max_instances) || 1 });
+        fail(409, "instance_quota", "the agent runs as many instances as its rulebook allows", path, { max: (member.team && member.team.max_instances) || 1 });
       }
     }
     // H1's `_check_handover` for an outsider: a card it reads only, one it does not read answered as
@@ -4199,7 +4199,7 @@ window.Maity = window.Maity || {};
         const cid = latest && latest.credential_id;
         const liveOne = cid && (room.liveCredentials.size ? room.liveCredentials.has(cid) : !!latest.instance && room.liveIds.has(latest.instance));
         if (liveOne && !live.some((x) => x.credential_id === cid)) carried = latest;
-        if (room.held + (carried ? 0 : 1) > room.max) fail(409, "instance_quota", "the team has as many instances as its rulebook allows", path, { max: room.max });
+        if (room.held + (carried ? 0 : 1) > room.max) fail(409, "instance_quota", "the agent runs as many instances as its rulebook allows", path, { max: room.max });
       }
       const c = r.capabilities || {};
       const tool = (c.harnesses || []).find((x) => x.id === body.harness && x.available !== false && (!body.target || (x.targets || []).includes(body.target)));
@@ -6547,7 +6547,7 @@ window.Maity = window.Maity || {};
         } else if (!body.new_instance) {
           fail(400, "invalid", "the agent is a member: new_instance or replaces", path, { fields: { instance: "required" } });
         } else if (active.length >= ((member.team && member.team.max_instances) || 1)) {
-          fail(409, "instance_quota", "the team has as many instances as its rulebook allows", path, { max: (member.team && member.team.max_instances) || 1 });
+          fail(409, "instance_quota", "the agent runs as many instances as its rulebook allows", path, { max: (member.team && member.team.max_instances) || 1 });
         }
       }
       // §3.1: takes_over for a first join only, naming another active agent member;

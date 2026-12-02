@@ -463,6 +463,27 @@ def test_two_signatures_still_need_review_for_a_blocked_card(
     assert len(_events(migrated, "task_merged")) == 1
 
 
+def test_a_holder_s_isolation_returns_a_blocked_card_to_review_and_tells_the_merge(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine, github: FakeGitHub
+) -> None:
+    """A blocked card whose holder is isolated goes back to `review` (§6.2, §7): the merge
+    remembered while it was blocked is told then, after the move, as on an answer
+    (tsk-swb2jdknx6ev)."""
+    _policy(owner, done_authority="reviewer_and_tester")
+    github.pull(7, merged=True)
+    agent, card_id = _reported(github, owner, make_client)
+    _blocked(agent, owner, card_id)
+    probe.observe_report(migrated, READER, card_id)
+    assert _events(migrated, "task_merged") == []
+    isolated = owner.post(f"{BASE}/members/{agent.id}/isolate", {"reason": "it went astray"})
+    assert isolated.status_code == 200, isolated.text
+    card = _card(owner, card_id)
+    assert (card["status"], card["claim"], card["blocked_by_request"]) == ("review", None, None)
+    [told] = _events(migrated, "task_merged")
+    moves = [e for e in _events(migrated, "task_updated") if e.payload.get("id") == card_id]
+    assert moves[-1].payload["status"] == "review" and moves[-1].seq < told.seq
+
+
 @pytest.mark.parametrize(
     ("verb", "body", "kind"),
     [

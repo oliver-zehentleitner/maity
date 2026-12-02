@@ -680,9 +680,17 @@ def _apply_policy(
         if not policy.LEASE_MIN <= change.lease_seconds <= policy.LEASE_MAX:
             errors["policy.lease_seconds"] = "out_of_range"
         proposed["lease_seconds"] = change.lease_seconds
+    # The project's row, read once for the checks that need it: the ceilings and the roles
+    # of outsiders' agents.
+    needs_row = (change.max_placements, change.member_agents_max, change.outside_roles)
+    project = (
+        conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
+        if any(value is not None for value in needs_row)
+        else None
+    )
     ceiling_hit: list[int] = []
     if change.max_placements is not None:
-        _check_bound(conn, project_id, "max_placements", change.max_placements, errors, ceiling_hit)
+        _check_bound(conn, project, "max_placements", change.max_placements, errors, ceiling_hit)
         proposed["max_placements"] = change.max_placements
     if "keep_the_why" in change.model_fields_set and change.keep_the_why is None:
         # Only `required` or `optional` (§6.1): a null would clear the human's value.
@@ -700,14 +708,13 @@ def _apply_policy(
         errors["policy.keep_the_why"] = "no_memory_provider"
     if change.member_agents_max is not None:
         _check_bound(
-            conn, project_id, "member_agents_max", change.member_agents_max, errors, ceiling_hit
+            conn, project, "member_agents_max", change.member_agents_max, errors, ceiling_hit
         )
         proposed["member_agents_max"] = change.member_agents_max
     if change.outside_roles is not None:
         roles = list(dict.fromkeys(change.outside_roles))
-        found = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
         # The contract names the field plain here, not under `policy.` (§6.1, §6.2).
-        problem = agent_owners.role_errors(found, roles)
+        problem = agent_owners.role_errors(project, roles)
         if problem is not None:
             errors["outside_roles"] = problem
         proposed["outside_roles"] = roles
@@ -782,19 +789,14 @@ def _apply_policy(
         proposed["coordinator_substitute"] = stand_in
     if errors:
         if ceiling_hit:  # §6.31: the ceiling in effect beside the field
-            raise ApiError(
-                400,
-                "invalid",
-                "the request does not validate",
-                {"fields": errors, "ceiling": ceiling_hit[0]},
-            )
+            raise ceilings.above_ceiling(errors, ceiling_hit[0])
         raise invalid(errors)
     return proposed
 
 
 def _check_bound(
     conn: Connection,
-    project_id: str,
+    project: Any,
     name: str,
     value: int,
     errors: dict[str, str],
@@ -805,7 +807,6 @@ def _check_bound(
     if not 0 <= value <= ceilings.BOUND:
         errors[f"policy.{name}"] = "out_of_range"
         return
-    project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
     cap = ceilings.ceiling(conn, name, project)
     if value > cap.value:
         errors[f"policy.{name}"] = "above_ceiling"

@@ -288,29 +288,29 @@ def max_instances_limit(conn: Connection, member: Any, project: Any | None = Non
     return ceilings.resolve(conn, "max_instances", project, member.max_instances, owner), owner
 
 
-def refuse_over_quota(
-    conn: Connection, member: Any, adding: int = 1, caller_id: str | None = None
+def refuse_over_instances(
+    conn: Connection, member: Any, count: int, *, adding: int = 1, caller_id: str | None = None
 ) -> None:
-    """`instance_quota` with the quota details (§6.31) when the team would have more active
-    instances than `max_instances` in effect allows. The ceiling's value is shown to the
-    agent profile's owner, who sets the value; `caller_id` names the caller."""
-    from maity_hub import ceilings, namespace
+    """`instance_quota` with the quota details (§6.31) when `count` plus `adding` would pass
+    `max_instances` in effect for the agent membership `member`. A join and a pickup count
+    the active instances (`active_count`), a placement also those its placements wait for
+    (`placements.instances_held`): one ceiling however an instance comes about. The ceiling's
+    value is shown to the agent profile's owner, who sets the value; `caller_id` names the
+    caller."""
+    from maity_hub import ceilings
 
-    count = active_count(conn, member.id)
     project = conn.execute(select(t.project).where(t.project.c.id == member.project_id)).one()
     limit, owner = max_instances_limit(conn, member, project)
     if count + adding > limit.limit:
-        raise ApiError(
+        raise ceilings.refuse(
             409,
             "instance_quota",
-            "the team has as many instances as its rulebook allows",
-            ceilings.details(
-                limit,
-                count,
-                namespace.full_name(conn, project),
-                sees_ceiling=caller_id is not None and caller_id == owner,
-                member_id=member.agent_id,
-            ),
+            "the agent runs as many instances as its rulebook allows",
+            limit,
+            count,
+            namespace.full_name(conn, project),
+            sees_ceiling=caller_id is not None and caller_id == owner,
+            member_id=member.agent_id,
         )
 
 
@@ -873,13 +873,9 @@ def _set_team(conn: Connection, target: Any, team: TeamIn, caller: Caller) -> No
     if "max_instances" in values:
         from maity_hub import ceilings
 
-        project = conn.execute(select(t.project).where(t.project.c.id == target.project_id)).one()
-        owner = conn.execute(
-            select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == target.agent_id)
-        ).scalar_one()
-        cap = ceilings.ceiling(conn, "max_instances", project, owner)
+        cap = max_instances_limit(conn, target)[0].ceiling
         if values["max_instances"] > cap.value:
-            raise ceilings.above_ceiling("team.max_instances", cap)
+            raise ceilings.above_ceiling({"team.max_instances": "above_ceiling"}, cap.value)
     if "lead_instance" in given:
         if team.lead_instance is not None:
             if not INSTANCE_PATTERN.fullmatch(team.lead_instance):

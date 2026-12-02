@@ -2988,7 +2988,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   byId("join-agent").value = "agt-c"; byId("join-agent").dispatch("change");
   const iqPost = win.Maity.api.post;
   win.Maity.api.post = (p, b) => (p === "/projects/maintainer/maity/placements"
-    ? Promise.reject(new win.Maity.api.ApiError("the team has as many instances as its rulebook allows", 409, p, "instance_quota", { max: 3 }))
+    ? Promise.reject(new win.Maity.api.ApiError("the agent runs as many instances as its rulebook allows", 409, p, "instance_quota", { max: 3 }))
     : iqPost(p, b));
   await srSubmit();
   const iqSaid = srForm() && srForm().querySelector(".send-status");
@@ -10403,7 +10403,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "join: a replacing instance's line comes after the note on its own state directory, the export named, resume warned off");
   await inAgain(); inPick("agt-b"); inNew(); await inSubmit();
   expect(inPosts.length === 2 && inPosts[1][1].new_instance === true && !("replaces" in inPosts[1][1]) && !main.querySelector(".join-result")
-    && text(main).includes("No join created: the team has as many instances as its rulebook allows"),
+    && text(main).includes("No join created: the agent runs as many instances as its rulebook allows"),
     "join: another instance beyond the team's limit shows the hub's instance_quota as it is");
   const inQuota = main.querySelector("a.join-quota-link");
   expect(inQuota && inQuota.getAttribute("href") === "#/maintainer/maity/agents/agt-b/rulebook" && text(inQuota) === "Raise it in the team's rulebook",
