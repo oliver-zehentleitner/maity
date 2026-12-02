@@ -17,7 +17,13 @@ from maity_hub import claim_requests, clock, events, outsiders, probe, public_pa
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.test_cover import limit as _limit
+from tests.test_cover import policy as _cover_policy
 from tests.test_outsider_join import _exchange, _join, _outside_agent, _set_row
+from tests.test_outsiders_work_done import _new_head
+from tests.test_own_approvals_gate import _done, _outside, _reported, _review
+from tests.test_takeovers import _expire
+from tests.test_takeovers import _open as _open_takeover
 
 P = "/projects/maintainer/maity"
 TASKS = f"{P}/tasks"
@@ -1639,6 +1645,126 @@ def test_a_release_from_outside_reopens_the_card(
     assert _epochs(migrated, card, declined)[0] > 0
     with migrated.begin() as conn:
         conn.execute(update(t.card).where(t.card.c.id == card).values(label=None))
+    assert _claim(agent, card).status_code == 202
+
+
+def _let_go(engine: Engine, card: str) -> None:
+    """The card back to `open` with no holder, written past the API: nothing here raises its
+    claim generation, so only the write before it can have lifted the block."""
+    with engine.begin() as conn:
+        conn.execute(
+            update(t.card)
+            .where(t.card.c.id == card)
+            .values(
+                status="open",
+                claim_holder=None,
+                claim_instance=None,
+                claim_session_id=None,
+                claim_since=None,
+                lease_until=None,
+                assigned_to=None,
+                assigned_instance=None,
+            )
+        )
+
+
+def test_a_report_that_reopens_a_done_card_lifts_the_block(
+    agent: flow.Agent, owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """A new head on outsiders' work whose holder let it go after the close: the card goes
+    from `done` back to `open` (§6.6)."""
+    _policy(owner, done_authority="holder")
+    card = _card(owner)
+    declined = _declined(owner, agent, card)
+    _refused_declined(_claim(agent, card), declined)
+    holder = _outside(make_client, migrated, owner)
+    _reported(holder, card)
+    _review(flow.agent(make_client, owner, role="reviewer"), card)
+    assert _done(holder, card).status_code == 200
+    assert holder.post(f"{TASKS}/{card}/release", {}).status_code == 200
+    _rewind(migrated, card, 0)
+    assert _new_head(holder, card)["status"] == "open"
+    assert _claim(agent, card).status_code == 202
+
+
+def test_a_takeover_lifts_the_block(
+    agent: flow.Agent, owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    holder, asker = flow.agent(make_client, owner), flow.agent(make_client, owner)
+    card = _card(owner)
+    declined = _declined(owner, agent, card)
+    _refused_declined(_claim(agent, card), declined)
+    assert holder.post(f"{TASKS}/{card}/claim", {}).status_code == 200
+    _rewind(migrated, card, 0)
+    _expire(migrated, card)
+    taken = _open_takeover(asker, card)
+    assert taken.status_code == 200, taken.text
+    assert taken.json()["status"] == "transferred"
+    _let_go(migrated, card)
+    assert _claim(agent, card).status_code == 202
+
+
+def _covered(owner: flow.Human, make_client: ClientFactory) -> tuple[Any, Any, list[Any]]:
+    """A member's agent and the substitute that covers it at once when it is out, both online,
+    under a hub clock the test moves."""
+    now = [clock.now().replace(microsecond=0)]
+    clock.set_source(lambda: now[0])
+    covered, sub = flow.agent(make_client, owner), flow.agent(make_client, owner)
+    for each in (covered, sub):
+        each.resume()
+    _cover_policy(
+        owner, covered.id, on_unavailable="substitute", substitutes=[sub.id], grace_minutes=0
+    )
+    return covered, sub, now
+
+
+def test_a_cover_that_moves_the_assignment_lifts_the_block(
+    agent: flow.Agent, owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    covered, sub, now = _covered(owner, make_client)
+    card = _card(owner)
+    declined = _declined(owner, agent, card)
+    assert owner.post(f"{TASKS}/{card}/assign", {"assignee": covered.id}).status_code == 200
+    _rewind(migrated, card, 0)
+    _refused_declined(_claim(agent, card), declined)
+    _limit(covered, now[0] + timedelta(hours=2))
+    assert owner.get(f"{TASKS}/{card}").json()["assigned_to"] == sub.id
+    assert _claim(agent, card).status_code == 202
+
+
+def test_a_covers_return_lifts_the_block(
+    agent: flow.Agent, owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    covered, sub, now = _covered(owner, make_client)
+    card = _card(owner)
+    declined = _declined(owner, agent, card)
+    assert owner.post(f"{TASKS}/{card}/assign", {"assignee": covered.id}).status_code == 200
+    _limit(covered, now[0] + timedelta(hours=2))
+    assert owner.get(f"{TASKS}/{card}").json()["assigned_to"] == sub.id
+    _rewind(migrated, card, 0)
+    _refused_declined(_claim(agent, card), declined)
+    now[0] += timedelta(minutes=30)
+    covered.resume()
+    assert owner.get(f"{TASKS}/{card}").json()["assigned_to"] == covered.id
+    assert _claim(agent, card).status_code == 202
+
+
+def test_a_confirmation_of_another_agent_lifts_the_block(
+    agent: flow.Agent,
+    owner: flow.Human,
+    outsider: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+) -> None:
+    card = _card(owner)
+    declined = _declined(owner, agent, card)
+    _refused_declined(_claim(agent, card), declined)
+    sibling = _outside_agent(make_client, owner, outsider)
+    request = _requested(sibling, card)
+    confirmed = owner.post(f"{TASKS}/{card}/claim/confirm", {"request_id": request["id"]})
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["claim"]["holder"] == sibling.id
+    _let_go(migrated, card)
     assert _claim(agent, card).status_code == 202
 
 

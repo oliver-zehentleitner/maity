@@ -5,9 +5,46 @@ against a hub its operator has not named. `LOADTEST_CONFIRMED_TEST_SYSTEM` names
 host. `maity.team` and every name under it may be production: only `LOADTEST_CONFIRMED_PRODUCTION`
 names one, and `run.js` then reaches it through its one public address, never pod by pod.
 
-**State:** `sign.js`, the target check and the seed are checked by `tests/test_loadtest.py`. `run.js`
-has passed a syntax check only: it has not run under k6 yet. Start with a small run and expect to
-fix it.
+**State:** `sign.js`, the target check and the seed are checked by `tests/test_loadtest.py`. So is
+`run.js` itself, under node with a stand-in for the k6 modules (`tests/k6_stand_in`): its waits,
+writes and reads against a running hub, one at a time, and the options it builds. It has not run
+under k6 yet, so VUs, executors and thresholds are untried. Start with a small run.
+
+**Waits per human:** one wait per agent credential and one bell wait per dashboard session, as the
+hub ends the older of two waits of one key as superseded. A seed smaller than the scale asks for
+(three waits per human) holds three waits per human and no more, and writes and reads at the plan's
+rate for the waits it holds: 500 humans are 1500 waits, 17 writes and 25 reads a second. The first
+line `run.js` logs names what this generator holds. To carry more, seed more humans.
+
+**Settings for a short or local try:** `LOADTEST_RAMP_MINUTES` (10) and `LOADTEST_HOLD_MINUTES` (20)
+set the ramp of the waits and the hold in which writes and reads run; `LOADTEST_WAIT` (55) shortens
+the long-polls; `LOADTEST_READ_LIMIT` (1000) is the hub's reads per credential and minute, and
+`run.js` refuses a plan whose busiest credential would come near it. It refuses an invalid setting
+before the first request: a wait that is not a whole number of seconds from 1 (more than 55 counts
+as 55), a read limit or scale that is not a positive number, a ramp or hold under a second.
+
+**What the summary counts:** `server_errors` (every 5xx), `rate_limited` (every 429 not expected),
+`unexpected_answers` (every answer not expected), of every request in every scenario;
+`superseded_waits`; `http_req_duration{held:yes}` for the long-polls, which answer by their `wait`;
+p95 and p99 for each trend. In `limits` a login expects 401 or 429 and a replay 401 (a 200 is
+`replay_accepted` instead); its 5xx are counted, but fail nothing, as the database restarts during
+it. The other scenarios fail on any count but 0.
+
+**A 429 of a wait, write or read ends the run.** The waits, readers and writers of one credential are different VUs, and k6
+VUs share no memory, so no VU can hold the others back for a `Retry-After`. A run that reaches a
+limit of the hub measures the limit, not the hub: the first 429 of a wait, write or read ends the
+whole test (`exec.test.abort`), and the log names its URL. Seed more humans. `limits` ends on none: a login's 429 is what it
+measures, and a replay's is only counted.
+
+A wait's 200 without the fields it reads (a cursor and a list of items for an event wait, a
+`next_after` for the bell) is an unexpected answer; the wait tries again in its place.
+
+`mixed` stops the run once the writes' p95 is over 1 s, read from 2 minutes after the writes
+started. k6 reads that p95 over all writes so far, not over the last 2 minutes.
+
+**One address:** where the ingress limits requests per client address (`ingress.requestLimit`,
+hub/context/kubernetes.md), one generator is held to that limit, about 100 open connections, long
+before the hub is. Turn it off for the run, or run from more addresses.
 
 ## Run
 
