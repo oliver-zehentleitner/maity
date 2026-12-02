@@ -184,6 +184,70 @@ with _tempfile.TemporaryDirectory() as tree:
     check.findings.clear()
     check.I18N, check.ROOT = saved_i18n, saved_root
 
+# --family: one key family's words per language, English first, plural forms on one line.
+FAMILY = {
+    "de": {"a.security": "Sicherheit", "b.security": "Schutz", "a.plain": "Schlicht"},
+    "en": {"a.security": "Security", "b.security": "Security", "a.plain": "Plain",
+           "c.security": {"one": "{count} key", "other": "{count} keys"}},
+    "ja": {"a.plain": "プレーン"},
+}
+expect(check.family_lines("*.security", FAMILY) == [
+    "en", "  a.security  Security", "  b.security  Security", "  c.security  {count} key | {count} keys",
+    "de", "  a.security  Sicherheit", "  b.security  Schutz"], "--family: each language's words of the family, English first")
+expect(check.family_lines("*.nothing", FAMILY) == [], "--family: a glob nothing matches lists nothing")
+import contextlib as _contextlib  # noqa: E402
+import io as _io  # noqa: E402
+import json as _json  # noqa: E402
+
+with _tempfile.TemporaryDirectory() as tree:
+    saved_i18n = check.I18N
+    check.I18N = tree
+    for _lang, _data in FAMILY.items():
+        Path(tree, _lang + ".json").write_text(_json.dumps(_data), encoding="utf-8")
+    Path(tree, "de.meta.json").write_text("{}", encoding="utf-8")
+    check.findings.clear()
+    _out = _io.StringIO()
+    with _contextlib.redirect_stdout(_out):
+        _found, _none, _bare = check.main(["--family", "*.security"]), check.main(["--family", "x.*"]), check.main(["--family"])
+    expect((_found, _none, _bare) == (0, 1, 2) and "  b.security  Schutz" in _out.getvalue() and not check.findings,
+           "--family: reads the catalogs, not their meta files; 1 when nothing matches, 2 without a glob")
+    check.I18N = saved_i18n
+
+
+def family_run(catalogs, argv):
+    """check.main(argv) on a stand-in i18n folder of raw catalog texts: (exit code, output),
+    or (the exception's name, output) when it raises."""
+    with _tempfile.TemporaryDirectory() as tree:
+        saved_i18n = check.I18N
+        check.I18N = tree
+        for name, text in catalogs.items():
+            Path(tree, name).write_text(text, encoding="utf-8")
+        check.findings.clear()
+        out = _io.StringIO()
+        try:
+            with _contextlib.redirect_stdout(out):
+                code = check.main(argv)
+        except Exception as e:  # the old --family raised on an entry that is no text
+            code = type(e).__name__
+        finally:
+            check.I18N = saved_i18n
+            check.findings.clear()
+        return code, out.getvalue()
+
+
+_good = {"en.json": _json.dumps(FAMILY["en"]), "de.json": _json.dumps(FAMILY["de"])}
+_code, _out = family_run({**_good, "fr.json": '{"a.security": "Sécurité",}'}, ["--family", "*.security"])
+expect(_code == 1 and "fr.json:1: invalid JSON" in _out and "a.security" not in _out,
+       "--family: a catalog that does not parse fails with its parser finding, before any listing")
+_code, _out = family_run({**_good, "fr.json": _json.dumps({"a.security": 7})}, ["--family", "*.security"])
+expect(_code == 1 and "fr.json:1: key 'a.security'" in _out and "Sicherheit" not in _out,
+       "--family: an entry that is no text fails naming the catalog and the key, without a traceback")
+for _mode in ("--release", "--write", "--missing"):
+    _code, _out = family_run(_good, [_mode, "de", "--family", "*.security"] if _mode == "--missing"
+                             else [_mode, "--family", "*.security"])
+    expect(_code == 2 and "--family" in _out and _mode in _out and "Sicherheit" not in _out,
+           "--family with %s is a usage error, exit 2" % _mode)
+
 
 def glossary(lang, text, english):
     return check.glossary_problems(lang, {"k.t": text}, {"k.t": english}, fixed, address)

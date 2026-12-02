@@ -1821,7 +1821,12 @@ A key left out reads in English and is only a note. `make fixtures` keeps
 follows, so a change of the English marks it out of date until its translation
 changes too (so correcting a typo there marks it current even if the English
 is newer); `tools/check.py --missing <lang>` lists what is missing or out of
-date, and `make release-check` fails on either.
+date, and `make release-check` fails on either. `tools/check.py --family
+'*.security'` lists, per language and English first, the key and text of each
+key the glob matches, so two words for one term show before review (the
+glossary's checklist, `i18n/glossary.md`); it checks nothing and leaves
+`make check` as it is, but fails on an unreadable catalog or entry before it
+lists anything, and cannot be combined with `--release`, `--write` or `--missing`.
 
 The hub's refusals stay in English in the API. `js/errors.js` gives them the
 reader's words by `code` and `details.reason`, in one place (`ApiError`), so
