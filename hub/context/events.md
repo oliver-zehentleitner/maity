@@ -955,10 +955,14 @@ before its statement; where the highest seq it finds turns out skipped in a fres
 event committed, its notice not yet heard: on SQLite the look waits for that writer's lock),
 it looks once more with that copy, one statement against a read's four. The 65th saturates the set
 and wakes the waiter, whose next pass reads in full; every full read drops the seqs it
-examined and clears the saturation. At the deadline, after a look, a wait that skipped
-anything reads once more in full, so the items and the cursor are what a read on every wake
-gives (§8.3). Bells, devices and runners (several projects), supersession, an end, the
-shutdown and `wake_all` wake as before.
+examined and clears the saturation. Before an empty answer at the deadline or at the
+shutdown, after a look, a wait that skipped anything reads once more in full, so the items
+and the cursor are what a read on every wake gives (§8.3; review A 257197 found the
+shutdown's missing). A superseded wait answers `superseded` with the cursor it was given,
+and an ended or disconnected one answers its last pass's cursor without a read: its access
+or its client is gone, and a lower cursor only makes events be read again, never lost. A
+final read that fails answers that last cursor too. Bells, devices and runners (several
+projects), supersession, an end, the shutdown and `wake_all` wake as before.
 
 **Reason:** a woken wait whose look saw an event past its cursor read in full even when the
 event could not concern it. Deciding by identity alone cannot go stale: a role or trust

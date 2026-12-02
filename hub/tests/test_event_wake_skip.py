@@ -591,10 +591,10 @@ def test_an_event_racing_the_final_read_is_delivered_as_the_oracle_delivers_it(
         with monkeypatch.context() as patched:
             _hook(patched, longpoll.Waiter, "read_up_to", after=_nth(1, skipped))
             if when == "during it":
-                _hook(patched, longpoll.Waiter, "skipped_any", after=lambda _n: armed.append(True))
+                _hook(patched, longpoll.Waiter, "skipped_past", after=lambda _n: armed.append(True))
                 _hook(patched, events, "read_waking", before=during_the_final_read)
             else:
-                _hook(patched, longpoll.Waiter, "skipped_any", before=lambda _n: race())
+                _hook(patched, longpoll.Waiter, "skipped_past", before=lambda _n: race())
             # Where no final read comes (the oracle's), the event comes with the deadline.
             outcome = _run(world, make_client, pool, lambda: None, wait=1, after_held=race)
         deadline = time.monotonic() + 10
@@ -609,6 +609,206 @@ def test_an_event_racing_the_final_read_is_delivered_as_the_oracle_delivers_it(
     oracle, filtered = _both(monkeypatch, scenario)
     assert oracle.delivered == filtered.delivered == (["raced"], "raced")
     assert filtered.skips == 1
+
+
+# --- every empty answer after a skip: the shutdown, the deadline after a wake of all --------
+
+
+@pytest.mark.parametrize("exit_by", ["shutdown", "wake of all, then the deadline"])
+def test_an_empty_answer_after_a_skipped_event_has_the_oracles_cursor(
+    exit_by: str,
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    fast: None,
+    pool: ThreadPoolExecutor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Past its first read, one event for another member commits (skipped), then the process
+    stops (`begin_shutdown`: `stopping` and a wake of every waiter), or every waiter is woken
+    as after the listener's reconnect (`wake_all` with a spread) and the wait ends at its
+    deadline. The answer is empty, and its cursor is past the event, as the oracle's is
+    (review A, seq 257197)."""
+
+    def scenario(mode: str) -> Outcome:
+        world = _world(migrated, owner)
+
+        def during() -> None:
+            _emit(world, "skipped", [f"member:{world.other.agent_id}"])
+            time.sleep(0.2)  # the oracle's wake has read meanwhile; nothing else moves
+            if exit_by == "shutdown":
+                longpoll.begin_shutdown()
+            else:
+                longpoll.registry.wake_all(spread=0.1)
+
+        try:
+            return _run(
+                world,
+                make_client,
+                pool,
+                during,
+                wait=20 if exit_by == "shutdown" else 1,
+                after_held=longpoll.stopping.clear,
+            )
+        finally:
+            longpoll.stopping.clear()
+
+    oracle, filtered = _both(monkeypatch, scenario)
+    assert oracle.held == filtered.held == ([], "skipped")
+    assert filtered.delivered == oracle.delivered
+    assert filtered.skips == 1
+
+
+def test_review_shutdown_cursor(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    pool: ThreadPoolExecutor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review A's deterministic case (seq 257237), as written: an unrelated event, then
+    `stopping` and a wake of all at once, with the real two-second fallback."""
+
+    def scenario(mode: str) -> Outcome:
+        world = _world(migrated, owner)
+
+        def stopping() -> None:
+            _unrelated(world)[0]()
+            longpoll.stopping.set()
+            longpoll.registry.wake_all()
+
+        try:
+            return _run(
+                world, make_client, pool, stopping, wait=12, after_held=longpoll.stopping.clear
+            )
+        finally:
+            longpoll.stopping.clear()
+
+    oracle, filtered = _both(monkeypatch, scenario)
+    assert filtered.held == oracle.held
+
+
+def test_a_final_read_that_fails_answers_the_cursor_it_had(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    fast: None,
+    pool: ThreadPoolExecutor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A database closing under the shutdown: the final read raises, and the answer claims
+    no cursor past what a pass examined (the one before the skipped event)."""
+    world = _world(migrated, owner)
+    armed: list[bool] = []
+    first_read = threading.Event()
+
+    def failing(_n: int) -> None:
+        if armed:
+            raise RuntimeError("the pool is closing")
+
+    def done(_n: int) -> None:
+        first_read.set()
+
+    def during() -> None:
+        _emit(world, "skipped", [f"member:{world.other.agent_id}"])
+        longpoll.begin_shutdown()
+
+    with monkeypatch.context() as patched:
+        _hook(patched, longpoll.Waiter, "skipped_past", after=lambda _n: armed.append(True))
+        _hook(patched, events, "read_waking", before=failing, after=done)
+        try:
+            client = make_client()
+            after = _latest(world, client)
+            held = pool.submit(world.get, make_client(), f"after={after}&wait=20")
+            assert first_read.wait(timeout=10)  # past the first read
+            during()
+            got = held.result(timeout=30)
+        finally:
+            longpoll.stopping.clear()
+    assert got.status_code == 200, got.text
+    assert (got.json()["items"], got.json()["cursor"]) == ([], after)
+    assert armed  # the final read was tried
+
+
+def test_a_skip_a_later_full_read_covered_costs_no_final_read(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    fast: None,
+    pool: ThreadPoolExecutor,
+    monkeypatch: pytest.MonkeyPatch,
+    reads: list[int],
+) -> None:
+    """A skipped event, then one of an unknown form, which wakes and reads in full past both:
+    nothing is left out at the deadline, so the wait answers without another read (review
+    Google 257226), with the oracle's cursor."""
+    counts: dict[str, int] = {}
+
+    def scenario(mode: str) -> Outcome:
+        world = _world(migrated, owner)
+
+        def during() -> None:
+            reads.clear()
+            _emit(world, "skipped", [f"member:{world.other.agent_id}"])
+            _emit(world, "unknown form", ["zzz:1"])
+
+        outcome = _run(world, make_client, pool, during, wait=1)
+        counts[mode] = len(reads) - 1  # the drain's own read
+        return outcome
+
+    oracle, filtered = _both(monkeypatch, scenario)
+    assert filtered.held == oracle.held == ([], "unknown form")
+    assert filtered.skips == 1
+    assert counts[FILTERED] == 1, counts  # the read the unknown form woke; no final one
+
+
+def test_a_human_waiter_skips_a_watcher_list_without_it_and_wakes_on_its_own(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    fast: None,
+    pool: ThreadPoolExecutor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A human's identity names its membership row, the id `event_watcher` lists (§6.4): an
+    `update` on a card it does not watch is skipped, one it watches is delivered, as on the
+    oracle."""
+    from sqlalchemy import select
+
+    with migrated.connect() as conn:
+        mine = int(
+            conn.execute(
+                select(t.membership.c.id).where(t.membership.c.human_id == owner.id)
+            ).scalar_one()
+        )
+
+    def scenario(mode: str) -> list[str]:
+        world = _world(migrated, owner)
+        after = owner.get(f"{PROJECT}/events?after=latest").json()["cursor"]
+        world.labels[after] = "start"
+        held = pool.submit(owner.get, f"{PROJECT}/events?after={after}&wait=2")
+        _until_waiting("session:")
+        time.sleep(0.2)  # past the first read
+        _update(world, "not watched", [world.other.membership_id])
+        _update(world, "watched", [mine])
+        got = held.result(timeout=30)
+        return _labelled(world, got)[0]
+
+    with monkeypatch.context() as patched:
+        patched.setattr(longpoll, "could_concern", lambda *_: True)
+        oracle = scenario(ORACLE)
+    skipped: list[int] = []
+    real_skip = longpoll.Waiter.skip
+
+    def counting(self: longpoll.Waiter, seq: int) -> None:
+        skipped.append(seq)
+        real_skip(self, seq)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(longpoll.Waiter, "skip", counting)
+        filtered = scenario(FILTERED)
+    assert filtered == oracle == ["watched"]
+    assert len(skipped) == 1  # the update on the card it does not watch
 
 
 # --- (c) a role or trust changed during the wait, before any refresh -------------------------
@@ -662,23 +862,77 @@ def test_a_role_or_trust_changed_while_waiting_decides_at_once(
 # --- (d) a burst past the bound: a forced read, at most 64 binds -----------------------------
 
 
-def _looks(engine: Engine) -> tuple[Callable[[], None], list[int]]:
-    """The size of each look's `NOT IN` list, 0 for a look without one."""
-    sizes: list[int] = []
+@dataclass
+class Look:
+    """One look as executed: how many seqs its `NOT IN` bound (0 without one), read from the
+    execution's own parameters, not from the statement's text, the look's `since`, and the
+    statement, for the message of a failing assertion."""
 
-    def heard(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+    binds: int
+    since: Any
+    statement: str
+
+
+def _looks(engine: Engine) -> tuple[Callable[[], None], list[Look]]:
+    """Every look the engine executes (`_is_look`). The size is the length of the expanding
+    parameter's value in the execution's compiled parameters, on any dialect and driver."""
+    found: list[Look] = []
+
+    def heard(
+        _conn: Any, _cursor: Any, statement: str, _parameters: Any, context: Any, *_: Any
+    ) -> None:
         if not _is_look(statement):
             return
-        upper = statement.upper()
-        at = upper.find("NOT IN (")
-        if at < 0:
-            sizes.append(0)
-            return
-        inside = statement[at + len("NOT IN (") : statement.index(")", at)]
-        sizes.append(inside.count(",") + 1)
+        compiled = getattr(context, "compiled", None)
+        values = (getattr(context, "compiled_parameters", None) or [{}])[0]
+        binds, since = 0, None
+        names = getattr(compiled, "bind_names", {}) if compiled is not None else {}
+        for bind, name in names.items():
+            if bind.expanding:
+                # The list itself, or, once expanded for the cursor, `<name>_1` … `<name>_n`.
+                value = values.get(name)
+                if isinstance(value, (list, tuple)):
+                    binds += len(value)
+                else:
+                    binds += sum(
+                        1
+                        for key in values
+                        if key.startswith(f"{name}_") and key[len(name) + 1 :].isdigit()
+                    )
+            elif bind.effective_value is not None and name.startswith("seq_"):
+                since = values.get(name, bind.effective_value)  # the look's `seq > since`
+        found.append(Look(binds, since, statement))
 
     event.listen(engine, "before_cursor_execute", heard)
-    return (lambda: event.remove(engine, "before_cursor_execute", heard)), sizes
+    return (lambda: event.remove(engine, "before_cursor_execute", heard)), found
+
+
+@pytest.mark.parametrize("dialect", ["sqlite", "mysql", "postgresql"])
+def test_the_look_renders_one_bind_per_left_out_seq_on_every_dialect(dialect: str) -> None:
+    """The look's shape compiled for each engine (MariaDB is SQLAlchemy's `mysql` dialect):
+    `NOT IN (…)` with one placeholder per seq left out, as the expanding parameter becomes at
+    execution (`render_postcompile`)."""
+    from importlib import import_module
+
+    from sqlalchemy import func, select
+
+    found = import_module(f"sqlalchemy.dialects.{dialect}").dialect()
+    head = (
+        select(func.max(t.event.c.seq))
+        .where(t.event.c.project_id == "p", t.event.c.seq > 1, t.event.c.seq.not_in([2, 3, 4]))
+        .scalar_subquery()
+    )
+    statement = select(t.membership.c.id, head.label("head")).where(t.membership.c.id == 1)
+    text = str(statement.compile(dialect=found, compile_kwargs={"render_postcompile": True}))
+    assert _is_look(text)
+    # Up to the list's own closing bracket: a named placeholder, `%(seq_2_1)s` on PostgreSQL,
+    # holds brackets of its own, which a parse up to the first `)` would take for the end.
+    start = end = text.index("NOT IN (") + len("NOT IN (")
+    depth = 1
+    while depth:
+        depth += {"(": 1, ")": -1}.get(text[end], 0)
+        end += 1
+    assert text[start : end - 1].count(",") == 2, text
 
 
 def test_a_burst_past_the_bound_forces_a_read_and_binds_at_most_64(
@@ -696,6 +950,7 @@ def test_a_burst_past_the_bound_forces_a_read_and_binds_at_most_64(
     burst, later = longpoll.SKIPPED_MAX + 16, 10
     # ("check", 0, saturated), ("copy", kept, saturated) and ("read", 0, False)
     steps: list[tuple[str, int, bool]] = []
+    labels: dict[int, str] = {}  # the filtered run's, for the message below
 
     def scenario(mode: str) -> Outcome:
         world = _world(migrated, owner)
@@ -737,13 +992,16 @@ def test_a_burst_past_the_bound_forces_a_read_and_binds_at_most_64(
                 steps.append(("read", 0, False))
             real_read(self, examined)
 
+        if mode == FILTERED:
+            labels.update(world.labels)  # the same dict's entries, seen again at the end
+            world.labels = labels
         with monkeypatch.context() as patched:
             patched.setattr(longpoll.Waiter, "saturated_now", checked)
             patched.setattr(longpoll.Waiter, "skipped_now", copied)
             patched.setattr(longpoll.Waiter, "read_up_to", read_up_to)
             return _run(world, make_client, pool, lambda: None, wait=3)
 
-    unhook, sizes = _looks(migrated)
+    unhook, looks = _looks(migrated)
     try:
         oracle, filtered = _both(monkeypatch, scenario)
     finally:
@@ -756,8 +1014,17 @@ def test_a_burst_past_the_bound_forces_a_read_and_binds_at_most_64(
     assert steps[saturated_at + 1] == ("read", 0, False), steps  # the forced full read
     assert ("copy", later, False) in steps[saturated_at:], steps
     assert max(kept for _, kept, _ in steps) <= longpoll.SKIPPED_MAX
+    sizes = [look.binds for look in looks]
     assert sizes and max(sizes) <= longpoll.SKIPPED_MAX, sizes
-    assert later in sizes, sizes  # the look left the later burst out, one bind each
+    # The look left the later burst out, one bind each. On a failure, every look's binds and
+    # `since` beside the later burst's seqs tell a look that bound nothing (the code) from
+    # one this probe could not read.
+    seqs = sorted(seq for seq, name in labels.items() if name.startswith("unrelated "))[-later:]
+    assert later in sizes, (
+        seqs,
+        [(look.binds, look.since) for look in looks],
+        next((look.statement for look in looks if "NOT IN" in look.statement.upper()), None),
+    )
 
 
 # --- (e) the cost: N unrelated events, a bounded number of reads -----------------------------
@@ -907,6 +1174,15 @@ def test_the_skipped_set_saturates_past_the_bound_and_wakes() -> None:
     assert not saturated and skipped == frozenset(
         range(longpoll.SKIPPED_MAX // 2 + 1, longpoll.SKIPPED_MAX + 1)
     )
+
+
+def test_a_full_read_past_a_skip_leaves_nothing_for_a_final_read() -> None:
+    woken, waiter = _woken(_events_waiter, ("p", 5, _skippable()), ("p", 12, _skippable()))
+    assert not woken and waiter.skipped_past(4) and waiter.skipped_past(11)
+    waiter.read_up_to(10)
+    assert waiter.skipped_past(10) and not waiter.skipped_past(12)
+    waiter.read_up_to(12)
+    assert not waiter.skipped_past(0) and waiter.skips == 2  # the count stays for the wait
 
 
 def test_supersede_end_and_wake_all_still_wake_a_waiter_that_skipped() -> None:

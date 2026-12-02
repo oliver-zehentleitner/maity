@@ -139,9 +139,13 @@ class Waiter:
         with self._skip_lock:
             return self.saturated
 
-    def skipped_any(self) -> bool:
+    def skipped_past(self, since: int) -> bool:
+        """Whether a skipped event past `since` is kept. After a quiet look from `since`, every
+        event past it was in the look's copy, and only a full read (`read_up_to`) takes seqs
+        out: True exactly when that look left one out. An event skipped after the look's copy
+        came after the pass, as it could for a read; it does no harm either way."""
         with self._skip_lock:
-            return self.skips > 0
+            return any(seq > since for seq in self.skipped)
 
     def read_up_to(self, examined: int) -> None:
         """A full read examined every seq up to `examined`: those skipped are done with."""

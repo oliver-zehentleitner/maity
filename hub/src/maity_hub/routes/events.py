@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import time
 from dataclasses import replace
 from typing import Annotated, Any, Literal
@@ -51,6 +52,7 @@ from maity_hub.scopes import OUTSIDE
 from maity_hub.views import event_views
 
 router = APIRouter(route_class=ProjectRoute)
+log = logging.getLogger(__name__)
 
 FALLBACK_SECONDS = 2.0
 PAGE_DEFAULT, PAGE_MAX = 50, 200
@@ -395,6 +397,26 @@ async def read_events(slug: str, request: Request, caller: EventsCaller) -> JSON
             return answer([], after, superseded=False)
         return answer(*found, superseded=False)
 
+    async def final_read(since: int) -> JSONResponse:
+        """The read before an empty answer of a wait that skipped events (c6d62f26). Not for a
+        superseded or ended wait, which answer as at the top of the loop; the read checks the
+        reader as every read does. A read that fails (a database closing under a shutdown)
+        answers `since`, which no pass went beyond, as the pass without it did."""
+        if waiter.superseded:
+            return answer([], after, superseded=True)
+        if waiter.ended:
+            return answer([], since, superseded=False)
+        try:
+            found = await run_in_threadpool(read, True, since)
+        except Exception:
+            log.warning("the final read of a held wait failed; answering its cursor", exc_info=True)
+            return answer([], since, superseded=False)
+        if found is None:
+            return answer([], since, superseded=False)
+        if waiter.superseded:
+            return answer([], after, superseded=True)
+        return answer(*found, superseded=False)
+
     key = caller.credential_id or f"session:{caller.human_session}"
     waiter = longpoll.Waiter(
         # One wait per served agent beside the bridge's own: none supersedes another (§2.3).
@@ -407,7 +429,8 @@ async def read_events(slug: str, request: Request, caller: EventsCaller) -> JSON
         bridge_membership_id=reader.bridge.membership_id if reader.bridge else None,
         # Fixed for the wait: no trust or role, which may change while it waits (c6d62f26).
         identity=longpoll.Identity(
-            membership_id=reader.membership_id,
+            # The membership row's id, a human's too: what `event_watcher` lists (§6.4).
+            membership_id=mine.id,
             principal=mine.principal_id,
             instance=mine.instance,
             served=reader.agent_id if carried else None,
@@ -455,22 +478,13 @@ async def read_events(slug: str, request: Request, caller: EventsCaller) -> JSON
                 return answer(items, cursor, superseded=False)
             since = cursor  # nothing there wakes us: the next pass starts behind it
             remaining = deadline - time.monotonic()
-            if (
-                remaining <= 0
-                and not longpoll.stopping.is_set()
-                and looked
-                and waiter.skipped_any()
-            ):
-                # At the deadline after a look that left skipped events out: one read in full,
-                # so the items and the cursor are the ones a read on every wake gives (§8.3).
-                found = await run_in_threadpool(read, True, since)
-                if found is None:
-                    return answer([], since, superseded=False)
-                if waiter.superseded:
-                    return answer([], after, superseded=True)
-                return answer(*found, superseded=False)
             if remaining <= 0 or longpoll.stopping.is_set():
                 # Also when the process stops: the client simply waits again (§8.3).
+                if looked and waiter.skipped_past(since):
+                    # The last pass was a look that left skipped events out: one read in full
+                    # first, so the items and the cursor are the ones a read on every wake
+                    # gives (§8.3), at the deadline as at the shutdown.
+                    return await final_read(since)
                 return answer([], cursor, superseded=False)
             with contextlib.suppress(TimeoutError):  # the fallback re-read
                 await asyncio.wait_for(waiter.event.wait(), min(remaining, FALLBACK_SECONDS))
