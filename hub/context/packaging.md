@@ -782,8 +782,11 @@ keeps the list in one place for both targets.
 
 The smoke's PostgreSQL Deployment is ready when `pg_isready -h 127.0.0.1`
 answers, over TCP. After the rollout, the smoke runs `psql -c 'SELECT 1'`
-in the pod over the socket, at most 30 times 2 s apart, before its first
-real `psql`; on timeout it says so and prints the pod's last 40 log lines.
+in the pod over the socket, 2 s apart, before its first real `psql`, for
+60 s of elapsed time (bash `SECONDS`). Each attempt runs under
+`timeout 10` and the log fetch on the way out under `timeout 15`, so a
+stuck `exec` or `psql` cannot hold the job: at worst about 87 s, then it
+says so and prints the pod's last 40 log lines (review A3121).
 
 **Reason:** the postgres image's entrypoint first runs a temporary server
 for its init that listens on the socket only, then stops it and starts
@@ -803,3 +806,7 @@ still waits instead of failing the job.
   every such run.
 - Retrying the roles' `psql` itself: it is not idempotent to retry blindly
   after a partial run, and a failure would read like a script error.
+- A count of attempts as the bound (the first version): it bounds only
+  attempts that return, so one stuck `exec` could hold the whole CI job
+  without the diagnostic, and thirty quick failures were 58 s, not the
+  60 s the message named (review A3121).

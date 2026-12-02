@@ -94,13 +94,14 @@ spec:
   ports: [{port: 5432}]
 EOF
 kubectl -n "$ns" rollout status deploy/postgres --timeout=180s
-# Ready is not yet reachable the way the next psql reaches it, over the socket in the pod: wait for that too, bounded.
-pg_tries=0
-until kubectl -n "$ns" exec deploy/postgres -- psql -X -q -U maity -d maity -c 'SELECT 1' >/dev/null 2>&1; do
-    pg_tries=$((pg_tries + 1))
-    if [ "$pg_tries" -ge 30 ]; then
-        echo "kind-smoke: postgres is ready but accepts no connection on its socket after 60 s" >&2
-        kubectl -n "$ns" logs deploy/postgres --tail=40 >&2 || true
+# Ready is not yet reachable the way the next psql reaches it, over the socket in the pod: wait for that too, bounded by
+# elapsed time. Each attempt has its own deadline, so a stuck exec or psql cannot hold the job, and so has the log
+# fetch on the way out.
+pg_deadline=$((SECONDS + 60))
+until timeout 10 kubectl -n "$ns" exec deploy/postgres -- psql -X -q -U maity -d maity -c 'SELECT 1' >/dev/null 2>&1; do
+    if [ "$SECONDS" -ge "$pg_deadline" ]; then
+        echo "kind-smoke: postgres is ready but accepts no connection on its socket within 60 s" >&2
+        timeout 15 kubectl -n "$ns" logs deploy/postgres --tail=40 >&2 || true
         exit 1
     fi
     sleep 2
