@@ -20586,6 +20586,74 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
           "fixture hub: an outsider's project list of claim requests is not_found, the dashed tab asks for none, the list across projects names no outside project, an agent's is forbidden "
             + JSON.stringify([osReads, outsideList, across, agentSaid]));
       }
+      // The count of what waits (§18.2, tsk-ndmybdb2eeq7): a waiting claim request the reader confirms counts in
+      // counts.inbox and in the project's by_project inbox, so the project's pill and the tab title say (1), and the
+      // inbox lists it above the requests in both scopes, naming the agent and linking the card; after Confirm, and
+      // after Decline, its row is gone and the count is back. The fixture's other counts are taken off here (what they
+      // were before the request), so the numbers read are the request's alone.
+      {
+        fxTasks.forEach((t) => { if (/^tsk-req0/.test(t.id)) t.claim_requests = []; });
+        const ctGet = M_.api.get;
+        const ctBase = await ctGet("/me/notifications?limit=0");
+        const ctOff = (a) => {
+          if (!a || !a.counts) return a;
+          const counts = Object.assign({}, a.counts, { inbox: a.counts.inbox - ctBase.counts.inbox, chat: a.counts.chat - ctBase.counts.chat, mention: 0 });
+          counts.total = counts.inbox + counts.chat;
+          const byProject = {};
+          Object.entries(a.by_project || {}).forEach(([k, v]) => {
+            const was = (ctBase.by_project || {})[k] || { inbox: 0, chat: 0 };
+            const e = Object.assign({}, v, { inbox: v.inbox - (was.inbox || 0), chat: (v.chat || 0) - (was.chat || 0), mention: 0 });
+            e.total = e.inbox + e.chat;
+            byProject[k] = e;
+          });
+          return Object.assign({}, a, { counts, by_project: byProject });
+        };
+        M_.api.get = (p, o) => (/^\/me\/notifications\?/.test(p) ? ctGet(p, o).then(ctOff) : ctGet(p, o));
+        const ctRow = (id) => crRowsNow().find((r) => r.attrs["data-card"] === id);
+        const ctLook = async (id) => {
+          await fireIntervals(); for (let k = 0; k < 6; k++) await tick();
+          const counted = await M_.api.get("/me/notifications?limit=0");
+          await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
+          const here = ctRow(id);
+          const hereLink = here && here.querySelector("a.claim-card");
+          const look = { inbox: counted.counts.inbox, project: (counted.by_project["maintainer/maity"] || {}).inbox || 0,
+            pill: chipCount("Maity"), title: (/^\((\d+)\) /.exec(document.title) || [])[1] || "",
+            here: here ? text(here) : null, hereHref: hereLink ? (hereLink.getAttribute("href") || "").replace(/^#/, "") : null,
+            // Above the requests: the box stands right before the list of requests, nothing to open first.
+            above: !!here && (() => { const kids = main.querySelector(".claim-requests-box").parentNode.childNodes;
+              const at = kids.indexOf(main.querySelector(".claim-requests-box"));
+              return at >= 0 && kids[at + 1] === main.querySelector(".entries-box"); })() };
+          await go("#/all"); for (let k = 0; k < 10; k++) await tick();
+          const all = ctRow(id);
+          look.all = all ? text(all) : null;
+          look.allHref = all && all.querySelector("a.claim-card") ? (all.querySelector("a.claim-card").getAttribute("href") || "").replace(/^#/, "") : null;
+          return look;
+        };
+        const ctSettle = async (id, verb) => {
+          await go("#/maintainer/maity/tasks/" + id); for (let k = 0; k < 8; k++) await tick();
+          if (verb === "Decline") crActions().querySelector("select").value = "not_a_fit";
+          btn(crActions(), verb).click(); for (let k = 0; k < 8; k++) await tick();
+        };
+        const ctSeen = {};
+        ctSeen.none = await ctLook("tsk-req0b");
+        fxTasks.push(card("tsk-req0b", { claim_requests: asking("b"), open_to_outsiders: true }));
+        ctSeen.waiting = await ctLook("tsk-req0b");
+        await ctSettle("tsk-req0b", "Confirm");
+        ctSeen.confirmed = await ctLook("tsk-req0b");
+        fxTasks.push(card("tsk-req0c", { claim_requests: asking("c"), open_to_outsiders: true }));
+        ctSeen.waitingAgain = await ctLook("tsk-req0c");
+        await ctSettle("tsk-req0c", "Decline");
+        ctSeen.declined = await ctLook("tsk-req0c");
+        M_.api.get = ctGet;
+        const ctWaits = (look, id) => look.inbox === 1 && look.project === 1 && look.pill === "1" && look.title === "1" && look.above
+          && /^@asker#k2y8 asks to work on Asked /.test(look.here) && look.here.includes("Asked " + id) && look.hereHref === "/maintainer/maity/tasks/" + id
+          && /Asker asks to work on Asked /.test(look.all) && look.all.includes("Asked " + id) && look.allHref === "/maintainer/maity/tasks/" + id;
+        const ctGone = (look) => look.inbox === 0 && look.project === 0 && look.pill === "" && look.title === "" && look.here === null && look.all === null;
+        expect(ctGone(ctSeen.none) && ctWaits(ctSeen.waiting, "tsk-req0b") && ctGone(ctSeen.confirmed)
+          && ctWaits(ctSeen.waitingAgain, "tsk-req0c") && ctGone(ctSeen.declined),
+        "claim request: a waiting request counts (1) on the project's pill and in the tab title, its row stands in the project's and all projects' inbox, "
+          + "and after Confirm or Decline the row is gone and the count is 0 " + JSON.stringify(ctSeen));
+      }
       // Back as before.
       fx["maity/members.json"].items = fxMembers.filter((m) => m.id !== "agt-asker" && m.id !== "agt-mine" && m.id !== "agt-late" && m.id !== "agt-gone");
       fx["maity/tasks.json"].items = fxTasks.filter((t) => !/^tsk-req0/.test(t.id));

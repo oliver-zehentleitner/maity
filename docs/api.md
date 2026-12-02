@@ -10433,7 +10433,10 @@ confirms now, per project and across the human's projects
   `forbidden`, as `GET /requests` is.
 - Ordered by `requested_at`, oldest first, then by `id`, the
   cross-project list in the same order across its projects; `limit` and
-  `cursor` as in §1.4, no filter and no counts. A request of a paused
+  `cursor` as in §1.4, no filter and no counts of their own: the number
+  of a human's waiting requests is in `counts.inbox` and `by_project`
+  of `GET /me/notifications` (§18.2), the length of these lists by the
+  same rule. A request of a paused
   agent, on a card under an objection hold, or in a project no longer
   public until the hub declines it ("Settled by another call") is listed
   while it waits; its confirmation answers as above. Nothing is written
@@ -30988,11 +30991,17 @@ item from an event (§18.2):
   `claim_requests` with its `can_confirm` (§6.4) and confirms or
   declines. The title never carries the card's `body`.
 - It is an ordinary notice, like `moderation_applied`: read by a read
-  mark (§18.3), counted in no `inbox` count, and mailed by the `inbox`
-  mail mode (§18.4). It stays listed for 30 days as other items do,
-  whether or not the request is still waiting. What still waits for the
-  human is the list of §6.5, "What waits for a confirmer", not these
-  items.
+  mark (§18.3) and mailed by the `inbox` mail mode (§18.4). It stays
+  listed for 30 days as other items do, whether or not the request is
+  still waiting. What still waits for the human is the list of §6.5,
+  "What waits for a confirmer", not these items, and that is what
+  counts: the request counts in `counts.inbox` and in its project's
+  `by_project` `inbox` (§18.2) while it waits and the human confirms
+  it, whether its item is read or not, and stops counting once it is
+  confirmed or declined. A lapse settles nothing, so a lapsed request
+  still counts, and its decision to `trust:admin` (§6.5, "The lapse")
+  counts besides it as the open request it is. Since 0.1.1; before, it
+  was counted in no `inbox` count.
 - The readable set (above) applies, and fails closed: the item is
   listed and mailed only while the human is a member of the project,
   may read the card, and is still a confirmer of that claim (§6.5, "Who
@@ -31037,7 +31046,7 @@ no membership.
 | `unread` | `true`: unread items only |
 | `kind`, `project` | filters; comma lists. `kind` takes `inbox`, `chat`, `mention`, `security`, `invitation`; any other value is `invalid` with `details.fields.kind: "unknown"` |
 | `after` | an opaque position (below), the `next_after` of an earlier answer passed back unchanged: only items past it, oldest first — for the browser notifications (§18.8) |
-| `wait` | 0–55 with `after`: hold the request until an item past `after` exists, or a session record (`sessions_rev`, below), as §8.3. A cookie session holds one such long-poll beside its one events long-poll; a second one supersedes the first (`superseded: true`). A `wait` above 0 with `limit=0` is `invalid` with `details.fields.wait: "needs_limit"`: it would wait for an item it may not list |
+| `wait` | 0–55 with `after`: hold the request until an item past `after` exists, a session record (`sessions_rev`, below), or the counts or `by_project` change with no item (a claim request confirmed or declined, §18.1), as §8.3. A cookie session holds one such long-poll beside its one events long-poll; a second one supersedes the first (`superseded: true`). A `wait` above 0 with `limit=0` is `invalid` with `details.fields.wait: "needs_limit"`: it would wait for an item it may not list |
 
 ```json
 {
@@ -31237,8 +31246,11 @@ rules that make a position safe to resume from:
   (#162, §7), member of its project or not, each counted exactly once,
   the consent request of an invitation by handle too, whose item is of
   the kind `invitation` (§18.1): the counts keep their five keys;
-  it
-  falls when a request is answered or withdrawn, not when its
+  plus every claim request of an outsider's agent that waits for the
+  human, the length of `GET /claim-requests` (§6.5, "What waits for a
+  confirmer"), by the same rule; it
+  falls when a request is answered or withdrawn, or a claim request
+  confirmed or declined, not when its
   notification is read; for an instance admin it also counts every
   `registration_pending` item whose registration is not yet decided,
   and for every human a `mail_disabled` item while the address is
@@ -31262,7 +31274,9 @@ rules that make a position safe to resume from:
   count; computed by the hub over every unread item and open request,
   not over the listed items, so the dashboard never counts from the
   newest 50. `inbox` is that project's `open_requests` plus the open
-  personal requests of that project addressed to the human, `chat` the
+  personal requests of that project addressed to the human plus the
+  claim requests waiting for the human there (the length of `GET
+  …/claim-requests`, §6.5), `chat` the
   `unread` of that project's conversations, `total` the per-project
   `inbox + chat + mention`. Every entry carries `member`: `true` for a
   project the human is a member of, `false` for one that appears only
