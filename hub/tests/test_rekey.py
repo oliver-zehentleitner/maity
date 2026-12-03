@@ -714,8 +714,14 @@ def test_the_cleanup_waits_for_a_held_lock_and_the_next_lock_makes_its_row_again
     migrated: Engine,
 ) -> None:
     """`rekey` deletes an old-key lock row a pod holds right now: the delete waits for that
-    transaction, and the next lock of the address makes its row again."""
+    transaction, and the next lock of the address makes its row again.
+
+    The row exists before the pod locks it, as one from an earlier registration does: a row
+    the pod has only just inserted is not committed, so rekey's read does not see it and
+    leaves it to the run after the old key is removed (hub/context/secrets.md)."""
     secretbox.configure(OLD)
+    with migrated.begin() as conn:
+        lock_address(conn, OLD, "ada@example.org")  # the row from an earlier registration
     with concurrency.race(migrated) as race:
         lock_address(race.first, OLD, "ada@example.org")  # an old pod, mid-registration
         cleanup = race.run(race.second, lambda: rekey._locks(migrated, NEW, OLD, False))
