@@ -25,7 +25,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -98,6 +98,27 @@ def _size(value: object) -> int:
     if value > _DOWNLOAD_LIMIT:
         raise tools.InstallError("installer_failed", f"stated size {value} over the limit")
     return value
+
+
+_TAR_MEMBERS = 4096  # Codex's package holds a handful of files, OpenCode's npm package fewer
+_UNPACKED_LIMIT = 2 << 30  # the declared sizes of all members of Codex's package together
+
+
+def _members(
+    bundle: tarfile.TarFile, name: str, most: int, total: int
+) -> Iterator[tarfile.TarInfo]:  # fmt: skip
+    """The archive's members one at a time, as tarfile reads them, refused as soon as there
+    are more than `most` or their declared sizes add up past `total` bytes; never a list of
+    all members built first (tarfile keeps only what it has read up to the refusal)."""
+    count = declared = 0
+    for info in bundle:
+        count += 1
+        declared += info.size
+        if count > most:
+            raise tools.InstallError("installer_failed", f"{name}: more than {most} members")
+        if declared > total:
+            raise tools.InstallError("installer_failed", f"{name}: unpacks larger than {total}")
+        yield info
 
 
 def download(
@@ -238,11 +259,12 @@ class ClaudeCode:
         try:
             data = json.loads(manifest)
             entry = data["platforms"][self.platform()]
-            checksum, size = str(entry["checksum"]), int(entry["size"])
+            checksum, stated = str(entry["checksum"]), entry["size"]
         except (ValueError, KeyError, TypeError) as error:
             raise tools.InstallError("installer_failed", "manifest lacks this platform") from error
         if data.get("version") != version or not re.fullmatch(r"[0-9a-f]{64}", checksum):
             raise tools.InstallError("installer_failed", "manifest names another version")
+        size = _size(stated)  # as the manifest states it: a string, bool or float is refused
         found = into / "bin" / "claude"
         found.parent.mkdir()
         download(f"{CLAUDE_BASE}/{version}/{self.platform()}/claude", found, checksum, size)
@@ -338,8 +360,8 @@ class Codex:
             raise tools.InstallError("installer_failed", "this Python cannot unpack safely")
         try:
             with tarfile.open(archive, "r:gz") as bundle:
-                if sum(m.size for m in bundle.getmembers()) > _DOWNLOAD_LIMIT:
-                    raise tools.InstallError("installer_failed", f"{name}: unpacks too large")
+                for _ in _members(bundle, name, _TAR_MEMBERS, _UNPACKED_LIMIT):
+                    pass  # read to the end within the bounds before anything is written
                 bundle.extractall(into / "codex", filter="data")
         except (tarfile.TarError, OSError) as error:
             raise tools.InstallError("installer_failed", f"{name}: {error}") from error
@@ -525,13 +547,20 @@ class OpenCode:
 def _untar_one(archive: Path, member: str, into: Path, limit: int) -> None:
     """Write the one regular file `member` of the gzip tarball `archive` to `into` (a new
     file), at most `limit` bytes; refused when it is missing, named twice, or anything but a
-    regular file (a link, a hard link, a directory, a device). Nothing else is written."""
+    regular file (a link, a hard link, a directory, a device). The archive is read to its
+    end first, member by member, within `_TAR_MEMBERS` members and `limit` declared bytes in
+    all. Nothing else is written."""
     try:
         with tarfile.open(archive, "r:gz") as bundle:
-            found = [m for m in bundle.getmembers() if m.name == member]
-            if len(found) != 1:
-                raise tools.InstallError("installer_failed", f"not exactly one {member} inside")
-            info = found[0]
+            info: tarfile.TarInfo | None = None
+            for candidate in _members(bundle, archive.name, _TAR_MEMBERS, limit):
+                if candidate.name != member:
+                    continue
+                if info is not None:
+                    raise tools.InstallError("installer_failed", f"{member}: named twice")
+                info = candidate
+            if info is None:
+                raise tools.InstallError("installer_failed", f"no {member} inside")
             if not info.isreg():
                 raise tools.InstallError("installer_failed", f"{member}: not a regular file")
             if info.size > limit:

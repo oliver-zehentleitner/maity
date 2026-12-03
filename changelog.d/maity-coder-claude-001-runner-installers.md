@@ -19,4 +19,7 @@
 
 - cli: the runner's tool downloads follow redirects only over https (the npm
   registry's only within the registry), are capped in size, and Codex's is
-  taken only from a release stated as published and with a stated size.
+  taken only from a release stated as published and with a stated size. A
+  package archive is read member by member and refused past 4096 members or
+  past its cap on the members' declared sizes, and a Claude Code manifest's
+  size is refused unless it is a whole number.

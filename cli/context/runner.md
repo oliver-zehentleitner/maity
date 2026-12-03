@@ -6192,7 +6192,7 @@ changes the version.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-9hs09m3y4cm1 (the owner's wish of 2026-12-03 that the runner install agy and OpenCode as it does Claude Code and Codex); the lead's look at the vendors' releases (message seq 265573, 2026-12-03: OpenCode's GitHub releases, a SHA-256 `digest` per asset, no checksum file or signature; agy's official installer reading a manifest with `version`, `url` and `sha512` from the same server as the binary, no signature); the owner's decision of 2026-12-03, relayed by the lead (message seq 266080), that the managed install takes OpenCode 2 from the npm registry, checked against the registry's `dist.integrity` for the exact `@opencode/cli-<target>@<version>`, the version from opencode.ai's update endpoint or as asked, any major but 2 refused, the binary at `package/bin/opencode`, provenance deferred to card tsk-jpffh4vavy3z; the lead's description of the endpoint, the registry's fields and the targets (message seq 265927, not checked against the live services)
+**Source:** card tsk-9hs09m3y4cm1 (the owner's wish of 2026-12-03 that the runner install agy and OpenCode as it does Claude Code and Codex); the lead's look at the vendors' releases (message seq 265573, 2026-12-03: OpenCode's GitHub releases, a SHA-256 `digest` per asset, no checksum file or signature; agy's official installer reading a manifest with `version`, `url` and `sha512` from the same server as the binary, no signature); the owner's decision of 2026-12-03, relayed by the lead (message seq 266080), that the managed install takes OpenCode 2 from the npm registry, checked against the registry's `dist.integrity` for the exact `@opencode/cli-<target>@<version>`, the version from opencode.ai's update endpoint or as asked, any major but 2 refused, the binary at `package/bin/opencode`, provenance deferred to card tsk-jpffh4vavy3z; the lead's description of the endpoint, the registry's fields and the targets (message seq 265927); a reviewer's live check of 2026-12-03 (message seq 266569): the endpoint naming @opencode/cli 2.4.4, the vendor's v2 installer using the same target names, suffix order, tarball and binary member, and a real OpenCode 2.3.0 accepting `--standalone` and resolving both self-update switches to `update: disable`
 **Revisit when:** the owner decides how agy is verified, card tsk-jpffh4vavy3z adds the provenance check, OpenCode 3 is released, or the registry or the update endpoint changes the fields used here
 **See:** runner.md#the-runner-takes-a-tool-only-as-an-exact-vendor-release-it-can-check-and-keeps-it-beside-its-state-directory — 841ed5f8-10e3-4682-8d8e-76adf97edf15 — as of 2026-12-03
 
@@ -6214,9 +6214,9 @@ publishing account over HTTPS, as GitHub's is for Codex. Only the
 The target follows the machine: `<os>-<arch>`, then `-baseline` on an
 x86-64 without AVX2, or where that cannot be read, since the baseline
 build runs on every x86-64 and the plain one does not, then `-musl` on a
-Linux without glibc. That order (`linux-x64-baseline-musl`) is the one
-the vendor's GitHub assets used; that the npm packages are named the same
-way is assumed, not checked.
+Linux without glibc (`linux-x64-baseline-musl`), as the vendor's own v2
+installer names the packages; a reviewer checked that order, the tarball
+URL and the binary member against it, and the endpoint's answer live.
 
 agy stays refused (`install` and `update` under `[harness.antigravity]`).
 Its checksum comes from the same server as its binary, so it proves the
@@ -6231,10 +6231,13 @@ only.
 
 Known gap: neither agy nor opencode has a login question the runner
 asks (`keeper.LOGIN_STATUS`), so a runner-installed opencode is offered
-before anyone signed in. Not verified in a live OpenCode 2 session: that
-it obeys the two self-update switches the runner sets for it
-(`autoupdate: false` in its configuration, `OPENCODE_DISABLE_AUTOUPDATE=true`,
-the value OpenCode's documentation is reported to use in its examples).
+before anyone signed in. The two self-update switches the runner sets
+(`autoupdate: false` in its configuration, `OPENCODE_DISABLE_AUTOUPDATE=true`)
+each resolved to `update: disable`, the setting OpenCode 2's documentation
+names, on a real OpenCode 2.3.0 in a reviewer's run, with an empty
+configuration as the control that did not; the older key stays because it
+is the form that was checked, not the documented one. Not verified: 2.4.4
+and the updater itself running unattended.
 
 **Rejected alternatives:**
 - OpenCode's GitHub releases (the first build of this installer): they

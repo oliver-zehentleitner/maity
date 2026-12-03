@@ -119,6 +119,24 @@ def test_claude_code_without_gpgv_is_refused(
         installers.ClaudeCode(serve(claude_pages())).install("2.1.325", tmp_path)
 
 
+@pytest.mark.parametrize("size", ["1234", True, 1234.0, None, -1, 0, (2 << 30) + 1])
+def test_claude_code_refuses_a_size_of_the_wrong_type_or_range(
+    tmp_path: Path, linux_x64: None, monkeypatch: pytest.MonkeyPatch, size: Any
+) -> None:
+    """The manifest's size goes to the size check as the manifest states it, never through
+    int() first, so "1234", True or 1234.0 is refused rather than taken as a number."""
+    monkeypatch.setattr(installers, "verify_signature", lambda *args: None)
+    monkeypatch.setattr(installers, "download", lambda *a, **k: pytest.fail("downloaded"))
+    manifest = json.dumps({
+        "version": "2.1.325",
+        "platforms": {"linux-x64": {"checksum": "0" * 64, "size": size}},
+    }).encode()  # fmt: skip
+    with pytest.raises(tools.InstallError) as refused:
+        installers.ClaudeCode(serve(claude_pages(manifest))).install("2.1.325", tmp_path)
+    assert refused.value.reason == "installer_failed"
+    assert "size" in str(refused.value)
+
+
 # --- downloads ---------------------------------------------------------------------------
 
 
@@ -700,7 +718,7 @@ def test_opencode_refuses_metadata_of_another_package_or_a_deprecated_one(
 @pytest.mark.parametrize(
     "members, kinds, why",
     [
-        ({"package/package.json": b"{}"}, None, "not exactly one"),
+        ({"package/package.json": b"{}"}, None, "no package/bin/opencode inside"),
         ({"package/bin/opencode": b"/bin/sh"}, {"package/bin/opencode": tarfile.SYMTYPE},
          "not a regular file"),
         ({"package/bin/opencode": b"package/package.json"},
@@ -709,8 +727,8 @@ def test_opencode_refuses_metadata_of_another_package_or_a_deprecated_one(
          "not a regular file"),
         ({"package/bin/opencode": b""}, {"package/bin/opencode": tarfile.FIFOTYPE},
          "not a regular file"),
-        ({"bin/opencode": oc_binary(V)}, None, "not exactly one"),
-        ({"/package/bin/opencode": oc_binary(V)}, None, "not exactly one"),
+        ({"bin/opencode": oc_binary(V)}, None, "no package/bin/opencode inside"),
+        ({"/package/bin/opencode": oc_binary(V)}, None, "no package/bin/opencode inside"),
     ],
 )  # fmt: skip
 def test_opencode_takes_only_a_regular_package_bin_opencode(
@@ -734,8 +752,75 @@ def test_opencode_refuses_the_member_named_twice(
             info = tarfile.TarInfo("package/bin/opencode")
             info.size = len(data)
             bundle.addfile(info, io.BytesIO(data))
-    with pytest.raises(tools.InstallError, match="not exactly one"):
+    with pytest.raises(tools.InstallError, match="named twice"):
         plain(monkeypatch, out.getvalue()).install(V, tmp_path)
+
+
+def never_listed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The archive's members are read one at a time, never all listed first."""
+    monkeypatch.setattr(
+        tarfile.TarFile, "getmembers", lambda self: pytest.fail("listed every member")
+    )
+
+
+def test_opencode_refuses_too_many_members_while_reading(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = {f"package/f{i}": b"x" for i in range(10)} | {"package/bin/opencode": oc_binary(V)}
+    archive = oc_tarball(files)
+    monkeypatch.setattr(installers, "_TAR_MEMBERS", 5)
+    read: list[str] = []
+    original = tarfile.TarFile.next
+
+    def counted(self: tarfile.TarFile) -> tarfile.TarInfo | None:
+        info = original(self)
+        if info is not None:
+            read.append(info.name)
+        return info
+
+    monkeypatch.setattr(tarfile.TarFile, "next", counted)
+    never_listed(monkeypatch)
+    with pytest.raises(tools.InstallError, match="more than 5 members"):
+        plain(monkeypatch, archive).install(V, into)
+    # Stopped at the first member past the bound (tarfile reads the first one at open and
+    # hands it out again, so names, not calls, are counted).
+    assert len(set(read)) == 6 and "package/bin/opencode" not in read
+    assert list(into.iterdir()) == []
+
+
+def test_opencode_refuses_declared_sizes_past_the_cap_while_reading(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Small members whose sizes only together pass the cap; the binary itself is under it."""
+    binary = oc_binary(V)
+    files = {"package/bin/opencode": binary} | {f"package/f{i}": b"x" * 64 for i in range(4)}
+    archive = oc_tarball(files)
+    monkeypatch.setattr(installers, "_OPENCODE_BINARY_LIMIT", len(binary) + 100)
+    never_listed(monkeypatch)
+    with pytest.raises(tools.InstallError, match="unpacks larger than"):
+        plain(monkeypatch, archive).install(V, into)
+    assert list(into.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "files, most, total, why",
+    [
+        ({f"bin/f{i}": b"x" for i in range(6)}, 5, 2 << 30, "more than 5 members"),
+        ({"bin/codex": b"x" * 64, "codex-path/rg": b"x" * 64}, 100, 100, "unpacks larger than"),
+    ],
+)
+def test_codex_refuses_too_many_members_or_too_large_a_total_while_reading(
+    tmp_path: Path, linux_x64: None, monkeypatch: pytest.MonkeyPatch,
+    files: dict[str, bytes], most: int, total: int, why: str,
+) -> None:  # fmt: skip
+    archive = codex_tarball(files)
+    codex = codex_with(monkeypatch, archive, codex_release(archive))
+    monkeypatch.setattr(installers, "_TAR_MEMBERS", most)
+    monkeypatch.setattr(installers, "_UNPACKED_LIMIT", total)
+    never_listed(monkeypatch)
+    with pytest.raises(tools.InstallError, match=why):
+        codex.install("0.169.0", tmp_path)
+    assert not (tmp_path / "codex").exists()
 
 
 def test_opencode_writes_nothing_of_the_other_members(
