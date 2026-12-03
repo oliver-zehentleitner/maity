@@ -686,13 +686,7 @@ def chat_actor(mine: Any, caller: Caller) -> events.Actor:
     project, who holds none, the human itself (`actor_human_id`, §8.1)."""
     if isinstance(mine, Membership):
         return caller.actor(mine.id)
-    return events.Actor(
-        None,
-        session_id=caller.session_id,
-        credential_id=caller.credential_id,
-        via=caller.via,
-        human_id=caller.human_id,
-    )
+    return caller.nonmember_actor()
 
 
 def post_message(
