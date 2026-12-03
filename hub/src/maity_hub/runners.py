@@ -524,9 +524,9 @@ def detach(
 ) -> Any:
     """Detach under the project lock; returns the closed attachment, or None if there
     was no active one. `by` None: the hub's own detach (§15.4), naming no actor. `actor` is
-    the calling route's, with its session and credential, its membership read under this
-    project's lock (`caller_actor`, the route taking the lock first); without it, `by` as
-    `human_actor` gives it, read under the lock too."""
+    the calling route's, with its session and credential, from its membership read under this
+    project's lock (the route taking the lock first); without it, `by` as `human_actor` gives
+    it, read under the lock too."""
     events.lock_project(conn, project_id)
     existing = active_attachment(conn, project_id, runner_id)
     if existing is None:

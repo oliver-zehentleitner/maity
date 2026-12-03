@@ -51,7 +51,6 @@ from maity_hub.runners import (
     attach,
     attached_project_ids,
     attachment_view,
-    caller_actor,
     detach,
     enrollment_view,
     live_credential_id,
@@ -943,28 +942,39 @@ def attach_runner(slug: str, body: AttachIn, request: Request, caller: HumanCall
     return idempotency.run(engine_of(request), request, caller, action)
 
 
+def _detacher(conn: Connection, caller: Caller, slug: str, owner: str | None) -> Any:
+    """The caller as one who may detach the runner `owner` owns from the project `slug`
+    names (§15.4): their membership, which must hold `members:admin` unless the runner is
+    theirs (`forbidden` otherwise), or for the runner's owner who is no member an
+    `OutsideOwner`; anyone else who is none is `not_found`. Read once before the project's
+    lock, to find it, and once under it, to decide."""
+    try:
+        mine: Any = membership(conn, caller, slug)
+    except ApiError as missing:
+        # The runner's owner who is no member detaches their own runner, whatever the
+        # opt-in says (§15.4); anyone else who is none is `not_found`, as before.
+        project = namespace.resolve(conn, slug)
+        if missing.code != "not_found" or owner != caller.principal_id or project is None:
+            raise
+        # A repeat after the detach still answers 200 as it is (below), so no live tie to
+        # the project is asked for: a runner never attached there is `not_found` below.
+        mine = OutsideOwner(project, caller.principal_id, OutsideRow(caller.principal_id))
+    if owner != caller.principal_id:
+        mine.require("members:admin")
+    return mine
+
+
 @router.delete("/projects/{owner}/{slug}/runners/{runner_id}")
 def detach_runner(slug: str, runner_id: str, request: Request, caller: HumanCaller) -> JSONResponse:
     def action(conn: Connection) -> idempotency.Outcome:
         owner = conn.execute(select(t.runner.c.owner_id).where(t.runner.c.id == runner_id)).scalar()
-        try:
-            mine: Any = membership(conn, caller, slug)
-        except ApiError as missing:
-            # The runner's owner who is no member detaches their own runner, whatever the
-            # opt-in says (§15.4); anyone else who is none is `not_found`, as before.
-            project = namespace.resolve(conn, slug)
-            if missing.code != "not_found" or owner != caller.principal_id or project is None:
-                raise
-            # A repeat after the detach still answers 200 as it is (below), so no live tie to
-            # the project is asked for: a runner never attached there is `not_found` below.
-            mine = OutsideOwner(project, caller.principal_id, OutsideRow(caller.principal_id))
-        if owner != caller.principal_id:
-            mine.require("members:admin")
-        # The calling actor from the membership read under the project's lock, the one `detach`
-        # takes (again, harmlessly), not from `mine` read before it: one who became a member,
-        # or stopped being one, meanwhile is named as they are at the detach.
-        events.lock_project(conn, mine.project.id)
-        actor = caller_actor(conn, mine.project.id, caller.principal_id, _actor_of(caller))
+        # Decided as of the project's lock, the one `detach` takes (again, harmlessly): the
+        # right, the actor and the answer's capabilities all come from the one membership read
+        # under it. A non-owner removed or no longer `members:admin` since the first read
+        # detaches nothing; one who became a member meanwhile is named as the member.
+        events.lock_project(conn, _detacher(conn, caller, slug, owner).project.id)
+        mine = _detacher(conn, caller, slug, owner)
+        actor = caller.actor(mine.id) if mine.id != -1 else caller.nonmember_actor()
         row = detach(conn, mine.project.id, runner_id, caller.principal_id, actor)
         if row is not None:  # its placements here close the uniform way (§15.5)
             placements.detached(conn, mine.project.id, runner_id, actor, caller.principal_id)

@@ -711,7 +711,13 @@ def _runner_actor(engine: Engine, kind: str) -> list[tuple[Any, ...]]:
     e = t.event.c
     with engine.connect() as conn:
         rows = conn.execute(
-            select(e.actor_membership, e.actor_session_id, e.actor_credential_id, e.actor_via)
+            select(
+                e.actor_human_id,
+                e.actor_membership,
+                e.actor_session_id,
+                e.actor_credential_id,
+                e.actor_via,
+            )
             .where(e.kind == kind)
             .order_by(e.seq)
         ).all()
@@ -739,7 +745,7 @@ def test_an_outsider_who_becomes_a_member_before_the_lock_attaches_as_the_member
     monkeypatch.setattr(runner_routes, "_attach_right", then_joins)
     _attached(world)
     assert _runner_actor(world.engine, "runner_attached") == [
-        (joined[0], SESSION, CREDENTIAL, "cookie")
+        (None, joined[0], SESSION, CREDENTIAL, "cookie")
     ]
 
 
@@ -767,8 +773,61 @@ def test_an_outsider_who_becomes_a_member_before_the_lock_detaches_as_the_member
     assert detached.status_code == 200, detached.text
     assert joined
     assert _runner_actor(world.engine, "runner_detached") == [
-        (joined[0], SESSION, CREDENTIAL, "cookie")
+        (None, joined[0], SESSION, CREDENTIAL, "cookie")
     ]
+
+
+@pytest.mark.parametrize(
+    ("change", "answer"),
+    [("removed", (404, "not_found")), ("demoted", (403, "forbidden"))],
+)
+def test_an_admin_who_loses_the_right_before_the_lock_detaches_nothing(
+    world: World,
+    make_client: ClientFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+    answer: tuple[int, str],
+) -> None:
+    """§15.4: an admin detaches another's runner only with `members:admin` as of the
+    project's lock. Removed from the project, or made a plain member, between the route's
+    first read and the lock, they get what that read would have answered then, and nothing
+    is detached or closed: no event, the attachment and its placement as they were
+    (tsk-jc3f15y1j8gy)."""
+    _, placement = _joined(world, make_client)
+    admin = flow.human(make_client, world.engine, "deputy")
+    with world.engine.connect() as conn:
+        project_id = conn.execute(
+            select(t.project.c.id).where(t.project.c.slug == "maity")
+        ).scalar_one()
+    member_id = factory.membership(world.engine, project_id, "admin", human_id=admin.id)
+    placed = _placement(world.engine, placement["id"])
+    member_of = access.membership  # what `routes.runners` imported as `membership`
+    reads: list[Any] = []
+
+    def then_loses(conn: Any, caller: Caller, slug: str) -> Any:
+        mine = member_of(conn, caller, slug)
+        if not reads:  # the route's first read: an admin then, the right gone right after
+            values: dict[str, Any] = {"active": None}
+            if change == "demoted":
+                trust, role = factory.trust_and_role("member")
+                values = {"trust": trust, "role": role, "role_base": role}
+            conn.execute(
+                update(t.membership).where(t.membership.c.id == member_id).values(**values)
+            )
+        reads.append(mine)
+        return mine
+
+    monkeypatch.setattr(runner_routes, "membership", then_loses)
+    before = _last_seq(world.engine)
+    refused = admin.delete(f"{P}/runners/{world.runner.id}")
+    assert reads  # the route read the admin before the right went
+    status, code, _ = _error(refused)
+    assert (status, code) == answer, refused.text
+    with world.engine.connect() as conn:
+        written = list(conn.execute(select(t.event.c.kind).where(t.event.c.seq > before)).scalars())
+    assert written == []
+    assert _attachment_active(world.engine, world.runner.id)
+    assert _placement(world.engine, placement["id"]) == placed
 
 
 def test_the_outsider_stops_and_detaches_their_own_runner(
