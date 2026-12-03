@@ -31,7 +31,8 @@
 # runs outside it only as a command of its own, never from inside this script), the list comes
 # from a file instead: what `maity gh pr list` printed, saved by the agent, passed with
 # --prs-file. That command prints the line this script builds from gh's answer, and the file is
-# checked line by line as gh's answer is, so the output is the same. gh is then not needed. An
+# checked line by line as gh's answer is, so the output is the same. gh is then not needed, and
+# python3 is (tools/lib/read_once.py copies the file without blocking on a pipe). An
 # empty file stops the check: `maity gh pr list` prints nothing when it fails, too. Save it fresh
 # and whole right before the run: every listed head is verified against origin, but a pull
 # request opened after the list was saved is not in it and not checked.
@@ -97,10 +98,17 @@ changed() {
 # assigned or declared fresh before it is read; this makes the start explicit.
 unset -v prs pr_count first listed_by snap tmp own base mine found conflicts merge_status \
   merge_files fetched ref theirs shared files already added number head fork name PAGE \
-  all specs numbers listed own_row
+  all specs numbers listed own_row NOT_IN_NAME
 USAGE="usage: tools/overlap.sh [--prs-file <file>] [<branch>]"
 # Where gh does not run, the way to the same check.
 NO_GH="where gh does not run, save what \`maity gh pr list\` prints to a file and pass --prs-file <file>"
+# The bytes a branch name in the list may not hold, each named: the ASCII space and every ASCII
+# control character (a NUL never reaches a bash variable; a saved list with one is refused below).
+# Named, not `[:space:]` or `[:cntrl:]`: which bytes beyond ASCII those classes take is the
+# platform's and the locale's to say. Git for Windows' bash in the C locale refused the row of
+# `日本/ブランチ` with them and took `feat/café`; glibc's bash takes both. A byte named here is the
+# same byte in every locale, and a byte beyond ASCII never equals one (tsk-enwdjj893ebj).
+NOT_IN_NAME=$'\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x20\x7f'
 prs_file=""
 prs_file_given=0
 branch=""
@@ -171,21 +179,34 @@ fi
 
 # Every line of `prs` (one a pull request: number, head, fork flag, branch) as the list writes
 # it, checked in bash: an answer of another shape (an error object instead of a list, a field
-# GitHub renamed, a file of something else, a carriage return or another control character a
-# line, which no git branch name holds) would otherwise read as fewer pull requests. Sets
-# `pr_count`.
+# GitHub renamed, a file of something else, a space, a carriage return or another control
+# character in a branch name, which no git branch name holds) would otherwise read as fewer pull
+# requests. Sets `pr_count`.
 check_prs() {
-  local line
+  local line number="" head="" fork="" name=""
   local -A seen=()
   pr_count=0
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    [[ $line =~ ^[0-9]+\ ([0-9a-f]{40}|[0-9a-f]{64})\ (true|false)\ [^[:space:][:cntrl:]]+$ ]] \
+    # The four fields split at spaces, and the line must be exactly them joined by one space each:
+    # no space before, after or doubled, no fifth field (it would end up in the name, which holds
+    # no space). number, head and fork are matched by regexes that list their ASCII characters one
+    # by one: a range such as 0-9 follows the locale's collation, and in a German or US English
+    # UTF-8 locale it took an Arabic-Indic digit and accented letters (review A3202). The name is
+    # only tested for the bytes it may not hold, so no class or range is asked about a byte beyond
+    # ASCII.
+    IFS=' ' read -r number head fork name <<<"$line" \
       || die "unexpected line in the list of open pull requests: $line"
+    if ! { [ "$line" = "$number $head $fork $name" ] && [[ $number =~ ^[0123456789]+$ ]] \
+      && [[ $head =~ ^([0123456789abcdef]{40}|[0123456789abcdef]{64})$ ]] \
+      && [[ $fork =~ ^(true|false)$ ]] \
+      && [ -n "$name" ] && [[ $name != *["$NOT_IN_NAME"]* ]]; }; then
+      die "unexpected line in the list of open pull requests: $line"
+    fi
     # A pull request on two pages: one opened while the pages were read moved the others along.
-    [ -z "${seen[${line%% *}]+x}" ] \
-      || die "pull request ${line%% *} is listed twice; the list changed while it was read; run again"
-    seen[${line%% *}]=1
+    [ -z "${seen[$number]+x}" ] \
+      || die "pull request $number is listed twice; the list changed while it was read; run again"
+    seen[$number]=1
     pr_count=$((pr_count + 1))
   done <<<"$prs"
 }
@@ -212,15 +233,24 @@ if [ -n "$prs_file" ]; then
   # `maity gh pr list` prints nothing when it fails, so an empty file cannot tell "none open"
   # from "not listed", and "no open pull request" would end in 0.
   listed_by="the list in $prs_file"
-  # A regular file only: a pipe or a device could block the read forever, or answer each open
-  # differently. Anything else stops the check.
-  [ -f "$prs_file" ] && [ -r "$prs_file" ] || die "cannot read the list of open pull requests $prs_file"
-  # One snapshot: `cat` copies the file once into a private file of this run, and its exit status
-  # reports a read error (exit 2) before any row is read. Everything after reads the snapshot
-  # alone, never the file again: a file replaced in the meantime changes nothing (reviews of
-  # #2389). The snapshot is removed on exit with the run's refs (`cleanup`).
+  # One snapshot, from one open: tools/lib/read_once.py opens the path once without blocking,
+  # checks that the file it opened is a regular file, and copies that same open file into a
+  # private file of this run. A pipe or a device could block the read forever, or answer each
+  # open differently, and a check of the path before a second open could be passed by a file
+  # replaced in between (tsk-0z240rf1ay77); bash has no open that does not block on a pipe.
+  # Its exit status reports a read error before any row is read. Everything after reads the
+  # snapshot alone, never the file again (reviews of #2389). The snapshot is removed on exit
+  # with the run's refs (`cleanup`).
   snap=$(mktemp) || die "cannot make a private copy of $prs_file"
-  cat -- "$prs_file" >"$snap" || die "reading the list of open pull requests $prs_file failed"
+  python3 -I "$(dirname -- "${BASH_SOURCE[0]}")/lib/read_once.py" "$prs_file" >"$snap"
+  case $? in
+    0) ;;
+    3) die "cannot read the list of open pull requests $prs_file" ;;
+    4) die "cannot read the list of open pull requests $prs_file: not a regular file" ;;
+    5) die "reading the list of open pull requests $prs_file failed" ;;
+    127) die "reading a saved list needs python3" ;;
+    *) die "cannot make a private copy of $prs_file" ;;
+  esac
   # The snapshot in one read: `read -d ''` stops at a NUL (status 0; `$(<file)` would drop it with
   # a warning, so `fal\0se` read as `false`) or at the end (status 1, `prs` holding every byte,
   # newlines included, and assigned even when empty). On a read error it also returns 1, but

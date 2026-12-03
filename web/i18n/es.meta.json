@@ -5871,6 +5871,10 @@
     "en": "971716435f264d53",
     "text": "2db06a8c30bef196"
   },
+  "group.people.waiting_only": {
+    "en": "e8e3eaf4348891c6",
+    "text": "ba5893ea4158523f"
+  },
   "group.people.your_waiting": {
     "en": "6ff7e8ae9a0b7f9d",
     "text": "641a847801ff9427"
@@ -6306,6 +6310,14 @@
   "inbox.counts_failed": {
     "en": "9d1385839d691cfd",
     "text": "7e058234441af45a"
+  },
+  "inbox.elsewhere": {
+    "en": "9aaf819f008f1576",
+    "text": "ece9b115499e66bf"
+  },
+  "inbox.elsewhere_all": {
+    "en": "2ee62be78ba76f53",
+    "text": "e40d371ac6328f76"
   },
   "inbox.empty": {
     "en": "7b3781dcc8a6f425",
