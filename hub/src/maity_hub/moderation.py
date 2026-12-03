@@ -338,11 +338,11 @@ def org_of(conn: Connection, report: Any) -> str | None:
 def suspend_org(conn: Connection, org_id: str, report: Any, note: str | None) -> list[str]:
     """`suspend` on a project of an organisation applies to the organisation, never to a person
     (§16.8, §6.26): it takes no new project and no transfer in, its page is off, every open
-    transfer into it is withdrawn, and each of its projects that is not archived is archived as
-    `remove` archives one. A hold on the organisation (`moderation` in its view) marks it, lifted
-    as every hold is; its owners, admins and members are untouched. Returns the owners, whom the
-    notice goes to."""
-    from maity_hub import org_projects, orgs, project_names
+    transfer into it and every open invitation of it is withdrawn, and each of its projects that
+    is not archived is archived as `remove` archives one. A hold on the organisation (`moderation`
+    in its view) marks it, lifted as every hold is; its owners, admins and members are untouched.
+    Returns the owners, whom the notice goes to."""
+    from maity_hub import org_invitations, org_projects, orgs, project_names
     from maity_hub.routes.projects import archive_by_moderation
 
     org = orgs.lock(conn, org_id)
@@ -369,6 +369,11 @@ def suspend_org(conn: Connection, org_id: str, report: Any, note: str | None) ->
     for project in org_projects.projects_of(conn, org_id):
         if project.state != "archived":
             archive_by_moderation(conn, project.id, reason, by)
+    # Its open invitations end, as on deletion: none settles while the hold stands, and a
+    # lifting restores none (§6.26). `settle` refuses a `go` that slips past this. After the
+    # archive loop, still under the organisation's lock: the withdrawal's account record locks
+    # the invitee's human row, which project work takes after the project's.
+    org_invitations.withdraw_all(conn, org_id, "org_suspended")
     public_projects.touch_of_org(conn, org_id)  # none of its projects has a page now (§16.9)
     return org_projects.owners_of(conn, org_id)
 
