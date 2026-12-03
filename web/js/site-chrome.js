@@ -1,7 +1,7 @@
 // The frame of the pages without a session (docs/api.md §16.7.5): the landing page's header and
 // full footer around the sign-in and registration wherever they are drawn without a session, from GET /site/chrome in the page's language, with
 // the frame's three stylesheets under /assets/landing/. The hub draws the same frame around
-// its landing and legal pages from the same model (hub/src/maity_hub/render.py), so the markup
+// its landing and legal pages from the same model (hub/src/maity_hub/frame.py), so the markup
 // here is that file's. The stylesheets are on only while such a page stands: landing.css sets
 // :root, body, headings and links for the whole document, so every other view leaves the frame
 // (app.js render: in one place once a session is known, else in each view that is not the door). A failed read draws the page without header and footer, as sign-in never

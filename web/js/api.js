@@ -1537,7 +1537,7 @@ window.Maity = window.Maity || {};
   let fixtureAuthPages = { default_language: "en", pages: { sign_in: {}, sign_up: {} }, updated_at: null, updated_by: null };
   // §16.7.4: the refusals the admin's editor shows.
   // GET /site/chrome (§16.7.5) from the fixture's landing and legal settings, as the hub builds
-  // it (hub/src/maity_hub/render.py _frame), in its English words only: the fixture answers
+  // it (hub/src/maity_hub/frame.py _frame), in its English words only: the fixture answers
   // `language` "en" whatever is asked, so a page in another language marks the frame's words.
   // Left out against the hub: a section's link only where it draws (the fixture draws none), and
   // the language a /login or /register address of the operator's gets added.
