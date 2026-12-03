@@ -23,6 +23,7 @@ from tests.test_outsider_join import make_client as make_client  # noqa: F401
 from tests.test_outsider_join import on as on  # noqa: F401
 from tests.test_outsider_join import outsider as outsider  # noqa: F401
 from tests.test_outsider_join import owner as owner  # noqa: F401
+from tests.test_outsider_runners import CREDENTIAL, SESSION, _stamp_human_callers
 
 
 @pytest.fixture(autouse=True)
@@ -211,6 +212,33 @@ def test_verdicts_and_pins_are_the_owners(team: Team) -> None:
     )
     assert pinned.status_code == 204, pinned.text
     assert team.outsider.get(_chat(team)).json()["pinned"] is True
+
+
+def test_the_owners_verdict_names_the_calls_session_and_credential(
+    team: Team, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§8.1: the owner's `chat_verdict` from outside is `Caller.nonmember_actor`'s, the
+    session and credential with it, as their message is (tsk-jc3f15y1j8gy, review A3175)."""
+    seq = _said(_say(team.agent, team, "Shall I?"))["seq"]
+    _stamp_human_callers(monkeypatch)
+    given = team.outsider.client.put(
+        f"/api/v1{_chat(team)}/messages/{seq}/verdict",
+        json={"value": "agree"},
+        headers={"X-CSRF-Token": team.outsider.csrf},
+    )
+    assert given.status_code == 200, given.text
+    e = t.event.c
+    with team.engine.connect() as conn:
+        stored = conn.execute(
+            select(
+                e.actor_human_id,
+                e.actor_membership,
+                e.actor_session_id,
+                e.actor_credential_id,
+                e.actor_via,
+            ).where(e.kind == "chat_verdict")
+        ).all()
+    assert [tuple(r) for r in stored] == [(team.outsider.id, None, SESSION, CREDENTIAL, "cookie")]
 
 
 # --- nothing beyond their text ----------------------------------------------------------------

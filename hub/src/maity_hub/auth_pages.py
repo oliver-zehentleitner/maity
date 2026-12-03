@@ -11,7 +11,7 @@ from typing import Any, cast
 from sqlalchemy import Connection, select
 
 from maity_hub import instance_settings as store
-from maity_hub import jcs, render, site_values
+from maity_hub import jcs, site_values, visitor_language
 from maity_hub import tables as t
 from maity_hub.errors import invalid
 from maity_hub.landing import CONTROL, LANGUAGES, Problems, markdown_problem
@@ -137,5 +137,5 @@ def public(
     """One page for a visitor: only the chosen language's keys, never another's (§16.7.4)."""
     languages = setting["pages"][page]
     offered = [language for language, texts in languages.items() if texts]
-    language = render.best_language(offered, lang, accept) or setting["default_language"]
+    language = visitor_language.best_language(offered, lang, accept) or setting["default_language"]
     return {"language": language, "texts": languages.get(language, {})}

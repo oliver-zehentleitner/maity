@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine
 
-from maity_hub import landing_files, maintenance, render
+from maity_hub import frame, landing_files, maintenance, render
 from tests import flow
 from tests.conftest import ClientFactory
 from tests.test_site_chrome import IMPRINT, LEGAL, publish
@@ -62,7 +62,7 @@ def test_a_stored_page_holds_no_icon_and_the_frame_puts_maitys_around_it(
     )
     assert icons(stored) == []
     with migrated.begin() as conn:
-        inputs = render.frame_inputs(conn)
+        inputs = frame.frame_inputs(conn)
     served = render.stored_in_frame(stored, inputs=inputs, lang=None, accept_language=None)
     assert served is not None
     assert icons(served) == [landing_files.url("brand/favicon.svg")]

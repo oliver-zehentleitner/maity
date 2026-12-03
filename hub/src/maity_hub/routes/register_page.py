@@ -30,7 +30,7 @@ from maity_hub import (
     registration,
     registration_accounts,
     registration_mail,
-    render,
+    visitor_language,
 )
 from maity_hub import tables as t
 from maity_hub.auth import sessions
@@ -38,6 +38,7 @@ from maity_hub.auth.caller import SESSION_COOKIE, require_secure_transport
 from maity_hub.codes import digest
 from maity_hub.deps import engine_of, origin_of, settings_of
 from maity_hub.errors import ApiError, rate_limited
+from maity_hub.frame import FrameInputs, frame_inputs
 from maity_hub.mail import address as addresses
 from maity_hub.notifications import tokens
 from maity_hub.routes.auth import LOGIN_BY_ADDRESS, end_presented, set_session_cookies
@@ -60,13 +61,13 @@ AGAIN_FOR = 600  # seconds: long enough to follow the link, gone soon after
 HANDLE_PATTERN = "[a-z0-9][a-z0-9\\-]{1,30}"
 
 
-def _frame_read(request: Request) -> render.FrameInputs:
+def _frame_read(request: Request) -> FrameInputs:
     with engine_of(request).begin() as conn:
-        return render.frame_inputs(conn)
+        return frame_inputs(conn)
 
 
 def _html(
-    frame: render.FrameInputs,
+    frame: FrameInputs,
     request: Request,
     body: str,
     title: str,
@@ -82,7 +83,7 @@ def _html(
 
 
 def _message(
-    frame: render.FrameInputs,
+    frame: FrameInputs,
     request: Request,
     title: str,
     text: str,
@@ -94,10 +95,10 @@ def _message(
     )
 
 
-def _dead(frame: render.FrameInputs, request: Request) -> HTMLResponse:
+def _dead(frame: FrameInputs, request: Request) -> HTMLResponse:
     """Invalid, expired, used or voided: one page, `not_found`, never which (§18.6). Nobody is
     known here, so it is in the browser's language, as the sign-in link's dead page (§16.7.5)."""
-    lang = render.choose_language(
+    lang = visitor_language.choose_language(
         list(landing.LANGUAGES), "en", None, request.headers.get("accept-language")
     )
     words = catalog.section("register_page", lang)
@@ -196,7 +197,7 @@ def _seen_terms(hub: Any, nonce: str, signed: str) -> str | None:
 
 
 def _form(
-    frame: render.FrameInputs,
+    frame: FrameInputs,
     request: Request,
     words: dict[str, str],
     *,
@@ -292,7 +293,7 @@ def register_page(token: str, request: Request) -> Response:
     hub = settings_of(request)
     require_secure_transport(origin_of(request), hub.allow_plain_http)
     with engine_of(request).begin() as conn:
-        frame = render.frame_inputs(conn)
+        frame = frame_inputs(conn)
         found = _pending(conn, request, token)
         if found is None:
             return _dead(frame, request)
@@ -341,7 +342,7 @@ class Outcome(NamedTuple):
     payload: dict[str, Any]
     terms: dict[str, str] | None
     device: str | None  # the device cookie's new value, when this browser needs one
-    frame: render.FrameInputs  # the frame of the pages without a session (§16.7.5)
+    frame: FrameInputs  # the frame of the pages without a session (§16.7.5)
 
 
 def _complete(request: Request, token: str, fields: dict[str, str]) -> Outcome | None:
@@ -378,7 +379,7 @@ def _complete(request: Request, token: str, fields: dict[str, str]) -> Outcome |
             device = sessions.remember_device(
                 conn, done.human_id, request.cookies.get(sessions.DEVICE_COOKIE)
             )
-        return Outcome(done, row, payload, _terms(conn, request), device, render.frame_inputs(conn))
+        return Outcome(done, row, payload, _terms(conn, request), device, frame_inputs(conn))
 
 
 @page_router.post("/mail/register/{token}")

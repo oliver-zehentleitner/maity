@@ -179,6 +179,26 @@ class Caller:
             runner_id=self.runner_id,
         )
 
+    def nonmember_actor(self) -> Actor:
+        """The caller as the actor of an event in a project it holds no membership in, such
+        as an agent's owner from outside (§8.1): `actor_human_id`, with the session and the
+        credential carried as `actor` carries them for a member, so the audit columns do not
+        depend on the route. The builder for the line's owner routes and the cross-owner
+        consent request they file, the chat and its verdicts, placements, a runner's attach and
+        detach, a bridge's end and an agent profile's delete by an owner from outside
+        (tsk-jc3f15y1j8gy). Not yet every such actor: a cross-project chat (`cross_chats`) and
+        an invitation's accept (`invitations`) still build the human who is no member
+        directly, out of that card's scope. Only a human has one."""
+        if self.kind != "human" or self.human_id is None:
+            raise RuntimeError("a non-member actor without a human")
+        return Actor(
+            membership_id=None,
+            session_id=self.session_id,
+            credential_id=self.credential_id,
+            via=self.via,
+            human_id=self.human_id,
+        )
+
     def actor(self, membership_id: int) -> Actor:
         return Actor(
             membership_id=membership_id,

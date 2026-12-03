@@ -1915,16 +1915,18 @@ def project_writer(
     from types import SimpleNamespace
 
     from maity_hub import chat_request, restricted
+    from maity_hub.auth.caller import Caller
     from maity_hub.jourfixe import moderators
     from maity_hub.routes.requests import file_to_human_outside
 
     if kind == "personal_request":
-        caller = SimpleNamespace(human_id=owner.id, via=None)
+        # A real caller: the request's actor is `Caller.nonmember_actor`, a human's alone.
+        caller = Caller(kind="human", via="cookie", human_id=owner.id)
 
         def file_personal(conn: Any) -> None:
             lock_project(conn, project)
             file_to_human_outside(
-                conn, project, caller, pat.id, "Boss", "-",  # type: ignore[arg-type]
+                conn, project, caller, pat.id, "Boss", "-",
                 {"kind": "cross_owner_reports_to", "requests": []},
             )  # fmt: skip
 
@@ -1971,6 +1973,30 @@ def project_writer(
 
 
 PROJECT_WRITERS = ["personal_request", "chat_request", "restricted_notice", "jour_fixe"]
+
+
+def test_the_personal_request_writer_runs_alone_on_every_backend(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """The personal request's writer of the race below, run alone, so SQLite runs it too: the
+    race runs only on PostgreSQL and MariaDB, and a stub caller there broke unseen once the
+    request's actor became `Caller.nonmember_actor` (tsk-jc3f15y1j8gy)."""
+    from maity_hub import events
+
+    admin_first(migrated, moment)
+    owner, _, second = two_projects(make_client, migrated)
+    pat = person(make_client, migrated, moment)
+    write = project_writer("personal_request", make_client, migrated, owner, pat, second)
+    with events.transaction(migrated) as conn:
+        write(conn)
+    e = t.event.c
+    with migrated.connect() as conn:
+        actors = conn.execute(
+            select(e.actor_human_id, e.actor_membership, e.actor_via).where(
+                e.kind == "request_created", e.project_id == second
+            )
+        ).all()
+    assert [tuple(r) for r in actors] == [(owner.id, None, "cookie")]
 
 
 @pytest.mark.parametrize("kind", PROJECT_WRITERS)
