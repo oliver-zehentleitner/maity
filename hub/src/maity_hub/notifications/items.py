@@ -14,9 +14,19 @@ from typing import Any
 from sqlalchemy import Connection, String, and_, cast, func, or_, select
 from sqlalchemy.orm import aliased
 
-from maity_hub import avatars, catalog, clock, events, inbox, invitations, namespace
+from maity_hub import (
+    avatars,
+    catalog,
+    clock,
+    events,
+    inbox,
+    invitations,
+    namespace,
+    request_sql,
+)
 from maity_hub import tables as t
 from maity_hub.access import Membership
+from maity_hub.mentions import reaches as mention_reaches
 from maity_hub.notifications import records
 from maity_hub.plain_text import plain_line
 from maity_hub.text_language import text_language
@@ -31,9 +41,11 @@ EVENT_KINDS = (
     "mentioned",
     "jour_fixe_skipped",
     "jour_fixe_reported",
+    "claim_requested",  # an outsider's claim request, for its human confirmers (§6.5)
 )
 NOT_MESSAGES = tuple(kind for kind in EVENT_KINDS if kind != "message")
 ADDRESSED = ("request_created", "request_forwarded")  # one item per request, the latest
+OUTCOMES = ("request_answered", "request_withdrawn")  # an item of the asker alone
 TITLE_MAX = 200
 
 
@@ -177,9 +189,18 @@ def _items_of(conn: Connection, where: Scope, mine: Membership, rows: Sequence[A
         if item.kind == "chat" or (item.kind == "mention" and row.conversation_id is not None):
             item.read = row.seq <= chats.get(row.conversation_id, 0) or row.seq in marks
         else:
-            item.read = row.seq in marks
+            item.read = row.seq in marks or (
+                row.kind in ADDRESSED and settled(look.request(row.subject_id))
+            )
         items.append(item)
     return items
+
+
+def settled(request: Any) -> bool:
+    """A request no longer open: answered, withdrawn or lapsed. Its `asks` item reads as
+    read whatever its read mark (§18.1, §18.3): the inbox holds it no more, and no closing
+    path writes a mark (hub/context/notifications.md f6d03972)."""
+    return request is not None and request.status != "open"
 
 
 # --- the page of a listing, derived without every chat ---------------------------------
@@ -197,6 +218,7 @@ def derive_page(
     since: Any = None,
     kinds: set[str] | None = None,
     projects: set[str] | None = None,
+    unread: bool = False,
 ) -> list[Item]:
     """The items a page of `count` can reach: of each project's events, of its plain chat
     messages and of the account records, only the first `count` that `wanted` accepts,
@@ -211,8 +233,14 @@ def derive_page(
     give no item of them is not read at all, since every row it holds would be rejected one
     chunk at a time to the end of the window (tsk-p8w1s1zwsx2y). The plain chats give only
     `chat`; the events besides them give `inbox` only from requests and the jour fixe, so
-    without `inbox` only their messages and mentions are read; the records give no `chat` and
-    no `mention`; a project outside `projects` gives nothing."""
+    without `inbox` only their messages and mentions are read; the records give no `mention`,
+    and `chat` only from an outsider's agent's chat (§9.1); a project outside `projects` gives
+    nothing.
+
+    `unread`, the page's own filter: a request's `asks` item reads as read once the request
+    is closed (`settled`), so its rows are left out in SQL, not read and dropped one chunk at
+    a time; a long history of answered requests would otherwise be walked to the end of the
+    window for an empty page (review A3065 of #2340)."""
     now = clock.now()
     found: list[Item] = []
     for mine in where.memberships:
@@ -245,11 +273,28 @@ def derive_page(
             )
             .exists()
         )
+        # An answer or a withdrawal is an item of the asker alone (`_request_concerns`), and a
+        # human's own actions none (`_items_of`): both in SQL too, so a long history of
+        # requests the human answered, or that were addressed to them and closed by someone
+        # else, is not read in chunks and dropped (review A3078 of #2340). `may_concern_member`
+        # stays the wider look `listing.quietly_moved` shares.
+        asked_here = (
+            select(t.request.c.id)
+            .where(t.request.c.id == t.event.c.subject_id, request_sql.asked(mine))
+            .exists()
+        )
         others: tuple[Any, ...] = (
             t.event.c.kind.in_(NOT_MESSAGES),
             or_(t.event.c.kind.notin_(REQUEST_EVENTS), concerned),
             or_(t.event.c.kind.notin_(ADDRESSED), ~superseded),
+            or_(t.event.c.kind.notin_(OUTCOMES), asked_here),
+            or_(t.event.c.actor_membership.is_(None), t.event.c.actor_membership != mine.id),
         )
+        if unread:
+            others = (
+                *others,
+                or_(t.event.c.kind.notin_(ADDRESSED), _still_open(t.event.c.subject_id)),
+            )
         if kinds is not None and "inbox" not in kinds:
             others = (*others, t.event.c.kind == "mentioned")
         # The messages that may mention the human, apart: from `notification_recipient`, so
@@ -279,7 +324,8 @@ def derive_page(
                 )
         if kinds is None or "chat" in kinds:
             found += _chats(conn, where, mine, window, count, newest_first, wanted)
-    if kinds is None or kinds - {"chat", "mention"}:
+    # The records give `chat` only from an outsider's agent's chat (`outside_chat`, §9.1).
+    if kinds is None or kinds - {"mention"}:
         found += _records_paged(
             conn,
             where,
@@ -288,9 +334,17 @@ def derive_page(
             newest_first,
             wanted,
             None if since is None else since.account,
+            unread,
         )
     found.sort(key=lambda item: item.order, reverse=True)
     return found
+
+
+def _still_open(request_id: Any) -> Any:
+    """The request `request_id` names is open: the SQL side of `not settled(...)`, so an
+    unread page leaves a closed request's rows out before they are read."""
+    r = t.request.c
+    return select(r.id).where(r.id == request_id, r.status == "open").exists()
 
 
 def may_concern_member(member_id: int) -> Any:
@@ -454,15 +508,24 @@ def _records_paged(
     newest_first: bool,
     wanted: Callable[[Item], bool],
     after_record: int | None = None,
+    unread: bool = False,
 ) -> list[Item]:
     """The first `count` record items that `wanted` accepts, read as `_paged` reads rows;
-    with `after_record`, only the records after a position's record number."""
+    with `after_record`, only the records after a position's record number; with `unread`,
+    without a personal request's record once its request is closed (`settled`)."""
     c = t.account_record.c
 
     def read(beyond: tuple[Any, ...], sort: tuple[Any, ...], size: int) -> Sequence[Any]:
         query = _record_rows(where, now)
         if after_record is not None:
             query = query.where(c.n > after_record)
+        if unread:
+            query = query.where(
+                or_(
+                    c.type != "personal_request_created",
+                    _still_open(c.data["request_id"].as_string()),
+                )
+            )
         return conn.execute(query.where(*beyond).order_by(*sort).limit(size)).all()
 
     def take(rows: Sequence[Any]) -> list[Item]:
@@ -569,7 +632,13 @@ def _classify(
             **base,
         )
     if row.kind == "message" and readable:
-        mentioned = principal in [m.get("member_id") for m in payload.get("mentions") or []]
+        # An `@all` in a group chat mentions every participant it reached (§8.6).
+        mentioned = mention_reaches(
+            payload.get("mentions"),
+            principal,
+            row.audience if row.conversation_id is not None else None,
+            own=row.actor_membership == mine.id,
+        )
         writer = look.name(row.actor_membership)
         if row.conversation_id is not None and f"member:{principal}" in (row.audience or []):
             room = look.room(row.conversation_id)
@@ -647,6 +716,31 @@ def _classify(
             url=_url(where, f"{home}/jour-fixe/{payload.get('round_id')}"),
             **base,
         )
+    if row.kind == "claim_requested" and readable and f"member:{principal}" in (row.audience or []):
+        # One item for each human confirmer its audience names (§6.5, §18.1); not a request.
+        # Fails closed: listed only while the human still confirms that claim.
+        from maity_hub import claim_requests
+
+        filed = look.conn.execute(
+            select(t.claim_request.c.owner_id).where(
+                t.claim_request.c.id == (payload.get("claim_request") or {}).get("id")
+            )
+        ).first()
+        if filed is None or not claim_requests.is_confirmer(look.conn, mine, filed.owner_id):
+            return None
+        task_id = str(payload.get("task_id"))
+        card_title = look.conn.execute(
+            select(t.card.c.title).where(t.card.c.id == task_id)
+        ).scalar()
+        return Item(
+            kind="inbox",
+            title=_cut(
+                where.say("claim_asks", who=look.name(row.actor_membership), title=card_title)
+            ),
+            target={"type": "task", "id": task_id},
+            url=_url(where, f"{home}/tasks/{task_id}"),
+            **base,
+        )
     if row.kind == "mentioned" and readable and f"member:{principal}" in (row.audience or []):
         task = payload.get("task") or {}
         copied = task.get("title")
@@ -694,7 +788,13 @@ def _two_factor_title(where: Scope, data: dict[str, Any]) -> str:
 
 
 # The records the bell lists; a new sign-in is not among them (§2.6.5).
-RECORD_TYPES = (*records.SECURITY, *records.INBOX, *records.NOTICES, "personal_request_created")
+RECORD_TYPES = (
+    *records.SECURITY,
+    *records.INBOX,
+    *records.NOTICES,
+    "personal_request_created",
+    records.OUTSIDE_CHAT,
+)
 
 
 def _record_rows(where: Scope, now: datetime, types: Sequence[str] = RECORD_TYPES) -> Any:
@@ -763,16 +863,22 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                 if request.asked_by
                 else inviters.get(request.asked_by_human, "Maity")
             )
+            shown_title = request.title
+            if request.claim_notice is not None:
+                # A claim request's notice: only what its recipient reads now (§6.5).
+                from maity_hub import claim_requests
+
+                shown_title = claim_requests.shown_notice(conn, request)["title"]
             items.append(
                 Item(
                     kind=_personal_kind(request),
                     at=row.at,
                     record=row.n,
                     project_id=request.project_id,
-                    title=_cut(where.say("asks_you", who=asker, title=request.title)),
+                    title=_cut(where.say("asks_you", who=asker, title=shown_title)),
                     target={"type": "request", "id": request.id},
                     url=_url(where, f"/requests/{request.id}"),
-                    read=row.read_at is not None,
+                    read=row.read_at is not None or settled(request),
                     member=where.membership(request.project_id) is not None,
                     record_type=row.type,
                 )
@@ -997,6 +1103,34 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
                     record_type=row.type,
                 )
             )
+        elif row.type == records.OUTSIDE_CHAT and row.at >= now - WINDOW:
+            # A message of the human's agent with trust `outside` in a project they are no
+            # member of (§9.1, §18.1): listed while they still read that chat, read by its read
+            # mark or once they read the chat past it; never the body.
+            from maity_hub import outside_chat
+
+            agent = outside_chat.record_live(conn, where.human_id, data)
+            seq = data.get("seq")
+            if agent is None or not isinstance(seq, int) or isinstance(seq, bool):
+                continue
+            handle = _handle(conn, agent.agent_id)
+            home = f"/{namespace.name_of(conn, agent.project_id)}"
+            items.append(
+                Item(
+                    kind="chat",
+                    at=row.at,
+                    record=row.n,
+                    project_id=agent.project_id,
+                    actor_membership=agent.id,
+                    title=_cut(where.say("chat", who=handle, chat=handle)),
+                    target={"type": "conversation", "id": agent.agent_id},
+                    url=_url(where, f"{home}/chat/{agent.agent_id}"),
+                    read=row.read_at is not None
+                    or seq <= outside_chat.mark(conn, agent.id, agent.agent_id),
+                    member=False,
+                    record_type=row.type,
+                )
+            )
         elif row.type == "mail_disabled" and row.at >= now - WINDOW:
             # TODO(#280): listed and counted while the address stays disabled, however old,
             # and read once it is set again (§18.1, §18.7); the address state comes with
@@ -1085,7 +1219,7 @@ def view(
                 "name": row.name,
             }
         project = dict(seen["project", item.project_id])
-        if item.record_type == "personal_request_created":
+        if item.record_type in ("personal_request_created", records.OUTSIDE_CHAT):
             project["member"] = item.member
     answer: dict[str, Any] = {
         "id": item.id,
@@ -1352,12 +1486,20 @@ def _handle(conn: Connection, agent_id: str) -> str:
 
 
 def _chat_marks(conn: Connection, mine: Membership) -> dict[str, int]:
-    return {
+    from maity_hub import outside_chat
+
+    found = {
         row.conversation_id: int(row.last_seq)
         for row in conn.execute(
             select(t.conversation_read).where(t.conversation_read.c.reader == mine.id)
         ).all()
     }
+    # The chat of an agent of theirs with trust `outside`: the mark on its membership (§9.1).
+    for (_, conversation_id), seq in outside_chat.owner_marks(
+        conn, mine.principal_id, [mine.project.id]
+    ).items():
+        found[conversation_id] = seq
+    return found
 
 
 def _url(where: Scope, route: str) -> str:

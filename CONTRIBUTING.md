@@ -12,9 +12,12 @@ agents; this file is the short form for a human contributor.
 4. Documentation is part of the change: README, a changelog entry as one
    new file in `changelog.d/` (never an edit to `CHANGELOG.md`; see
    `changelog.d/README.md`), `docs/`, and `context/` for every decision,
-   rejected alternative or workaround. A `context/` entry is committed
-   right after it is written, in its own commit, so its Git timestamp is
-   the moment the reasoning was recorded.
+   rejected alternative or workaround. A `context/` entry goes into the
+   pull request of the change it explains and needs no commit of its own:
+   pull requests are squash-merged, so a separate commit and its timestamp
+   would not reach `main`. The entry's date and **Source** line carry when
+   and why it was recorded; the squash commit carries when it reached
+   `main`.
    A change to `README.md` that adds, drops or moves a heading, or changes a
    link or image, updates the nine `README.<lang>.md` in the same pull request
    (`tools/readme_sync.py` fails otherwise).
@@ -51,7 +54,7 @@ checks (a touched package, a linted project's `context/` and
 `.keep-the-why`) has uncommitted changes. `git push
 --no-verify` skips it; `git config --unset core.hooksPath` turns it off.
 `tools/pre_push.py` has the details.
-Not in a clone a maity runner manages: the runner's clone check refuses
+Not in a clone a Maity runner manages: the runner's clone check refuses
 a clone whose `.git/config` sets `core.hooksPath`.
 
 ## The overlap check before a push
@@ -129,9 +132,10 @@ URL, head, title). Exit 1 means it refused, with the reason; exit 2 means it cou
 git, gh or reading GitHub's answer failed), and it never ends in 0 then.
 Owner, repository and host are origin's, read only from
 `[user@]host:owner/repo`, `ssh://`, `https://` or `http://` with exactly
-owner/repo after the host, or the loopback proxy's `/git/owner/repo`;
-any other origin URL (a query, a fragment, other path segments, `.` or
-`..`) is refused before GitHub is called. Opening a
+owner/repo after the host, or, on the loopback, only the proxy's
+`/git/owner/repo`; any other origin URL (a query, a fragment, other path
+segments, `.` or `..`) is refused before GitHub is called, and the refusal
+prints it without its user and password part. Opening a
 pull request for a cloud session is no longer the lead's job: open your
 own and send the lead its number.
 
@@ -159,6 +163,20 @@ request's merge with the current main (or on the pull request rebased onto
 it) and merges only on 0 findings. Its green CI ran against an older main
 and does not count for this. Why: `web/context/rendering.md`, "A missing
 translation is a note until the release; a wrong one fails at once".
+
+## The web shell's size ceiling
+
+`make -C web check` holds the script and style files the dashboard shell
+loads to `web/tools/shell-budget.json`. Their bytes, as stored and gzipped,
+have ceilings with headroom; a pull request under them does not touch the
+file, and each run prints how much is left. A pull request that goes over
+either makes the shell smaller or raises the ceiling on purpose: a commit of
+its own that changes only `web/tools/shell-budget.json`, to about 10 % over
+the new size, with the reason in its message. Pull requests are
+squash-merged, so the description repeats that reason. `files` is the exact
+count; a pull request that adds or drops a file in the shell sets it. Why:
+`web/context/stack.md`, "The shell's script and style files are held to a
+committed budget".
 
 ## Evidence for tests and reports
 
@@ -281,7 +299,7 @@ status, so a failed run stays a failure.
 
 Imperative, plain English, one concern per commit:
 `hub: claim tasks with a lease`. A handful of meaningful commits per
-feature; `context/` entries are the exception and get one each.
+feature; a `context/` entry needs no commit of its own (see "A change").
 
 ## During a review and in a stack
 
@@ -313,7 +331,7 @@ does not name the exception; which wording holds is open there.
   with a fresh fit, as `chat_height_views` in `web/tools/e2e.py` does;
   where observers are involved, it counts their targets after N switches
   (tsk-e4dk3hs41vfz).
-- Before stacking in shared web files (`inbox.js`, `views.md`, `e2e.py`),
+- Before stacking in shared web files (`inbox.js`, a `web/context/` topic file, `e2e.py`),
   agree the merge order with the other open pull requests and write it on
   the card before the stack's first push (tsk-qymtmpkp43jq).
 - For a finding that something must never happen, list every path by

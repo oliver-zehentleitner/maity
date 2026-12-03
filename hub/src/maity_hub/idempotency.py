@@ -26,7 +26,7 @@ from maity_hub import clock, events, namespace
 from maity_hub import tables as t
 from maity_hub.auth.caller import Caller
 from maity_hub.db import retrying
-from maity_hub.errors import ApiError, invalid, not_found
+from maity_hub.errors import ERROR_HEADER, ApiError, invalid, not_found
 
 HEADER = "idempotency-key"
 RETENTION = timedelta(hours=24)
@@ -205,7 +205,7 @@ def run(
                             _store(conn, who, key, body_hash, outcome)
                     except IntegrityError:
                         raise _KeyTaken from None
-                return respond(outcome.body, outcome.status)
+                return respond(outcome.body, outcome.status, _error_headers(outcome))
         except _KeyTaken:
             # A concurrent call with the same key committed first: this one
             # rolled back entirely and replays that one.
@@ -222,6 +222,15 @@ class _KeyTaken(Exception):
     pass
 
 
+def _error_headers(outcome: Outcome) -> dict[str, str] | None:
+    """An error an action answers while its transaction commits (an outsider's claim request
+    declined by a failed confirmation, §6.5) carries the header every raised error has."""
+    error = outcome.body.get("error") if outcome.status >= 400 else None
+    if not isinstance(error, dict):
+        return None
+    return {ERROR_HEADER: str(error.get("code"))}
+
+
 def replay_first(engine: Engine, request: Request, caller: Caller) -> JSONResponse | None:
     """The stored answer when this request repeats a stored one, before a route does
     work a repeat must not do again (an avatar's decode, its rate, §6.10): `None` when
@@ -233,16 +242,33 @@ def replay_first(engine: Engine, request: Request, caller: Caller) -> JSONRespon
         return _replay(conn, caller, key, fingerprint(conn, request), request)
 
 
-def _replay(
-    conn: Connection, caller: Caller, key: str, body_hash: str, request: Request
-) -> JSONResponse | None:
-    row = conn.execute(
+def _held(conn: Connection, who: str, key: str) -> Any:
+    """The unexpired stored call of `key` under `who`, if any."""
+    return conn.execute(
         select(t.idempotency_key).where(
-            t.idempotency_key.c.caller == caller.idempotency_caller,
+            t.idempotency_key.c.caller == who,
             t.idempotency_key.c.idem_key == key,
             t.idempotency_key.c.created_at > clock.now() - RETENTION,
         )
     ).first()
+
+
+def _replay(
+    conn: Connection, caller: Caller, key: str, body_hash: str, request: Request
+) -> JSONResponse | None:
+    who = caller.idempotency_caller
+    row = _held(conn, who, key)
+    unscoped = caller.idempotency_unscoped
+    if row is None and who != unscoped and _held(conn, unscoped, key) is not None:
+        # A call for a served member or on a go whose key the credential holds unscoped: a
+        # call stored before the scope (whose served member the row does not name) or a call
+        # without one. Neither runs again nor is shown; the client takes a new key (§1.5,
+        # hub/context/idempotency.md).
+        raise ApiError(
+            409,
+            "idempotency_mismatch",
+            "this Idempotency-Key is held by a call without a served member or go",
+        )
     if row is None:
         return None
     if row.body_hash != body_hash:

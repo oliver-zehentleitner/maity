@@ -62,7 +62,7 @@
   --shadow: 0 1px 2px rgba(20, 24, 29, 0.04), 0 6px 18px rgba(20, 24, 29, 0.06);
 }
 
-/* One reading column for the forms of a settings or manage panel (web/context/views.md): the
+/* One reading column for the forms of a settings or manage panel (web/context/shell.md): the
    panel's parts stop at --form-column, left-aligned; its lists, tables and tab rows keep the
    panel's full width (.full-width for one built of other elements). A part that holds a list,
    however deep, keeps the full width too, and its own parts without one stop at the column
@@ -323,6 +323,8 @@ button.small { padding: 2px 8px; font-size: 0.82rem; }
    loaded, or its read failed and the view keeps the hub's page); a crawler reads it either way. */
 .hub-page { visibility: hidden; animation: hub-page-shows 0s linear 3s forwards; }
 @keyframes hub-page-shows { to { visibility: visible; } }
+/* Where scripts are off, nothing replaces it: it is the page, at once (tsk-d0ktrdakakhp). */
+@media (scripting: none) { .hub-page { visibility: visible; animation: none; } }
 /* A switch: the view being left stays, inert, until the next one is drawn (js/app.js render).
    A bar and the dimmed view say at once that the click was taken. The bar stands in main's top
    padding, under the header and above the sign-in banner, and its margins give back the 3 px, so
@@ -401,7 +403,8 @@ nav.views a:focus-visible { outline-offset: -2px; }
 /* The project switcher: always visible, one chip per project, and the tabs
    menu after them. The project's state and absence are no longer here: they
    stand at the right of the project's tabs (.views-row, below). */
-.switcher-row { --switcher-row-gap: 12px; display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--switcher-row-gap); }
+/* One line at every width (tsk-vasrspg5j681): the tabs scroll, the menu keeps its place after them. */
+.switcher-row { --switcher-row-gap: 12px; display: flex; flex-wrap: nowrap; align-items: center; column-gap: var(--switcher-row-gap); }
 /* The tabs take their width, no more, so the tabs menu stands right after the last one (tsk-hp9gq9rmrdq2). */
 .switcher-row .switcher { flex: 0 1 auto; min-width: 0; }
 /* On a wide screen many tabs scroll before the row wraps, so the tabs menu stays beside the last one
@@ -415,7 +418,7 @@ nav.views a:focus-visible { outline-offset: -2px; }
 /* The tabs menu is drawn as the row's last tab (the owner, 2026-11-10, tsk-qa2r972wjsws): the tabs'
    pill, padding, size, colour and gap, on the tabs' line. It stays a menu button (no role=tab, no view
    behind it) and stands outside nav.switcher, so a drag or Alt+Shift+Arrow never moves it and on a phone
-   it stays after the scrolling tabs, before the Explore link where present. Its gap to the last tab is the tabs' own: the
+   it keeps the row's right end while the tabs scroll. Its gap to the last tab is the tabs' own: the
    negative margin cancels the row's column gap, and nav.switcher's end padding (the drop line's room) remains. */
 .switcher-row .tabs-menu-box { align-self: flex-start; margin-top: 8px; padding-bottom: 2px; margin-inline-start: calc(-1 * var(--switcher-row-gap)); }
 .tabs-menu-box .menu-button.tabs-menu { min-width: 0; min-height: 0; padding: 8px 10px; border: 1px solid var(--border);
@@ -434,35 +437,37 @@ nav.views a:focus-visible { outline-offset: -2px; }
 .switcher a.drop-after::after { inset-inline-end: -5px; }
 .switcher-row nav.switcher { padding-inline-end: 6px; }
 /* A project's tabs and, at their right behind a separator, its links, state and absence share one line
-   (tsk-dradpje67ak1): the block keeps its full width, the tabs take what is left and scroll there, with the
-   fade on the side that has more and no scrollbar (the wheel turns them, js/app.js wheelSideways). The row
-   never wraps on a desktop: the tabs keep about two tabs' width (12rem), and where the block's full width
-   would leave less, the block gives way instead, its links scrolling in their row (never narrower than
-   about one link) and the state going under them, beside the tabs and behind the separator still. The tabs
-   stand at the header's bottom edge however tall the block grows, and the block keeps a little room below. */
+   (tsk-dradpje67ak1) while the tabs show whole beside the block. Once they would not, js/app.js fitViews
+   sets .stacked and the block takes a line of its own above the tabs, which keep the header's bottom line
+   (tsk-vasrspg5j681). Neither line ever wraps: each scrolls sideways, with the fade on the side that has
+   more and no scrollbar (the wheel turns the tabs, js/app.js wheelSideways). Before the first measure the
+   row is the one line, the tabs keeping about two tabs' width (12rem) and the block scrolling in the rest. */
 .views-row { display: flex; align-items: center; column-gap: 12px; }
 .views-row nav.views { flex: 1 1 0; min-width: min(12rem, 100%); align-self: flex-end; scrollbar-width: none; }
 .views-row nav.views::-webkit-scrollbar { display: none; }
-.project-state { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; margin-bottom: 4px; padding-inline-start: 12px; border-inline-start: 1px solid var(--border);
-  flex: 0 1 auto; min-width: 0; max-width: 100%; margin-inline-start: auto; }
-/* What gives way is the links' row, which scrolls (with the fade, js/app.js scrollCue); the state, the
-   released mark and the absence keep their words whole. */
-.project-links { min-width: min(9rem, 100%); overflow-x: auto; scrollbar-width: none; }
-.project-links::-webkit-scrollbar { display: none; }
-.project-links .header-link { flex: none; white-space: nowrap; }
-.project-state > :not(.project-links):not(.outsider-actions) { flex: none; white-space: nowrap; }
+.views-row nav.views a { flex: none; }
+.project-state { display: flex; flex-wrap: nowrap; align-items: center; gap: 6px; margin-top: 8px; margin-bottom: 4px; padding-inline-start: 12px; border-inline-start: 1px solid var(--border);
+  flex: 0 1 auto; min-width: 0; max-width: 100%; margin-inline-start: auto; overflow-x: auto; scrollbar-width: none; }
+.project-state::-webkit-scrollbar { display: none; }
+/* The links and the state are one list in the block's one line; each keeps its words whole. */
+.project-links { display: contents; }
+.project-state .header-link, .project-state > :not(.project-links) { flex: none; white-space: nowrap; }
+/* The block clips what stands outside it (it scrolls), so the focus ring goes inside the link, as on the tabs. */
+.project-state .header-link:focus-visible { outline-offset: -2px; }
+.views-row.stacked { flex-wrap: wrap; }
+.views-row.stacked nav.views { flex-basis: 100%; }
+.views-row.stacked .project-state { margin: 6px 0 0; padding-inline-start: 0; border-inline-start: none; }
 /* The project's repository and Keep the Why dashboard beside its state (js/app.js projectLinks). */
 .header-link { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 2px 8px; border: 1px solid var(--border);
   border-radius: 999px; color: var(--text); text-decoration: none; font-size: 0.85rem; }
 .header-link:hover { border-color: var(--accent); }
 .header-link-mark { flex: none; }
-/* The links in a row of their own inside the block, so a phone scrolls them while the state stays. */
-.project-links { display: flex; align-items: center; gap: 6px; }
-.project-links.more-after { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
-.project-links.more-before { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); }
-.project-links.more-before.more-after { -webkit-mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
-.project-links.cue-rtl.more-after:not(.more-before) { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); }
-.project-links.cue-rtl.more-before:not(.more-after) { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
+/* The block's fade, as the tab rows' (js/app.js scrollCue). */
+.project-state.more-after { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
+.project-state.more-before { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); }
+.project-state.more-before.more-after { -webkit-mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
+.project-state.cue-rtl.more-after:not(.more-before) { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); }
+.project-state.cue-rtl.more-before:not(.more-after) { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
 /* The Lead on the Chats page: only where the header hides it, on a phone. */
 .chats-lead { display: none; }
 .state.away { color: var(--warn); }
@@ -503,22 +508,14 @@ nav.views a:focus-visible { outline-offset: -2px; }
 .switcher .tab-star.unstarred { color: var(--muted); }
 .switcher .tab-star.unstarred .icon-fill { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
 .switcher .tab-star.unstarred:hover { color: var(--accent); }
-/* Explore (js/app.js exploreLink, exploreTab; docs/api.md §16.9, "Explore, signed in"). The link stands
-   at the row's right end, after the tabs menu; in a row with it the tabs shrink and scroll instead of
-   wrapping, so the menu stays right after the last tab and the link at the end (tsk-r6bk2py3ezwg). */
-.switcher-row:has(> .explore-link) { flex-wrap: nowrap; }
-.switcher-row:has(> .explore-link) .switcher { max-width: none; }
-.switcher-row .explore-link { flex: none; align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; margin-top: 8px;
-  margin-inline-start: auto; padding: 3px 10px; border: 1px solid transparent; border-radius: 999px; color: var(--muted);
-  text-decoration: none; font-size: 0.88rem; white-space: nowrap; }
-.switcher-row .explore-link:hover { color: var(--text); border-color: var(--border); }
-/* The Explore tab: a tab like the others, with its own × beside the link (a link holds no other control). */
+/* The Explore tab (js/app.js exploreTab; docs/api.md §16.9, "Explore, signed in"), opened from the tabs
+   menu: a tab like the others, with its own × beside the link (a link holds no other control). */
 .switcher .explore-tab-box { display: inline-flex; align-items: center; gap: 2px; flex: none; }
 .switcher .tab-close { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px;
   padding: 0; border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--muted); cursor: pointer; }
 .switcher .tab-close:hover { color: var(--text); border-color: var(--border); background: var(--surface-2); }
 .switcher .tab-close:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.explore-link .icon-fill, .switcher .explore-tab .icon-fill, .switcher .tab-close .icon-fill { fill: currentColor; }
+.switcher .explore-tab .icon-fill, .switcher .tab-close .icon-fill { fill: currentColor; }
 /* The Explore tab's page: one card per project, each one link. */
 .explore-list { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr)); }
 .explore-card { display: flex; align-items: center; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius);
@@ -531,17 +528,6 @@ nav.views a:focus-visible { outline-offset: -2px; }
 /* The tabs menu marks the dashed tabs as such: the same dashed edge, small, after the name. */
 .tabs-menu-box .outsider-mark { margin-inline-start: 6px; padding: 0 6px; border: 1px dashed var(--border); border-radius: 999px;
   color: var(--muted); font-size: 0.8rem; }
-/* The outsider's actions in the project's head (js/app.js, `#outsider-actions`): a slot that takes no
-   room while nothing is drawn into it. It shrinks and wraps, so a reason in words wraps inside the block
-   instead of widening the row past the window (tsk-dradpje67ak1); the button keeps its words whole. */
-.project-state .outsider-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; max-width: 100%; }
-.project-state .outsider-actions:empty { display: none; }
-/* What is drawn into it (js/outsider-actions.js): Add your agent, or why it is missing; the join
-   panel under the head's row. */
-.outsider-actions .outsider-add-agent { flex: none; white-space: nowrap; min-height: 28px; padding: 2px 10px; font-size: 0.85rem; }
-.outsider-actions .outsider-reason { color: var(--muted); font-size: 0.85rem; }
-.outsider-join { margin-top: 8px; }
-.outsider-join:empty { display: none; }
 
 .dot.state-dot-plan { background: var(--plan); }
 .dot.state-dot-build { background: var(--accent); }
@@ -791,6 +777,15 @@ a.id-ref:hover, a.id-ref:focus-visible { text-decoration: underline; }
 .claim-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; align-self: center; margin-inline-end: 2px; background: var(--border); }
 .claim-dot.live { background: var(--ok); }
 .claim-dot.expired { background: var(--bad); }
+/* An outsider's agent asks for the card (§6.5): waiting, a hollow dot in the warning colour. */
+.claim.requested { color: var(--text); }
+.claim-dot.requested { background: transparent; box-shadow: inset 0 0 0 2px var(--warn); }
+.requested-at { color: var(--muted); }
+.badge.card-outsiders { color: var(--accent); }
+/* Confirm and Decline under the claim line in the card's panel. */
+.claim-request-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 6px 0; }
+.claim-request-actions label { margin: 0; font-size: 0.85rem; }
+.claim-request-actions .hint { flex-basis: 100%; margin: 0; }
 /* Whose card it is, at the header's right: a round picture for a human, a rounded square for an agent. */
 .card-assignee { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 0.8rem; color: var(--muted); }
 .card-assignee.kind-human .avatar-svg, .card-assignee.kind-human .avatar-img { clip-path: circle(50%); }
@@ -1280,7 +1275,7 @@ html.chat-full .chat-pane.chat-full-pane .compose > textarea { flex: 0 1 auto; m
 /* A bubble is up to 60% of the message column, at least 36rem where the column allows, never
    past 60rem or 90%: in a column up to 960px (the page's chat, a phone) that is the old
    min(36rem, 90%); wider, as in full screen on a desktop, it grows to 60%, from 1600px on
-   60rem (tsk-e305sjdqes86, context/views.md). */
+   60rem (tsk-e305sjdqes86, context/chat.md). */
 .msg {
   max-width: min(max(36rem, 60%), 60rem, 90%);
   padding: 8px 12px;
@@ -1382,7 +1377,7 @@ html.chat-full .chat-pane.chat-full-pane .compose > textarea { flex: 0 1 auto; m
 .compose-actions > .send-with-keys, .compose-actions > button[type="submit"] { margin-inline-start: auto; }
 .compose-actions .attach-button[hidden] { display: none; }
 /* "Sending…" and a failure in the row, after the meat-proxy switch: no line appears below it (tsk-j10w2hsm1h90). */
-.compose-actions > .send-status { margin: 0; min-height: 0; flex: 1 1 8rem; min-width: 0; }
+.compose-actions > .send-status { margin: 0; min-height: 0; flex: 1 1 8rem; min-width: 0; overflow-wrap: anywhere; }
 .compose:has(input[type="file"]:focus-visible) .attach-button { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .absence { margin: 6px 0 0; font-size: 0.88rem; }
@@ -1465,7 +1460,9 @@ html.chat-full .chat-pane.chat-full-pane .compose > textarea { flex: 0 1 auto; m
 .menu-button .icon .icon-fill { fill: currentColor; }
 .menu-button .icon .icon-hole { fill: var(--surface); }
 .me-name { font-size: 0.88rem; }
+/* --menu-shift keeps a list inside the screen, set when it opens (js/menu.js keepOnScreen). */
 .menu { position: absolute; inset-inline-end: 0; top: calc(100% + 4px); z-index: 2; min-width: 12rem; max-width: calc(100vw - 32px);
+  --menu-shift: 0px; translate: var(--menu-shift) 0;
   margin: 0; padding: 4px; list-style: none; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
   box-shadow: 0 6px 18px rgb(0 0 0 / 0.15); }
 .menu[hidden] { display: none; }
@@ -1496,23 +1493,19 @@ a.button { display: inline-block; padding: 6px 14px; border-radius: var(--radius
 
 /* ---- phone width ---------------------------------------------------- */
 
+/* A phone upright or on its side (to 960 px): the block's pills are smaller, so more of its one line
+   shows (tsk-v1hb8543hxa1); where it stands is fitViews' (tsk-vasrspg5j681). */
+@media (max-width: 960px) {
+  .project-state { gap: 4px; }
+  .project-state .header-link { min-height: 24px; padding: 0 6px; gap: 3px; font-size: 0.8rem; }
+  .project-state .header-link-mark { width: 14px; height: 14px; }
+}
+
 @media (max-width: 600px) {
   main { --main-pad: 12px; }
   /* The row wraps by the tabs' full width, so the tabs menu fell to a line of its own. Here the tabs
-     take the room the menu leaves and scroll; the menu keeps the row's end, or the spot just before the
-     Explore link where it is shown (tsk-2a56j80p3p9h). */
+     take the room the menu leaves and scroll; the menu keeps the row's right end (tsk-2a56j80p3p9h). */
   .switcher-row .switcher { flex: 1 1 0; }
-  /* Explore's link keeps its compass and its name for a screen reader, so the tabs keep their room. */
-  .switcher-row .explore-link { position: relative; min-width: 24px; min-height: 24px; padding: 3px 6px; }
-  .switcher-row .explore-link .explore-link-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  /* Two lines (tsk-dradpje67ak1): the tabs scroll in theirs, and the block is a line of its own under them,
-     where the keyboard reaches it after them (no flex order: what is seen and Tab's order stay one). */
-  .views-row { flex-wrap: wrap; }
-  .views-row nav.views { flex-basis: 100%; }
-  .project-state { border-inline-start: none; padding-inline-start: 0; flex-wrap: wrap; row-gap: 6px; flex-basis: 100%; min-width: 0; margin-bottom: 8px; }
-  /* One row of links that scrolls, never narrower than about one link; the state, the released
-     mark and the absence stand beside it and wrap under it where they need more room. */
-  .project-links { flex: 1 1 0; }
   /* No room for the Lead beside the logo: it stands on the Chats page, where Chat leads. */
   .me > .lead-button, .me > .lead-button-box { display: none; }
   .chats-lead { display: inline-flex; }
@@ -1530,8 +1523,8 @@ a.button { display: inline-block; padding: 6px 14px; border-radius: var(--radius
      messages, and the composer's label, which names the field, is read out but not shown. */
   .group-people-line { display: none; }
   .group-chat .compose-head > label[for="chat-text"] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  /* No keys to press on a phone, mostly: the hint goes, the button is laid out as it was. */
-  .compose-actions { flex-wrap: wrap; }
+  /* One row, never wrapped: Send wrapped under the keyboard (tsk-jnc2x70t1s1d). */
+  .compose-actions { flex-wrap: nowrap; }
   /* On a phone the composer folds away for reading; the 2× or 3× chosen on a
      wide screen still sets its rows, so the field is capped here (#824's review). */
   .compose textarea { max-height: 40vh; }
@@ -1761,7 +1754,8 @@ a.bell:hover, .menu-button.bell:hover { border-color: var(--accent); }
    panel is read, New agent profile while its form is open. As specific as that rule and after it:
    :is() counts its most specific argument (a.button), so a bare [hidden] loses (#1919 web-e2e). */
 .page-head-actions :is(button, a.button)[hidden] { display: none; }
-.page-head-actions button.join-open { padding: 6px 14px; border-radius: var(--radius); }
+/* Pair a runner at the head of /runners is drawn as Join an agent (tsk-raghxwjf3e0e). */
+.page-head-actions :is(button.join-open, button.pair-open) { padding: 6px 14px; border-radius: var(--radius); }
 .page-head .view-tabs { width: 100%; margin-top: 0; }
 .join-slot > .send-status:empty { min-height: 0; margin: 0; }
 /* The project's name in the hint may be one long word (63 characters): it wraps rather than widening
@@ -2329,7 +2323,7 @@ pre.preferences-text { white-space: pre-wrap; overflow-wrap: anywhere; backgroun
 .handle-check:empty { display: none; }
 .handle-at { color: var(--muted, inherit); }
 /* The meat-proxy switch of a chat (js/meat-proxy.js): the designer's icons as a mask, so they take the colour. */
-.meat-chat { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.meat-chat { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; overflow-wrap: anywhere; }
 .meat-chat .send-status:empty { display: none; }
 .meat-chat-toggle { color: var(--muted); border: 1px solid transparent; }
 .meat-chat-toggle[aria-pressed="true"] { color: var(--accent); background: var(--out-bg); border-color: var(--accent); }
@@ -2426,7 +2420,7 @@ pre.preferences-text { white-space: pre-wrap; overflow-wrap: anywhere; backgroun
    around the whole page. */
 #main[tabindex="-1"]:focus { outline: none; }
 
-/* The form column's buttons (web/context/views.md): at the column's left, Remove included, after
+/* The form column's buttons (web/context/shell.md): at the column's left, Remove included, after
    the forms' own rules above that put them at the right edge. */
 .form-column :is(.actions, .row) { justify-content: flex-start; }
 .form-column :is(form, .field-stack, .image-row) button { justify-self: start; }

@@ -26,13 +26,14 @@ from maity_hub import (
     idempotency,
     moderation,
     namespace,
+    outsiders,
     paging,
     placements,
     runner_revoke,
     write_guard,
 )
 from maity_hub import tables as t
-from maity_hub.access import membership
+from maity_hub.access import OutsideOwner, OutsideRow, membership
 from maity_hub.auth import credentials, second_factor, verifiers
 from maity_hub.auth.caller import Caller, require_secure_transport
 from maity_hub.auth.revocation import revoke_runner_credential
@@ -45,7 +46,6 @@ from maity_hub.models import HANDLE_PATTERN, Strict, markdown
 from maity_hub.namespace import ProjectRoute
 from maity_hub.ratelimit import Limiter
 from maity_hub.runners import (
-    administers,
     attach,
     attached_project_ids,
     attachment_view,
@@ -237,6 +237,28 @@ idempotency.register(
 idempotency.register("runner_attachment", load_attachment, _sees_attachment)
 
 
+def _attach_right(conn: Connection, caller: Caller, slug: str) -> Any:
+    """The project `slug` names, when the caller may attach a runner of their own to it now
+    (§15.4, "The runner's owner chooses its projects"): `members:admin`, or a member's right
+    to bring an agent of their own (`joins.require_member_rule`, `forbidden` with
+    `details.scope: members:admin` otherwise), or for a human who is no member an outsider of a
+    project that takes outsiders' agents now (`outsiders.outsider`, `not_found` otherwise)."""
+    from maity_hub.routes import joins  # the member rule lives with the joins
+
+    try:
+        mine = membership(conn, caller, slug)
+    except ApiError as missing:
+        if missing.code != "not_found":
+            raise
+        outsider = outsiders.outsider(conn, caller, slug)
+        # A person the project's admins blocked attaches nothing (§3.1).
+        outsiders.refuse_blocked(conn, outsider.project.id, outsider.principal_id)
+        return outsider.project
+    if not mine.may("members:admin"):
+        joins.require_member_rule(mine)
+    return mine.project
+
+
 def _name_taken(conn: Connection, owner_id: str, name: str, but: str | None = None) -> bool:
     found = conn.execute(
         select(t.runner.c.id).where(
@@ -282,10 +304,9 @@ def create_enrollment(
                 raise invalid({"runner_id": "not_yours"}, "a re-pair names one of your runners")
         attach_ids = []
         for slug in dict.fromkeys(body.attach):
-            # Checked now and again at the exchange (§15.2).
-            mine = membership(conn, caller, slug)
-            mine.require("members:admin")
-            attach_ids.append(mine.project.id)
+            # The right to attach a runner of one's own (§15.4), checked now and again at
+            # the exchange (§15.2).
+            attach_ids.append(_attach_right(conn, caller, slug).id)
         token, code = new_token(), new_code()
         now = clock.now()
         expires_at = now + timedelta(seconds=body.ttl_seconds)
@@ -315,7 +336,7 @@ def create_enrollment(
                 "runner_id": body.runner_id,
                 "pair_url": pair_url,
                 "code": code,
-                "pair_line": f"maity runner pair {pair_url} --code {code}",
+                "pair_line": f"maity-runner pair {pair_url} --code {code}",
                 "expires_at": clock.rfc3339(expires_at),
             },
         )
@@ -521,11 +542,13 @@ def _consume(conn: Connection, row: Any, client: str) -> tuple[str, str, str, li
 
 
 def _attach_at_exchange(conn: Connection, row: Any, runner_id: str) -> list[str]:
-    """The enrollment's projects where its creator still holds `members:admin`; the
-    slugs attached now, for `Maity-Attached` (§15.2)."""
+    """The enrollment's projects where its creator may still attach a runner of their own
+    (`runners.may_attach`, §15.4, decided by `attach` under the project's lock); the slugs
+    attached now, for `Maity-Attached` (§15.2)."""
     attached = []
     for project_id in row.attach:
-        if not administers(conn, project_id, row.created_by):
+        found = conn.execute(select(t.project.c.id).where(t.project.c.id == project_id)).first()
+        if found is None:
             continue
         _, created = attach(conn, project_id, runner_id, row.created_by)
         if created:
@@ -621,6 +644,8 @@ def list_runners(request: Request, caller: HumanCaller) -> JSONResponse:
             )
             .order_by(t.runner.c.name, t.runner.c.id)
         ).all()
+        # A runner whose owner is no member of the project is its owner's alone (§15.4).
+        rows = [r for r in rows if visible_to(conn, r, caller.principal_id)]
         views = [runner_view(conn, r, caller.principal_id) for r in rows]
         return JSONResponse({"items": views, "next_cursor": None})
 
@@ -833,10 +858,18 @@ def remove(conn: Connection, runner_id: str, *, agents: str, instance_rule: str,
 @router.get("/projects/{owner}/{slug}/runners")
 def list_project_runners(slug: str, request: Request, caller: AnyCaller) -> JSONResponse:
     with engine_of(request).begin() as conn:
-        mine = membership(conn, caller, slug)
-        # Agents only to propose placements (§15.4); every other agent is refused.
-        mine.require("project:read" if mine.kind == "human" else "agents:propose")
-        rows = conn.execute(
+        try:
+            mine: Any = membership(conn, caller, slug)
+        except ApiError as missing:
+            if missing.code != "not_found":
+                raise
+            # An outsider while the project takes outsiders' agents: their own runners (§15.4).
+            mine = outsiders.outsider(conn, caller, slug)
+        outsider = isinstance(mine, outsiders.Outsider)
+        if not outsider:
+            # Agents only to propose placements (§15.4); every other agent is refused.
+            mine.require("project:read" if mine.kind == "human" else "agents:propose")
+        query = (
             select(t.runner_attachment)
             .join(t.runner, t.runner.c.id == t.runner_attachment.c.runner_id)
             .where(
@@ -844,8 +877,11 @@ def list_project_runners(slug: str, request: Request, caller: AnyCaller) -> JSON
                 t.runner_attachment.c.active.is_(True),
             )
             .order_by(t.runner.c.name, t.runner.c.id)
-        ).all()
-        admin = mine.may("members:admin") or mine.may("agents:propose")
+        )
+        if outsider:
+            query = query.where(t.runner.c.owner_id == mine.principal_id)
+        rows = conn.execute(query).all()
+        admin = mine.may("members:admin") or mine.may("agents:propose") or outsider
         items = [attachment_view(conn, r, mine.principal_id, capabilities=admin) for r in rows]
         return JSONResponse({"items": items, "next_cursor": None})
 
@@ -853,8 +889,9 @@ def list_project_runners(slug: str, request: Request, caller: AnyCaller) -> JSON
 @router.post("/projects/{owner}/{slug}/runners")
 def attach_runner(slug: str, body: AttachIn, request: Request, caller: HumanCaller) -> JSONResponse:
     def action(conn: Connection) -> idempotency.Outcome:
-        mine = membership(conn, caller, slug)
-        mine.require("members:admin")
+        # The runner's owner attaches it with the right to place an agent of their own here
+        # (§15.4, "The runner's owner chooses its projects"), a member or an outsider.
+        project = _attach_right(conn, caller, slug)
         # Locked like removal, so a runner removed meanwhile is not attached again.
         owned = conn.execute(
             select(t.runner.c.id)
@@ -867,7 +904,13 @@ def attach_runner(slug: str, body: AttachIn, request: Request, caller: HumanCall
         ).first()
         if owned is None:
             raise invalid({"runner_id": "not_yours"}, "attach one of your own runners")
-        row, created = attach(conn, mine.project.id, body.runner_id, caller.principal_id)
+        row, created = attach(conn, project.id, body.runner_id, caller.principal_id)
+        if row is None:
+            # The right was lost between the check above and the project's lock (an opt-out,
+            # the project no longer public, a member's right withdrawn): asked again under
+            # the lock, it answers as it would have before; nothing is attached (§15.4).
+            _attach_right(conn, caller, slug)
+            raise not_found()
         view = attachment_view(conn, row, caller.principal_id)
         if not created:
             raise ApiError(
@@ -881,15 +924,28 @@ def attach_runner(slug: str, body: AttachIn, request: Request, caller: HumanCall
 @router.delete("/projects/{owner}/{slug}/runners/{runner_id}")
 def detach_runner(slug: str, runner_id: str, request: Request, caller: HumanCaller) -> JSONResponse:
     def action(conn: Connection) -> idempotency.Outcome:
-        mine = membership(conn, caller, slug)
         owner = conn.execute(select(t.runner.c.owner_id).where(t.runner.c.id == runner_id)).scalar()
+        try:
+            mine: Any = membership(conn, caller, slug)
+        except ApiError as missing:
+            # The runner's owner who is no member detaches their own runner, whatever the
+            # opt-in says (§15.4); anyone else who is none is `not_found`, as before.
+            project = namespace.resolve(conn, slug)
+            if missing.code != "not_found" or owner != caller.principal_id or project is None:
+                raise
+            # A repeat after the detach still answers 200 as it is (below), so no live tie to
+            # the project is asked for: a runner never attached there is `not_found` below.
+            mine = OutsideOwner(project, caller.principal_id, OutsideRow(caller.principal_id))
         if owner != caller.principal_id:
             mine.require("members:admin")
+        actor = (
+            caller.actor(mine.id)
+            if mine.id != -1
+            else events.Actor(membership_id=None, human_id=caller.human_id, via=caller.via)
+        )
         row = detach(conn, mine.project.id, runner_id, caller.principal_id)
         if row is not None:  # its placements here close the uniform way (§15.5)
-            placements.detached(
-                conn, mine.project.id, runner_id, caller.actor(mine.id), caller.principal_id
-            )
+            placements.detached(conn, mine.project.id, runner_id, actor, caller.principal_id)
         if row is None:  # detached already: answered as it is
             row = conn.execute(
                 select(t.runner_attachment)

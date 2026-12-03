@@ -131,7 +131,7 @@ def instance_value(conn: Connection, env_value: object) -> int | None:
     from maity_hub import limits
 
     if env_value is not None:
-        return None if env_value == limits.UNLIMITED else int(str(env_value))
+        return limits.cap_of(env_value)
     now = clock.now().timestamp()
     with _cache_lock:
         cached = _cached[0]
@@ -139,7 +139,7 @@ def instance_value(conn: Connection, env_value: object) -> int | None:
         return cached[1]
     name = f"limits.{limits.READS}"
     value = store.effective(name, None, store.stored(conn, "limits"))[0]
-    found = None if value == limits.UNLIMITED else int(value)
+    found = limits.cap_of(value)
     with _cache_lock:
         _cached[0] = (now + CACHE_SECONDS, found)
     return found

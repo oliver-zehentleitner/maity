@@ -1,4 +1,5 @@
-// Joining an agent, inside a project's Agents view (js/agents-page.js): a panel that
+// Joining an agent: the panel behind Join an agent (M.joinButton, js/page-head.js) on a
+// project's Agents and Team pages, and on /agents (js/agents-page.js): a panel that
 // creates a join for one of the human's agent profiles (or a new one) and
 // shows the paste line once (docs/api.md §3.1); the open joins as seats under
 // the cards; the others folded at the view's end. The
@@ -15,8 +16,10 @@
 // last part starts the agent on one of their runners instead of a line
 // (§15.6, js/placements.js `runnerPart`, tsk-hdczmsq2r431): one form for
 // both ways, the profile first. An outsider of a public project whose admins opted in brings
-// an agent of their own the same way (hooks.outsider, from js/outsider-actions.js; §3.1 "An
-// outsider's agent"): trust `outside`, a role of the project's `outside_roles`, no runner.
+// an agent of their own the same way, from the same Join an agent in the Team page's head
+// (hooks.outsider, from js/members.js `M.teamHead` through js/page-head.js; §3.1 "An outsider's
+// agent"): trust `outside`, a role of the project's `outside_roles`, and the runner part on a
+// runner of their own (§3.1 "An outsider's agent on their own runner").
 "use strict";
 
 window.Maity = window.Maity || {};
@@ -30,6 +33,35 @@ window.Maity = window.Maity || {};
   // decides.
   const EXPIRY_MS = 10000;
   const GRACE_MS = 60000;
+
+  // How an outsider's agent gets its cards, as GET …/contribution reads the project (§6.1 "What
+  // the project allows"; §6.5, "An outsider's claim"; tsk-k12x0rb6z70g, A2986 at #2316): under
+  // `looking_for_coders` `per_card` or `all` it claims an open card itself, and `outside_claims`
+  // says who confirms the claim (`human`, `agent` too) or that it takes the card at once
+  // (`direct`). Otherwise, and under `claim_policy: assign-only`, where no claim of its own takes
+  // a card (tsk-nn1v88dszy7r), a person gives it its cards. A value the hub adds later reads as
+  // the narrowest: `off`, `human` for who confirms, and assignment for a claim policy other than
+  // `self-claim`, `null` included; a hub that does not send `claim_policy` yet reads as before.
+  const OUTSIDER_HINTS = {
+    per_card: {
+      human: () => M.t("join.field.outsider_hint.per_card.human"),
+      agent: () => M.t("join.field.outsider_hint.per_card.agent"),
+      direct: () => M.t("join.field.outsider_hint.per_card.direct"),
+    },
+    all: {
+      human: () => M.t("join.field.outsider_hint.all.human"),
+      agent: () => M.t("join.field.outsider_hint.all.agent"),
+      direct: () => M.t("join.field.outsider_hint.all.direct"),
+    },
+  };
+  function outsiderHint(o) {
+    const which = Object.hasOwn(OUTSIDER_HINTS, o.lookingForCoders || "") ? OUTSIDER_HINTS[o.lookingForCoders] : null;
+    // Only a hub that sends no `claim_policy` at all reads as before; `null`, which no hub sends,
+    // reads as a value unknown here (A2992 at #2319).
+    const claims = o.claimPolicy === undefined || o.claimPolicy === "self-claim";
+    if (!which || !claims) return M.t("join.field.outsider_hint");
+    return (Object.hasOwn(which, o.outsideClaims || "") ? which[o.outsideClaims] : which.human)();
+  }
 
   // A member bringing their own agent (§3.1): M.trust.MEMBER_TRUSTS and
   // MEMBER_ROLES and nothing else; an admin assigns areas and capabilities
@@ -152,13 +184,20 @@ window.Maity = window.Maity || {};
     // admits only a profile of their own that is not in the project yet (§15.6): the others stay
     // listed, off, with the reason; one chosen stays chosen and is refused at Start (tsk-6w4qckma672q).
     let admitting = false;
-    const agentWhy = h("p", { class: "hint join-agent-runner", id: "join-agent-runner" }, M.t("join.runner.own_agents"));
+    // What a start on the runner takes, in words: an outsider's also takes their agent here from
+    // outside (review A2931).
+    const runnerOwnWords = () => (hooks.outsider ? M.t("join.runner.own_agents_outside") : M.t("join.runner.own_agents"));
+    const agentWhy = h("p", { class: "hint join-agent-runner", id: "join-agent-runner" }, runnerOwnWords());
     agentWhy.hidden = true;
-    const runnerTakes = (id) => !!id && !memberOf(id);
+    // An outsider's agent already here is placed again by its id, as a new instance (§15.6, the
+    // ruling of 2026-11-29 Q5; tsk-s80r0zyp5ya3), when it has trust `outside`: their member or
+    // guest agent kept here is not theirs to place (review A2925).
+    const runnerTakes = (id) => !!id && (!memberOf(id) || (!!hooks.outsider && memberOf(id).trust === "outside"));
     const markAdmitting = () => {
+      const limited = admitting && !hooks.outsider;
       Array.from(agentSelect.querySelectorAll("option")).forEach((o) => { o.disabled = admitting && !runnerTakes(o.getAttribute("value")); });
-      agentWhy.hidden = !admitting;
-      describe(agentSelect, [admitting ? agentWhy.id : null]);
+      agentWhy.hidden = !limited;
+      describe(agentSelect, [limited ? agentWhy.id : null]);
     };
     const profileOptions = () => {
       append(clear(agentSelect),
@@ -194,7 +233,7 @@ window.Maity = window.Maity || {};
     };
     handle.addEventListener("input", checkHandle);
     // A member's start on a runner takes no new profile (§15.6): the fields stay, off, with why.
-    const newWhy = h("p", { class: "hint join-new-runner", id: "join-new-runner" }, M.t("join.runner.own_agents"));
+    const newWhy = h("p", { class: "hint join-new-runner", id: "join-new-runner" }, runnerOwnWords());
     newWhy.hidden = true;
     const newFields = h("div", { class: "new-agent", hidden: true },
       h("label", { for: "join-handle" }, M.t("join.handle.label")), handle,
@@ -202,16 +241,19 @@ window.Maity = window.Maity || {};
       handleState,
       h("label", { for: "join-display" }, M.t("join.display.label")), display, newWhy);
     if (!profiles.offered.length) newFields.hidden = false;
-    // An outsider's own agent (§3.1 "An outsider's agent", js/outsider-actions.js): a member's
+    // An outsider's own agent (§3.1 "An outsider's agent", js/members.js `M.teamHead`): a member's
     // own join with trust `outside`, a role of `outside.roles` (the policy's `outside_roles`),
     // reports_to sent as the caller, which the contract allows; the hub stores nobody, the owner
-    // being no member (§6.2). No trust or boss to choose, no runner, no restricted texts.
+    // being no member (§6.2). No trust or boss to choose, no restricted texts; a runner of
+    // their own only (the runner part below).
     const outside = hooks.outsider || null;
     const own = !!hooks.member || !!outside;
     // Or on a runner instead of a join line (§15.6, js/placements.js `runnerPart`,
     // tsk-hdczmsq2r431): the part at the form's end, for a human with members:admin, and for a
-    // member bringing their own agent one of theirs not in the project yet (tsk-at3gnzqd8svy).
-    const viaRunner = M.placements && !outside ? M.placements.runnerPart(ctx, { changed: () => showAgent(), member: own }) : null;
+    // member bringing their own agent one of theirs not in the project yet (tsk-at3gnzqd8svy),
+    // and so for an outsider on a runner of their own (§3.1 "An outsider's agent on their own
+    // runner", tsk-s80r0zyp5ya3; offered while their joins are open, `startOffered`).
+    const viaRunner = M.placements ? M.placements.runnerPart(ctx, { changed: () => showAgent(), member: own, outsider: !!outside }) : null;
     // The handle a start's clone defaults to: the chosen profile's, or the new one's typed.
     const followRunner = () => {
       if (!viaRunner) return;
@@ -390,8 +432,12 @@ window.Maity = window.Maity || {};
     // Choosing an instance is choosing to replace it.
     replaced.addEventListener("change", () => { replaceOne.checked = true; another.checked = false; });
     // The project's members read again, for the instances a choice offers.
+    // An outsider's list gives an outsider's keys, no instances: their agents from outside are read
+    // by id, as the Agents page reads them (review A2925); a failed read keeps the list's row.
+    const byIdOutside = (items) => (outside ? Promise.all(items.map((m) => (m.kind === "agent" && m.owner_id === ctx.me.id && !m.removed_at && m.trust === "outside"
+      ? M.api.get(ctx.base + "/members/" + encodeURIComponent(m.id)).catch(() => m) : m))) : Promise.resolve(items));
     async function rereadMembers() {
-      try { M.withMembers(ctx, (await M.api.getAll(ctx.base + "/members")).items); } catch (ignored) { /* the refusal shown says enough */ }
+      try { M.withMembers(ctx, await byIdOutside((await M.api.getAll(ctx.base + "/members")).items)); } catch (ignored) { /* the refusal shown says enough */ }
     }
 
     // An agent never holds trust owner; admin and the role proxy only from an
@@ -651,6 +697,8 @@ window.Maity = window.Maity || {};
         j.instruction ? h("div", { class: "join-instruction" },
           h("p", null, M.t("join.line.instruction")),
           h("blockquote", { class: "join-instruction-text" }, j.instruction)) : null,
+        // What the line needs, above it (§3.2); pipx only where the hub's line installs with it.
+        h("p", { class: "join-needs" }, /command -v pipx /.test(lines.posix) ? M.t("join.line.needs_pipx") : M.t("join.line.needs")),
         h("div", { class: "paste-row" }, line, copy),
         h("p", { class: "first-hint" }, M.t("join.line.hint")),
         h("div", { class: "actions" }, again, h("button", { type: "button", class: "primary", onclick: () => close(true) }, M.t("join.line.done")))));
@@ -709,7 +757,8 @@ window.Maity = window.Maity || {};
         // submission's to touch (review of #1919).
         if (mine !== submission) return;
         const say = () => {
-          const limit = own ? memberRefusal(err) : null;
+          // An outsider's in their words first, as the join's (review A2925).
+          const limit = (outside && outsiderRefusal(err)) || (own ? memberRefusal(err) : null);
           if (limit) status.fail(M.t("placements.new.failed"), limit);
           else viaRunner.refuse(status, err);
           // The boss changed just before stays changed: said plainly, not undone. One that waits
@@ -736,8 +785,10 @@ window.Maity = window.Maity || {};
       // form opened meanwhile, at its next opening, not under the fields being typed.
       if (panel.hidden) viaRunner.reread();
       append(clear(listStatus.el), h("span", { class: "ok" }, M.t("placements.new.done",
-        { name: made.agent.display_name || made.agent.handle, runner: made.runner.name })), " ",
-      h("a", { href: ctx.link("placements") }, M.t("placements.title")),
+        { name: made.agent.display_name || made.agent.handle, runner: made.runner.name })),
+      // Managed agents only where it is offered: an outsider's tab comes with an agent of theirs
+      // here from outside, which a first profile placed now is not yet (review A2925).
+      outside && !M.ownsOutsideAgent(ctx) ? null : [" ", h("a", { href: ctx.link("placements") }, M.t("placements.title"))],
       bossSaid ? [" ", h("span", { class: "join-reports-said" }, bossSaid)] : null);
       listStatus.el.className = "send-status";
       if (hooks.started) await hooks.started(made);
@@ -794,7 +845,7 @@ window.Maity = window.Maity || {};
         // A member's start on a runner of an agent it does not take (one already here, or a new
         // profile), chosen before the part was turned on: refused here with the reason.
         if (admitting && !runnerTakes(agentSelect.value)) {
-          status.fail(M.t("placements.new.failed"), { message: M.t("join.runner.own_agents") });
+          status.fail(M.t("placements.new.failed"), { message: runnerOwnWords() });
           agentSelect.focus();
           return;
         }
@@ -913,7 +964,7 @@ window.Maity = window.Maity || {};
           sayBoss();
           // The limit is the agent owner's rulebook, on its card on Agents (§6.18).
           if (takeover || d.field === "takes_over") (takeover === "handover" ? handover : takesOver).focus();
-          // An outsider has no Agents view: no link that would be not found.
+          // An outsider sets no rulebook in the project's views (js/members.js `ownAgent`): no link.
           if (err.code === "instance_quota" && agent.id && !outside) {
             append(status.el, " ", h("a", { class: "join-quota-link", href: ctx.link("agents", agent.id, "rulebook") },
               M.t("join.quota.raise")));
@@ -1000,7 +1051,7 @@ window.Maity = window.Maity || {};
         stewardField,
         reportsField,
         memberReportsField,
-        outside ? h("p", { class: "hint field wide join-outside-hint" }, M.t("join.field.outsider_hint"))
+        outside ? h("p", { class: "hint field wide join-outside-hint" }, outsiderHint(outside))
           : own ? h("p", { class: "hint field wide" }, M.t("join.field.own_hint"))
           : h("div", { class: "field" }, h("label", { for: "join-areas" }, M.t("members.edit.areas")), areas,
             h("p", { class: "hint", id: "join-areas-hint" }, M.t("members.edit.areas.hint"))),
@@ -1171,7 +1222,7 @@ window.Maity = window.Maity || {};
     const full = project.full_name || ctx.slug || "";
     return [
       h("div", { class: "join-head" },
-        h("h3", { id: "join-title" }, outside ? M.t("outsider.add_agent") : own ? M.t("join.title.own") : M.t("join.title")),
+        h("h3", { id: "join-title" }, own || outside ? M.t("join.title.own") : M.t("join.title")),
         h("button", { type: "button", class: "icon-button join-close", "aria-label": M.t("join.close"), title: M.t("join.close"), onclick: onClose }, M.icons.close(16))),
       h("p", { class: "join-project" }, M.t("join.project", { name: project.name || ctx.slug || full, full })),
       h("p", { class: "muted" }, M.t("join.intro")),

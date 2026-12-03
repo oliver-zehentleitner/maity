@@ -32,12 +32,21 @@ window.Maity = window.Maity || {};
     missing: () => M.t("cards.refused.missing"),
   };
   const refusal = (code) => (Object.hasOwn(REFUSALS, code) ? REFUSALS[code]() : null);
-  // The refusals of handing a card to an outsider's agent while the claim request is not built
-  // (docs/api.md §6.5 "Until the claim request is built"), in words: the agent's own claim, a call
-  // from an agent, a human without tasks:admin.
+  // The refusals of handing a card to an outsider's agent (docs/api.md §6.5 "Only a human, or a
+  // confirmation, puts an outsider to work"; "An outsider's claim"), in words: a card not open to
+  // it (a takeover that would leave it holding the card included), a call from an agent, a human
+  // without tasks:admin; and a caller with trust outside naming open_to_outsiders (§6.4).
   const FORBIDDEN = {
     not_open_to_outsiders: () => M.t("cards.refused.not_open_to_outsiders"),
     humans_only: () => M.t("cards.refused.humans_only"),
+    outside_trust: () => M.t("cards.refused.outside_trust"),
+    // §6.5 "Who confirms", "The re-check": a confirmation or decline by someone who confirms
+    // nothing now (the requesting agent's owner included), and a card under an objection hold.
+    not_a_confirmer: () => M.t("cards.refused.not_a_confirmer"),
+    objection_open: () => M.t("cards.refused.objection_open"),
+    // §6.5 "An outsider's claim": a confirmer declined this agent's request on the card since it
+    // was last reopened or reassigned.
+    declined_on_card: () => M.t("cards.refused.declined_on_card"),
   };
   function forbidden(err) {
     const d = (err.code === "forbidden" && err.details) || null;
@@ -48,6 +57,14 @@ window.Maity = window.Maity || {};
 
   function said(err) {
     if (forbidden(err)) return { message: forbidden(err) };
+    // §6.5: an outsider's agent with as many claim requests waiting as the project's
+    // `outside_claim_requests_open_max` allows.
+    const cap = err.code === "forbidden" && err.details && err.details.reason === "outside_claim_requests_open_max";
+    // The sentence names the number; without a whole `max` the hub's own words stand instead.
+    if (cap && Number.isInteger(err.details.max)) {
+      return { message: M.t("cards.refused.outside_claim_requests_open_max", { max: err.details.max }) };
+    }
+    if (cap && err.message) return { message: err.message };
     // A parent waits for its subtasks (§6.4): the open ones by id.
     const kids = err.code === "dependencies_open" && err.details && err.details.children;
     if (kids && kids.length) {
@@ -93,6 +110,15 @@ window.Maity = window.Maity || {};
     return [["review", M.trust.reviews(ctx)], ["test", M.trust.tests(ctx)]].filter(([slot, may]) => may && !a[slot]).map(([slot]) => slot);
   }
 
+  // §6.6: blocked from review with the report's pull request observed merged (and
+  // what was merged is what was reported): the done authority closes it as from review.
+  // Not under two signatures, which need review itself.
+  function mergedBlocked(ctx, c) {
+    const r = c.report || {};
+    return c.status === "blocked" && c.status_before_block === "review" && !twoSignatures(ctx)
+      && (r.observed || {}).pr_state === "merged" && r.mismatch === false;
+  }
+
   // The statuses this human may move the card to, as the hub would allow.
   function targets(ctx, c) {
     const s = c.status;
@@ -105,6 +131,7 @@ window.Maity = window.Maity || {};
     // give: holding both, the caller has to say which, so only the menu offers it.
     if (s === "review" && doneAuthority(ctx, c)) out.push(...(!twoSignatures(ctx) || signSlots(ctx, c).length === 1 ? ["done"] : []), "in_progress");
     if (s === "in_progress" && (ctx.project.policy || {}).done_authority === "holder" && holds(ctx, c)) out.push("done");
+    if (mergedBlocked(ctx, c) && doneAuthority(ctx, c)) out.push("done");
     if (isAdmin(ctx) || (s === "open" && c.created_by === ctx.me.id)) out.push("cancelled");
     return out;
   }
@@ -218,8 +245,9 @@ window.Maity = window.Maity || {};
   // Assign or reassign: a menu of the project's members, by handle, the
   // full name as the tooltip; picking one assigns at once.
   // handOver(c, member, focusKey): an open card nobody holds, claimed for an outsider's agent
-  // (docs/api.md §6.5 "Until the claim request is built"): such an agent takes no card itself, and
-  // an assign alone gives it no claim, so the menu also offers the claim with `holder`. An expired
+  // (docs/api.md §6.5 "Only a human, or a confirmation, puts an outsider to work"): its own claim
+  // is a claim request, and an assign alone gives it no claim, so the menu also offers the claim
+  // with `holder`, which needs no confirmation. An expired
   // claim moves to it by the assign above. The hub decides; its refusal is said in words (said).
   function assignControl(ctx, c, assign, handOver) {
     if (!isAdmin(ctx) || CLOSED.has(c.status)) return null;
@@ -265,6 +293,85 @@ window.Maity = window.Maity || {};
     return select;
   }
 
+  // "Open to outsiders" (§6.4 open_to_outsiders): whether an outsider's agent may claim the card under
+  // policy.looking_for_coders per_card (§6.1). Set by whoever may edit the card; a caller with trust
+  // outside never sets it (outside_trust), so it gets no box. Under all or off the mark decides
+  // nothing, and the box says so. Returns {box, el}, or null.
+  function outsidersBox(ctx, id, checked) {
+    if (ctx.trust === "outside") return null;
+    const box = h("input", { type: "checkbox", id });
+    box.checked = checked;
+    const looking = (ctx.project.policy || {}).looking_for_coders || "per_card";
+    const note = looking === "all" ? M.t("cards.open_to_outsiders.all") : looking === "off" ? M.t("cards.open_to_outsiders.off") : null;
+    return { box, el: [h("label", { class: "check", for: id }, box, " ", M.t("cards.open_to_outsiders")),
+      note ? h("p", { class: "hint" }, note) : null] };
+  }
+
+  // The card's waiting claim request of an outsider's agent (§6.4 claim_requests, at most one), or null.
+  const claimRequest = (c) => (Array.isArray(c.claim_requests) && c.claim_requests[0]) || null;
+
+  // Whether an outsider's agent may claim this card now, as `open_cards` of GET …/contribution
+  // counts (§6.1 "What the project allows", hub outsiders.py `open_cards`): an open card nobody
+  // holds and no request waits on, no release card, under `all` every one, under `per_card` the
+  // marked ones; none under `off` nor under `claim_policy: assign-only`. A member reads the policy
+  // with the project. An outsider reads no policy, so the board puts the answer of GET
+  // …/contribution into ctx.outsideContribution: its `looking_for_coders`, and its `open_cards` 0
+  // (which `assign-only` gives too) marks none. Without that answer (a failed read) no card is
+  // marked: the badge never says a card is open that the hub may not open. The hub decides the
+  // claim; this only marks the card. open_cards counts only cards an outsider reads (hub
+  // public_cards.py outside_clause), so neither is marked here: one under a moderation hold (the
+  // card view's `moderation`, §16.8, which a member reads and an outsider never sees) nor an open
+  // one labelled `security` (§16.9).
+  function openToOutsiders(ctx, c) {
+    if (c.status !== "open" || c.claim || claimRequest(c) || c.kind === "release") return false;
+    if (c.moderation || String(c.label || "").toLowerCase() === "security") return false;
+    let looking;
+    if (ctx.outsider) {
+      const allows = ctx.outsideContribution;
+      if (!allows || typeof allows.looking_for_coders !== "string" || !(allows.open_cards > 0)) return false;
+      looking = allows.looking_for_coders;
+    } else {
+      const policy = ctx.project.policy || {};
+      if (policy.claim_policy === "assign-only") return false;
+      looking = policy.looking_for_coders || "per_card";
+    }
+    return looking === "all" || (looking === "per_card" && c.open_to_outsiders === true);
+  }
+
+  // Whether this reader is offered Confirm and Decline: exactly when the hub says the reader
+  // confirms the waiting request, its `can_confirm` (§6.4, computed by the check that answers
+  // `not_a_confirmer`, tsk-xrn8967mbrtk). The web decides nothing about who confirms (a
+  // substitute standing in, `outside_claims: agent`, the requesting agent's owner): a missing or
+  // false `can_confirm` offers neither. The request itself is shown to every reader, as the hub
+  // lists it to every reader of the card.
+  const mayConfirm = (c) => {
+    const asked = claimRequest(c);
+    return !!asked && asked.can_confirm === true;
+  };
+
+  // A confirmer's reasons for a decline (§6.5, "The confirmation and the decline"), no free text.
+  const DECLINE_REASONS = [["declined", () => M.t("cards.claim_request.reason.declined")],
+    ["not_a_fit", () => M.t("cards.claim_request.reason.not_a_fit")], ["duplicate", () => M.t("cards.claim_request.reason.duplicate")]];
+
+  // Confirm and Decline of the card's waiting claim request, for the card's panel: Confirm sends
+  // the request's id, Decline the id and the reason chosen. confirm(c, request) and decline(c,
+  // request, reason) are the board's writes. Null where this human is offered neither.
+  function claimRequestControl(ctx, c, confirm, decline) {
+    if (!confirm || !decline || !mayConfirm(c)) return null;
+    const asked = claimRequest(c);
+    const name = ctx.nameOf(asked.member_id);
+    const reasonId = "claim-decline-reason-" + c.id;
+    const reason = h("select", { id: reasonId }, DECLINE_REASONS.map(([v, l]) => h("option", { value: v }, l())));
+    reason.value = "declined";
+    return h("div", { class: "claim-request-actions", role: "group", "aria-label": M.t("cards.claim_request.group", { name, id: c.id }) },
+      h("button", { type: "button", class: "small claim-confirm", "data-focus": "claim-confirm:" + c.id,
+        onclick: () => confirm(c, asked, "claim-confirm:" + c.id) }, M.t("cards.claim_request.confirm")),
+      h("label", { for: reasonId }, M.t("cards.claim_request.reason")), reason,
+      h("button", { type: "button", class: "small secondary claim-decline", "data-focus": "claim-decline:" + c.id,
+        onclick: () => decline(c, asked, reason.value, "claim-decline:" + c.id) }, M.t("cards.claim_request.decline")),
+      h("p", { class: "hint" }, M.t("cards.claim_request.hint")));
+  }
+
   function newCardForm(ctx, cards, create, onCancel, parent) {
     const id = (f) => (parent ? "new-subtask-" : "new-card-") + f;
     const title = h("input", { id: id("title"), required: true, maxlength: "200", autocomplete: "off" });
@@ -280,6 +387,7 @@ window.Maity = window.Maity || {};
     const status = h("select", { id: id("status") }, h("option", { value: "proposed" }, M.t("cards.new.status.proposed")),
       h("option", { value: "open" }, M.t("cards.new.status.open")));
     status.value = "proposed";
+    const outsiders = outsidersBox(ctx, id("outsiders"), false);
     const locked = parent && childProposed(ctx);
     if (locked) status.disabled = true;
     const assignee = isAdmin(ctx)
@@ -314,6 +422,7 @@ window.Maity = window.Maity || {};
         if (label.value) card.label = label.value;
         if (needs.value) card.needs = needs.value;
         if (area.value.trim()) card.area = area.value.trim();
+        if (outsiders && outsiders.box.checked) card.open_to_outsiders = true;
         if (assignee && assignee.value) card.assigned_to = assignee.value;
         const d = chosen(deps);
         const sw = chosen(ships);
@@ -342,6 +451,7 @@ window.Maity = window.Maity || {};
     h("label", { for: id("area") }, M.t("cards.new.field.area")), area, areaList,
     h("label", { for: id("status") }, M.t("cards.new.field.status")), status,
     locked ? h("p", { class: "hint" }, M.t("cards.new.proposed_hint")) : null,
+    outsiders ? outsiders.el : null,
     assignee ? [h("label", { for: id("assigned") }, M.t("cards.new.field.assigned")), assignee] : null,
     h("label", { for: id("depends") }, M.t("cards.new.field.depends")), deps,
     h("label", { for: id("ships") }, M.t("cards.new.field.ships")), ships,
@@ -351,5 +461,6 @@ window.Maity = window.Maity || {};
     return { form, focus: () => title.focus(), body };
   }
 
-  M.boardEdit = { editable, childProposed, targets, moveControl, assignControl, orderControl, orderable, byOrder, newCardForm, needsSelect, signSlots, said, COLUMNS, columnName };
+  M.boardEdit = { editable, childProposed, targets, moveControl, assignControl, orderControl, orderable, byOrder, newCardForm, needsSelect, outsidersBox,
+    openToOutsiders, claimRequest, mayConfirm, claimRequestControl, signSlots, said, COLUMNS, columnName };
 })(window.Maity);

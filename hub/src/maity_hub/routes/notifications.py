@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import Connection, delete, insert, select
 from starlette.concurrency import run_in_threadpool
 
-from maity_hub import card_watches, clock, longpoll, namespace, wakeups
+from maity_hub import card_watches, claim_requests, clock, longpoll, namespace, wakeups
 from maity_hub import tables as t
 from maity_hub.access import membership, reads_from_outside
 from maity_hub.auth.caller import Caller, session_alive
@@ -137,7 +137,9 @@ async def list_notifications(
     human_id = caller.principal_id
     prepared = [False]
 
-    def answer() -> tuple[dict[str, Any], tuple[Any, ...]]:
+    def answer(opening: bool = False) -> tuple[dict[str, Any], tuple[Any, ...], bool]:
+        """The answer, the stamp a held loop compares and, for the opening snapshot of a
+        wait without items, whether a session record past `after` answers it at once."""
         # Every database read runs here, in the worker, never on the event loop: the key's
         # first use in a transaction of its own, before the snapshot.
         if not prepared[0]:
@@ -147,11 +149,25 @@ async def list_notifications(
             # Every snapshot, a held one included, checks the session again: one ended
             # while the request waited receives nothing more (§18.2).
             _require_live(conn, session)
-            found = _answer(conn, request, human_id, limit, older, unread, kinds, slugs, after)
+            # A call that can hold looks once at who confirms, for its counts and its stamp
+            # alike: a seat's standing in follows the clock, and two looks could straddle the
+            # grace's end, the stamp seeing what the counts did not, so the held loop would see
+            # nothing move until its deadline (tsk-xgpebf72w2bc). Each answer, the opening one
+            # and every re-derivation, takes its own look; `unchanged` takes a fresh one.
+            confirming = claim_requests.confirming_ids(conn, human_id) if wait else None
+            found = _answer(
+                conn, request, human_id, limit, older, unread, kinds, slugs, after, confirming
+            )
             # Only a call that can hold compares stamps; any other reads none (review of #1623),
             # nor does an answer with items, which a held call returns at once and a held loop
             # returns as moved: nothing compares its stamp.
-            return found, listing.held_stamp(conn, human_id) if wait and not found["items"] else ()
+            if not wait or found["items"]:
+                return found, (), False
+            # The session record is read in the snapshot that found the session live: read
+            # later, the record of the session's own end answered this live snapshot with a
+            # 200 (tsk-dry8zarwzrv8).
+            recorded = opening and a_session_record_past_after(conn, found["sessions_rev"])
+            return found, listing.held_stamp(conn, human_id, confirming), recorded
 
     def unchanged(seen: tuple[Any, ...]) -> tuple[bool, tuple[Any, ...]]:
         """Whether nothing an answer reads moved since `seen`, and the stamp to compare
@@ -181,27 +197,30 @@ async def list_notifications(
                 ).scalars()
             )
 
-    def a_session_record_past_after() -> bool:
+    def a_session_record_past_after(conn: Connection, rev: str | None) -> bool:
         """A sign-in or end recorded past `after` before the wait began: it lists no item, so
         `first` has none, but it answers at once, as an item past `after` does (§18.2)."""
         assert after is not None  # a wait needs `after` (above)
-        with engine_of(request).connect() as conn:
-            rev = records.sessions_rev(conn, human_id)
-            if rev is None:
-                return False
-            return (
-                int(rev.removeprefix("acr-"))
-                > _open(conn, request, human_id, after, "after").account
-            )
+        if rev is None:
+            return False
+        return (
+            int(rev.removeprefix("acr-")) > _open(conn, request, human_id, after, "after").account
+        )
 
-    first, seen = await _limited(request, answer)
-    if not wait or first["items"] or await run_in_threadpool(a_session_record_past_after):
+    first, seen, recorded = await _limited(request, lambda: answer(opening=True))
+    if not wait or first["items"] or recorded:
         return JSONResponse(first)
 
     def moved(again: dict[str, Any]) -> bool:
-        """An answer a held long-poll returns: an item past `after`, or a session record,
-        which lists no item but moves `sessions_rev` (§18.2)."""
-        return bool(again["items"]) or again["sessions_rev"] != first["sessions_rev"]
+        """An answer a held long-poll returns: an item past `after`, a session record,
+        which lists no item but moves `sessions_rev`, or counts that changed with no item, as
+        a claim request settled (§18.2)."""
+        return (
+            bool(again["items"])
+            or again["sessions_rev"] != first["sessions_rev"]
+            or again["counts"] != first["counts"]
+            or again["by_project"] != first["by_project"]
+        )
 
     engine = engine_of(request)
     shared = engine.dialect.name == "postgresql"
@@ -232,10 +251,10 @@ async def list_notifications(
             same, seen = await run_in_threadpool(unchanged, seen)
             if same:
                 continue
-            again, seen = await _limited(request, answer)
+            again, seen, _ = await _limited(request, answer)
             if moved(again):
                 return JSONResponse(again)
-        last, _ = await _limited(request, answer)
+        last, _, _ = await _limited(request, answer)
         return JSONResponse(last)
     finally:
         hold.close()
@@ -255,6 +274,7 @@ def _answer(
     kinds: set[str] | None,
     slugs: set[str] | None,
     after: str | None,
+    confirming: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     hub = settings_of(request)
     since = _open(conn, request, human_id, after, "after") if after is not None else None
@@ -284,11 +304,12 @@ def _answer(
             since=since,
             kinds=kinds,
             projects=project_ids,
+            unread=unread,
         )
         if limit
         else []
     )
-    answer: dict[str, Any] = listing.counts(conn, where, items.count_items(conn, where))
+    answer: dict[str, Any] = listing.counts(conn, where, items.count_items(conn, where), confirming)
     chosen = listing.select_items(found, kinds=kinds, projects=project_ids, unread=unread)
     head = listing.head(conn, where)
     next_cursor = None

@@ -1,7 +1,7 @@
 // Shell: sign-in, project switcher, header with project state and the
 // owner's absence, navigation, the router on paths (js/route.js, §16.11).
 // Each view is a function
-// (ctx, root, args) registered in Maity.views; see views.md in context/
+// (ctx, root, args) registered in Maity.views; see inbox.md in context/
 // for the order.
 //
 // Routes:
@@ -22,11 +22,14 @@ window.Maity = window.Maity || {};
   // the chat reads its own messages.
   // outsider: the view is one of those a signed-in human who is no member of a public project
   // reads there (docs/api.md §2.3; the owner, 2026-11-19: no separate view for outsiders, the
-  // member views with what they may not do left out; web/context/views.md f461c919). Each such
+  // member views with what they may not do left out; web/context/shell.md f461c919). Each such
   // route is switched on here alone, Why's included (its reads open to an outsider only while
   // the repository is public, #2078); every other route is not found for an outsider.
   const NAV = [
-    { route: "inbox", get label() { return M.t("nav.inbox"); } },
+    // An outsider who owns an agent here (trust `outside`) reads that agent's asks of them here
+    // (§7, "An outside asker", tsk-rgx0h4k2gzjx): their personal requests of this project alone,
+    // from `GET /requests`, never a project request route (js/inbox.js, `outside`).
+    { route: "inbox", get label() { return M.t("nav.inbox"); }, outsider: "owner" },
     // Redrawn in place on task_*, request_*, probe_observed and member_* (js/overview.js).
     { route: "overview", get label() { return M.t("nav.overview"); }, outsider: true },
     { route: "board", get label() { return M.t("nav.board"); }, outsider: true, watch: /^task_/, get changed() { return M.t("nav.board.changed"); } },
@@ -41,12 +44,16 @@ window.Maity = window.Maity || {};
     { route: "organisation", get label() { return M.t("nav.organisation"); }, tab: false, current: "team" },
     // One's own agents in the project (js/agents-page.js), the component of
     // /agents; right after Members (the maintainer, 2026-10-31; before Why since 2026-10-29).
-    { route: "agents", view: "projectAgents", get label() { return M.t("nav.agents"); }, when: (ctx) => ctx.me.kind === "human", watch: /^(member_|credential_)/, get changed() { return M.t("nav.agents.changed"); } },
+    // An outsider who owns an agent here (trust `outside`) manages it from this tab too (§2.3,
+    // "What an outsider reads"; tsk-s80r0zyp5ya3): its credentials, its removal, its placements.
+    { route: "agents", view: "projectAgents", get label() { return M.t("nav.agents"); }, when: (ctx) => ctx.me.kind === "human", outsider: "owner", watch: /^(member_|credential_)/, get changed() { return M.t("nav.agents.changed"); } },
     // Managed agents (js/agents-page.js, §16.11's `placements`, tsk-3s3eb6bsp15n; "Where they
     // run" until tsk-vkyp71qp95n9): the Agents page's second tab, so no tab of its own in this
     // row; its list reads itself again on a placement event (js/placements.js).
-    { route: "placements", view: "projectPlacements", get label() { return M.t("placements.title"); }, tab: false, current: "agents" },
-    { route: "chat", get label() { return M.t("nav.chat"); } },
+    { route: "placements", view: "projectPlacements", get label() { return M.t("placements.title"); }, tab: false, current: "agents", outsider: "owner" },
+    // An outsider who owns an agent here (trust `outside`) chats with it directly (§9.1, "An outsider's
+    // agent and its owner", tsk-0mm651tfss4a): the tab is theirs too, for that chat alone.
+    { route: "chat", get label() { return M.t("nav.chat"); }, outsider: "owner" },
     // The hub's listing (§8.8), new messages from the feed, in place (js/messages.js).
     { route: "messages", get label() { return M.t("nav.messages"); } },
     // The change feed (js/ticker.js); new items from the feed, in place.
@@ -66,11 +73,16 @@ window.Maity = window.Maity || {};
     { route: "jour-fixe", view: "jourFixe", get label() { return M.t("nav.jour_fixe"); } },
     // The project's own settings, its last tab (the maintainer's request,
     // 2026-10-25); a save stays here.
-    // One view in sub-tabs (§16.11, web/context/views.md): the project's for its admins,
+    // One view in sub-tabs (§16.11, web/context/settings.md): the project's for its admins,
     // one's own at settings/mine for every human member.
     { route: "settings", get label() { return M.t("nav.settings"); }, when: (ctx) => ctx.canAdmin || ctx.me.kind === "human" },
   ];
-  const offered = (ctx, item) => (!M.trust.outsider(ctx) || item.outsider === true) && (!item.admin || ctx.canAdmin) && (!item.when || item.when(ctx));
+  // `outsider: "owner"`: offered to an outsider only while one of their own agents is a member here with
+  // trust `outside`, whose direct chat with them is theirs to read and write (§9.1).
+  const ownsOutsideAgent = (ctx) => (ctx.members || []).some((m) => m.kind === "agent" && m.owner_id === ctx.me.id && m.trust === "outside");
+  M.ownsOutsideAgent = ownsOutsideAgent;
+  const offered = (ctx, item) => (!M.trust.outsider(ctx) || item.outsider === true || (item.outsider === "owner" && ownsOutsideAgent(ctx)))
+    && (!item.admin || ctx.canAdmin) && (!item.when || item.when(ctx));
 
   // docs/api.md §6.1; moving to launch is the owner's go.
   const STATES = ["plan", "build", "review", "launch", "archived"];
@@ -91,7 +103,9 @@ window.Maity = window.Maity || {};
 
   // Events that change the header of every project view.
   const PROJECT_KINDS = /^(state_changed|absence_changed|policy_changed|rules_changed|project_updated)$/;
-  const REQUEST_KINDS = /^request_/;
+  // Events that move counts.inbox (§18.2): a request's, and a claim request's filing and settling,
+  // a confirm settling through `task_claimed` (§6.5, tsk-ndmybdb2eeq7).
+  const REQUEST_KINDS = /^(request_.*|claim_requested|claim_declined|task_claimed)$/;
 
   const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 
@@ -146,6 +160,13 @@ window.Maity = window.Maity || {};
     const parts = M.route.current().path.split("/").filter(Boolean).map(segmentOf);
     if (!parts.length) return { scope: null };
     if (neverAPage(parts)) return { scope: "never" };
+    // A project's two segments as decoded: never "." or "..", never one with a slash in it (%2F), so a
+    // crafted address cannot point the API base at another hub path (tsk-t232a5ttpeer). Only these:
+    // below Why a segment may be a whole URL (js/ktw-host.js, `at/<uuid>/<canonical>`).
+    const projectShaped = (owner, slug) => [owner, slug].every((p) => p !== "." && p !== ".." && !p.includes("/"));
+    if (parts[0] === "observe" && parts[2] && !projectShaped(parts[1], parts[2])) return { scope: "never" };
+    if (parts[0] === "chats" && parts[3] && !projectShaped(parts[1], parts[2])) return { scope: "never" };
+    if (parts[1] && !OWN_WORDS.includes(parts[0]) && !projectShaped(parts[0], parts[1])) return { scope: "never" };
     // Signed out as much as signed in: an invitation (§3.4) and registration (§2.7).
     if (parts[0] === "invite" && parts[1]) return { scope: "invite", token: parts[1] };
     // /invite alone: the person invitations of one's projects (§16.11, js/invitations.js).
@@ -163,12 +184,13 @@ window.Maity = window.Maity || {};
     if (parts[0] === "new") return { scope: "new" };
     // Signed in, /explore is the Explore tab (§16.9, "Explore, signed in"); signed out the hub's page.
     if (parts[0] === "explore" && !parts[1]) return { scope: "explore" };
-    // /account/orgs[/<handle>]: organisations (§6.26), under the account (views.md).
+    // /account/orgs[/<handle>]: organisations (§6.26), under the account (organisations.md).
     if (parts[0] === "account" && parts[1] === "orgs") return { scope: "orgs", args: parts.slice(2) };
     // /settings/forge: the account's Forge access (§11.4, §16.11), where the hub's setup redirect lands.
     if (parts[0] === "settings" && parts[1] === "forge" && !parts[2]) return { scope: "account", args: ["forge"] };
     if (parts[0] === "account") return { scope: "account", args: parts.slice(1) };
-    if (parts[0] === "runners") return { scope: "runners" };
+    // /runners[/pair]: one's runners; /pair opens the pairing form at once (js/runners.js).
+    if (parts[0] === "runners") return { scope: "runners", args: parts.slice(1) };
     // /agents[/<id>]: one's agent profiles across projects (js/agents-page.js).
     if (parts[0] === "agents") return { scope: "agents", args: parts.slice(1) };
     if (parts[0] === "observe" && parts[2]) return { scope: "observe", slug: parts[1] + "/" + parts[2], args: parts.slice(3) };
@@ -223,6 +245,131 @@ window.Maity = window.Maity || {};
       fail: (sentence, err) => { el.textContent = M.reasonIn(sentence, (M.dom.ambiguousMention(err) || err).message); el.className = "send-status failed"; },
     };
   }
+
+  // A paged listing the project's feed keeps current, as Messages (§8.8) and the Ticker
+  // (§17.9) read theirs: the newest page first, older ones by the listing's cursor, and on
+  // a signal the listing forward from the newest item shown, oldest first. Every read follows
+  // next_cursor, which is null only on the last page (§1.4): a page may be short, even empty,
+  // while more follow. Each view draws its items, its Older control and its empty line.
+  //   list, status       the view's list and status line
+  //   query(extra)       the listing's path, its filters and limit, extra appended
+  //   forward(from, cur) the extra of a forward page: from the seq after which it reads, cur the cursor to follow
+  //   item(x)            an item's element
+  //   words              { readFailed(), newFailed(), added(count) }: what the status line says, read when said
+  //   drawMore(), fillEmpty()   the view's Older control and empty line, from feed.cursor and feed.busy
+  //   olderFocused(), paged(added, hadFocus)   optional: whether Older held the focus, and what an older page then does
+  // A read belongs to one filter set: load(true) starts a new one, and an answer of an older one is dropped.
+  const LIVE_PAGES = 20; // how many pages one forward round reads at most; the next round goes on from its cursor
+  function pagedFeed(opts) {
+    const { list, status, words } = opts;
+    const shown = new Map();
+    const feed = { shown, cursor: null, busy: false, top: 0, floor: 0 };
+    let gen = 0;
+    // A first page still on its way: no forward read until it is in, since top is not known
+    // yet; a signal meanwhile is kept for after. True from the start, for the view's first page.
+    let resetting = true;
+    let liveAgain = false;
+    // Whether the first page of this filter set is in; after a failed one a signal reads
+    // that page again rather than everything from the start.
+    let loaded = false;
+    let liveBusy = false;
+    // A forward round out of pages leaves its start and cursor to the next round.
+    let liveFrom = null;
+    let liveCursor = null;
+    // The view left (feed.dispose, the route's disposer): no read starts any more, and one under
+    // way drops its answer, as for a filter set replaced.
+    let disposed = false;
+    // Items of one answer not shown yet, each once, also within the answer.
+    const fresh = (items) => items.filter((x, i) => !shown.has(x.seq) && items.findIndex((y) => y.seq === x.seq) === i);
+    const mark = (x) => { shown.set(x.seq, x); if (x.seq > feed.top) feed.top = x.seq; };
+
+    // A page, newest first: the first one of a filter set (reset), or the next older one
+    // by the listing's cursor. given: a page already read.
+    async function load(reset, given) {
+      if (!reset && feed.busy) return;
+      const mine = reset ? ++gen : gen;
+      if (reset) { clear(list); shown.clear(); feed.top = 0; feed.cursor = null; liveFrom = null; liveCursor = null; resetting = true; loaded = false; }
+      feed.busy = true;
+      opts.drawMore();
+      const hadFocus = !reset && !!opts.olderFocused && opts.olderFocused();
+      let page = given;
+      try {
+        if (!page) page = await M.api.get(opts.query(feed.cursor ? "cursor=" + encodeURIComponent(feed.cursor) : null));
+      } catch (err) {
+        if (mine !== gen) return;
+        feed.busy = false;
+        resetting = false;
+        opts.drawMore();
+        status.fail(words.readFailed(), err);
+        return;
+      }
+      if (mine !== gen) return;
+      feed.busy = false;
+      const added = fresh(page.items);
+      added.forEach((x) => { mark(x); append(list, opts.item(x)); });
+      feed.cursor = page.next_cursor;
+      opts.fillEmpty();
+      opts.drawMore();
+      if (opts.paged) opts.paged(added, hadFocus);
+      if (reset) {
+        resetting = false;
+        loaded = true;
+        // The page is in: a failure said before is over.
+        status.done();
+        if (liveAgain) live();
+      }
+    }
+
+    // New items with the feed. A signal while a read runs, or while a first page is on its
+    // way, is kept: the read runs once more afterwards, so nothing waits for the next event.
+    async function live() {
+      if (disposed) return;
+      if (liveBusy || resetting) { liveAgain = true; return; }
+      if (!loaded) { load(true); return; }
+      liveBusy = true;
+      liveAgain = false;
+      const mine = gen;
+      let added = 0;
+      const from = liveCursor ? liveFrom : feed.top || feed.floor;
+      let next = liveCursor;
+      try {
+        for (let n = 0; n < LIVE_PAGES; n++) {
+          const page = await M.api.get(opts.query(opts.forward(from, next)));
+          if (mine !== gen) return;
+          fresh(page.items).forEach((x) => { mark(x); list.insertBefore(opts.item(x), list.firstChild); added += 1; });
+          next = page.next_cursor;
+          if (!next) break;
+        }
+        liveFrom = next ? from : null;
+        liveCursor = next;
+        // A round out of pages yields, then goes on by itself for the same filter set: a quiet
+        // feed brings no second signal, and the cursor says more is there (A2972 at #2309). A
+        // reset, or a signal's round that reached the end meanwhile, makes it a no-op.
+        if (next) window.setTimeout(() => { if (mine === gen && liveCursor && list.isConnected !== false) live(); }, pagedFeed.pauseMs);
+      } catch (err) {
+        if (mine === gen) status.fail(words.newFailed(), err);
+        return;
+      } finally {
+        liveBusy = false;
+        if (liveAgain && !resetting) live();
+      }
+      // Nothing new: a failure said earlier is over.
+      if (!added) { status.done(); return; }
+      opts.fillEmpty();
+      status.done();
+      append(status.el, h("span", null, words.added(added)));
+    }
+
+    feed.load = load;
+    feed.live = live;
+    // Seqs that arrived while none is shown: a forward read starts just below the first of them.
+    // The generation moves on, so every await of a read under way finds its answer stale.
+    feed.dispose = () => { disposed = true; gen += 1; };
+    feed.below = (seqs) => { const at = Math.min(...seqs) - 1; feed.floor = feed.floor ? Math.min(feed.floor, at) : at; };
+    return feed;
+  }
+  // The pause between a round out of pages and the next, in ms; a test may shorten it.
+  pagedFeed.pauseMs = 1000;
 
   // The header lockup (web/brand/BRAND.md: 28 px, the small mark), one file
   // per theme; app.css shows the one the page's theme asks for, so a theme
@@ -732,6 +879,7 @@ window.Maity = window.Maity || {};
     "tester": () => M.t("settings.onboarding.role.tester"),
     "designer": () => M.t("settings.onboarding.role.designer"),
     "writer": () => M.t("settings.onboarding.role.writer"),
+    "marketing": () => M.t("settings.onboarding.role.marketing"),
     "ops": () => M.t("settings.onboarding.role.ops"),
     "proxy": () => M.t("settings.onboarding.role.proxy"),
     "manager": () => M.t("settings.onboarding.role.manager"),
@@ -788,7 +936,7 @@ window.Maity = window.Maity || {};
   }
 
   // The project's settings in sub-tabs, each at an address of its own (tsk-chtvqs62cd10,
-  // web/context/views.md): General at settings itself, the others at settings/<tab>. Mine is
+  // web/context/settings.md): General at settings itself, the others at settings/<tab>. Mine is
   // one's own (js/notify-settings.js) and takes the owner's absence here.
   const SETTINGS_TABS = [
     ["general", () => M.t("settings.tab.general")],
@@ -796,7 +944,7 @@ window.Maity = window.Maity || {};
     ["work", () => M.t("settings.tab.work")],
     ["moderation", () => M.t("settings.tab.moderation")],
     // The project's runners (js/project-runners.js), at settings/runners since tsk-ert2k23kr5m4;
-    // /<owner>/<slug>/runners is gone without a redirect (web/context/views.md).
+    // /<owner>/<slug>/runners is gone without a redirect (web/context/runners.md).
     ["runners", () => M.t("settings.tab.runners")],
     ["mine", () => M.t("settings.tab.mine")],
   ];
@@ -837,6 +985,7 @@ window.Maity = window.Maity || {};
     // policy field (§2.3 ʰ); the commitment follows the memory provider.
     { tab: "work", when: humanAdminOf, build: (ctx, save) => doneAuthorityForm(ctx, save) },
     { tab: "work", when: humanAdminOf, build: (ctx, save) => ownApprovalsForm(ctx, save) },
+    { tab: "work", when: humanAdminOf, build: (ctx, save) => outsideClaimsForm(ctx, save) },
     { tab: "work", when: (ctx) => ctx.canAdmin && !!M.projectSetup, build: (ctx, save) => memoryPanel(ctx, save, humanAdminOf(ctx)) },
     { tab: "work", when: humanAdminOf, build: (ctx, save) => keepTheWhyForm(ctx, save) },
     { tab: "work", when: humanAdminOf, build: (ctx, save) => keepTheWhyDefaultsForm(ctx, save) },
@@ -950,7 +1099,7 @@ window.Maity = window.Maity || {};
       }
     };
 
-    // The settings' forms share one reading column (web/context/views.md).
+    // The settings' forms share one reading column (web/context/shell.md).
     const panel = h("div", { class: "panel form-column", id: "project-panel" });
     sections.forEach((s) => append(panel, s.build(ctx, save)));
     append(panel, status.el);
@@ -1203,6 +1352,9 @@ window.Maity = window.Maity || {};
   // member". Unset, the setting follows the public page; the form says what it
   // reads now, and once set it has no way back to unset, as in the hub.
   const OUTSIDE_BASES = ["coder", "designer", "writer"];  // never blue-team (B.1 of §6.30)
+  // The built-in roles offered for the list: the bases above and marketing, which has the
+  // writer's scopes and is no base (§2.3 "Marketing").
+  const OUTSIDE_BUILTIN = [...OUTSIDE_BASES, "marketing"];
   function agentOwnersForm(ctx, save) {
     const pol = ctx.project.policy;
     const stored = pol.agent_owners || null;
@@ -1215,7 +1367,7 @@ window.Maity = window.Maity || {};
     select.value = stored || "";
     const current = pol.outside_roles || ["coder"];
     // A role already on the list stays offered, so that saving never drops it unseen.
-    const offered = [...new Set([...OUTSIDE_BASES, ...current])];
+    const offered = [...new Set([...OUTSIDE_BUILTIN, ...current])];
     const boxes = offered.map((r) => {
       const box = h("input", { type: "checkbox", id: "outside-role-" + r, value: r });
       box.checked = current.includes(r);
@@ -1228,7 +1380,7 @@ window.Maity = window.Maity || {};
     // Added beside the others, so that what was ticked or typed meanwhile stays. A failed read
     // is said in the hint line: else a custom role missing from the list looks like none offered.
     M.api.get(ctx.base + "/roles").then((r) => {
-      ((r && r.custom) || []).filter((x) => OUTSIDE_BASES.includes(x.base)).map((x) => x.name)
+      ((r && r.custom) || []).filter((x) => OUTSIDE_BASES.includes(x.base) && !M.trust.ROLES.includes(x.name)).map((x) => x.name)
         .filter((name) => !offered.includes(name)).forEach((name) => {
           offered.push(name);
           boxes.push(h("input", { type: "checkbox", id: "outside-role-" + name, value: name }));
@@ -1396,6 +1548,122 @@ window.Maity = window.Maity || {};
     picker,
     error,
     h("label", { for: "own-approvals-reason" }, M.t("settings.reason")), reason,
+    h("button", { type: "submit" }, M.t("board.save")));
+  }
+
+  // §6.1 looking_for_coders, outside_claims, outside_claims_max and outside_claim_requests_open_max,
+  // §6.5 "An outsider's claim": which cards an outsider's agent may claim, who confirms its claim, how
+  // many one outsider's agents may hold or ask for, and how many requests one such agent may have
+  // waiting at once. A human with project:admin, with a reason; `agent` and `direct`
+  // only a human owner's (owner_only), and the form says in plain words what they hand over.
+  const LOOKING_FOR_CODERS = () => [["per_card", M.t("settings.looking_for_coders.per_card")], ["all", M.t("settings.looking_for_coders.all")],
+    ["off", M.t("settings.looking_for_coders.off")]];
+  const OUTSIDE_CLAIMS = () => [["human", M.t("settings.outside_claims.human")], ["agent", M.t("settings.outside_claims.agent")],
+    ["direct", M.t("settings.outside_claims.direct")]];
+  const OUTSIDE_CLAIMS_ERRORS = {
+    owner_only: () => M.t("settings.outside_claims.error.owner_only"),
+    out_of_range: () => M.t("settings.outside_claims.error.out_of_range"),
+  };
+  function outsideClaimsForm(ctx, save) {
+    const pol = ctx.project.policy;
+    const looking = pol.looking_for_coders || "per_card";
+    const claims = pol.outside_claims || "human";
+    const max = Number.isInteger(pol.outside_claims_max) ? pol.outside_claims_max : null;
+    const owner = ctx.isOwner;
+    const lookingSelect = h("select", { id: "looking-for-coders-select" }, LOOKING_FOR_CODERS().map(([v, l]) => h("option", { value: v }, l)));
+    lookingSelect.value = looking;
+    // Only a human owner chooses agent or direct: for anyone else both stay shown and switched off, the stored one
+    // selected too, so an unchanged save sends nothing for the field, and human is the one choice left.
+    const claimsSelect = h("select", { id: "outside-claims-select" },
+      OUTSIDE_CLAIMS().map(([v, l]) => h("option", { value: v, disabled: owner || v === "human" ? null : true }, l)));
+    claimsSelect.value = claims;
+    const warning = h("p", { class: "flag", id: "outside-claims-warning", role: "status" });
+    const update = () => {
+      warning.textContent = claimsSelect.value === "agent" ? M.t("settings.outside_claims.warn_agent")
+        : claimsSelect.value === "direct" ? M.t("settings.outside_claims.warn_direct") : "";
+      warning.hidden = !warning.textContent;
+    };
+    claimsSelect.addEventListener("change", update);
+    update();
+    const maxInput = h("input", { id: "outside-claims-max", type: "number", min: "1", max: "2147483647", step: "1", placeholder: M.t("settings.outside_claims_max.none"),
+      "aria-describedby": "outside-claims-error" });
+    maxInput.value = max === null ? "" : String(max);
+    // §6.1 outside_claim_requests_open_max: how many claim requests one outsider's agent may have
+    // waiting at once, 1 to 100, never empty; 3 for a project that predates it.
+    const openMax = Number.isInteger(pol.outside_claim_requests_open_max) ? pol.outside_claim_requests_open_max : 3;
+    const openInput = h("input", { id: "outside-claim-requests-open-max", type: "number", min: "1", max: "100", step: "1",
+      "aria-describedby": "outside-claim-requests-open-max-hint outside-claims-error" });
+    openInput.value = String(openMax);
+    const openError = () => M.t("settings.outside_claim_requests_open_max.error.out_of_range");
+    const reason = h("input", { id: "outside-claims-reason", required: true, placeholder: M.t("settings.reason_placeholder"),
+      "aria-describedby": "outside-claims-error" });
+    const error = h("p", { class: "field-error", id: "outside-claims-error", role: "alert" });
+    const fieldError = (code) => (Object.hasOwn(OUTSIDE_CLAIMS_ERRORS, code || "") ? OUTSIDE_CLAIMS_ERRORS[code]() : null);
+    return h("form", {
+      class: "inline-form outside-claims-form",
+      novalidate: true,
+      onsubmit: (e) => {
+        e.preventDefault();
+        error.textContent = "";
+        maxInput.removeAttribute("aria-invalid");
+        openInput.removeAttribute("aria-invalid");
+        reason.removeAttribute("aria-invalid");
+        const policy = {};
+        const typed = maxInput.value.trim();
+        // An unfinished number reads as "" with badInput: that is no wish to clear the limit.
+        const bad = !!(maxInput.validity && maxInput.validity.badInput);
+        const n = typed === "" && !bad ? null : Number(typed);
+        if (bad || (n !== null && (!Number.isSafeInteger(n) || n < 1 || n > 2147483647))) {
+          error.textContent = fieldError("out_of_range");
+          maxInput.setAttribute("aria-invalid", "true");
+          maxInput.focus();
+          return;
+        }
+        // Never empty: there is no "no limit" for the waiting requests.
+        const openTyped = openInput.value.trim();
+        const open = Number(openTyped);
+        if (openTyped === "" || (openInput.validity && openInput.validity.badInput) || !Number.isInteger(open) || open < 1 || open > 100) {
+          error.textContent = openError();
+          openInput.setAttribute("aria-invalid", "true");
+          openInput.focus();
+          return;
+        }
+        if (lookingSelect.value !== looking) policy.looking_for_coders = lookingSelect.value;
+        if (claimsSelect.value !== claims) policy.outside_claims = claimsSelect.value;
+        if (n !== max) policy.outside_claims_max = n;
+        if (open !== openMax) policy.outside_claim_requests_open_max = open;
+        if (!Object.keys(policy).length) return;
+        // novalidate turns the browser's own `required` off: the form says a missing reason itself.
+        if (!reason.value.trim()) {
+          error.textContent = M.t("settings.reason_needed");
+          reason.setAttribute("aria-invalid", "true");
+          reason.focus();
+          return;
+        }
+        save({ policy, reason: reason.value.trim() }, { saved: M.t("settings.outside_claims.saved"), notSaved: M.t("settings.outside_claims.not_saved") }, (err) => {
+          const fields = (err.details || {}).fields || {};
+          const atMax = fieldError(fields.outside_claims_max || fields["policy.outside_claims_max"]);
+          const atOpen = (fields.outside_claim_requests_open_max || fields["policy.outside_claim_requests_open_max"]) === "out_of_range" ? openError() : null;
+          const said = fieldError((err.details || {}).reason) || atMax || atOpen;
+          if (!said) return false;
+          error.textContent = said;
+          if (atMax && said === atMax) maxInput.setAttribute("aria-invalid", "true");
+          if (atOpen && said === atOpen) openInput.setAttribute("aria-invalid", "true");
+          return true;
+        });
+      },
+    },
+    h("h2", { class: "panel-title" }, M.t("settings.outside_claims.title")),
+    h("p", { class: "hint" }, M.t("settings.outside_claims.hint")),
+    h("label", { for: "looking-for-coders-select" }, M.t("settings.looking_for_coders.label")), lookingSelect,
+    h("label", { for: "outside-claims-select" }, M.t("settings.outside_claims.label")), claimsSelect,
+    owner ? null : h("p", { class: "hint" }, M.t("settings.outside_claims.owner_only")),
+    warning,
+    h("label", { for: "outside-claims-max" }, M.t("settings.outside_claims_max.label")), maxInput,
+    h("label", { for: "outside-claim-requests-open-max" }, M.t("settings.outside_claim_requests_open_max.label")), openInput,
+    h("p", { class: "hint", id: "outside-claim-requests-open-max-hint" }, M.t("settings.outside_claim_requests_open_max.hint")),
+    error,
+    h("label", { for: "outside-claims-reason" }, M.t("settings.reason")), reason,
     h("button", { type: "submit" }, M.t("board.save")));
   }
 
@@ -1762,15 +2030,9 @@ window.Maity = window.Maity || {};
     M.tabs.setExplore(ctx, false);
     if (ctx.scope === "explore") { M.route.go("/all"); return; }
     renderSwitcher(ctx);
-    document.getElementById("header").querySelector("a.explore-link")?.focus();
+    // The focus goes to the tabs menu, where Explore is opened again.
+    document.getElementById("header").querySelector(".tabs-menu-box")?.querySelector("button")?.focus();
     tabsSaid(M.t("tabs.closed", { name: M.t("tabs.explore") }));
-  }
-  // The way to Explore at the right end of the tab row, after the tabs menu: it opens the Explore
-  // tab, or goes to it where it is open (the drawing at /explore opens it). Humans only, as the tabs.
-  function exploreLink(ctx) {
-    if (!M.tabs.managed(ctx)) return null;
-    return h("a", { href: "/explore", class: "explore-link", title: M.t("tabs.explore_title") },
-      M.icons.compass(16), h("span", { class: "explore-link-words" }, M.t("tabs.explore")));
   }
   // The Explore tab's page: the projects `/explore` lists, from GET /public/explore, the same answer
   // for everyone (§16.9). A member's project links to its inbox, its own tab; any other to its
@@ -2053,11 +2315,34 @@ window.Maity = window.Maity || {};
   // the window's resize listener below stays the only one.
   let cueSized = null;
   const cueRows = new Set();
+  // The views' row is fitted in the next frame, not inside the observer's own round: fitViews moves
+  // the block, which changes the row's height, and a size changed there makes the browser report a
+  // ResizeObserver loop (review A3134; js/chat.js does the same). Each row once per frame.
+  const fitLater = new Set();
+  let fitQueued = false;
+  function fitSoon(row) {
+    fitLater.add(row);
+    if (fitQueued) return;
+    fitQueued = true;
+    const later = window.requestAnimationFrame ? (f) => window.requestAnimationFrame(f) : (f) => window.setTimeout(f, 0);
+    later(() => {
+      fitQueued = false;
+      const rows = Array.from(fitLater);
+      fitLater.clear();
+      rows.forEach((row) => { if (row.isConnected !== false) fitViews(row); });
+    });
+  }
   function watchSize(nav) {
     if (typeof window.ResizeObserver !== "function") return;
     if (!cueSized) {
       cueSized = new window.ResizeObserver((entries) => {
-        entries.forEach((entry) => { if (entry.target.isConnected !== false) updateCue(entry.target); });
+        entries.forEach((entry) => {
+          if (entry.target.isConnected === false) return;
+          // The project's row of views and block is watched by the same observer (fitViews), a frame
+          // later; the fade only sets a mask, which sizes nothing, so it follows at once.
+          if (entry.target.classList.contains("views-row")) fitSoon(entry.target);
+          else updateCue(entry.target);
+        });
       });
     }
     cueRows.forEach((row) => {
@@ -2071,6 +2356,66 @@ window.Maity = window.Maity || {};
     nav.addEventListener("scroll", () => updateCue(nav), { passive: true });
     watchSize(nav);
     updateCue(nav);
+  }
+
+  // A project's views keep the header's bottom line, whole (tsk-vasrspg5j681): while the views and
+  // the block of links and state fit side by side, the block stands at the views' right as before;
+  // once they do not, the row gets the class "stacked" and the block a line of its own above the
+  // views (app.css). Neither line wraps: each scrolls. The block alone is then moved before the views
+  // in the page too, so Tab reaches the rows in the order they are seen (WCAG 2.4.3, as 7c3e9a41 kept
+  // it). The decision compares the parts' natural widths, each from its first item's start to its
+  // last one's end, with the row's own width: none of the three changes with the class, the scroll
+  // or a squeezed part, so the row cannot swing between the two forms.
+  const VIEWS_GAP = 13 + 12; // .project-state's separator (padding and border) and .views-row's gap, app.css
+  function naturalSpan(el) {
+    let start = Infinity;
+    let end = -Infinity;
+    const walk = (parent) => parent.childNodes.forEach((c) => {
+      if (c.nodeType !== 1) return;
+      const box = c.getBoundingClientRect();
+      // .project-links draws no box (display: contents): its links are the block's items.
+      if (!box.width && !box.height) { walk(c); return; }
+      start = Math.min(start, box.left);
+      end = Math.max(end, box.right);
+    });
+    walk(el);
+    return end > start ? end - start : 0;
+  }
+  function fitViews(row) {
+    const nav = row.querySelector("nav.views");
+    const block = row.querySelector(".project-state");
+    // Not laid out (not in the page yet, or a shim without layout): left as drawn, one line that scrolls.
+    if (!nav || !block || !row.clientWidth) return;
+    const stack = naturalSpan(nav) + VIEWS_GAP + naturalSpan(block) > row.clientWidth;
+    if (stack === row.classList.contains("stacked")) {
+      // The same form, a narrower line (1280 px to a phone, both stacked): a focused view or link
+      // that now stands outside its line is brought back into it (review 258641). Nothing else moves:
+      // a line the reader scrolled by hand, with no focus in it, stays where they left it.
+      const held = document.activeElement && document.activeElement.closest ? document.activeElement.closest("a, button") : null;
+      if (held && nav.contains(held)) intoRow(nav, held);
+      else if (held && block.contains(held)) intoRow(block, held);
+      return;
+    }
+    row.classList.toggle("stacked", stack);
+    // Only the block moves, never the views: a node moved in the page loses the focus, and a view is
+    // where a keyboard reader most often stands (the views moved before, and Chromium dropped the
+    // focus of Settings, web-e2e on f531edd9). Stacked, the block goes before the views; beside them,
+    // after them.
+    const focused = document.activeElement;
+    if (stack) row.insertBefore(block, nav);
+    else row.appendChild(block);
+    // A link of the block that had the focus gets it back, the row unscrolled. Asked whatever the
+    // document says now: a browser may report the moved node as focused until it fixes the focus up.
+    if (focused && focused !== document.body && block.contains(focused)) focused.focus({ preventScroll: true });
+    // The new form scrolls both lines afresh. A view or link that has the focus is brought into sight
+    // in its line, rather than the current view: a keyboard reader who went past it keeps their place
+    // (review A3133). Only the views without the focus bring the current view into sight.
+    const item = focused && focused.closest ? focused.closest("a, button") : null;
+    if (item && nav.contains(item)) intoRow(nav, item);
+    else showCurrent(nav);
+    if (item && block.contains(item)) intoRow(block, item);
+    updateCue(nav);
+    updateCue(block);
   }
 
   // A tab row scrolls sideways on its own when it is wider than its room;
@@ -2180,7 +2525,9 @@ window.Maity = window.Maity || {};
       const fresh = tabCount(ctx, route.route);
       if (fresh) a.appendChild(fresh);
     });
-    // The fade follows the row's new width; the scroll stays where the reader left it.
+    // The fade follows the row's new width; the scroll stays where the reader left it. A count makes
+    // the views wider, which can take the block above them or let it back beside them.
+    if (nav.parentNode && nav.parentNode.classList.contains("views-row")) fitViews(nav.parentNode);
     updateCue(nav);
   }
 
@@ -2308,7 +2655,8 @@ window.Maity = window.Maity || {};
     });
     // "+": bring someone in, an agent or a person, pair a runner, or a new project (the maintainer,
     // 2026-10-31; the order and the runner, tsk-45fhe2yrwzb7): the agents page with its join, the
-    // invitations page, the runners page with its pairing form, the create form. Humans only.
+    // invitations page, the runners page with its pairing form open (/runners/pair, tsk-raghxwjf3e0e),
+    // the create form. Humans only.
     const add = ctx.me.kind === "human" ? M.menuButton({
       label: M.t("menu.add.label"),
       class: "add-menu",
@@ -2316,7 +2664,7 @@ window.Maity = window.Maity || {};
       items: () => [
         { label: M.t("menu.add.agent"), href: "/agents", current: ctx.scope === "agents" },
         { label: M.t("menu.add.user"), href: "/invite", current: ctx.scope === "invitations" },
-        { label: M.t("menu.add.runner"), href: "/runners", current: ctx.scope === "runners" },
+        { label: M.t("menu.add.runner"), href: "/runners/pair", current: ctx.scope === "runners" },
         // A new project too, since the row of tabs no longer has its own (tsk-hp9gq9rmrdq2).
         { label: M.t("menu.add.project"), href: "/new", current: ctx.scope === "new" },
       ],
@@ -2351,17 +2699,16 @@ window.Maity = window.Maity || {};
       // The projects and their tabs menu.
       h("div", { class: "switcher-row" },
         switcher(ctx),
-        tabsMenu(ctx),
-        exploreLink(ctx)),
+        tabsMenu(ctx)),
       ctx.scope === "project" && ctx.project.state_note ? h("p", { class: "state-note" }, ctx.project.state_note) : null,
       // The time is in the block below; what holds meanwhile, here.
       absence
         ? h("p", { class: "flag absence" }, M.t("header.while_away", { scope: absence.scope }))
         : null,
       // The project's tabs, and at their right, apart, its links, its state and the owner's
-      // absence, in one line: the tabs take the room the block leaves and scroll in it (the
-      // maintainer, tsk-dradpje67ak1). On a phone the block is a line of its own under the tabs,
-      // in the order the keyboard reaches them.
+      // absence, in one line (the maintainer, tsk-dradpje67ak1). Where the tabs would not show
+      // whole beside the block, the block takes a line of its own above them (fitViews,
+      // tsk-vasrspg5j681); each line scrolls, none wraps.
       ctx.scope === "project"
         ? h("div", { class: "views-row" },
           h("nav", { class: "views", "aria-label": M.t("header.views") },
@@ -2370,31 +2717,25 @@ window.Maity = window.Maity || {};
               "aria-current": item.route === current ? "page" : null,
             }, item.label, tabCount(ctx, item.route)))),
           h("div", { class: "project-state", role: "group", "aria-label": M.t("header.state_group") },
-            // On a phone the links are one row that scrolls; the state beside it stays in sight
-            // (the maintainer, tsk-m9ew7v609fq0).
+            // The links and the state scroll as one line (tsk-vasrspg5j681).
             projectLinkRow(ctx.project),
             stateBadge(ctx.project.state, ctx.project.state_note),
             releasedMark(ctx.project),
-            absence ? h("span", { class: "state away", title: absence.scope }, M.t("header.away_until", { time: formatTime(absence.until) })) : null,
-            // The outsider's own actions in the tab's head, on every view of it (web/context/views.md
-            // f461c919): empty here, and hidden while empty. "Add your agent" (§3.1 "An outsider's
-            // agent", its own card) is drawn into it; nothing else is.
-            M.trust.outsider(ctx) ? h("span", { class: "outsider-actions", id: "outsider-actions", "data-slot": "outsider-add-agent" }) : null))
+            absence ? h("span", { class: "state away", title: absence.scope }, M.t("header.away_until", { time: formatTime(absence.until) })) : null))
         : ALL_PAGES.some((page) => page.scope === ctx.scope)
           ? h("nav", { class: "views", "aria-label": M.t("all.pages") },
             ALL_PAGES.filter((page) => !page.when || page.when(ctx)).map((page) => h("a", { href: page.href, "aria-current": !ctx.visiting && ctx.scope === page.scope ? "page" : null }, page.label(), allCount(page))))
           : null);
     M.dom.keepImages(previous, fresh);
     while (fresh.firstChild) header.appendChild(fresh.firstChild);
-    // The outsider's slot is filled by another module, if one defines it (web/context/views.md f461c919).
-    if (M.trust.outsider(ctx)) {
-      const slot = header.querySelector(".outsider-actions");
-      if (slot && typeof M.outsiderActions === "function") M.outsiderActions(ctx, slot);
-    }
+    // Measured once at once, before anything is painted, so the head does not jump; then on every
+    // change of the row's size by the rows' one ResizeObserver (watchSize).
+    const viewsRow = header.querySelector(".views-row");
+    if (viewsRow) { fitViews(viewsRow); watchSize(viewsRow); }
     header.querySelectorAll("nav").forEach((nav) => { showCurrent(nav); scrollCue(nav); showFocused(nav); });
     header.querySelectorAll(".views-row nav.views").forEach(wheelSideways);
-    const linkRow = header.querySelector(".project-links");
-    if (linkRow) scrollCue(linkRow);
+    const block = header.querySelector(".project-state");
+    if (block) { scrollCue(block); showFocused(block); }
     // Whom the Lead button reaches: known at once in a project, read for every project outside one.
     // A failed lookup draws no button, as where it reaches no one: found() already takes a project
     // it cannot read as one without leads, so only a fault of its own is let go here.
@@ -2588,12 +2929,13 @@ window.Maity = window.Maity || {};
   }
 
   // A public project's member views for a signed-in human who is no member of it (§2.3; the
-  // owner, 2026-11-19; web/context/views.md f461c919): the project and its members, read through
+  // owner, 2026-11-19; web/context/shell.md f461c919): the project and its members, read through
   // the member routes the hub opens to an outsider, and nothing else; no event feed (`…/events`
   // is a member's), so no head is read and the views offer no reload on events. No trust, no
   // role: every control keyed on a right is left out, and the views leave out what a membership
   // gives at any trust (js/trust.js `outsider`, `writes`). An owner of an agent or a runner in the
-  // project is such a reader too: their owner calls (§2.3) stay with the CLI, none is offered here.
+  // project is such a reader too: the owner of an agent with trust `outside` has its Chat and its
+  // Agents tab (`outsider: "owner"`; §2.3, tsk-s80r0zyp5ya3), other owner calls stay with the CLI.
   // `outsideViews`: the project's views open for them, so a member's name links to its page
   // (`opensViews`), unlike a group chat read along (js/observe.js). The project is a dashed tab of
   // this browser session, or its starred tab, and the current one (js/tabs.js visit).
@@ -2616,10 +2958,26 @@ window.Maity = window.Maity || {};
     };
     // The project view movedTo read just now for this drawing, if it did; else read here.
     const readJustNow = known ? null : takeOutsideRead(where.slug);
-    const [project, members] = await Promise.all([
-      known ? known.project : readJustNow || M.api.get(ctx.base).catch(notMine),
-      known ? known.members : M.api.get(ctx.base + "/members").catch(notMine),
-    ]);
+    let project, members;
+    try {
+      [project, members] = await Promise.all([
+        known ? known.project : readJustNow || M.api.get(ctx.base).catch(notMine),
+        known ? known.members : M.api.get(ctx.base + "/members").catch(notMine),
+      ]);
+    } catch (err) {
+      // The project no longer public: its owner of an agent from outside still reads that agent's direct chat (§9.1),
+      // so the Chat tab is made from the chat's item of GET /me/conversations, as Chats does (tsk-ckz2acstt3gz).
+      // Nothing is kept for the next view, whose own reads are then not found as before.
+      const id = (where.args || [])[0];
+      const conv = err.status === 404 && where.route === "chat"
+        ? (await M.api.getAll("/me/conversations?observed=true").catch(() => ({ items: [] }))).items.find((c) => c.kind === "direct"
+          && c.project && c.project.full_name === where.slug && (!id || (c.agent_id || c.id) === id)) : null;
+      if (!conv) throw err;
+      ctx.eventCursor = null;
+      ctx.keptProject = null;
+      M.tabs.visit(ctx, { full_name: where.slug, name: conv.project.name });
+      return fromConversation(ctx, where.slug, conv);
+    }
     ctx.project = project;
     ctx.eventCursor = null;
     ctx.keptProject = { slug: where.slug, project, members };
@@ -2656,6 +3014,40 @@ window.Maity = window.Maity || {};
     pctx.project = project;
     return withMembers(pctx, members.items);
   };
+  // The same for a public project the reader is no member of, where an agent of theirs is (trust
+  // `outside`): the outsider's reads of the dashed tab (outsiderContext), for the direct chat with that
+  // agent on Chats (§9.1, "An outsider's agent and its owner"; tsk-0mm651tfss4a).
+  // `conv`: the chat's item of GET /me/conversations. The owner reads the chat's own routes whether or not
+  // the project is still public (§9.1), the project and its members only while it is: where those reads
+  // fail, the context is made from that item alone (its project, the agent among its participants), so
+  // the chat stays readable and writable (review A2831).
+  M.outsiderProjectContext = async (ctx, slug, chatLink, conv) => {
+    const pctx = Object.assign({}, ctx, {
+      slug, trust: null, role: null, canAdmin: false, isOwner: false, outsider: true, outsideViews: true,
+      base: "/projects/" + M.api.projectPath(slug), listeners: [],
+    });
+    pctx.onEvents = (fn) => { pctx.listeners.push(fn); };
+    pctx.link = (view, ...rest) => (view === "chat" ? chatLink(slug, rest[0]) : projectLink(slug, view, ...rest));
+    try {
+      const [project, members] = await Promise.all([M.api.get(pctx.base), M.api.getAll(pctx.base + "/members")]);
+      pctx.project = project;
+      return withMembers(pctx, members.items);
+    } catch (err) {
+      if (!conv || !conv.project) throw err;
+      return fromConversation(pctx, slug, conv);
+    }
+  };
+  // An outsider's context made from their agent's direct chat, its item of GET /me/conversations, where the project
+  // and its members are not readable: its project, the agent among its participants (review A2831).
+  function fromConversation(pctx, slug, conv) {
+    pctx.project = Object.assign({ state: null }, conv.project, { full_name: slug });
+    const agentId = conv.agent_id || conv.id;
+    const fromItem = (conv.participants || []).filter((p) => p && p.member_id).map((p) => (p.member_id === agentId
+      ? { id: p.member_id, kind: "agent", handle: p.handle, display_name: p.display_name || p.handle || p.member_id, owner_id: pctx.me.id, trust: "outside" }
+      : { id: p.member_id, kind: p.kind || "human", handle: p.handle, display_name: p.display_name || p.handle || p.member_id }));
+    if (!fromItem.some((m) => m.id === agentId)) fromItem.push({ id: agentId, kind: "agent", display_name: conv.title || agentId, owner_id: pctx.me.id, trust: "outside" });
+    return withMembers(pctx, fromItem);
+  }
 
   // Timers belong to one render; the next render stops them.
   let timers = [];
@@ -2684,11 +3076,12 @@ window.Maity = window.Maity || {};
   function watch(ctx, where, item, main, countsRead, live) {
     // The inbox count as §18.2 keeps it (counts.inbox, by_project's inbox),
     // which counts the personal requests the list holds; /me's open_requests
-    // does not. Until the counts are read: open_requests.
+    // does not. Until the counts are read: open_requests. A dashed tab's project is none of
+    // ctx.projects: its by_project entry by name, as tabCount reads it.
     const notified = () => M.notify.state.counts;
     const openNow = () => (where.scope === "all"
       ? (notified() ? M.notify.state.counts.inbox || 0 : ctx.projects.reduce((n, p) => n + (p.open_requests || 0), 0))
-      : (() => { const p = ctx.projects.find((x) => x.full_name === ctx.slug); return p ? (notified() ? M.notify.projectCount(p).requests : p.open_requests) : undefined; })());
+      : (() => { const p = ctx.projects.find((x) => x.full_name === ctx.slug) || { full_name: ctx.slug }; return notified() ? M.notify.projectCount(p).requests : p.open_requests; })());
     // Where the count is offered (the inbox), its list was read after the page's own counts read
     // answered (render): the count starts there, and a later difference is a change.
     let seen = openNow();
@@ -3327,13 +3720,17 @@ window.Maity = window.Maity || {};
     countsRead.then((err) => { if (!err && seq === renderSeq) renderCounts(ctx); });
     const empty = where.scope === "all" && !ctx.projects.length;
     const known = ["all", "all-jour-fixe", "all-why", "new", "explore", "account", "orgs", "agents", "runners", "instance-admin", "observe", "notifications", "chats", "person"].includes(where.scope)
-      || (item && own(M.views, item.view || item.route) && offered(ctx, item));
+      || (item && own(M.views, item.view || item.route) && (offered(ctx, item)
+        // One chat's own address opens for an outsider in the dashed tab, whose tab is offered only while the
+        // member list names their agent from outside: an isolated one it leaves out, and the chat view then
+        // finds the chat in the hub's list or says there is none (§9.1; review A2832).
+        || (item.route === "chat" && M.trust.outsider(ctx) && ctx.outsideViews === true && !!(where.args && where.args[0]))));
     let viewName = "unknown";
     if (["all", "all-jour-fixe", "all-why", "new", "explore", "account", "orgs", "agents", "runners", "instance-admin", "observe", "notifications", "chats", "person", "invitations"].includes(where.scope)) viewName = where.scope;
     // `section`: a view whose tab stands for another (`current`) keeps its own name here.
     else if (known) viewName = (item && (item.section || item.current)) || where.route;
     // The account's tabs (Organisations among them) and a project's Settings (Project and Mine)
-    // are forms: one reading column (web/context/views.md).
+    // are forms: one reading column (web/context/shell.md).
     const root = h("section", { class: "view view-" + viewName + (["account", "orgs", "settings"].includes(viewName) ? " form-column" : "") });
     const bannerReads = startBannerReads(ctx, countsRead);
     // The inbox reads its list after the page's own counts read answered, so that watch's count
@@ -3384,7 +3781,7 @@ window.Maity = window.Maity || {};
       } else if (where.scope === "instance-admin") {
         await M.views.instanceAdmin(ctx, root, where);
       } else if (where.scope === "runners") {
-        await M.views.runners(ctx, root);
+        await M.views.runners(ctx, root, where.args);
       } else if (where.scope === "invitations") {
         await M.views.invitations(ctx, root);
       } else if (where.scope === "agents") {
@@ -3411,6 +3808,9 @@ window.Maity = window.Maity || {};
     // Any answer that moves `sessions_rev` builds the banner again, the long-poll's too where
     // it runs (the Notifications page), not only the count round (§2.6.5 "shows at once").
     ctx.onDispose(M.notify.onSessionsRev(() => { if (seq === renderSeq && !bannerWaits && sessionsRev() !== bannerFor) renderBanner(ctx); }));
+    // The long-poll's counts, where it runs: an early answer with no item and new counts (a claim
+    // request settled, §18.2) moves the pills and the tab title at once, not at the next round.
+    ctx.onDispose(M.notify.onCounts(() => { if (seq === renderSeq) renderCounts(ctx); }));
     // Settings → Runners says when the runners changed, as their own route did (runner_ events).
     const runnersTab = known && !!item && item.route === "settings" && (where.args || [])[0] === "runners";
     watch(ctx, where, runnersTab ? { watch: /^runner_/, changed: M.t("nav.runners.changed") } : known ? item : null, main, countsRead, () => seq === renderSeq);
@@ -3502,6 +3902,7 @@ window.Maity = window.Maity || {};
   M.logout = logout;
   M.brandTitle = brandTitle;
   M.statusLine = statusLine;
+  M.pagedFeed = pagedFeed;
 
   // Back, forward, a link of the dashboard, M.route.go: the view follows. Another view starts
   // at the top of the page: the window keeps its scroll over a change of the address, so a
@@ -3528,7 +3929,9 @@ window.Maity = window.Maity || {};
     render(SWITCH);
   });
   window.addEventListener("resize", () => {
-    document.getElementById("header").querySelectorAll("nav, .project-links").forEach(updateCue);
+    // Without a ResizeObserver the window's resize is the one signal for the views' row too.
+    if (typeof window.ResizeObserver !== "function") document.getElementById("header").querySelectorAll(".views-row").forEach(fitViews);
+    document.getElementById("header").querySelectorAll("nav, .project-state").forEach(updateCue);
     document.querySelectorAll("nav.account-tabs").forEach(updateCue);
   });
   // The fonts load with font-display: swap, so a view can be drawn in the fallback face first.
@@ -3538,8 +3941,10 @@ window.Maity = window.Maity || {};
   if (document.fonts && document.fonts.addEventListener) {
     document.fonts.addEventListener("loadingdone", () => {
       const header = document.getElementById("header");
+      // Inter is wider: the views and the block may no longer fit side by side, or fit again.
+      header.querySelectorAll(".views-row").forEach(fitViews);
       header.querySelectorAll("nav").forEach((nav) => { showCurrent(nav); updateCue(nav); });
-      header.querySelectorAll(".project-links").forEach(updateCue);
+      header.querySelectorAll(".project-state").forEach(updateCue);
       document.querySelectorAll("nav.account-tabs").forEach((nav) => { showCurrent(nav); updateCue(nav); });
     });
   }

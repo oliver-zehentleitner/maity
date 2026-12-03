@@ -33,6 +33,13 @@ PROJECT_KIND = "bridge_project"  # the project's consent, any human with members
 KINDS = (OWNER_KIND, PROJECT_KIND)
 MAX = 5  # bridges per served agent, an open request of a new pair counted (§2.3)
 SECURITY_TEAMS = ("red-team", "blue-team", "purple-team")
+# The consent's one sentence on what the bridge reads through `Maity-For`: the briefing of the
+# served agent, its owner's preferences and its team's memory with it. The dashboard's
+# `bridges.hint` and docs/humans.md say the same sentence (§2.3).
+BRIDGE_READS = (
+    "The bridge reads what the served agent reads, including the preferences its owner gave it "
+    "and its team's memory."
+)
 # What the hub itself withdraws a pair for; a person's own reason stays theirs.
 HUB_REASONS = ("superseded", "member_removed", "bridge_ended", "owner_not_member")
 
@@ -594,8 +601,9 @@ def _summary(
             f"Purpose, the frame of the agreement, as the asker wrote it:\n\n> {purpose}",
             f"What a go grants: {bridge} reads what {served} reads in this project (its cards, "
             "its messages, the group chats it takes part in and its direct conversation with "
-            f"its owner) and acts there as {served}, within the purpose stated. The purpose is "
-            "not a scope the hub enforces. Either owner ends the connection at any time.",
+            f"its owner) and acts there as {served}, within the purpose stated. "
+            f"{BRIDGE_READS} The purpose is not a scope the hub enforces. Either owner ends the "
+            "connection at any time.",
             "The connection exists once both the bridge's owner and the project (a human with "
             "members:admin) said go; a no to either withdraws both.",
         ]

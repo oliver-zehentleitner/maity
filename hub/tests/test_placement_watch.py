@@ -591,6 +591,7 @@ def test_a_finding_time_outside_the_wire_form_is_invalid(moment: Any, where: str
     [
         FINDING,
         signals(pane_match=["usage_limit", "login_prompt"], login="needed"),
+        signals(pane_match=["question_prompt"]),  # the harness waits for an answer
         signals(process="gone", exit_code=-(2**31), below="unknown"),
         signals(pickup_code="a" * 64),
         lines("x" * 1024),

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import socket
 import threading
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -878,31 +879,45 @@ class RawHub:
                 self._answer(conn)
 
     def _answer(self, conn: socket.socket) -> None:
+        # The request read has a timeout of its own, so a client that sends less than its
+        # Content-Length and stays open cannot hold the thread (review A1233 of #1945).
+        conn.settimeout(5)
         data = b""
-        while b"\r\n\r\n" not in data:
-            chunk = conn.recv(65536)
-            if not chunk:
-                break
-            data += chunk
+        try:
+            while b"\r\n\r\n" not in data:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+        except OSError:
+            return
         head, _, body = data.partition(b"\r\n\r\n")
         length = 0
         for line in head.split(b"\r\n")[1:]:
             name, _, value = line.partition(b":")
             if name.strip().lower() == b"content-length":
-                length = int(value.strip())
-        while len(body) < length:
-            chunk = conn.recv(65536)
-            if not chunk:
-                break
-            body += chunk
+                # A value that is not a number reads as no body, never ends the thread.
+                length = int(value.strip()) if value.strip().isdigit() else 0
+        try:
+            while len(body) < length:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                body += chunk
+        except OSError:
+            return
         self.requests.append(head.split(b"\r\n", 1)[0].decode("latin-1"))
         self.bodies.append(body)
         conn.sendall(self.replies.pop(0) if self.replies else self.last)
         conn.shutdown(socket.SHUT_WR)
-        conn.settimeout(2)
+        # The drain ends 2 s after the answer at the latest, a total deadline, not a per-recv
+        # idle timeout that a client trickling bytes could stretch.
+        deadline = time.monotonic() + 2
         try:
-            while conn.recv(65536):
-                pass
+            while (left := deadline - time.monotonic()) > 0:
+                conn.settimeout(left)
+                if not conn.recv(65536):
+                    break
         except OSError:
             pass
 
@@ -1067,7 +1082,7 @@ def test_runner_check_records_a_hub_that_breaks_off_and_goes_on(
 ) -> None:
     from types import SimpleNamespace
 
-    from maity.runner import commands
+    from maity_runner import commands
 
     report = commands.Report()
     cfg = SimpleNamespace(hub_url=cut.url, state_dir=tmp_path / "state")

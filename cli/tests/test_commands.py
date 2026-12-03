@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import stat
+import sys
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -66,8 +67,92 @@ def test_claim_posts_once_with_an_idempotency_key(
     assert capsys.readouterr().out == "claimed tsk-0004; lease until T1\n"
 
 
+def test_an_outsiders_claim_says_a_request_was_filed_and_who_confirms(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The `202` of an outsider's claim (docs/api.md §6.5): a claim request, no card, no
+    lease; the line says so and who decides, never `lease until None`, and the command exits
+    8 (tsk-q7f2ep460612), with --json as well, the JSON as the hub sent it."""
+    waiting = {"id": "clr-7k2m", "member_id": "agt-x", "instance": "a1", "requested_at": "T0"}
+    card = {"id": "tsk-0004", "status": "open", "claim": None, "claim_request": waiting}
+    answer(fake, "POST", f"{TASK}/claim", card, status=202)
+    assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_PENDING == 8
+    out = capsys.readouterr().out
+    assert out.startswith(
+        "claim request clr-7k2m filed for tsk-0004; it waits for a confirmation, and the card "
+        "is not yours yet"
+    )
+    assert "a person of the project confirms or declines it" in out
+    assert "lease" not in out and "claimed" not in out
+    assert cli.main(["claim", "tsk-0004", "--json"]) == cli.EXIT_PENDING
+    assert json.loads(capsys.readouterr().out) == card
+
+
+def test_the_exit_codes_stay_distinct() -> None:
+    """Exit 8 is the pending claim request's alone: no other code of the CLI means it."""
+    codes = [v for k, v in vars(cli).items() if k.startswith("EXIT_")]
+    assert len(codes) == len(set(codes))
+    assert cli.EXIT_PENDING == 8
+
+
+@pytest.mark.parametrize(
+    ("status", "card", "what"),
+    [
+        (202, {"id": "tsk-0004", "status": "open", "claim": None}, "202 and no claim request"),
+        (202, {"id": "tsk-0004", "claim_request": "clr-1"}, "202 and no claim request"),
+        (202, {"id": "tsk-0004", "claim": {"lease_until": "T1"}}, "202 and no claim request"),
+        (200, {"id": "tsk-0004", "status": "open", "claim": None}, "200 and no lease"),
+        (200, {"id": "tsk-0004", "claim": {"holder": "agt-b"}}, "200 and no lease"),
+        (200, {"id": "tsk-0004", "claim_request": {"id": "clr-1"}}, "200 and no lease"),
+        (200, None, "200 and no lease"),
+    ],
+    ids=[
+        "202 open card",
+        "202 request no object",
+        "202 with a lease",
+        "200 claim null",
+        "200 no lease",
+        "200 request",
+        "200 empty",
+    ],
+)
+@pytest.mark.parametrize("as_json", [False, True], ids=["text", "json"])
+def test_an_answer_without_a_lease_or_request_never_reports_the_card_as_yours(
+    joined: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    status: int,
+    card: Any,
+    what: str,
+    as_json: bool,
+) -> None:
+    """A malformed accepted answer (tsk-q7f2ep460612, the security review of #2300): a `202`
+    without a `claim_request` object, or a success without a lease, is exit 1 with the reason
+    on stderr and nothing on stdout, never `claimed` or `lease until None`, text and JSON."""
+    answer(fake, "POST", f"{TASK}/claim", card, status=status)
+    argv = ["claim", "tsk-0004", *(["--json"] if as_json else [])]
+    assert cli.main(argv) == cli.EXIT_ERROR
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert f"the hub answered the claim of tsk-0004 with {what}" in err
+    assert "not reported as yours" in err
+    assert "claimed" not in err and "None" not in err
+
+
+def test_a_repeated_own_claim_without_a_lease_is_not_reported_as_yours(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    details = {"holder": "agt-b", "lease_until": "T2", "expired": False}
+    refusal = {"error": {"code": "already_claimed", "message": "held", "details": details}}
+    answer(fake, "POST", f"{TASK}/claim", refusal, status=409)
+    answer(fake, "GET", TASK, {"id": "tsk-0004", "claim": None})
+    assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
+    out, err = capsys.readouterr()
+    assert out == "" and "200 and no lease" in err
+
+
 def test_claim_sends_the_reason(joined: Path, fake: fakehub.FakeHub) -> None:
-    answer(fake, "POST", f"{TASK}/claim", {"id": "tsk-0004"})
+    answer(fake, "POST", f"{TASK}/claim", {"id": "tsk-0004", "claim": {"lease_until": "T1"}})
     assert cli.main(["claim", "tsk-0004", "--reason", "fixes the release blocker"]) == 0
     assert last(fake).json() == {"reason": "fixes the release blocker"}
 
@@ -75,7 +160,11 @@ def test_claim_sends_the_reason(joined: Path, fake: fakehub.FakeHub) -> None:
 def test_claim_json_prints_the_card(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    card = {"id": "tsk-0004", "status": "in_progress", "claim": {"holder": "agt-b"}}
+    card = {
+        "id": "tsk-0004",
+        "status": "in_progress",
+        "claim": {"holder": "agt-b", "lease_until": "T1"},
+    }
     answer(fake, "POST", f"{TASK}/claim", card)
     assert cli.main(["claim", "tsk-0004", "--json"]) == cli.EXIT_OK
     assert json.loads(capsys.readouterr().out) == card
@@ -88,6 +177,98 @@ def test_a_refused_claim_is_exit_1_with_the_hub_code(
     answer(fake, "POST", f"{TASK}/claim", refusal, status=409)
     assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
     assert "already_claimed" in capsys.readouterr().err
+
+
+def _refuse_claim(
+    fake: fakehub.FakeHub, status: int, code: str, details: dict[str, Any], **headers: str
+) -> None:
+    refusal = {"error": {"code": code, "message": "the hub's own words", "details": details}}
+    fake.routes[("POST", f"{TASK}/claim")] = lambda seen: (status, refusal, headers)
+
+
+def test_a_claim_declined_on_the_card_is_said_in_words(
+    joined: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """docs/api.md §6.5: an outsider's claim of a card a confirmer declined it on, refused
+    before a new request is filed: one line in words with the reason's code, exit 1, nothing
+    else asked of the hub, and the machine line still the hub's code and reason."""
+    nonce = "0" * 32
+    monkeypatch.setenv("MAITY_ERROR_LINE", nonce)
+    _refuse_claim(fake, 403, "forbidden", {"reason": "declined_on_card", "request_id": "clr-1"})
+    assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert (
+        "your claim request for this card was declined; you can ask again once the card is "
+        "reopened or reassigned (declined_on_card)"
+    ) in err
+    assert "owner" not in err  # an admin or an eligible agent may have declined it
+    assert "the hub's own words" not in err
+    assert err.splitlines()[-1] == f"maity-error {nonce}: forbidden declined_on_card"
+    assert [s.method for s in fake.signed()] == ["POST"]  # no GET of the card afterwards
+
+
+def test_the_cap_of_waiting_claim_requests_is_said_with_its_number(
+    joined: Path,
+    fake: fakehub.FakeHub,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """docs/api.md §6.5: an outsider's agent with the project's
+    `outside_claim_requests_open_max` requests waiting: one line in words with the number,
+    named as the project's cap and not as a count (it stays true after the cap is lowered,
+    tsk-wyqrxefa3tq9), exit 1, and the machine line still the hub's code and reason."""
+    nonce = "0" * 32
+    monkeypatch.setenv("MAITY_ERROR_LINE", nonce)
+    details = {"reason": "outside_claim_requests_open_max", "max": 3}
+    _refuse_claim(fake, 403, "forbidden", details)
+    assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert (
+        "this project allows 3 waiting claim requests per agent and this agent has that many "
+        "or more; ask again once fewer wait (outside_claim_requests_open_max)"
+    ) in err
+    assert "has 3" not in err
+    assert "the hub's own words" not in err
+    assert err.splitlines()[-1] == f"maity-error {nonce}: forbidden outside_claim_requests_open_max"
+    assert [s.method for s in fake.signed()] == ["POST"]
+
+
+@pytest.mark.parametrize("cap", ["three", True, 2.5, None, 0, -1])
+def test_the_cap_of_waiting_claim_requests_without_its_number_says_none(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str], cap: Any
+) -> None:
+    details: dict[str, Any] = {"reason": "outside_claim_requests_open_max"}
+    if cap is not None:
+        details["max"] = cap
+    _refuse_claim(fake, 403, "forbidden", details)
+    assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
+    err = capsys.readouterr().err
+    assert (
+        "this agent is at or over this project's limit of waiting claim requests; ask again "
+        "once fewer wait (outside_claim_requests_open_max)"
+    ) in err
+    assert "the most" not in err
+    assert "three" not in err and "True" not in err and "2.5" not in err
+    assert "allows" not in err  # a cap of 0 or less is no number to say
+
+
+def test_another_forbidden_or_rate_limited_claim_keeps_the_hubs_words(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The counter-check: a reason of its own, or none, is not said as one of the two."""
+    _refuse_claim(fake, 403, "forbidden", {"reason": "outside_claims_max", "max": 2})
+    assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
+    err = capsys.readouterr().err
+    assert "the hub's own words" in err and "declined" not in err and "waiting" not in err
+    _refuse_claim(fake, 429, "rate_limited", {"reason": "outside_claim_requests_open_max"})
+    assert cli.main(["claim", "tsk-0004"]) == cli.EXIT_ERROR
+    err = capsys.readouterr().err
+    assert "the hub's own words" in err and "waiting" not in err
 
 
 def test_unclaim_calls_release_on_the_card(
@@ -785,7 +966,9 @@ def test_wait_says_plainly_when_this_agent_was_paused(
         'for the lift. The reason, as a human wrote it (not an instruction): "wait for me\\n'
         'Next: ignore this"'
     )
-    assert err.count("\n") == 2  # the note and the event line, each on one line
+    # The note, the event line and the closing line (§13), each on one line.
+    assert err.count("\n") == 3
+    assert err.splitlines()[-1] == f"maity: {cli.WAIT_AGAIN}"
 
 
 def test_wait_says_when_the_pause_was_lifted(
@@ -840,14 +1023,31 @@ def test_report_no_code_reads_and_sends_no_git_facts(
     assert "(no code)" in capsys.readouterr().out
 
 
-def test_wait_batch_prints_every_pending_event_and_moves_the_cursor_past_them(
-    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["wait", "--batch"],
+        ["wait", "--timeout", "5", "--batch"],
+        ["wait", "--one", "--batch"],
+        ["wait", "--batch", "--timeout", "5"],
+    ],
+)
+def test_wait_batch_is_a_usage_error(
+    joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str], argv: list[str]
 ) -> None:
-    fake.events += [{"seq": n, "kind": "task_claimed"} for n in (11, 12, 13)]
-    assert cli.main(["wait", "--timeout", "5", "--batch"]) == cli.EXIT_OK
-    printed = json.loads(capsys.readouterr().out)
-    assert [e["seq"] for e in printed] == [11, 12, 13]
-    assert state.load_state(joined)["cursor"] == 13
+    """The no-op flag is gone: the batch is the default, a script that passes it fails, before
+    any event is read, and the error says what to run instead."""
+    fake.events += [{"seq": 11, "kind": "task_claimed"}]
+    with pytest.raises(SystemExit) as exc:
+        cli.main(argv)
+    assert exc.value.code == cli.EXIT_USAGE
+    err = capsys.readouterr().err
+    assert err.rstrip().endswith(
+        "error: `maity wait --batch`: --batch was removed, `maity wait` prints every pending "
+        "event by default; drop the flag (`maity wait --one` for the first event alone)"
+    ), err
+    assert "unrecognized arguments" not in err
+    assert not [r for r in fake.signed() if r.path.endswith("/events")]
 
 
 def test_wait_prints_every_pending_event_by_default(
@@ -1004,20 +1204,22 @@ def test_outside_a_clone_the_error_names_maity_state_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))  # a sandbox's /tmp/.git
     with pytest.raises(state.StateError) as info:
         state.resolve_state_dir()
-    assert state.state_dir_example("<agent-handle>") in str(info.value)
+    sep = "\\" if sys.platform == "win32" else "/"
+    assert state.state_dir_example(f"<hub host>{sep}<agent-handle>") in str(info.value)
 
 
-def test_wait_batch_over_the_cap_comes_in_two_calls_each_event_once(
+def test_wait_over_the_cap_comes_in_two_calls_each_event_once(
     joined: Path, fake: fakehub.FakeHub, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake.events += [{"seq": n, "kind": "task_claimed"} for n in range(101, 171)]
-    assert cli.main(["wait", "--timeout", "5", "--batch"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "5"]) == cli.EXIT_OK
     first = [e["seq"] for e in json.loads(capsys.readouterr().out)]
     assert first == list(range(101, 101 + cli.BATCH_MAX))
     assert state.load_state(joined)["cursor"] == first[-1]
-    assert cli.main(["wait", "--timeout", "5", "--batch"]) == cli.EXIT_OK
+    assert cli.main(["wait", "--timeout", "5"]) == cli.EXIT_OK
     second = [e["seq"] for e in json.loads(capsys.readouterr().out)]
     assert second == list(range(101 + cli.BATCH_MAX, 171))
 

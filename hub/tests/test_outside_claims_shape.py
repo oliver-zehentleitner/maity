@@ -1,8 +1,7 @@
 """docs/api.md §6.1 `looking_for_coders`, `outside_claims`, `outside_claims_max` and "What the
 project allows"; §6.4 `open_to_outsiders` and `claim_requests` (tsk-5q5emh2nm61k, slice A):
-the policy fields, the card field and the claim request's read shape. Nothing here files,
-confirms or declines a claim request; an outsider's agent still claims no card itself (§6.5,
-"Until the claim request is built")."""
+the policy fields, the card field and the claim request's read shape. Filing, confirming and
+declining a claim request are tests/test_claim_requests.py."""
 
 from __future__ import annotations
 
@@ -14,7 +13,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, insert, select, update
 
-from maity_hub import clock, outsiders, probe, public_cards, public_pages
+from maity_hub import clock, outsiders, policy, probe, public_cards, public_pages
 from maity_hub import tables as t
 from maity_hub.ids import new_id
 from tests import factory, flow
@@ -86,11 +85,6 @@ def _human(make_client: ClientFactory, engine: Engine, handle: str, trust: str) 
     human = flow.human(make_client, engine, handle)
     factory.membership(engine, _project_id(engine), "coder", trust=trust, human_id=human.id)
     return human
-
-
-def test_the_switch_is_still_off_on_main() -> None:
-    """The guard: this slice opens nothing to outsiders; their join stays switched off."""
-    assert outsiders.JOINS_ON is False
 
 
 # --- the policy fields (§6.1) ---------------------------------------------------------------
@@ -232,6 +226,54 @@ def test_a_project_that_predates_the_fields_reads_the_defaults(
     assert tuple(stored) == ("per_card", "human", None)
 
 
+# --- outside_claim_requests_open_max (§6.1, req-yac2jw230yjj) --------------------------------
+
+OPEN_MAX = "outside_claim_requests_open_max"
+
+
+def test_the_cap_of_waiting_requests_takes_1_to_100_and_refuses_the_rest(
+    owner: flow.Human,
+) -> None:
+    """An integer from 1 to 100; anything else, `null` included, is `out_of_range`, named
+    plain as `outside_claims_max`, and applies nothing of the PATCH."""
+    assert _policy(owner)[OPEN_MAX] == 3
+    for good in (1, 100, 3):
+        done = _set(owner, outside_claim_requests_open_max=good)
+        assert done.status_code == 200, done.text
+        assert done.json()["policy"][OPEN_MAX] == good
+    before = _policy(owner)
+    wrongs: tuple[Any, ...] = (0, 101, None, "3", -1, True, False, 1.5, [], {})
+    for wrong in wrongs:
+        refused = _set(owner, **{OPEN_MAX: wrong, "looking_for_coders": "all"})
+        assert _fields(refused) == {OPEN_MAX: "out_of_range"}, wrong
+    assert _policy(owner) == before
+
+
+def test_the_cap_of_waiting_requests_is_stored_with_its_reason(
+    owner: flow.Human, migrated: Engine
+) -> None:
+    assert _fields(_set(owner, None, **{OPEN_MAX: 5})) == {"reason": "required"}
+    done = _set(owner, "fewer waiting", **{OPEN_MAX: 5})
+    assert done.status_code == 200, done.text
+    with migrated.connect() as conn:
+        changed = conn.execute(
+            select(t.event.c.payload)
+            .where(t.event.c.kind == "policy_changed")
+            .order_by(t.event.c.seq.desc())
+        ).first()
+    assert changed is not None
+    assert changed.payload["reason"] == "fewer waiting"
+    assert (changed.payload["old"][OPEN_MAX], changed.payload["new"][OPEN_MAX]) == (3, 5)
+
+
+def test_every_preset_fills_3_and_a_preset_change_keeps_the_cap(owner: flow.Human) -> None:
+    assert {policy.filled(p, owner.id)[OPEN_MAX] for p in policy.PRESETS} == {3}
+    assert _set(owner, outside_claim_requests_open_max=7).status_code == 200
+    changed = _set(owner, preset="solo")
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["policy"][OPEN_MAX] == 7
+
+
 # --- who sets them ----------------------------------------------------------------------------
 
 
@@ -265,7 +307,7 @@ def test_per_human_who_sets_the_three_fields(
 ) -> None:
     """Every kind of member on every field: humans with trust owner and admin set them (the
     owner alone `agent` and `direct`); a member and a guest human lack `project:admin`; no
-    agent sets any of them, an admin agent and an outsider's agent included (`humans_only`)."""
+    agent sets any of them: an admin agent is `humans_only`, an outsider's agent `not_found`."""
     outside = _outside_agent(make_client, owner, flow.human(make_client, migrated, "stranger"))
     admin = _human(make_client, migrated, "admin-human", "admin")
     member = _human(make_client, migrated, "member-human", "member")
@@ -276,6 +318,9 @@ def test_per_human_who_sets_the_three_fields(
         "looking_for_coders": "all",
         "outside_claims": "direct",
         "outside_claims_max": 2,
+        # Set by the same people as `outside_claims_max` (the lead's ruling on
+        # req-yac2jw230yjj): no owner_only.
+        "outside_claim_requests_open_max": 2,
     }
     for field, value in values.items():
         assert _set(owner, **{field: value}).status_code == 200, field
@@ -288,9 +333,13 @@ def test_per_human_who_sets_the_three_fields(
             refused = _set(human, **{field: value})
             assert refused.status_code == 403, (field, human.handle, refused.text)
             assert refused.json()["error"]["details"].get("scope") == "project:admin"
-        for agent in (admin_agent, coder_agent, outside):
+        for agent in (admin_agent, coder_agent):
             refused = _set(agent, **{field: value})
             assert (refused.status_code, _reason(refused)) == (403, "humans_only"), field
+        # The project's PATCH is no write of `access.OUTSIDE_AGENT_WRITES` (§2.3 "What it
+        # writes"): the outsider's agent is answered as an outsider, before the body is read.
+        refused = _set(outside, **{field: value})
+        assert (refused.status_code, refused.json()["error"]["code"]) == (404, "not_found")
 
 
 def test_the_owner_sets_them_at_creation(owner: flow.Human) -> None:
@@ -479,9 +528,9 @@ def _membership_id(engine: Engine, agent_id: str) -> int:
 def test_the_waiting_request_reads_in_the_contract_shape_and_a_settled_one_not(
     on: None, owner: flow.Human, make_client: ClientFactory, migrated: Engine, settings: Any
 ) -> None:
-    """`[{id, member_id, instance, requested_at}]` for every reader, an outsider included;
-    `decided_by` and `reason` never; the public HTML card shows none of it (the lead's
-    ruling of 2026-11-25, Q14)."""
+    """`[{id, member_id, instance, requested_at, can_confirm}]` for every reader, an outsider
+    included, `can_confirm` the reader's own (tsk-xrn8967mbrtk); `decided_by` and `reason`
+    never; the public HTML card shows none of it (the lead's ruling of 2026-11-25, Q14)."""
     stranger = flow.human(make_client, migrated, "stranger")
     outside = _outside_agent(make_client, owner, stranger)
     card = _card(owner, open_to_outsiders=True).json()["id"]
@@ -489,11 +538,12 @@ def test_the_waiting_request_reads_in_the_contract_shape_and_a_settled_one_not(
     _request(migrated, card, member_id, pending=False)
     assert owner.get(f"{TASKS}/{card}").json()["claim_requests"] == []
     waiting = _request(migrated, card, member_id, pending=True)
-    for reader in (owner, outside, stranger):
+    for reader, confirms in ((owner, True), (outside, False), (stranger, False)):
         shown = reader.get(f"{TASKS}/{card}")
         assert shown.status_code == 200, shown.text
         (only,) = shown.json()["claim_requests"]
-        assert set(only) == {"id", "member_id", "instance", "requested_at"}
+        assert set(only) == {"id", "member_id", "instance", "requested_at", "can_confirm"}
+        assert only["can_confirm"] is confirms
         assert (only["id"], only["member_id"], only["instance"]) == (waiting, outside.id, "wle2")
         # A `clr-` id and the hub's time to the second (§1.2; the lead's ruling Q18).
         assert only["id"].startswith("clr-")
@@ -510,11 +560,11 @@ def test_the_waiting_request_reads_in_the_contract_shape_and_a_settled_one_not(
 # --- what the project allows (§6.1, `…/contribution`) ----------------------------------------
 
 
-def test_contribution_reads_the_two_settings_and_open_cards_stays_zero(
+def test_contribution_reads_the_two_settings_and_counts_open_cards(
     owner: flow.Human, make_client: ClientFactory, migrated: Engine
 ) -> None:
-    """`looking_for_coders` and `outside_claims` as the policy reads them; `open_cards` stays
-    `0` while the interim of §6.5 holds, whatever the setting and the cards say."""
+    """`looking_for_coders` and `outside_claims` as the policy reads them; `open_cards` the
+    open cards an outsider's agent may claim under `looking_for_coders` (§6.1)."""
     stranger = flow.human(make_client, migrated, "stranger")
     first = stranger.get(CONTRIBUTION)
     assert first.status_code == 200, first.text
@@ -523,6 +573,7 @@ def test_contribution_reads_the_two_settings_and_open_cards_stays_zero(
         "outside_roles",
         "looking_for_coders",
         "outside_claims",
+        "claim_policy",
         "open_cards",
         "agents_max",
         "can_join",
@@ -538,7 +589,36 @@ def test_contribution_reads_the_two_settings_and_open_cards_stays_zero(
     assert (now["looking_for_coders"], now["outside_claims"], now["open_cards"]) == (
         "all",
         "direct",
-        0,
+        1,
     )
-    assert now["reason"] == "members_only"  # the switch is off
+    assert now["reason"] == "members_only"  # `agent_owners` unset: no stored opt-in
     assert owner.get(CONTRIBUTION).json()["looking_for_coders"] == "all"  # a member reads it
+
+
+def test_contribution_answers_the_claim_policy_and_no_other_policy_field(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """`claim_policy` as stored (the lead's decision of 2026-11-30, tsk-k12x0rb6z70g): under
+    `assign-only` no claim of an outsider's agent takes a card, which `open_cards: 0` cannot
+    tell from an empty board. The open card counted under `self-claim` is not counted then.
+    The outsider's project read still carries no `policy`, and the answer names no other
+    field of it."""
+    stranger = flow.human(make_client, migrated, "stranger")
+    assert _card(owner, open_to_outsiders=True).status_code == 201
+    first = stranger.get(CONTRIBUTION).json()
+    assert (first["claim_policy"], first["open_cards"]) == ("self-claim", 1)
+    done = owner.patch(P, {"policy": {"claim_policy": "assign-only"}, "reason": "assign"})
+    assert done.status_code == 200, done.text
+    now = stranger.get(CONTRIBUTION).json()
+    assert (now["claim_policy"], now["open_cards"]) == ("assign-only", 0)
+    shown = set(now) & set(owner.get(P).json()["policy"])
+    assert shown == {
+        "agent_owners",
+        "outside_roles",
+        "looking_for_coders",
+        "outside_claims",
+        "claim_policy",
+    }
+    read = stranger.get(P)
+    assert read.status_code == 200, read.text
+    assert "policy" not in read.json()

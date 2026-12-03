@@ -4,6 +4,7 @@ once it is done."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from typing import Any
 
@@ -182,7 +183,11 @@ def test_the_editor_of_anothers_note_is_named_whatever_their_profile_and_a_hold_
     resolved = world.owner.post(f"/admin/reports/{made.json()['id']}/resolve", {"action": "hide"})
     assert resolved.status_code == 200, resolved.text
     assert data(world, card_id).json()["data"]["notes"][0]["edited"]["by"] == "member"
-    assert f'<a href="/{handle}">' not in (page(world, card_id) or "")
+    # Not named as a person anywhere on the page. The crumb `owner / project` is no naming of
+    # the editor: it links the namespace's owner, whose handle is its text and the project's
+    # address whatever the profile says (tsk-d0ktrdakakhp, hub/context/public-pages.md).
+    shown = re.sub(r'<p class="crumb">.*?</p>', "", page(world, card_id) or "")
+    assert f'<a href="/{handle}">' not in shown
 
 
 def test_a_security_card_has_a_page_only_once_it_is_done(world: World) -> None:
@@ -322,9 +327,11 @@ def test_a_card_held_in_review_or_blocked_loses_its_holder_when_they_go(
     make_client: ClientFactory, world: World, way: str
 ) -> None:
     """A removal or an isolation gives the member's cards back before its event, which then
-    no longer finds them by their holder; a card in `review` or `blocked` keeps its status, so
-    no card event renders it either. Its page is touched with the release (`tell_released`)
-    and names no holder after it (fp3y on #1700)."""
+    no longer finds them by their holder; a card in `review` keeps its status, so no card
+    event renders it either. Its page is touched with the release (`tell_released`) and names
+    no holder after it (fp3y on #1700). A `blocked` card goes to the status it had before the
+    block, `open` here (set directly, so nothing was remembered), and its event renders it
+    (tsk-swb2jdknx6ev)."""
     agent = flow.agent(pages(make_client), world.owner, role="coder")
     handle = agent.get("/me").json()["member"]["handle"]
     held = {}
@@ -343,9 +350,10 @@ def test_a_card_held_in_review_or_blocked_loses_its_holder_when_they_go(
         else world.owner.post(f"{path}/isolate", {"reason": "it broke main"})
     )
     assert gone.status_code == 200, gone.text
+    after = {"review": "review", "blocked": "open"}
     for status, card_id in held.items():
         shown = data(world, card_id).json()["data"]
-        assert shown["status"] == status and shown["holder"] is None, shown
+        assert shown["status"] == after[status] and shown["holder"] is None, shown
         assert f'/agents/{handle}">' not in (page(world, card_id) or "")
 
 

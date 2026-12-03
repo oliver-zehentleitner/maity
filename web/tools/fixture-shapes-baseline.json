@@ -95,6 +95,8 @@
   ".items[].action: the fixture leaves it out",
   ".items[].asked_by.avatar_url: the fixture leaves it out",
   ".items[].asked_by.instance: the fixture leaves it out",
+  ".items[].claim_notice: the fixture leaves it out",
+  ".items[].claim_request_id: the fixture leaves it out",
   ".items[].cover: the fixture leaves it out",
   ".items[].forwarding: the fixture leaves it out",
   ".items[].holder: the fixture leaves it out",
@@ -107,7 +109,6 @@
  "GET /projects/{project}/tasks": [
   ".items[].approvals: the fixture leaves it out",
   ".items[].assigned_instance: the fixture leaves it out",
-  ".items[].claim_requests: the fixture leaves it out",
   ".items[].cover: the fixture leaves it out",
   ".items[].imported_from: the fixture leaves it out",
   ".items[].jour_fixe: the fixture leaves it out",
@@ -137,7 +138,6 @@
  "GET /projects/{project}/tasks?status=all": [
   ".items[].approvals: the fixture leaves it out",
   ".items[].assigned_instance: the fixture leaves it out",
-  ".items[].claim_requests: the fixture leaves it out",
   ".items[].cover: the fixture leaves it out",
   ".items[].imported_from: the fixture leaves it out",
   ".items[].jour_fixe: the fixture leaves it out",
@@ -152,6 +152,8 @@
   ".items[].action: the fixture leaves it out",
   ".items[].asked_by.avatar_url: the fixture leaves it out",
   ".items[].asked_by.instance: the fixture leaves it out",
+  ".items[].claim_notice: the fixture leaves it out",
+  ".items[].claim_request_id: the fixture leaves it out",
   ".items[].cover: the fixture leaves it out",
   ".items[].forwarding: the fixture leaves it out",
   ".items[].holder: the fixture leaves it out",
@@ -160,6 +162,10 @@
   ".items[].org: the fixture leaves it out",
   ".items[].placement: the fixture leaves it out",
   ".items[].takeover_id: the fixture leaves it out"
+ ],
+ "PATCH /projects/{foreign_project}/members/{foreign}": [
+  ".claim_notice: the fixture leaves it out",
+  ".claim_request_id: the fixture leaves it out"
  ],
  "PATCH /projects/{project}/members/{agent}": [
   ".aliases: the fixture leaves it out",
@@ -180,6 +186,10 @@
   ".role_base: the fixture leaves it out",
   ".takes_over: the fixture leaves it out",
   ".team: the fixture leaves it out"
+ ],
+ "POST /projects/{foreign_project}/members/{mine}/bridges": [
+  ".claim_notice: the fixture leaves it out",
+  ".claim_request_id: the fixture leaves it out"
  ],
  "POST /projects/{project}/conversations/{agent}/messages": [
   ".from_instance: the fixture leaves it out",

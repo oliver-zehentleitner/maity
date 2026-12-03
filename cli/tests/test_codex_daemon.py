@@ -12,12 +12,15 @@ import sys
 import time
 import types
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from maity_runner import capabilities, codexd, config, supervisor, workspace
+from maity_runner.asuser import AsUser
 from test_supervisor import (
+    HEALTH,
     SESSION,
     Clock,
     FakeTmux,
@@ -29,8 +32,7 @@ from test_supervisor import (
     started,
 )
 
-from maity.runner import capabilities, codexd, config, supervisor, workspace
-from maity.runner.asuser import AsUser
+from maity.runner import codexd as agents_codexd
 
 
 def fake_codex(path: Path, calls: Path, stop_exit: int = 0) -> None:
@@ -109,6 +111,129 @@ def test_a_codex_start_stops_the_daemon_left_in_its_codex_home(world: Any, tmp_p
     assert not any("`codex app-server daemon stop`" in line for line in logs), logs
 
 
+def test_a_start_in_the_holder_also_stops_the_daemon_left_in_the_former_layouts_home(
+    world: Any, tmp_path: Path
+) -> None:
+    """A placement that started in the former per-project layout and moved into the holder left
+    that home's daemon running, since only a close stopped it there (tsk-51ee14fexd7f). The
+    first start in the holder stops it too, before the session starts; later starts in the
+    same runner process do not ask again (a daemon there dates from before the move)."""
+    sup, backend, _, _, logs = world
+    cfg_root = workspaces(sup)
+    old = cfg_root / "maity" / ".scratch" / "plc-0003" / "codex-home"
+    old.mkdir(parents=True)
+    started(world)
+    restart(world)
+    home = codex_home(sup)
+    calls = (tmp_path / "calls.log").read_text().splitlines()
+    assert calls == [
+        f"app-server daemon stop|{old}",  # the first start: its own home is not there yet
+        f"launch|{home}",
+        f"app-server daemon stop|{home}",  # the restart: its own home only
+        f"launch|{home}",
+    ]
+    assert logs.count("plc-0003: no codex-home yet, so no Codex app-server daemon to stop") == 1
+
+
+def test_the_former_home_check_is_asked_again_by_the_next_runner_process(
+    world: Any, tmp_path: Path
+) -> None:
+    """The once-per-process mark is not part of the saved records (A3094): a runner that saved
+    after its first start and comes back over the same state asks again, so a check that found
+    nothing, failed or was skipped is retried after a restart of the runner."""
+    sup, backend, reports, clock, logs = world
+    started(world)  # the former home is not there yet: asked, nothing stopped
+    assert any(k[:2] == ("plc-0003", "local") for k in sup.former_codexd_checked)
+    sup.save()
+    old = workspaces(sup) / "maity" / ".scratch" / "plc-0003" / "codex-home"
+    old.mkdir(parents=True)
+    again = supervisor.Supervisor(
+        sup.cfg, backend, reports, logs.append, sup.probes, now=clock, rand=lambda: 0.5
+    )
+    again.load()
+    assert again.former_codexd_checked == set()
+    backend.exit(SESSION, 0)
+    again.update([placement(mode="interactive", harness="codex", health=HEALTH)])
+    again.tick()
+    clock.now += 600
+    settle(again)
+    assert SESSION in backend.live and len(backend.started) == 2, again.records
+    home = codex_home(sup)
+    calls = (tmp_path / "calls.log").read_text().splitlines()
+    assert calls[-3:] == [
+        f"app-server daemon stop|{home}",
+        f"app-server daemon stop|{old}",
+        f"launch|{home}",
+    ]
+
+
+def test_a_former_layout_home_behind_a_link_is_not_stopped_and_says_which_home(
+    world: Any, tmp_path: Path
+) -> None:
+    """The former path goes through the same checks as the holder's: a link there is refused
+    and nothing is stopped. Its line names the former-layout home (A3095)."""
+    sup, backend, _, _, logs = world
+    elsewhere = tmp_path / "elsewhere" / "codex-home"
+    elsewhere.mkdir(parents=True)
+    place = workspaces(sup) / "maity" / ".scratch" / "plc-0003"
+    place.mkdir(parents=True)
+    (place / "codex-home").symlink_to(elsewhere)
+    started(world)
+    home = codex_home(sup)
+    assert (tmp_path / "calls.log").read_text().splitlines() == [f"launch|{home}"]
+    said = [line for line in logs if "is a link" in line]
+    assert said and all(line.startswith("plc-0003: former-layout home: ") for line in said), logs
+
+
+def test_a_placements_former_home_mark_goes_with_its_record(world: Any) -> None:
+    """Once the placement is gone from the hub's wanted list and its record is dropped, its
+    marks go too, so the set does not grow with every placement a runner ever ran."""
+    sup, backend, *_ = world
+    started(world)
+    assert any(k[0] == "plc-0003" for k in sup.former_codexd_checked)
+    backend.kill(SESSION)
+    sup.update([])
+    sup.tick()
+    assert "plc-0003" not in sup.records
+    assert not any(k[0] == "plc-0003" for k in sup.former_codexd_checked)
+
+
+def test_a_placement_moved_to_another_target_has_that_targets_former_home_stopped(
+    world: Any, tmp_path: Path
+) -> None:
+    """The mark is per target and workspaces root (A3095): a placement whose former home was
+    checked on target A and that then starts on target B has B's former home stopped too, and
+    a second start on either asks nothing again in this process."""
+    sup, *_ = world
+    a = sup.targets["local"]
+    b = replace(a, name="other-host", workspaces=tmp_path / "ws-b")
+    p = placement(harness="codex")
+    codex = sup.cfg.harnesses["codex"]
+    homes = {}
+    for target in (a, b):
+        held = workspace.scratch_of(target.workspaces, "maity", "plc-0003", target.host)
+        old = workspace.scratch_of(target.workspaces, "maity", "plc-0003", target.host,
+                                   former=True)  # fmt: skip
+        (old / "codex-home").mkdir(parents=True)
+        homes[target.name] = (held, old / "codex-home")
+    for target in (a, b, a, b):
+        sup._stop_former_codex_daemon(p, codex, target, homes[target.name][0], None)
+    calls = (tmp_path / "calls.log").read_text().splitlines()
+    assert calls == [
+        f"app-server daemon stop|{homes['local'][1]}",
+        f"app-server daemon stop|{homes['other-host'][1]}",
+    ]
+
+
+def test_a_former_layout_home_that_is_not_there_says_nothing(world: Any, tmp_path: Path) -> None:
+    """Usually the former home is gone: no stop, and no line for it."""
+    sup, _, _, _, logs = world
+    started(world)
+    home = codex_home(sup)
+    assert (tmp_path / "calls.log").read_text().splitlines() == [f"launch|{home}"]
+    assert logs.count("plc-0003: no codex-home yet, so no Codex app-server daemon to stop") == 1
+
+
 def test_a_failing_daemon_stop_does_not_refuse_the_start(world: Any, tmp_path: Path) -> None:
     sup, backend, reports, _, logs = world
     fake_codex(tmp_path / "codex", tmp_path / "calls.log", stop_exit=1)
@@ -146,6 +271,14 @@ def test_a_stop_with_a_binary_outside_the_tests_tmp_dir_fails_the_test(
         codexd.stop_argv("/usr/bin/codex", tmp_path / "h", tmp_path, "/usr/bin")
     assert codex_guard == ["/usr/bin/codex"]
     codex_guard.clear()
+
+
+def test_no_test_sees_the_shells_codex_home() -> None:
+    """Review A1823 of #2054: run from inside a Codex placement, the tests read that
+    placement's Codex home through CODEX_HOME. conftest's `_isolate` drops it, and HOME (which
+    every other harness home hangs from) is the test's own."""
+    assert "CODEX_HOME" not in os.environ
+    assert Path(os.environ["HOME"]).name == "isolated-home"
 
 
 def test_a_slow_home_check_is_bounded_and_does_not_refuse_the_start(
@@ -851,13 +984,13 @@ def test_the_agents_side_command_prints_one_token_and_refuses_other_arguments(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     home = tmp_path / "h"
-    assert codexd.main(["end-updater", str(tmp_path), str(home)]) == 0
+    assert agents_codexd.main(["end-updater", str(tmp_path), str(home)]) == 0
     assert capsys.readouterr().out == "absent\n"
     for bad in (["end-updater", str(home)], ["end-updater", "rel", str(home)],
                 ["end-updater", str(tmp_path), "rel"], ["stop", str(tmp_path), str(home)],
                 ["end-updater", str(tmp_path), str(home), "x"],
                 ["end-updater", str(tmp_path), str(home), "99"]):  # fmt: skip
-        assert codexd.main(bad) == 2, bad
+        assert agents_codexd.main(bad) == 2, bad
 
 
 @pytest.mark.parametrize(("timeout", "wait"), [(5.0, "3"), (2.5, "1.5"), (1.0, "0"), (0.4, "0")])

@@ -138,17 +138,23 @@ def test_a_read_mark_moving_still_derives(
     make_client: ClientFactory, owner: flow.Human, derives: list[int]
 ) -> None:
     """Only a move of the heads alone is looked at: a read mark (here the human reading a chat)
-    is a stamp part the look leaves to the full derivation."""
+    is a stamp part the look leaves to the full derivation. That pass finds the chat's unread
+    gone, and a held call answers counts that changed with no item at once (§18.2,
+    tsk-ndmybdb2eeq7), not at its deadline."""
     one = flow.agent(make_client, owner)
     one.post(f"{PROJECT}/conversations/{one.id}/messages", {"body": "older"})
-    seen = bell(owner, limit=0)["next_after"]
+    head = bell(owner, limit=0)
+    seen = head["next_after"]
+    assert head["counts"]["chat"] == 1
 
     def read() -> None:
         assert owner.post("/me/notifications/read", {"up_to": seen}).status_code == 200
         time.sleep(1.2)
 
-    _, derived, _ = _while_held(owner, derives, read, wait=3)
-    assert derived >= 2, derived  # the pass after the mark, then the deadline
+    answers, derived, took = _while_held(owner, derives, read, wait=3)
+    assert derived >= 1, derived  # the pass after the mark
+    assert answers and answers[0]["items"] == [] and answers[0]["counts"]["chat"] == 0, answers
+    assert took < 2.8, took  # answered on the mark's pass, not at the deadline
 
 
 def _at_once(answers: list[Any], took: float, kind: str) -> None:

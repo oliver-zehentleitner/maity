@@ -17,12 +17,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import insert, select
 
 from maity_hub import tables as t
 from maity_hub.access import membership
 from maity_hub.auth.caller import Caller
 from maity_hub.events import transaction
+from maity_hub.ids import new_id
 from maity_hub.routes.requests import file_personal
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -215,6 +216,9 @@ def _seed(make_client: ClientFactory, migrated: Any) -> tuple[flow.Human, dict[s
         )
     )
     project_id = _ok(owner.get(base))["id"]
+    foreign = _foreign_agent(migrated, project_id, make_client)
+    asked = _ok(owner.post(f"{base}/tasks", {"title": "Asked"}))
+    _waiting_claim(migrated, project_id, asked["id"], foreign)
     ids = {
         "project": "maintainer/maity",
         "agent": agent.id,
@@ -223,7 +227,7 @@ def _seed(make_client: ClientFactory, migrated: Any) -> tuple[flow.Human, dict[s
         "runner": runner.id,
         "foreign_project": "maintainer/maity",
         "mine": other.id,
-        "foreign": _foreign_agent(migrated, project_id, make_client),
+        "foreign": foreign,
     }
     return owner, ids
 
@@ -233,6 +237,33 @@ def _foreign_agent(engine: Any, project_id: str, make_client: ClientFactory) -> 
     bridge to it wait for that human's consent (§6.2, §2.3), the hub answering 202."""
     friend = flow.human(make_client, engine, "neighbour")
     return factory.agent(engine, project_id, friend.id).agent_id
+
+
+def _waiting_claim(engine: Any, project_id: str, card_id: str, agent_id: str) -> None:
+    """A claim request of another human's agent waiting on `card_id`, which the owner
+    confirms (§6.5), so the card's `claim_requests` and both lists of what waits for a
+    confirmer carry an item (web/tools/fixture_answers.js seeds the fixture's alike)."""
+    now = datetime.now(UTC).replace(microsecond=0)
+    with transaction(engine) as conn:
+        row = conn.execute(
+            select(t.membership.c.id, t.agent_profile.c.owner_id)
+            .join(t.agent_profile, t.agent_profile.c.id == t.membership.c.agent_id)
+            .where(t.membership.c.project_id == project_id, t.membership.c.agent_id == agent_id)
+        ).one()
+        conn.execute(
+            insert(t.claim_request).values(
+                id=new_id("claim_request"),
+                project_id=project_id,
+                task_id=card_id,
+                member_id=row.id,
+                instance="k2y8",
+                owner_id=row.owner_id,
+                status="pending",
+                pending=True,
+                requested_at=now - timedelta(minutes=5),
+                lapses_at=now + timedelta(hours=1),
+            )
+        )
 
 
 def _filled(value: Any, ids: dict[str, str]) -> Any:

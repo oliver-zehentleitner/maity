@@ -21,6 +21,7 @@ from maity_hub import (
     availability,
     bridges,
     ceilings,
+    claim_requests,
     clock,
     commitment,
     contract_text,
@@ -123,6 +124,8 @@ class PolicyIn(Strict):
     looking_for_coders: Any = None
     outside_claims: Any = None
     outside_claims_max: Any = None
+    # §6.1: an integer from 1 to 100, never null, checked in `_apply_policy` as the cap above.
+    outside_claim_requests_open_max: Any = None
 
 
 # Choices of the policy whose `null` in a body is `unknown` (§6.1 rows), checked atomically
@@ -518,6 +521,7 @@ def archive_by_moderation(conn: Connection, project_id: str, reason: str, actor:
         actor=actor,
     )
     placements.project_archived(conn, project_id, actor, None)
+    claim_requests.not_public(conn, lock_project(conn, project_id))  # §6.5, `not_public`
     public_pages.touch(conn, public_projects.KIND, project_id)  # an archived project has no page
 
 
@@ -676,9 +680,17 @@ def _apply_policy(
         if not policy.LEASE_MIN <= change.lease_seconds <= policy.LEASE_MAX:
             errors["policy.lease_seconds"] = "out_of_range"
         proposed["lease_seconds"] = change.lease_seconds
+    # The project's row, read once for the checks that need it: the ceilings and the roles
+    # of outsiders' agents.
+    needs_row = (change.max_placements, change.member_agents_max, change.outside_roles)
+    project = (
+        conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
+        if any(value is not None for value in needs_row)
+        else None
+    )
     ceiling_hit: list[int] = []
     if change.max_placements is not None:
-        _check_bound(conn, project_id, "max_placements", change.max_placements, errors, ceiling_hit)
+        _check_bound(conn, project, "max_placements", change.max_placements, errors, ceiling_hit)
         proposed["max_placements"] = change.max_placements
     if "keep_the_why" in change.model_fields_set and change.keep_the_why is None:
         # Only `required` or `optional` (§6.1): a null would clear the human's value.
@@ -696,14 +708,13 @@ def _apply_policy(
         errors["policy.keep_the_why"] = "no_memory_provider"
     if change.member_agents_max is not None:
         _check_bound(
-            conn, project_id, "member_agents_max", change.member_agents_max, errors, ceiling_hit
+            conn, project, "member_agents_max", change.member_agents_max, errors, ceiling_hit
         )
         proposed["member_agents_max"] = change.member_agents_max
     if change.outside_roles is not None:
         roles = list(dict.fromkeys(change.outside_roles))
-        found = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
         # The contract names the field plain here, not under `policy.` (§6.1, §6.2).
-        problem = agent_owners.role_errors(found, roles)
+        problem = agent_owners.role_errors(project, roles)
         if problem is not None:
             errors["outside_roles"] = problem
         proposed["outside_roles"] = roles
@@ -736,6 +747,19 @@ def _apply_policy(
             errors["outside_claims_max"] = "out_of_range"  # named plain, as own_approvals
         else:
             proposed["outside_claims_max"] = cap
+    if "outside_claim_requests_open_max" in change.model_fields_set:
+        waiting = change.outside_claim_requests_open_max
+        # An integer from 1 to 100, never null; a bool is no number (§6.1).
+        if (
+            isinstance(waiting, bool)
+            or not isinstance(waiting, int)
+            or not policy.OUTSIDE_CLAIM_REQUESTS_OPEN_MIN
+            <= waiting
+            <= policy.OUTSIDE_CLAIM_REQUESTS_OPEN_MAX
+        ):
+            errors["outside_claim_requests_open_max"] = "out_of_range"  # plain, as the cap above
+        else:
+            proposed["outside_claim_requests_open_max"] = waiting
     if change.on_runner_revoke == "keep" and instance_rule == "stop_floor":
         # The operator made stop a floor (§15.3, §16): no project keeps its agents.
         errors["policy.on_runner_revoke"] = "stop_floor"
@@ -765,19 +789,14 @@ def _apply_policy(
         proposed["coordinator_substitute"] = stand_in
     if errors:
         if ceiling_hit:  # §6.31: the ceiling in effect beside the field
-            raise ApiError(
-                400,
-                "invalid",
-                "the request does not validate",
-                {"fields": errors, "ceiling": ceiling_hit[0]},
-            )
+            raise ceilings.above_ceiling(errors, ceiling_hit[0])
         raise invalid(errors)
     return proposed
 
 
 def _check_bound(
     conn: Connection,
-    project_id: str,
+    project: Any,
     name: str,
     value: int,
     errors: dict[str, str],
@@ -788,7 +807,6 @@ def _check_bound(
     if not 0 <= value <= ceilings.BOUND:
         errors[f"policy.{name}"] = "out_of_range"
         return
-    project = conn.execute(select(t.project).where(t.project.c.id == project_id)).one()
     cap = ceilings.ceiling(conn, name, project)
     if value > cap.value:
         errors[f"policy.{name}"] = "above_ceiling"
@@ -1278,7 +1296,7 @@ def patch_project(
         actor = caller.actor(mine.id)
         # A rename first, so that every event below names the project by its new full name.
         renamed = "slug" in given and body.slug is not None
-        aliases = limits.aliases(conn, settings_of(request)) if renamed else 0
+        aliases = limits.bounded(conn, settings_of(request), limits.ALIASES) if renamed else 0
         if renamed and project_names.rename(conn, mine, str(body.slug), words, actor, aliases):
             project = _load(conn, project.id)
             mine = replace(mine, project=project)
@@ -1436,6 +1454,10 @@ def patch_project(
         roles_changed = (
             new_policy is not None
             and new_policy["outside_roles"] != policy.of(project)["outside_roles"]
+        )
+        # The public page says whether outsiders' agents are taken (§16.9 `outside_agents`).
+        opt_in_changed = (
+            new_policy is not None and new_policy["agent_owners"] != current["agent_owners"]
         )
         if roles_changed:
             assert new_policy is not None
@@ -1629,12 +1651,20 @@ def patch_project(
             # Every way the page stops being served may make the setting read `members`:
             # agents of owners who are none go (§6.2). The way back lifts nothing.
             agent_owners.reconcile(conn, project.id, actor)
+        if "public_page" in values or (state_changes and body.state == "archived"):
+            # No longer public for outsiders: their waiting claim requests are declined at
+            # once, in this transaction (§6.5, `not_public`).
+            claim_requests.not_public(conn, _load(conn, project.id))
         if (
             given & {"public_page", "public_about", "name", "slug", "state", "repository"}
             or "links" in values
         ):
             # What the page shows, or whether it exists, changed: at once (§16.9).
             public_pages.touch(conn, public_projects.KIND, project.id)
+        elif opt_in_changed:
+            # Only the project's own page shows `outside_agents`: its cards, views and the
+            # people it names are not taken off and rendered again for it (A2992 at #2319).
+            public_pages.touch(conn, public_projects.KIND, project.id, dependents=False)
         return idempotency.Outcome(
             200, "project", project.id, _view(conn, _load(conn, project.id), request)
         )
@@ -1670,7 +1700,7 @@ def transfer_project(
         project_names.authority(conn, mine)
         second_factor.require_step_up(conn, settings_of(request), caller)  # §2.8.4
         limit = limits.of(conn, settings_of(request), "max_projects_per_owner")
-        aliases = limits.aliases(conn, settings_of(request))
+        aliases = limits.bounded(conn, settings_of(request), limits.ALIASES)
         request_id = project_names.transfer(conn, mine, caller, body.to, limit, aliases)
         if request_id is None:  # the move happened in the call: the project as it is now (§6.26)
             return idempotency.Outcome(
@@ -1774,6 +1804,7 @@ HUMANS_ONLY_POLICY = {
     "looking_for_coders",
     "outside_claims",
     "outside_claims_max",
+    "outside_claim_requests_open_max",
     "keep_the_why",  # whether the project requires Keep the Why (§6.23)
     "keep_the_why_defaults",
 }
@@ -1929,6 +1960,7 @@ def get_rules(slug: str, request: Request, caller: AnyCaller) -> Response:
             supervised=supervised,
             # An agent that serves others reads the bridge's guide here too (§2.3).
             bridging=bool(bridges.views(conn, [mine.id])[mine.id]["bridging_for"]),
+            base=mine.role_base,
         )
     return Response(
         text,

@@ -16,7 +16,7 @@ import fakehub
 import pytest
 from conftest import assert_private, fake_gh, fake_maity, git, posix
 
-from maity import cli, hub, pointer, proc, state
+from maity import cli, clonecheck, hub, pointer, proc, state
 
 COMMANDS = ("join", "resume", "wait", "report", "ask", "api", "help")
 
@@ -1001,6 +1001,26 @@ def test_the_refusal_shows_both_origins_alike(
     assert fake.seen == []  # nothing sent
 
 
+def test_hub_for_takes_the_stored_hub_refuses_a_placement_without_one_else_the_given(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`hub_for`'s three branches, on their own (review A2142 of #2121): a stored hub wins
+    when `--hub` has its origin and refuses another origin; a placement whose state names no
+    hub is refused; otherwise the given URL's base."""
+    stored = "https://hub.example:8443"
+    assert cli.hub_for(stored, "https://hub.example:8443/j/abc") == stored
+    with pytest.raises(cli.LocalRefusal, match="another origin"):
+        cli.hub_for(stored, "https://other.example")
+    monkeypatch.setenv(clonecheck.PLACEMENT_ENV, "plc-0003")
+    with pytest.raises(cli.LocalRefusal) as refused:
+        cli.hub_for(None, "https://hub.example/j/abc")
+    assert str(refused.value) == cli.PLACED_NO_HUB
+    monkeypatch.delenv(clonecheck.PLACEMENT_ENV)
+    assert cli.hub_for(None, "https://hub.example/j/abc") == hub.hub_base(
+        "https://hub.example/j/abc"
+    )
+
+
 @pytest.mark.parametrize(
     "url", ["https://@hub.example", "https://:@hub.example", "https://@hub.example/j/abc"]
 )
@@ -1461,7 +1481,7 @@ def test_a_supervisor_that_is_no_runner_is_refused(
 
 @pytest.mark.parametrize("write_pointer", [False, True])
 @pytest.mark.parametrize("no_resume", [False, True])
-def test_join_names_maity_as_the_work_channel_after_the_pointer(
+def test_join_names_maity_as_the_work_channel_once(
     clone: Path,
     fake: fakehub.FakeHub,
     capsys: pytest.CaptureFixture[str],
@@ -1477,11 +1497,17 @@ def test_join_names_maity_as_the_work_channel_after_the_pointer(
     out = capsys.readouterr()
     lines = out.err.splitlines()
     assert "pipx ensurepath" in lines[-1]  # the last line is about PATH (§3.2)
-    assert lines[-2] == pointer.PROJECT_CHANNEL
-    assert "main channel" in lines[-2]
-    assert all(command in lines[-2] for command in ["maity say", "maity ask", "maity report"])
+    # Printed once (tsk-g63bessexsgp): on its own when the block went into the file, as the
+    # block's last paragraph when the block is printed to be added by hand.
+    assert out.err.count(pointer.PROJECT_CHANNEL) == 1
+    assert out.err.count("main channel") == 1
+    channel = lines[-2] if write_pointer else lines[-3]
+    if not write_pointer:
+        assert lines[-2] == pointer.END
+    assert channel == pointer.PROJECT_CHANNEL
+    assert all(command in channel for command in ["maity say", "maity ask", "maity report"])
     # Once joined the human is reached through Maity alone, and the agent is told why.
-    assert pointer.HUMAN_CHANNEL in lines[-2]
+    assert pointer.HUMAN_CHANNEL in channel
     for words in [
         "only through Maity",
         "maity say human",
@@ -1495,7 +1521,7 @@ def test_join_names_maity_as_the_work_channel_after_the_pointer(
         assert "wrote the Maity pointer block" in out.err
         assert pointer.PROJECT_CHANNEL in (clone / "AGENTS.md").read_text()
     else:
-        assert out.err.index(pointer.END) < out.err.rindex(pointer.PROJECT_CHANNEL)
+        assert out.err.index(pointer.PROJECT_CHANNEL) < out.err.index(pointer.END)
         assert not (clone / "AGENTS.md").exists()
     assert fakehub.SECRET not in out.err + out.out
     assert fakehub.CODE not in out.err + out.out
@@ -1510,6 +1536,8 @@ def no_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     plain = tmp_path / "plain"
     plain.mkdir()
     monkeypatch.chdir(plain)
+    # A `.git` above the system's temporary directory (a sandbox's) must not make it a clone.
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
     monkeypatch.delenv("MAITY_STATE_DIR", raising=False)
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
@@ -1795,7 +1823,11 @@ def test_a_rescue_falls_back_to_a_temp_directory_when_the_home_refuses(
     err = capsys.readouterr().err
     (rescued,) = (no_clone.parent / "tmp").glob("maity-rescued-*")
     assert state.credential_path(rescued).read_bytes() == fakehub.CREDENTIAL.encode()
-    assert err.count("export MAITY_STATE_DIR=") == 1
+    # Named twice, after the join and in the closing `Next` line: both the rescue directory.
+    exports = [ln for ln in err.splitlines() if "export MAITY_STATE_DIR=" in ln]
+    assert len(exports) == 2
+    assert all(cli._state_dir_line(rescued) in ln for ln in exports)
+    assert exports[-1].startswith("Next, outside a clone:")
     assert fakehub.SECRET not in err
 
 

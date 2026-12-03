@@ -18,7 +18,7 @@ window.Maity = window.Maity || {};
   M.projectRunners.tab = async function (ctx, root) {
     const words = M.runnerWords;
     const status = M.statusLine();
-    // Full width in the Settings column, as the dashboard's lists are (web/context/views.md).
+    // Full width in the Settings column, as the dashboard's lists are (web/context/shell.md).
     const list = h("div", { class: "runners full-width" });
     const allow = h("div", { class: "allow-runner" });
     const projectName = ctx.project.name || ctx.slug;
@@ -112,7 +112,7 @@ window.Maity = window.Maity || {};
       clear(allow);
       append(allow, h("h3", null, M.t("prunners.allow.title")));
       if (!free.length) {
-        const pair = h("a", { href: "/runners" }, M.t("prunners.pair_link"));
+        const pair = h("a", { href: "/runners/pair" }, M.t("prunners.pair_link")); // the form open
         append(allow, h("p", { class: "muted" }, mine.some((r) => !r.removed_at && r.owner_id === ctx.me.id)
           ? M.tn("prunners.all_allowed", { pair }) : M.tn("prunners.none_yet", { pair })));
         return;

@@ -332,7 +332,8 @@ invitation = Table(
     _ref("request_id", "request.id"),
     Column("declined_at", UtcDateTime),  # the invitee's `no` (§3.4)
     Index("ix_invitation_project_id_created_at", "project_id", "created_at"),
-    # The cap per invitee and day, and the account's own invitations on its deletion.
+    # The count of a person's open invitations (by `invitee_id`), and the account's own
+    # invitations on its deletion.
     Index("ix_invitation_invitee_id_created_at", "invitee_id", "created_at"),
     **MYSQL_TABLE,
 )
@@ -705,6 +706,9 @@ project = Table(
     Column("looking_for_coders", String(16)),
     Column("outside_claims", String(16)),
     Column("outside_claims_max", Integer),
+    # How many claim requests one outsider's agent may have waiting in the project at once
+    # (§6.1, §6.5), 1 to 100; a project that predates it reads 3.
+    Column("outside_claim_requests_open_max", Integer, nullable=False, server_default="3"),
     Column("claim_policy", String(32), nullable=False),
     Column("done_authority", String(32), nullable=False),
     Column("contract_arbiter", String(ID + 8), nullable=False),  # member id or trust:admin
@@ -1649,6 +1653,12 @@ card = Table(
     # An outsider's agent may claim it under `policy.looking_for_coders: per_card` (§6.4);
     # never set by a caller with trust `outside`.
     Column("open_to_outsiders", Boolean, nullable=False, server_default=false()),
+    # The card's claim generation: raised by one, in SQL under the project lock, each time
+    # the card is reopened or reassigned (`claim_requests.reset`). A confirmer's decline of an
+    # outsider's claim request refuses that agent's next request on the card only while the
+    # generation is still the one its decline recorded (§6.5). An order of writes, not of
+    # times: the pods' clocks differ (A3025).
+    Column("claims_epoch", Integer, nullable=False, server_default="0"),
     # Releases: the version is unique per project; `release_in_flight` is
     # True on the one release card that is neither done nor cancelled and
     # NULL on every other card, so the unique constraint allows one per project.
@@ -1828,6 +1838,11 @@ request = Table(
     # The instance admin's request about a new abuse report (§16.8): the report it stands for,
     # whose resolution or expiry withdraws it; null for every other request.
     _ref("report_id", "abuse_report.id", index=True),
+    # An outsider's claim request (§6.5): the `clr-` id on the `decision` request its lapse
+    # files to `trust:admin`; the owner's notice carries `{claim_request_id, reason,
+    # decided_by}` as `claim_notice` instead. Hub only, null on every other request.
+    Column("claim_request_id", String(ID)),
+    Column("claim_notice", JSON_VALUE),
     Column("status", String(16), nullable=False),
     Column("answer", JSON_VALUE),
     _membership_ref("answered_by"),
@@ -2073,12 +2088,32 @@ claim_request = Table(
     Column("lapse_request_id", String(ID)),
     _membership_ref("decided_by"),
     Column("decided_at", UtcDateTime),
+    # A declined request: the card's `claims_epoch` when it was declined, read under the
+    # project lock that also serialises `claim_requests.reset` (§6.5). A confirmer's decline
+    # refuses the agent's next request while the card's epoch still equals it. Null on every
+    # other status.
+    Column("decided_epoch", Integer),
     UniqueConstraint("task_id", "pending", name="uq_claim_request_one_pending"),
     CheckConstraint("pending IS NOT FALSE", name="pending_true_or_null"),
     Index("ix_claim_request_project_status", "project_id", "status"),
     Index("ix_claim_request_member_status", "member_id", "status"),
     Index("ix_claim_request_owner_status", "owner_id", "status"),
     Index("ix_claim_request_status_lapses", "status", "lapses_at"),
+    **MYSQL_TABLE,
+)
+
+# A project's own settings for one outsider (§3.1, "The outsiders of a project"): the block
+# while `blocked_at` is set, and the outsider's own quota (`agents_max`, not built yet: always
+# null). One row per (project, human), kept once made; a lift clears the block's two columns.
+outsider_setting = Table(
+    "outsider_setting",
+    metadata,
+    _ref("project_id", "project.id", primary_key=True),
+    _ref("human_id", "human.id", primary_key=True),
+    Column("blocked_at", UtcDateTime),
+    _ref("blocked_by", "human.id"),
+    Column("agents_max", Integer),
+    Index("ix_outsider_setting_human", "human_id"),
     **MYSQL_TABLE,
 )
 

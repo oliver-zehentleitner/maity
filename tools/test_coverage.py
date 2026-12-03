@@ -49,6 +49,8 @@ FAKE_GH = textwrap.dedent("""\
     here = pathlib.Path(__file__).parent
     data = json.loads((here / "github.json").read_text())
     args = sys.argv[1:]
+    with open(here / "argv.txt", "a") as seen:
+        seen.write(" ".join(args) + "\\n")
     guard = data.get("escape_guard", False)
     if args == ["api", "--help"]:
         print("Flags:")
@@ -168,7 +170,9 @@ class CoverageTest(unittest.TestCase):
         gh.write_text(FAKE_GH)
         gh.chmod(0o755)
         self.env = {
-            **os.environ,
+            # Without the caller's GIT_DIR or GIT_COMMON_DIR (a runner's placement sets the
+            # latter): git here works on the test's own repositories.
+            **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
             "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_NOSYSTEM": "1",
@@ -698,6 +702,43 @@ class CoverageTest(unittest.TestCase):
         # The stand-in answers github.com only, so gh is called with origin's host and fails.
         got = self.run_check(data)
         self.assert_stops(got, "of acme/widgets on git.example.org failed")
+
+    def set_origin(self, url: str) -> None:
+        self.git("config", "remote.origin.url", url)
+        self.git("config", "--add", f"url.{self.origin}.insteadOf", url)
+
+    def test_origin_with_a_credential_is_read_and_the_token_shown_nowhere(self) -> None:
+        """tools/lib/origin.sh reads owner and repository from the URL; gh is called with them
+        (the stand-in refuses any other argument), never with the URL (tsk-wtypyywf2vv1)."""
+        head = self.pull_request({})
+        self.set_origin("https://user:tok3n@github.com/acme/widgets.git")
+        got = self.run_check(self.github(head, self.base))
+        self.assertEqual(got.returncode, 0, got.stdout + got.stderr)
+        self.assertNotIn("tok3n", got.stdout + got.stderr)
+        argv = (self.bin / "argv.txt").read_text()
+        self.assertIn("repos/acme/widgets/pulls/", argv)
+        self.assertNotIn("tok3n", argv)
+
+    def test_origin_without_exactly_owner_and_repository_stops_before_github(self) -> None:
+        """pr.sh's grammar for all three tools: more path segments, a query or a fragment are
+        refused, where the old copied parser read the last two parts. A refusal names the URL
+        without its userinfo. The whole table of URLs is tools/test_origin.py's."""
+        head = self.pull_request({"a.txt": lines("pr a")})
+        data = self.github(head, self.base)
+        for url, shown in {
+            "https://github.com/extra/acme/widgets": "https://github.com/extra/acme/widgets",
+            "https://github.com/acme/widgets?x=1": "https://github.com/acme/widgets?x=1",
+            "https://github.com/acme/widgets#x": "https://github.com/acme/widgets#x",
+            "https://u:tok3n@github.com/a/acme/widgets": "https://github.com/a/acme/widgets",
+            "FILE://localhost/srv/git/acme/widgets.git": "FILE://localhost/srv/git/acme/widgets.git",
+            "http://127.999.999.999:9/git/acme/widgets": "http://127.999.999.999:9/git/acme/widgets",
+        }.items():
+            with self.subTest(url=url):
+                self.set_origin(url)
+                got = self.run_check(data)
+                self.assert_stops(got, f"from origin's URL {shown}")
+                self.assertNotIn("tok3n", got.stdout + got.stderr)
+                self.assertEqual(self.calls(), [])
 
 
 if __name__ == "__main__":

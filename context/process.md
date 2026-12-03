@@ -219,7 +219,8 @@ the join smoke and the browser test also on `cli/`, the dashboard on
 `web/`, the CLI on `cli/`, the Helm chart on `deploy/`, the vendored
 Keep the Why views (`web-vendor`) on `web/vendor/` and
 `web/tools/vendor_ktw.py`. The changelog
-check always runs; a change to the workflow runs everything; a push to
+check always runs, and its job also holds the tools' own tests, shellcheck and `bash -n` on every
+tracked `*.sh` (process.md, the entry on shellcheck); a change to the workflow runs everything; a push to
 main runs everything. A new push to a pull request cancels its older run.
 `ci-ok` is the one check to require: green when every suite passed or
 was not needed.
@@ -365,8 +366,9 @@ workflow refuses to build unless the tag, `cli/pyproject.toml` and
 `__version__` name the same version, requires a green ci on the
 tagged commit (ea58fdd2-6e3f-45df-ae48-4ce6825cafde), builds
 and checks sdist and wheel, and uploads them from a job that proves its
-identity to PyPI with a short-lived token. Versions start as
-pre-releases (`0.1.0a1`) while Maity is before its beta.
+identity to PyPI with a short-lived token. Versions were pre-releases
+(`0.1.0a1`, …) up to 0.1.0; after 0.1.0 only final versions ship
+(3c7cf11d-3633-4476-9862-71440d25c437).
 
 **Reason:** agents on fresh machines could not install the CLI without
 the Git URL, and the maintainer wants agents on the official path so it
@@ -381,6 +383,62 @@ long-lived PyPI token out of the repository's secrets.
   that can leak; trusted publishing needs none.
 - Publishing on the hub's `v*` tags: CLI and hub do not release
   together.
+
+## After 0.1.0, the hub, the CLI and the runner package ship final versions only
+
+**Id:** 3c7cf11d-3633-4476-9862-71440d25c437
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the maintainer's decision, request req-ss41ca9bad8b, 2026-12-01
+**Revisit when:** a release needs a channel for testing before it is final, or the test system the decision announces is built
+**See:** process.md#the-cli-is-published-to-pypi-as-maity-from-a-cli-v-tag-through-trusted-publishing — 227cd75c-bfc7-4cd8-9ba8-cf877cd3bf21 — as of 2026-12-01
+**See:** https://github.com/oliver-zehentleitner/maity — 843b8d35-45c7-4b91-827f-7109f470ca54 — as of 2026-12-01
+**See:** https://github.com/oliver-zehentleitner/maity — 1555765c-85df-41a5-9929-2ee3479ce1fc — as of 2026-12-01
+
+Up to 0.1.0, the hub, the CLI and the runner package were released as
+pre-releases (`0.1.0a1`, `0.1.0a2`, …). From 0.1.0 on, every release of
+the three is a final version (0.1.1, 0.2.0, …): no `aN`, no betas, no
+release candidates. A plain pip or pipx install or upgrade therefore gets
+the newest release without `--pre`. This replaces the pre-release
+statements in 227cd75c (the CLI) and 843b8d35 (the hub); both entries
+stay active for the rest of what they decide.
+
+**Reason:** the decision itself is confirmed: the maintainer stated it
+in the request named under Source. The only further part stated is that
+a test system will come later. That pre-releases are therefore not
+needed as a testing channel is inferred from that statement, not
+stated; that inferred part is why the entry's Evidence is `inferred`.
+
+**Rejected alternative:** continuing `aN` pre-releases after 0.1.0, or
+switching to betas or release candidates. No reason beyond the decision
+was stated for rejecting them.
+
+## From 0.1.0, Maity is classified Beta, not Alpha and not Production/Stable
+
+**Id:** 8687720e-abdd-4645-befe-58cdf78a1c21
+**Type:** decision
+**Status:** active
+**Evidence:** unknown
+**Source:** the maintainer's decision, request req-e9d0cmsbr2ws, 2026-12-01
+**Revisit when:** a release is to be classified Production/Stable, or the released rules of `docs/api.md` §6.1 change
+**See:** process.md#after-010-the-hub-the-cli-and-the-runner-package-ship-final-versions-only — 3c7cf11d-3633-4476-9862-71440d25c437 — as of 2026-12-01
+
+From 0.1.0 on, Maity's stated maturity is beta: the `maity` and runner
+packages carry `Development Status :: 4 - Beta`, and the contract's
+passages that said "Maity is alpha" now say it is beta and a released
+project, under the released rules (`docs/api.md` §6.1, "Released";
+§1.6). Beta is the stated maturity, not a version form: the releases
+stay final versions with no `b` suffix, as 3c7cf11d decides.
+
+**Reason:** the decision itself is confirmed: the maintainer stated it
+in the request named under Source. No reason beyond it was given, so
+why beta rather than either neighbour is unknown; that unknown reason
+is why the entry's Evidence is `unknown`.
+
+**Rejected alternatives:** `Development Status :: 3 - Alpha`, the
+classifier up to 0.1.0, and `Development Status :: 5 -
+Production/Stable`. No reason was stated for rejecting either.
 
 ## The CLI's sdist and wheel are built from hashed, pinned tools in a job apart from the checks
 
@@ -439,8 +497,8 @@ pinned uv instead of a second tool.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-qcsd79map0yq (the maintainer's approval, 2026-11-09, after the v0.1.0a1 release run spent most of its time rerunning the hub suite; the MariaDB rule, the hand-run title and gating the image approved by the team lead); card tsk-5cah3a82dv63 (the 11.8 job beside the 11.4 suite, #2022); card tsk-07hb18s4j47f (from the reviews of #2022 and #2025: the reader, then the table of introducing commits, the lead's decision of 2026-11-20 after three review rounds); `tools/release_gate.py`, `.github/workflows/release-hub.yml`, `release-cli.yml`, `publish-image.yml`, `hub-mariadb.yml`
-**Revisit when:** ci stops running on every push to main, hub-mariadb comes back into the pull request gate, or GitHub's run list starts carrying a dispatch's inputs
+**Source:** card tsk-qcsd79map0yq (the maintainer's approval, 2026-11-09, after the v0.1.0a1 release run spent most of its time rerunning the hub suite; the MariaDB rule, the hand-run title and gating the image approved by the team lead); card tsk-5cah3a82dv63 (the 11.8 job beside the 11.4 suite, #2022); card tsk-07hb18s4j47f (from the reviews of #2022 and #2025: the reader, then the table of introducing commits, the lead's decision of 2026-11-20 after three review rounds); card tsk-jm1kgypy9rd7 (2026-12-01, the retry: at the v0.1.0 release the gate of publish-image run 46729852790 got `HTTP Error 502: Bad Gateway` at 20:12:05Z and ended, so `image` and `sign` were skipped; the lead counted two such 502s that night); `tools/release_gate.py`, `.github/workflows/release-hub.yml`, `release-cli.yml`, `publish-image.yml`, `hub-mariadb.yml`
+**Revisit when:** ci stops running on every push to main, hub-mariadb comes back into the pull request gate, or GitHub's run list starts carrying a dispatch's inputs; or a release gate still ends on a 5xx after the 5 attempts, or a look's retries come near the 10 minutes between `--wait-minutes` and the job's `timeout-minutes`
 **See:** process.md#the-cli-is-published-to-pypi-as-maity-from-a-cli-v-tag-through-trusted-publishing — 227cd75c-bfc7-4cd8-9ba8-cf877cd3bf21 — as of 2026-11-09
 **See:** process.md#mariadb-checks-main-after-every-ci-run-and-every-hour-not-every-pull-request-postgresql-and-sqlite-stay-in-the-gate — 75a2382c-6a3d-450d-873e-8aade80d6e3b — as of 2026-11-09
 **See:** https://github.com/oliver-zehentleitner/maity — 843b8d35-45c7-4b91-827f-7109f470ca54 — as of 2026-11-09
@@ -494,6 +552,21 @@ commit in its title (`hub-mariadb hand <sha>`, or `hand head`): its
 head_sha is the head of the ref it ran on, not the `sha` it tested, and
 the title is the only place the run list carries it.
 
+A request GitHub's API does not answer, a 5xx, no connection, a
+timeout, a connection closed or reset before the answer or a body cut
+short, is tried again before it stops the gate: 5 attempts, with 10,
+20, 30 and 60 seconds between them (2 minutes of waiting), each retry a
+`retry:` line in the log. When the last one fails too, the gate stops
+as before, exit 1, with an `::error::` line naming the request, the last
+error and the number of attempts. A 4xx is an answer (no access, no such
+run) and stops the gate at once, as does a body that is not JSON. The
+retries only decide whether a look gets its answer, never what the
+answer means. Their time counts against `--wait-minutes` like any other
+part of a look, since the deadline is read from the same clock between
+looks; it does not cut a retry short, so a look that starts before the
+deadline still ends with its verdict, as a slow look always did. The
+job's `timeout-minutes` leaves 10 minutes above the wait for that.
+
 **Reason:** the tagged commit has already passed ci, PostgreSQL
 included; running the suite again on it only costs the release an hour
 and tests nothing new. What the rerun did guard was a tag on a commit
@@ -503,9 +576,24 @@ MariaDB is not in ci-ok and runs after main moves on, so its run is
 often on a later commit; a later commit counts only when the files the
 suite reads are the same, since a change there could be the very fix
 the tag lacks.
+The gate polls for up to four hours, so one bad answer from GitHub in
+that time is likely; without a retry a single 502 cost the release its
+image (v0.1.0, below), though nothing about the release was wrong.
 
 **Rejected alternatives:**
 - Keeping the rerun: the cost above, for a result ci already has.
+- No retry, re-running the job by hand after a 5xx: what v0.1.0 had; it
+  restarts the whole wait and leaves the image unbuilt until someone
+  notices.
+- Retrying a 4xx too: a 4xx is GitHub's answer (a token without access,
+  a run that does not exist, a rate limit), and asking again two minutes
+  later hides a real fault behind a delay.
+- Retrying until the gate's deadline, or without a bound: an outage
+  then holds the job for hours and ends in the job's timeout instead of
+  a message naming the request.
+- Cutting a retry short at the deadline: a passing release would then
+  fail on a 502 in its last minutes that one more attempt would have
+  answered; the job's timeout already bounds the overrun.
 - Any green hub-mariadb run on a later commit of main: it may have
   passed only because of a fix in hub files the tag does not have.
 - Only a hub-mariadb run on exactly the tagged commit: an hour with
@@ -1794,6 +1882,122 @@ fault close to the change that caused it without making every author wait for it
 - Notify agents directly from the workflow: that needs a Maity credential in the repository's secrets; the issue is the
   channel the workflow can use without one.
 
+## The MariaDB suites check out only a validated commit of main, and a test holds every checkout step to it
+
+**Id:** c4c37421-e251-4f98-840b-4754000692d9
+**Type:** constraint
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-jvxasxxe5hna, 2026-11-29 (a review of the repository's code-scanning findings, and the pull request's review round)
+**Revisit when:** `hub-mariadb.yml` gets a trigger from outside main (a pull request, `workflow_run`), restores or saves a cache, a job checks out anything but decide's `sha`, or a job fetches code another way than an `actions/checkout` step
+**See:** process.md#mariadb-checks-main-after-every-ci-run-and-every-hour-not-every-pull-request-postgresql-and-sqlite-stay-in-the-gate — 75a2382c-6a3d-450d-873e-8aade80d6e3b — as of 2026-11-29
+
+`hub-mariadb.yml` runs in the default branch's context (the clock, a start from `ci`) and, with `HUB_RUNNER_LABEL` set,
+its suites run on the self-hosted runner, where they run `make install` and `make test` from the commit they check out.
+Two kinds of checkout are involved. The first is `decide`'s, on a hosted runner: it checks out the candidate before
+anything is checked, the event's own commit or for a hand start the free-text `sha` input, and its script then refuses a
+hand start's commit that is not an ancestor of `origin/main`, with a nonzero status before it outputs anything, and
+outputs the commit as `sha` once only after that check. Every other job, the two suites among them, checks out that
+validated `sha` output. A scanner that cannot follow the ancestry check reads the suites' steps as running untrusted code
+in main's context; what it would guard against (code from outside main writing to main's cache scope or reaching the
+runner) cannot happen while those checkouts hold. `tools/test_mariadb_workflow.py` parses the workflow and finds every
+`actions/checkout` step of every job whatever the order of its keys: decide's must be the candidate's ref, every other
+job's decide's `sha`, and the suites must have one each. It runs decide's script with bash against stand-ins for git and
+gh, on a commit of main and one outside it: the outside one must end nonzero with no `sha` output, a commit of main in
+exactly one `sha` output, the checked one. A checkout made another way (a `git clone` or `git fetch` in a run script,
+another action that fetches code) is outside what the test sees and stays for review.
+
+**Reason:** the guarantee lives in a few lines spread over three jobs, and the entry above records it only as a rejected
+alternative; an edit that drops the check, or a new job that checks out `inputs.sha`, would look harmless in review.
+
+**Rejected alternatives:**
+- Reading the workflow as text and matching the refusal line: a checkout step whose `name` comes before `uses`, a
+  refusal turned into a no-op that still ends in `exit 1`, and a second `sha` output after the checked one all stayed
+  green, while a refusal with another nonzero status, which still refuses, turned red. Parsing the steps and running the
+  script judge what the workflow does instead.
+- PyYAML as the parser: the tools' tests run on the standard library; a small strict reader that raises on any form it
+  does not know is used instead, and it is compared with PyYAML where that is installed (ci installs it for the docs).
+- Checking out only `github.sha` in the suites: the hand start for a deploy candidate or a release tag, which
+  `tools/release_gate.py` reads, would then test the head of main instead of the commit asked for.
+- Changing the steps only so that the scanner stops reporting them: the steps are already safe, and the reason would
+  still be unwritten.
+
+## A pull request that changes migrations, locks or race tests also gets the MariaDB suites, hosted and advisory
+
+**Id:** 273d7464-1bcc-42f3-ae9d-435ffa21d002
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-wq507j34fthg, from the jour fixe of 2026-11-09 (round jfx-6h6k3m2q5sdg), and the team lead's order for it (a path filter in the workflow, not every pull request, main's runs as they are); lead's decision 2026-11-30 on the four points the implementing agent had proposed (advisory outside `ci-ok`, the wide rule-derived list, the pull request's merge commit, the 300-file limit accepted); the first run, hub-mariadb-pr 46733946835 at c94bdc83 (the 11.4 suite in one hosted job cancelled at 90 minutes, the 11.8 subset green in 6), and lotse's decision of 2026-12-01 to shard it (option A of three)
+**Revisit when:** MariaDB faults still reach main through files the list does not name, the run is made a required check or moved into `ci-ok`, rented runners take pull requests again, a hub pull request changes more than 300 files often, a shard nears its 90 minutes or the four take very different times, or main's `hub-mariadb` is sharded itself
+**See:** process.md#mariadb-checks-main-after-every-ci-run-and-every-hour-not-every-pull-request-postgresql-and-sqlite-stay-in-the-gate — 75a2382c-6a3d-450d-873e-8aade80d6e3b — as of 2026-11-30
+**See:** process.md#the-mariadb-suites-check-out-only-a-validated-commit-of-main-and-a-test-holds-every-checkout-step-to-it — c4c37421-e251-4f98-840b-4754000692d9 — as of 2026-11-30
+**See:** process.md#only-a-push-to-main-goes-to-the-rented-runner-pull-requests-stay-hosted — 2f1a3417-3e68-4241-a9b2-c113b7d2b93b — as of 2026-11-30
+
+`.github/workflows/hub-mariadb-pr.yml` runs the two suites of `hub-mariadb.yml` (11.4 in full, the 11.8 subset) on a
+`pull_request` whose diff touches its `paths` list, on the pull request's merge commit as `ci.yml` checks it. The list
+is three kinds of file: the migrations (the whole `migrations/` directory, `tables.py` and the migration, schema and
+reserved-word tests); every module under `hub/src/maity_hub/` that calls `.with_for_update(` or `xact_lock(`, and the
+deadlock retry's test; and the race tests (`hub/tests/concurrency.py`, every test file that imports it, and those named
+for a race, a lock or concurrency); plus both MariaDB workflows, and the claim release (`isolation.py`) with its tests
+(`test_isolation.py`, `test_merged_closes.py`), whose UPDATE once read a column it set, which MariaDB's left-to-right
+SET got wrong (review A3105, tsk-swb2jdknx6ev). `tools/test_mariadb_pr_workflow.py` holds the list
+equal to what those rules find in the tree, so a new locking module fails the tools tests until it is listed, and holds
+the run's form: `pull_request` with `paths` only, a literal `ubuntu-*` runner in every job, no `self-hosted` and no
+repository variable anywhere, no cache, the default checkout without credentials, and each job equal to
+`hub-mariadb.yml`'s as a whole (its ordered steps in full, services, variables, defaults, timeout and conditions, and
+the top-level defaults and env) but for the runner, main's `decide` condition and the checkout's `ref`, which the test
+names as the only intended differences, and one named exception: the 11.4 suite runs here in four shards side by side,
+as `hub-postgresql` does (a matrix `shard: [1, 2, 3, 4]` with `fail-fast: false`, `MAITY_TEST_SHARD: ${{ matrix.shard }}/4`,
+`hub/tests/conftest.py` keeping a shard's test files by `hub/tests/shard.py`), each leg with its own MariaDB and main's
+90 minutes on its own. Only that test selection (the job's `strategy` and its shard variable) may differ from main's
+job; its steps, its other variables, its services and its timeout stay main's. The test runs `shard.py`'s function, the
+one conftest selects by, over the tree: every test file the full suite collects is in exactly one leg and no leg is
+empty, so the legs together run what main's one job runs. It is not in `ci.yml` and not in `ci-ok`: advisory, read before
+asking for a merge. A PostgreSQL-only lock (`pg_advisory_xact_lock` in `shared_counts.py`) is not a reason: MariaDB
+keeps those counters per process.
+
+**Reason:** the faults that only MariaDB finds (a migration it refuses, InnoDB's deadlocks and snapshots under a lock,
+a race that SQLite serialises away) sit in these files, and on main they show up an hour after the merge, as a ci-red
+issue for the next author. The suite is the slowest, so it runs only where those faults live. A file of its own keeps
+the guarantee of `hub-mariadb.yml` (every checkout a commit of main, its own test) untouched, keeps a pull request's code
+off the rented runners (only what runs on main goes there) and out of any cache main's runs read, and keeps `ci.yml`'s
+run, which `tools/ci_watch.py` and `tools/coverage.sh` wait for to complete, as long as it was. Advisory because the
+entry above took MariaDB out of the gate for its length; the lead kept it out of `ci-ok` (decision of 2026-11-30) and
+reads it as a merge check instead: when the run went red on the exact head of a pull request, that pull request is not
+merged. The wide list was chosen over a short one because it is exact and cannot go stale silently, and hosted minutes on
+this public repository are not the bottleneck; the merge commit is what `ci.yml` tests too.
+
+The shards (lotse's decision of 2026-12-01): the first run's 11.4 job, a copy of main's with its 90 minutes, was cancelled
+after exactly 90 on a hosted runner (hub-mariadb-pr 46733946835); main's job fits in 90 on the rented runner, where it
+took up to 29 (the entry on job timeouts). The same coverage in shards beats a longer job or a subset, and hosted minutes
+are not the constraint on a public repository. Four legs rather than `hub-postgresql`'s three because the cancel says
+only that the suite runs past 90, not by how much, while each leg keeps main's 90; the split is the one `hub-postgresql`
+and `hub-sqlite` use, by test file. The first sharded run is on the push that added the shards; its leg times are not
+known yet.
+
+**Rejected alternatives:**
+- A `pull_request` trigger in `hub-mariadb.yml`: its `decide` refuses any commit outside main, its suites may run on the
+  self-hosted machine, and the checkout guarantee (and the code-scanning findings dismissed on it) would have to be
+  argued again; its report job would open ci-red issues for a pull request.
+- A job in `ci.yml` behind the `changes` job: `ci-ok` would need an exception, and `ci_watch.py` and `coverage.sh`
+  wait for the whole `ci` run, so every such pull request would wait up to 90 more minutes for its green report.
+- A reusable workflow shared with `hub-mariadb.yml`: `tools/test_mariadb_workflow.py` refuses a job that calls one,
+  since it cannot see the called workflow's checkouts; the copy is held equal by the new test instead.
+- Only the central lock helpers (`db.py`, `events.py`, `write_guard.py`): a short list, but a new `with_for_update` in
+  any other module would change locks without the run; the rule-derived list is longer and cannot go stale silently.
+- Every pull request that touches `hub/`: the lead asked for a filter, not every pull request.
+- The 11.4 suite in one job with a longer timeout than main's 90 (option B): a pull request would wait for one long job,
+  and the timeout would no longer be main's; the shards give the same coverage sooner.
+- Only a subset on 11.4, as on 11.8 (option C): the faults this run is for (deadlocks, snapshots, a refused migration)
+  are not confined to a few test files, and a subset would cover less than main's run.
+- The same three shards as `hub-postgresql`: the cancel at 90 gives no upper bound for the whole suite on a hosted
+  runner, so the fourth leg is the margin.
+
+GitHub reads at most the first 300 changed files for a `paths` filter (its documentation), so a larger pull request
+may miss the run. The lead accepted that limit (2026-11-30); it rests on the documentation and has not been seen here
+yet, so it stays named as unverified.
+
 ## Before the launch the contract says what runs, and nothing is built only to fulfil it
 
 **Id:** 55dd3656-2dbe-4c9b-bca6-5b3505545b92
@@ -2012,7 +2216,9 @@ whose `.who` is empty or missing shows as `unknown` in the waiting message.
   reach it ahead of the trap. Only a regular file
   (or none yet) is opened as the log: an append open of a FIFO without a reader blocks, and it
   came after the slot was taken and before the command started, so the run held its slot without
-  running.
+  running. "None yet" is checked before "a regular file" (card tsk-a8m3617j0nks): in the other
+  order a run that found no log, and a moment later the log another run had just created, wrote
+  no start line, which CI showed as an end line without its start when runs began at once.
 - The program and its first argument, not the whole command line (review A1081): the log is kept,
   and for measuring which kind of run holds a slot, `pytest -n` or `make smoke` says enough. The
   slot's `.who` file names the run the same way. 0640 rather than group-writable: every run that
@@ -2156,6 +2362,7 @@ every line that was missed.
 **Evidence:** inferred
 **Source:** card tsk-3t1tvkd5ktxs (plan approved by the team lead, the reasons below are the author's); `.github/workflows/ci.yml` (`web-e2e`, `join-smoke`), `web/requirements/e2e.in`, `web/Makefile`
 **Revisit when:** the CLI gets a hashed dev lock of its own (then that environment can serve), the hub's runtime lock stops constraining Playwright's dependencies (the e2e lock would then need its own environment), or pip installs from a standard lock (`pylock.toml`) without uv
+**See:** https://github.com/oliver-zehentleitner/maity — afbc9bc4-712e-4d6e-bf22-1a97ddb98c97 — as of 2026-11-30
 
 `web-e2e` installs the hub from `hub/requirements/runtime.txt` and `build.txt` and Playwright from
 `web/requirements/e2e.txt`, all with hashes, then the hub editable without build isolation.
@@ -2168,8 +2375,11 @@ and `join-smoke` ran `pip install -e cli`.
 
 **Reason:**
 - The hub's and the CLI's editable installs each need their build backend. With build isolation pip
-  fetches it for every run without a hash (hatchling with only a lower bound); without it, it comes
-  from a hashed lock.
+  fetches it for every run without a hash; without it, it comes from a hashed lock. (Revised
+  2026-11-30: this said "hatchling with only a lower bound". Since then the hub's `[build-system]`
+  pins hatchling exactly, as the CLI's pins setuptools, the hub context's entry
+  afbc9bc4-712e-4d6e-bf22-1a97ddb98c97; an isolated build still fetches it without a hash, so the
+  reason stands.)
 - The CLI's build backend is setuptools, pinned in `cli/requirements/release.txt`, which a lock-check
   holds equal to the CLI's `[build-system]`. That lock is compiled without the hub's pins, so it gets
   an environment of its own rather than meeting the hub's locks in one.
@@ -2219,14 +2429,56 @@ Python 3.11 (the CLI's oldest) with `hub/requirements/dev.txt` as constraints (`
 - Pinning the tools by version in `pyproject.toml`'s dev extra without hashes: the versions would hold, but
   not the files.
 
+## The four lock checks run one script, which recompiles with each package's own `make lock`
+
+**Id:** e52a6fdf-3d3f-4ab9-b166-e1a117b7df5e
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** clean-up card tsk-kgkh3gz3mkfz (audit tsk-hgnbapyw7hnh, area 15, item A15-6; the shared script ordered by the team lead, the Python form and the use of `make lock` are the author's); `tools/lock_check.py`, `tools/test_lock_check.py`, `hub/Makefile`, `cli/Makefile`, `web/Makefile`, `tools/Makefile`
+**Revisit when:** a lock needs a step the script does not do (a lock compiled by another tool than uv, a lock that may not be recompiled offline from its copy), or pip installs from a standard lock (`pylock.toml`) without uv
+**See:** https://github.com/oliver-zehentleitner/maity — c43481ca-facf-4f92-bac4-df5c6468cde8 — as of 2026-11-30
+
+`make lock-check` in `hub/`, `cli/`, `web/` and `tools/` calls `tools/lock_check.py locks`: it copies the
+named inputs and locks into a temporary mirror of the repository (a constraint such as
+`../hub/requirements/dev.txt` keeps its relative path), drops the hash lines of the lock copies, runs the
+package's own `make lock` (the hub's `_lock`) in the mirror and compares each lock with `diff -u`. Each
+Makefile keeps its `LOCK` line, so the uv flags and the Python version stay per package: 3.12 for the hub
+and web (the hub's oldest; the e2e lock goes into the hub's environment) and 3.11 for the CLI and the
+tools (their oldest). `lock_check.py pins` holds a build backend to one exact version across
+`[build-system]`, the `.in` file and, for the CLI, the dev extra: each needs exactly one
+unconditional exact pin `name==VERSION` (no wildcard, marker, extras or second specifier; a
+trailing comment in the `.in` file is fine), since equal lists alone let `==1.*` in both pass
+while an isolated sdist build picks a later backend. Until 2026-11-30 each Makefile had its
+own copy of the copy, strip, compile and diff steps, and the CLI's pin check was an inline `python3 -c`.
+A change to the script alone runs only ci.yml's `changelog` job, which always runs: its tests
+(`tools/test_lock_check.py`) and the tools' lock check; `hub-lock`, `cli` and `web-e2e` run it when their
+own parts change (open: whether the paths filter should name the script for them too).
+
+**Reason:**
+- A fix to the stripping or the compile had to be made four times, and the copies had already drifted in
+  form (the hub's ran `make _lock`, the other three repeated their `make lock` lines by hand).
+- Running `make lock` in the mirror checks exactly what `make lock` writes; a repeated compile line could
+  differ from it unseen.
+- The output is the same as before: the same uv arguments on the same input files, checked on the day
+  with a stand-in for uv, and the same diff when a lock is stale.
+
+**Rejected alternatives:**
+- A shell script taking `<lock> -- <uv args>` (the audit's proposal): one compile per lock does not fit the
+  hub's chain, where each lock is compiled against the ones recompiled before it, and it would repeat the
+  compile lines beside `make lock` again.
+- Keeping the pin check as inline Python in the CLI's Makefile and copying it to the hub's: a second copy
+  of the same check, which is what this removes.
+
 ## The overlap check before a push decides by merge-tree's exit code, and counts only the conflicts the branch adds
 
 **Id:** 53705871-3016-476f-8482-392106c6f450
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-kpbatay0r79a, from the jour fixe of 2026-11-07 (proposal t5.s1, adopted by the maintainer as req-pcxh3qdmser4); the REST list from card tsk-epkk0yd19wxs, reported by a cloud coder; the not-counting rule is the author's and the review of #1462 agreed with it; `tools/overlap.sh`, `tools/test_overlap.py`, `CONTRIBUTING.md` ("The overlap check before a push")
+**Source:** card tsk-kpbatay0r79a, from the jour fixe of 2026-11-07 (proposal t5.s1, adopted by the maintainer as req-pcxh3qdmser4); the REST list from card tsk-epkk0yd19wxs, reported by a cloud coder; the not-counting rule is the author's and the review of #1462 agreed with it; the shared origin parser from the clean-up card tsk-hq56zjtmx55j; `tools/overlap.sh`, `tools/lib/origin.sh`, `tools/test_overlap.py`, `CONTRIBUTING.md` ("The overlap check before a push")
 **Revisit when:** git's `merge-tree --write-tree` changes its exit codes, the team wants a branch to stop for conflicts it does not cause, or GitHub's REST list of pull requests changes its fields or paging
+**See:** process.md#the-shell-tools-read-origin-with-one-parser-on-prshs-strict-rules — aeb11112-e42f-4eec-b03a-60a1b41c83c4 — as of 2026-11-29
 
 `tools/overlap.sh` checks a branch against every open pull request that changes one of its files. It
 fetches every open pull request's head and takes each one's files from git (`git diff --no-renames
@@ -2238,9 +2490,10 @@ so exit 1 means the branch adds a conflict. Path lists are sorted bytewise (`LC_
 compared in bash itself, while git keeps the reader's locale.
 
 It lists the open pull requests over GitHub's REST API, `gh api --paginate
-"repos/<owner>/<repo>/pulls?state=open&per_page=100"`, every page, with the owner and name taken from
-the last two parts of origin's URL as configured (https, ssh, or a proxy's path), never from `gh`'s
-default, and from origin's host (`--hostname`; a proxy on the loopback stands for github.com). Each line of the list must have the shape it writes (number, a commit id, whether the head is
+"repos/<owner>/<repo>/pulls?state=open&per_page=100"`, every page, with the owner and name read
+from origin's URL as configured by the shell tools' one parser (`tools/lib/origin.sh`: exactly
+owner/repo after the host, in the forms pr.sh reads), never from `gh`'s default, and from origin's
+host (`--hostname`; a proxy on the loopback stands for github.com). Each line of the list must have the shape it writes (number, a commit id, whether the head is
 in a fork, the branch name); a pull request whose fork was deleted has no head repository and counts
 as a fork.
 
@@ -2317,13 +2570,13 @@ server, count as minor (the coordinator's scope for #1475).
   (`GH_HOST`, or the one host it is logged in to) can be another server: a non-empty list from there
   names heads origin does not serve and stops the check, but an empty one has nothing to compare and
   read as "no open pull request", exit 0 (the review of #1475 found it). A host on the loopback
-  (`localhost` in any case, `[::1]`, or `127` and three more dot-separated groups of one to three
-  digits, which covers 127.0.0.0/8 and does not check each group's range, so `127.999.999.999`
-  passes too; a name such as `127.example.com` is a server of its own) is a proxy in front of
-  github.com, as in Claude Code's cloud sessions, which serves git and not the API, so it stands for
-  github.com. A URL without a host (a local path,
-  `file://` with or without `localhost`, the scheme in any case) names no server to ask and stops the
-  check.
+  (`localhost` in any case, `[::1]`, or an IPv4 address 127.a.b.c with each part at most 255; a
+  name such as `127.example.com` is a server of its own, and digits and dots that are no IPv4
+  address, such as `127.999.999.999`, are refused) is a proxy in front of github.com, as in Claude
+  Code's cloud sessions, which serves git and not the API, so it stands for github.com. A URL
+  without a host (a local path, `file://` with or without `localhost`, the scheme in any case) names
+  no server to ask and stops the check, as does any URL outside the forms the shared parser reads
+  (process.md, the entry on the one origin parser).
 
 **Rejected alternatives:**
 - `LC_ALL=C` for the whole script: it would also make git speak English and hide what the exit code
@@ -2751,11 +3004,12 @@ older entry; that entry is not changed. Which version holds, there and in the fi
 **Source:** jour fixe of 2026-11-08 (round jfx-x83wyff3vxm0, adopted by the maintainer as req-8pbgznkgfmkt); card tsk-b3mzbvb9mzgf, whose plan and boundary the lead approved (head-ref guard, attribution refusal), and the lead's later precision of the attribution list after the first review round of #1507, 2026-11-08; the write probe from a cloud session on 2026-11-08 (a REST PATCH answered 200 where GraphQL is refused); `tools/pr.sh`, `CONTRIBUTING.md`
 **Revisit when:** cloud sessions get a working GitHub tool or GraphQL access, agents push as separate GitHub accounts, or pull requests from forks are wanted
 **See:** process.md#the-overlap-check-before-a-push-decides-by-merge-trees-exit-code-and-counts-only-the-conflicts-the-branch-adds — 53705871-3016-476f-8482-392106c6f450 — as of 2026-11-08
+**See:** process.md#the-shell-tools-read-origin-with-one-parser-on-prshs-strict-rules — aeb11112-e42f-4eec-b03a-60a1b41c83c4 — as of 2026-11-29
 
 `tools/pr.sh open` and `tools/pr.sh edit` send `POST` and `PATCH` to `repos/{owner}/{repo}/pulls`
 through `gh api`, with owner, repository and host read from `remote.origin.url` in a few
-supported forms with exactly owner/repo after the host; any other URL is refused before GitHub
-is called. `open` needs the branch on origin at the local head; `edit` refuses a pull
+supported forms with exactly owner/repo after the host, by the parser the shell tools share
+(`tools/lib/origin.sh`); any other URL is refused before GitHub is called. `open` needs the branch on origin at the local head; `edit` refuses a pull
 request whose head is not the checked-out branch (or one named with `--branch`). The body comes
 from a file, and a body with one of a fixed list of lines is refused: `Generated with`,
 `Generated by`, `Co-Authored-By:`, `Claude-Session:` at a line's start after spaces, emoji,
@@ -2783,8 +3037,9 @@ a tool that only sends what it is given is the place to refuse one before it is 
 - Sharing the origin parsing with overlap.sh in this change: it would touch a tool in daily use.
   The first version copied overlap.sh's parsing, which takes the last two path pieces of any URL;
   the first review round showed a query, a fragment or extra segments could then name another
-  repository than the one git reads, so pr.sh now reads only the supported forms and overlap.sh,
-  which writes nothing to GitHub, is left as it is.
+  repository than the one git reads, so pr.sh read only the supported forms and overlap.sh,
+  which writes nothing to GitHub, was left as it was. A later clean-up moved pr.sh's parser into
+  `tools/lib/origin.sh` for all three shell tools (process.md, the entry on the one origin parser).
 - An open-ended attribution pattern (any line naming Claude Code, or symbols before only some of
   the forms): the first version missed the cloud session's own `_Generated by [Claude Code](…)_`
   footer and symbol-prefixed forms; a fixed, documented list at the line's start is what the lead
@@ -2797,6 +3052,167 @@ a tool that only sends what it is given is the place to refuse one before it is 
 - Chasing every Markdown form that renders a label (shortcut reference links were next, in round
   6): the lead stopped there, since the check guards against accidents, and the texts name what
   it does not detect instead.
+
+## The views-split tests read checked-in copies of the files from before the split
+
+**Id:** 58f9c09d-59f5-4033-b424-f10d7b3d83a8
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the changelog job of pull request 1606, run 42843782092, at head 930194da69152e7fbd5c28ca2c0ce90a03df0f11; the same failure reproduced with `git clone --depth 1` of that head
+**Revisit when:** the changelog job checks out enough history that the main commit the split was regenerated from is always present, or the generator stops rebuilding from these files
+
+`tools/test_split_views_context.py` reads the views topic and the index from
+before the split out of `tools/fixtures/split_views_context/`. Those bytes are
+copies of the two files `web/context/` had at the main commit the split was
+last regenerated from, now `98fea7e70e7b3ce84b209441e38e43fde7c13919`.
+The tests pin their blob ids, so a later edit of the copies fails without
+asking git for that commit.
+
+**Reason:** the changelog job uses `actions/checkout` with no `fetch-depth`,
+so the clone is one commit deep. That commit is not among them. `git cat-file`
+cannot read the object, and `git show` of it exits 128 with `fatal: path '…'
+does not exist in '<commit>'` — the message git gives for an object the clone
+does not have, which looks like a missing path. Four tests died there before
+any assertion. The job is the one that runs these tests, so they have to carry
+their inputs. A depth-1 clone of the branch does the same.
+
+**Rejected alternatives:**
+- Skip the tests when the commit is missing. The changelog job would then skip
+  the checks that need those files, which is the run that has to do them.
+- Give that job a deeper checkout. Any other shallow clone would still fail,
+  and the tests would keep depending on one commit staying reachable.
+- Widen the live-reference skip so the copies could sit outside `tools/`. The
+  scan already skips `tools/`, and the copies are inputs of the tool that lives
+  there. A filename match outside that skip is what the check is for; growing
+  the skip to hold a fixture would hide a real reference of the same name.
+
+## The live-reference scan skips the released changelog
+
+**Id:** b4ccca85-9a23-4e7b-9580-763724d37d4d
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the changelog job of pull request 1606, run 42852246152, at head 5cd58a73eb04b217186fa8824581e75521e74196; reproduced by merging origin/main `0fc713bd` into that head
+**Revisit when:** a release stops folding the fragments into `CHANGELOG.md`, or the check no longer scans the tree it is run in
+**See:** process.md#the-views-split-tests-read-checked-in-copies-of-the-files-from-before-the-split — 58f9c09d-59f5-4033-b424-f10d7b3d83a8 — as of 2026-11-10
+
+`--check` refuses a reference to the old views topic outside `changelog.d/`,
+`web/vendor/` and `tools/`, and it also skips the root `CHANGELOG.md`. A pull
+request is checked out as its merge with main, so the scan sees notes a
+release has already folded in. On main at `0fc713bd` that is `CHANGELOG.md:5296`
+and `CHANGELOG.md:5881`. The merge of `5cd58a73` with that main is clean, the
+rebuilt topic files match, and those two lines are the only hits. `changelog.d/`
+was already skipped because a fragment describes a past edit. `tools/changelog.py release`
+moves that fragment into `CHANGELOG.md`, and only a release writes that file.
+
+**Reason:** the notes record what the file was called when the change landed.
+The check is for a reference a reader follows now. Once the tests could run
+without the missing commit, the changelog job failed on exactly those two lines.
+
+**Rejected alternatives:**
+- Edit `CHANGELOG.md` on this branch to drop the old name. Only a release writes
+  that file, and the sentences describe the file that existed then.
+- Leave the check failing until main is rewritten. Every pull request merged
+  with current main would fail the same way.
+
+## The shell tools read origin with one parser, on pr.sh's strict rules
+
+**Id:** aeb11112-e42f-4eec-b03a-60a1b41c83c4
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** clean-up card tsk-hq56zjtmx55j (audit tsk-hgnbapyw7hnh, group G6, item 1), with the two P3 notes on overlap.sh's URL rules from tsk-dest4a10zfw9; the loopback `/git/` rule and the redacted refusal from card tsk-3jdm7gbxgtek (post-merge re-check of #1507); the port rule from review A2919 of #2292 (P2: everything after the colon was dropped, so a typo in the port passed); `tools/lib/origin.sh`, `tools/test_origin.py`
+**Revisit when:** a tool needs an origin form the parser refuses (a nested GitLab group, a fork's `upstream`, a port outside 1 to 65535), or the cloud sessions' proxy stops serving the repository under `/git/`
+**See:** process.md#cloud-sessions-open-and-edit-their-own-pull-requests-over-rest-with-toolsprsh-kept-to-their-own-branch-by-its-head — fa985d49-8a00-4e9a-b05a-a16d7cd1fd58 — as of 2026-11-29
+
+`tools/pr.sh`, `tools/overlap.sh` and `tools/coverage.sh` source `tools/lib/origin.sh` and read
+origin's host, owner and repository from it alone. It takes pr.sh's rules: exactly owner/repo
+after the host in the scp, `ssh://`, `https://` and `http://` forms, or the loopback proxy's
+`/git/owner/repo`, and refuses every other URL. Loopback is checked as a real address (each part
+of 127.a.b.c at most 255), and a host of digits and dots that is no IPv4 address is refused. On
+the loopback only the `/git/` path is read: pr.sh's first version stripped `git/` only where it
+was there, so any `owner/repo` on a loopback host went to github.com, and its card
+(tsk-3jdm7gbxgtek) offered either documenting that or requiring `/git/`; the parser requires it,
+since the proxy is the one loopback server that stands for github.com. A port, after a host or a
+bracketed `[addr]`, is one to five digits from 1 to 65535; any other text after the colon (letters,
+nothing, a trailing character, a number too large) is refused: the parser's first version read
+only the host and dropped the rest, so a typo in the port passed for a valid origin. A refusal
+names the URL without its userinfo, so a token in origin's URL is not printed.
+`tools/test_origin.py` holds the one table of URLs, run against the shared file; the three tools'
+tests keep a few forms each, end to end.
+
+**Reason:** the three tools asked the same question by two rules, pr.sh strictly and overlap.sh
+with coverage.sh by a copied loose parser that took the last two path parts of any URL, so
+`https://github.com/a/b/c` read as `b/c` and a fix to one copy (the P3 notes: a `FILE://` in upper
+case read as the loopback proxy, `127.999.999.999` as loopback) left the other with the bug. pr.sh's
+review already showed that the loose rule lets extra segments, a query or a fragment name another
+repository than the one git reads; overlap.sh and coverage.sh only read GitHub, but a check of the
+wrong repository's pull requests or runs gives a wrong answer that reads as a right one.
+
+**Rejected alternatives:**
+- Fixing the two P3 bugs in both loose copies: the duplication stays, and the next fix again lands
+  in one copy.
+- The loose rule for all three: it is what let a URL name another repository in pr.sh's review.
+- A Python helper: the three tools are bash and already call no Python for this; a sourced file
+  keeps them one language and adds no interpreter start.
+- Documenting that any `owner/repo` path on a loopback host is read: a local server that is not
+  the proxy would have its path taken for a github.com repository.
+
+**Consequence:** an origin URL with extra path segments, which overlap.sh and coverage.sh accepted
+by reading its last two parts, is refused by them now (exit 2, the reason on stderr), and so is
+one with a malformed port.
+
+## Every tracked shell script goes through bash -n and the runner image's shellcheck in the changelog job
+
+**Id:** f44c3248-4b0c-4612-bfb3-769bc3682a2b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-b3se789y683w, from review A1642 of #2037 (two pull request bodies said CI lint covered the shell scripts; it ran neither `bash -n` nor shellcheck); the lead's ruling on the version, 2026-11-29 (pin nothing, fail only when shellcheck is missing); `.github/workflows/ci.yml` (changelog job), `tools/test_shell_syntax.py`
+**Revisit when:** the runner image's ShellCheck version can be checked against a verified source (the image's published notes) or a sha256-verifiable download becomes possible, then a pin can be set; or the first run shows warnings that need a baseline
+**See:** process.md#a-pull-request-runs-only-the-suites-its-changes-can-affect-main-still-runs-everything — 06b11a79-65dc-4364-b6ca-bd36927ae829 — as of 2026-11-29
+
+ci.yml's `changelog` job, which runs on every pull request and every push to main, runs
+shellcheck at `--severity=warning` with `--external-sources` over every tracked `*.sh`, and
+`tools/test_shell_syntax.py`, among the tools' tests in the same job, runs `bash -n` on each. The
+ShellCheck is the one the runner image ships, whatever its version: the version is not pinned,
+the step prints `shellcheck --version` for the log, and it fails only when the image has no
+shellcheck. No finding is baselined: the scripts' authors already wrote for shellcheck (a few
+`disable` lines, each for one code with its reason), and the shell tools that source
+`tools/lib/origin.sh` name it with a `source=` directive so shellcheck reads the variables it
+sets.
+
+**Reason:** a script that does not parse, or a quoting or unset-variable mistake shellcheck
+finds, reached main unchecked while texts said CI covered it. The `changelog` job always runs and
+already holds the tools' checks, so the step costs seconds and needs no new job or path filter.
+The version is left unpinned because, when the step was written, there was no verified source
+for the version the image ships (its notes could not be fetched) and no download whose sha256
+could be verified; a pin taken from neither would be a guess. A later image with a newer
+ShellCheck may bring new warnings; the printed version names the cause when it does.
+
+**Rejected alternatives:**
+- Pinning 0.9.0 by asserting the image's version: the number was from memory, not from the
+  image's notes, and a wrong pin would turn every pull request red from the first run.
+- Downloading ShellCheck's release tarball, checked against a pinned sha256 (the entry on pinned
+  downloads): it pins independently of the image, but the checksum could not be taken from a
+  verified download when the step was written, and a step that downloads nothing has nothing to
+  check.
+- An unpinned `apt-get install shellcheck`: a download at every run, with nothing it adds over the
+  image's own copy.
+- shellcheck's default severity (info and style too): its many style notes would need a baseline
+  nobody could review in this change; warnings and errors are what catch broken scripts.
+- A new `shell` job gated on the `*.sh` paths: one more job and filter for a check that takes
+  seconds.
+
+**Known gap:** shellcheck was not run on the scripts when the step was added (the session that
+wrote it had no ShellCheck and could not install one); the first CI run of the pull request was
+the check. With ShellCheck 0.11.0 it found six warnings in two deploy test scripts (review A2919),
+fixed in that pull request without a baseline: `ls | grep` became a glob over the directory with
+the same sorted names, `FPR= cmd` became `FPR='' cmd`, and `want_rules` in
+`test-restore-blocks.sh` keeps a `disable=SC2034`, since the test strings that `np_check` runs
+through `eval` read it where shellcheck cannot see. The fixes were again written without a local
+ShellCheck; the next CI run is their check.
 
 ## The README's translations are held to README.md's headings by a check, and each names the commit it was translated from
 

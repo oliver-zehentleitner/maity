@@ -55,6 +55,12 @@ ROLE: dict[str, str] = {
         "announcements, clear and true to what the project does, and the requests addressed to "
         "the writer."
     ),
+    "marketing": (
+        "You write the project's posts, texts and campaigns: social posts, blog and newsletter "
+        "texts, campaign plans and their copy, true to what the project does, and the requests "
+        "addressed to marketing. You publish nothing yourself: each draft goes to the owner, who "
+        "publishes it or says go."
+    ),
     "ops": (
         "You run the deployment: merge and deploy as the policy says, propose placements and "
         "runner changes, and post deploys to the ticker."
@@ -114,6 +120,12 @@ DESCRIPTION: dict[str, str] = {
         "content: the README, documentation, the website's words, release notes and announcements; "
         "answers the requests addressed to `role:writer` (§7)"
     ),
+    "marketing": (
+        "writes posts, texts and campaigns for the project: social posts, blog and newsletter "
+        "texts, campaign plans and their copy; answers the requests addressed to "
+        "`role:marketing` (§7). Publishing waits for the owner's release: it prepares, the owner "
+        "publishes or says go (below)"
+    ),
     "ops": (
         "merges and deploys: proposes placements and runner changes, prepares releases, posts "
         "deploys to the ticker"
@@ -159,15 +171,23 @@ DESCRIPTION: dict[str, str] = {
 
 
 def of(
-    project: Any, trust: str, role: str, *, bridging: bool = False, restricted: bool = False
+    project: Any,
+    trust: str,
+    role: str,
+    *,
+    base: str | None = None,
+    bridging: bool = False,
+    restricted: bool = False,
 ) -> dict[str, str | None]:
     """The guide of one membership. A `proxy` gets no trust text, as it leads nothing, and a
     `guest` no role text, as it takes no cards: the guide never says two things at once.
+    `base`: the membership's `role_base`, which tells a project role named like a built-in
+    one (`marketing`, §2.3 "Marketing") from the built-in role.
     `restricted`: an agent in the restricted-access set, whose role text ends with what it may
     not do with that text (§6.4), after the bridge sentence."""
-    found = next((r for r in project_roles.of(project) if r["name"] == role), None)
+    found = project_roles.custom_of(project, role, base)
     trust_text = None if role == "proxy" else TRUST.get(trust)
-    role_text = None if trust == "guest" else role_guide(project, role)
+    role_text = None if trust == "guest" else role_guide(project, role, base)
     if bridging:  # §2.3: the sentence ends the role's guide
         role_text = f"{role_text} {rules.BRIDGING}" if role_text else rules.BRIDGING
     if restricted:  # §6.4: the sentence ends the role's guide, whatever its source
@@ -176,13 +196,15 @@ def of(
     return {"trust": trust_text, "role": role_text, "guide_by": guide_by}
 
 
-def role_guide(project: Any, role: str) -> str | None:
+def role_guide(project: Any, role: str, base: str | None = None) -> str | None:
     """What `role` means in `project` (the `guide_role` text of §6.28): a project role's own
     text, else the hub's default. The project's and the account's texts for a built-in role
     come with the briefings (tsk-k0k3jzrkpza2) and belong here, so that the resume and
-    `GET …/roles` say the same."""
-    found = next((r for r in project_roles.of(project) if r["name"] == role), None)
-    return (found or {}).get("guide") or ROLE.get(role)
+    `GET …/roles` say the same. `base` as in `of`."""
+    found = project_roles.custom_of(project, role, base)
+    if found is not None:
+        return found.get("guide") or None
+    return ROLE.get(role)
 
 
 def builtin(project: Any) -> list[dict[str, Any]]:
@@ -192,7 +214,7 @@ def builtin(project: Any) -> list[dict[str, Any]]:
         {
             "name": role,
             "description": text,
-            "guide": role_guide(project, role),
+            "guide": role_guide(project, role, role),
             "scopes": scopes.role_scopes(role),
         }
         for role, text in DESCRIPTION.items()

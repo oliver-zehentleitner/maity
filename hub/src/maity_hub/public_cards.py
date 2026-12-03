@@ -72,13 +72,15 @@ def unheld_clause(card: Any = t.card) -> Any:
 
 def outside_clause(card: Any = t.card) -> Any:
     """The cards a public project's outsider reads through the member routes (§2.3): those the
-    public Board shows, `shown_clause` without a hold (`unheld_clause`).
+    public Board shows, `shown_clause` without a hold (`unheld_clause`), and never a release
+    card, read by no reader from outside in any project (the lead's ruling on
+    tsk-9hnwbv794z1c, hub/context/trust.md).
 
     Decided in the statement that reads the rows it returns, never in one before: on the
     server engines each statement reads its own snapshot (READ COMMITTED), so a card that
     became `security` or held after an earlier statement read it would otherwise reach the
     outsider (hub/context/public-pages.md, as #2005 decides a request on its full rows)."""
-    return and_(shown_clause(card), unheld_clause(card))
+    return and_(shown_clause(card), unheld_clause(card), card.c.kind != "release")
 
 
 def outside_card(card_id: Any) -> Any:
@@ -91,52 +93,13 @@ def outside_card(card_id: Any) -> Any:
 EDGE_FIELDS = ("depends_on", "ships_with", "related")
 
 
-def _release_ids(release: dict[str, Any]) -> set[str]:
-    """The card ids a release object names (`releases.release_view`)."""
-    found = {pr["task_id"] for pr in release.get("pull_requests") or [] if pr.get("task_id")}
-    found |= {card for group in release.get("groups") or [] for card in group}
-    for item in (release.get("readiness") or {}).get("blocking") or []:
-        if item.get("task"):
-            found.add(item["task"])
-        found |= set(item.get("tasks") or [])
-    return found
-
-
-def _release_without(release: dict[str, Any], hidden: set[str]) -> dict[str, Any]:
-    """The release object with no trace of a hidden card: a pull request only a hidden card
-    reported, a hidden card in a group or a blocker, and a blocker that names nothing else."""
-    dropped = {
-        pr["number"] for pr in release.get("pull_requests") or [] if pr.get("task_id") in hidden
-    }
-    groups = [
-        [card for card in group if card not in hidden] for group in release.get("groups") or []
-    ]
-    blocking = []
-    readiness = release.get("readiness") or {}
-    for item in readiness.get("blocking") or []:
-        if item.get("task") in hidden or item.get("pr") in dropped:
-            continue
-        if "tasks" in item:
-            rest = [card for card in item["tasks"] if card not in hidden]
-            if len(rest) < 2:
-                continue
-            item = {**item, "tasks": rest}
-        blocking.append(item)
-    return {
-        **release,
-        "pull_requests": [
-            pr for pr in release.get("pull_requests") or [] if pr["number"] not in dropped
-        ],
-        "groups": [group for group in groups if len(group) > 1],
-        "readiness": {**readiness, "blocking": blocking},
-    }
-
-
 def outside_views(conn: Connection, views: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Card views as a public project's outsider reads them (§2.3): no trace of a card it does
-    not read (a not-done `security` card, a card under a hold), neither in `depends_on`,
-    `ships_with`, `related`, `parent`, the `children` counts nor a release's pull requests,
-    groups and blockers.
+    not read (a not-done `security` card, a card under a hold, a release card), neither in
+    `depends_on`, `ships_with`, `related`, `parent` nor the `children` counts; and no probe
+    observation on a report unless the hub last found the project's repository public
+    (`without_observation`; the probe's own events are not read at all then,
+    `events.PROBE_KINDS`).
 
     One statement, read after every other read of the views, decides it all on the rows it
     returns (`outside_clause`): the views' own cards, the cards they name and their children.
@@ -154,16 +117,17 @@ def outside_views(conn: Connection, views: list[dict[str, Any]]) -> list[dict[st
                 referenced.update(view[name])
         if isinstance(view.get("parent"), str):
             referenced.add(view["parent"])
-        if isinstance(view.get("release"), dict) and not view["release"].get("redacted"):
-            referenced |= _release_ids(view["release"])
     c = t.card.c
     seen = case((outside_clause(), 1), else_=0).label("seen")
     rows = conn.execute(
-        select(c.id, c.parent, c.status, seen).where(
-            or_(c.id.in_(referenced | own), c.parent.in_(own))
-        )
+        select(c.id, c.parent, c.status, seen, t.project.c.repository_public)
+        .select_from(t.card.join(t.project, t.project.c.id == c.project_id))
+        .where(or_(c.id.in_(referenced | own), c.parent.in_(own)))
     ).all()
     kept = {row.id for row in rows if row.seen}
+    # The probe's observations stay on a card for an outside reader only while the hub last
+    # found the project's repository public (`without_observation`).
+    observable = {row.id for row in rows if row.repository_public is True}
     hidden = referenced - kept
     children = {card: {"open": 0, "total": 0} for card in own}
     for row in rows:
@@ -173,7 +137,7 @@ def outside_views(conn: Connection, views: list[dict[str, Any]]) -> list[dict[st
     shaped = []
     for view in views:
         if view["id"] not in kept:
-            continue
+            continue  # a release card among them: `outside_clause` reads none
         view = dict(view)
         for name in EDGE_FIELDS:
             if isinstance(view.get(name), list):
@@ -182,10 +146,28 @@ def outside_views(conn: Connection, views: list[dict[str, Any]]) -> list[dict[st
             view["parent"] = None
         if "children" in view:
             view["children"] = children[view["id"]]
-        if isinstance(view.get("release"), dict) and not view["release"].get("redacted"):
-            view["release"] = _release_without(view["release"], hidden)
+        if view["id"] not in observable:
+            if isinstance(view.get("report"), dict):
+                view["report"] = without_observation(view["report"])
+            if "observed" in view or "mismatch" in view:  # a `task_reported` payload (§8.2)
+                view = without_observation(view)
         shaped.append(view)
     return shaped
+
+
+def without_observation(report: dict[str, Any]) -> dict[str, Any]:
+    """A card's report as a reader from outside reads it while the hub did not last find the
+    project's repository public (§2.3, §6.6): `observed` and `mismatch` as the report was
+    written, before any probe ran (`observed: null`; `mismatch` `false` for a report without
+    code, `null` otherwise), so what the probe read of the pull request and the branch the
+    report names, with the project's own reader and on a private repository its owner's
+    grant, never reaches the agent that named them nor its owner. The stored report keeps the
+    observation: the merge and the own approvals read it (hub/context/probe.md)."""
+    return {
+        **report,
+        "observed": None,
+        "mismatch": False if report.get("code") is False else None,
+    }
 
 
 def _gone_agent(conn: Connection, membership_id: int) -> bool:

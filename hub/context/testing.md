@@ -82,6 +82,51 @@ is what such a race exercises.
   connection: it shows the comparison, never the waiting on a lock.
 - Run the race on SQLite as well: a green result there means nothing.
 
+## A deadlock test lets the held side go once the other holds its first lock, not after a timed wait
+
+**Id:** dc82b42f-215b-43d4-a456-7bbad411f251
+**Type:** decision
+**Type:** incident
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-rzrhrjt0c7rj, from PR CI of #2311 (run 46551664855, PostgreSQL shard 1), where `test_a_rename_and_a_new_profiles_placement_of_one_handle_deadlock_and_one_wins` failed with no retry logged; the test came with #2132 (tsk-gt0htv1xp3p9)
+**See:** testing.md#races-are-tested-on-two-real-connections-on-postgresql-and-mariadb-only — 0326b02f-c73b-44c5-88dd-98fe9fd19710 — as of 2026-12-01
+**See:** placements.md#a-new-profiles-placement-reads-its-handle-under-the-handles-lock-after-the-projects — af889d2e-167b-449a-87d2-83f31f04eb51 — as of 2026-12-01
+**Revisit when:** the placement stops taking `events.lock_project` before the handle's lock, the rename's events stop locking the project through `events.lock_project`, or `tests/concurrency.py` gains a helper that waits for a lock wait in the database
+
+The rename-against-placement test holds the rename after its handle lock
+(a wrapper on `handles.announce`) and lets it go only once the placement's
+`events.lock_project` has returned, seen through a wrapper the test puts on
+that function. That wrapper counts only a lock taken on another connection
+than the held rename's, before `go`; and a hold whose ten-second wait
+expires raises before the rename's own `announce` runs, so a rename that was
+never let go cannot take the project's lock and pass for the placement (the
+shared `paused` would run it on after the timeout). Both sides then hold
+their first lock before either reaches for the second, so the database must
+find the cycle, and the test keeps asserting that a retry was logged.
+
+**Reason:** before, the rename was let go once `waiting` saw the placement
+still running after 0.5 s. That also holds for a placement slowed down
+before it locks the project at all; the rename's events then take the
+project's lock first, the rename commits, the placement is refused `taken`,
+and no deadlock comes. That is the reading of the failure on #2311 (a valid
+outcome, `retries == []`, after `waiting` had passed), inferred from the
+code; the run itself shows only the empty retry list. The seam is a function
+both the fixed and the unfixed placement call, so without the placement's
+handle lock the test still fails: the placement does not wait, and either
+`waiting` or the retry assertion, which comes before the outcome checks,
+catches it.
+
+**Rejected alternatives:**
+- Check only the invariant (one wins, the other `taken`) and assert the
+  retry only when the deadlock happened: the outcome alone does not tell a
+  placement that serialised behind the rename from one that deadlocked, so
+  the test would no longer show the cycle that #2132 guards.
+- Poll the database for a lock wait (`pg_locks`, `INNODB_TRX`): exact, but
+  dialect-specific SQL in one test, and a server-wide view on MariaDB, where
+  parallel workers' databases share it.
+- A longer `BLOCKED_FOR`: makes the miss rarer, never impossible.
+
 ## The suite runs in parallel, one database per worker, and the wheel job runs a marked subset
 
 **Id:** 081792e2-758e-4202-84f7-c2957459665e
@@ -585,3 +630,62 @@ time.
   alternative): the first sweep starts as the client enters its lifespan, before
   a test can stop it, so a sweep already under way still lands; and every client
   of the file (the world's and a test's own) would need the stop.
+
+## Between tests, the reset waits for a running maintenance-frame read
+
+**Id:** 39129f79-aad9-44cb-914f-55a7f2058ef3
+**Type:** decision
+**Type:** incident
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-cpyqh9c2p9cs (`test_a_failing_frame_read_is_tried_again_only_after_a_rest` failed on MariaDB 11.4 on pull request #2357, run 46821921661, job 143257604562, 2026-12-02) and its deterministic reproduction in one process on SQLite; `_fresh_process_state` in `hub/tests/conftest.py`
+**Revisit when:** the 503 page's frame stops being read in a thread of its own, `maintenance.forget_frame` stops being the tests' only reset of the frame, or the read's thread is renamed
+**See:** maintenance.md#the-hubs-503-page-stands-in-the-frame-where-it-can-and-stays-the-small-page-where-it-cannot — 60989914-5970-4892-a84a-7da016e73402 — as of 2026-12-02
+**See:** maintenance.md#tests-hold-the-window-caches-clock-still — 09a4b0f6-6185-4765-bb6d-ea0280d2cc78 — as of 2026-12-02
+
+A test that renders the 503 page during a window, with no frame kept, calls
+`maintenance.cached_frame`, which starts the real `frame_of` read in a daemon
+thread named `maintenance-frame`, and nothing waits for it. `_fresh_process_state`
+calls `maintenance.forget_frame()` before every test, but a read still running
+then wrote its frame, or its failure, after that reset, into the next test. In
+`test_a_failing_frame_read_is_tried_again_only_after_a_rest` a leaked frame was
+younger than `FRAME_MAX_SECONDS` on the still clock, so `cached_frame` returned a
+`FrameInputs` where the test expects `None` (a failed read keeps the last frame by
+design); a leaked failure would make the test rest and read nothing. On MariaDB
+the read runs several queries over the network and often outlives its test; on
+SQLite it reads a local file and is nearly always done first, so only the timing
+is MariaDB's. The fixture now joins every live `maintenance-frame` thread, at most
+15 s, and asserts it ended, right before `forget_frame()`: a late read lands before
+the reset, never after it. With no read running the cost is one
+`threading.enumerate()` per test.
+
+The reproduction: a temporary test before the target whose patched `frame_of`
+returns once the next test's setup has set its still clock, or at the latest
+after its own deadline of 3 s from the read's start. On main the setup resets the
+frame and then sets the clock, so the read returns after `forget_frame()`, its
+frame leaks, and the target fails every run. With the join, setup cannot reach
+the clock assignment while it is joining, so the deadline releases the read: the
+setup waits about 3 s in the join, the frame lands before the reset, and the pair
+passes. A read that never ends fails setup at the join's assertion after 15 s
+instead of leaking. The reproduction is not kept in the suite, since it depends
+on the order of two tests, which xdist does not keep.
+
+The MariaDB failure on run 46821921661 is consistent with this mechanism; that
+job did not capture the order of the threads, so a read outliving the test before
+it is an inference, not a proven cause.
+
+**Reason:** maintenance.py has no bug: in production nothing calls
+`forget_frame()`, and a read that finishes late is meant to keep its frame. The
+leak exists only because the tests reset the module between tests, so the reset
+is where it is closed, for every test, in any order, on any database.
+
+**Rejected alternatives:**
+- Running frame reads in place in every test (an autouse patch of `_in_background`,
+  as `_no_background_ktw_reads` does for the Keep the Why reads): every 503 test would
+  wait for the read, the tests would no longer use the thread that keeps the page from
+  waiting for the database, and `test_the_503_page_never_waits_for_the_frames_read`
+  needs the real thread anyway.
+- A generation counter in `forget_frame` and `refresh_frame`, so that a stale read
+  drops its result: a change to the hub for the tests' sake, with no production bug
+  behind it.
+- Clearing the frame again inside the test: the thread can still finish after that.

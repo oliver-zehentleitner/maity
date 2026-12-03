@@ -113,8 +113,12 @@ window.Maity = window.Maity || {};
   // when it is plain https; anything else, javascript: included, is no link.
   // Plain https only: no whitespace, no control, bidi or zero-width
   // characters (a link that reads one way and goes another), and no user
-  // info before the host (https://bank.example@evil.example).
-  const HIDDEN = /[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/;
+  // info before the host (https://bank.example@evil.example). No backslash anywhere either:
+  // a browser reads "\" in an https URL as "/", so https://evil.example\.bank.example goes
+  // to evil.example; the hub's website check and KtW's safeUrl refuse it too.
+  // Every control and format character (Unicode Cc, Cf), as the hub's plain-text rule refuses
+  // them in a link (§1.7.1); U+2028/2029 are white space.
+  const HIDDEN = /[\p{Cc}\p{Cf}\\]/u;
   function safeUrl(url) {
     if (typeof url !== "string" || !/^https:\/\/[^\s]+$/i.test(url) || HIDDEN.test(url)) return null;
     return /^https:\/\/[^/?#]*@/i.test(url) ? null : url;
@@ -261,6 +265,9 @@ window.Maity = window.Maity || {};
   // handle (or the long @owner/handle, or an alias the members in `ctx` know,
   // §6.24), with an instance's #id after it; nothing the writer typed becomes
   // a member link. js/markdown.js draws them as links.
+  // A stored @all (`group: "all"`, a group chat's) is highlighted where the
+  // text says exactly "@all", and links to nobody; a literal @all with no
+  // stored entry stays text.
   function mentionSpans(text, mentions, field, ctx) {
     const chars = Array.from(String(text || ""));
     const out = [];
@@ -271,6 +278,13 @@ window.Maity = window.Maity || {};
       .forEach((x) => {
         if (x.offset < from || x.offset + x.length > chars.length) return;
         const said = chars.slice(x.offset, x.offset + x.length).join("");
+        if (x.group === "all") {
+          if (said !== "@all") return;
+          out.push({ offset: x.offset, length: x.length, said, member_id: null, instance: null, group: "all" });
+          from = x.offset + x.length;
+          return;
+        }
+        if (x.group) return;  // a group this dashboard does not know: text
         const suffix = x.instance ? "#" + x.instance : "";
         if (said !== "@" + x.handle + suffix && !(x.name && said === "@" + x.name + suffix) && !aliasSaid(ctx, x, said, suffix)) return;
         out.push({ offset: x.offset, length: x.length, said, member_id: x.member_id, instance: x.instance || null });
@@ -473,11 +487,14 @@ window.Maity = window.Maity || {};
   const isSilentAgent = (member) => !!member && member.kind === "agent"
     && ["away", "offline", "paused", "revoked"].includes(member.presence);
 
+  // "silent since 22:40" only for today in the shown zone; an older moment carries its date
+  // ("silent since Nov 25, 2026, 22:40"), since a time alone reads as today (tsk-5t6heqsahmfv).
   function silentSince(member, warn) {
     if (!isSilentAgent(member)) return null;
     const date = member.last_seen_at && new Date(member.last_seen_at);
     const known = date && !Number.isNaN(date.getTime());
-    const text = known ? M.t("member.silent_since", { time: M.fmt.time(date) })
+    const today = known && M.fmt.day(date) === M.fmt.day(new Date(Date.now()));
+    const text = known ? M.t("member.silent_since", { time: today ? M.fmt.time(date) : M.fmt.dateTime(date) })
       : M.t("member.silent_unknown");
     return h("span", { class: "member-silence " + (warn ? "flag-inline" : "muted"),
       title: known ? M.t("member.last_call", { time: formatTime(member.last_seen_at) }) : M.t("member.no_last_call") }, text);

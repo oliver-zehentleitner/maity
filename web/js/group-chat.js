@@ -430,7 +430,8 @@ window.Maity = window.Maity || {};
       // Read from the view each time: someone added in place is reachable at once.
       hintMention = () => {
         const handles = new Set(view.participants.map((p) => p.handle));
-        const outside = parts.shortMentions(text.value).filter((hd) => !handles.has(hd));
+        // @all is no handle here: it mentions everyone in the chat (§8.6), never a name to check.
+        const outside = parts.shortMentions(text.value).filter((hd) => hd !== "all" && !handles.has(hd));
         clear(hint);
         hint.hidden = !outside.length;
         if (outside.length) append(hint, M.t("group.compose.outside", { handle: outside[0] }));
@@ -472,8 +473,9 @@ window.Maity = window.Maity || {};
       compose = h("form", { class: "compose", onsubmit: sendIt });
       append(compose,
         parts.composeHead(compose, text, h("label", { for: "chat-text" }, M.tn("group.compose.label", { keys: h("span", { class: "visually-hidden" }, M.t("group.compose.keys", { keys: M.dom.SEND_KEYS })) }))),
-        // Only the participants: a group chat resolves a mention against them alone (§8.6).
-        text, M.projectMentionPicker(ctx, text, { allowed: (m) => view.participants.some((p) => p.member_id === m.id), onPick: typedInChat }), hint, files ? files.el : null, parts.actionRow(files, button, meat, status));
+        // Only the participants: a group chat resolves a mention against them alone (§8.6),
+        // and @all beside them, which mentions every one of them.
+        text, M.projectMentionPicker(ctx, text, { allowed: (m) => view.participants.some((p) => p.member_id === m.id), onPick: typedInChat, everyone: true }), hint, files ? files.el : null, parts.actionRow(files, button, meat, status));
     }
 
     const heading = h("h2", { class: "group-title", tabindex: "-1" }, titleOf());
@@ -533,7 +535,7 @@ window.Maity = window.Maity || {};
     // From outside the project no event says a message was removed, so the
     // newest page is read again; a 404 means the access has ended.
     if (observer && ctx.outsider) {
-      ctx.every(30000, async () => {
+      ctx.every(parts.LIST_MS, async () => {
         try {
           // The newest page again, never the whole history (tsk-r1adgwp0a5dr):
           // what it holds replaces what is shown in its range, what is older stays.
@@ -571,7 +573,7 @@ window.Maity = window.Maity || {};
         }
       });
     } else if (observer) {
-      ctx.every(30000, async () => {
+      ctx.every(parts.LIST_MS, async () => {
         try {
           const fresh = await M.api.get(path + "?after=" + encodeURIComponent(cursor));
           fresh.items.forEach(add);

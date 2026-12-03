@@ -87,6 +87,10 @@
     "en": "1d192d10ecc1c2e0",
     "text": "02c4c620bcc86339"
   },
+  "frame.hero_try": {
+    "en": "a934f2e0ccd4a613",
+    "text": "c5001a0e20f558b0"
+  },
   "frame.imprint": {
     "en": "1d0610cdac8612da",
     "text": "93dcc50103bbde8b"
@@ -402,6 +406,10 @@
   "notify.chat": {
     "en": "c413ccd5c3885e86",
     "text": "5db110c3fd5e90aa"
+  },
+  "notify.claim_asks": {
+    "en": "cd57df4e25bac8c3",
+    "text": "65dc7ea383e3abb9"
   },
   "notify.forge_added": {
     "en": "7dfbf6ca720405f1",

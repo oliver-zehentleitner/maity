@@ -18,6 +18,7 @@ import time
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from html import escape, unescape
 from typing import Any, Protocol
 
 from fastapi import Request, Response
@@ -31,6 +32,7 @@ from maity_hub.config import Settings
 from maity_hub.db import xact_lock
 from maity_hub.deps import engine_of, origin_of, settings_of
 from maity_hub.errors import not_found, rate_limited
+from maity_hub.landing import PUBLIC_CACHE
 from maity_hub.mail.address import take_lock
 from maity_hub.ratelimit import Limiter
 
@@ -47,8 +49,6 @@ FRAMED_CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
     "img-src 'self'; base-uri 'none'; frame-ancestors 'none'"
 )
-CACHE = "public, max-age=60"
-READ_CACHE = "public, max-age=60"
 # The rate limit of the badge, for the static page only (§16.9, §6.20): its own budget per
 # source address, since a page is as cheap to serve as a badge.
 BY_ADDRESS = Limiter(60, 60, name="public_pages.BY_ADDRESS")
@@ -58,8 +58,10 @@ BY_ADDRESS = Limiter(60, 60, name="public_pages.BY_ADDRESS")
 # `f<FORMAT>:<digest>` (a row without it is format 1, before the dashboard's design, §16.9). A
 # row of a later format is never replaced by this process, and a row of an earlier one is
 # rendered again (`refresh`; hub/context/public-pages.md). 2: the project pages in the dashboard's
-# design; 3: the person and agent pages as well.
-FORMAT = 3
+# design; 3: the person and agent pages as well; 4: the crumb of a project's page, `owner / slug`,
+# as two links (tsk-d0ktrdakakhp); 5: a project's page says when it takes agents from outside
+# (`outside_agents`, tsk-nn1v88dszy7r), so a page stored before the field shows it once rendered.
+FORMAT = 5
 # What `public_page.inputs` holds (hub/src/maity_hub/tables.py).
 INPUTS_LENGTH = 64
 
@@ -167,13 +169,16 @@ def _robots(page: Any) -> dict[str, str]:
 
 
 def answer(
-    request: Request, inside_shell: Callable[[str], bytes | None] | None = None
+    request: Request, inside_shell: Callable[[str, render.Frame | None], bytes | None] | None = None
 ) -> Response | None:
     """The stored page of the request's path for a visitor, or None for the shell. A visitor
     is a request without a live session, or one made with `?as=public` (§16.9). Without that
-    query the page comes inside the app shell (`inside_shell`), so the dashboard takes over at
-    the same address; `?as=public` is the page on its own in the frame of §16.7.5 under
-    `FRAMED_CSP`, and bare under `CSP` only for a stored document of another shape."""
+    query the page comes inside the app shell (`inside_shell`, which is given the page's body and
+    the landing page's header and footer for this visitor, `_shell_frame`: part of the served
+    HTML, so a visitor without script reads the same links and layout; tsk-d0ktrdakakhp), so the
+    dashboard takes over at the same address; `?as=public` is the page on its own in the frame
+    of §16.7.5 under `FRAMED_CSP`, and bare under `CSP` only for a stored document of another
+    shape."""
     if not settings_of(request).public_pages:
         return None
     path = request.url.path
@@ -199,7 +204,7 @@ def answer(
 
     window = maintenance.window_now(engine_of(request))
     if window is not None and window["state"] == "running":
-        return maintenance.refusal_page(  # type: ignore[no-any-return]
+        return maintenance.refusal_page(
             window,
             maintenance.cached_frame(engine_of(request)),
             request.headers.get("accept-language"),
@@ -209,12 +214,20 @@ def answer(
         raise rate_limited(wait)
     shelled = None
     if inside_shell is not None and request.query_params.get("as") != "public":
-        shelled = inside_shell(page.body)
+        parts = _shell_frame(request, page.body)
+        filled, frame = parts if parts is not None else (page.body, None)
+        shelled = inside_shell(filled, frame)
     if shelled is not None:
         # The shell's files change with a deploy: its digest is part of the tag.
         tag = '"' + hashlib.sha256(shelled).hexdigest() + '"'
         candidates = request.headers.get("if-none-match", "").split(",")
-        wrapped = {"Cache-Control": CACHE, "ETag": tag, "Vary": "Cookie", **_robots(page)}
+        # The frame's words follow `?lang` and the reader's language, so the answer varies by both.
+        wrapped = {
+            "Cache-Control": PUBLIC_CACHE,
+            "ETag": tag,
+            "Vary": "Cookie, Accept-Language",
+            **_robots(page),
+        }
         if any(c.strip() == "*" or c.strip().removeprefix("W/") == tag for c in candidates):
             return Response(status_code=304, headers=wrapped)
         if request.method == "HEAD":
@@ -228,7 +241,7 @@ def answer(
         served = maintenance.with_banner(framed, window)
         tag = etag_of(served)
         headers = {
-            "Cache-Control": CACHE,
+            "Cache-Control": PUBLIC_CACHE,
             "ETag": tag,
             "Vary": "Cookie, Accept-Language",
             "Content-Security-Policy": FRAMED_CSP,
@@ -241,7 +254,7 @@ def answer(
         served = maintenance.with_banner(page.body, window)
         tag = maintenance.etag(page.etag, window)
         headers = {
-            "Cache-Control": CACHE,
+            "Cache-Control": PUBLIC_CACHE,
             "ETag": tag,
             "Vary": "Cookie",
             "Content-Security-Policy": CSP,
@@ -256,21 +269,94 @@ def answer(
     return HTMLResponse(served, headers=headers)
 
 
+def _language_query(request: Request, extra: list[tuple[str, str]] | None = None) -> str:
+    """The query the footer's language links keep, as `js/site-chrome.js` does: every pair
+    the request already has, including repeated keys, except `lang` itself (each link then
+    sets `lang=`). `extra` is added first for a key the request does not already carry
+    (`as=public` on a stored page served in the frame)."""
+    from urllib.parse import quote
+
+    pairs: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for key, value in request.query_params.multi_items():
+        if key == "lang":
+            continue
+        pairs.append((key, value))
+        seen.add(key)
+    if extra:
+        pairs = [(key, value) for key, value in extra if key not in seen] + pairs
+    return "&".join(f"{quote(key, safe='')}={quote(value, safe='')}" for key, value in pairs)
+
+
 def _in_frame(request: Request, body: str) -> str | None:
     """The stored page in the frame of the pages without a session (§16.7.5), from the frame's
     inputs as they are now; None for a stored page of another shape, served bare."""
-    from maity_hub import landing, landing_stats, legal, render
-
     with engine_of(request).begin() as conn:
-        setting = landing.stored(conn)
         return render.stored_in_frame(
             body,
-            setting=setting,
-            legal=legal.public(legal.stored(conn)),
-            stats=landing_stats.for_frame(conn, setting),
+            inputs=render.frame_inputs(conn),
             lang=request.query_params.get("lang"),
             accept_language=request.headers.get("accept-language"),
+            query=_language_query(request, extra=[("as", "public")]),
         )
+
+
+def _shell_frame(request: Request, body: str) -> tuple[str, render.Frame] | None:
+    """The landing page's header and footer for a stored page that comes inside the app shell
+    (tsk-d0ktrdakakhp): from the frame's inputs as they are now and in the visitor's language
+    (`?lang`, else the reader's), as `_in_frame` makes them for `?as=public`, so the shell's
+    first byte already holds the links a visitor needs and `js/site-chrome.js` only takes
+    them over. None for a stored page of another shape. Three differences from `_in_frame`'s:
+    Sign in comes back to this page (`?next=`, as the dashboard's header link does, §16.7.5);
+    a link that is a bare query (the footer's languages) is this page's own path first, which
+    the shell's `<base href="/assets/">` would otherwise lead into `/assets/`, and it keeps the
+    page's other query (`report=`, and so on), as `js/site-chrome.js` does; and the theme
+    switch is in the header visible and disabled, without `landing.js`, which the shell must
+    not load (its own script draws a working switch). Each served element carries
+    `data-served-path` of this page, so a later drawing can rewrite the route's links if
+    the chrome read fails after a move. The returned body is `body` with the
+    hero's call-to-action slot filled from the model, a plain link, so a visitor without
+    script can follow it."""
+    from urllib.parse import quote
+
+    tagged = render.STORED_LANG.search(body)
+    if tagged is None:
+        return None
+    with engine_of(request).begin() as conn:
+        inputs = render.frame_inputs(conn)
+    model = render.chrome(
+        inputs.setting,
+        inputs.legal,
+        lang=request.query_params.get("lang"),
+        accept_language=request.headers.get("accept-language"),
+        stats=inputs.stats,
+    )
+    path = request.url.path
+    sign_in = model["header"]["sign_in"]
+    if sign_in is not None and sign_in["href"].split("?")[0].split("#")[0] == "/login":
+        address, _, place = sign_in["href"].partition("#")
+        joiner = "&" if "?" in address else "?"
+        sign_in["href"] = f"{address}{joiner}next={quote(path, safe='')}" + (
+            f"#{place}" if place else ""
+        )
+    # The theme switch stands in the header, without landing.js (the shell has its own
+    # script), visible and disabled, so a visitor without script still has the layout slot
+    # and no focusable control that does nothing.
+    frame = render.public_frame(
+        model,
+        unescape(tagged["lang"]),
+        theme=True,
+        theme_script=False,
+        query=_language_query(request),
+    )
+    own = escape(path, quote=True)
+    frame = frame._replace(footer=frame.footer.replace('href="?', f'href="{own}?'))
+    attr = f' data-served-path="{own}"'
+    frame = frame._replace(
+        header=frame.header.replace("<header ", f"<header{attr} ", 1),
+        footer=frame.footer.replace("<footer ", f"<footer{attr} ", 1),
+    )
+    return render.with_hero_cta(body, model), frame
 
 
 def read(request: Request, path: str) -> Response:
@@ -293,7 +379,7 @@ def read(request: Request, path: str) -> Response:
     )
     tag = etag_of(payload)
     headers = {
-        "Cache-Control": READ_CACHE,
+        "Cache-Control": PUBLIC_CACHE,
         "ETag": tag,
         "X-Content-Type-Options": "nosniff",
     }
@@ -416,11 +502,13 @@ def refresh(
     changed is replaced, as is one an earlier version rendered (`FORMAT`); one that is no
     longer rendered is deleted, and so is every page of the target when a later version
     rendered one of them, which this process never replaces. A render that fails takes
-    the target's pages off: nothing stale is served for the sake of a bug. `fresh`: also
-    replaced when only the HTML differs, as after a new version rendering the same inputs
-    (`startup`). Under a lock per target (`_target_lock`), so two processes or threads rendering
-    it together (every pod at its start, a change, the worker and the snapshot thread) write it
-    one after the other, and a takedown waits for a render that read the target before it."""
+    the target's pages off: nothing stale is served for the sake of a bug. A render over
+    `public_pages_render_seconds` is logged and stored like any other, at a start too.
+    `fresh`: also replaced when only the HTML differs, as after a new version rendering the
+    same inputs (`startup`). Under a lock per target (`_target_lock`), so two processes or
+    threads rendering it together (every pod at its start, a change, the worker and the
+    snapshot thread) write it one after the other, and a takedown waits for a render that read
+    the target before it."""
     _target_lock(conn, f"public_page:{kind}:{target_id}")
     existing = {
         row.path: row
@@ -453,17 +541,17 @@ def refresh(
         return
     took = time.monotonic() - started
     if took > hub.public_pages_render_seconds:
-        # A render that runs that long is treated as one that failed: the next one would
-        # take as long again (§16.9).
+        # Logged, and stored like any other render (§16.9): it returned every page, read the
+        # current state under the target's lock, and its cost is spent. Deleting would serve the
+        # app shell, keeping the old page whatever only a render finds taken off since
+        # (hub/context/public-pages.md 5fef8a4f).
         log.warning(
-            "rendering the public pages of %s %s took %.1f s, over the limit of %d s; taken off",
+            "rendering the public pages of %s %s took %.1f s, over the limit of %d s; stored",
             kind,
             target_id,
             took,
             hub.public_pages_render_seconds,
         )
-        remove(conn, kind, target_id)
-        return
     for page in rendered:
         stored = existing.get(page.path)
         inputs = stamped(page.inputs)

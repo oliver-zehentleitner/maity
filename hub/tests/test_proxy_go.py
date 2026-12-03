@@ -56,6 +56,7 @@ class Proxy:
         *,
         on_request: str | None = None,
         signed_as: str | None = None,
+        idempotency_key: str | None = None,
     ) -> Any:
         raw = body.encode() if body is not None else b""
         full = f"{API}{path}"
@@ -76,7 +77,7 @@ class Proxy:
             "Maity-Timestamp": stamp,
             "Maity-Nonce": nonce,
             "Maity-Signature": hmac.new(key, canonical.encode(), "sha256").hexdigest(),
-            "Idempotency-Key": secrets.token_urlsafe(16),
+            "Idempotency-Key": idempotency_key or secrets.token_urlsafe(16),
             "Content-Type": "application/json",
         }
         if on_request is not None:
@@ -253,6 +254,20 @@ def test_a_go_opens_exactly_one_call_and_records_it(
     _refused(proxy.call("POST", TICKER, ITEM, on_request=request_id), "used")
 
 
+def test_one_key_and_body_on_two_goes_runs_both(owner: flow.Human, proxy: Proxy) -> None:
+    """§1.5: the key is kept apart per `Maity-On-Request`, so the second go is spent."""
+    goes = [_go(owner, proxy, method="POST", path=TICKER, query=None, body=ITEM) for _ in range(2)]
+    key = "one-key-for-two-goes"
+    first, second = (
+        proxy.call("POST", TICKER, ITEM, on_request=go, idempotency_key=key) for go in goes
+    )
+    assert first.status_code == second.status_code == 201, second.text
+    assert "Idempotent-Replayed" not in second.headers
+    assert first.json() != second.json()
+    for go in goes:
+        assert owner.get(f"{PROJECT}/requests/{go}").json()["action"]["used_at"] is not None
+
+
 def test_without_the_header_the_call_is_refused_and_coder_scopes_need_none(proxy: Proxy) -> None:
     _refused(proxy.call("POST", TICKER, ITEM), "missing")
     assert proxy.call("GET", f"{PROJECT}/requests").status_code == 200
@@ -407,8 +422,8 @@ def test_only_a_human_owner_covers_it(
         row = conn.execute(select(t.request).where(t.request.c.id == request_id)).one()
         project = conn.execute(select(t.project)).one()
         members = {m.human_id: m for m in conn.execute(select(t.membership)).all()}
-    assert not cover.may_take_request(project, row, members[owner.id], members[admin.id])
-    assert cover.may_take_request(project, row, members[owner.id], members[second.id])
+        assert not cover.may_take_request(conn, project, row, members[owner.id], members[admin.id])
+        assert cover.may_take_request(conn, project, row, members[owner.id], members[second.id])
 
 
 def test_a_retried_transaction_spends_the_go_again(

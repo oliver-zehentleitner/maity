@@ -8,6 +8,9 @@
     python3 tools/check.py --release also fail on a translation that lacks a
                                      key or follows an older English text
     python3 tools/check.py --missing de  the keys `de` lacks or has out of date
+    python3 tools/check.py --family '*.security'  per language, the key and
+                                     text of each key the glob matches, so
+                                     two words for one term show before review
 
 What is checked:
 
@@ -18,7 +21,8 @@ What is checked:
 - html: index.html is well-formed (balanced tags, void elements, quoted
   structure), has doctype, lang, charset, viewport and title, unique ids,
   every <label for> points at an id, every local src/href exists, every
-  js/*.js file is loaded, no inline scripts, styles or event handlers.
+  js/*.js file is loaded, no inline scripts, styles or event handlers;
+  README.md's Layout tree has a line for each script, in the page's order.
 - js: "use strict"; balanced brackets outside strings, comments and
   regular expressions; none of the HTML-parsing or code-evaluating calls
   (context/rendering.md); no native append/prepend outside js/dom.js;
@@ -53,6 +57,7 @@ What is checked:
 - all text files: no tabs, no trailing whitespace, final newline.
 """
 
+import fnmatch
 import glob
 import hashlib
 import importlib.util
@@ -268,6 +273,25 @@ def check_html():
     for name in sorted(os.listdir(os.path.join(ROOT, "js"))):
         if name.endswith(".js") and "js/" + name not in loaded:
             finding(path, 1, "js/%s is not loaded" % name)
+    check_layout(p.scripts)
+
+
+def check_layout(scripts):
+    """README.md's Layout tree has one line per script of index.html, in its order."""
+    path = os.path.join(ROOT, "README.md")
+    text = read(path)
+    at = text.find("\n## Layout\n")
+    line = text.count("\n", 0, at) + 2 if at >= 0 else 1
+    tree = text[at:].split("```text\n", 1)[-1].split("```", 1)[0] if at >= 0 else ""
+    listed = re.findall(r"── (js/\S+\.js) ", tree)
+    for src in scripts:
+        if src not in listed:
+            finding(path, line, "the Layout tree has no line for %s" % src)
+    for src in listed:
+        if src not in scripts:
+            finding(path, line, "the Layout tree names %s, which index.html does not load" % src)
+    if [s for s in listed if s in scripts] != [s for s in scripts if s in listed]:
+        finding(path, line, "the Layout tree lists the scripts in another order than index.html")
 
 
 # ---- js ---------------------------------------------------------------------
@@ -781,6 +805,37 @@ def list_gaps(lang):
     for key in stale:
         print("stale   " + key)
     return 0
+
+
+def family_lines(pattern, catalogs):
+    """Per language, English first, the key and text of each key matching the glob (`*.security`),
+    so two words for one term stand side by side before review. Plural forms are joined by " | "."""
+    lines = []
+    for lang in sorted(catalogs, key=lambda lang: (lang != "en", lang)):
+        keys = sorted(k for k in catalogs[lang] if fnmatch.fnmatchcase(k, pattern))
+        if keys:
+            lines.append(lang)
+        for key in keys:
+            entry = catalogs[lang][key]
+            lines.append("  %s  %s" % (key, entry if isinstance(entry, str) else " | ".join(map(str, entry.values()))))
+    return lines
+
+
+def list_family(pattern):
+    names = sorted(f for f in os.listdir(I18N) if f.endswith(".json") and not f.endswith(I18N_META))
+    before = len(findings)
+    catalogs = {name[:-len(".json")]: load_catalog(os.path.join(I18N, name)) for name in names}
+    # A catalog that does not parse, or an entry that is neither a text nor plural forms of texts,
+    # fails with the loader's findings before anything is listed: an empty or half-read catalog
+    # would look like a language that lacks the keys.
+    if findings[before:]:
+        for f in findings[before:]:
+            print(f)
+        print("--family: %d finding(s) in the catalogs, nothing listed" % (len(findings) - before))
+        return 1
+    lines = family_lines(pattern, catalogs)
+    print("\n".join(lines) if lines else "no key matches %r" % pattern)
+    return 0 if lines else 1
 
 
 def placeholder_counts(text):
@@ -1722,12 +1777,23 @@ def check_step_up():
 
 
 def main(argv):
+    if "--family" in argv:
+        modes = [flag for flag in ("--release", "--write", "--missing") if flag in argv]
+        if modes:
+            print("--family only lists, it cannot be combined with %s" % ", ".join(modes))
+            return 2
     if "--missing" in argv:
         at = argv.index("--missing") + 1
         if at >= len(argv):
             print("--missing takes a language")
             return 2
         return list_gaps(argv[at])
+    if "--family" in argv:
+        at = argv.index("--family") + 1
+        if at >= len(argv):
+            print("--family takes a glob of keys, such as '*.security'")
+            return 2
+        return list_family(argv[at])
     write = "--write" in argv
     notes = []
     check_fixtures(write)

@@ -74,7 +74,7 @@ def test_the_pairing_line_is_shown_once(owner: flow.Human) -> None:
     assert created["runner_id"] is None  # a new runner exists from the exchange on
     assert created["pair_url"] == f"https://hub.example/r/{token}"
     assert created["pair_line"] == (
-        f"maity runner pair https://hub.example/r/{token} --code {created['code']}"
+        f"maity-runner pair https://hub.example/r/{token} --code {created['code']}"
     )
     listed = owner.get("/runners/enrollments")
     assert [e["id"] for e in listed.json()["items"]] == [created["id"]]

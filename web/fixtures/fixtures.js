@@ -1176,6 +1176,7 @@ window.MAITY_FIXTURES = {
           "mentions": [
             {
               "field": "body",
+              "group": null,
               "handle": "spare",
               "length": 6,
               "member_id": "agt-x",
@@ -1375,6 +1376,23 @@ window.MAITY_FIXTURES = {
         "role": "coder",
         "trust": "member"
       },
+      "standing-xxxxxxxxxxxx9": {
+        "address_bound": false,
+        "expires_at": "2030-01-01T12:00:00Z",
+        "invited_by": {
+          "display_name": "Maintainer",
+          "handle": "maintainer"
+        },
+        "note": null,
+        "project": {
+          "full_name": "maintainer/maity",
+          "name": "Maity",
+          "slug": "maity"
+        },
+        "registration": "sign_in_or_register",
+        "role": "coder",
+        "trust": "member"
+      },
       "void-xxxxxxxxxxxxxxxx6": {
         "address_bound": false,
         "expires_at": "2030-01-01T12:00:00Z",
@@ -1424,6 +1442,14 @@ window.MAITY_FIXTURES = {
           "reason": "account_pending"
         },
         "message": "your account waits for approval",
+        "status": 403
+      },
+      "standing-xxxxxxxxxxxx9": {
+        "code": "forbidden",
+        "details": {
+          "reason": "not_in_good_standing"
+        },
+        "message": "confirm this session's sign-in, or sign in with your password, to accept",
         "status": 403
       },
       "void-xxxxxxxxxxxxxxxx6": {
@@ -2025,6 +2051,7 @@ window.MAITY_FIXTURES = {
           "mentions": [
             {
               "field": "body",
+              "group": null,
               "handle": "maintainer",
               "length": 11,
               "member_id": "hum-maintainer",
@@ -3884,7 +3911,7 @@ window.MAITY_FIXTURES = {
         "harness": "claude-code",
         "id": "plc-0001",
         "instance": "wme2",
-        "logs_hint": "maity runner logs plc-0001",
+        "logs_hint": "maity-runner logs plc-0001",
         "mode": "interactive",
         "model": "opus",
         "project": "maintainer/maity",
@@ -3945,7 +3972,7 @@ window.MAITY_FIXTURES = {
         "generation": 2,
         "harness": "codex",
         "id": "plc-0002",
-        "logs_hint": "maity runner logs plc-0002",
+        "logs_hint": "maity-runner logs plc-0002",
         "mode": "supervised",
         "model": null,
         "project": "maintainer/maity",
@@ -4005,7 +4032,7 @@ window.MAITY_FIXTURES = {
         "generation": 3,
         "harness": "claude-code",
         "id": "plc-0003",
-        "logs_hint": "maity runner logs plc-0003",
+        "logs_hint": "maity-runner logs plc-0003",
         "mode": "supervised",
         "model": null,
         "project": "maintainer/maity",
@@ -4065,7 +4092,7 @@ window.MAITY_FIXTURES = {
         "generation": 1,
         "harness": "claude-code",
         "id": "plc-0004",
-        "logs_hint": "maity runner logs plc-0004",
+        "logs_hint": "maity-runner logs plc-0004",
         "mode": "interactive",
         "model": null,
         "project": "maintainer/maity",
@@ -4268,6 +4295,7 @@ window.MAITY_FIXTURES = {
       "member_agents": "on",
       "member_agents_max": 3,
       "on_runner_revoke": "stop",
+      "outside_claim_requests_open_max": 3,
       "outside_claims": "human",
       "outside_claims_max": null,
       "outside_roles": [
@@ -4349,6 +4377,7 @@ window.MAITY_FIXTURES = {
         },
         "class": "consent",
         "created_at": "2026-10-21T13:20:00Z",
+        "has_proposal": false,
         "held": [],
         "id": "req-0012",
         "ktw_ref": null,
@@ -4403,6 +4432,7 @@ window.MAITY_FIXTURES = {
         },
         "class": "consent",
         "created_at": "2026-10-21T12:48:00Z",
+        "has_proposal": false,
         "held": [],
         "id": "req-0011",
         "ktw_ref": null,
@@ -4454,6 +4484,7 @@ window.MAITY_FIXTURES = {
         },
         "class": "decision",
         "created_at": "2026-10-21T11:30:00Z",
+        "has_proposal": false,
         "held": [],
         "id": "req-0010",
         "ktw_ref": "context/join.md",
@@ -4534,6 +4565,7 @@ window.MAITY_FIXTURES = {
         },
         "class": "decision",
         "created_at": "2026-10-21T10:05:00Z",
+        "has_proposal": false,
         "held": [],
         "id": "req-0009",
         "ktw_ref": null,
@@ -4586,6 +4618,7 @@ window.MAITY_FIXTURES = {
         },
         "class": "info",
         "created_at": "2026-10-21T11:45:00Z",
+        "has_proposal": false,
         "held": [],
         "id": "req-0013",
         "ktw_ref": null,
@@ -4616,6 +4649,7 @@ window.MAITY_FIXTURES = {
         },
         "class": "decision",
         "created_at": "2026-10-21T11:50:00Z",
+        "has_proposal": false,
         "held": [],
         "id": "req-0014",
         "ktw_ref": null,
@@ -4664,6 +4698,7 @@ window.MAITY_FIXTURES = {
         },
         "class": "decision",
         "created_at": "2026-10-21T11:51:00Z",
+        "has_proposal": false,
         "held": [],
         "id": "req-0015",
         "ktw_ref": null,
@@ -4713,6 +4748,7 @@ window.MAITY_FIXTURES = {
         "class": "decision",
         "created_at": "2026-10-21T11:52:00Z",
         "filed_by": "hub",
+        "has_proposal": false,
         "held": [],
         "id": "req-0016",
         "ktw_ref": null,
@@ -5419,6 +5455,7 @@ window.MAITY_FIXTURES = {
         "mentions": [
           {
             "field": "body",
+            "group": null,
             "handle": "agent-b",
             "length": 8,
             "member_id": "agt-b",
@@ -5431,6 +5468,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "in_progress",
+        "status_before_block": null,
         "title": "API contract: docs/api.md",
         "updated_at": "2026-10-21T13:00:00Z",
         "watching": false
@@ -5472,6 +5510,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "blocked",
+        "status_before_block": "in_progress",
         "title": "Hub: credential exchange and storage",
         "updated_at": "2026-10-21T13:00:00Z",
         "watching": false
@@ -5541,6 +5580,7 @@ window.MAITY_FIXTURES = {
           "tsk-0006"
         ],
         "status": "review",
+        "status_before_block": null,
         "title": "Hub: skeleton with health endpoint",
         "updated_at": "2026-10-21T13:00:00Z",
         "watching": false
@@ -5574,6 +5614,7 @@ window.MAITY_FIXTURES = {
           "tsk-0005"
         ],
         "status": "open",
+        "status_before_block": null,
         "title": "CLI: join and wait",
         "updated_at": "2026-10-21T13:00:00Z",
         "watching": false
@@ -5606,6 +5647,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "in_progress",
+        "status_before_block": null,
         "title": "Dashboard skeleton against fixtures",
         "updated_at": "2026-10-21T13:00:00Z",
         "watching": false
@@ -5632,6 +5674,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "proposed",
+        "status_before_block": null,
         "title": "Context round after the skeletons",
         "updated_at": "2026-10-21T13:00:00Z",
         "watching": false
@@ -5675,6 +5718,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "in_progress",
+        "status_before_block": null,
         "title": "Contract: event kinds for chat",
         "updated_at": "2026-10-21T13:00:00Z",
         "watching": false
@@ -5707,6 +5751,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "done",
+        "status_before_block": null,
         "title": "Repository scaffold",
         "updated_at": "2026-10-21T13:00:00Z",
         "watching": false
@@ -5733,6 +5778,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "cancelled",
+        "status_before_block": null,
         "title": "Second site placeholder",
         "updated_at": "2026-10-21T13:00:00Z",
         "watching": false
@@ -5925,6 +5971,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "open",
+        "status_before_block": null,
         "title": "0.1.0 — first dogfooding build",
         "updated_at": "2026-10-21T13:00:00Z"
       },
@@ -5956,6 +6003,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "review",
+        "status_before_block": null,
         "title": "Board: subtasks",
         "updated_at": "2026-10-21T12:00:00Z",
         "watching": false
@@ -5986,6 +6034,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "open",
+        "status_before_block": null,
         "title": "Subtasks: the collapsed row",
         "updated_at": "2026-10-21T12:00:00Z",
         "watching": false
@@ -6016,6 +6065,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "done",
+        "status_before_block": null,
         "title": "Subtasks: the counts",
         "updated_at": "2026-10-21T12:00:00Z",
         "watching": false
@@ -6046,6 +6096,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "cancelled",
+        "status_before_block": null,
         "title": "Old plan for the board",
         "updated_at": "2026-10-21T12:00:00Z",
         "watching": false
@@ -6076,6 +6127,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "open",
+        "status_before_block": null,
         "title": "A step of the old plan, still open",
         "updated_at": "2026-10-21T12:00:00Z",
         "watching": false
@@ -6887,6 +6939,7 @@ window.MAITY_FIXTURES = {
         },
         "class": "consent",
         "created_at": "2026-10-23T05:40:00Z",
+        "has_proposal": true,
         "held": [],
         "id": "req-p001",
         "ktw_ref": null,
@@ -6929,6 +6982,7 @@ window.MAITY_FIXTURES = {
         },
         "class": "consent",
         "created_at": "2026-10-24T07:10:00Z",
+        "has_proposal": true,
         "held": [],
         "id": "req-p002",
         "ktw_ref": null,
@@ -6977,6 +7031,7 @@ window.MAITY_FIXTURES = {
         "class": "info",
         "created_at": "2026-10-29T09:10:00Z",
         "filed_by": "hub",
+        "has_proposal": false,
         "held": [],
         "id": "req-r003",
         "ktw_ref": null,
@@ -7008,6 +7063,7 @@ window.MAITY_FIXTURES = {
         "class": "info",
         "created_at": "2026-10-28T15:00:00Z",
         "filed_by": "hub",
+        "has_proposal": false,
         "held": [],
         "id": "req-r002",
         "ktw_ref": null,
@@ -8059,6 +8115,7 @@ window.MAITY_FIXTURES = {
           "tsk-0022"
         ],
         "status": "review",
+        "status_before_block": null,
         "title": "Checkout rounding",
         "updated_at": "2026-10-21T13:00:00Z",
         "watching": false
@@ -8083,6 +8140,7 @@ window.MAITY_FIXTURES = {
           "tsk-0021"
         ],
         "status": "done",
+        "status_before_block": null,
         "title": "Checkout totals in the receipt",
         "updated_at": "2026-10-21T13:00:00Z",
         "watching": false
@@ -8112,6 +8170,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "open",
+        "status_before_block": null,
         "title": "Contract: receipt fields",
         "updated_at": "2026-10-21T13:00:00Z"
       },
@@ -8183,6 +8242,7 @@ window.MAITY_FIXTURES = {
         "report": null,
         "ships_with": [],
         "status": "cancelled",
+        "status_before_block": null,
         "title": "0.3.0 — checkout fixes",
         "updated_at": "2026-10-21T13:00:00Z"
       }

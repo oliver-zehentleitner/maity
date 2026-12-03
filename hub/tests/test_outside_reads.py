@@ -125,6 +125,7 @@ class World:
             "takeover_id": "tko-none",
             "item_id": "chk-none",
             "credential_id": "crd-none",
+            "handle": "no-such-person",  # `…/outsiders/{handle}` (§3.1)
         }
 
 
@@ -1815,11 +1816,10 @@ def test_a_bad_query_answers_an_outsider_not_found_before_validation_while_not_p
         assert (opened.status_code, opened.json()["error"]["code"]) == (400, "invalid"), path
 
 
-def test_a_release_names_no_hidden_card_to_an_outsider(world: World, migrated: Engine) -> None:
-    """`public_cards._release_without` from the outsider's read: a pull request only a hidden
-    card reported leaves, a group keeps its visible cards and goes below two, a `task_open`
-    blocker for a hidden card, a `group_incomplete` blocker left with fewer than two cards and
-    the blocker on a pull request left out go; `readiness.ready` stays as computed."""
+def test_a_release_card_is_not_read_by_an_outsider(world: World, migrated: Engine) -> None:
+    """An outsider reads no release card (`public_cards.outside_clause`; the lead's ruling on
+    tsk-9hnwbv794z1c): `not_found` for the card, absent from the list, so nothing of a hidden
+    card it names reaches them either; members read the frozen release as it was frozen."""
     writer = _membership_of(migrated, world.project_id, human_id=world.owner.id)
     secret = factory.card(migrated, world.project_id, writer, title="Hole", label="security")
     plain = factory.card(migrated, world.project_id, writer, title="Plain")
@@ -1848,14 +1848,11 @@ def test_a_release_names_no_hidden_card_to_an_outsider(world: World, migrated: E
         title="Release 1.0.0",
         release_data={"version": "1.0.0", "frozen": frozen},
     )
-    card = world.outsider.get(f"{P}/tasks/{release}").json()
-    for view in (card, _listed(world.outsider, "")[release]):
-        shown = view["release"]
-        assert [pr["number"] for pr in shown["pull_requests"]] == [2]
-        assert shown["groups"] == [[plain, other]]
-        assert shown["readiness"]["blocking"] == [{"reason": "task_open", "task": plain}]
-        assert shown["readiness"]["ready"] is False
-        assert secret not in str(view)
+    card = world.outsider.get(f"{P}/tasks/{release}")
+    assert (card.status_code, card.json()) == (404, NOT_FOUND), card.text
+    listed = _listed(world.outsider, "")
+    assert release not in listed and plain in listed
+    assert secret not in str(listed)
     inside = world.owner.get(f"{P}/tasks/{release}").json()["release"]
     assert inside["pull_requests"] == frozen["pull_requests"]
     assert inside["groups"] == frozen["groups"]

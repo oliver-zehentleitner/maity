@@ -9,10 +9,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from maity_runner import capabilities, config, supervisor, tmux, watch
 from test_supervisor import CONFIG, Clock, FakeTmux, Reports, placement, recorded, settle, states
 
 from maity import hub
-from maity.runner import capabilities, config, loop, supervisor, tmux, watch
+from maity.runner import loop
 
 T0 = 1_800_000_000.0  # Clock's start: the runner starts the harness then
 NAME = "maity_maity_agent-3"
@@ -38,7 +39,7 @@ def make(tmp_path: Path, extra: str = "") -> Any:
     sup.login = lambda harness, binary, as_user, agent_path: "ok"
     # No daemon stop: the probe names `/usr/bin/codex`, which no test may start (conftest's
     # `codex_guard`); the stop is tested with a fake codex in test_codex_daemon.py.
-    sup._stop_codex_daemon = lambda *args: None  # type: ignore[method-assign]
+    sup._stop_codex_daemon = lambda *args, **kwargs: None  # type: ignore[method-assign]
     return sup, backend, reports, clock, logs
 
 

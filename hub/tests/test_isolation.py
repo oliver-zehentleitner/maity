@@ -3,16 +3,18 @@ once and lifts that again (tsk-8c6vdjpw82b1)."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, NamedTuple, cast
 
 import pytest
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, Update, func, select
+from sqlalchemy.dialects.mysql import pymysql as mysql_pymysql
 
-from maity_hub import availability, clock, events, longpoll, views
+from maity_hub import availability, clock, events, isolation, longpoll, views
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
-from tests.test_tasks import task
+from tests.test_claims import _claim
+from tests.test_tasks import _report, task
 
 PROJECT = "/projects/maintainer/maity"
 
@@ -160,6 +162,170 @@ def test_the_claims_are_released_and_stay_released(
     assert shown["status"] == "open" and shown["claim"] is None
     lift(owner, agent.id)
     assert owner.get(f"{PROJECT}/tasks/{card['id']}").json()["claim"] is None
+
+
+GOING = ["isolated", "removed", "guest"]  # the three ways a member's claims are released
+
+
+def _goes(owner: flow.Human, agent: Any, way: str) -> None:
+    path = f"{PROJECT}/members/{agent.id}"
+    if way == "isolated":
+        gone = isolate(owner, agent.id)
+    elif way == "removed":
+        gone = owner.delete(path)
+    else:
+        gone = owner.patch(path, {"trust": "guest"})
+    assert gone.status_code == 200, gone.text
+
+
+def _blocked_card(owner: flow.Human, agent: Any, before: str) -> tuple[str, str]:
+    """A card the agent holds and blocks with a waiting request through the API (§7), from
+    `in_progress` or, after its report, from `review`: the card and the request."""
+    card = task(owner)
+    assert _claim(agent, card).status_code == 200
+    if before == "review":
+        reported = agent.post(f"{PROJECT}/tasks/{card['id']}/report", _report())
+        assert reported.status_code == 200, reported.text
+    asked = agent.post(
+        f"{PROJECT}/requests",
+        {"class": "decision", "title": "Which?", "task_id": card["id"], "while_open": "wait"},
+    )
+    assert asked.status_code == 201, asked.text
+    shown = owner.get(f"{PROJECT}/tasks/{card['id']}").json()
+    assert (shown["status"], shown["status_before_block"]) == ("blocked", before)
+    return card["id"], asked.json()["id"]
+
+
+def _card_state(engine: Engine, card_id: str) -> tuple[Any, ...]:
+    with engine.connect() as conn:
+        row = conn.execute(select(t.card).where(t.card.c.id == card_id)).one()
+    return (row.status, row.claim_holder, row.status_before_block, row.blocked_by_request)
+
+
+@pytest.mark.parametrize("way", GOING)
+@pytest.mark.parametrize(("before", "after"), [("in_progress", "open"), ("review", "review")])
+def test_a_held_blocked_card_goes_back_to_its_status_before_the_block(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    way: str,
+    before: str,
+    after: str,
+) -> None:
+    """A blocked card whose holder goes is released to the status it had before the block,
+    without the holder: `open` from `in_progress`, `review` from `review`. Its block ends,
+    and the move is told to its watchers (§6.2, §7; tsk-swb2jdknx6ev)."""
+    agent = flow.agent(make_client, owner)
+    agent.resume()
+    card_id, _ = _blocked_card(owner, agent, before)
+    _goes(owner, agent, way)
+    assert _card_state(migrated, card_id) == (after, None, None, None)
+    shown = owner.get(f"{PROJECT}/tasks/{card_id}").json()
+    assert (shown["status"], shown["claim"], shown["blocked_by_request"]) == (after, None, None)
+    with migrated.connect() as conn:
+        moves = [
+            e.payload
+            for e in conn.execute(
+                select(t.event).where(t.event.c.kind == "task_updated").order_by(t.event.c.seq)
+            )
+            if e.payload.get("id") == card_id
+        ]
+    assert moves[-1]["fields"] == ["status"] and moves[-1]["status"] == after
+
+
+@pytest.mark.parametrize("way", GOING)
+@pytest.mark.parametrize("before", ["in_progress", "review"])
+@pytest.mark.parametrize(
+    ("verb", "body"), [("answer", {"text": "go ahead"}), ("withdraw", {"reason": "moot"})]
+)
+def test_the_orphaned_wait_stays_open_and_its_end_moves_the_released_card_no_more(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    way: str,
+    before: str,
+    verb: str,
+    body: dict[str, str],
+) -> None:
+    """The request that blocked the card stays open after the release (§7); answering or
+    withdrawing it later finds the card not blocked and leaves it as the release did."""
+    agent = flow.agent(make_client, owner)
+    agent.resume()
+    card_id, request_id = _blocked_card(owner, agent, before)
+    _goes(owner, agent, way)
+    released = _card_state(migrated, card_id)
+    assert owner.get(f"{PROJECT}/requests/{request_id}").json()["status"] == "open"
+    ended = owner.post(f"{PROJECT}/requests/{request_id}/{verb}", body)
+    assert ended.status_code == 200, ended.text
+    assert _card_state(migrated, card_id) == released
+
+
+class _Held(NamedTuple):
+    id: str
+    status: str
+
+
+class _Recording:
+    """A connection for `release_claims` alone: the held select answers `held`, and every
+    update is kept, not run."""
+
+    def __init__(self, held: list[_Held]) -> None:
+        self.held = held
+        self.updates: list[Any] = []
+
+    def execute(self, statement: Any) -> Any:
+        if isinstance(statement, Update):
+            self.updates.append(statement)
+            return None
+        held = self.held
+
+        class _Result:
+            def all(self) -> list[_Held]:
+                return held
+
+        return _Result()
+
+
+def _set_clause(statement: Update) -> list[str]:
+    """The SET assignments of `statement` as MariaDB gets them, in order, one string each."""
+    sql = str(
+        statement.compile(
+            dialect=mysql_pymysql.dialect(is_mariadb=True),
+            compile_kwargs={"literal_binds": True},
+        )
+    )
+    clause = sql.split(" SET ", 1)[1].split(" WHERE ", 1)[0]
+    parts, depth, start = [], 0, 0
+    for i, ch in enumerate(clause):
+        depth += {"(": 1, ")": -1}.get(ch, 0)
+        if ch == "," and depth == 0:
+            parts.append(clause[start:i].strip())
+            start = i + 1
+    parts.append(clause[start:].strip())
+    return parts
+
+
+def test_on_mariadb_no_release_assignment_reads_a_status_already_set() -> None:
+    """MariaDB runs a single-table UPDATE's SET left to right, so an assignment reads what an
+    earlier one of the statement wrote. The blocked cards' update sets `status` (reading
+    `status_before_block`) before it clears the block, and clears it with constants; no
+    update tests `status = 'blocked'` after `status` was set (review A3105; CI's hub tests
+    run on SQLite and PostgreSQL, so the order is held on the compiled SQL)."""
+    conn = _Recording(
+        [_Held("tsk-a", "blocked"), _Held("tsk-b", "in_progress"), _Held("tsk-c", "review")]
+    )
+    released = isolation.release_claims(cast(Any, conn), 7)
+    assert released == isolation.Released(moved=["tsk-a", "tsk-b"], kept=["tsk-c"])
+    clauses = [_set_clause(statement) for statement in conn.updates]
+    names = [[part.split("=", 1)[0] for part in clause] for clause in clauses]
+    blocked = next(clause for clause in clauses if any("status_before_block" in p for p in clause))
+    order = [part.split("=", 1)[0] for part in blocked]
+    assert order.index("status") < order.index("status_before_block"), blocked
+    for column in ("status_before_block", "blocked_by_request"):
+        assert blocked[order.index(column)] == f"{column}=NULL", blocked
+    for clause, columns in zip(clauses, names, strict=True):
+        after = clause[columns.index("status") + 1 :]
+        assert not any("card.status = 'blocked'" in part for part in after), clause
 
 
 def test_the_agent_leaves_its_group_chats_and_is_not_put_back(

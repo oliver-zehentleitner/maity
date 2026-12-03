@@ -202,26 +202,47 @@ stale. Refusing without closing keeps the invitee's word for when they can give 
 **Rejected alternative:** a `409 invalid_transition` with `invitation_stale`, as for an invitation that is no longer
 open: a stale `go` withdraws the request, so the suspension would close the path for good although it may be lifted.
 
-## One count of invitations per person across projects and organisations; an organisation's inviter over it gets the same 202
+## One count of open invitations per person across projects and organisations; an organisation's inviter over it gets the same 202
 
 **Id:** 440a01b9-9d47-4dbe-a3e9-a746c7191b0d
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** `docs/api.md` §3.4 "Limits and secrecy", §6.26 "Adding a member"; the plan the lead agreed on the card tsk-7zwnra89t5a3 (seq 206930); `invitations.invitee_wait`, `invitations.check_invitee_rate`, `org_invitations.create`
+**Source:** `docs/api.md` §3.4 "Limits and secrecy", §6.26 "Adding a member"; the plan the lead agreed on the card tsk-7zwnra89t5a3 (seq 206930); the card tsk-1vxx9p9gmjjp (the lead's go with the 24-hour cap on `Retry-After`); `invitations.invitee_wait`, `invitations.check_invitee_rate`, `org_invitations.create`
 **See:** joins.md#an-invitation-by-handle-tells-an-active-person-from-every-other-name-as-adding-a-contact-does — 810c8189-95d8-4b6c-be3b-4ef7f425490c — as of 2026-11-24
-**Revisit when:** an organisation's invitation answer starts telling an active person from other names, or the per-invitee count moves out of the rows
+**Revisit when:** an organisation's invitation answer starts telling an active person from other names, the per-invitee count moves out of the rows, or a declined invitation starts keeping its issuer from inviting the same person again (tsk-0tw1qe1nhmg3)
 
-`invitations.invitee_wait` counts, under the person's row lock, a project's invitations by handle and an organisation's
-invitations whose request went to the person in the last 24 hours, one count of 10 for both. A project's inviter over it
-gets 429 with `Retry-After`, as before. An organisation's inviter gets the same 202 with the item as for any other name,
-and no request is filed: the invitation stays open, unseen, until it expires.
+`invitations.invitee_wait` counts, under the person's row lock, the invitations open to the person right now: a project's
+invitations by handle not used, revoked, voided or declined, and an organisation's invitations whose request went to the
+person and that are still `live`; either only while its `expires_at` is in the future, so a slot frees at the expiry,
+not when the sweep runs. One count of 10 for both kinds (`OPEN_INVITATIONS_PER_INVITEE`), no time window and no bound on
+when an invitation was made: a maintenance window moves an open invitation's expiry (§16.12), and it counts for as long
+as it stays open. A project's inviter over it gets 429 with `Retry-After` the seconds until the first counted invitation
+expires, rounded up, at most 24 hours (`INVITEE_WAIT_MAX`). An organisation's inviter gets the same 202 with the item as for any other name, and no request is
+filed: the invitation stays open, unseen, until it expires.
 
 **Reason:** the limit protects the invitee from being flooded, whichever kind of invitation does it. The organisation's
 answer never tells an active person from other names (§6.26), unlike an invitation by handle, which may (joins.md
-810c8189); a 429 only for real, active people over the count would be the one answer that does.
+810c8189); a 429 only for real, active people over the count would be the one answer that does. Counting what is open:
+the person sees every open invitation in the inbox and can decline it, so what they can act on is what holds
+their place; a closed one floods nobody. The cap on `Retry-After`: the first expiry can be 7 days away (a project's
+invitation) or 14 (an organisation's), while an accept, decline or revocation may free a place at any time, so a client
+is told to ask again a day later at most.
 
-**Rejected alternative:** a 429 on the organisation path too: it would reveal that the handle names an active account.
+**Rejected alternatives:**
+- A 429 on the organisation path too: it would reveal that the handle names an active account.
+- 10 invitations in 24 hours over every row, the earlier rule: one issuer issuing and revoking used up the person's day
+  for every other project and organisation while the person saw nothing.
+- Two counts, all issuers together without the revoked ones plus each project's or organisation's own with them: built
+  first on the card and reverted after review in favour of the open count.
+- `Retry-After` as the full time to the first expiry, uncapped: days of waiting for a place a decline may free in
+  minutes.
+- Counting only invitations made within their usual lifetime: one whose expiry a maintenance window moved stays open
+  past it and would have stopped counting while the person still held it.
+
+**Known limit:** the count holds whatever is open to the person now, whoever issued it, so open invitations hold their
+places until they close. Every invitation expires, and the invited person sees each open one in their inbox and can
+decline it. A cooldown on inviting the same person again after a decline is the follow-up card tsk-0tw1qe1nhmg3.
 
 ## A project's owner is a human or an organisation: `owner_id` for readers, two foreign keys for the database
 
@@ -408,6 +429,43 @@ place that has to be kept in step. No migration is needed.
   themselves, to another owner with their `go`, to another organisation) would have been the one call
   that undoes a suspension. Instead the transfer out is refused (`moderation_hold`) at the filing and
   at the `go`, as the transfer in is; the contract says "no transfer in or out".
+
+## An organisation's suspension withdraws its open invitations; a `go` past it meets the hold
+
+**Id:** a2607701-059b-4ab9-8e9d-91b76f9fe77c
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-syysxtjgfqma, hardening from the security rounds; `docs/api.md` §6.26 "Suspended", §16.8; `moderation.suspend_org`, `org_invitations.settle`
+**See:** orgs.md#an-organisations-suspension-is-a-hold-on-the-organisation-in-the-table-of-holds — b0e24313-9d64-473d-bcd3-d8a73b1524ce — as of 2026-11-29
+**See:** orgs.md#a-go-on-an-organisations-invitation-to-a-suspended-account-is-refused-and-leaves-the-request-open — f0597e82-f3ee-4d9a-9fde-b207f65821c0 — as of 2026-11-29
+**Revisit when:** a lifted suspension should give the owners back what it withdrew, or invitations get a closing path that holds no organisation lock
+
+`suspend_org` closes every open invitation of the organisation with its request
+(`withdraw_all`, reason `org_suspended`), as deletion does, under the organisation's row lock;
+lifting the hold reopens none. `settle` also refuses a `go` while the hold stands, with the
+`forbidden` / `moderation_hold` that `create` gives, after the stale checks and before the
+invitee's own suspension; the request stays open. Since `settle` takes the same row lock, no `go`
+races the withdrawal: the refusal is a backstop for an invitation that is open under a hold
+anyway (one opened before this rule, or by a future path). The withdrawal runs after the
+archive loop: it writes the invitee's account record, which locks their human row, and
+project work takes the project before the human (reports.md, the suspension's lock order), so
+an invitation by handle to the same person in one of the organisation's projects could
+otherwise deadlock with the suspension (found in review from the code path; no PostgreSQL run).
+
+**Reason:** an invitation that survived a suspension let a `go` after it add a member, and an
+`owner` with seats in every project of the organisation, to an organisation a moderator had
+stopped. Withdrawing at the suspension is what the card asked for and matches the open
+transfers into the organisation, which the suspension withdraws too; "lifting restores nothing
+by itself" (§16.8) then also covers invitations, so the owners send again what they still want.
+The decision and the refusal's shape are confirmed by the card; why withdrawing beats keeping
+the invitations open is this entry's reading, hence `inferred`.
+
+**Rejected alternative:** keep the invitations open and only refuse the `go` until the hold is
+lifted, as for an invitee whose own account is suspended (f0597e82). There the invitation was
+not wrong and the person may come back; here the offer came from the organisation under the
+hold, and an invitation for `owner` waiting through a suspension would hand the organisation's
+projects to someone the moment the hold is lifted, without anyone deciding it again.
 
 ## The caps on organisations and agent profiles are one admin section, and the agent cap is gated in `create_profile`
 

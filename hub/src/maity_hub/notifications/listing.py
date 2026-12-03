@@ -10,10 +10,18 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, and_, func, insert, or_, select, update
+from sqlalchemy import Connection, and_, case, func, insert, or_, select, update
 from sqlalchemy.dialects import postgresql, sqlite
 
-from maity_hub import clock, conversation_list, events, namespace, wakeups
+from maity_hub import (
+    claim_requests,
+    clock,
+    conversation_list,
+    events,
+    namespace,
+    outside_chat,
+    wakeups,
+)
 from maity_hub import tables as t
 from maity_hub.auth import sessions
 from maity_hub.inbox import open_requests
@@ -21,6 +29,7 @@ from maity_hub.notifications import items as derived
 from maity_hub.notifications import records
 from maity_hub.notifications.items import EVENT_KINDS, REQUEST_EVENTS, Item, Scope
 from maity_hub.notifications.positions import Position
+from maity_hub.scopes import OUTSIDE
 
 COUNTED = ("inbox", "chat", "mention")
 
@@ -28,11 +37,19 @@ COUNTED = ("inbox", "chat", "mention")
 # --- counts --------------------------------------------------------------------------
 
 
-def counts(conn: Connection, where: Scope, found: list[Item]) -> dict[str, Any]:
-    """§18.2: `inbox` from open requests and the open inbox records, `chat` from the
+def counts(
+    conn: Connection,
+    where: Scope,
+    found: list[Item],
+    confirming: tuple[str, ...] | None = None,
+) -> dict[str, Any]:
+    """§18.2: `inbox` from open requests, the waiting claim requests the human confirms and
+    the open inbox records, `chat` from the
     chats' own unread (`conversation_list.unread_chats`, the number of the chat list),
     `mention` and `security` from unread items; `total` is what asks for the human. The
-    keys are exactly these five."""
+    keys are exactly these five. `confirming`: the projects where the human confirms, as
+    `claim_requests.confirming_ids` observed them for the stamp of the same answer
+    (`held_stamp`); without it the counts look themselves."""
     by_project: dict[str, dict[str, Any]] = {}
     chats = conversation_list.unread_chats(conn, where.memberships, where.human_id)
     for mine in where.memberships:
@@ -40,13 +57,39 @@ def counts(conn: Connection, where: Scope, found: list[Item]) -> dict[str, Any]:
         entry["inbox"] = open_requests(conn, mine.id)
         entry["chat"] = chats[mine.project.id]
         by_project[mine.project.id] = {"member": True, **entry}
+    # The direct chat of an agent of theirs with trust `outside` in a project they are no
+    # member of (§9.1, §18.2): the number `GET /me/conversations` adds to its totals too.
+    for project_id, unread in outside_chat.unread_by_project(conn, where.human_id).items():
+        entry = by_project.setdefault(project_id, {"member": False, **dict.fromkeys(COUNTED, 0)})
+        entry["chat"] += unread
+    # The waiting claim requests the human confirms (§6.5, §18.1): the count of the list
+    # `GET /claim-requests` gives, by its own rule, one grouped count; a confirming project is
+    # one of these memberships. Given the observation of the answer's stamp, the counts take
+    # it: a seat's standing in follows the clock, and a second look could see the grace run
+    # out where the stamp did not, leaving a held read to its deadline (tsk-xgpebf72w2bc).
+    if confirming is None:
+        confirmed = [p.id for p in claim_requests.confirms_in(conn, where.memberships)]
+    else:
+        confirmed = [p for p in confirming if by_project.get(p, {}).get("member")]
+    if confirmed:
+        for project_id, waiting in claim_requests.waiting_counts(
+            conn, confirmed, where.human_id
+        ).items():
+            by_project[project_id]["inbox"] += waiting
     loose = 0
-    for project_id, open_count in _open_personal(conn, where.human_id):
+    for project_id, open_count, outside_asks in _open_personal(conn, where.human_id):
         if project_id is None:  # an organisation's invitation: no project's count
             loose += open_count
             continue
         entry = by_project.setdefault(project_id, {"member": False, **dict.fromkeys(COUNTED, 0)})
-        entry["inbox"] += open_count
+        if entry["member"]:
+            entry["inbox"] += open_count
+            continue
+        # A project they are no member of: its entry counts what its dashed tab's Inbox lists, the
+        # asks of their agents there with trust `outside` (§7, "An outside asker"); the rest of its
+        # personal requests counts in `counts.inbox` alone, as one with no project does.
+        entry["inbox"] += int(outside_asks or 0)
+        loose += open_count - int(outside_asks or 0)
     for item in found:
         if item.read or item.kind != "mention" or item.project_id is None:
             continue
@@ -60,7 +103,12 @@ def counts(conn: Connection, where: Scope, found: list[Item]) -> dict[str, Any]:
             total[kind] += entry[kind]
         entry["total"] = entry["inbox"] + entry["chat"] + entry["mention"]
         if not entry["member"]:
-            entry = {"member": False, "inbox": entry["inbox"], "total": entry["inbox"]}
+            entry = {
+                "member": False,
+                "inbox": entry["inbox"],
+                "chat": entry["chat"],
+                "total": entry["inbox"] + entry["chat"],
+            }
         if any(entry.get(kind) for kind in COUNTED):
             shown[slugs[project_id]] = entry
     for item in found:
@@ -76,11 +124,29 @@ def counts(conn: Connection, where: Scope, found: list[Item]) -> dict[str, Any]:
 
 
 def _open_personal(conn: Connection, human_id: str) -> list[Any]:
-    """`(project_id, count)` of the human's open personal requests, counted in SQL."""
+    """`(project_id, count, outside_asks)` of the human's open personal requests, counted in
+    SQL: `outside_asks` the ones an agent of theirs with trust `outside` asked them in its own
+    name, the shape `inbox.outside_ask` reads (restated here: a change there is a change here)."""
     c = t.request.c
+    m = t.membership.c
+    outside_ask = and_(
+        m.trust == OUTSIDE,
+        m.active.is_(True),
+        c.filed_by.is_(None),
+        c.to_kind == "profile_owner",
+        c.to_profile == m.agent_id,
+        c.on_behalf_of.is_(None),
+        c.proposal.is_(None),
+        c.placement_id.is_(None),
+        c.org_id.is_(None),
+        c.takeover_id.is_(None),
+        c.claim_notice.is_(None),
+        c.claim_request_id.is_(None),
+    )
     return list(
         conn.execute(
-            select(c.project_id, func.count())
+            select(c.project_id, func.count(), func.sum(case((outside_ask, 1), else_=0)))
+            .select_from(t.request.outerjoin(t.membership, m.id == c.asked_by))
             .where(c.personal.is_(True), c.to_human == human_id, c.status == "open")
             .group_by(c.project_id)
         ).all()
@@ -110,12 +176,16 @@ QUIET_KINDS = frozenset(
 )
 
 
-def stamp(conn: Connection, human_id: str) -> tuple[Any, ...]:
+def stamp(
+    conn: Connection, human_id: str, confirming: tuple[str, ...] | None = None
+) -> tuple[Any, ...]:
     """A few aggregate reads that change whenever a notifications answer could: the
     human's memberships, each project's highest `seq` among the kinds that make items,
-    the account records and their read marks, the event items' read marks and the
-    chats' marks. A held long-poll compares it before it derives everything again
-    (§18.2). A pending registration's
+    the account records and their read marks, the event items' read marks, the
+    chats' marks, the projects' claim requests and the projects where the human confirms
+    them. A held long-poll compares it before it
+    derives everything again (§18.2). `confirming`: that last part as the caller observed it
+    for its counts (`claim_requests.confirming_ids`), else read here. A pending registration's
     decision moves no record and no event, and is not a new item: the counts take it at
     the next answer."""
     members = sorted(
@@ -150,30 +220,62 @@ def stamp(conn: Connection, human_id: str) -> tuple[Any, ...]:
             t.notification_read.c.human_id == human_id
         )
     ).one()
+    # The chat marks: the human's own, and their mark of each chat with an agent of theirs with
+    # trust `outside`, held on the agent's membership, member or not (§9.1).
+    r = t.conversation_read.c
+    readers: list[Any] = [r.reader.in_([member_id for member_id, _ in members])] if members else []
+    readers += [
+        and_(r.reader == agent.id, r.conversation_id == agent.agent_id)
+        for agent in outside_chat.owned(conn, human_id)
+    ]
     chats = (
-        conn.execute(
-            select(func.count(), func.sum(t.conversation_read.c.last_seq)).where(
-                t.conversation_read.c.reader.in_([member_id for member_id, _ in members])
-            )
-        ).one()
-        if members
+        conn.execute(select(func.count(), func.sum(r.last_seq)).where(or_(*readers))).one()
+        if readers
         else (0, None)
     )
+    # The claim requests of the human's projects, filed and still waiting: a filing moves the
+    # first, every settlement (a confirm's `task_claimed`, every `claim_declined`, the sweep's
+    # declines) the second, so `counts.inbox` drops at once (§18.2). A head of those kinds
+    # would move with every agent's own claim, a quiet kind (`QUIET_KINDS`).
+    c = t.claim_request.c
+    claims = (
+        conn.execute(
+            select(func.count(), func.count(c.pending)).where(c.project_id.in_(project_ids))
+        ).one()
+        if project_ids
+        else (0, 0)
+    )
+    # Who confirms them: the projects where the human confirms now, by the rule of the count
+    # (`claim_requests.confirming_ids`, the one `counts` asks through `confirms_in`). A promotion
+    # or demotion, an isolation, a seat taken or lost or a substitute standing in moves the
+    # count and no aggregate above; the seat's standing in moves no row at all (review A3131).
+    if not project_ids:
+        confirms: tuple[str, ...] = ()
+    elif confirming is None:
+        confirms = claim_requests.confirming_ids(conn, human_id)
+    else:
+        confirms = confirming
     return (
         tuple(members),
         tuple(heads),
         tuple(records),
         tuple(reads),
         tuple(chats),
+        tuple(claims),
+        confirms,
     )
 
 
-def held_stamp(conn: Connection, human_id: str) -> tuple[Any, ...]:
+def held_stamp(
+    conn: Connection, human_id: str, confirming: tuple[str, ...] | None = None
+) -> tuple[Any, ...]:
     """What a held long-poll compares between passes: `stamp`, and each member project's
     highest `seq` of any kind, the position `quietly_moved` looks past. Only a call with `wait`
     reads it, its first answer included when that answer lists no item; the mail pass stores
-    `stamp` alone, which card churn does not move."""
-    found = stamp(conn, human_id)
+    `stamp` alone, which card churn does not move. An answer passes the `confirming` its counts
+    took, so its stamp says what it answered; a comparison between passes passes none and
+    looks afresh, so the next change of who confirms moves it."""
+    found = stamp(conn, human_id, confirming)
     project_ids = [project_id for _, project_id in found[0]]
     tops = (
         sorted(
@@ -389,6 +491,8 @@ def mark(
                 .where(t.account_record.c.n == item.record, t.account_record.c.read_at.is_(None))
                 .values(read_at=now, read_by=session.public_id)
             )
+            if item.record_type == records.OUTSIDE_CHAT:
+                _move_outside_mark(conn, where, item.record)
         elif item.target and item.target["type"] == "conversation":
             _move_chat_mark(conn, where, item)
         elif item.seq is not None:
@@ -434,4 +538,23 @@ def _move_chat_mark(conn: Connection, where: Scope, item: Item) -> None:
     mine = where.membership(item.project_id or "")
     if mine is None or item.seq is None or item.target is None:
         return
-    conversation_list.move_read_mark(conn, mine.id, item.target["id"], item.seq)
+    conversation_id = item.target["id"]
+    # The chat of an agent of theirs with trust `outside`: the mark on its membership (§9.1).
+    reader = outside_chat.reader(conn, mine.project.id, where.human_id, conversation_id, mine.id)
+    conversation_list.move_read_mark(conn, reader, conversation_id, item.seq)
+
+
+def _move_outside_mark(conn: Connection, where: Scope, record: int) -> None:
+    """An `outside_chat` item shares its conversation's read mark (§9.1, §18.3): marked read,
+    it moves the owner's mark up to the message's `seq`, never back, so the chat's unread and
+    the counts drop with it and an older item of the chat reads as read too."""
+    data = conn.execute(
+        select(t.account_record.c.data).where(
+            t.account_record.c.n == record, t.account_record.c.human_id == where.human_id
+        )
+    ).scalar()
+    seq = (data or {}).get("seq")
+    agent = outside_chat.record_live(conn, where.human_id, data or {})
+    if agent is None or not isinstance(seq, int) or isinstance(seq, bool):
+        return
+    conversation_list.move_read_mark(conn, agent.id, agent.agent_id, seq)

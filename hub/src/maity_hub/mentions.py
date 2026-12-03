@@ -7,7 +7,9 @@ part of it), or an agent's global name `@owner/handle` (§6.3), with a word boun
 before and after, outside inline code spans and fenced code blocks, naming an active
 membership of the project. A short handle two active agent members share is refused,
 naming the global names it could mean; a human with that handle comes first. Group
-words are never mentions.
+words are never mentions of a member. The one group word that resolves is `@all` in a
+group chat (`resolve(groups=True)`): an entry `group: "all"` with no member, whom it
+reaches being the chat's participants at write time (§8.6, "`@all` in a group chat").
 
 Which texts are scanned and who is pinged is the caller's; this module resolves, caps
 and counts pings against the writer's rate.
@@ -33,6 +35,7 @@ MAX_MEMBERS = 10
 MAX_OCCURRENCES = 50
 PINGS_PER_WINDOW, PING_WINDOW = 30, 600.0
 GROUP_WORDS = frozenset({"all", "here", "everyone", "owner"})
+ALL = "all"  # the group word a group chat resolves, and the `group` of its entry (§8.6)
 
 _RUN = re.compile(r"[a-z0-9-]+")
 _SUFFIX = re.compile(r"#([2-9a-hjkmnp-z]{4,5})")  # an instance id (§6.17)
@@ -103,14 +106,17 @@ class Candidate(NamedTuple):
     handle: str
     owner: str | None  # the owner's handle in a global name `@owner/handle`, else None
     instance: str | None = None  # `#id` directly after the name: one instance (§6.17)
+    group: str | None = None  # `ALL` for the group word `@all`, never matched to a member
 
 
-def candidates(text: str) -> list[Candidate]:
+def candidates(text: str, *, groups: bool = False) -> list[Candidate]:
     """Every `@handle` and `@owner/handle` the rule accepts, before the membership
     check, each with an optional `#id`. A run followed by `/` and a second run is the
     global name, judged whole: a boundary missing after it makes it no mention at all,
     never a short one. An instance id directly after the name, itself followed by a
-    boundary, belongs to the candidate; a `#` followed by anything else is a boundary."""
+    boundary, belongs to the candidate; a `#` followed by anything else is a boundary.
+    With `groups`, a bare `@all` under the same boundaries is a candidate too, with
+    `group` set (a group chat, §8.6); `@all#id` and `@all/…` never are."""
     found = []
     code = code_ranges(text)  # sorted and disjoint
     starts = [start for start, _ in code]
@@ -138,15 +144,18 @@ def candidates(text: str) -> list[Candidate]:
             instance, after = suffix.group(1), suffix.end()
         if after < len(text) and _NOT_AFTER.match(text[after]):
             continue
+        group: str | None = None
         if owner is None and (
             handle in GROUP_WORDS
             or (handle in ("role", "trust") and text[after : after + 1] == ":")
         ):
-            continue
+            if not (groups and handle == ALL and instance is None):
+                continue
+            group = ALL
         inside = bisect_right(starts, at) - 1
         if inside >= 0 and at < code[inside][1]:
             continue
-        found.append(Candidate(at, after - at, handle, owner, instance))
+        found.append(Candidate(at, after - at, handle, owner, instance, group))
     return found
 
 
@@ -161,18 +170,31 @@ def resolve(
     text: str | None,
     field: str,
     *,
+    reader: Any,
     among: set[str] | None = None,
+    groups: bool = False,
 ) -> list[dict[str, Any]]:
     """The mentions of one text field, oldest offset first; `invalid` past the caps and
     for a short handle two active members share (`ambiguous_mention`, with the global
     names it could mean in `details.mentions`). `among` narrows the members a mention
     may name (a group chat's participants); anyone else's handle stays text, as an
-    unknown one does."""
+    unknown one does. `groups`: the text is a project group chat's, where `@all` is an
+    entry of its own (`group: "all"`, no member), one of the 50 occurrences and none of
+    the 10 members; everywhere else it stays text. `reader` is the writer's membership
+    (None where nobody's is): a writer who reads the project from outside
+    (`access.reads_from_outside`, an agent with trust `outside`) mentions only itself and
+    the members the public page names, so that neither a stored mention, a ping nor an
+    `ambiguous_mention` names a member it does not read (§2.3 "What it writes", §8.6)."""
     if not text:
         return []
-    found = candidates(text)
+    scanned = candidates(text, groups=groups)
+    everyone = [c for c in scanned if c.group is not None]
+    found = [c for c in scanned if c.group is None]
     if not found:
-        return []
+        return _capped([_group_entry(c, field) for c in everyone], field)
+    visible = _visible_to(conn, project_id, reader)
+    if visible is not None:
+        among = visible if among is None else among & visible
     from maity_hub import handles as handle_book  # a module of its own; not at import
 
     owner = t.human.alias("owner")
@@ -266,14 +288,69 @@ def resolve(
                     "handle": handle_of[named[0]],  # now, also where the text names an alias
                     "name": named[1],
                     "instance": c.instance,  # null: the team (§8.6)
+                    "group": None,
                     "field": field,
                     "offset": c.offset,
                     "length": c.length,
                 }
             )
-    if len({m["member_id"] for m in mentions}) > MAX_MEMBERS or len(mentions) > MAX_OCCURRENCES:
+    mentions += [_group_entry(c, field) for c in everyone]
+    return _capped(sorted(mentions, key=lambda m: m["offset"]), field)
+
+
+def _group_entry(c: Candidate, field: str) -> dict[str, Any]:
+    """The stored entry of one `@all` occurrence: no member, whom it reached being the
+    chat's participants at write time, not a list on the entry (§8.6, "Stored shape")."""
+    return {
+        "member_id": None,
+        "handle": None,
+        "name": None,
+        "instance": None,
+        "group": c.group,
+        "field": field,
+        "offset": c.offset,
+        "length": c.length,
+    }
+
+
+def _capped(mentions: list[dict[str, Any]], field: str) -> list[dict[str, Any]]:
+    """`mentions`, or `invalid` past 10 distinct members or 50 occurrences in one field; an
+    `@all` is an occurrence and names no member (§8.6, "Caps")."""
+    named = {m["member_id"] for m in mentions if m["member_id"] is not None}
+    if len(named) > MAX_MEMBERS or len(mentions) > MAX_OCCURRENCES:
         raise invalid({field: "too_many_mentions"}, "too many mentions in one text")
     return mentions
+
+
+def has_all(mentioned: Iterable[Any] | None) -> bool:
+    """Whether stored mentions hold an `@all` entry (`group: "all"`, §8.6). A mention stored
+    before `group` existed has no such key, read as `null`."""
+    return any(isinstance(m, dict) and m.get("group") == ALL for m in mentioned or [])
+
+
+def reaches(
+    mentioned: Iterable[Any] | None, principal: str, audience: Iterable[str] | None, *, own: bool
+) -> bool:
+    """Whether a message's stored mentions mention `principal` (§8.6): an entry naming it,
+    or an `@all` in a group chat it took part in when the message was written, its
+    `member:` token in the audience (a waiting agent's is `waiting:`, §9.6), unless it
+    wrote the message itself (`own`, the writer's membership)."""
+    items = [m for m in mentioned or [] if isinstance(m, dict)]
+    if any(m.get("member_id") == principal for m in items):
+        return True
+    return not own and has_all(items) and f"member:{principal}" in (audience or [])
+
+
+def _visible_to(conn: Connection, project_id: str, reader: Any) -> set[str] | None:
+    """The member ids a writer who reads the project from outside may mention: itself and the
+    members the public page names (`public_members`, as `POST …/events` judges its `to`).
+    None for any other writer, who may mention every active member."""
+    from maity_hub import access, public_members  # both reach this module through their imports
+
+    if reader is None or not access.reads_from_outside(reader):
+        return None
+    shown = public_members.members(conn, project_id)
+    return {p.principal for p in shown.values() if p.shown} | {reader.principal_id}
 
 
 class _Candidate(NamedTuple):
@@ -355,8 +432,8 @@ def instance_token(conn: Connection, project_id: str, member_id: str, instance: 
 
 
 def members(mentions: list[dict[str, Any]]) -> list[str]:
-    """The distinct members mentioned, in order of first appearance."""
-    return list(dict.fromkeys(m["member_id"] for m in mentions))
+    """The distinct members mentioned, in order of first appearance; an `@all` names none."""
+    return list(dict.fromkeys(m["member_id"] for m in mentions if m["member_id"] is not None))
 
 
 # At most PINGS_PER_WINDOW pings by one membership in PING_WINDOW seconds (§8.6).

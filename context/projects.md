@@ -442,6 +442,9 @@ The revisit point on organisations was settled by the organisations
 decision of 2026-10-28: they share this namespace as a second kind of
 owner. The aliases from a rename or a transfer stay (see e34ae588 for
 why they are a feature, not legacy).
+A narrow exception for 0.1.0: an alias equal to the reserved route word
+`outsiders` or `claim-requests` is deleted by hand after the rename
+(5486f02f-487e-44b4-9e21-2a1741e6327d, in the hub's `namespace.md`).
 
 **Reason:** with self-registration on maity.team an instance-wide slug
 would let the first comer own `shop` or `blog` for everyone, the
@@ -709,7 +712,7 @@ part and the member's own (`settings/mine`), since 2026-10-30 on the
 maintainer's word ("ich würde nur ein settings machen und darin zwei
 unter seiten/tabs"); a separate My settings view next to Settings was
 two entries for one question. Since 2026-11-13 the project's part is
-itself split into sub-tabs beside Mine (web/context/views.md, the
+itself split into sub-tabs beside Mine (web/context/settings.md, the
 entry bc864bf2-d64b-4947-b3d6-3d3a2e500eea). The
 first is the threshold after which the human hears of their agents that
 are not listening; the firewall for one's own agents (card

@@ -2,16 +2,19 @@
 pod", "Several pods").
 
 With `MAITY_WORKERS` above 1, uvicorn's supervisor starts that many processes on one socket, and
-each builds its app here from the environment: a spawned process inherits none of the parent's
-objects. They share what they must through PostgreSQL, as replicas do, so more than one worker is
-refused on any other database (`refusal`). The connection pool of the settings is the hub's
-whole budget; each process holds its share (`per_worker`), and splits it between its sync and
-its async engine (`pool_shares`).
+each builds its app here from the environment and the secret settings the supervisor hands it
+on a channel of the worker's own (`hand_over`): a spawned process inherits none of the parent's
+objects, and no secret is left in the supervisor's environment for it to inherit
+(`process_guard`). They share what they must through PostgreSQL, as replicas do, so more than one
+worker is refused on any other database (`refusal`). The connection pool of the settings is the
+hub's whole budget; each process holds its share (`per_worker`), and splits it between its sync
+and its async engine (`pool_shares`).
 """
 
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import replace
 
 from fastapi import FastAPI
@@ -174,6 +177,36 @@ def per_worker(settings: Settings) -> Settings:
     )
 
 
+# The secret settings the hub's supervisor handed this worker on the worker's own channel
+# (`cli._WorkerProcess`); empty in a worker uvicorn starts on its own, which reads its environment.
+_handed: dict[str, str] = {}
+# Whether the hub's supervisor started this worker, which tried to make itself not dumpable
+# before it got them.
+_from_supervisor = False
+
+
+def hand_over(secrets: dict[str, str]) -> None:
+    """In a worker of the hub's supervisor, before uvicorn loads the app: the secret settings,
+    which the supervisor holds outside its environment (`process_guard.drop_secrets`)."""
+    global _from_supervisor
+    _from_supervisor = True
+    _handed.clear()
+    _handed.update(secrets)
+
+
+def worker_settings() -> Settings:
+    """One worker's settings: its environment and what the supervisor handed it, its share of
+    the pool (`per_worker`). The secrets are dropped from both once read, also when they do not
+    make settings."""
+    from maity_hub import process_guard
+
+    try:
+        return per_worker(Settings.from_env({**os.environ, **_handed}))
+    finally:
+        _handed.clear()
+        process_guard.drop_secrets()  # a worker uvicorn started on its own: its own environment
+
+
 def app() -> FastAPI:
     """The app of one worker process, uvicorn's factory (`maity_hub.serving:app`). The parent ran
     the checks and the one-time work of a start already (`cli._serve_workers`). A worker that
@@ -181,12 +214,22 @@ def app() -> FastAPI:
     starting it again and again."""
     from uvicorn.config import STARTUP_FAILURE
 
+    from maity_hub import avatars, process_guard
     from maity_hub.app import create_app, serving_engine
 
     configure_logging()
+    # A spawned worker is dumpable again (the flag does not survive `exec`); the hub's own
+    # worker tried already (`cli._WorkerProcess.target`) and logged a refusal, one uvicorn
+    # started on its own not.
+    if not _from_supervisor:
+        process_guard.undumpable()
     try:
-        settings = per_worker(Settings.from_env())
-        return create_app(settings, serving_engine(settings), started=True)
+        settings = worker_settings()
+        built = create_app(settings, serving_engine(settings), started=True)
     except Exception:
         logging.getLogger(__name__).exception("a worker could not build its app")
         raise SystemExit(STARTUP_FAILURE) from None
+    # Each worker asks once whether its image decoder may run, off its start's path: what it
+    # learns (`avatars.decoder_refused`) is this process's (`avatars.check_decoder`).
+    avatars.start_decoder_check()
+    return built

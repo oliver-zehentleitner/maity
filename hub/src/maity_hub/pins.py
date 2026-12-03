@@ -110,8 +110,10 @@ def readable(conn: Connection, human_id: str, project_id: str, conversation_id: 
             trust=member.trust if member is not None else None,
         )
         return group_chats.access(conn, conversation_id, mine) is not None
-    if member is None:
-        return False
+    if member is None:  # an owner outside: its own agent's chat with trust `outside` (§9.1)
+        from maity_hub import outside_chat
+
+        return outside_chat.owner_reads(conn, project_id, human_id, conversation_id)
     return bool(
         conn.execute(
             select(func.count())

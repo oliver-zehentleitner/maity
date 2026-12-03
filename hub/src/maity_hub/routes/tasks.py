@@ -22,6 +22,7 @@ from maity_hub import (
     card_search,
     card_watches,
     cards,
+    claim_requests,
     clock,
     contract_text,
     cover,
@@ -36,6 +37,7 @@ from maity_hub import (
     outsiders,
     own_approvals,
     paging,
+    policy,
     project_roles,
     ranks,
     releases,
@@ -49,7 +51,7 @@ from maity_hub.auth.caller import Caller
 from maity_hub.board import history
 from maity_hub.board import links as card_links
 from maity_hub.db import read_transaction
-from maity_hub.deps import AnyCaller, engine_of, reader_of
+from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.forge import Forge
@@ -213,6 +215,24 @@ def load_task(conn: Connection, card_id: str, request: Request) -> dict[str, Any
 idempotency.register("task", load_task, idempotency.in_project(idempotency.column_of(t.card)))
 
 
+def load_claim_request(conn: Connection, request_id: str, request: Request) -> dict[str, Any]:
+    """An outsider's claim that filed a claim request, replayed (§6.5, §1.5): the card as
+    `load_task` gives it (`not_found` for a card the caller no longer reads) and the request
+    as it stands now, the `202`'s two parts."""
+    row = conn.execute(select(t.claim_request).where(t.claim_request.c.id == request_id)).one()
+    return {
+        **load_task(conn, row.task_id, request),
+        "claim_request": claim_requests.view(conn, row),
+    }
+
+
+idempotency.register(
+    "claim_request",
+    load_claim_request,
+    idempotency.in_project(idempotency.column_of(t.claim_request)),
+)
+
+
 def _locked(conn: Connection, mine: Membership) -> Membership:
     """The caller's membership with the project row and its own row as read under the
     project lock. A role change takes the same lock (`members._check_no_cards_for_expert`),
@@ -277,7 +297,8 @@ def _project_card(conn: Connection, mine: Membership | access.OutsideReader, car
     if access.reads_from_outside(mine):
         from maity_hub import public_cards  # the public pages' modules, as `access` reads them
 
-        # A not-done `security` card or one under a hold, as on the Board (§2.3), decided in
+        # A not-done `security` card or one under a hold, as on the Board, or a release card
+        # (§2.3), decided in
         # the statement that reads the row (`public_cards.outside_clause`). Also the card a
         # write of an agent with trust `outside` reads first: `not_found` for it as well.
         query = query.where(public_cards.outside_clause())
@@ -391,9 +412,7 @@ def _new_contract(conn: Connection, mine: Membership, body: ContractIn) -> dict[
         mine.require("tasks:admin")  # naming another arbiter than the policy's (§6.8)
     if arbiter != "trust:admin":
         _target_id(conn, mine, arbiter, "contract.arbiter", arbiter=True)
-    watchers = list(dict.fromkeys(body.watchers))
-    for watcher in watchers:
-        _member_id(conn, mine, watcher, "contract.watchers")
+    watchers = _watchers(conn, mine, body.watchers)
     _check_contract_place(body.path, body.section)
     return {
         "arbiter": arbiter,
@@ -538,10 +557,7 @@ def _patched_contract(
             raise forbidden("tasks:admin", "only the arbiter moves a contract's state")
         contract["state"] = body.state
     if body.watchers is not None:
-        watchers = list(dict.fromkeys(body.watchers))
-        for watcher in watchers:
-            _member_id(conn, mine, watcher, "contract.watchers")
-        contract["watchers"] = watchers
+        contract["watchers"] = _watchers(conn, mine, body.watchers)
     given = body.model_fields_set
     if "path" in given and body.path is None:
         raise invalid({"contract.path": "not_a_path"})
@@ -597,6 +613,75 @@ def _open_to_outsiders(mine: Membership, given: set[str], value: Any) -> bool | 
     if not isinstance(value, bool):
         raise invalid({"open_to_outsiders": "bool_type"})
     return value
+
+
+def _refuse_outside_assignment(mine: Membership, given: set[str]) -> None:
+    """`assigned_to` in a `POST …/tasks` or `PATCH …/tasks/{id}` body of a caller with trust
+    `outside` (§2.3 "What it writes"): `forbidden` `outside_trust` with `field: assigned_to`,
+    whatever the value, `null` included, before the member it names is looked up, as
+    `open_to_outsiders` is refused. It assigns nobody (it holds neither `tasks:admin` nor
+    `line:lead`), so the refusal closes no path; it only keeps the lookup from telling it
+    whether a member it does not read exists."""
+    if "assigned_to" in given and mine.trust == OUTSIDE:
+        raise ApiError(
+            403,
+            "forbidden",
+            "a card is assigned by the project's own members",
+            {"reason": "outside_trust", "field": "assigned_to"},
+        )
+
+
+def _refuse_outside_release(mine: Membership, kind: str) -> None:
+    """`kind: release` in a `POST …/tasks` body of a caller with trust `outside` (§2.3 "What
+    it writes", §6.7): `forbidden` `outside_trust` with `field: kind`, whatever scope its role
+    gives it, `releases:write` of `reviewer` and `purple-team` included. Schema-invalid bodies
+    keep their 400 `invalid` first, which says nothing about the project; among schema-valid
+    bodies it comes before every other check. It could never read the card it made, and a
+    release takes the cards of its milestone (§6.33), which it may not see. The role's scope
+    is not asked first, so the answer is the same with or without `releases:write`."""
+    if kind == "release" and mine.trust == OUTSIDE:
+        raise ApiError(
+            403,
+            "forbidden",
+            "a release card is created by the project's own members",
+            {"reason": "outside_trust", "field": "kind"},
+        )
+
+
+def _watchers(conn: Connection, mine: Membership, named: list[str]) -> list[str]:
+    """A contract's `watchers` (§6.8), each an active member; for a writer with trust
+    `outside`, also one the public page names, or itself, as its `to` and its mentions
+    (§2.3 "What it writes"): any other is `not_a_member`, as an unknown id."""
+    watchers = list(dict.fromkeys(named))
+    shown: set[str] | None = None
+    if access.reads_from_outside(mine) and watchers:
+        from maity_hub import public_members
+
+        listed = public_members.members(conn, mine.project.id)
+        shown = {p.principal for p in listed.values() if p.shown} | {mine.principal_id}
+    for watcher in watchers:
+        _member_id(conn, mine, watcher, "contract.watchers")
+        if shown is not None and watcher not in shown:
+            raise invalid({"contract.watchers": "not_a_member"})
+    return watchers
+
+
+def _refuse_forge_links(mine: Membership, links: list[card_links.LinkIn]) -> None:
+    """A forge link on a new card from an agent with trust `outside` (§2.3 "What it writes",
+    §6.13): `forbidden` `outside_trust` with `field: links`, before anything is written. The
+    probe reads a forge link's title and state with the project's own reader, which also
+    reads a private repository, and the card shows them to the writer, so such a link would
+    read for it what it may not read; a plain `url` link is read by nobody and passes. Its
+    route of its own, `POST …/tasks/{id}/links`, is not in `access.OUTSIDE_AGENT_WRITES`."""
+    if not access.reads_from_outside(mine):
+        return
+    if any(link.kind in card_links.FORGE_KINDS for link in links):
+        raise ApiError(
+            403,
+            "forbidden",
+            "a forge link is added by the project's own members",
+            {"reason": "outside_trust", "field": "links"},
+        )
 
 
 def _check_needs(project: Any, needs: str | None) -> None:
@@ -1149,7 +1234,12 @@ def create_card(
     observation of its one link, read before the transaction."""
     mine = membership(conn, caller, slug)
     mine.require("tasks:write")
+    # Schema-invalid bodies keep their 400 `invalid` first; before every other check of a
+    # schema-valid body: never a trust-`outside` caller's release (§2.3).
+    _refuse_outside_release(mine, body.kind)
     open_to_outsiders = _open_to_outsiders(mine, body.model_fields_set, body.open_to_outsiders)
+    _refuse_outside_assignment(mine, body.model_fields_set)
+    _refuse_forge_links(mine, body.links)
     if body.kind not in cards.KINDS:
         raise invalid({"kind": "unknown"})
     if body.kind == "setup":
@@ -1180,6 +1270,13 @@ def create_card(
         assigned = _target_id(conn, mine, body.assigned_to, "assigned_to")
         _require_assigner(conn, mine, assigned)
         availability.refuse_coordinator_out(conn, mine, "new assignments")
+        # Its owner assigns an outsider's agent nothing, on a new or an imported card as on
+        # a `PATCH` (§6.5, "Who confirms"); no card is created.
+        claim_requests.refuse_placement(
+            conn,
+            mine,
+            conn.execute(select(t.membership).where(t.membership.c.id == assigned)).one(),
+        )
     else:
         # Findings and hand-outs go to the owner of the narrowest area (§6.2), and while
         # that owner is covered to its substitute (§6.12): the hub's routing, not an
@@ -1193,7 +1290,7 @@ def create_card(
         if routed_cover is not None:
             extra = {**extra, "cover": routed_cover}
     assigned_instance = _assigned_instance(conn, assigned)
-    found = mentions.resolve(conn, mine.project.id, body.body, "body")
+    found = mentions.resolve(conn, mine.project.id, body.body, "body", reader=mine)
     now = clock.now()
     card_id = new_id({"release": "release", "contract": "contract"}.get(body.kind, "task"))
     status = body.status
@@ -1333,8 +1430,10 @@ def patch_task(
         mine = _locked(conn, mine)
         if given != {"contract"}:
             mine.require("tasks:write")  # again, on the row read under the lock
-        # Before every other check of the body: never a trust-`outside` caller's (§6.4).
+        # Schema-invalid bodies keep their 400 `invalid` first; before every other check of a
+        # schema-valid body: never a trust-`outside` caller's (§6.4).
         open_to_outsiders = _open_to_outsiders(mine, given, body.open_to_outsiders)
+        _refuse_outside_assignment(mine, given)  # as `open_to_outsiders`, before the card
         card = _project_card(conn, mine, card_id)
         new_assignee: int | None = None
         if "assigned_to" in given and body.assigned_to:
@@ -1432,7 +1531,7 @@ def patch_task(
                 values[field] = getattr(body, field)
         found = None
         if "body" in values:
-            found = mentions.resolve(conn, mine.project.id, values["body"], "body")
+            found = mentions.resolve(conn, mine.project.id, values["body"], "body", reader=mine)
             values["mentions"] = found
         if "label" in given:
             _check_label(body.label)
@@ -1449,6 +1548,16 @@ def patch_task(
         if "assigned_to" in given:
             _require_assigner(conn, mine, new_assignee, card.assigned_to, card.claim_holder)
             availability.refuse_coordinator_out(conn, mine, "new assignments")
+            if new_assignee is not None:
+                # Its owner assigns an outsider's agent nothing (§6.5, "Who confirms"), and
+                # nothing else of the PATCH takes effect.
+                claim_requests.refuse_placement(
+                    conn,
+                    mine,
+                    conn.execute(
+                        select(t.membership).where(t.membership.c.id == new_assignee)
+                    ).one(),
+                )
             if assigns_away and not cards.holds(mine, card):
                 takeovers.guard_move(conn, mine, card, to=new_assignee)
             values["assigned_to"] = new_assignee
@@ -1572,11 +1681,28 @@ def patch_task(
         )
         _touch_partners(conn, mine, caller, partners, fg)
         _touch_partners(conn, mine, caller, related, fg, "related")
+        if "status" in changed or "assigned_to" in changed:
+            claim_requests.reset(conn, card.id)  # reopened or reassigned (§6.5)
+        # A status change off `open` (`taken`, the re-check's first reason) or a change that
+        # hides the card settles its waiting claim request here, so the one `task_updated` of
+        # this write names it and reaches the confirmers too (§6.5).
+        settled = None
+        if "status" in changed:
+            settled = claim_requests.left_open(
+                conn, card.id, mine.id, caller.actor(mine.id), task_updated=False
+            )
+        if settled is None:
+            settled = claim_requests.hidden(
+                conn, card.id, caller.actor(mine.id), task_updated=False
+            )
+        if settled is not None:
+            payload["claim_requests"] = []
+            fields.append("claim_requests")
         seq = emit(
             conn,
             mine.project.id,
             "task_updated",
-            audience(conn, card),
+            list(dict.fromkeys([*audience(conn, card), *(settled or [])])),
             {
                 **payload,
                 **({"signature": signature} if signature else {}),
@@ -1634,7 +1760,9 @@ def _edited_outcome(
 def release_from_outside(conn: Connection, card_id: str, actor: Actor) -> bool:
     """A card an agent with trust `outside` holds or is assigned that it no longer reads (§2.3
     "Outside", §6.5): a `security` card not done, or one under a moderation hold
-    (`public_cards.outside_clause`). Its claim is released and its assignment ends, under the
+    (`public_cards.outside_clause`). Its waiting claim request is declined with
+    `not_open_to_outsiders` (`claim_requests.hidden`). Its claim is released and its
+    assignment ends, under the
     project's lock, each as such a change always is: `task_released` with no reason, as any
     release, and the `task_updated` of an assignment taken off. Taking the label or the hold
     off later gives neither back. Called by every write that may hide a card from such an
@@ -1649,6 +1777,8 @@ def release_from_outside(conn: Connection, card_id: str, actor: Actor) -> bool:
     found = conn.execute(select(t.card, seen).where(t.card.c.id == card_id)).first()
     if found is None or found.seen:
         return False
+    # The card's waiting claim request settles with it, once, under the same lock (§6.5).
+    claim_requests.hidden(conn, card_id, actor)
     parties = [m for m in (found.claim_holder, found.assigned_to) if m is not None]
     if not parties:
         return False
@@ -1683,6 +1813,7 @@ def release_from_outside(conn: Connection, card_id: str, actor: Actor) -> bool:
                 changed_via=None,
             )
         )
+        claim_requests.reset(conn, card.id)  # reopened (§6.5)
         card = _card(conn, card.id)
         emit(
             conn,
@@ -1710,6 +1841,7 @@ def release_from_outside(conn: Connection, card_id: str, actor: Actor) -> bool:
                 changed_via=None,
             )
         )
+        claim_requests.reset(conn, card.id)  # reassigned (§6.5)
         card = _card(conn, card.id)
         entries = history.record(
             conn,
@@ -1871,15 +2003,42 @@ def claim(
             holder_row = conn.execute(
                 select(t.membership).where(t.membership.c.id == holder_id)
             ).one()
-            # Before the holder's instance, as §6.5's interim orders it ("Until the claim
-            # request is built"): only a human with tasks:admin gives an outsider's agent a card.
+            # Before the holder's instance (§6.5, "Only a human, or a confirmation, puts an
+            # outsider to work"): its owner places it nowhere, and only a human with
+            # tasks:admin gives an outsider's agent a card.
+            claim_requests.refuse_placement(conn, mine, holder_row)
             outsiders.refuse_taking(holder_row, mine)
+            # A card an outside holder cannot read is not there for it, a confirmation by
+            # this claim included, which returns below before the general check.
+            _require_visible_to_assignee(conn, card.id, holder_row)
+            waiting = claim_requests.pending(conn, card.id)
+            if waiting is not None and waiting.member_id == holder_id:
+                # A human admin's claim with `holder` naming the requesting agent is the
+                # confirmation (§6.5, "Settled by another call"), by a confirmer only.
+                if not claim_requests.is_confirmer(conn, mine, waiting.owner_id):
+                    raise claim_requests.not_a_confirmer()
+                if named is not None and named != waiting.instance:
+                    raise invalid({"holder": "not_the_requester"})
+                try:
+                    with conn.begin_nested():  # a failed re-check: declined under this lock
+                        card = claim_requests.confirm(
+                            conn,
+                            mine.project,
+                            card,
+                            waiting,
+                            mine.row,
+                            mine.instance,
+                            caller.actor(mine.id),
+                        )
+                except claim_requests.Declined as declined:
+                    return declined.answer(conn)
+                return idempotency.Outcome(200, "task", card.id, task_view(conn, card, fg, mine))
             # An address names the instance; a member id must come down to one (§6.5).
             instance = instances.resolve(conn, holder_row, named, "holder")
             session_id = None  # the holder's next call moves it to its session
-        # An outsider's agent claims nothing itself (§6.5, "Until the claim request is built"):
-        # after the scope, the project's state and the card's existence, before its state.
-        outsiders.refuse_taking(holder_row, mine)
+        own_outside = holder_id == mine.id and claim_requests.is_outside(mine.row)
+        # A card an outside holder cannot read is not there for it: after the scope, the
+        # project's state and the card's existence, before its state.
         _require_visible_to_assignee(conn, card.id, holder_row)
         _refuse_paused(conn, holder_id, instance)  # also when an admin claims on its behalf
         if card.claim_holder is not None:
@@ -1890,6 +2049,25 @@ def claim(
             raise cards.invalid_transition(card.status, "in_progress")
         if mine.project.claim_policy == "assign-only" and card.assigned_to != holder_id:
             raise ApiError(409, "assign_only", "this project hands cards out by assignment")
+        if own_outside:
+            # An outsider's own claim (§6.5, "An outsider's claim"): the two checks and the
+            # card's pending request, then a request under `human` and `agent`.
+            waiting = claim_requests.refuse_own_claim(conn, mine, card)
+            if waiting is None and policy.outside_claims(mine.project) != "direct":
+                # Only where a new request would be filed: a confirmer's decline on the card
+                # since it was reopened or reassigned, then the cap of its waiting requests.
+                claim_requests.refuse_new_request(conn, mine, card)
+                waiting = claim_requests.file(conn, mine, card, caller.actor(mine.id))
+            if waiting is not None:
+                return idempotency.Outcome(
+                    202,
+                    "claim_request",  # a replay answers both parts (`load_claim_request`)
+                    waiting.id,
+                    {
+                        **task_view(conn, card, fg, mine),
+                        "claim_request": claim_requests.view(conn, waiting),
+                    },
+                )
         now = clock.now()
         lease_until = now + timedelta(seconds=mine.project.lease_seconds)
         # The claim: one conditional UPDATE, the row count decides (§6.5).
@@ -1913,6 +2091,11 @@ def claim(
         if won != 1:
             raise _already_claimed(conn, _card(conn, card.id))
         cover.touch(conn, card, mine.principal_id)  # a substitute claimed what it was handed
+        claim_requests.reset(conn, card.id)  # taken: an earlier decline refuses no more
+        # A claim that takes the card declines its waiting request (§6.5, `taken`).
+        settled = claim_requests.taken(
+            conn, card.id, mine.id, caller.actor(mine.id), task_updated=False
+        )
         card = _card(conn, card.id)
         emit(
             conn,
@@ -1928,26 +2111,183 @@ def claim(
             actor=caller.actor(mine.id),
             subject=("task", card.id),
         )
-        status_moved(conn, card, mine.project.state, caller.actor(mine.id))  # to in_progress
+        # To in_progress, with `claim_requests` when it settled one.
+        status_moved(conn, card, mine.project.state, caller.actor(mine.id), settled=settled)
         return idempotency.Outcome(200, "task", card.id, task_view(conn, card, fg, mine))
 
     return idempotency.run(engine_of(request), request, caller, action)
 
 
-def status_moved(conn: Connection, card: Any, project_state: str, actor: Any) -> None:
+class ConfirmIn(Strict):
+    request_id: str
+
+
+class DeclineIn(Strict):
+    request_id: str
+    reason: Any = None  # one of the list, checked by hand after the request (§6.5, step 5)
+
+
+def _claim_request_call(
+    slug: str, card_id: str, request: Request, caller: Caller, decide: Callable[..., Any]
+) -> JSONResponse:
+    """`…/claim/confirm` and `…/claim/decline` (§6.5): the checks in their order, then
+    `decide(conn, mine, card, waiting)`."""
+    fg = reader_of(request)
+
+    def action(conn: Connection) -> idempotency.Outcome:
+        mine = membership(conn, caller, slug)  # an outsider, a non-member: not_found
+        if not mine.may("project:read"):
+            raise not_found()
+        mine = _locked(conn, mine)
+        card = _project_card(conn, mine, card_id)
+        claim_requests.refuse_confirmer(conn, mine, card)
+        try:
+            with conn.begin_nested():  # a failed re-check: declined under this lock
+                card = decide(conn, mine, card)
+        except claim_requests.Declined as declined:
+            return declined.answer(conn)
+        return idempotency.Outcome(200, "task", card.id, task_view(conn, card, fg, mine))
+
+    return idempotency.run(engine_of(request), request, caller, action)
+
+
+@router.post("/projects/{owner}/{slug}/tasks/{card_id}/claim/confirm")
+def confirm_claim(
+    slug: str, card_id: str, body: ConfirmIn, request: Request, caller: AnyCaller
+) -> JSONResponse:
+    def decide(conn: Connection, mine: Membership, card: Any) -> Any:
+        waiting = claim_requests.named(conn, card, body.request_id)
+        return claim_requests.confirm(
+            conn, mine.project, card, waiting, mine.row, mine.instance, caller.actor(mine.id)
+        )
+
+    return _claim_request_call(slug, card_id, request, caller, decide)
+
+
+@router.post("/projects/{owner}/{slug}/tasks/{card_id}/claim/decline")
+def decline_claim(
+    slug: str, card_id: str, body: DeclineIn, request: Request, caller: AnyCaller
+) -> JSONResponse:
+    def decide(conn: Connection, mine: Membership, card: Any) -> Any:
+        waiting = claim_requests.named(conn, card, body.request_id)
+        reason = body.reason if body.reason is not None else "declined"
+        if not isinstance(reason, str) or reason not in claim_requests.CONFIRMER_REASONS:
+            raise invalid({"reason": "unknown"})
+        claim_requests.decline(conn, waiting, reason, mine.id, caller.actor(mine.id))
+        return _card(conn, card.id)
+
+    return _claim_request_call(slug, card_id, request, caller, decide)
+
+
+def _waiting_page(
+    conn: Connection,
+    project_ids: list[str],
+    own: str | None,
+    limit: int,
+    cursor: str | None,
+    bound: str,
+) -> tuple[list[Any], list[dict[str, Any]], str | None]:
+    """One page of the waiting claim requests (§6.5, "What waits for a confirmer", §1.4):
+    oldest `requested_at` first, then by id, after the cursor's (`requested_at`, id), chosen,
+    ordered and limited in the database (`claim_requests.waiting_rows`) and only the page
+    dressed. The cursor is read first, so a bad one is `invalid` for every caller."""
+    after = paging.uncursor(cursor, bound) if cursor is not None else None
+    if not project_ids:
+        return [], [], None
+    rows = claim_requests.waiting_rows(conn, project_ids, own, limit, after)
+    page = rows[:limit]
+    following = (
+        paging.cursor(page[-1].requested_at, page[-1].id, bound) if len(rows) > limit else None
+    )
+    return page, claim_requests.waiting_items(conn, page), following
+
+
+@router.get("/projects/{owner}/{slug}/claim-requests")
+def list_claim_requests(
+    slug: str,
+    request: Request,
+    caller: AnyCaller,
+    limit: int = Query(default=PAGE_DEFAULT, ge=1, le=PAGE_MAX),
+    cursor: str | None = None,
+) -> JSONResponse:
+    """The project's waiting claim requests the caller confirms now (§6.5): a member's list,
+    on no outsider's, outside agent's or outside owner's allow-list (`not_found` for them, as
+    for every non-member), `[]` for a member who confirms nothing."""
+    with read_transaction(engine_of(request)) as conn:
+        mine = membership(conn, caller, slug)
+        mine.require("project:read")
+        check = claim_requests.confirmer_check(conn, mine)
+        _, items, following = _waiting_page(
+            conn,
+            [mine.project.id] if check.able else [],
+            check.own,
+            limit,
+            cursor,
+            paging.scope(list="project", project=mine.project.id),  # one project's list
+        )
+        return JSONResponse({"items": items, "next_cursor": following})
+
+
+@router.get("/claim-requests")
+def list_all_claim_requests(
+    request: Request,
+    caller: HumanCaller,
+    limit: int = Query(default=PAGE_DEFAULT, ge=1, le=PAGE_MAX),
+    cursor: str | None = None,
+) -> JSONResponse:
+    """The same across every active membership of the human (§6.5), each item with its
+    `project` as `GET /requests` gives it (§7). The memberships and their confirmer facts are
+    read at once (`claim_requests.confirming`), then one page over the projects it confirms in."""
+    with read_transaction(engine_of(request)) as conn:
+        confirmed = {
+            project.id: {
+                "slug": project.slug,
+                "full_name": full_name,
+                "name": project.name,
+                "state": project.state,
+            }
+            for project, full_name in claim_requests.confirming(conn, caller.human_id)
+        }
+        rows, items, following = _waiting_page(
+            conn,
+            sorted(confirmed),
+            caller.human_id,
+            limit,
+            cursor,
+            paging.scope(list="all"),
+        )
+        shown = [
+            {**item, "project": confirmed[row.project_id]}
+            for row, item in zip(rows, items, strict=True)
+        ]
+        return JSONResponse({"items": shown, "next_cursor": following})
+
+
+def status_moved(
+    conn: Connection,
+    card: Any,
+    project_state: str,
+    actor: Any,
+    *,
+    settled: list[str] | None = None,
+) -> None:
     """The `task_updated` of a status moved under an event of another kind (a claim, a release,
     a report, a request that blocks or unblocks the card, a holder's isolation or removal): the
     one a card's watchers are reached by (§6.4, §8.2). It follows the event that caused the
-    move. `actor` is None where no member acts."""
+    move. `actor` is None where no member acts. `settled` when the move also settled an
+    outsider's claim request (§6.5): `fields` name `claim_requests` too, and the confirmers of
+    that moment, these tokens, read it besides the card's readers."""
+    fields = ["status"] if settled is None else ["claim_requests", "status"]
     emit(
         conn,
         card.project_id,
         "task_updated",
-        audience(conn, card),
+        list(dict.fromkeys([*audience(conn, card), *(settled or [])])),
         {
             "id": card.id,
-            "fields": ["status"],
+            "fields": fields,
             "status": card.status,
+            **({"claim_requests": []} if settled is not None else {}),
             "history": [],  # the event beside this one is the record of the change
             "project_state": project_state,
         },
@@ -2084,6 +2424,7 @@ def release(slug: str, card_id: str, request: Request, caller: AnyCaller) -> JSO
         )
         if released.rowcount != 1:
             raise _lease_active(_card(conn, card.id))
+        claim_requests.reset(conn, card.id)  # reopened (§6.5)
         card = _card(conn, card.id)
         emit(
             conn,
@@ -2203,11 +2544,39 @@ def assign(
             _require_assigner(conn, mine, assignee, card.assigned_to, card.claim_holder)
         availability.refuse_coordinator_out(conn, mine, "new assignments")  # after the right
         assignee_row = conn.execute(select(t.membership).where(t.membership.c.id == assignee)).one()
+        # Its owner assigns an outsider's agent nothing, whatever the card (§6.5, "Who
+        # confirms"): before every other check of the call.
+        claim_requests.refuse_placement(conn, mine, assignee_row)
         _require_visible_to_assignee(conn, card.id, assignee_row)
         takes = card.claim_holder is not None and card.claim_holder != assignee
+        waiting = claim_requests.pending(conn, card.id)
+        confirms = waiting is not None and waiting.member_id == assignee
         if body.instance is not None:
             instances.require_active(conn, assignee_row, body.instance, "instance")
-        if body.instance is None and card.assigned_to == assignee:
+        if confirms:
+            # An assign to the requesting agent is its confirmation (§6.5, "Settled by another
+            # call"): by a human confirmer, to the request's instance, after the re-check.
+            assert waiting is not None
+            outsiders.refuse_taking(assignee_row, mine)
+            if not claim_requests.is_confirmer(conn, mine, waiting.owner_id):
+                raise claim_requests.not_a_confirmer()
+            if body.instance is not None and body.instance != waiting.instance:
+                raise invalid({"instance": "not_the_requester"})
+            try:
+                with conn.begin_nested():  # a failed re-check: declined under this lock
+                    card = claim_requests.confirm(
+                        conn,
+                        mine.project,
+                        card,
+                        waiting,
+                        mine.row,
+                        mine.instance,
+                        caller.actor(mine.id),
+                    )
+            except claim_requests.Declined as declined:
+                return declined.answer(conn)
+            chosen = waiting.instance
+        elif body.instance is None and card.assigned_to == assignee:
             # The same team again: its instance stays; a new turn only for a new team.
             chosen = card.assigned_instance
         else:
@@ -2238,7 +2607,8 @@ def assign(
             # An expired claim moves to the assignee (§6.4): a claim on its behalf.
             # Held by exactly one instance: named, or the one the team's rules give,
             # else `instance_required` as on a claim (§6.17, §6.5).
-            # Before the holder's instance is chosen (§6.5, "Until the claim request is built").
+            # Before the holder's instance is chosen (§6.5, "Only a human, or a confirmation,
+            # puts an outsider to work").
             outsiders.refuse_taking(assignee_row, mine)
             instance = chosen or instances.resolve(conn, assignee_row, body.instance, "instance")
             _refuse_paused(conn, assignee, instance)
@@ -2267,6 +2637,8 @@ def assign(
         )
         if assigned.rowcount != 1:  # the holder renewed in the meantime
             raise _lease_active(_card(conn, card.id))
+        if assignee != card.assigned_to or moves_claim:
+            claim_requests.reset(conn, card.id)  # reassigned (§6.5)
         if assignee != card.assigned_to:
             # Not stamped onto `task_assigned`: §8.2 gives that event no `history`, and its
             # value is a member id, which carries nothing a redaction would need to reach.
@@ -2300,6 +2672,9 @@ def assign(
             actor=caller.actor(mine.id),
             subject=("task", card.id),
         )
+        if waiting is not None and not confirms:
+            # An assign to another member declines the waiting request (§6.5, `taken`).
+            claim_requests.taken(conn, card.id, mine.id, caller.actor(mine.id))
         _after_move(conn, mine, caller, before, takes, (assignee, card.claim_instance))
         return idempotency.Outcome(200, "task", card.id, task_view(conn, card, fg, mine))
 
@@ -2500,7 +2875,7 @@ def report(
             if not (mine.may("tasks:review") and mine.may("tasks:test")):
                 empty = SimpleNamespace(approvals=None)
                 signatures = cards.sign(conn, mine, empty, None, revision)
-        found = mentions.resolve(conn, mine.project.id, body.summary, "summary")
+        found = mentions.resolve(conn, mine.project.id, body.summary, "summary", reader=mine)
         now = clock.now()
         stored = {
             "summary": body.summary,
@@ -2571,6 +2946,8 @@ def report(
                 changed_via=caller.via,
             )
         )
+        if values.get("status") == "open":
+            claim_requests.reset(conn, card.id)  # a done card reopened with no holder (§6.5)
         status_before = card.status
         card = _card(conn, card.id)
         targets = _member(principal_id(conn, card.claim_holder)) + _member(

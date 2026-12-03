@@ -238,8 +238,9 @@ class Run:
             )
         return done.stdout
 
-    def maity_refused(self, clone: Path, *args: str, stdin: str | None = None) -> str:
-        """Run a maity command that must fail; returns what it printed."""
+    def maity_refused(self, clone: Path, *args: str, stdin: str | None = None, code: int | None = None) -> str:
+        """Run a maity command that must fail, with exit `code` where given (docs/agents.md, "Exit
+        codes"); returns what it printed."""
         done = subprocess.run(
             ["maity", *args],
             check=False,
@@ -251,6 +252,9 @@ class Run:
             timeout=120,
         )
         assert done.returncode != 0, f"maity {' '.join(args)} was expected to fail:\n{done.stdout}"
+        assert code is None or done.returncode == code, (
+            f"maity {' '.join(args)} exited {done.returncode}, not {code}:\n{done.stdout}{done.stderr}"
+        )
         return done.stdout + done.stderr
 
     def wait_start(self, clone: Path) -> subprocess.Popen:
@@ -981,21 +985,25 @@ def main() -> int:
                     # Inside the same report: a failure in a later round shows its trace too (review of #997).
                     fixture_views(run, browser)
                     join_reports_layout(run, browser)
+                    runners_pair_layout(run, browser)
                     profile_public_link_layout(run, browser)
                     chat_height_views(run, browser)
                     chat_phone_views(run, browser)
                     chat_phone_head(run, browser)
                     chat_keyboard_send(run, browser)
+                    chat_send_row_long(run, browser)
                     chat_bubble_width(run, browser)
                     paths_views(run, browser)
                     notification_sessions_layout(run, browser)
                     account_tabs_layout(run, browser)
+                    tabs_menu_edge_layout(run, browser)
                     jour_fixe_settings_layout(run, browser)
                     form_column_layout(run, browser)
                     switch_busy_layout(run, browser)
                     report_pages_round(run, browser)
                     outsider_tab_round(run, browser)
                     explore_tab_round(run, browser)
+                    claim_request_round(run, browser)
                     public_first_paint_round(run, browser)
                     stored_pages_policy_round(run, browser)
                     second_hub_round(run, browser, work, artifacts)
@@ -1349,6 +1357,7 @@ def scenario(run: Run, page: Page) -> None:
     runners_step(run, page)
     availability_step(run, page, alpha)
     agent_owners_step(run, page)
+    outside_claims_step(run, page, alpha)
     isolate_step(run, page)
     memory_provider_step(run, page, alpha)
 
@@ -2915,7 +2924,8 @@ def step_up_with_totp(run: Run, browser) -> tuple[str, int]:
     assert json.loads(Path(saved.value.path()).read_text()).get("exported_at"), "an empty export"
     expect(older.locator(".data-export")).to_contain_text("Your export was saved.")
     # Pairing a runner mints a credential (§2.8.4): the page asks, a recovery code answers, the line comes.
-    pairing.goto(run.base + "/runners")
+    # /runners/pair: the form open whether this hub has a runner or not (tsk-raghxwjf3e0e).
+    pairing.goto(run.base + "/runners/pair")
     pairing.locator("#pair-name").fill("e2e-step-up")
     pairing.get_by_role("button", name="Create the pairing line", exact=True).click()
     asked = pairing.locator("form.step-up")
@@ -2924,7 +2934,7 @@ def step_up_with_totp(run: Run, browser) -> tuple[str, int]:
     run.shot(pairing, "second-hub-step-up-runner")
     pairing.locator("#step-up-step_up_required").fill(enrolled["recovery_codes"][0])
     asked.get_by_role("button", name="Confirm", exact=True).click()
-    expect(pairing.locator(".pair-steps")).to_contain_text("maity runner pair")
+    expect(pairing.locator(".pair-steps")).to_contain_text("maity-runner pair")
     expect(pairing.locator("form.step-up")).to_have_count(0)
     pairing_context.close()
     # What the question answers: the first refusal and the wrong code, both expected here.
@@ -4128,6 +4138,7 @@ FULL_IN_VV = """() => {
     .map((c) => (c.tagName.toLowerCase() + "." + String(c.className || "").split(" ")[0]) + ":" + Math.round(c.getBoundingClientRect().height));
   return { parts: { pane: tall(pane), compose: tall(send.closest('.compose')) },
            pane: { top: p.top, height: p.height }, send: { top: r.top, bottom: r.bottom, height: r.height },
+           compose: { bottom: send.closest('.compose').getBoundingClientRect().bottom },
            vv: { top: window.visualViewport.offsetTop, height: window.visualViewport.height }, inner: window.innerHeight,
            covered: !(hit && (hit === send || send.contains(hit))),
            sameRow: a ? Math.abs((a.top + a.bottom) / 2 - (r.top + r.bottom) / 2) <= Math.max(a.height, r.height) / 2 : null };
@@ -4165,8 +4176,147 @@ def full_over_keyboard(run: Run, page, route: str) -> None:
         assert m["send"]["height"] >= 44 and m["send"]["top"] >= top - 0.5 and m["send"]["bottom"] <= top + height + 0.5, f"{where}: Send outside what is seen: {m}"
         assert not m["covered"], f"{where}: something covers Send: {m}"
         assert m["sameRow"] is True, f"{where}: Send is not in Attach's row, or no Attach: {m}"
+        # No blank band under the composer (tsk-zgs8yzjervkr): it ends at the strip's bottom, less the pane's padding.
+        gap = top + height - m["compose"]["bottom"]
+        assert -0.5 <= gap <= 16, f"{where}: {gap:.0f} px between the composer and the bottom of what is seen: {m}"
     run.shot(page, f"fixtures-chat-keyboard-vv-{kind_name}")
     page.locator('.chat-layout.open .chat-pane .compose-actions button[type="submit"]').click(trial=True)
+    page_over_keyboard(run, page, route)
+
+
+PAGE_IN_VV = """() => {
+  const box = (sel) => { const el = document.querySelector(sel); if (!el) return null;
+    const b = el.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, height: b.height }; };
+  const body = document.body, end = body.getBoundingClientRect().bottom + (parseFloat(getComputedStyle(body).marginBottom) || 0);
+  return { end, inner: window.innerHeight, vv: { top: window.visualViewport.offsetTop, height: window.visualViewport.height },
+           history: box('.chat-layout.open .chat-pane .messages'), compose: box('.chat-layout.open .chat-pane .compose'),
+           footer: box('#product-line') };
+}"""
+
+
+def page_over_keyboard(run: Run, page, route: str) -> None:
+    """The chat in the page while only the visual viewport changes, as an Android keyboard does
+    (tsk-zgs8yzjervkr: Firefox on Android left a blank band, about a third of what was seen, under the
+    product line). The window stays 390 x 844; the stand-in is 744 high (resize), then moved 100 down
+    (scroll), as the browser does to bring the focused field into view. Shrunk, the composer stays
+    inside the strip and above the product line (whether the history keeps its preferred floor there
+    is chat_height_views' matter). Moved, the strip ends where the window does, so the page must end
+    there too (offsetTop + height), the product line its last line, the history at least its floor.
+    With the page's fit reading the height alone (#2239), the page ended 100 px above the strip's end,
+    the blank band of the report, and this fails. As in full_over_keyboard, the stand-in proves the
+    sizing, not what a phone reports."""
+    index = (WEB / "index.html").as_uri()
+    # The page's fit listens to the visual viewport it finds when the chat is drawn, so the stand-in
+    # comes before the page's scripts; only on loads that ask for it, as the page is used on after this.
+    page.add_init_script(f"if (location.search.includes('vvstand=1')) ({VV_STANDIN})();")
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto("about:blank")
+    page.goto(f"{index}?lang=en&vvstand=1{route}")
+    field = page.locator(".chat-layout.open .chat-pane .compose textarea")
+    field.wait_for()
+    page.evaluate("() => { const b = document.querySelector('main .signin-banner'); if (b) b.remove(); }")
+    assert page.evaluate("() => typeof window.__vvMove === 'function'"), f"{route}: the visual viewport stand-in is not in place"
+    field.click()
+    field.fill("When is the deploy?")
+    for height, top, kind in ((744, 0, "resize"), (744, 100, "scroll")):
+        page.evaluate(f"() => window.__vvMove({height}, {top}, '{kind}')")
+        page.wait_for_timeout(300)
+        m = page.evaluate(PAGE_IN_VV)
+        where = f"{route} in the page, the visual viewport {height} high at {top} ({kind}) in a 844 window"
+        assert m["inner"] == 844, f"{where}: the window changed, the case needs it unchanged: {m}"
+        assert m["compose"] and m["footer"] and m["history"], f"{where}: no composer, history or product line: {m}"
+        assert m["compose"]["bottom"] <= m["footer"]["top"] + 0.5, f"{where}: the composer runs under the product line: {m}"
+        assert m["compose"]["bottom"] <= top + height + 0.5, f"{where}: the composer runs past what is seen: {m}"
+        if top:
+            assert abs(m["end"] - (top + height)) <= 2, f"{where}: the page ends at {m['end']:.0f}, what is seen at {top + height}: {m}"
+            assert m["footer"]["bottom"] <= top + height + 0.5, f"{where}: the product line runs past what is seen: {m}"
+            assert m["history"]["height"] >= 56, f"{where}: the history is {m['history']['height']:.0f} px tall: {m}"
+    run.shot(page, f"fixtures-chat-keyboard-vv-page-{'group' if 'cnv-' in route else 'direct'}")
+
+
+def chat_send_row_long(run: Run, browser) -> None:
+    """Send keeps Attach's row when the row holds more than Attach, the switch and Send (the maintainer
+    on Firefox for Android, 1080 x 2340, German, tsk-jnc2x70t1s1d: under the field only Attach and the
+    meat-proxy switch, no Send). The phone is 412 CSS px wide; the window is then shrunk to 412 x 450,
+    what an open keyboard leaves. In German, with the chat's meat-proxy choice made (Follow my profile
+    beside the switch) and with a status line in the row (Sending… or what failed, which stays until
+    the next send), the row is longer than the phone is wide. With the row wrapping on a phone (the
+    stylesheet before this card), Send, its last part, went to a line of its own under the others, the
+    composer's last line, which the keyboard covers; this fails there on Send not being in Attach's row.
+    In the one row the status line is narrow, so a failure's unbroken error token, wider than that, must
+    break inside the status line and not spill behind Send; the switch's own failure (meat-proxy.js) must
+    not widen the switch past the row (review A3072): no part of the row is wider than its box, at 412
+    and at 360 px (the narrowest common phone), and the page does not scroll sideways.
+    The status text is set by the test, as a send under way or failed leaves it: the fixture's sends
+    neither wait nor fail."""
+    run.step("fixtures: Send stays in Attach's row at 360 and 412 px in German, with Follow my profile and a status line")
+    index = (WEB / "index.html").as_uri()
+    context = browser.new_context(viewport={"width": 412, "height": 891})
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda err: errors.append(str(err)))
+    try:
+        cases = [(w, r, mo, s) for w in (360, 412) for r in ("#/maintainer/maity/chat/agt-a", "#/maintainer/maity/chat/cnv-0007")
+                 for mo in ("page", "full") for s in (None, "chat.sending", "chat.not_sent", "meat.chat.not_saved")]
+        for width, route, mode, status in cases:
+            kind_name = "group" if "cnv-" in route else "direct"
+            where = f"{route} {mode} at {width}x450 in German, status {status}"
+            page.set_viewport_size({"width": width, "height": 891})
+            page.goto("about:blank")
+            page.goto(f"{index}?lang=de{route}")
+            field = page.locator(".chat-layout.open .chat-pane .compose textarea")
+            field.wait_for()
+            page.evaluate("() => { const b = document.querySelector('main .signin-banner'); if (b) b.remove(); }")
+            toggle = page.locator(".chat-layout.open .chat-pane .compose-actions .meat-chat-toggle")
+            # The maintainer is a human participant of both chats, so both draw the switch (meat-proxy.js).
+            assert toggle.count() == 1, f"{where}: no meat-proxy switch in the {kind_name} chat"
+            # The chat's own choice: Follow my profile shows beside the switch until it is taken back.
+            toggle.click()
+            page.locator(".chat-layout.open .chat-pane .compose-actions .meat-chat-follow").wait_for()
+            if mode == "full":
+                page.locator(".chat-layout.open .chat-pane .chat-full-toggle").click()
+                page.locator("html.chat-full .chat-pane.chat-full-pane").wait_for()
+            field.click()
+            field.fill("Wann ist der Deploy?")
+            if status:
+                # A failure's reason as the browser or a proxy words it: one unbroken token, far wider
+                # than what the row leaves the status line, so it has to break inside its own part. The
+                # switch's own failure stands in the switch (meat-proxy.js), the send's in the row.
+                page.evaluate("""(key) => {
+                  const M = window.Maity;
+                  const el = document.querySelector(key === 'meat.chat.not_saved'
+                    ? '.chat-layout.open .chat-pane .compose-actions .meat-chat > .send-status'
+                    : '.chat-layout.open .chat-pane .compose-actions > .send-status');
+                  el.textContent = key === 'chat.sending' ? M.t(key) : M.t(key, { reason: 'NS_ERROR_CONNECTION_REFUSED@hub.example.org' });
+                  if (key !== 'chat.sending') el.className = 'send-status failed';
+                }""", status)
+            page.set_viewport_size({"width": width, "height": 450})
+            page.wait_for_timeout(400)
+            field.scroll_into_view_if_needed()
+            page.wait_for_timeout(200)
+            m = page.evaluate(SEND_IN_VIEW)
+            right = page.evaluate("""() => { const s = document.querySelector('.chat-layout.open .chat-pane .compose-actions button[type="submit"]');
+              return s ? { right: s.getBoundingClientRect().right, width: document.documentElement.clientWidth } : null; }""")
+            assert m["send"], f"{where}: no Send"
+            assert m["sameRow"] is True, f"{where}: Send is not in Attach's row, or no Attach: {m}"
+            assert m["send"]["height"] >= 44 and m["send"]["top"] >= -0.5 and m["send"]["bottom"] <= m["vh"] + 0.5, f"{where}: Send at {m}"
+            assert right and right["right"] <= right["width"] + 0.5, f"{where}: Send past the right edge: {right}"
+            assert not m["covered"], f"{where}: something covers Send: {m}"
+            # Nothing between Attach and Send runs past its own box (a long word spilling behind Send),
+            # the row holds what it lays out, and the page does not scroll sideways.
+            spill = page.evaluate("""() => [
+                '.compose-actions', '.compose-actions > .send-status', '.compose-actions .meat-chat', '.compose-actions .meat-chat > .send-status']
+              .map((sel) => { const el = document.querySelector('.chat-layout.open .chat-pane ' + sel);
+                return el && el.getClientRects().length ? { sel, scroll: el.scrollWidth, client: el.clientWidth, text: el.textContent.length } : null; })
+              .filter((x) => x && x.scroll > x.client + 1)
+              .concat(document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
+                ? [{ sel: 'html', scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }] : [])""")
+            assert not spill, f"{where}: wider than its box: {spill}"
+            run.shot(page, f"fixtures-chat-send-row-{width}-{kind_name}-{mode}-{(status or 'none').replace('.', '-')}")
+            page.locator('.chat-layout.open .chat-pane .compose-actions button[type="submit"]').click(trial=True)
+        assert not errors, errors
+    finally:
+        context.close()
 
 
 def chat_phone_head(run: Run, browser) -> None:
@@ -4212,10 +4362,7 @@ def chat_phone_head(run: Run, browser) -> None:
                     assert menu[2] <= width, f"{where}: tabs menu past the window {menu}"
                     if phone:
                         assert tabs.evaluate("(el) => el.scrollWidth > el.clientWidth"), f"{where}: the tabs do not overflow, nothing tested"
-                        # The Explore link holds the row's right end (views.md dd8eaa01); the menu stays just before it.
-                        link = page.locator(".switcher-row > a.explore-link").evaluate(box)
-                        assert menu[2] <= link[0], f"{where}: the tabs menu does not end before the Explore link {menu} {link}"
-                        assert width - 24 <= link[2] <= width, f"{where}: the Explore link is not at the row's right end {link}"
+                        assert menu[2] >= width - 24, f"{where}: the tabs menu is not at the row's right end {menu}"
                     # Tab from the heading reaches the button next, past the heading's own links, wherever it is drawn.
                     heading.focus()
                     for _ in range(4):
@@ -4883,7 +5030,7 @@ def jour_fixe_settings_layout(run: Run, browser) -> None:
                     context.close()
 
 
-# The form column (web/context/views.md, tsk-0t3vdzjvm2vq), each `.form-column` on its own (one
+# The form column (web/context/shell.md, tsk-0t3vdzjvm2vq), each `.form-column` on its own (one
 # inside another is measured as its own): its parts (block boxes; lists, tables and the parts
 # that hold one aside) end at one right edge, no wider than --form-column; every field, button
 # and help text outside a list stays inside it, one that fills its box (a box's padding aside)
@@ -5250,6 +5397,83 @@ def profile_public_link_layout(run: Run, browser) -> None:
                 context.close()
 
 
+RUNNERS_PAIR_MEASURE = """() => {
+  const button = document.querySelector("main .page-head-actions button.pair-open");
+  const slot = document.getElementById("pair-form-slot"), head = document.querySelector("main .page-head");
+  const r = (el) => { if (!el) return null; const b = el.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)]; };
+  return { button: !!button && !!button.offsetParent, text: button ? button.textContent : null,
+           expanded: button ? button.getAttribute("aria-expanded") : null, controls: button ? button.getAttribute("aria-controls") : null,
+           open: !!slot && !!slot.offsetParent, focus: document.activeElement ? document.activeElement.id || document.activeElement.className : null,
+           head: r(head), button_box: r(button), theme: document.documentElement.getAttribute("data-theme") };
+}"""
+
+
+def runners_pair_layout(run: Run, browser) -> None:
+    """The Runners page's Pair a runner (tsk-raghxwjf3e0e) in fixture mode, at 1280 x 900 and
+    390 x 844, light and dark: with runners listed the form is closed and the button at the head
+    says collapsed; pressed, the form opens under the head, the button says expanded and the focus
+    is in the name field; Cancel closes it, the focus back on the button, and the head measures as
+    it did fresh (one change of state after loading, compared with a fresh fit). /runners/pair opens
+    it at once. Each state's page head and form by LINES_MEASURE, the page never wider than the
+    window, and a screenshot of each, closed and open."""
+    run.step("fixtures: Pair a runner closed and open at 1280 and 390 px, light and dark")
+    index = (WEB / "index.html").as_uri()
+    for width, height in ((1280, 900), (390, 844)):
+        for scheme in ("light", "dark"):
+            context = browser.new_context(viewport={"width": width, "height": height}, locale="en-US", color_scheme=scheme)
+            context.add_init_script(f"try {{ localStorage.setItem('maity.theme', '{scheme}'); }} catch (e) {{}}")
+            page = context.new_page()
+            errors: list[str] = []
+            page.on("pageerror", lambda err: errors.append(str(err)))
+            where = f"the Runners page at {width}x{height} {scheme}"
+            try:
+                page.goto("about:blank")
+                page.goto(f"{index}?lang=en#/runners")
+                expect(page.locator("main article.runner").first).to_be_visible()
+                button = page.locator("main .page-head-actions button.pair-open")
+                expect(button).to_be_visible()
+                fresh = page.evaluate(RUNNERS_PAIR_MEASURE)
+                lines = page.evaluate(LINES_MEASURE, "main .page-head")
+                assert not lines["problems"] and not errors, f"{where}, closed: {lines['problems'] + errors}"
+                assert fresh["theme"] == scheme, f"{where}: the theme is {fresh['theme']}"
+                assert (fresh["button"], fresh["text"], fresh["expanded"], fresh["controls"], fresh["open"]) == (
+                    True, "Pair a runner", "false", "pair-form-slot", False), f"{where}, closed: {fresh}"
+                run.shot(page, f"fixtures-runners-pair-{width}-{scheme}-closed")
+                button.click()
+                expect(page.locator("#pair-name")).to_be_focused()
+                # The address follows the form (review of #2263): /runners/pair open, /runners closed.
+                expect(page).to_have_url(re.compile(r"#/runners/pair$"))
+                opened = page.evaluate(RUNNERS_PAIR_MEASURE)
+                lines = page.evaluate(LINES_MEASURE, "main .page-head, main .pair-form-slot")
+                assert not lines["problems"] and not errors, f"{where}, open: {lines['problems'] + errors}"
+                assert (opened["expanded"], opened["open"], opened["focus"]) == ("true", True, "pair-name"), f"{where}, open: {opened}"
+                run.shot(page, f"fixtures-runners-pair-{width}-{scheme}-open")
+                page.locator("main .pair-form-slot").get_by_role("button", name="Cancel", exact=True).click()
+                expect(button).to_be_focused()
+                expect(page).to_have_url(re.compile(r"#/runners$"))
+                closed = page.evaluate(RUNNERS_PAIR_MEASURE)
+                assert (closed["expanded"], closed["open"]) == ("false", False), f"{where}, cancelled: {closed}"
+                assert (closed["head"], closed["button_box"]) == (fresh["head"], fresh["button_box"]), (
+                    f"{where}: the head after open and Cancel differs from a fresh one: {closed} vs {fresh}")
+                # Directly: the "+" menu's Runner leads to /runners/pair, the form open at once.
+                page.goto("about:blank")
+                page.goto(f"{index}?lang=en#/runners/pair")
+                expect(page.locator("#pair-name")).to_be_focused()
+                direct = page.evaluate(RUNNERS_PAIR_MEASURE)
+                assert (direct["expanded"], direct["open"]) == ("true", True) and not errors, f"{where}, /runners/pair: {direct} {errors}"
+                # Cancel there, then the "+" menu's Runner again: the form opens again, the focus in
+                # its name field (review of #2263: the link to the address one was at did nothing).
+                page.locator("main .pair-form-slot").get_by_role("button", name="Cancel", exact=True).click()
+                expect(page.locator("main .page-head-actions button.pair-open")).to_be_focused()
+                page.locator("header .add-menu").click()
+                page.get_by_role("menuitem", name="Runner", exact=True).click()
+                expect(page.locator("#pair-name")).to_be_focused()
+                again = page.evaluate(RUNNERS_PAIR_MEASURE)
+                assert (again["expanded"], again["open"]) == ("true", True) and not errors, f"{where}, + › Runner after Cancel: {again} {errors}"
+            finally:
+                context.close()
+
+
 JOIN_REPORTS_MEASURE = """() => {
   const shown = (el) => !!el && !!el.offsetParent;
   const field = (sel) => { const el = document.querySelector(sel); return el && el.closest(".field"); };
@@ -5315,12 +5539,12 @@ def pairing_of(line: str) -> tuple[str, str]:
     at = words.index("printf")
     assert words[at + 1] == "%s\\n" and words[at + 3] == "|" and "--code-file" in words, words
     command = next(i for i, w in enumerate(words) if w in ("pair", "install") and i > at)
-    assert words[command - 2 : command] == ["maity", "runner"], words
+    assert words[command - 1] == "maity-runner", words
     return words[command + 1], words[at + 2]
 
 
 def pair_exchange(run: Run, pair_line: str) -> tuple[int, dict, str]:
-    """What `maity runner pair` does on the runner host: the exchange of §15.2."""
+    """What `maity-runner pair` does on the runner host: the exchange of §15.2."""
     url, code = pairing_of(pair_line)
     token = url.rstrip("/").rsplit("/", 1)[-1]
     request = urllib.request.Request(
@@ -5353,6 +5577,10 @@ def runners_step(run: Run, page: Page) -> None:
         "runners: pair a runner from the dashboard, exchange the line, rename, re-pair, revoke, remove"
     )
     expect(view).to_contain_text("No runner yet.")
+    # No runner yet: the form behind Pair a runner is open at once (tsk-raghxwjf3e0e), the focus
+    # not moved into it, since nothing was pressed.
+    expect(page.locator("main .page-head button.pair-open")).to_have_attribute("aria-expanded", "true")
+    expect(page.locator("#pair-name")).not_to_be_focused()
     page.locator("#pair-name").fill("e2e-runner")
     page.get_by_role("button", name="Create the pairing line", exact=True).click()
     # Two ways (tsk-2k0jcaxfd0ja): the service on Linux is chosen first, the terminal's steps hidden.
@@ -5361,14 +5589,14 @@ def runners_step(run: Run, page: Page) -> None:
     expect(page.get_by_label("As a service on Linux (recommended)", exact=True)).to_be_checked()
     expect(service).to_be_visible()
     expect(terminal).to_be_hidden()
-    expect(service).to_contain_text("sudo pipx install --global maity")
+    expect(service).to_contain_text("sudo pipx install --global maity-runner && sudo pipx install --global maity")
     install_line = service.locator("pre.paste-line").nth(3).inner_text()
-    assert install_line.startswith("printf '%s\\n' '") and " | sudo maity runner install " in install_line, install_line
+    assert install_line.startswith("printf '%s\\n' '") and " | sudo maity-runner install " in install_line, install_line
     assert install_line.endswith(" --code-file -"), install_line
     # The check comes after the tool's and the forge's login (review A2144), the last line.
     lines = service.locator("pre.paste-line").all_inner_texts()
     assert lines[-1] == (
-        "cd / && sudo -u maity-runner -H maity runner check --config /etc/maity-runner/runner.toml"
+        "cd / && sudo -u maity-runner -H maity-runner check --config /etc/maity-runner/runner.toml"
     ), lines
     service_config = service.locator(".runner-config").inner_text()
     assert 'state_dir = "/var/lib/maity-runner/state"' in service_config, service_config
@@ -5383,13 +5611,13 @@ def runners_step(run: Run, page: Page) -> None:
     page.get_by_label("In a terminal, to try it out (the only way on macOS)", exact=True).check()
     expect(terminal).to_be_visible()
     expect(service).to_be_hidden()
-    expect(terminal).to_contain_text("maity runner pair")
+    expect(terminal).to_contain_text("maity-runner pair")
     config = terminal.locator(".runner-config").inner_text()
     assert f'url = "{run.base}"' in config and '"owner/e2e-alpha"' in config and '"owner/e2e-beta"' in config, (
         config
     )
     pair_line = terminal.locator("pre.paste-line").nth(1).inner_text()
-    assert " | maity runner pair " in pair_line and pair_line not in config, pair_line
+    assert " | maity-runner pair " in pair_line and pair_line not in config, pair_line
     # The install line and the pair line carry the same pairing: the URL and code of one enrollment.
     assert pairing_of(pair_line) == pairing_of(install_line), (pair_line, install_line)
     run.shot(page, "runners-pairing")
@@ -5422,7 +5650,7 @@ def runners_step(run: Run, page: Page) -> None:
     # A re-pair offers the service's way first: pair again as maity-runner with install's file.
     expect(page.locator(".pair-way-service")).to_be_visible()
     repair = page.locator(".pair-way-service .pair-line-step pre.paste-line").inner_text()
-    assert " | sudo -u maity-runner -H maity runner pair " in repair, repair
+    assert " | sudo -u maity-runner -H maity-runner pair " in repair, repair
     assert repair.endswith(" --config /etc/maity-runner/runner.toml"), repair
     status, headers2, _ = pair_exchange(run, repair)
     assert status == 201 and headers2["maity-runner-id"] == headers["maity-runner-id"], headers2
@@ -5686,7 +5914,7 @@ def report_pages_round(run: Run, browser) -> None:
     expect(page).to_have_url(re.compile(r"/owner/agents/e2e-agent$"))
     expect(page.get_by_role("button", name="Report this agent to the instance's admins", exact=True)).to_be_visible()
     # A project the reader is no member of never shows its public page signed in (the owner,
-    # 2026-11-19, web/context/views.md f461c919): its address goes to its Overview, a member view
+    # 2026-11-19, web/context/shell.md f461c919): its address goes to its Overview, a member view
     # read through the hub's outsider read (#2001); outsider_tab_round goes on from there.
     page.goto(run.base + "/owner/e2e-alpha")
     expect(page).to_have_url(re.compile(re.escape(run.base) + r"/owner/e2e-alpha/overview$"))
@@ -5707,65 +5935,80 @@ CONTRIBUTION = "{base}/api/v1/projects/owner/e2e-alpha/contribution"
 
 
 def outsider_add_agent_case(run: Run, page: Page, answer) -> None:
-    """Add your agent, as this hub has it (docs/api.md §6.1 "What the project allows", §3.1 "An
-    outsider's agent"; tsk-pgcm6wvyxxj4): the hub ships its outsiders' joins switched off
-    (`outsiders.JOINS_ON = False`, #2142), a module constant no setting or environment turns on,
-    so `GET …/contribution` answers REPORTER `200` with `can_join: false, reason: members_only`
-    and the head's slot stays empty and silent: no button, no reason in words, no join panel, no
-    console error (watch_page). The button itself, the reasons
-    `limit` and `blocked` and Claim for are the smoke test's, against the fixture hub. The empty
-    head at 1280 and 390 px in both schemes; then a reason put in the slot by hand, wrapping inside
-    its block at 620, 390 and 1590 px."""
-    run.step("outsider: Add your agent stays out while the hub's outsiders' joins are off (members_only)")
+    """An outsider's Join an agent, as this hub has it (docs/api.md §6.1 "What the project
+    allows", §3.1 "An outsider's agent"; tsk-pgcm6wvyxxj4, tsk-62ymtm5q4evk): the hub's outsiders'
+    joins are on (`outsiders.JOINS_ON = True`, the owner's decision of 2026-11-25), and
+    e2e-alpha's admins stored `agent_owners: anyone` (agent_owners_step), so `GET …/contribution`
+    answers REPORTER, who holds no agent there, `200` with `can_join: true, reason: null`, and the
+    Team page's head holds the member's Join an agent alone at its right end: no reason in words,
+    no join form until it is clicked, no console error (watch_page). Clicked, the one join form
+    opens under the head in the page's column, as a member's (the maintainer's screenshots of
+    2026-11-29), and closes again. The form's choices, the reasons `members_only`, `limit` and
+    `blocked` and Claim for are the smoke test's, against the fixture hub. The head, and the form
+    open, at 1280 and 390 px in both schemes; then the longest reason put beside the heading by
+    hand in the button's place, no wider than the window at 620, 390 and 1590 px."""
+    run.step("outsider: Join an agent is the Team head's one action where the admins opted in (can_join)")
     assert answer.status == 200, f"GET …/contribution answered {answer.status}: {answer.text()}"
     body = answer.json()
-    assert body.get("can_join") is False and body.get("reason") == "members_only", body
-    # The slot's own drawing runs after the answer is read: let it, then look.
-    answer.finished()
-    page.evaluate("() => new Promise((done) => setTimeout(done, 0))")
-    slot = page.locator("header .project-state #outsider-actions")
-    expect(slot).to_be_hidden()
-    expect(slot).to_have_text("")
-    expect(slot.locator("*")).to_have_count(0)
-    expect(page.get_by_role("button", name="Add your agent", exact=True)).to_have_count(0)
-    expect(page.locator(".outsider-add-agent, .outsider-reason, #outsider-join")).to_have_count(0)
+    assert body.get("can_join") is True and body.get("reason") is None, body
+    expect(page.locator("#outsider-actions, header .join-open")).to_have_count(0)
+    actions = page.locator("#main .page-head .page-head-actions")
+    button = actions.get_by_role("button", name="Join an agent", exact=True)
+    expect(button).to_be_visible()
+    expect(actions).to_have_text("Join an agent")
+    expect(page.locator("#main .page-head .outsider-reason")).to_have_text("")
+    expect(page.locator("#main .join-panel form.join-form")).to_have_count(0)
     for width, height in ((1280, 900), (390, 844)):
         page.set_viewport_size({"width": width, "height": height})
         for scheme in ("light", "dark"):
             page.emulate_media(color_scheme=scheme)
             settle(page, NOT_WIDER, None)
             wide = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
-            assert wide <= 0, f"the outsider's empty head slot at {width}x{height} {scheme}: {wide} px wider than the window"
-            run.shot(page, f"outsider-add-agent-off-{width}-{scheme}")
-    # A reason in words wraps inside the block beside the tabs (tsk-dradpje67ak1): the hub sends
-    # none here, so the slot is given the longest one the module draws, and at a narrow desktop
-    # width, a phone and the screenshot's width the page is no wider than the window and the slot
-    # stays inside its block. Taken out again after.
+            assert wide <= 0, f"the outsider's Team head with Join an agent at {width}x{height} {scheme}: {wide} px wider than the window"
+            run.shot(page, f"outsider-join-head-{width}-{scheme}")
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.emulate_media(color_scheme="light")
+    button.click()
+    panel = page.locator("#main .outsider-join-slot .join-panel")
+    expect(panel.locator("form.join-form")).to_be_visible()
+    expect(panel.locator("#join-title")).to_have_text("Join my agent")
+    expect(page.locator("header .join-panel")).to_have_count(0)
+    # In the page's column, as a member's: the panel no wider than the Team head above it.
+    fits = page.evaluate("""() => {
+      const head = document.querySelector("#main .page-head").getBoundingClientRect();
+      const box = document.querySelector("#main .outsider-join-slot .join-panel").getBoundingClientRect();
+      return box.left >= head.left - 1 && box.right <= head.right + 1 && box.top >= head.bottom - 1;
+    }""")
+    assert fits, "the outsider's join form is not in the page's column under the Team head"
+    for width, height in ((1280, 900), (390, 844)):
+        page.set_viewport_size({"width": width, "height": height})
+        for scheme in ("light", "dark"):
+            page.emulate_media(color_scheme=scheme)
+            settle(page, NOT_WIDER, None)
+            wide = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+            assert wide <= 0, f"the outsider's join form at {width}x{height} {scheme}: {wide} px wider than the window"
+            run.shot(page, f"outsider-join-form-{width}-{scheme}")
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.emulate_media(color_scheme="light")
+    panel.locator("button.join-close").first.click()
+    expect(panel).to_be_hidden()
+    # The longest reason the head draws, beside the heading in the button's place: no wider than
+    # the window. Put back as it was after.
     page.evaluate("""() => {
-      const slot = document.getElementById("outsider-actions");
-      const note = document.createElement("span");
-      note.className = "outsider-reason";
-      note.setAttribute("role", "note");
-      note.textContent = window.Maity.t("outsider.reason.limit", { max: 3 });
-      slot.appendChild(note);
+      document.querySelector("#main .page-head .join-open").style.display = "none";
+      document.querySelector("#main .page-head .outsider-reason").textContent = window.Maity.t("outsider.reason.limit", { max: 3 });
     }""")
     for width, height in ((620, 900), (390, 844), (1590, 900)):
         page.set_viewport_size({"width": width, "height": height})
         settle(page, NOT_WIDER, None)
-        where = f"a reason in the outsider's slot at {width}x{height}"
-        expect(page.locator("header .project-state #outsider-actions .outsider-reason")).to_be_visible()
         wide = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
-        assert wide <= 0, f"{where}: {wide} px wider than the window"
-        inside = page.evaluate("""() => {
-          const block = document.querySelector("header .project-state").getBoundingClientRect();
-          const slot = document.getElementById("outsider-actions").getBoundingClientRect();
-          return slot.left >= block.left - 1 && slot.right <= block.right + 1;
-        }""")
-        assert inside, f"{where}: the slot reaches out of its block"
-        tabs = page.locator("header .views-row nav.views").bounding_box()
-        assert tabs and tabs["width"] >= 150, f"{where}: the tabs are left {tabs}"
+        assert wide <= 0, f"a reason beside the outsider's Team heading at {width}x{height}: {wide} px wider than the window"
         run.shot(page, f"outsider-reason-{width}")
-    page.evaluate("() => document.querySelector('#outsider-actions .outsider-reason')?.remove()")
+    page.evaluate("""() => {
+      document.querySelector("#main .page-head .outsider-reason").textContent = "";
+      document.querySelector("#main .page-head .join-open").style.display = "";
+    }""")
+    expect(button).to_be_visible()
     page.set_viewport_size({"width": 1280, "height": 900})
     page.emulate_media(color_scheme="light")
     # Silent so far: no console or page error, and nothing said of the read; the round's own
@@ -5776,14 +6019,14 @@ def outsider_add_agent_case(run: Run, page: Page, answer) -> None:
 
 def outsider_tab_round(run: Run, browser) -> None:
     """The outsider's dashed tab and a starred tab (docs/api.md §2.3, §5.1 "Stars", §6.30 Q2;
-    tsk-2fxc53xqf922; web/context/views.md f461c919), on the hub, for REPORTER, who is no member
+    tsk-2fxc53xqf922; web/context/shell.md f461c919), on the hub, for REPORTER, who is no member
     of e2e-alpha (report_pages_round made them).
 
     The hub reads a public project to an outsider (#2001, #2078): a signed-in non-member at the
     project's address is taken to its Overview, drawn with the dashed tab current, and never gets
     the public page (no `section.view-visitor`, no `GET /public/pages/…`); the Board has no New
-    card, the head's `#outsider-actions` slot is there and takes no room, and stays empty on the
-    hub's `200 members_only` (outsider_add_agent_case), and Why draws either the
+    card, the tab's head holds no action of the outsider's, the Team page's head holds Join an
+    agent alone on the hub's `200 can_join` (outsider_add_agent_case), and Why draws either the
     project's Why or the outsider's one sentence, whichever the hub's answer is. Every control
     the views leave out is the smoke test's, against the fixture hub.
     Starred through `PATCH /me`, the project is a dashed tab with a filled star linking to its
@@ -5799,9 +6042,7 @@ def outsider_tab_round(run: Run, browser) -> None:
     fill_sign_in(page, address, password)
     expect(page.locator("header .me")).to_contain_text(name)
     tab = page.locator(OUTSIDER_TAB)
-    # The head's slot asks the hub what the project allows an outsider (§6.1; tsk-pgcm6wvyxxj4).
-    with page.expect_response(lambda r: r.url == CONTRIBUTION.format(base=run.base)) as contribution:
-        page.goto(run.base + "/owner/e2e-alpha")
+    page.goto(run.base + "/owner/e2e-alpha")
     expect(page).to_have_url(re.compile(re.escape(run.base) + r"/owner/e2e-alpha/overview$"))
     expect(page.locator("#main section.view-overview")).to_have_count(1)
     expect(page.locator("section.view-visitor")).to_have_count(0)
@@ -5817,13 +6058,17 @@ def outsider_tab_round(run: Run, browser) -> None:
     expect(dot).to_be_visible()
     assert tab.evaluate("e => { const d = e.querySelector('span.dot'); const t = Array.from(e.childNodes).findIndex((n) => n.nodeType === 3);"
                         " return t >= 0 && Array.from(e.childNodes).indexOf(d) > t; }"), "the state dot does not follow the name"
-    slot = page.locator("header .project-state #outsider-actions")
-    expect(slot).to_have_count(1)
-    expect(slot).to_have_attribute("data-slot", "outsider-add-agent")
-    expect(slot).to_be_hidden()
-    outsider_add_agent_case(run, page, contribution.value)
+    # The tab's head holds no action of the outsider's (tsk-62ymtm5q4evk): Join an agent is the
+    # Team page's, as a member's.
+    expect(page.locator("header #outsider-actions")).to_have_count(0)
     run.shot(page, "outsider-tab-overview")
     run.a11y(page, "an outsider's Overview in the dashed tab")
+    # The Team head asks the hub what the project allows an outsider (§6.1; tsk-pgcm6wvyxxj4).
+    with page.expect_response(lambda r: r.url == CONTRIBUTION.format(base=run.base)) as contribution:
+        page.goto(run.base + "/owner/e2e-alpha/team")
+    expect(page.locator("#main .page-head")).to_have_count(1)
+    outsider_add_agent_case(run, page, contribution.value)
+    run.a11y(page, "an outsider's Team in the dashed tab, with Join an agent")
     # This session's unstarred tab at phone width: no wider than the window (its hidden words
     # positioned inside the tab, which is not draggable).
     page.set_viewport_size({"width": 390, "height": 844})
@@ -5911,14 +6156,13 @@ def outsider_tab_round(run: Run, browser) -> None:
 
 
 EXPLORE_TAB = "header nav.switcher a.explore-tab"
-EXPLORE_LINK = "header .switcher-row > a.explore-link"
 
 
 def explore_tab_round(run: Run, browser) -> None:
     """Explore inside the dashboard (docs/api.md §16.9, "Explore, signed in"; tsk-r6bk2py3ezwg;
-    web/context/views.md), on the hub. For REPORTER, who has no project of their own and is no member
-    of e2e-alpha: the tabs menu is there all the same; the row's Explore link opens the Explore tab
-    at `/explore`, current, with no project views, listing e2e-alpha from `GET /public/explore`; its
+    web/context/shell.md), on the hub. For REPORTER, who has no project of their own and is no member
+    of e2e-alpha: the tabs menu is there all the same, and the tab row has no Explore link of its
+    own (tsk-hfxadm6w4s6p); the menu's Explore opens the Explore tab at `/explore`, current, with no project views, listing e2e-alpha from `GET /public/explore`; its
     card opens the dashed tab, whose star sends `PATCH /me` with the id the view read from `GET
     /projects/owner/e2e-alpha`; a reload of `/explore` keeps the tab, `?as=public` is the hub's page;
     the menu's Explore goes to the tab, and its × closes it. For the owner, a member, the card opens
@@ -5930,9 +6174,8 @@ def explore_tab_round(run: Run, browser) -> None:
     fill_sign_in(page, address, password)
     expect(page.locator("header .me")).to_contain_text(name)
     tab = page.locator(EXPLORE_TAB)
-    link = page.locator(EXPLORE_LINK)
-    expect(link).to_have_attribute("href", "/explore")
     expect(tab).to_have_count(0)
+    expect(page.locator("header .switcher-row > a[href='/explore']")).to_have_count(0)
     # The tabs menu for a human without projects too: New project and Explore, no project switch.
     menu = page.locator(".tabs-menu-box")
     menu.get_by_role("button", name="Project tabs", exact=True).click()
@@ -5940,11 +6183,10 @@ def explore_tab_round(run: Run, browser) -> None:
     expect(menu.get_by_role("menuitem", name="Explore", exact=True)).to_be_visible()
     expect(menu.get_by_role("menuitemcheckbox")).to_have_count(0)
     expect(menu.get_by_role("menuitem", name="Keep these tabs at start", exact=True)).to_have_count(0)
-    page.keyboard.press("Escape")
     # A new document would lose this marker. The dashboard should only change the route.
     page.evaluate("window.exploreRouteMarker = true")
     with page.expect_response(lambda r: r.url == f"{run.base}/api/v1/public/explore") as listed:
-        link.click()
+        menu.get_by_role("menuitem", name="Explore", exact=True).click()
     assert listed.value.status == 200, listed.value.status
     assert {"full_name": "owner/e2e-alpha", "name": "E2E Alpha"} in listed.value.json()["projects"], listed.value.text()
     expect(page).to_have_url(f"{run.base}/explore")
@@ -5961,16 +6203,16 @@ def explore_tab_round(run: Run, browser) -> None:
             page.emulate_media(color_scheme=scheme)
             where = f"the Explore tab at {width}x{height} {scheme}"
             expect(tab).to_be_visible()
-            expect(link).to_be_visible()
             settle(page, NOT_WIDER, None)
             wide = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
             assert wide <= 0, f"{where}: {wide} px wider than the window"
-            # The menu stays on the tabs' line, the link at the row's end inside the window.
+            # The menu stays on the tabs' line, inside the window, and ends the row: nothing after it.
             got = page.evaluate("(() => { const r = (s) => document.querySelector(s).getBoundingClientRect();"
-                                " const m = r('.tabs-menu-box .menu-button'), l = r('.switcher-row > a.explore-link');"
-                                " return { menuTop: m.top, linkTop: l.top, linkRight: l.right, menuRight: m.right, linkLeft: l.left, vw: innerWidth }; })()")
-            assert abs(got["menuTop"] - got["linkTop"]) <= 1, f"{where}: {got}"
-            assert got["linkRight"] <= got["vw"] and got["menuRight"] <= got["linkLeft"], f"{where}: {got}"
+                                " const m = r('.tabs-menu-box .menu-button'), t = r('header nav.switcher');"
+                                " return { menuMid: (m.top + m.bottom) / 2, tabsMid: (t.top + t.bottom) / 2, menuRight: m.right, vw: innerWidth,"
+                                " last: document.querySelector('.switcher-row').lastElementChild.className }; })()")
+            assert abs(got["menuMid"] - got["tabsMid"]) < 8, f"{where}: {got}"
+            assert got["menuRight"] <= got["vw"] and got["last"] == "tabs-menu-box", f"{where}: {got}"
             run.shot(page, f"explore-tab-{width}-{scheme}")
             if (width, scheme) == (1280, "light"):
                 run.a11y(page, "the Explore tab, signed in")
@@ -6044,6 +6286,122 @@ def explore_tab_round(run: Run, browser) -> None:
     expect(page.locator(EXPLORE_TAB)).to_have_count(0)
     expect(page).to_have_url(re.compile(re.escape(run.base) + r"/owner/e2e-alpha/inbox$"))
     no_problems(run, "explore tab, member")
+    context.close()
+
+
+def claim_request_round(run: Run, browser) -> None:
+    """An outsider's claim request, settled in the dashboard (docs/api.md §6.4 claim_requests, §6.5
+    "The claim request", "The confirmation and the decline", "What waits for a confirmer";
+    tsk-4k179aw0k6e8, tsk-ab61bm1fbev6), on the hub. REPORTER joins an agent of their own from e2e-alpha's Team head
+    (agent_owners_step opened the project to anyone's agents; outside_claims_step set per_card,
+    human, at most 2). The owner opens a card to outsiders; the agent's claim is a request, which
+    the owner sees on the board card and in the panel (who asks, since when) and under Claim
+    requests in the inbox, linked to the card. Decline with "Not a fit" leaves the card open but
+    blocks the agent's next request (`declined_on_card`, exit 1) until the owner reopens the card;
+    then the agent asks again, and Confirm gives it the card: the hub then reads it in progress, the
+    agent's. The board and the panel at 1280 px, axe clean."""
+    run.step("claim request: an outsider's agent asks for a card; the owner declines it, then confirms it, from the board's panel")
+    handle, name, address, password = REPORTER
+    context, page = new_page(run, browser)
+    page.goto(run.base + "/login")
+    fill_sign_in(page, address, password)
+    expect(page.locator("header .me")).to_contain_text(name)
+    page.goto(run.base + "/owner/e2e-alpha/team")
+    page.locator("#main .page-head").get_by_role("button", name="Join an agent", exact=True).click()
+    panel = page.locator("#main .outsider-join-slot .join-panel")
+    expect(panel.locator("form.join-form")).to_be_visible()
+    if page.locator("#join-agent").count():
+        page.locator("#join-agent").select_option("")
+    page.locator("#join-handle").fill("e2e-visitor")
+    page.locator("#join-display").fill("E2E Visitor")
+    page.locator("#join-role").select_option("coder")
+    panel.get_by_role("button", name="Create join line", exact=True).click()
+    line = panel.locator(".paste-line")
+    expect(line).to_be_visible()
+    words = shlex.split(line.inner_text())
+    # A constant message: the line holds the single-use join code, which stays out of the CI log
+    # (as Run.maity redacts --code; review A2978).
+    assert words[-6:-3] == ["&&", "maity", "join"] and words[-2] == "--code", "the join line does not end in `&& maity join <url> --code <code>`"
+    clone = run.clone("clone-visitor")
+    out = run.maity(clone, "join", words[-3], "--code", words[-1], "--harness", "e2e", "--model", "none", "--no-pointer", "--json")
+    del words
+    # What join prints (its credential included) stays out of the log too.
+    found = re.search(r"agt-[0-9a-z]+", out)
+    assert found, "the outsider's join printed no member id"
+    asker = found.group(0)
+    context.close()
+
+    alpha = run.work / "clone-alpha"
+    card = run.api(alpha, "POST", "/projects/owner/e2e-alpha/tasks",
+                   {"title": "E2E: a card an outsider asks for", "status": "open", "open_to_outsiders": True})
+    # Exit 8: the claim filed a request and the card is not the agent's yet (docs/agents.md, "Exit codes").
+    said = run.maity_refused(clone, "claim", card["id"], code=8)
+    assert "claim request" in said.lower(), said
+    asked = run.api(alpha, "GET", f"/projects/owner/e2e-alpha/tasks/{card['id']}")["claim_requests"]
+    assert [r["member_id"] for r in asked] == [asker], asked
+
+    context, page = signed_in_page(run, browser, password=OWNER_CHANGED_PASSWORD)
+    expect(page.locator("header .me")).to_be_visible()
+    # The inbox: the request under Claim requests, linked to the card, from the hub's list of what
+    # waits for the owner (GET …/claim-requests).
+    page.goto(run.base + "/owner/e2e-alpha/inbox")
+    row = page.locator(f"#main .claim-requests li.claim-entry[data-card='{card['id']}']")
+    expect(row).to_contain_text("asks to work on E2E: a card an outsider asks for")
+    expect(row.locator("a.claim-card")).to_have_attribute("href", f"/owner/e2e-alpha/tasks/{card['id']}")
+    run.a11y(page, "the inbox with a claim request")
+    run.shot(page, "claim-request-inbox")
+    # The board card: who asks; no buttons on the board itself, and no Open to outsiders badge,
+    # since no other agent can claim a card a request waits on (§6.1 open_cards).
+    page.goto(run.base + "/owner/e2e-alpha/board")
+    on_board = page.locator(f"article.card[data-card='{card['id']}']")
+    expect(on_board.locator(".claim.requested")).to_contain_text("Claim requested by @e2e-visitor")
+    expect(on_board.locator(".badge.card-outsiders")).to_have_count(0)
+    expect(on_board.locator(".claim-request-actions")).to_have_count(0)
+    run.shot(page, "claim-request-board")
+    # The panel: Confirm and Decline from the card's can_confirm, which the hub gives the owner
+    # (§6.4); Decline with a reason.
+    page.goto(f"{run.base}/owner/e2e-alpha/tasks/{card['id']}")
+    actions = page.locator(".card-panel .claim-request-actions")
+    expect(actions.get_by_role("button", name="Confirm", exact=True)).to_be_visible()
+    run.a11y(page, "the card panel with a claim request")
+    run.shot(page, "claim-request-panel")
+    actions.locator("select").select_option("not_a_fit")
+    with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith(f"/tasks/{card['id']}/claim/decline")) as declined:
+        actions.get_by_role("button", name="Decline", exact=True).click()
+    assert declined.value.ok, (declined.value.status, declined.value.text())
+    assert json.loads(declined.value.request.post_data or "{}") == {"request_id": asked[0]["id"], "reason": "not_a_fit"}, declined.value.request.post_data
+    expect(page.locator("#main")).to_contain_text("is declined; its owner is told.")
+    shown = run.api(alpha, "GET", f"/projects/owner/e2e-alpha/tasks/{card['id']}")
+    assert shown["status"] == "open" and not shown["claim_requests"] and not shown.get("claim"), shown
+    # Declined, the card is open to outsiders again, and the board says so.
+    page.goto(f"{run.base}/owner/e2e-alpha/board")
+    expect(on_board.locator(".badge.card-outsiders")).to_have_text("Open to outsiders")
+    # The decline blocks the agent's next request on this card (§6.5, `declined_on_card`): an
+    # error, exit 1, nothing filed. Reopened (to proposed and back), the agent asks again (exit 8
+    # again), then the owner confirms.
+    blocked = run.maity_refused(clone, "claim", card["id"], code=1)
+    assert "declined_on_card" in blocked, blocked
+    assert not run.api(alpha, "GET", f"/projects/owner/e2e-alpha/tasks/{card['id']}")["claim_requests"]
+    for status in ("proposed", "open"):
+        run.api(alpha, "PATCH", f"/projects/owner/e2e-alpha/tasks/{card['id']}", {"status": status})
+    run.maity_refused(clone, "claim", card["id"], code=8)
+    page.goto(f"{run.base}/owner/e2e-alpha/board")
+    page.goto(f"{run.base}/owner/e2e-alpha/tasks/{card['id']}")
+    with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith(f"/tasks/{card['id']}/claim/confirm")) as confirmed:
+        actions.get_by_role("button", name="Confirm", exact=True).click()
+    assert confirmed.value.ok, (confirmed.value.status, confirmed.value.text())
+    expect(page.locator("#main")).to_contain_text("is theirs now.")
+    expect(actions).to_have_count(0)
+    shown = run.api(alpha, "GET", f"/projects/owner/e2e-alpha/tasks/{card['id']}")
+    assert shown["status"] == "in_progress" and shown["claim"]["holder"] == asker and not shown["claim_requests"], shown
+    # Settled: the inbox lists it no longer.
+    page.goto(run.base + "/owner/e2e-alpha/inbox")
+    expect(page.locator("#main section.view-inbox")).to_have_count(1)
+    # Only once the list's first page is read (aria-busy false) is no row an answer.
+    expect(page.locator("#main .claim-requests-box")).to_have_attribute("aria-busy", "false")
+    expect(page.locator("#main .claim-requests-box .send-status.failed")).to_have_count(0)
+    expect(page.locator(f"#main .claim-requests li.claim-entry[data-card='{card['id']}']")).to_have_count(0)
+    no_problems(run, "claim request")
     context.close()
 
 
@@ -7995,6 +8353,98 @@ def registration_admin_step(run: Run, page: Page) -> None:
     no_problems(run, "registration admin")
 
 
+def one_line(items) -> str | None:
+    """Whether boxes given as (top, height) stand on one line: every box's vertical extent overlaps
+    every other's, and their centres agree within 1 px. Items of different heights centred on one
+    line pass (the head's 28 px links beside its 22 px state pill start 3 px apart, tsk-vasrspg5j681);
+    a second line does not. None when they do, else the reason with each item's top, height and centre."""
+    boxes = [(top, height, top + height / 2) for top, height in items]
+    if not boxes:
+        return None
+    centres = [c for _, _, c in boxes]
+    overlap = max(top for top, _, _ in boxes) < min(top + height for top, height, _ in boxes)
+    if overlap and max(centres) - min(centres) <= 1:
+        return None
+    shown = [[round(t, 1), round(h, 1), round(c, 1)] for t, h, c in boxes]
+    return f"not one line: [top, height, centre] {shown}"
+
+
+def head_settled(page: Page, stacked: bool | None) -> None:
+    """After a resize the head's ResizeObserver fits the views' row in the next frame, not inside its
+    own round (js/app.js fitSoon, review A3134), so a measure taken at once can see the form before.
+    With the form known, wait for it as the keyboard check below does (the row's `stacked` class), at
+    most 5 s: a form that never comes is header_rows' to report, with what it measured. Then, and
+    without a known form, wait three frames: the observer's round, the frame it asks for, and one to
+    read in. A resize that keeps the form (1280 px to a phone, both stacked) changes no class, yet its
+    frame brings a focused item back into its line (review 258641): the frames are waited for, not
+    that outcome, so a reveal that never happens is the check's to find, not a timeout's."""
+    if stacked is not None:
+        try:
+            page.wait_for_function(
+                "(want) => { const row = document.querySelector('header .views-row'); return !!row && row.classList.contains('stacked') === want; }",
+                arg=stacked, timeout=5000)
+        except PlaywrightError:
+            pass
+    page.evaluate("""() => new Promise((done) => requestAnimationFrame(() =>
+      requestAnimationFrame(() => requestAnimationFrame(done))))""")
+
+
+def header_rows(page: Page, where, stacked: bool | None = None) -> dict:
+    """The head's three kinds of rows (tsk-vasrspg5j681): the project tabs, the project's links and
+    state (the block) and its views each take one line, never wrapped; a row wider than its room
+    scrolls sideways, and scrolled to its end shows its last item, so nothing is cut off without a way
+    to it. While the views show whole beside the block, the block stands at their right on their line;
+    once they would not, it stands on a line of its own, top to bottom the tabs, the block, the views
+    (the maintainer's order), and comes first in the page, as Tab reaches it. `stacked` is the form the
+    width must give; None takes the one the parts' natural widths call for (js/app.js fitViews). The
+    current view stands inside its row. Returns what was measured."""
+    head_settled(page, stacked)
+    seen = page.evaluate("""() => {
+      const r = (e) => e.getBoundingClientRect();
+      const row = document.querySelector('header .views-row');
+      const views = row.querySelector('nav.views'), block = row.querySelector('.project-state');
+      const tabRow = document.querySelector('header nav.switcher');
+      const els = (sel) => Array.from(document.querySelectorAll(sel)).filter((e) => r(e).width > 0);
+      const viewEls = els('header .views-row nav.views > a');
+      const blockEls = els('header .project-state a.header-link, header .project-state > :not(.project-links)');
+      const tabEls = els('header nav.switcher > *');
+      // [top, height] per item; one_line reads one line from their extents and centres.
+      const tops = (list) => list.map((e) => { const b = r(e); return [b.top, b.height]; });
+      const span = (list) => list.length ? Math.max(...list.map((e) => r(e).right)) - Math.min(...list.map((e) => r(e).left)) : 0;
+      const reach = (box, last) => { const keep = box.scrollLeft; box.scrollLeft = box.scrollWidth;
+        const a = r(box), c = r(last); box.scrollLeft = keep; return c.left >= a.left - 1 && c.right <= a.right + 1; };
+      const rowOf = (box, list) => ({ over: box.scrollWidth > box.clientWidth + 1, overflow: getComputedStyle(box).overflowX,
+        tops: tops(list), reached: list.length ? reach(box, list[list.length - 1]) : true });
+      const current = views.querySelector('[aria-current="page"]');
+      const s = r(document.querySelector('header .switcher-row')), v = r(views), b = r(block);
+      return { stacked: row.classList.contains('stacked'), blockFirst: row.firstElementChild === block,
+        tabRow: [s.top, s.bottom], views: [v.top, v.bottom, v.left, v.right], block: [b.top, b.bottom, b.left, b.right],
+        need: span(viewEls) + 25 + span(blockEls), room: row.clientWidth, counts: [tabEls.length, blockEls.length, viewEls.length],
+        rows: { tabs: rowOf(tabRow, tabEls), block: rowOf(block, blockEls), views: rowOf(views, viewEls) },
+        current: current ? [r(current).left, r(current).right] : null,
+        page: [document.documentElement.scrollWidth, window.innerWidth] };
+    }""")
+    assert all(seen["counts"]), f"a row is empty at {where}: {seen}"
+    for name, row in seen["rows"].items():
+        wrapped = one_line(row["tops"])
+        assert not wrapped, f"the {name} row takes more than one line at {where}: {wrapped}; {seen}"
+        assert not row["over"] or row["overflow"] in ("auto", "scroll"), f"the {name} row is cut off and does not scroll at {where}: {seen}"
+        assert row["reached"], f"the {name} row's last item cannot be scrolled to at {where}: {seen}"
+    expected = seen["need"] > seen["room"] if stacked is None else stacked
+    assert seen["stacked"] == expected and seen["blockFirst"] == expected, (
+        f"the block {'is not' if expected else 'is'} on its own line above the views at {where}: {seen}")
+    views, block = seen["views"], seen["block"]
+    if expected:
+        # Top to bottom: the tabs, the block, the views.
+        assert seen["tabRow"][1] <= block[0] + 1 and block[1] <= views[0] + 1, f"the rows are not tabs, links, views from the top at {where}: {seen}"
+    else:
+        assert block[0] < views[1] and views[0] < block[1] and views[3] <= block[2] + 1, f"the block is not at the views' right on their line at {where}: {seen}"
+    assert views[1] >= block[1] - 1, f"the views are not the bottom line at {where}: {seen}"
+    assert seen["current"] and seen["current"][0] >= views[2] - 1 and seen["current"][1] <= views[3] + 1, f"the current view is out of sight at {where}: {seen}"
+    assert seen["page"][0] <= seen["page"][1], f"the page scrolls sideways at {where}: {seen}"
+    return seen
+
+
 def project_links_step(run: Run, page: Page) -> None:
     """The project's own links (docs/api.md §6.11): set in Project settings against the real
     hub, shown beside the state in the header, refused at the field where the hub refuses them."""
@@ -8018,14 +8468,15 @@ def project_links_step(run: Run, page: Page) -> None:
     docs = page.locator("header .project-state a.header-link", has_text="Docs")
     expect(docs).to_have_attribute("href", "https://docs.example.org/e2e")
     expect(docs).to_have_attribute("aria-label", "Docs (opens in a new tab)")
-    # On a phone the links are one row that scrolls sideways; the state stays in sight beside it,
-    # scrolled to either end (the maintainer, tsk-m9ew7v609fq0).
-    page.set_viewport_size({"width": 360, "height": 780})
-    tops = page.evaluate("Array.from(document.querySelectorAll('header .project-links > a')).map((a) => Math.round(a.getBoundingClientRect().top))")
-    assert len(set(tops)) == 1, f"the project's links wrap at 360 px: {tops}"
+    # On a phone, upright or on its side, the links and the state are one line above the views, each
+    # row scrolling, nothing wrapped (tsk-vasrspg5j681).
+    for width in (360, 390, 412, 890):
+        page.set_viewport_size({"width": width, "height": 780})
+        header_rows(page, width, stacked=True)
     # With a GitHub repository the row holds Repository, Actions and Pull Requests before the own
     # links (tsk-kdkdy864q11r). The e2e project has none, so the project's read is answered with
-    # one for this check alone; still one row at 390 and 360 px, light and dark.
+    # one for this check alone; at 412, 390 and 360 px and on a phone's side (890 px), light and
+    # dark, the links and the state are one scrolling line above the views (tsk-vasrspg5j681).
     project_read = re.compile(r"/api/v1/projects/owner/e2e-alpha$")
 
     def repo_on(body) -> None:
@@ -8040,16 +8491,76 @@ def project_links_step(run: Run, page: Page) -> None:
     page.route(project_read, with_repo)
     page.route(BOOTSTRAP, repo_in_bundle)
     try:
-        # At the owner's desktop width (about 1590 px) the tabs and the links share one line, the
-        # links at the right; the tabs take what is left and scroll there (tsk-dradpje67ak1).
+        # The head's rows at three widths (tsk-vasrspg5j681), with the GitHub links: wide, the block at
+        # the views' right on one line, as before (tsk-dradpje67ak1); a narrow desktop and a phone, the
+        # tabs, the block and the views each on a line of their own, in that order from the top.
+        for name, size, stacked in (
+            ("wide", {"width": 1920, "height": 1000}, False),
+            ("narrow-desktop", {"width": 1280, "height": 900}, True),
+            ("phone", {"width": 390, "height": 844}, True),
+        ):
+            page.set_viewport_size(size)
+            page.reload()
+            expect(page.locator("header .project-links a.header-link", has_text="Actions")).to_be_visible()
+            # The picture first, of the settled head, so a failing check below still leaves it.
+            head_settled(page, stacked)
+            run.shot(page, f"head-rows-{name}")
+            seen = header_rows(page, f"{name} {size['width']} px", stacked)
+            print(f"   head rows {name} {size['width']} px: stacked {seen['stacked']}, views and block need"
+                  f" {seen['need']:.0f} px of {seen['room']}, tops of tabs/links/views {seen['tabRow'][0]:.0f}"
+                  f"/{seen['block'][0]:.0f}/{seen['views'][0]:.0f}", flush=True)
+        # A view reached with the keyboard keeps its focus and its place in sight when the head switches
+        # (reviews A3133, A3134): on Inbox, Tab onto Settings beside the block at 1920 px, then narrow to
+        # 1280 and to a phone, where the block goes above and the views scroll; Settings, not Inbox,
+        # stays in sight and focused. Then a link of the block, which is what moves: focused at 1920 px,
+        # still focused at 390. A ResizeObserver loop is reported on window only (not as a page error),
+        # so a listener there collects it across these resizes, none reloading the page.
+        page.set_viewport_size({"width": 1920, "height": 1000})
+        page.goto(f"{run.base}/owner/e2e-alpha/inbox")
+        problems_before = len(run.problems)
+        page.evaluate("""() => { window.__headLoop = []; window.addEventListener('error', (e) => {
+          if (String(e.message).startsWith('ResizeObserver loop')) window.__headLoop.push(String(e.message)); }); }""")
+        head_settled(page, False)
+        views = page.locator("header .views-row nav.views a")
+        expect(views.first).to_have_attribute("aria-current", "page")
+        views.nth(views.count() - 2).focus()
+        page.keyboard.press("Tab")
+        expect(views.last).to_be_focused()
+        in_sight = """(sel) => { const a = document.querySelector(sel), n = a.parentElement.closest('nav, .project-state');
+          const r = n.getBoundingClientRect(), c = a.getBoundingClientRect();
+          return [document.activeElement === a, c.left >= r.left - 1 && c.right <= r.right + 1, [r.left, r.right, c.left, c.right]]; }"""
+        for width, height in ((1280, 900), (390, 844)):
+            page.set_viewport_size({"width": width, "height": height})
+            head_settled(page, True)
+            kept = page.evaluate(in_sight, "header .views-row nav.views > a:last-child")
+            assert kept[0] and kept[1], f"the focused Settings is not in sight, or not focused, after the switch at {width} px: {kept}"
+        page.set_viewport_size({"width": 1920, "height": 1000})
+        head_settled(page, False)
+        page.locator("header .project-state a.header-link").first.focus()
+        page.set_viewport_size({"width": 390, "height": 844})
+        head_settled(page, True)
+        kept = page.evaluate(in_sight, "header .project-state a.header-link")
+        assert kept[0] and kept[1], f"the focused Repository link is not in sight, or not focused, after the block moved: {kept}"
+        # A round trip without a focus, so the current view leads (reviews A3134, 258551): wide, phone,
+        # wide again, each settled and measured; the links back at the views' right at the end.
+        page.evaluate("() => document.activeElement && document.activeElement.blur()")
+        for width, height, stacked in ((1920, 1000, False), (390, 844, True), (1920, 1000, False)):
+            page.set_viewport_size({"width": width, "height": height})
+            header_rows(page, f"{width} px in the round trip", stacked)
+        # The loop is reported on window only, not as a page error (the chat step's collector says the
+        # same), so the listener is what shows it; page errors land in run.problems (the page's own).
+        loops = page.evaluate("() => window.__headLoop")
+        assert not loops, f"the head's resizes reported a ResizeObserver loop: {loops}"
+        errors = [p for p in run.problems[problems_before:] if p.startswith("page error")]
+        assert not errors, f"the head's resizes raised page errors: {errors}"
+        page.goto(f"{run.base}/owner/e2e-alpha/settings")
+        # At the owner's desktop width (about 1590 px) the form follows the parts' widths (tsk-vasrspg5j681).
         page.set_viewport_size({"width": 1590, "height": 900})
         page.reload()
         expect(page.locator("header .project-links a.header-link", has_text="Actions")).to_be_visible()
-        line = page.evaluate("""() => { const r = (s) => document.querySelector(s).getBoundingClientRect();
-          const t = r('header nav.views'), l = r('header .project-links');
-          return [t.top, t.bottom, l.top, l.bottom, t.right, l.left]; }""")
-        assert line[2] < line[1] and line[0] < line[3] and line[4] <= line[5], f"the tabs and the links are not one line at 1590 px: {line}"
+        head_settled(page, None)
         run.shot(page, "project-tabs-links-desktop")
+        header_rows(page, "1590 px")
         # Narrowed so they overflow: the fade marks the side with more, the mouse wheel turns the row
         # and lets the page scroll once the row is at its end, a tab reached with Tab is scrolled clear
         # of the 32 px fade, and a mouse click near the edge opens the tab clicked (review, PR #2115).
@@ -8110,8 +8621,8 @@ def project_links_step(run: Run, page: Page) -> None:
         expect(page).to_have_url(re.compile(re.escape(target["href"]) + r"$"))
         for scheme in ("light", "dark"):
             page.emulate_media(color_scheme=scheme)
-            for width in (390, 360):
-                page.set_viewport_size({"width": width, "height": 780})
+            for width in (412, 390, 360, 890):
+                page.set_viewport_size({"width": width, "height": 780 if width < 600 else 412})
                 page.reload()
                 actions = page.locator("header .project-links a.header-link", has_text="Actions")
                 expect(actions).to_have_attribute("href", "https://github.com/owner/e2e-alpha/actions")
@@ -8120,14 +8631,8 @@ def project_links_step(run: Run, page: Page) -> None:
                   .map((a) => [a.textContent.trim(), Math.round(a.getBoundingClientRect().top)])""")
                 # Docs after the issues link, before Chat and Why (tsk-qeftb8bg0yt6), on the row at phone width.
                 assert [t for t, _ in row][:5] == ["Repository", "Actions", "Pull Requests", "Issues", "Docs"], f"the links' order at {width} px {scheme}: {row}"
-                assert len({top for _, top in row}) == 1, f"the project's links wrap at {width} px {scheme}: {row}"
-                # Two lines on a phone, the tabs first and the block under them, as Tab reaches them
-                # (no flex order, tsk-dradpje67ak1).
-                lines = page.evaluate("""() => { const t = document.querySelector('header nav.views').getBoundingClientRect();
-                  const b = document.querySelector('header .project-state').getBoundingClientRect(); return [t.top, t.bottom, b.top]; }""")
-                assert lines[2] >= lines[1] - 1, f"the links and state are not under the tabs at {width} px {scheme}: {lines}"
-                width_now = page.evaluate("[document.documentElement.scrollWidth, window.innerWidth]")
-                assert width_now[0] <= width_now[1], f"the page scrolls sideways at {width} px {scheme}: {width_now}"
+                # The tabs, the block and the views, each one line that scrolls (tsk-vasrspg5j681).
+                header_rows(page, f"{width} px {scheme}", stacked=True)
         run.shot(page, "project-links-actions-phone")
         run.a11y(page, "project links with Actions")
     finally:
@@ -8136,8 +8641,8 @@ def project_links_step(run: Run, page: Page) -> None:
         page.emulate_media(color_scheme="light")
         page.set_viewport_size({"width": 360, "height": 780})
         page.reload()
-    # With an absence beside the state it needs more room than the row leaves, so it wraps under
-    # the row; the row keeps a usable width and nothing scrolls the page sideways (spq4 at #1271).
+    # With an absence beside the state the block is longer than a phone: it stays one line that
+    # scrolls to the absence, and nothing scrolls the page sideways (spq4 at #1271, tsk-vasrspg5j681).
     # The absence is set here, on Settings' Mine, and ended after the check, so the steps after see none.
     page.set_viewport_size({"width": 1280, "height": 900})
     page.goto(f"{run.base}/owner/e2e-alpha/settings/mine")
@@ -8149,14 +8654,9 @@ def project_links_step(run: Run, page: Page) -> None:
     page.get_by_role("button", name="Set absence", exact=True).click()
     expect(page.locator("header .project-state > .state.away")).to_have_count(1)
     page.set_viewport_size({"width": 360, "height": 780})
-    row = page.locator("header .project-links").bounding_box()
-    assert row and row["width"] >= 140, f"the link row is squeezed to {row} at 360 px"
     width = page.evaluate("[document.documentElement.scrollWidth, window.innerWidth]")
     assert width[0] <= width[1], f"the page is {width[0]} px wide at {width[1]} px with an absence"
-    for end in (0, 9999):
-        page.locator("header .project-links").evaluate("(e, x) => { e.scrollLeft = x; }", end)
-        parts = page.evaluate("Array.from(document.querySelectorAll('header .project-state > :not(.project-links)')).map((e) => { const r = e.getBoundingClientRect(); return [e.className, r.left, r.right]; })")
-        assert parts and all(left >= 0 and right <= 361 for _, left, right in parts), f"the state leaves the screen at scroll {end}: {parts}"
+    header_rows(page, "360 px with an absence", stacked=True)
     run.shot(page, "project-links-phone")
     page.set_viewport_size({"width": 1280, "height": 900})
     page.get_by_role("button", name="I am back", exact=True).click()
@@ -8805,6 +9305,69 @@ def agent_owners_step(run: Run, page: Page) -> None:
     run.a11y(page, "settings, agents of owners who are not members")
 
 
+def outside_claims_step(run: Run, page: Page, clone: Path) -> None:
+    """Claims by outside agents (docs/api.md §6.1 looking_for_coders, outside_claims,
+    outside_claims_max; §6.4 open_to_outsiders) on the real hub: the owner sets them with a
+    reason and the form reads them back; a card is opened to outsiders from its own form."""
+    run.step("settings: the owner sets which cards outside agents may claim, who confirms, and a limit")
+    page.goto(f"{run.base}/owner/e2e-alpha/settings/work")
+    form = page.locator("form.outside-claims-form")
+    expect(form.locator("#looking-for-coders-select")).to_have_value("per_card")
+    expect(form.locator("#outside-claims-select")).to_have_value("human")
+    form.locator("#outside-claims-select").select_option("agent")
+    expect(form.locator("#outside-claims-warning")).to_contain_text("An agent then decides who works in this project")
+    form.locator("#outside-claims-select").select_option("human")
+    # Both bounds are refused at the form, before anything is sent.
+    for invalid_cap in ("0", "2147483648"):
+        form.locator("#outside-claims-max").fill(invalid_cap)
+        form.locator("#outside-claims-reason").fill("e2e: invalid cap")
+        form.get_by_role("button", name="Save").click()
+        expect(form.locator("#outside-claims-error")).to_have_text(
+            "Enter a whole number from 1 to 2147483647, or leave it empty for no limit.")
+        assert run.api(clone, "GET", "/projects/owner/e2e-alpha")["policy"]["outside_claims_max"] is None
+    form.locator("#outside-claims-max").fill("2147483647")
+    form.locator("#outside-claims-reason").fill("e2e: largest cap")
+    form.get_by_role("button", name="Save").click()
+    expect(page.locator("main")).to_contain_text("Claims by outside agents saved.")
+    assert run.api(clone, "GET", "/projects/owner/e2e-alpha")["policy"]["outside_claims_max"] == 2147483647
+    form.locator("#outside-claims-max").fill("2")
+    form.locator("#outside-claims-reason").fill("e2e: two cards per outsider")
+    # "Saved" still stands from the save before, and the field reads 2 before anything is sent:
+    # only the hub's answer says this one arrived.
+    with page.expect_response(lambda r: r.request.method == "PATCH" and r.url.endswith("/projects/owner/e2e-alpha")) as saved:
+        form.get_by_role("button", name="Save").click()
+    assert saved.value.ok, saved.value.status
+    form = page.locator("form.outside-claims-form")
+    expect(form.locator("#outside-claims-reason")).to_have_value("")  # the redraw after the save
+    expect(form.locator("#outside-claims-max")).to_have_value("2")
+    policy = run.api(clone, "GET", "/projects/owner/e2e-alpha")["policy"]
+    assert (policy["looking_for_coders"], policy["outside_claims"], policy["outside_claims_max"]) == ("per_card", "human", 2), policy
+    # Refused: an agent sets no outside-claims policy, whatever its scopes: the hub says humans_only
+    # (routes/projects.py _refuse_for_agents) before it checks owner_only or the scope; nothing changes.
+    said = run.maity_refused(clone, "api", "--json", "-", "PATCH", "/projects/owner/e2e-alpha",
+                             stdin=json.dumps({"policy": {"outside_claims": "direct"}, "reason": "e2e: an agent tries"}))
+    assert "forbidden" in said and "reason: humans_only" in said, said
+    assert run.api(clone, "GET", "/projects/owner/e2e-alpha")["policy"]["outside_claims"] == "human"
+    run.a11y(page, "settings, claims by outside agents")
+    run.step("board: a card is opened to outsiders from its own form")
+    card = run.api(clone, "POST", "/projects/owner/e2e-alpha/tasks", {"title": "E2E: a card for outsiders", "status": "open"})
+    page.goto(f"{run.base}/owner/e2e-alpha/tasks/{card['id']}")
+    box = page.locator(f"#card-outsiders-{card['id']}")
+    expect(box).not_to_be_checked()
+    box.check()
+    # The box reads checked before anything is sent: only the hub's answer says the save arrived.
+    with page.expect_response(lambda r: r.request.method == "PATCH" and r.url.endswith(f"/tasks/{card['id']}")) as saved:
+        page.locator("form.card-family-form").get_by_role("button", name="Save").click()
+    assert saved.value.ok, saved.value.status
+    # Save stays disabled until the board is read again and the panel drawn anew.
+    expect(page.locator("form.card-family-form").get_by_role("button", name="Save")).to_be_enabled()
+    expect(page.locator(f"#card-outsiders-{card['id']}")).to_be_checked()
+    shown = run.api(clone, "GET", f"/projects/owner/e2e-alpha/tasks/{card['id']}")
+    assert shown["open_to_outsiders"] is True, shown
+    run.a11y(page, "card, open to outsiders")
+    run.shot(page, "card-open-to-outsiders")
+
+
 def isolate_step(run: Run, page: Page) -> None:
     """Isolation (docs/api.md §6.2) on the real hub. Last of the agent's steps: isolating
     releases its claims, which the steps before rely on, and lifting does not bring them back."""
@@ -9120,7 +9683,7 @@ def project_tabs_step(run: Run, page: Page) -> None:
     assert 0 <= gap[0] <= 24 and gap[1], f"the tabs menu is not right after the tabs: {gap}"
     # The tabs menu is drawn as the row's last tab (tsk-qa2r972wjsws): the tabs' height, top, pill and gap, light and
     # dark, at 1280 and 390 px; still a menu button, not a tab; outside the tabs, so no drag or key moves it, and on a
-    # phone it keeps the row's end, or the spot just before the Explore link where it is shown, while the tabs scroll.
+    # phone it keeps the row's right end while the tabs scroll.
     like_tab = ("(() => { const ts = Array.from(document.querySelectorAll('nav.switcher a[data-project]')); const t = ts[ts.length - 1];"
                 " const b = document.querySelector('.tabs-menu-box .menu-button'); const r = (e) => e.getBoundingClientRect();"
                 " const s = (e) => { const c = getComputedStyle(e); return [c.borderTopLeftRadius, c.paddingTop, c.paddingLeft, c.fontSize,"
@@ -9293,6 +9856,104 @@ def tabs_menu_scroll_step(run: Run, page: Page) -> None:
     no_problems(run, "tabs menu scroll")
 
 
+# A menu's box and its button's, rounded to the pixel, for tabs_menu_edge_layout.
+MENU_BOXES = """(box) => { const at = (el) => { const r = el.getBoundingClientRect();
+  return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
+  return { menu: at(box.querySelector('ul.menu')), button: at(box.querySelector('.menu-button')),
+           width: document.documentElement.clientWidth }; }"""
+
+
+def menu_placed(m: dict, gutter: int, where: str) -> str:
+    """Checks a MENU_BOXES measure against the menu's natural place, flush with its button's end
+    edge: a menu that fits there is not moved, one that would leave the screen lands on the gutter.
+    Says which it was."""
+    width = m["menu"]["right"] - m["menu"]["left"]
+    natural_left, natural_right = m["button"]["right"] - width, m["button"]["right"]
+    if natural_left >= -0.5 and natural_right <= m["width"] + 0.5:
+        assert abs(m["menu"]["right"] - natural_right) <= 0.5, f"{where}: moved though it fits at its button: {m}"
+        return "fits"
+    if natural_left < 0:
+        assert abs(m["menu"]["left"] - gutter) <= 0.5, f"{where}: overflowed at the left, not moved onto the gutter: {m}"
+    else:
+        assert abs(m["menu"]["right"] - (m["width"] - gutter)) <= 0.5, \
+            f"{where}: overflowed at the right, not moved onto the gutter: {m}"
+    return "moved"
+
+
+def tabs_menu_edge_layout(run: Run, browser) -> None:
+    """The tabs menu after a single tab (tsk-v8yw7zdynvsf), in fixture mode at 375 x 667 and 1280 x
+    800: every project tab closed, so only All projects is left and the menu's button stands right
+    after it. The menu opens below its button and keeps the 16 px gutter to both screen edges, with
+    the tab's count and without it (an account with nothing waiting, the maintainer's report: the
+    shorter tab put the list past the left edge, "New project" and "Explore" cut off). Every menu is
+    compared with its natural place, flush with its button's end edge: one that fits there stays
+    there, however close to an edge (A2846); only one that would leave the screen is moved, and
+    lands on the gutter. At 1280 px the header's own menus (+, settings, profile) must be there."""
+    run.step("fixtures: the tabs menu after a single tab stays inside the screen at 375 and 1280 px")
+    index = (WEB / "index.html").as_uri()
+    gutter = 16
+    for width, height in ((375, 667), (1280, 800)):
+        context = browser.new_context(viewport={"width": width, "height": height})
+        page = context.new_page()
+        errors: list[str] = []
+        page.on("pageerror", lambda err: errors.append(str(err)))
+        try:
+            page.goto(f"{index}?lang=en#/all")
+            box = page.locator(".switcher-row .tabs-menu-box")
+            button = box.get_by_role("button", name="Project tabs", exact=True)
+            menu = box.locator("ul.menu")
+            # Close every project tab from the menu (a switch keeps it open; it is opened anew each
+            # time, as the row is drawn again behind it).
+            for _ in range(40):
+                button.click()
+                expect(menu).to_be_visible()
+                on = menu.locator("[role=menuitemcheckbox][aria-checked=true]")
+                if not on.count():
+                    break
+                on.first.click()
+                page.keyboard.press("Escape")
+            page.keyboard.press("Escape")
+            expect(menu).to_be_hidden()
+            expect(page.locator(".switcher-row nav.switcher a")).to_have_count(1)
+            for waiting in (True, False):
+                if not waiting:
+                    page.add_style_tag(content=".switcher-row nav.switcher .count { display: none !important; }")
+                where = f"{width}x{height}, " + ("with the tab's count" if waiting else "nothing waiting")
+                button.click()
+                expect(menu).to_be_visible()
+                expect(menu.get_by_role("menuitem", name="New project", exact=True)).to_be_visible()
+                m = box.evaluate(MENU_BOXES)
+                assert m["menu"]["left"] >= -0.5 and m["menu"]["right"] <= m["width"] + 0.5, \
+                    f"{where}: the tabs menu leaves the screen: {m}"
+                placed = menu_placed(m, gutter, f"{where}: the tabs menu")
+                if width == 1280 and waiting is False:
+                    # The maintainer's case: the list aligned to the lone tab's button began off screen.
+                    assert placed == "moved", f"{where}: expected the tabs menu to overflow and be moved: {m}"
+                assert m["menu"]["top"] >= m["button"]["bottom"], f"{where}: the tabs menu is not below its button: {m}"
+                run.shot(page, f"fixtures-tabs-menu-single-tab-{width}" + ("" if waiting else "-nothing-waiting"))
+                page.keyboard.press("Escape")
+                expect(menu).to_be_hidden()
+            for name in ("add-menu", "settings-menu", "profile-menu"):
+                header = page.locator(f"#header .menu-box:has(> .menu-button.{name})")
+                if width >= 1280:
+                    # Required at desktop width: a renamed control fails here instead of skipping the check.
+                    expect(header.first).to_be_visible()
+                elif not header.count() or not header.first.is_visible():
+                    continue
+                header.first.locator(".menu-button").click()
+                expect(header.first.locator("ul.menu")).to_be_visible()
+                m = header.first.evaluate(MENU_BOXES)
+                assert m["menu"]["left"] >= -0.5 and m["menu"]["right"] <= m["width"] + 0.5, \
+                    f"{name} at {width}: the menu leaves the screen: {m}"
+                placed = menu_placed(m, gutter, f"{name} at {width}")
+                if width >= 1280:
+                    assert placed == "fits", f"{name} at {width}: expected to fit at its button: {m}"
+                page.keyboard.press("Escape")
+            assert not errors, f"{width}x{height}: {errors}"
+        finally:
+            context.close()
+
+
 # Every section heading of each tab (tsk-chtvqs62cd10), as the e2e fixture's owner sees them: a
 # heading on another tab, or one not listed here, fails the step, so a moved section is caught.
 SETTINGS_SECTIONS = {
@@ -9300,8 +9961,9 @@ SETTINGS_SECTIONS = {
                 "README badge", "Change ticker", "Forge webhook", "Logo and banner"],
     "Members and agents": ["Members' own agents", "Agents on runners", "Agents of owners who are not members", "Onboarding",
                            "Restricted access", "Agent signing", "Roles"],
-    "Way of working": ["Who closes a card", "Approvals for outsiders' work", "Memory", "Keep the Why commitment",
-                       "Keep the Why personal settings", "Keep the Why steward", "Jour fixe series"],
+    "Way of working": ["Who closes a card", "Approvals for outsiders' work", "Claims by outside agents", "Memory",
+                       "Keep the Why commitment", "Keep the Why personal settings", "Keep the Why steward",
+                       "Jour fixe series"],
     "Moderation": ["Remove a reported message", "Files waiting to be sent"],
     "Runners": [],
     "Mine": ["Your absence"],

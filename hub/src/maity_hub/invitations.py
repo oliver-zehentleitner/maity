@@ -18,6 +18,7 @@ a `go` that no longer applies.
 from __future__ import annotations
 
 import logging
+import math
 import re
 import threading
 from collections.abc import Callable, Sequence
@@ -53,9 +54,12 @@ KINDS = (
     "invitation_declined",
 )
 KIND = "invitation"  # the proposal kind of an invitation by handle's request (§3.4, §7)
-# Invitations to one person in 24 hours, across the instance: a project's by handle (§3.4)
+# Invitations open to one person at once, across the instance: a project's by handle (§3.4)
 # and an organisation's that reached them as a request (§6.26), one count for both.
-INVITATIONS_PER_INVITEE_PER_DAY = 10
+OPEN_INVITATIONS_PER_INVITEE = 10
+# The longest `Retry-After` over that count: the first expiry can be days away, and a
+# decline or revocation may free a place sooner, so a client asks again a day later at most.
+INVITEE_WAIT_MAX = 86_400
 INTERVAL = 60.0  # the sweep of expired invitations by handle
 _HANDLE = re.compile(HANDLE_PATTERN)
 # Only the owner invites to these: the roles that themselves invite (§3.4).
@@ -442,34 +446,52 @@ def invitee(conn: Connection, human_id: str, project_id: str) -> Any:
 
 
 def invitee_wait(conn: Connection, human_id: str) -> int | None:
-    """None while the person may get one more invitation, else the seconds until the oldest
-    of the last 24 hours leaves. At most `INVITATIONS_PER_INVITEE_PER_DAY` in 24 hours, one
-    count for a project's invitations by handle (§3.4) and an organisation's invitations
-    whose request went to the person (§6.26), counted from the rows under the person's row
-    lock, so two projects or organisations at once count both."""
+    """None while the person may get one more invitation, else the seconds until the first
+    of their open ones expires, at most `INVITEE_WAIT_MAX`. At most
+    `OPEN_INVITATIONS_PER_INVITEE` open at once, one count for a project's invitations by
+    handle (§3.4) and an organisation's invitations whose request went to the person
+    (§6.26). Open is read from the rows as they are now: one accepted, declined, revoked,
+    voided, superseded or past its `expires_at` no longer counts, whether or not the sweep
+    has ended it yet. Counted under the person's row lock, so two projects or organisations
+    at once count both; the paths that close an invitation do not take that lock, so a count
+    taken just before one commits can only refuse once too often, never let an eleventh in."""
     from maity_hub.notifications import records
 
     records.lock_human(conn, human_id)
-    since = clock.now() - timedelta(hours=24)
-    limit = INVITATIONS_PER_INVITEE_PER_DAY
+    now = clock.now()
+    c = t.invitation.c
+    # No bound on `created_at`: a maintenance window moves an open invitation's `expires_at`
+    # (`maintenance.shift`), so an open one can be older than its lifetime and still count.
     by_projects = conn.execute(
-        select(t.invitation.c.created_at)
-        .where(t.invitation.c.invitee_id == human_id, t.invitation.c.created_at > since)
-        .order_by(t.invitation.c.created_at.desc())
-        .limit(limit)
+        select(c.expires_at).where(
+            c.invitee_id == human_id,
+            c.used_at.is_(None),
+            c.revoked_at.is_(None),
+            c.voided_at.is_(None),
+            c.declined_at.is_(None),
+            c.expires_at > now,
+        )
     ).scalars()
+    o = t.org_invitation.c
+    # The row decides: an expired row stays `live`, and its request open, until the sweep,
+    # and is not counted from its `expires_at` on. A live row's request is always open (every
+    # close of the request settles the row in its transaction), so the request's status
+    # narrows the person's requests without leaving out one that counts.
     by_orgs = conn.execute(
-        select(t.org_invitation.c.created_at)
-        .join(t.request, t.request.c.id == t.org_invitation.c.request_id)
-        .where(t.request.c.to_human == human_id, t.org_invitation.c.created_at > since)
-        .order_by(t.org_invitation.c.created_at.desc())
-        .limit(limit)
+        select(o.expires_at)
+        .join(t.request, t.request.c.id == o.request_id)
+        .where(
+            t.request.c.to_human == human_id,
+            t.request.c.status == "open",
+            o.live.is_(True),
+            o.expires_at > now,
+        )
     ).scalars()
-    times = sorted([*by_projects, *by_orgs], reverse=True)[:limit]
-    if len(times) < limit:
+    expiries = [*by_projects, *by_orgs]
+    if len(expiries) < OPEN_INVITATIONS_PER_INVITEE:
         return None
-    wait = times[-1] + timedelta(hours=24) - clock.now()
-    return max(1, int(wait.total_seconds()) + 1)
+    wait: timedelta = min(expiries) - now
+    return min(INVITEE_WAIT_MAX, max(1, math.ceil(wait.total_seconds())))
 
 
 def check_invitee_rate(conn: Connection, human_id: str) -> None:
@@ -532,7 +554,8 @@ def _stale(request_id: str, error: ApiError, reason: str) -> proposals.Stale:
 
 def standing_refusal(conn: Connection, caller: Any) -> ApiError | None:
     """§3.4, §2.6.5: an invitation is accepted only from a session in good standing, by its
-    token and by a `go` on the request of one by handle alike; the refusal, or None. A caller
+    token and by a `go` on the request of one by handle alike, and so is an organisation's
+    (§6.26, `org_invitations.settle`); the refusal, or None. A caller
     without a session (none answers here today) is refused as well."""
     session_hash = getattr(caller, "human_session", None)
     session = (

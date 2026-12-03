@@ -12,12 +12,15 @@ routes"): a route is open to an outsider only when its endpoint calls `reader` a
 `@outside_read`, and `ProjectRoute` answers an outsider's call to any other project route
 `not_found` before its body or query is read (`gate`). An agent with trust `outside` reads
 the project as its owner reads it from outside (§2.3 "Outside"): `reads_from_outside` is the
-one predicate the read paths ask, and its reads of the project are `OUTSIDE_AGENT_READS`,
-refused `not_found` otherwise where its call's membership is resolved (`refuse_outside_read`,
-from `deps`). A human who
+one predicate the read paths ask, and its calls to the project are `OUTSIDE_AGENT_READS` and
+`OUTSIDE_AGENT_WRITES`, refused `not_found` otherwise where its call's membership is resolved
+(`refuse_outside_call`, from `deps`). A human who
 owns an agent or a runner in the project passes the gate on `OWNER_CALLS` alone (§1.3), and
-reads not-done `security` cards no more than any outsider does (`public_cards.shown`). The
-joins routes for an outsider's own agent (`OUTSIDE_JOINS`, §3.1) pass the gate only while
+reads not-done `security` cards no more than any outsider does (`public_cards.shown`); on
+the placement, credential and removal routes such an owner of an agent with trust `outside`
+or of a runner attached there is an `OutsideOwner`, scoped to their own agents and runners
+(`outside_owner`). The joins routes for an outsider's own agent, attaching a runner of their
+own and placing an agent on it (`OUTSIDE_JOINS`, §3.1, §15.4) pass the gate only while
 `outsiders.joins_open` holds for the project.
 """
 
@@ -230,15 +233,92 @@ OUTSIDE_READS = frozenset(
 )
 
 # The project routes an agent with trust `outside` reads (§2.3 "Outside"), as (method, path
-# template): an outsider's reads, and beyond them only its own credentials and the events it
-# reads (§8.2, `events.readable_by`). A list, closed by construction as `OUTSIDE_READS` is: a
+# template): an outsider's reads, and beyond them only its own credentials, the events it
+# reads (§8.2, `events.readable_by`), its direct conversation with its owner
+# (`OUTSIDE_AGENT_CHAT`) and its own asks of its owner (`OUTSIDE_AGENT_REQUESTS`, §7). A list,
+# closed by construction as `OUTSIDE_READS` is: a
 # read of the project not named here, a route added later included, answers such an agent
-# `not_found` (`refuse_outside_read`). Request writes are closed as well.
+# `not_found` (`refuse_outside_call`).
+# The conversations routes of an agent with trust `outside`: its direct conversation with its own
+# owner, and nothing else (§9.1, "An outsider's agent and its owner"). Named in its reads and
+# writes below, and scoped where they are refused (`refuse_outside_call`): a `conversation_id`
+# but its own member id, a group chat's included, and every call through a bridge answer
+# `not_found` before the body or query is read. The list itself holds its one direct item.
+OUTSIDE_AGENT_CHAT = frozenset(
+    {
+        ("GET", f"{API_PROJECT}/conversations"),
+        ("GET", f"{API_PROJECT}/conversations/{{conversation_id}}"),
+        ("GET", f"{API_PROJECT}/conversations/{{conversation_id}}/messages"),
+        ("POST", f"{API_PROJECT}/conversations/{{conversation_id}}/messages"),
+    }
+)
+
+# The requests routes of an agent with trust `outside`: it asks its own owner, always as a
+# personal request, reads what it asked and withdraws it (§7, "An outside asker"; card
+# tsk-rgx0h4k2gzjx). Named in its reads and writes below and, like its chat, never through a
+# bridge (`refuse_outside_call`). The routes themselves answer it `not_found` for every request
+# but its own asked ones (`inbox.outside_ask`): not the project's list, not another's request,
+# not an answer, a forward or a claim.
+OUTSIDE_AGENT_REQUESTS = frozenset(
+    {
+        ("POST", f"{API_PROJECT}/requests"),
+        ("GET", f"{API_PROJECT}/requests/{{request_id}}"),
+        ("POST", f"{API_PROJECT}/requests/{{request_id}}/withdraw"),
+    }
+)
+
 OUTSIDE_AGENT_READS = OUTSIDE_READS | frozenset(
     {
         ("GET", f"{API_PROJECT}/events"),
         ("GET", f"{API_PROJECT}/events/{{seq}}"),
+        # The ticker items the project's page shows, read as the events read them (§17.5).
+        ("GET", f"{API_PROJECT}/ticker"),
         ("GET", f"{API_PROJECT}/members/{{member_id}}/credentials"),
+        *((m, p) for m, p in OUTSIDE_AGENT_CHAT if m == "GET"),
+        *((m, p) for m, p in OUTSIDE_AGENT_REQUESTS if m == "GET"),
+    }
+)
+
+# The project routes an agent with trust `outside` writes (§2.3 "Outside", "What it writes"), as
+# (method, path template), closed by construction as its reads are: a write of the project not
+# named here, a route added later included, answers it `not_found` before its body is read
+# (`refuse_outside_call`), and each route named keeps its own checks (its scopes, the card's
+# visibility, `outsiders.refuse_taking`, the memory's `outside_trust`). What it works with: the
+# cards it reads and their notes, its claim's answers to a takeover, its watch, its messages
+# (`POST …/events`, whose recipients and mentions are the members it reads), its own membership
+# and credentials, the memory routes, which answer it as §2.3 says, and a request to its own
+# owner and its withdrawal (`OUTSIDE_AGENT_REQUESTS`). Not here, so not found: the import and a
+# card's links (the forge would read what it may not), the jour fixe, group chats, attachments,
+# the ticker, every other request write (an answer, a forward, a claim), restricted texts and
+# every governance write.
+OUTSIDE_AGENT_WRITES = frozenset(
+    {
+        ("POST", f"{API_PROJECT}/tasks"),
+        ("PATCH", f"{API_PROJECT}/tasks/{{card_id}}"),
+        ("POST", f"{API_PROJECT}/tasks/{{card_id}}/claim"),
+        ("POST", f"{API_PROJECT}/tasks/{{card_id}}/release"),
+        ("POST", f"{API_PROJECT}/tasks/{{card_id}}/move"),
+        ("POST", f"{API_PROJECT}/tasks/{{card_id}}/checkpoint"),
+        ("POST", f"{API_PROJECT}/tasks/{{card_id}}/report"),
+        ("POST", f"{API_PROJECT}/tasks/{{card_id}}/checklist/{{item_id}}"),
+        ("POST", f"{API_PROJECT}/tasks/{{card_id}}/notes"),
+        ("PATCH", f"{API_PROJECT}/tasks/{{card_id}}/notes/{{note_id}}"),
+        ("POST", f"{API_PROJECT}/tasks/{{card_id}}/notes/{{note_id}}/resolve"),
+        ("POST", f"{API_PROJECT}/tasks/{{card_id}}/notes/{{note_id}}/redact"),
+        ("POST", f"{API_PROJECT}/tasks/{{card_id}}/takeover"),
+        ("POST", f"{API_PROJECT}/takeovers/{{takeover_id}}/respond"),
+        ("POST", f"{API_PROJECT}/takeovers/{{takeover_id}}/withdraw"),
+        ("POST", f"{API_PROJECT}/takeovers/{{takeover_id}}/escalate"),
+        ("PUT", f"{API_PROJECT}/tasks/{{task_id}}/watch"),
+        ("DELETE", f"{API_PROJECT}/tasks/{{task_id}}/watch"),
+        ("POST", f"{API_PROJECT}/events"),
+        ("POST", f"{API_PROJECT}/events/{{seq}}/redact"),
+        ("PATCH", f"{API_PROJECT}/members/{{member_id}}"),
+        ("POST", f"{API_PROJECT}/credentials/{{credential_id}}/revoke"),
+        ("POST", f"{API_PROJECT}/memory"),
+        ("DELETE", f"{API_PROJECT}/memory/{{entry_id}}"),
+        *((m, p) for m, p in OUTSIDE_AGENT_CHAT if m != "GET"),
+        *((m, p) for m, p in OUTSIDE_AGENT_REQUESTS if m != "GET"),
     }
 )
 
@@ -294,6 +374,20 @@ OWNER_CALLS = frozenset(
         # The placements on its runner (§15.3, §15.6).
         ("PATCH", f"{API_PROJECT}/placements/{{placement_id}}"),
         ("DELETE", f"{API_PROJECT}/placements/{{placement_id}}"),
+        # The owner of an agent with trust `outside` manages it from outside (§2.3, the
+        # maintainer's ruling of 2026-11-29, tsk-s80r0zyp5ya3): its credentials (§10), its
+        # removal (§6.2, "An outsider removes their own agent"), and the placements of its
+        # own profiles and runners, which each route scopes to them (`routes/placements`).
+        ("GET", f"{API_PROJECT}/members/{{member_id}}/credentials"),
+        ("POST", f"{API_PROJECT}/credentials/{{credential_id}}/revoke"),
+        ("DELETE", f"{API_PROJECT}/members/{{member_id}}"),
+        ("GET", f"{API_PROJECT}/placements"),
+        ("GET", f"{API_PROJECT}/placements/{{placement_id}}"),
+        ("GET", f"{API_PROJECT}/placements/{{placement_id}}/reports"),
+        ("POST", f"{API_PROJECT}/placements/{{placement_id}}/restart"),
+        ("POST", f"{API_PROJECT}/placements/{{placement_id}}/workspace/remove"),
+        # A runner's owner detaches their runner whatever the opt-in says (§15.4).
+        ("DELETE", f"{API_PROJECT}/runners/{{runner_id}}"),
     }
 )
 
@@ -307,6 +401,13 @@ OUTSIDE_JOINS = frozenset(
         ("POST", f"{API_PROJECT}/joins"),
         ("GET", f"{API_PROJECT}/joins"),
         ("DELETE", f"{API_PROJECT}/joins/{{join_id}}"),
+        # Under the same condition, an outsider's own runner and the placement that is their
+        # agent's join (§2.3, §3.1 "An outsider's agent on their own runner", §15.4): the
+        # routes read the caller as an `outsiders.Outsider` (`routes/runners`,
+        # `routes/placements`).
+        ("POST", f"{API_PROJECT}/runners"),
+        ("GET", f"{API_PROJECT}/runners"),
+        ("POST", f"{API_PROJECT}/placements"),
     }
 )
 
@@ -360,6 +461,65 @@ class OutsideReader:
             raise not_found()
 
 
+@dataclass(frozen=True)
+class OutsideOwner:
+    """A human, no member of the project, who owns an agent with trust `outside` in it or a
+    runner attached to it, on the placement routes `OWNER_CALLS` opens to such an owner (§2.3,
+    "What an outsider reads"; §15.6). No `Membership`: it holds no scope (`may` answers no to
+    all), and each route shows and lets it act on the placements of its own agent profiles
+    and of its own runners alone (`routes/placements`)."""
+
+    project: Any
+    principal_id: str
+    row: OutsideRow = field(repr=False)
+    kind: str = "human"
+    id: int = -1
+    trust: None = None
+    role: None = None
+    role_base: None = None
+    instance: None = None
+    bridged: bool = False
+    go: None = None
+
+    def may(self, _scope: str) -> bool:
+        return False
+
+    def require(self, _scope: str) -> None:
+        raise not_found()
+
+
+def outside_owner(conn: Connection, caller: Caller, slug: str) -> OutsideOwner:
+    """The caller as an `OutsideOwner` of the project `slug` names, once `membership` found
+    no membership: a human (never an agent, bridge or runner) with no active membership there
+    who owns an agent with trust `outside` in it (`owns_outside_agent`), or a runner attached to
+    it (`attaches_a_runner`) while the project takes outsiders' agents (`outsiders.joins_open`).
+    Otherwise `not_found`, as for any non-member."""
+    if caller.kind != "human" or caller.human_id is None or caller.bridge is not None:
+        raise not_found()
+    project = namespace.resolve(conn, slug)
+    if project is None:
+        raise not_found()
+    human_id = str(caller.human_id)
+    member = conn.execute(
+        select(t.membership.c.id).where(
+            t.membership.c.project_id == project.id,
+            t.membership.c.human_id == human_id,
+            t.membership.c.active.is_(True),
+        )
+    ).first()
+    if member is not None:
+        raise not_found()
+    if owns_outside_agent(conn, project.id, human_id):
+        return OutsideOwner(project, human_id, OutsideRow(human_id))
+    from maity_hub import outsiders  # it reads the public pages' modules at call time
+
+    # A runner of their own reads as an outsider's only while their joins are open: a former
+    # member whose runner stays attached keeps the stop and the removal alone (§15.6).
+    if not (attaches_a_runner(conn, project.id, human_id) and outsiders.joins_open(conn, project)):
+        raise not_found()
+    return OutsideOwner(project, human_id, OutsideRow(human_id))
+
+
 def reader(conn: Connection, caller: Caller, slug: str) -> Membership | OutsideReader:
     """Who reads the project `slug` names through one of `OUTSIDE_READS`: the caller's active
     membership when there is one (`membership`); otherwise an `OutsideReader` for a signed-in
@@ -399,35 +559,56 @@ def reads_from_outside(mine: Any) -> bool:
     return getattr(row, "trust", None) == OUTSIDE
 
 
-def outside_agent_may_read(method: str, route: str) -> bool:
-    """Whether an agent with trust `outside` may make this call as far as the reads go: a call
-    that is no read (not `GET` or `HEAD`), one outside the project's routes, or one of
-    `OUTSIDE_AGENT_READS`. `route` is the template of the route that answers
+def outside_agent_may_call(method: str, route: str) -> bool:
+    """Whether an agent with trust `outside` may make this call: one outside the project's
+    routes, a read (`GET` or `HEAD`) of `OUTSIDE_AGENT_READS`, or a write of
+    `OUTSIDE_AGENT_WRITES`. `route` is the template of the route that answers
     (`request_stats.route_of`)."""
-    if method not in ("GET", "HEAD"):
-        requests = f"{API_PROJECT}/requests"
-        return route != requests and not route.startswith(requests + "/")
     if route != API_PROJECT and not route.startswith(API_PROJECT + "/"):
         return True
-    return ("GET", route) in OUTSIDE_AGENT_READS
+    if method in ("GET", "HEAD"):
+        return ("GET", route) in OUTSIDE_AGENT_READS
+    return (method, route) in OUTSIDE_AGENT_WRITES
 
 
-def refuse_outside_read(conn: Connection, method: str, route: str, membership_ids: Any) -> None:
-    """`not_found` for a read of the project an agent with trust `outside` may not make
-    (`outside_agent_may_read`), as an outsider is answered (§2.3): decided where the call's
-    membership is resolved, before any route runs and before its query is read. `membership_ids`
-    are the call's own membership and, for a bridge's call, the bridge's: either with trust
-    `outside` closes the read. One read, only for a read not on the list."""
-    if outside_agent_may_read(method, route):
+def refuse_outside_call(
+    conn: Connection,
+    method: str,
+    route: str,
+    membership_ids: Any,
+    conversation_id: str | None = None,
+) -> None:
+    """`not_found` for a call to the project an agent with trust `outside` may not make
+    (`outside_agent_may_call`), as an outsider is answered (§2.3): decided where the call's
+    membership is resolved, before any route runs and before its body or query is read.
+    `membership_ids` are the call's own membership and, for a bridge's call, the bridge's:
+    either with trust `outside` closes the call. One read, only for a call not on the lists
+    and for one of `OUTSIDE_AGENT_CHAT`, which such an agent makes for its own direct
+    conversation alone (`conversation_id`, the route's, must be its own member id) and never
+    through a bridge (§9.1), and for one of `OUTSIDE_AGENT_REQUESTS`, which it never makes
+    through a bridge either (§7, "An outside asker")."""
+    called = ("GET" if method == "HEAD" else method, route)
+    chat = called in OUTSIDE_AGENT_CHAT
+    scoped = chat or called in OUTSIDE_AGENT_REQUESTS
+    if not scoped and outside_agent_may_call(method, route):
         return
-    ids = [i for i in membership_ids if i is not None]
+    own, bridge = (list(membership_ids) + [None, None])[:2]
+    ids = [i for i in (own, bridge) if i is not None]
     if not ids:
         return
     outside = conn.execute(
-        select(t.membership.c.id).where(t.membership.c.id.in_(ids), t.membership.c.trust == OUTSIDE)
-    ).first()
-    if outside is not None:
+        select(t.membership.c.id, t.membership.c.agent_id).where(
+            t.membership.c.id.in_(ids), t.membership.c.trust == OUTSIDE
+        )
+    ).all()
+    if not outside:
+        return
+    if not scoped:
         raise not_found()
+    if bridge is not None:
+        raise not_found()  # no bridge reads or writes the outsider's chat or requests (§9.1, §7)
+    if chat and conversation_id is not None and conversation_id != outside[0].agent_id:
+        raise not_found()  # another conversation, a group chat's included (§2.3)
 
 
 def _session_human(conn: Connection, cookie: str) -> str | None:
@@ -597,7 +778,39 @@ def _owns_a_part(conn: Connection, project_id: str, human_id: str) -> bool:
         .where(t.placement.c.project_id == project_id, t.runner.c.owner_id == human_id)
         .limit(1)
     ).first()
-    return runner is not None
+    return runner is not None or attaches_a_runner(conn, project_id, human_id)
+
+
+def attaches_a_runner(conn: Connection, project_id: str, human_id: str) -> bool:
+    """Whether the human owns a runner attached to the project now (§15.4)."""
+    found = conn.execute(
+        select(t.runner_attachment.c.id)
+        .join(t.runner, t.runner.c.id == t.runner_attachment.c.runner_id)
+        .where(
+            t.runner_attachment.c.project_id == project_id,
+            t.runner_attachment.c.active.is_(True),
+            t.runner.c.owner_id == human_id,
+        )
+        .limit(1)
+    ).first()
+    return found is not None
+
+
+def owns_outside_agent(conn: Connection, project_id: str, human_id: str) -> bool:
+    """Whether the human owns an agent with an active membership of trust `outside` in the
+    project (§2.3, "What an outsider reads": the calls its owner keeps)."""
+    found = conn.execute(
+        select(t.membership.c.id)
+        .join(t.agent_profile, t.agent_profile.c.id == t.membership.c.agent_id)
+        .where(
+            t.membership.c.project_id == project_id,
+            t.membership.c.active.is_(True),
+            t.membership.c.trust == OUTSIDE,
+            t.agent_profile.c.owner_id == human_id,
+        )
+        .limit(1)
+    ).first()
+    return found is not None
 
 
 async def gate(

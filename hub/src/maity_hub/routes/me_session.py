@@ -608,6 +608,7 @@ def _packet(
             arbiter_text(conn, project),
             supervised=body.supervisor is not None,
             bridging=bool(bridging_for),
+            base=mine.role_base,
         )
     members = conn.execute(
         select(t.membership).where(
@@ -707,7 +708,12 @@ def _packet(
         ),
         **(
             {"onboarding": check_in}
-            if not outside and (check_in := onboarding.hint(conn, project, mine.row))
+            if not outside
+            and (
+                check_in := onboarding.hint(
+                    conn, project, mine.row, supervised=body.supervisor is not None
+                )
+            )
             else {}
         ),
         "session": session,
@@ -754,6 +760,7 @@ def _packet(
                 project,
                 mine.trust,
                 mine.role,
+                base=mine.role_base,
                 bridging=bool(bridging_for),
                 restricted=mine.id in restricted.resolve(conn, project),
             ),
@@ -861,7 +868,9 @@ def _from_outside(conn: Connection, packet: dict[str, Any], mine: Membership) ->
     owner reads from outside, plus its own membership, instances and cards and the events it
     reads (`events.readable_by`). Its claims and assignments are the cards it reads
     (`task_views`); the project's block `OUTSIDE_PROJECT_KEYS`; the members the public page
-    names, by `OUTSIDE_PEER_KEYS`, and their areas; no setup card, request, ticker item,
+    names, by `OUTSIDE_PEER_KEYS`, and their areas; its direct conversation with its owner
+    (§9.1); the ticker items the project's page shows (§17.5); of the requests only its own
+    asks of its owner (§7, "An outside asker", `_requests_block`); no setup card, other request,
     group chat or other member's preferences text, which it does not read."""
     shown = _principals(conn, outside_shown(conn, mine.project.id))
     project = packet["project"]
@@ -881,14 +890,12 @@ def _from_outside(conn: Connection, packet: dict[str, Any], mine: Membership) ->
         "truncated": False,
         "changed_since_cursor": False,
     }
-    packet["requests"] = {
-        "mine_open": [],
-        "answered_since_cursor": [],
-        "to_answer": [],
-        "truncated": False,
-    }
-    packet["ticker"] = {"items": [], "for_me": 0, "others": 0, "truncated": False}
-    packet["conversations"] = []
+    # Its `requests` stay as `_requests_block` read them: its own asks of its owner alone.
+    # Its `ticker` stays as `ticker.packet` read it: the items the project's page shows, through
+    # `events.readable_by`, none for it (§17.5, §16.9).
+    # Its direct conversation with its owner alone (§9.1): no group chat, also one it was put
+    # in, as `conversation_packet` builds it for such an agent.
+    packet["conversations"] = [c for c in packet["conversations"] if c["kind"] == "direct"]
     return packet
 
 
@@ -951,6 +958,11 @@ def _requests_block(conn: Connection, mine: Membership, cursor: int) -> dict[str
         .where(t.request.c.project_id == mine.project.id)
         .order_by(t.request.c.created_at)
     ).all()
+    outside = access.reads_from_outside(mine)
+    if outside:
+        # An agent with trust `outside` reads its own asks of its owner and no other request,
+        # and answers none (§7, "An outside asker").
+        rows = [r for r in rows if inbox.outside_ask(r, mine)]
     mine_open = [r for r in rows if r.status == "open" and inbox.is_asker(r, mine)]
     answered_ids = set(
         conn.execute(
@@ -970,7 +982,8 @@ def _requests_block(conn: Connection, mine: Membership, cursor: int) -> dict[str
     to_answer = [
         r
         for r in rows
-        if r.status == "open"
+        if not outside
+        and r.status == "open"
         and not inbox.is_asker(r, mine)
         and inbox.may_answer(conn, r, mine)
         and (inbox.addressed_to(conn, r, mine) or mine.may("requests:answer"))
@@ -1105,7 +1118,7 @@ def patch_me(body: MePatch, request: Request, caller: AnyCaller) -> JSONResponse
             )
         assert caller.human_id is not None
         if body.handle is not None:  # a human renames themselves (§6.24)
-            alias_limit = limits.aliases(conn, settings_of(request))
+            alias_limit = limits.bounded(conn, settings_of(request), limits.ALIASES)
             done = handles.rename(conn, caller.human_id, None, body.handle, alias_limit=alias_limit)
             if done is not None:
                 handles.announce(conn, caller, caller.human_id, None, *done)
@@ -1156,7 +1169,7 @@ def patch_me(body: MePatch, request: Request, caller: AnyCaller) -> JSONResponse
         if "start_tabs" in given:
             values["start_tabs"] = start_tabs.checked(conn, caller.human_id, body.start_tabs)
         if "starred" in given:  # private: no event, no notice (§5.1 "Stars")
-            bound = limits.starred(conn, settings_of(request))
+            bound = limits.bounded(conn, settings_of(request), limits.STARRED)
             values["starred"] = stars.checked(conn, caller.human_id, body.starred, bound)
         if "experiment_notice_understood" in given:
             # §5.1, "Experiment notice": only a confirmation, and the first one is kept.

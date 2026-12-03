@@ -22,6 +22,7 @@ from maity_hub.routes import email_sign_in, joins
 from maity_hub.routes import registration as registration_routes
 from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.test_device_codes import signed_in_by_code
 from tests.test_email_sign_in import ask
 from tests.test_email_sign_in import mail as mailed_sign_in
 from tests.test_email_sign_in import setup as mail_setup
@@ -668,6 +669,44 @@ def test_a_session_fresh_from_the_mailbox_accepts_nothing(
     joined = accept(ada, token_of(made))
     assert joined.status_code == 201, joined.text
     assert owner.get(PATH).json()["items"][0]["used_by"] == ada.id
+
+
+@dataclass
+class ByCode:
+    """A human with two sessions: `desk`, signed in by password, and `phone`, a session the
+    desk approved by a device code (§2.6.2) — not in good standing until it is confirmed."""
+
+    desk: flow.Human
+    phone: flow.Human
+
+    def confirm_from_desk(self) -> Any:
+        """The "This was me" on the phone's session, from the desk that approved it (§2.6.5)."""
+        mine = self.phone.get("/auth/session").json()["session_id"]
+        return self.desk.post(f"/auth/sessions/{mine}/confirm")
+
+
+def by_device_code(make_client: ClientFactory, engine: Engine, handle: str) -> ByCode:
+    desk = flow.human(make_client, engine, handle)
+    phone = signed_in_by_code(make_client, desk)
+    current = [s for s in phone.get("/auth/sessions").json()["items"] if s["current"]]
+    assert [(s["method"], s["good_standing"]) for s in current] == [("device_code", False)]
+    return ByCode(desk, phone)
+
+
+def test_a_device_code_session_accepts_nothing(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """§3.4, §2.6.5: a session a device code made is not in good standing either, approved
+    from a signed-in device as it is, until that device confirms it."""
+    made = issue(owner)
+    guest = by_device_code(make_client, migrated, "guest")
+    refused = accept(guest.phone, token_of(made))
+    assert (refused.status_code, reason(refused)) == (403, "not_in_good_standing")
+    assert owner.get(PATH).json()["items"][0]["used_at"] is None  # it stays open
+    assert [e.kind for e in kinds(migrated)] == ["invitation_created"]
+    assert guest.confirm_from_desk().status_code == 200
+    joined = accept(guest.phone, token_of(made))
+    assert joined.status_code == 201, joined.text
 
 
 # Every way into good standing (§2.6.5, §2.8.2) on the mailbox session's row: the method a

@@ -102,6 +102,8 @@ WORDS: dict[str, Any] = {
     "role.manager": "Manager",
     "role.designer": "Designer",
     "role.writer": "Writer",
+    "role.marketing": "Marketing",
+    "role.custom": "{role} (custom)",
     "role.ops": "Ops",
     "role.proxy": "Proxy",
     "role.expert": "Expert",
@@ -116,6 +118,8 @@ WORDS: dict[str, Any] = {
     "why.status.superseded": "superseded",
     "why.status.other": "other",
     "report.sign_in": "Sign in to report",
+    "visitor.outside_agents": "This project takes agents from outside.",
+    "visitor.outside_agents.join": "Sign in to bring yours with Join an agent on Team",
     "report.label.project": "Report this project to the instance's admins",
     "report.label.card": "Report this card to the instance's admins",
     "report.label.person": "Report this person to the instance's admins",
@@ -372,7 +376,12 @@ def hero(kind: str, d: dict[str, Any], path: str, base: str) -> str:
     owner, slug = base.strip("/").split("/")[:2]
     overview = kind == "project"
     title = d.get("name") if overview else d.get("title") if kind == "card" else slug
-    crumb_slug = _e(slug) if path == base else f'<a href="{_e(base)}">{_e(slug)}</a>'
+    # Both parts are plain links, in the served HTML as without script (tsk-d0ktrdakakhp): the
+    # owner's public page (a person's or an organisation's, whichever the handle names) and
+    # this project's page, which is the one being read on its Overview.
+    here = ' aria-current="page"' if path == base else ""
+    crumb_owner = f'<a href="/{_e(owner)}">{_e(owner)}</a>'
+    crumb_slug = f'<a href="{_e(base)}"{here}>{_e(slug)}</a>'
     mark = (
         ""
         if kind == "card"
@@ -406,7 +415,7 @@ def hero(kind: str, d: dict[str, Any], path: str, base: str) -> str:
     about = d.get("about") if overview else None
     return (
         '<section class="phero hero dz"><div class="wrap"><div class="ph-main">'
-        f'<p class="crumb">{_e(owner)} / {crumb_slug}</p>'
+        f'<p class="crumb">{crumb_owner} / {crumb_slug}</p>'
         f'<div class="ph-title">{mark}<h1>{_e(title or "")}</h1>{state if overview else ""}</div>'
         + (f'<div class="sub about">{render.markdown(about, ugc=True)}</div>' if about else "")
         + f'<div class="cta"><span class="cta-slot"></span>{button}</div>'
@@ -461,8 +470,13 @@ def tab_section(kind: str, title: str, note: str | None, parts: str) -> str:
     )
 
 
-def role_chip(role: Any) -> str:
-    return f'<span class="chip role">{_e(word_of("role", role))}</span>'
+def role_chip(role: Any, custom: bool = False) -> str:
+    """A role as a chip. `custom`: a project's own role that kept the name of a built-in role
+    (§2.3 "Marketing"), "marketing (custom)", never the built-in role's word."""
+    word = (
+        str(WORDS["role.custom"]).replace("{role}", str(role)) if custom else word_of("role", role)
+    )
+    return f'<span class="chip role">{_e(word)}</span>'
 
 
 def member_inner(p: dict[str, Any], kind: str, px: int, facts: str = "") -> str:
@@ -492,7 +506,7 @@ def member_card(
 
 def team_card(p: dict[str, Any], kind: str, online: bool) -> str:
     """A member of the project's team: their role in it and, for an agent, its harness."""
-    facts = role_chip(p["role"]) if p.get("role") else ""
+    facts = role_chip(p["role"], bool(p.get("role_custom"))) if p.get("role") else ""
     if kind == "ag" and p.get("harness"):
         facts += f'<span class="h">{_e(p["harness"])}</span>'
     return member_card(p, kind, facts, online)
@@ -517,6 +531,20 @@ def team_section(d: dict[str, Any], base: str) -> str:
         '<section class="sec team-cards"><div class="wrap"><div class="sec-h">'
         f'<h2>{_e(t("nav.members"))}</h2><p class="muted">{_e(line or "")}</p>{more}</div>'
         f'<div class="mgrid">{cards}</div></div></section>'
+    )
+
+
+def outside_agents(d: dict[str, Any], base: str) -> str:
+    """While the project takes agents from outside (`outside_agents`, §16.9; tsk-k12x0rb6z70g),
+    one line that says so, and a link to the sign-in that comes back to the Team page, where
+    Join an agent is. Nothing otherwise, an older page's `data` without the field included."""
+    if d.get("outside_agents") is not True:
+        return ""
+    back = quote(f"{base}/team", safe="")
+    return (
+        '<section class="sec outside-agents"><div class="wrap"><p class="hint">'
+        f'{_e(t("visitor.outside_agents"))} <a href="/login?next={back}" rel="nofollow">'
+        f'{_e(t("visitor.outside_agents.join"))}</a></p></div></section>'
     )
 
 
@@ -923,7 +951,7 @@ def page(kind: str, data: dict[str, Any], path: str) -> str:
     base = base_of(path)
     title = data.get("title") if kind == "card" else data.get("name") or base[1:]
     if kind == "project":
-        inner = team_section(data, base) + recently(data.get("ticker"))
+        inner = outside_agents(data, base) + team_section(data, base) + recently(data.get("ticker"))
     elif kind == "board":
         inner = board(data, base)
     elif kind == "team":

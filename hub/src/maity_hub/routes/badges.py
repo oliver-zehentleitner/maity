@@ -11,6 +11,7 @@ from sqlalchemy import Connection
 from maity_hub import badges, namespace, public_projects
 from maity_hub.deps import engine_of, origin_of
 from maity_hub.errors import not_found, rate_limited
+from maity_hub.landing import PUBLIC_CACHE
 from maity_hub.policy import CLOSED_STATES
 from maity_hub.ratelimit import Limiter
 
@@ -19,7 +20,6 @@ router = APIRouter()
 # served, so that varying the slug multiplies nothing (§6.20).
 BY_ADDRESS = Limiter(60, 60, name="routes.badges.BY_ADDRESS")
 NOT_SERVED = Limiter(60, 60, name="routes.badges.NOT_SERVED")
-CACHE = "public, max-age=60"
 
 
 def limit_source(request: Request) -> None:
@@ -54,7 +54,7 @@ def badge(owner: str, slug: str, request: Request) -> Response:
             raise not_found()
     document = badges.render(value, color, animated=animated)
     etag = '"' + hashlib.sha256(document).hexdigest() + '"'
-    headers = {"ETag": etag, "Cache-Control": CACHE}
+    headers = {"ETag": etag, "Cache-Control": PUBLIC_CACHE}
     candidates = request.headers.get("if-none-match", "").split(",")
     if any(tag.strip() == "*" or tag.strip().removeprefix("W/") == etag for tag in candidates):
         return Response(status_code=304, headers=headers)
