@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import threading
 import time
+from collections.abc import Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any
 
 import pytest
@@ -16,6 +18,8 @@ from tests.conftest import ClientFactory
 
 REPO = "https://github.com/acme/widget"
 BASE = "https://acme.example/ktw"
+HELD_READ_SECONDS = 60.0  # how long a held export read waits at most (`Fake.hold`)
+RELEASE_SECONDS = 10.0  # how long teardown waits for released reads to end (`Fake.release`)
 
 
 def kfile(
@@ -67,7 +71,11 @@ class Fake:
         self.state_reads: list[str] = []
         self.in_flight = 0
         self.most_in_flight = 0
+        self.finished = 0  # export reads that returned or raised
         self.delay = 0.0
+        # set: every export read waits on it (at most HELD_READ_SECONDS) instead of `delay`;
+        # the `fake` fixture releases it in teardown
+        self.hold: threading.Event | None = None
         self.lock = threading.Lock()
         fake = self
 
@@ -84,7 +92,10 @@ class Fake:
                 fake.most_in_flight = max(fake.most_in_flight, fake.in_flight)
                 fake.state_reads.append(url)
             try:
-                time.sleep(fake.delay)
+                if fake.hold is not None:
+                    fake.hold.wait(HELD_READ_SECONDS)
+                else:
+                    time.sleep(fake.delay)
                 found = fake.states.get(url)
                 if isinstance(found, BaseException):
                     raise found
@@ -98,9 +109,28 @@ class Fake:
             finally:
                 with fake.lock:
                     fake.in_flight -= 1
+                    fake.finished += 1
 
         monkeypatch.setattr(forge.Forge, "file", file)
         monkeypatch.setattr(outbound, "read", read)
+
+    def release(self) -> None:
+        """Lets held export reads go and waits, up to RELEASE_SECONDS in all, until none is in
+        the fake and the export readers (`maity-ktw-read`) have ended, so no held read, nor
+        the parse and keep after it, nor a reader yet to start its read, outlives its test.
+        A bounded join alone does not show that: a reader still alive after the budget fails
+        the teardown, naming it."""
+        if self.hold is None:
+            return
+        self.hold.set()  # first, so a failing teardown still lets every held read go
+        until = time.monotonic() + RELEASE_SECONDS
+        while self.in_flight and time.monotonic() < until:
+            time.sleep(0.01)
+        readers = [r for r in threading.enumerate() if r.name.startswith("maity-ktw-read")]
+        for reader in readers:
+            reader.join(max(0.0, until - time.monotonic()))
+        alive = [reader.name for reader in readers if reader.is_alive()]
+        assert not alive, f"export readers still alive after {RELEASE_SECONDS:g} s: {alive}"
 
     def family(self) -> None:
         """A root with two children: hub (with its own child, api) and a URL child."""
@@ -127,8 +157,12 @@ class Fake:
 
 
 @pytest.fixture
-def fake(monkeypatch: pytest.MonkeyPatch) -> Fake:
-    return Fake(monkeypatch)
+def fake(monkeypatch: pytest.MonkeyPatch) -> Iterator[Fake]:
+    made = Fake(monkeypatch)
+    try:
+        yield made
+    finally:
+        made.release()
 
 
 @pytest.fixture
@@ -648,15 +682,66 @@ def test_an_unexpected_error_digesting_an_export_is_shape(
 def test_a_slow_family_ends_at_the_deadline(
     owner: flow.Human, fake: Fake, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The answer comes at FAMILY_DEADLINE with every export read still held, never after
+    them. What proves it is that no read had returned when the answer came, and that every
+    wait for an export was given at most what was left of the one family deadline, checked
+    on `ktw.now` readings rather than on the wall clock. The wall clock of the whole request
+    is bounded only loosely: auth, the database and the JSON lie outside the deadline, and
+    on a loaded runner the GET once took 1.6 s against a 0.3 s deadline. Only the total was
+    recorded there; that about 1.3 s of it went to such work is inferred from the code and
+    local timings."""
     monkeypatch.setattr(ktw, "FAMILY_DEADLINE", 0.3)
+    real_now, real_walk = ktw.now, ktw.walk
+    last = threading.local()  # each thread's latest reading: `ktw.now`, or a wait's end
+
+    def now() -> float:
+        last.at = real_now()
+        return float(last.at)
+
+    walks: list[tuple[float | None, float]] = []  # (deadline, `now` as the walk began)
+
+    def walk(reader: forge.Forge, repository: str, deadline: float | None = None) -> ktw.Family:
+        walks.append((deadline, now()))
+        return real_walk(reader, repository, deadline)
+
+    waits: list[tuple[float, float]] = []  # (timeout, the latest reading before it began)
+
+    class Waited:
+        def __init__(self, future: Future[Any]) -> None:
+            self.future = future
+
+        def result(self, timeout: float | None = None) -> Any:
+            assert timeout is not None  # never an unbounded wait
+            waits.append((timeout, last.at))
+            try:
+                return self.future.result(timeout)
+            finally:  # a later wait not read off `ktw.now` is checked against this end
+                last.at = real_now()
+
+    class Pool(ThreadPoolExecutor):
+        def submit(self, fn: Any, /, *args: Any, **kwargs: Any) -> Any:
+            return Waited(super().submit(fn, *args, **kwargs))
+
+    monkeypatch.setattr(ktw, "now", now)
+    monkeypatch.setattr(ktw, "walk", walk)
+    monkeypatch.setattr(ktw, "ThreadPoolExecutor", Pool)
     fake.family()
-    fake.delay = 2.0
+    fake.hold = threading.Event()  # released by the `fake` fixture's teardown
     flow.project(owner, "widget", repository={"url": REPO})
     started = time.monotonic()
     body = owner.get("/projects/maintainer/widget/keep-the-why").json()
-    assert time.monotonic() - started < 1.5
+    elapsed = time.monotonic() - started
+    assert fake.finished == 0  # the request waited for none of the held reads
+    assert elapsed < ktw.FAMILY_DEADLINE + 10.0 < HELD_READ_SECONDS
     read = [m for m in body["members"] if m["state_url"]]
     assert {m["error"]["reason"] for m in read} == {"timeout"}
+    [(deadline, walked)] = walks
+    assert deadline is not None
+    assert deadline - walked <= ktw.FAMILY_DEADLINE + 1e-9  # one deadline, set before the walk
+    assert len(waits) == len(read)
+    given = [(timeout, max(deadline - at, 0.0)) for timeout, at in waits]  # (got, left)
+    # each wait gets what is left of that one deadline, no more; all shown when one is over
+    assert all(timeout <= left + 1e-9 for timeout, left in given), given
 
 
 def test_configs_past_the_deadline_are_not_read(

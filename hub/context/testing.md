@@ -784,3 +784,86 @@ and the assertions stay exact; the calls these tests make do not need time to mo
   this test's reads, so the assertion would say less.
 - Pinning the clock to the start of the next window, as `test_forge_links` does: also exact,
   but it moves the clock up to a minute past the world's leases and presence for no gain.
+
+## The Keep the Why deadline test proves the request waited for no read, not a tight wall clock
+
+**Id:** 0c3cc746-ddfd-4617-aa75-7a5f42639786
+**Type:** decision
+**Type:** incident
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-b5fwfaanaxzn (`test_a_slow_family_ends_at_the_deadline` failed on PostgreSQL on pull request #2385, run 47070001278, job 144127119226: the GET took 1.6127 s against `< 1.5`, deadline 0.3 s, fake reads 2.0 s); `ktw._read_exports` and `ktw.Cache._read`; implementation session, 2026-12-03 (local runs and two mutations of `_read_exports`); review A3168 on #2388 (the shared export deadline moved 1.3 s later still passed the loose bound), and the fix round's four mutations of `_read_exports`, 2026-12-03; review A3169 on #2388 (a budget computed once before the loop still passed, since a wait's end was never noted), and the second fix round's six mutations, 2026-12-03; review A3168's closure on #2388 (the exactness claim exceeded the evidence; a bounded join did not show a reader ended), and the third fix round's teardown control, 2026-12-03
+**Revisit when:** `_read_exports` stops reading the exports on threads of its own or stops waiting on `future.result(timeout=…)`, the family deadline starts to cover the whole request, or the test's `Fake.hold` is replaced
+
+`test_a_slow_family_ends_at_the_deadline` timed the whole `owner.get()` and
+required it below 1.5 s, with each export read sleeping 2.0 s and
+`FAMILY_DEADLINE` at 0.3 s. The deadline does not end late in the hub: it is
+set once in `Cache._read`, before the reader is bound and the configs are
+walked, so that work uses it up rather than extending it; every export future
+is waited on against that one deadline, not a full timeout each; and the pool
+is shut down with `wait=False`, so no thread is joined. What the deadline does
+not cover is the rest of the request: the test client round trip, the session
+and access lookups in the database before the family read starts, the checks
+after it, and building the JSON. Locally that is about 0.1 to
+0.4 s; on the loaded PostgreSQL runner it was about 1.3 s, which left nothing
+of the 1.2 s margin. That reading is inferred from the code and local
+timings; the CI job's log was not examined for an unusual stall.
+
+The test now holds every export read on a `threading.Event` (`Fake.hold`, at
+most 60 s) that the `fake` fixture releases in teardown, waiting until no
+read is left in the fake and the `maity-ktw-read` threads have ended, so the
+parse and keep after a read do not run into the next test; a reader still
+alive after those 10 s fails the teardown, naming it, since a bounded join
+alone does not show that the thread ended. It asserts that no
+read had returned when the answer came (`fake.finished == 0`), that every
+member read is `timeout`, and that the whole request took less than
+`FAMILY_DEADLINE + 10 s`, far below the 60 s the reads are held.
+
+That loose bound alone let the shared export deadline move 1.3 s later, the
+size of the CI overrun, and stay green. So the test also checks the budget
+each wait is given, apart from the wall clock: `ktw.now` is wrapped to note
+each thread's latest reading, `ktw.walk` to note the deadline it is handed
+and the reading as it begins, and `ktw.ThreadPoolExecutor` to hand out
+futures whose `result(timeout=…)` notes the timeout and the thread's latest
+reading, and takes a fresh reading of the same monotonic clock when the wait
+ends, returned or timed out. The deadline may be at most `FAMILY_DEADLINE`
+past the walk's start, and every timeout at most the deadline minus the
+latest reading before that wait began (1e-9 s for float rounding); all waits
+are checked in one assertion, so a failure shows each one. Both compare
+readings of one clock rather than elapsed wall time against a margin.
+Without the reading at a wait's end, a later wait whose timeout was not read
+off `ktw.now` was compared against the reading from before the first wait
+blocked: a budget computed once before the loop gave every future the
+full 0.3 s, so the four waited one after another, and stayed green.
+
+Counter-checks, each made temporarily in `_read_exports` with a 0.3 s
+deadline: a budget computed once before the loop fails with a 0.2989 s
+timeout against 0.0 s left; a fresh `FAMILY_DEADLINE` per future fails with
+0.3 s against 0.0 s on the second to fourth wait, with or without calling
+`ktw.now`; the deadline moved 1.3 s later fails with a 1.599 s timeout
+against 0.299 s left; `pool.shutdown(wait=True, …)` fails with
+`assert 4 == 0` after the reads' 60 s; 11 s added to each timeout fails the
+time bound with 44 s; one read made to sleep 3 s past its release, with the
+teardown budget lowered to 1 s, fails the teardown naming `maity-ktw-read_2`.
+
+**Reason:** what the test means is that the request does not wait for slow
+reads past the one family deadline. Whether a read had returned does not
+depend on runner load. The budget checks compare readings of one monotonic
+clock, with 1e-9 s slack for rounding: they bound each wait by what was left
+at the latest reading the test saw on that thread, the end of the previous
+wait included, not at the instant the wait began. The loose bound still
+catches a request that ends late by seconds for any other reason.
+
+**Rejected alternatives:**
+- Raising the 1.5 s bound against the 2.0 s sleep: the margin stays a guess
+  about runner load, and a bound close to the sleep no longer tells a waiting
+  request from a slow one.
+- Timing only `_read_exports`, or a fake clock for `ktw.now`: the futures wait
+  on real time, so a fake clock would not move them, and timing one function
+  still measures wall clock under load and misses work added outside it. The
+  budget check reads the real clock and only notes its readings.
+- A tighter whole-request bound to catch a deadline 1.3 s late: that is the
+  bound that failed on the loaded runner.
+- Changing the hub so the deadline covers the whole request: there is no
+  hub bug behind the failure, and the database work before the family read is
+  not the family's to bound.
