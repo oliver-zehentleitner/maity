@@ -291,6 +291,119 @@ def test_nothing_moves_out_of_a_suspended_organisation(
     assert boss.get(f"/projects/{PROJECT}").json()["owner"]["id"] == world["org"]["id"]
 
 
+INVITATIONS = "/orgs/oz-team/members/invitations"
+
+
+def _invited_as_owner(world: dict[str, Any]) -> str:
+    """`boss` invites `pat` as `owner`; the id of `pat`'s request."""
+    made = world["boss"].post(INVITATIONS, {"handle": "pat", "role": "owner"})
+    assert made.status_code == 202, made.text
+    [pending] = [
+        r
+        for r in world["pat"].get("/requests", params={"status": "open"}).json()["items"]
+        if r["personal"]
+    ]
+    found: str = pending["id"]
+    return found
+
+
+def _no_owner_seat(world: dict[str, Any], migrated: Engine) -> None:
+    """`pat` is no member of the organisation and keeps their own seat in its project."""
+    pat_id = world["pat"].id
+    with migrated.connect() as conn:
+        joined = conn.execute(
+            select(t.org_member.c.human_id).where(t.org_member.c.human_id == pat_id)
+        ).first()
+        trust = conn.execute(
+            select(t.membership.c.trust).where(t.membership.c.human_id == pat_id)
+        ).scalar_one()
+    assert (joined, trust) == (None, "member")
+
+
+def test_a_suspension_withdraws_the_open_invitations_and_a_lifting_restores_none(
+    world: dict[str, Any], migrated: Engine
+) -> None:
+    boss, pat = world["boss"], world["pat"]
+    request_id = _invited_as_owner(world)
+    id_ = filed(world)
+    assert resolve(world, id_, "suspend").status_code == 200
+    assert boss.get(INVITATIONS).json() == {"items": []}
+    with migrated.connect() as conn:
+        closed_by = conn.execute(select(t.org_invitation.c.closed_by)).scalar_one()
+        status = conn.execute(
+            select(t.request.c.status).where(t.request.c.id == request_id)
+        ).scalar_one()
+    assert (closed_by, status) == ("org_suspended", "withdrawn")
+    late = pat.post(f"/requests/{request_id}/answer", {"reply_id": "go"})
+    assert late.status_code == 409, late.text
+    _no_owner_seat(world, migrated)
+    assert resolve(world, id_, "dismiss").status_code == 200
+    assert boss.get(INVITATIONS).json() == {"items": []}  # nothing comes back by the lifting
+    _no_owner_seat(world, migrated)
+
+
+def test_a_suspension_frees_the_withdrawn_invitations_places_in_the_open_count(
+    world: dict[str, Any], migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The per-person count reads the open rows (§3.4): a withdrawn invitation holds no place.
+    from maity_hub import invitations
+
+    monkeypatch.setattr(invitations, "OPEN_INVITATIONS_PER_INVITEE", 1)
+    pat_id = world["pat"].id
+    _invited_as_owner(world)
+    with migrated.begin() as conn:
+        assert invitations.invitee_wait(conn, pat_id) is not None
+    assert resolve(world, filed(world), "suspend").status_code == 200
+    with migrated.begin() as conn:
+        assert invitations.invitee_wait(conn, pat_id) is None
+
+
+def test_a_suspension_archives_its_projects_before_it_touches_an_invitees_row(
+    world: dict[str, Any], migrated: Engine
+) -> None:
+    """The order project work takes, project before human (hub/context/reports.md): the
+    withdrawal writes the invitee's account record, which locks their human row, so it comes
+    after the archive loop has locked the organisation's projects. Before,
+    an invitation by handle to the same person in one of its projects (the project, then the
+    person's row) could deadlock with it."""
+    from tests.test_moderation import transactions
+
+    _invited_as_owner(world)
+    id_ = filed(world)
+    with transactions(migrated) as seen:
+        assert resolve(world, id_, "suspend").status_code == 200
+    [statements] = [s for s in seen if any(x.startswith("UPDATE org_invitation") for x in s)]
+    archived = [i for i, x in enumerate(statements) if x.startswith("UPDATE project SET state")]
+    recorded = [i for i, x in enumerate(statements) if x.startswith("INSERT INTO account_record")]
+    withdrawn = [i for i, x in enumerate(statements) if x.startswith("UPDATE org_invitation")]
+    assert archived and recorded and withdrawn, statements
+    assert max(archived) < min(withdrawn) and max(archived) < min(recorded), statements
+
+
+def test_a_go_on_an_invitation_still_open_under_the_hold_is_refused_and_stays_open(
+    world: dict[str, Any], migrated: Engine
+) -> None:
+    # A backstop: an invitation open although the organisation is suspended (one the
+    # withdrawal missed) settles no more than a new one is filed.
+    request_id = _invited_as_owner(world)
+    assert resolve(world, filed(world), "suspend").status_code == 200
+    with migrated.begin() as conn:
+        conn.execute(update(t.org_invitation).values(live=True, closed_at=None, closed_by=None))
+        conn.execute(
+            update(t.request)
+            .where(t.request.c.id == request_id)
+            .values(status="open", withdrawn_at=None, withdraw_reason=None)
+        )
+    held(world["pat"].post(f"/requests/{request_id}/answer", {"reply_id": "go"}))
+    with migrated.connect() as conn:
+        status = conn.execute(
+            select(t.request.c.status).where(t.request.c.id == request_id)
+        ).scalar_one()
+        live = conn.execute(select(t.org_invitation.c.live)).scalar_one()
+    assert (status, live) == ("open", True)
+    _no_owner_seat(world, migrated)
+
+
 def test_the_admin_list_shows_a_suspension_and_filters_by_it(
     world: dict[str, Any], migrated: Engine, make_client: ClientFactory
 ) -> None:

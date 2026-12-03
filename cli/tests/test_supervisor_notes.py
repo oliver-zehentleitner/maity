@@ -27,7 +27,7 @@ def world(tmp_path: Path) -> Any:
     )
     # No daemon stop: the probe names `/usr/bin/codex`, which no test may start (conftest's
     # `codex_guard`); the stop is tested with a fake codex in test_codex_daemon.py.
-    sup._stop_codex_daemon = lambda *args: None  # type: ignore[method-assign]
+    sup._stop_codex_daemon = lambda *args, **kwargs: None  # type: ignore[method-assign]
     return sup, backend, reports, clock, logs
 
 

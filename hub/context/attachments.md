@@ -162,7 +162,9 @@ else fails from the decode on (the child could not be started, a database
 error in the check after it). It is given back only where nothing was
 decoded: the pending count or a failed read before the decode, and a call
 that found no decode slot free or its human's share of them taken
-(`rate_limited`). A project already closed is refused before anything is
+(`rate_limited`), and a call whose decoder the kernel refused `no_new_privs`
+(`decoder_unavailable`: the child read none of the image, images.md 4929313f).
+A project already closed is refused before anything is
 charged. A file that is not an image is still given back when it is refused
 before the store is written.
 

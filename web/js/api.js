@@ -1325,7 +1325,7 @@ window.Maity = window.Maity || {};
       asked_by: { member_id: who.id, display_name: who.display_name, role: mine.role || "member", trust: mine.trust || "member",
         instance: null, session_id: null, avatar_url: null },
       action: null, answer: null, answered_at: null, cover: null, filed_by: null, forwarding: [], held: [], jour_fixe: null, ktw_ref: null,
-      mentions: [], needs_in_session: null, on_behalf_of: null, placement: null, report: null, takeover_id: null, task: null, task_id: null,
+      mentions: [], needs_in_session: null, on_behalf_of: null, placement: null, has_proposal: true, report: null, takeover_id: null, task: null, task_id: null,
       tried: null, while_open: "wait", created_at: nowIso() };
   }
   // Changing the role of or pausing a reviewer or the contract arbiter, and
@@ -2420,6 +2420,14 @@ window.Maity = window.Maity || {};
     const byProject = {};
     const of = (slug) => byProject[slug] || (byProject[slug] = Object.assign({ member: true }, ...KINDS.filter((k) => k !== "security").map((k) => ({ [k]: 0 }))));
     me().projects.forEach((p) => { const n = openFor(p.slug).length; counts.inbox += n; if (n) of(p.full_name).inbox += n; });
+    // The waiting claim requests the human confirms (§6.5, §18.2): the length of the project's
+    // list "What waits for a confirmer" (`waitingIn`), as the hub counts it.
+    me().projects.forEach((p) => {
+      if (!fixtures()[p.slug + "/tasks.json"]) return;
+      const n = waitingIn(p.slug, "/me/notifications").length;
+      counts.inbox += n;
+      if (n) of(p.full_name).inbox += n;
+    });
     // Every open personal request addressed to the human (§7, §18.2), member of its project or
     // not, counts once in inbox and on its project's entry, member false when one is no member
     // of it: the fixtures hold them in personal-requests.json, and /me never carries them. It

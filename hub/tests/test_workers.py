@@ -160,6 +160,195 @@ def test_a_worker_that_cannot_build_its_app_stops_the_supervisor(
     assert stopped.value.code == STARTUP_FAILURE
 
 
+def test_a_worker_drops_the_secrets_once_read_and_is_not_dumpable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A worker uvicorn starts on its own (no hub supervisor) is a fresh `exec`, dumpable again,
+    and reads its own environment (`process_guard`)."""
+    from maity_hub import process_guard
+
+    built: list[Settings] = []
+
+    def create_app(settings: Settings, engine: Any, started: bool = False) -> Any:
+        built.append(settings)
+        return object()
+
+    monkeypatch.setattr("maity_hub.app.create_app", create_app)
+    monkeypatch.setattr("maity_hub.app.serving_engine", lambda settings: None)
+    monkeypatch.setenv("MAITY_DATABASE_URL", PG)
+    monkeypatch.setenv("MAITY_FORGE_GITHUB_TOKEN", "ghp_x")
+    serving.app()
+    assert "MAITY_DATABASE_URL" not in os.environ and "MAITY_FORGE_GITHUB_TOKEN" not in os.environ
+    assert built[0].database_url == PG and built[0].forge_github_token == "ghp_x"
+    assert process_guard.dumpable() is (False if sys.platform == "linux" else None)
+
+
+def test_each_worker_asks_whether_its_decoder_may_run_once_its_app_is_built(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What the check learns is the worker's own (`avatars.decoder_refused`), so each worker
+    asks, once; one that cannot build its app does not."""
+    from maity_hub import avatars
+
+    asked: list[bool] = []
+    monkeypatch.setattr(avatars, "start_decoder_check", lambda: asked.append(True))
+    monkeypatch.setattr("maity_hub.app.create_app", lambda settings, engine, started: object())
+    monkeypatch.setattr("maity_hub.app.serving_engine", lambda settings: None)
+    monkeypatch.setenv("MAITY_DATABASE_URL", PG)
+    serving.app()
+    assert asked == [True]
+    monkeypatch.setattr("maity_hub.app.create_app", lambda settings, engine, started: 1 / 0)
+    with pytest.raises(SystemExit):
+        serving.app()
+    assert asked == [True]
+
+
+def test_a_worker_of_the_hub_builds_its_settings_from_what_it_was_handed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The supervisor's environment holds no secret; the worker's settings take them from its
+    channel (`_WorkerProcess._receive`, `serving.hand_over`), and keep nothing once read."""
+    monkeypatch.delenv("MAITY_DATABASE_URL", raising=False)
+    monkeypatch.delenv("MAITY_FORGE_GITHUB_TOKEN", raising=False)
+    monkeypatch.setenv("MAITY_WORKERS", "2")
+    monkeypatch.setattr(serving, "_from_supervisor", False)  # restored after
+    serving.hand_over({"MAITY_DATABASE_URL": PG, "MAITY_FORGE_GITHUB_TOKEN": "ghp_y"})
+    settings = serving.worker_settings()
+    assert settings.database_url == PG and settings.forge_github_token == "ghp_y"
+    assert settings.workers == 2 and serving._handed == {}  # the environment's, and per worker
+    assert "MAITY_FORGE_GITHUB_TOKEN" not in os.environ
+    # Settings that do not build keep no secret either.
+    serving.hand_over({"MAITY_DATABASE_URL": PG, "MAITY_FORGE_GITHUB_TOKEN": "ghp_y"})
+    monkeypatch.setenv("MAITY_WORKERS", "many")
+    with pytest.raises(ConfigError):
+        serving.worker_settings()
+    assert serving._handed == {}
+
+
+def test_a_worker_of_the_supervisor_tries_the_flag_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It tried in its target, before it got the secrets: `serving.app` does not try again, so a
+    refusal is logged once per worker, not twice."""
+    from maity_hub import process_guard
+
+    tried: list[bool] = []
+
+    def undumpable() -> bool:
+        tried.append(True)
+        return False
+
+    monkeypatch.setattr(process_guard, "undumpable", undumpable)
+    monkeypatch.setattr("maity_hub.app.create_app", lambda settings, engine, started: object())
+    monkeypatch.setattr("maity_hub.app.serving_engine", lambda settings: None)
+    monkeypatch.setattr(serving, "_from_supervisor", False)  # restored after
+    monkeypatch.setenv("MAITY_DATABASE_URL", PG)
+    serving.app()
+    assert tried == [True]  # one uvicorn started on its own
+    serving.hand_over({"MAITY_DATABASE_URL": PG})
+    serving.app()
+    assert tried == [True]
+
+
+def _worker(secrets: dict[str, str]) -> _WorkerProcess:
+    return _WorkerProcess(cli._config(_settings(), "maity_hub.serving:app", 2), [], secrets)
+
+
+class _Spawning:
+    """What `spawn` is while it writes a new process for the child: the fds it passes on."""
+
+    def duplicate_for_child(self, fd: int) -> int:
+        return fd
+
+    def DupFd(self, fd: int) -> int:  # noqa: N802  multiprocessing's name
+        return fd
+
+
+def test_what_spawn_writes_for_a_worker_holds_no_secret() -> None:
+    """The worker reads what `spawn` pickles before any of its code runs, the process object
+    and its target with it: there is no secret in it, and not the supervisor's end of the
+    worker's channel."""
+    from multiprocessing import context, reduction
+
+    marker = "ghp_" + os.urandom(16).hex()
+    worker = _worker({"MAITY_FORGE_GITHUB_TOKEN": marker})
+    context.set_spawning_popen(_Spawning())  # type: ignore[arg-type]
+    try:
+        written = bytes(reduction.ForkingPickler.dumps(worker.process))
+    finally:
+        context.set_spawning_popen(None)
+    assert b"_channel" in written and b"maity_hub.cli" in written  # the worker, its channel
+    assert marker.encode() not in written and b"_secrets" not in written
+    assert b"_handing" not in written
+
+
+def test_a_worker_gets_the_secrets_after_it_said_it_is_ready() -> None:
+    """Both ends in one process: the supervisor's `_hand` waits for the worker's word, then
+    writes; the worker's `_receive` says it, then reads."""
+    import threading
+
+    worker = _worker({"MAITY_FORGE_GITHUB_TOKEN": "ghp_r"})
+    supervisor = threading.Thread(target=worker._hand)
+    supervisor.start()
+    assert worker._receive() == {"MAITY_FORGE_GITHUB_TOKEN": "ghp_r"}
+    supervisor.join(timeout=10)
+    assert worker._secrets == {} and worker._handing.closed and worker._channel.closed
+
+
+def test_a_worker_that_never_says_it_is_ready_gets_nothing_and_is_killed(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from uvicorn.config import STARTUP_FAILURE
+
+    killed: list[bool] = []
+    worker = _worker({"MAITY_FORGE_GITHUB_TOKEN": "ghp_n"})
+    monkeypatch.setattr(worker, "ready_seconds", 0.1)
+    monkeypatch.setattr(worker.process, "kill", lambda: killed.append(True))
+    with caplog.at_level("ERROR", logger="maity_hub.cli"):
+        worker._hand()
+    assert killed == [True] and "did not report ready" in caplog.text
+    # Nothing was written on its channel, only its end: a late worker exits, it does not serve.
+    assert worker._channel.poll(0)
+    with pytest.raises(EOFError):
+        worker._channel.recv_bytes()
+    late = _worker({})
+    late._handing.close()
+    with pytest.raises(SystemExit) as stopped:
+        late._receive()
+    assert stopped.value.code == STARTUP_FAILURE
+
+
+def test_every_worker_the_supervisor_starts_carries_the_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first ones and the replacement of a dead one alike: uvicorn builds each by the name
+    `multiprocess.Process`, which `_supervise` binds to the secrets for its run only."""
+    built: list[Any] = []
+    uvicorns = multiprocess.Process
+
+    def run(self: multiprocess.Multiprocess) -> None:
+        self.init_processes()
+        built.extend(self.processes)
+        built.append(multiprocess.Process(self.config, self.sockets))  # a replacement
+
+    monkeypatch.setattr(multiprocess.Multiprocess, "run", run)
+    monkeypatch.setattr(_WorkerProcess, "start", lambda self: None)
+    monkeypatch.setattr(signal, "signal", lambda sig, handler: None)  # the test process's own
+    config = cli._config(_settings(), "maity_hub.serving:app", 2)
+    cli._supervise(config, [], {"MAITY_FORGE_GITHUB_TOKEN": "ghp_z"})
+    assert len(built) == 3 and all(type(p) is _WorkerProcess for p in built)
+    assert all(p._secrets == {"MAITY_FORGE_GITHUB_TOKEN": "ghp_z"} for p in built)
+    assert multiprocess.Process is uvicorns  # bound back, also when the run fails
+
+    def fails(self: multiprocess.Multiprocess) -> None:
+        raise RuntimeError("the supervisor failed")
+
+    monkeypatch.setattr(multiprocess.Multiprocess, "run", fails)
+    with pytest.raises(RuntimeError):
+        cli._supervise(config, [], {})
+    assert multiprocess.Process is uvicorns
+
+
 def test_a_missing_dashboard_stops_several_workers_before_any_starts(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -32,6 +32,7 @@ from starlette.types import Receive, Scope, Send
 
 from maity_hub import compression, paths, public_pages, render
 from maity_hub.errors import error_response
+from maity_hub.frame import Frame, frame_sheets
 
 # The built files the dashboard names under `/assets/` (§16.11): web/'s directories of
 # scripts, stylesheets and brand files, and the vendored libraries (web/vendor/). Everything
@@ -396,7 +397,7 @@ _CONTENT = re.compile(r'content="([^"]*)"')
 _SHELL_HTML = re.compile(rb"<html(?![^>]*\sclass=)(?=[\s>])")
 
 
-def page_in_shell(shell: bytes, body: str, frame: render.Frame | None = None) -> bytes | None:
+def page_in_shell(shell: bytes, body: str, frame: Frame | None = None) -> bytes | None:
     """The shell carrying a stored page: its title, description and canonical link in the head,
     its text in `<main>`, for a crawler and until the dashboard draws the view. None when
     either document is not of the shape expected: the caller serves the bare page.
@@ -430,7 +431,7 @@ def page_in_shell(shell: bytes, body: str, frame: render.Frame | None = None) ->
         # At the head's end, after the dashboard's own sheets, where js/site-chrome.js appends
         # them: landing.css sets the root's and the body's type as css/app.css does, and the
         # later one wins, so a page has the same type however the visitor came to it.
-        sheets = (frame.head if frame else render.frame_sheets()).encode()
+        sheets = (frame.head if frame else frame_sheets()).encode()
         done = _HEAD_END.sub(lambda _: sheets + b"</head>", done, count=1)
         # Marked as the dashboard marks a page in the frame (js/site-chrome.js), so the shell's
         # own `<main>` has the frame's measures (css/app.css, `.public-frame #main`) at once.
@@ -488,7 +489,7 @@ class ShellRoute(BaseRoute):
         self.public_url = public_url
         self.name = "shell"
 
-    def _inside_shell(self, body: str, frame: render.Frame | None = None) -> bytes | None:
+    def _inside_shell(self, body: str, frame: Frame | None = None) -> bytes | None:
         shell = shell_document((self.web_dir / "index.html").read_bytes(), self.public_url)
         return page_in_shell(versioned(shell, self.web_dir), body, frame)
 

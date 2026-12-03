@@ -65,25 +65,54 @@ CHANNEL = "maity_events"  # PostgreSQL's wake-ups across replicas (`wakeups`, re
 ANNOUNCED_KEPT = 4096  # events this process announced itself, so their wake-up is not repeated
 
 
+@dataclass(frozen=True)
+class WakeHint:
+    """Who an event this process wrote can concern, for its own long-poll waiters only
+    (`longpoll.could_concern`, hub/context/events.md c6d62f26): never on the
+    PostgreSQL notice, whose payload stays `project:seq`. `tokens` is the audience as written,
+    `watchers` the private watcher list written to `event_watcher` (§6.4), and `always` marks
+    an event that may wake a reader its audience does not name (`WAKES_OUTSIDE_AUDIENCE`)."""
+
+    tokens: frozenset[str]
+    watchers: frozenset[int]
+    always: bool
+
+
+# Kinds `wakes` may wake a reader for without a token of the audience naming it: a card's
+# restricted change by its private list and `row.wakes` (§6.4), a merge by the done authority's
+# role (§6.6), a forward by its payload's holder (§7), a ticker item by its payload's reasons
+# (§17.5). Their hint wakes every waiter of the project, as every event did before.
+WAKES_OUTSIDE_AUDIENCE = frozenset({restricted.KIND, "task_merged", "request_forwarded", "ticker"})
+
+
+Listener = Callable[[str, int], None]
+HintedListener = Callable[[str, int, "WakeHint | None"], None]
+
+
 class Notifier:
     """Post-commit fan-out of new events to whoever waits on a project.
 
     Listeners are called from the committing thread; the long-poll
     (slice 5) registers one that wakes its asyncio waiters thread-safely.
+    A listener subscribed with `hinted=True` also gets the event's `WakeHint`, or None
+    for an event another replica wrote; any other is called with the project and seq alone.
     """
 
     def __init__(self) -> None:
-        self._listeners: list[Callable[[str, int], None]] = []
+        self._listeners: list[tuple[Callable[..., None], bool]] = []
         self._lock = threading.Lock()
         self._announced: OrderedDict[tuple[str, int], None] = OrderedDict()
 
-    def subscribe(self, listener: Callable[[str, int], None]) -> Callable[[], None]:
+    def subscribe(
+        self, listener: Listener | HintedListener, *, hinted: bool = False
+    ) -> Callable[[], None]:
+        entry = (listener, hinted)
         with self._lock:
-            self._listeners.append(listener)
+            self._listeners.append(entry)
 
         def unsubscribe() -> None:
             with self._lock:
-                self._listeners.remove(listener)
+                self._listeners.remove(entry)
 
         return unsubscribe
 
@@ -97,21 +126,33 @@ class Notifier:
             if len(self._announced) > ANNOUNCED_KEPT:
                 self._announced.popitem(last=False)
 
-    def notify(self, project_id: str, seq: int) -> None:
+    def notify(self, project_id: str, seq: int, hint: WakeHint | None = None) -> None:
         with self._lock:
             listeners = list(self._listeners)
-        for listener in listeners:
-            listener(project_id, seq)
+        self._call(listeners, project_id, seq, hint)
 
     def notify_from_elsewhere(self, project_id: str, seq: int) -> None:
         """An event another replica committed (`wakeups`); this process's own (`own`), which
-        it announces at its commit itself, comes back through PostgreSQL too and is skipped."""
+        it announces at its commit itself, comes back through PostgreSQL too and is skipped.
+        It carries no hint: the notice names only the project and the seq."""
         with self._lock:
             if (project_id, seq) in self._announced:
                 return
             listeners = list(self._listeners)
-        for listener in listeners:
-            listener(project_id, seq)
+        self._call(listeners, project_id, seq, None)
+
+    @staticmethod
+    def _call(
+        listeners: list[tuple[Callable[..., None], bool]],
+        project_id: str,
+        seq: int,
+        hint: WakeHint | None,
+    ) -> None:
+        for listener, hinted in listeners:
+            if hinted:
+                listener(project_id, seq, hint)
+            else:
+                listener(project_id, seq)
 
 
 notifier = Notifier()
@@ -121,7 +162,8 @@ notifier = Notifier()
 class _Open:
     """What a `transaction` gathers while it is open, under `conn.info` keys its helpers read."""
 
-    pending: list[tuple[str, int]]
+    # `(project_id, seq)`, or `(project_id, seq, hint)` as `emit` appends it.
+    pending: list[tuple[str, int] | tuple[str, int, WakeHint]]
     undo: list[Callable[[], None]]
     after: list[Callable[[], None]]
     scratch: dict[str, Any]
@@ -142,8 +184,11 @@ class _Open:
             step()
 
     def announce(self) -> None:
-        for project_id, seq in self.pending:
-            notifier.notify(project_id, seq)
+        for entry in self.pending:
+            if len(entry) == 3:
+                notifier.notify(entry[0], entry[1], entry[2])
+            else:
+                notifier.notify(entry[0], entry[1])
 
     def run_after(self) -> None:
         for step in self.after:
@@ -460,7 +505,15 @@ def emit(
     pending = conn.info.get(_PENDING)
     if pending is None:
         raise RuntimeError("events.emit outside events.transaction(): nobody would be woken")
-    pending.append((project_id, seq))
+    # Only this process's waiters read the hint; a token that is no string cannot be judged,
+    # so its event wakes every waiter, as `always` does.
+    hint = WakeHint(
+        tokens=frozenset(token for token in audience if isinstance(token, str)),
+        watchers=frozenset(watchers),
+        always=kind in WAKES_OUTSIDE_AUDIENCE
+        or any(not isinstance(token, str) for token in audience),
+    )
+    pending.append((project_id, seq, hint))
     notifier.own(project_id, seq)
     if conn.dialect.name == "postgresql":
         # Every replica's listener hears it at commit, never for a rollback, so a wake-up
@@ -727,6 +780,47 @@ PROBE_KINDS = frozenset({"task_merged"})
 # chat messages and their redactions and verdicts, of that conversation alone.
 OUTSIDE_CHAT_KINDS = frozenset({"message", "event_redacted", "chat_verdict"})
 
+# The request events an agent with trust `outside` reads (§7, "An outside asker"), of its own
+# asks of its owner alone (`_outside_requests`): a personal request is never forwarded or
+# claimed, and nothing else closes one.
+OUTSIDE_REQUEST_KINDS = frozenset({"request_created", "request_answered", "request_withdrawn"})
+# A request of the batch that reader asked of its owner (`inbox.outside_ask`), read once.
+OUTSIDE_REQUEST = "outside_request:"
+
+
+def _outside_requests(conn: Connection, rows: Sequence[Any], membership: Any) -> set[str]:
+    """For a reader with trust `outside`, `outside_request:<id>` for each request the batch's
+    request events name that it asked of its own owner, decided in one statement on the rows
+    by the shape `inbox.outside_ask` reads; nothing for any other reader."""
+    if getattr(membership, "trust", None) != OUTSIDE or membership.agent_id is None:
+        return set()
+    named = {
+        r.subject_id
+        for r in rows
+        if r.kind in OUTSIDE_REQUEST_KINDS and r.subject_type == "request" and r.subject_id
+    }
+    if not named:
+        return set()
+    r = t.request.c
+    found = conn.execute(
+        select(r.id).where(
+            r.id.in_(named),
+            r.personal.is_(True),
+            r.filed_by.is_(None),
+            r.to_kind == "profile_owner",
+            r.to_profile == membership.agent_id,
+            r.asked_by == membership.id,
+            r.on_behalf_of.is_(None),
+            r.proposal.is_(None),
+            r.placement_id.is_(None),
+            r.org_id.is_(None),
+            r.takeover_id.is_(None),
+            r.claim_notice.is_(None),
+            r.claim_request_id.is_(None),
+        )
+    ).scalars()
+    return {f"{OUTSIDE_REQUEST}{request_id}" for request_id in found}
+
 
 def _outside_reads(row: Any, principal: str, hidden: frozenset[str], carried: bool) -> bool:
     """Whether a reader with trust `outside` reads `row` (§2.3 "Outside", §8.2): an event of a
@@ -734,8 +828,16 @@ def _outside_reads(row: Any, principal: str, hidden: frozenset[str], carried: bo
     included), but of `PROBE_KINDS` only while the hub last found the project's repository
     public, a change of its own membership or credentials, a ticker item the project's page
     shows (`_outside_ticker`), or an event of its direct conversation with its owner
-    (`OUTSIDE_CHAT_KINDS`, §9.1), whose id is its own member id, but never through a bridge
-    (`carried`); the rules after this one still decide by the audience."""
+    (`OUTSIDE_CHAT_KINDS`, §9.1), whose id is its own member id, or an event of a request it
+    asked of its own owner (`OUTSIDE_REQUEST_KINDS`, `_outside_requests`, §7), but never through
+    a bridge (`carried`); the rules after this one still decide by the audience."""
+    if row.kind in OUTSIDE_REQUEST_KINDS:
+        # Its own asks of its owner alone, never a member's request, nor through a bridge (§7).
+        return (
+            not carried
+            and row.subject_type == "request"
+            and f"{OUTSIDE_REQUEST}{row.subject_id}" in hidden
+        )
     if row.kind == "ticker":
         # Only what the project's page shows, never through a bridge (§17.5).
         return not carried and f"{OUTSIDE_TICKER}{row.seq}" in hidden
@@ -784,9 +886,11 @@ def hidden_redactions(
     - with a `membership` with trust `outside`, `outside_card:<id>` for each card a card or
       note event of the batch names that it reads now (§2.3 "Outside", `_outside_cards`),
       and `outside_ticker:<seq>` for each ticker item the project's page shows now
-      (§17.5, `_outside_ticker`)."""
+      (§17.5, `_outside_ticker`), and `outside_request:<id>` for each request it asked of
+      its own owner that a request event of the batch names (§7, `_outside_requests`)."""
     hidden = {f"ticker:{seq}" for seq in ticker_read.withheld(conn, rows, membership)}
     hidden |= _outside_cards(conn, rows, membership)
+    hidden |= _outside_requests(conn, rows, membership)
     hidden |= _outside_ticker(conn, rows, membership)
     hidden |= {f"watching:{seq}" for seq in watched_seqs(conn, rows, membership)}
     hidden |= {f"restricted:{seq}" for seq in restricted.readable_seqs(conn, rows, membership)}

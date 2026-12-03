@@ -16,16 +16,17 @@ from __future__ import annotations
 
 import fnmatch
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from typing import Any
 
 from pydantic import AwareDatetime, TypeAdapter, ValidationError
-from sqlalchemy import Connection, and_, func, insert, or_, select, update
+from sqlalchemy import Connection, and_, func, insert, not_, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from maity_hub import allowed_projects, availability, avatars, clock, events, mentions, namespace
 from maity_hub import tables as t
+from maity_hub.chunks import chunks
 from maity_hub.errors import ApiError, invalid
 from maity_hub.events import Actor
 from maity_hub.ids import new_id
@@ -994,23 +995,47 @@ def instances_held(conn: Connection, membership_id: int) -> int:
     joined by hand or by a pickup, plus its active placements that hold no live credential
     yet (before their first pickup, or waiting to rejoin), which will each start one. The
     count a placement's creation meets and the limits overview shows."""
+    return instances_held_by(conn, [membership_id]).get(membership_id, 0)
+
+
+def instances_held_by(conn: Connection, membership_ids: Iterable[int]) -> dict[int, int]:
+    """`instances_held` of several memberships, in two statements per chunk of ids: a
+    membership that holds nothing is not in the answer."""
     from maity_hub import instances
 
-    live = (
-        select(t.credential.c.id)
-        .select_from(instances.credential_join())
-        .where(t.instance_attachment.c.membership_id == membership_id, instances.attached_now())
-    )
-    waiting = conn.execute(
-        select(func.count())
-        .select_from(t.placement)
-        .where(
-            t.placement.c.membership_id == membership_id,
-            t.placement.c.active.is_(True),
-            or_(t.placement.c.credential_id.is_(None), t.placement.c.credential_id.not_in(live)),
+    a, p = t.instance_attachment.c, t.placement.c
+    held: dict[int, int] = {}
+    for ids in chunks(membership_ids):
+        active = conn.execute(
+            select(a.membership_id, func.count())
+            .select_from(instances.credential_join())
+            .where(a.membership_id.in_(ids), instances.attached_now())
+            .group_by(a.membership_id)
+        ).all()
+        # A placement's credential is live when it is an active instance of the placement's
+        # own membership.
+        live = (
+            select(t.credential.c.id)
+            .select_from(instances.credential_join())
+            .where(
+                a.membership_id == p.membership_id,
+                t.credential.c.id == p.credential_id,
+                instances.attached_now(),
+            )
+            .exists()
         )
-    ).scalar_one()
-    return instances.active_count(conn, membership_id) + int(waiting)
+        waiting = conn.execute(
+            select(p.membership_id, func.count())
+            .where(
+                p.membership_id.in_(ids),
+                p.active.is_(True),
+                or_(p.credential_id.is_(None), not_(live)),
+            )
+            .group_by(p.membership_id)
+        ).all()
+        for membership_id, count in (*active, *waiting):
+            held[membership_id] = held.get(membership_id, 0) + int(count)
+    return held
 
 
 def refuse_over_placements(conn: Connection, project: Any, *, sees_ceiling: bool) -> None:

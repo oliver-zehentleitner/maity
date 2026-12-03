@@ -73,11 +73,24 @@ conflicts with `main` alone is named but not counted, so exit 0 means your
 branch adds no conflict, not that it merges cleanly with everything: read
 the lines. Exit 1 means your branch adds a conflict: settle the order with
 the other author or the lead before you push. Exit 2 means the check could
-not run; it never ends in 0 then. It needs bash 4 or newer and `gh`, and it fetches
+not run; it never ends in 0 then. It needs bash 4 or newer and `gh` (or a saved
+list, below), and it fetches
 `origin main` and the head of every pull request open in origin's repository. It lists
 them over GitHub's REST API (`gh api`), so it also runs where the GraphQL API is
 blocked, as in Claude Code's cloud sessions. In a checkout of a fork, origin is the
 fork: the pull requests open in the repository it was forked from are not checked.
+
+In a runner's placed session gh does not run. Save what `maity gh pr list` prints
+to a file in your clone with your editor tool, then run
+`tools/overlap.sh --prs-file <file>`. For the same list, the lines and exit
+codes are the same as through gh. Save the list right before the run and keep it
+whole: every head in it is checked against origin, but a pull request opened
+after you saved it is not in it and is not checked. The merge check before every
+merge stays the gate. An empty file stops the check (exit 2), because `maity gh
+pr list` prints nothing when it fails, too; if no pull request is open, there is
+nothing to check. The file must be a regular file; the check copies it with
+`python3` (`tools/lib/read_once.py`), which opens it once without blocking, so a
+pipe or a device in its place stops the check at once (exit 2).
 
 ## The coverage check before a MERGE-READY
 

@@ -4847,6 +4847,10 @@
     "en": "38ea4911641aefbc",
     "text": "653d627a8e2a20cb"
   },
+  "error.decoder_unavailable": {
+    "en": "1a17c0d54544fbda",
+    "text": "e59ec959b89b4d6b"
+  },
   "error.dependencies_open": {
     "en": "020090e328a642f5",
     "text": "8e4d88a39211c3c7"

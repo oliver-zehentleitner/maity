@@ -12,10 +12,10 @@ from typing import Annotated, Any
 import anyio
 from fastapi import APIRouter, Body, Query, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import Connection, delete, insert, select
+from sqlalchemy import Connection, Engine, delete, insert, select
 from starlette.concurrency import run_in_threadpool
 
-from maity_hub import card_watches, clock, longpoll, namespace, wakeups
+from maity_hub import card_watches, claim_requests, clock, longpoll, namespace, wakeups
 from maity_hub import tables as t
 from maity_hub.access import membership, reads_from_outside
 from maity_hub.auth.caller import Caller, session_alive
@@ -149,7 +149,15 @@ async def list_notifications(
             # Every snapshot, a held one included, checks the session again: one ended
             # while the request waited receives nothing more (§18.2).
             _require_live(conn, session)
-            found = _answer(conn, request, human_id, limit, older, unread, kinds, slugs, after)
+            # A call that can hold looks once at who confirms, for its counts and its stamp
+            # alike: a seat's standing in follows the clock, and two looks could straddle the
+            # grace's end, the stamp seeing what the counts did not, so the held loop would see
+            # nothing move until its deadline (tsk-xgpebf72w2bc). Each answer, the opening one
+            # and every re-derivation, takes its own look; `unchanged` takes a fresh one.
+            confirming = claim_requests.confirming_ids(conn, human_id) if wait else None
+            found = _answer(
+                conn, request, human_id, limit, older, unread, kinds, slugs, after, confirming
+            )
             # Only a call that can hold compares stamps; any other reads none (review of #1623),
             # nor does an answer with items, which a held call returns at once and a held loop
             # returns as moved: nothing compares its stamp.
@@ -159,7 +167,7 @@ async def list_notifications(
             # later, the record of the session's own end answered this live snapshot with a
             # 200 (tsk-dry8zarwzrv8).
             recorded = opening and a_session_record_past_after(conn, found["sessions_rev"])
-            return found, listing.held_stamp(conn, human_id), recorded
+            return found, listing.held_stamp(conn, human_id, confirming), recorded
 
     def unchanged(seen: tuple[Any, ...]) -> tuple[bool, tuple[Any, ...]]:
         """Whether nothing an answer reads moved since `seen`, and the stamp to compare
@@ -179,16 +187,6 @@ async def list_notifications(
         with engine_of(request).begin() as conn:
             _require_live(conn, session)
 
-    def projects() -> frozenset[str]:
-        with engine_of(request).connect() as conn:
-            return frozenset(
-                conn.execute(
-                    select(t.membership.c.project_id).where(
-                        t.membership.c.human_id == human_id, t.membership.c.active.is_(True)
-                    )
-                ).scalars()
-            )
-
     def a_session_record_past_after(conn: Connection, rev: str | None) -> bool:
         """A sign-in or end recorded past `after` before the wait began: it lists no item, so
         `first` has none, but it answers at once, as an item past `after` does (§18.2)."""
@@ -204,20 +202,47 @@ async def list_notifications(
         return JSONResponse(first)
 
     def moved(again: dict[str, Any]) -> bool:
-        """An answer a held long-poll returns: an item past `after`, or a session record,
-        which lists no item but moves `sessions_rev` (§18.2)."""
-        return bool(again["items"]) or again["sessions_rev"] != first["sessions_rev"]
+        """An answer a held long-poll returns: an item past `after`, a session record,
+        which lists no item but moves `sessions_rev`, or counts that changed with no item, as
+        a claim request settled (§18.2)."""
+        return (
+            bool(again["items"])
+            or again["sessions_rev"] != first["sessions_rev"]
+            or again["counts"] != first["counts"]
+            or again["by_project"] != first["by_project"]
+        )
 
     engine = engine_of(request)
     shared = engine.dialect.name == "postgresql"
-    project_ids = await run_in_threadpool(projects) if shared else frozenset()
+    project_ids, by_clock = (
+        await run_in_threadpool(held_projects, engine, human_id)
+        if shared
+        else (frozenset[str](), False)
+    )
     token = object()
     _holding[session] = token  # held before the announcement, which may supersede it at once
     # Woken by an event in the human's projects and by the human's own records and read
-    # marks; every event there wakes it, and the stamp tells whether the answer moved.
+    # marks; every event there wakes it, and the stamp tells whether the answer moved. With
+    # nothing woken it looks again only at the slow safety re-check while this process
+    # listens (`wakeups.fallback`), unless a seat of the human follows the clock.
     hold = wakeups.held(
-        engine, "bell", wait_key=session, ring_key=human_id, poll=POLL, project_ids=project_ids
+        engine,
+        "bell",
+        wait_key=session,
+        ring_key=human_id,
+        poll=POLL,
+        project_ids=project_ids,
+        slow=not by_clock,
     )
+    # The opening stamp was read before the hold was in place. A ring or an event that
+    # committed after that snapshot and whose notice the listener delivered before this
+    # registration found no waiter and wakes nothing; one delivered after it wakes the hold as
+    # usual. The first pause therefore ends at once and looks (`unchanged`, a few aggregates)
+    # from that stamp; from here on every delivered notice finds a registered waiter. The event
+    # wait enters its waiter before its first read for the same reason (routes/events.py).
+    # Without this, such a change waited for the safety re-check or the deadline
+    # (tsk-pekzwky49pa8, tsk-qwvz5t1ghkh1, main CI on caf79e0c).
+    hold.wake()
 
     def taken_over() -> None:  # a newer wait of the session on another replica (`wakeups`)
         if _holding.get(session) is token:
@@ -250,6 +275,25 @@ async def list_notifications(
             del _holding[session]
 
 
+def held_projects(engine: Engine, human_id: str) -> tuple[frozenset[str], bool]:
+    """For a held bell on PostgreSQL: the human's member projects, which wake the wait, and
+    whether any of them names the human its coordinator substitute. Such a seat stands in by
+    the clock, when the coordinator's grace runs out, with no row or notice
+    (`claim_requests._seated`), so that wait keeps looking at the short fallback; decided once,
+    when the wait is admitted (tsk-pekzwky49pa8). One statement."""
+    p = t.project.c
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(t.membership.c.project_id, p.coordinator_substitute)
+            .join(t.project, p.id == t.membership.c.project_id)
+            .where(t.membership.c.human_id == human_id, t.membership.c.active.is_(True))
+        ).all()
+    return (
+        frozenset(row.project_id for row in rows),
+        any(row.coordinator_substitute == human_id for row in rows),
+    )
+
+
 def _answer(
     conn: Connection,
     request: Request,
@@ -260,6 +304,7 @@ def _answer(
     kinds: set[str] | None,
     slugs: set[str] | None,
     after: str | None,
+    confirming: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     hub = settings_of(request)
     since = _open(conn, request, human_id, after, "after") if after is not None else None
@@ -294,7 +339,7 @@ def _answer(
         if limit
         else []
     )
-    answer: dict[str, Any] = listing.counts(conn, where, items.count_items(conn, where))
+    answer: dict[str, Any] = listing.counts(conn, where, items.count_items(conn, where), confirming)
     chosen = listing.select_items(found, kinds=kinds, projects=project_ids, unread=unread)
     head = listing.head(conn, where)
     next_cursor = None

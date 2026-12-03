@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Connection, Engine, select
 from starlette.concurrency import run_in_threadpool
 
-from maity_hub import catalog, clock, landing, link_frame, paths, render, write_guard
+from maity_hub import catalog, clock, landing, link_frame, paths, visitor_language, write_guard
 from maity_hub import tables as t
 from maity_hub.auth import anonymous, known_sources, second_factor, sessions, sign_in_settings
 from maity_hub.auth import email_links as links
@@ -301,7 +301,7 @@ _page = link_frame.page
 
 def _dead(conn: Connection, request: Request) -> HTMLResponse:
     """Never which reason (§2.6.3); nobody is known, so the browser's language."""
-    language = render.choose_language(
+    language = visitor_language.choose_language(
         list(landing.LANGUAGES), "en", None, request.headers.get("accept-language")
     )
     words = catalog.section("mail_links", language)

@@ -26,11 +26,13 @@ from maity_hub import (
     public_pages,
     public_projects,
     render,
+    visitor_language,
 )
 from maity_hub import tables as t
 from maity_hub.auth import caller as auth_caller
 from maity_hub.deps import engine_of, origin_of, settings_of
 from maity_hub.errors import not_found, rate_limited
+from maity_hub.frame import frame_inputs
 from maity_hub.shell import shell_response
 
 page_router = APIRouter()
@@ -62,8 +64,8 @@ def landing_html(
     visitor asked for. While variants or campaigns are set, every link to `/register` carries
     the visitor's origin, `v` and (for a campaign the admin created) `c` (§16.7.2)."""
     pages = setting["variants"][variant]["pages"] if variant else setting["pages"]
-    chosen = render.choose_language(
-        render.ordered_languages(pages, setting["default_language"]),
+    chosen = visitor_language.choose_language(
+        visitor_language.ordered_languages(pages, setting["default_language"]),
         setting["default_language"],
         lang,
         request.headers.get("accept-language"),
@@ -232,7 +234,7 @@ def explore(
         body = public_projects.explore_html(
             conn,
             settings,
-            inputs=render.frame_inputs(conn),
+            inputs=frame_inputs(conn),
             lang=lang,
             accept_language=request.headers.get("accept-language"),
         )
@@ -290,7 +292,7 @@ def legal_html(
     if row is None:
         raise not_found()
     texts: dict[str, dict[str, str]] = row.languages
-    chosen = render.choose_language(
+    chosen = visitor_language.choose_language(
         list(texts), setting["default_language"], lang, request.headers.get("accept-language")
     )
     return render.legal_document(
@@ -301,7 +303,7 @@ def legal_html(
         version=version,
         current=served["version"] if served else None,
         languages=list(texts),
-        inputs=render.frame_inputs(conn, setting),
+        inputs=frame_inputs(conn, setting),
         public_url=settings_of(request).public_url,
     )
 

@@ -21,6 +21,7 @@ REQUEST_KEYS = {
     "held",  # §7, §9.6: the agents of other owners it is held for, [] when none
     "claim_request_id",  # §6.5: the lapse's decision only, null otherwise
     "claim_notice",  # §6.5: the outside owner's notice only, null otherwise
+    "has_proposal",  # §7: true when it carries a proposal (§19), never the proposal itself
     "id",
     "class",
     "title",

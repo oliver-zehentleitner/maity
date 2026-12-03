@@ -1297,6 +1297,7 @@
   "error.credential_revoked": "Deze toegangsgegevens zijn ingetrokken.",
   "error.csrf_mismatch": "Je sessie kon niet worden bevestigd. Laad de pagina opnieuw en probeer het nog eens.",
   "error.database_unavailable": "De hub kan zijn database niet bereiken.",
+  "error.decoder_unavailable": "De hub kan op dit moment geen afbeeldingen verwerken.",
   "error.dependencies_open": "Deze kaart heeft nog open afhankelijkheden of deeltaken.",
   "error.forbidden": "Je hebt hiervoor niet de rechten.",
   "error.forbidden.reason": "Je hebt hier de rechten niet voor ({reason}).",

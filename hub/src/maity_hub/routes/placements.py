@@ -167,7 +167,7 @@ def _caller_in(conn: Connection, caller: Caller, slug: str) -> Any:
 def _actor(caller: Caller, mine: Any) -> events.Actor:
     """The event's actor: the member, or the human who is none (§8.1)."""
     if isinstance(mine, OutsideOwner):
-        return _outside_actor(caller)
+        return caller.nonmember_actor()
     return caller.actor(mine.id)
 
 
@@ -673,7 +673,7 @@ def _outsider_places(
         "proposed_by": None,
     }
     try:
-        placement = pl.create(conn, values, _outside_actor(caller), None)
+        placement = pl.create(conn, values, caller.nonmember_actor(), None)
     except pl.Refusal as refusal:
         raise _refused(refusal) from None
     owner = outside_owner(conn, caller, slug)
@@ -904,16 +904,6 @@ def _outside_owner(conn: Connection, caller: Caller, slug: str, placement_id: st
     return found
 
 
-def _outside_actor(caller: Caller) -> events.Actor:
-    return events.Actor(
-        membership_id=None,
-        session_id=caller.session_id,
-        credential_id=caller.credential_id,
-        via=caller.via,
-        human_id=caller.human_id,
-    )
-
-
 def _owner_stops(conn: Connection, placement: Any, actor: events.Actor, by: str) -> Any:
     """The runner's owner stops a placement on their runner (§15.6): a proposal nobody
     approved is turned down, anything else stops the uniform way; never refused."""
@@ -1002,7 +992,7 @@ def patch_placement(
                 raise
             if stop_only and _runner_owner_line(conn, placement_id, caller):
                 outside = _outside_owner(conn, caller, slug, placement_id)
-                stopped = _owner_stops(conn, outside, _outside_actor(caller), caller.principal_id)
+                stopped = _owner_stops(conn, outside, caller.nonmember_actor(), caller.principal_id)
                 return idempotency.Outcome(
                     200, "placement_owner_line", outside.id, pl.owner_line(conn, stopped)
                 )
@@ -1215,7 +1205,7 @@ def delete_placement(
                 raise
             if _runner_owner_line(conn, placement_id, caller):
                 outside = _outside_owner(conn, caller, slug, placement_id)
-                removed = _remove(conn, outside, _outside_actor(caller), caller.principal_id)
+                removed = _remove(conn, outside, caller.nonmember_actor(), caller.principal_id)
                 return idempotency.Outcome(
                     200, "placement_owner_line", outside.id, pl.owner_line(conn, removed)
                 )

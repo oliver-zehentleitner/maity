@@ -248,7 +248,7 @@ def rename(
     handle; the old one becomes an alias, an alias of its own taken back leaves the list.
     `(old, new)`, or `None` for the id's own current handle (§6.24: a no-op, nothing changes,
     no event). The caller has checked who may rename and read `alias_limit` (`max_aliases`,
-    §16.5, `limits.aliases`)."""
+    §16.5, `limits.bounded`)."""
     if not FORMAT.fullmatch(handle):
         raise invalid({"handle": "format"})
     org = subject_id.startswith("org-")

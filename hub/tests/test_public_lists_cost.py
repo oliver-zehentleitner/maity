@@ -29,10 +29,10 @@ from maity_hub import (
     public_pages,
     public_people,
     public_projects,
-    render,
 )
 from maity_hub import tables as t
 from maity_hub.config import Settings
+from maity_hub.frame import FrameInputs
 from tests import factory, flow
 from tests.conftest import ClientFactory
 from tests.list_rows import flat_rows, same_for_3_and_30
@@ -290,7 +290,7 @@ def _five_lists(hub: Settings, org_id: str, owner_id: str, bot: str) -> dict[str
         return public_projects.explore_html(
             conn,
             hub,
-            inputs=render.FrameInputs(frame, terms, None),
+            inputs=FrameInputs(frame, terms, None),
             lang="en",
             accept_language=None,
         )

@@ -41,11 +41,13 @@ from maity_hub.codes import code_matches, digest, new_code, new_token, normalise
 from maity_hub.db import retrying
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, origin_of, settings_of
 from maity_hub.errors import ApiError, forbidden, invalid, not_found, rate_limited
+from maity_hub.events import Actor
 from maity_hub.ids import new_id
 from maity_hub.models import HANDLE_PATTERN, Strict, markdown
 from maity_hub.namespace import ProjectRoute
 from maity_hub.ratelimit import Limiter
 from maity_hub.runners import (
+    ActorOf,
     attach,
     attached_project_ids,
     attachment_view,
@@ -238,7 +240,8 @@ idempotency.register("runner_attachment", load_attachment, _sees_attachment)
 
 
 def _attach_right(conn: Connection, caller: Caller, slug: str) -> Any:
-    """The project `slug` names, when the caller may attach a runner of their own to it now
+    """The caller's membership of the project `slug` names, or their `Outsider` there (its
+    `project` the project), when the caller may attach a runner of their own to it now
     (§15.4, "The runner's owner chooses its projects"): `members:admin`, or a member's right
     to bring an agent of their own (`joins.require_member_rule`, `forbidden` with
     `details.scope: members:admin` otherwise), or for a human who is no member an outsider of a
@@ -253,10 +256,23 @@ def _attach_right(conn: Connection, caller: Caller, slug: str) -> Any:
         outsider = outsiders.outsider(conn, caller, slug)
         # A person the project's admins blocked attaches nothing (§3.1).
         outsiders.refuse_blocked(conn, outsider.project.id, outsider.principal_id)
-        return outsider.project
+        return outsider
     if not mine.may("members:admin"):
         joins.require_member_rule(mine)
-    return mine.project
+    return mine
+
+
+def _actor_of(caller: Caller) -> ActorOf:
+    """The caller's actor given their membership as read under the project's lock: the
+    member's (`Caller.actor`), or the human who is no member (`Caller.nonmember_actor`), each
+    with the call's session and credential (§8.1)."""
+
+    def of(membership_id: int | None) -> Actor:
+        if membership_id is None:
+            return caller.nonmember_actor()
+        return caller.actor(membership_id)
+
+    return of
 
 
 def _name_taken(conn: Connection, owner_id: str, name: str, but: str | None = None) -> bool:
@@ -306,7 +322,7 @@ def create_enrollment(
         for slug in dict.fromkeys(body.attach):
             # The right to attach a runner of one's own (§15.4), checked now and again at
             # the exchange (§15.2).
-            attach_ids.append(_attach_right(conn, caller, slug).id)
+            attach_ids.append(_attach_right(conn, caller, slug).project.id)
         token, code = new_token(), new_code()
         now = clock.now()
         expires_at = now + timedelta(seconds=body.ttl_seconds)
@@ -891,7 +907,8 @@ def attach_runner(slug: str, body: AttachIn, request: Request, caller: HumanCall
     def action(conn: Connection) -> idempotency.Outcome:
         # The runner's owner attaches it with the right to place an agent of their own here
         # (§15.4, "The runner's owner chooses its projects"), a member or an outsider.
-        project = _attach_right(conn, caller, slug)
+        mine = _attach_right(conn, caller, slug)
+        project = mine.project
         # Locked like removal, so a runner removed meanwhile is not attached again.
         owned = conn.execute(
             select(t.runner.c.id)
@@ -904,7 +921,11 @@ def attach_runner(slug: str, body: AttachIn, request: Request, caller: HumanCall
         ).first()
         if owned is None:
             raise invalid({"runner_id": "not_yours"}, "attach one of your own runners")
-        row, created = attach(conn, project.id, body.runner_id, caller.principal_id)
+        # The calling actor, with its session and credential, from the membership `attach` reads
+        # under the project's lock with its decision, not from `mine` read before it.
+        row, created = attach(
+            conn, project.id, body.runner_id, caller.principal_id, _actor_of(caller)
+        )
         if row is None:
             # The right was lost between the check above and the project's lock (an opt-out,
             # the project no longer public, a member's right withdrawn): asked again under
@@ -921,29 +942,40 @@ def attach_runner(slug: str, body: AttachIn, request: Request, caller: HumanCall
     return idempotency.run(engine_of(request), request, caller, action)
 
 
+def _detacher(conn: Connection, caller: Caller, slug: str, owner: str | None) -> Any:
+    """The caller as one who may detach the runner `owner` owns from the project `slug`
+    names (§15.4): their membership, which must hold `members:admin` unless the runner is
+    theirs (`forbidden` otherwise), or for the runner's owner who is no member an
+    `OutsideOwner`; anyone else who is none is `not_found`. Read once before the project's
+    lock, to find it, and once under it, to decide."""
+    try:
+        mine: Any = membership(conn, caller, slug)
+    except ApiError as missing:
+        # The runner's owner who is no member detaches their own runner, whatever the
+        # opt-in says (§15.4); anyone else who is none is `not_found`, as before.
+        project = namespace.resolve(conn, slug)
+        if missing.code != "not_found" or owner != caller.principal_id or project is None:
+            raise
+        # A repeat after the detach still answers 200 as it is (below), so no live tie to
+        # the project is asked for: a runner never attached there is `not_found` below.
+        mine = OutsideOwner(project, caller.principal_id, OutsideRow(caller.principal_id))
+    if owner != caller.principal_id:
+        mine.require("members:admin")
+    return mine
+
+
 @router.delete("/projects/{owner}/{slug}/runners/{runner_id}")
 def detach_runner(slug: str, runner_id: str, request: Request, caller: HumanCaller) -> JSONResponse:
     def action(conn: Connection) -> idempotency.Outcome:
         owner = conn.execute(select(t.runner.c.owner_id).where(t.runner.c.id == runner_id)).scalar()
-        try:
-            mine: Any = membership(conn, caller, slug)
-        except ApiError as missing:
-            # The runner's owner who is no member detaches their own runner, whatever the
-            # opt-in says (§15.4); anyone else who is none is `not_found`, as before.
-            project = namespace.resolve(conn, slug)
-            if missing.code != "not_found" or owner != caller.principal_id or project is None:
-                raise
-            # A repeat after the detach still answers 200 as it is (below), so no live tie to
-            # the project is asked for: a runner never attached there is `not_found` below.
-            mine = OutsideOwner(project, caller.principal_id, OutsideRow(caller.principal_id))
-        if owner != caller.principal_id:
-            mine.require("members:admin")
-        actor = (
-            caller.actor(mine.id)
-            if mine.id != -1
-            else events.Actor(membership_id=None, human_id=caller.human_id, via=caller.via)
-        )
-        row = detach(conn, mine.project.id, runner_id, caller.principal_id)
+        # Decided as of the project's lock, the one `detach` takes (again, harmlessly): the
+        # right, the actor and the answer's capabilities all come from the one membership read
+        # under it. A non-owner removed or no longer `members:admin` since the first read
+        # detaches nothing; one who became a member meanwhile is named as the member.
+        events.lock_project(conn, _detacher(conn, caller, slug, owner).project.id)
+        mine = _detacher(conn, caller, slug, owner)
+        actor = caller.actor(mine.id) if mine.id != -1 else caller.nonmember_actor()
+        row = detach(conn, mine.project.id, runner_id, caller.principal_id, actor)
         if row is not None:  # its placements here close the uniform way (§15.5)
             placements.detached(conn, mine.project.id, runner_id, actor, caller.principal_id)
         if row is None:  # detached already: answered as it is

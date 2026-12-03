@@ -1150,17 +1150,7 @@ def _verdict(
         sentence = body.sentence if body is not None else None
         if sentence is not None:  # a text of its author in that chat (§9.6)
             chat_gate.boundary(conn, mine.project.id, human_id, sentence, sides)
-        actor = (
-            events.Actor(
-                None,
-                session_id=caller.session_id,
-                credential_id=caller.credential_id,
-                via=caller.via,
-                human_id=human_id,
-            )
-            if isinstance(mine, Outsider)
-            else caller.actor(mine.id)
-        )
+        actor = caller.nonmember_actor() if isinstance(mine, Outsider) else caller.actor(mine.id)
         chat_verdicts.change(
             conn,
             row,

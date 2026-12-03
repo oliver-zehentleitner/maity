@@ -49,6 +49,7 @@ window.Maity = window.Maity || {};
     credential_revoked: () => M.tOwn("error.credential_revoked"),
     csrf_mismatch: () => M.tOwn("error.csrf_mismatch"),
     database_unavailable: () => M.tOwn("error.database_unavailable"),
+    decoder_unavailable: () => M.tOwn("error.decoder_unavailable"),
     dependencies_open: () => M.tOwn("error.dependencies_open"),
     forbidden: () => M.tOwn("error.forbidden"),
     forge_app_missing: () => M.tOwn("error.forge_app_missing"),

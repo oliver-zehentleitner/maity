@@ -285,7 +285,8 @@ def _owner_actor(conn: Connection, caller: Any, project_id: str) -> Actor:
     if own is not None:
         member: Actor = caller.actor(own)
         return member
-    return Actor(None, credential_id=caller.credential_id, via=caller.via, human_id=caller.human_id)
+    outside: Actor = caller.nonmember_actor()
+    return outside
 
 
 @router.delete("/agents/{agent_id}")

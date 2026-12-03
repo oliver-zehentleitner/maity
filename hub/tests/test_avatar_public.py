@@ -125,6 +125,34 @@ def test_the_address_stops_with_the_page(world: World, migrated: Engine) -> None
     assert world.anyone.get(public).status_code == 404
 
 
+def test_a_public_size_under_a_refused_decoder_is_the_stored_picture_kept_by_no_cache(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A public page's `?s=` while the process knows its decoder is refused: the stored image,
+    no child and no ERROR per read, and no shared cache keeps it as that size (§6.10)."""
+    url = put_human(world.owner, "/me/avatar", image(size=(300, 300))).json()["avatar_url"]
+    world.owner.patch("/me", {"public_profile": True})
+    public = f"{PUBLIC}/{digest(url)}"
+    stored = world.anyone.get(public)
+    calls: list[Any] = []
+
+    def child(command: list[str], **kwargs: Any) -> Any:
+        calls.append(command)
+        raise AssertionError("no decoder is started")
+
+    monkeypatch.setattr("maity_hub.avatars.subprocess.run", child)
+    avatars._refused.set()
+    try:
+        with caplog.at_level("WARNING", logger="maity_hub.avatars"):
+            got = world.anyone.get(f"{public}?s=128")
+    finally:
+        avatars._refused.clear()
+    assert got.status_code == 200 and got.content == stored.content
+    assert got.headers["etag"] == stored.headers["etag"]
+    assert got.headers["cache-control"] == "private, no-cache"
+    assert calls == [] and not [r for r in caplog.records if r.name == "maity_hub.avatars"]
+
+
 def test_a_replaced_picture_leaves_its_old_address(world: World) -> None:
     world.owner.patch("/me", {"public_profile": True})
     old = put_human(world.owner, "/me/avatar", image()).json()["avatar_url"]

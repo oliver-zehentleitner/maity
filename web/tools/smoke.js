@@ -49,7 +49,8 @@ class Node_ {
   appendChild(c) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; this.childNodes.push(c); return c; }
   append(...cs) { cs.forEach((c) => this.appendChild(typeof c === "string" ? new Text_(c) : c)); }
   prepend(c) { c.parentNode = this; this.childNodes.unshift(c); }
-  insertBefore(c, ref) { c.parentNode = this; const i = ref ? this.childNodes.indexOf(ref) : -1; if (i < 0) this.childNodes.push(c); else this.childNodes.splice(i, 0, c); return c; }
+  // As a browser's: a node already in the page leaves its place first (the head's block, js/app.js fitViews).
+  insertBefore(c, ref) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; const i = ref ? this.childNodes.indexOf(ref) : -1; if (i < 0) this.childNodes.push(c); else this.childNodes.splice(i, 0, c); return c; }
   // A stress condition of the shim, not a browser's behaviour (Chromium keeps a detached field's
   // selection when it is put back, #1581 review): a removed subtree's fields get the caret at the
   // end, so a smoke case that keeps a caret across a redraw holds only with the code that restores
@@ -473,6 +474,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const allViews = header.querySelector("nav.views");
     expect(allViews && !header.querySelector(".views-row") && !(allViews.listeners.wheel || []).length,
       "header: All projects' pages row takes no wheel");
+    // Outside a project the tabs' row holds no block of links (tsk-epkwyqrryhx7).
+    expect(header.querySelector(".switcher-row").childNodes.length === 2 && !header.querySelector(".project-state"),
+      "header: outside a project the tabs' row has the tabs and the tabs menu alone");
   }
   // Who asked, across projects too: a link into the request's project (tsk-3re8qp89hc18).
   const allAsker = main.querySelector(".current .entry-body a.member-ref");
@@ -502,13 +506,16 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(header).includes("Build") && text(header).includes("Fixtures") && header.querySelectorAll("button").some((b) => (b.getAttribute("aria-label") || "").startsWith("Your profile: ")), "project header: state, fixtures label, sign out");
   expect(chip("Maity").getAttribute("aria-current") === "page", "switcher marks the current project");
   const sRow = header.querySelector(".switcher-row");
-  expect(sRow && sRow.childNodes.length === 2 && sRow.childNodes[0].className === "switcher" && sRow.childNodes[1].className === "tabs-menu-box",
-    "header: the tabs menu at the projects' right ends the row, no Explore link beside it (tsk-hfxadm6w4s6p)");
-  // The project's tabs and, at their right, its links and state share one row (tsk-dradpje67ak1).
+  expect(sRow && sRow.childNodes.length === 3 && sRow.childNodes[0].className === "switcher" && sRow.childNodes[1].className === "tabs-menu-box"
+    && sRow.childNodes[2].className === "project-state",
+    "header: the tabs menu right after the project tabs, no Explore link beside it (tsk-hfxadm6w4s6p), the project's block last in the row (tsk-epkwyqrryhx7)");
+  // The project's links and state stand at the project tabs' right, in their row (tsk-epkwyqrryhx7); the
+  // views are a line of their own under it (tsk-vasrspg5j681).
   const vRow = header.querySelector(".views-row");
-  expect(vRow && vRow.childNodes.length === 2 && vRow.childNodes[0].tagName === "NAV" && vRow.childNodes[0].className === "views"
-    && vRow.childNodes[1].className === "project-state" && vRow.childNodes[1].querySelector(".state") && !header.querySelector(".bar .state"),
-    "header: the state sits at the project tabs' right, apart, in their row, not in the top bar");
+  expect(vRow && vRow.childNodes.length === 1 && vRow.childNodes[0].tagName === "NAV" && vRow.childNodes[0].className === "views"
+    && sRow.childNodes[2].querySelector(".state") && sRow.childNodes[2].querySelector("a.header-link")
+    && header.childNodes.indexOf(sRow) < header.childNodes.indexOf(vRow) && !header.querySelector(".bar .state") && !vRow.querySelector(".project-state"),
+    "header: the links and the state sit at the project tabs' right, apart, in their row, not in the top bar nor beside the views");
   // The tabs' row right to left (review, PR #2115): scrollLeft runs from 0 to minus the overflow, the fade
   // follows the row's start and end, a tab reached with the keyboard comes clear of the 32 px fade by the
   // boxes on screen, a mouse press moves nothing, and the wheel turns the row until its end, then not.
@@ -566,9 +573,466 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       nav.dispatch("scroll");
     }
     expect(sizeWatchers.length === 1 && watcher && header.querySelectorAll("nav").every((n) => watcher.watched.has(n))
-      && watcher.watched.has(header.querySelector(".project-links"))
+      && watcher.watched.has(header.querySelector(".project-state")) && watcher.watched.has(vRow) && watcher.watched.has(sRow)
       && seen.fits === "views" && seen.unseen === "views" && seen.narrowed === "views more-after",
-      "header: one ResizeObserver watches every header row with a fade, and a narrowed tab row gets its fade from it " + JSON.stringify(seen));
+      "header: one ResizeObserver watches every header row with a fade, the tabs' row and the views' row, and a narrowed tab row gets its fade from it " + JSON.stringify(seen));
+  }
+  // The links share the tabs' line (tsk-epkwyqrryhx7): the block stands at the tabs' right, whole, while it
+  // leaves room for the current tab clear of the 32 px fade on either side; once it would not, the tabs'
+  // row is stacked and the block a line of its own right above the views (after the tabs menu either way,
+  // as Tab reaches it), by natural widths, so a row measured again in its new form keeps it; the same
+  // observer decides, and the views never move.
+  {
+    const nav = sRow.querySelector("nav.switcher");
+    const block = header.querySelector(".project-state");
+    const menu = sRow.querySelector(".tabs-menu-box");
+    const cur = nav.querySelector('[aria-current="page"]');
+    const watcher = sizeWatchers.find((w) => w.watched.has(sRow));
+    const blockItems = block.querySelectorAll("a.header-link").concat(block.childNodes.filter((c) => c.nodeType === 1 && c.className !== "project-links"));
+    const box = (left, right) => () => ({ left, right, top: 0, bottom: 30, width: right - left, height: 30 });
+    // The current tab 150 px, the tabs menu 36, every link or state part 80, 6 px apart. A box for each,
+    // whatever the row's form: they are the parts' natural widths. The other tabs are not counted.
+    cur.getBoundingClientRect = box(200, 350);
+    menu.getBoundingClientRect = box(400, 436);
+    blockItems.forEach((el, i) => { el.getBoundingClientRect = box(2000 + i * 86, 2000 + i * 86 + 80); });
+    // display: contents draws no box: an empty rectangle, as a browser gives it.
+    block.querySelector(".project-links").getBoundingClientRect = () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 });
+    const need = 150 + 64 + 36 + 31 + blockItems.length * 86 - 6;
+    const where = () => (block.parentNode === sRow ? "row:" + sRow.childNodes.map((c) => c.className.split(" ")[0]).join()
+      : block.parentNode === header && block.nextSibling === vRow && header.childNodes.indexOf(sRow) < header.childNodes.indexOf(block) ? "above-views" : "elsewhere");
+    // The observer fits the row in the next frame, not in its own round (review A3134): the shim has no
+    // requestAnimationFrame, so the page takes setTimeout(0), and a timer after it is past that frame.
+    const frame = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const seen = {};
+    try {
+      sRow.clientWidth = need + 10;
+      watcher.fn([{ target: sRow }]); await frame(); seen.wide = [sRow.className, where()];
+      sRow.clientWidth = need - 10;
+      watcher.fn([{ target: sRow }]); seen.inRound = [sRow.className, where()];
+      await frame(); seen.narrow = [sRow.className, where(), vRow.childNodes.length];
+      watcher.fn([{ target: sRow }]); await frame(); seen.again = [sRow.className, where(), vRow.childNodes.length];
+      sRow.clientWidth = need + 10;
+      watcher.fn([{ target: sRow }]); await frame(); seen.back = [sRow.className, where()];
+    } finally {
+      delete sRow.clientWidth;
+      [cur, menu].concat(blockItems).forEach((el) => { delete el.getBoundingClientRect; });
+      delete block.querySelector(".project-links").getBoundingClientRect;
+    }
+    expect(blockItems.length >= 2
+      && seen.wide.join("|") === "switcher-row|row:switcher,tabs-menu-box,project-state"
+      && seen.inRound.join("|") === "switcher-row|row:switcher,tabs-menu-box,project-state"
+      && seen.narrow.join("|") === "switcher-row stacked|above-views|1"
+      && seen.again.join("|") === seen.narrow.join("|")
+      && seen.back.join("|") === "switcher-row|row:switcher,tabs-menu-box,project-state",
+      "header: the links at the tabs' right while they leave room for the current tab, on a line of their own above the views once they would not, steady when measured again, moved in the next frame and not inside the observer's round " + JSON.stringify(seen));
+    // Until that frame (seen.inRound) the narrowed row still holds the block: it must shrink and scroll
+    // there once the tabs have no width left, not widen the page (web-e2e on #2387: 428 px at 390 with a
+    // flex: none block). The tabs give way first, by far the larger shrink factor.
+    const fitCss = fs.readFileSync(path.join(WEB, "css/app.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const blockFlex = /\.switcher-row > \.project-state \{ flex: 0 1 auto; \}/.test(fitCss) && !/\.switcher-row > \.project-state \{[^}]*flex: none/.test(fitCss);
+    const blockBase = (fitCss.match(/\n\.project-state \{[^}]*\}/) || [""])[0];
+    const tabsShrink = (fitCss.match(/\.switcher-row \.switcher \{ flex: 0 (\d+) auto; min-width: 0; \}/) || [])[1];
+    expect(blockFlex && /min-width: 0;/.test(blockBase) && /overflow-x: auto;/.test(blockBase) && /max-width: 100%;/.test(blockBase)
+      && Number(tabsShrink) >= 10000,
+      "header: before fitViews stacks it, the block beside the tabs shrinks and scrolls once the tabs have no width left, so it never widens a phone's page");
+  }
+  // A tab that has the focus keeps its place in sight when the head switches, not the current tab
+  // (review A3133, as for the views): the reader tabbed past Maity, the current tab, to the last tab; the
+  // window narrows, the block goes to its own line, and the tabs' line shows the focused tab, not Maity.
+  {
+    const nav = sRow.querySelector("nav.switcher");
+    const block = header.querySelector(".project-state");
+    const menu = sRow.querySelector(".tabs-menu-box");
+    const watcher = sizeWatchers.find((w) => w.watched.has(sRow));
+    const tabs = nav.childNodes.filter((c) => c.nodeType === 1);
+    const far = tabs[tabs.length - 1];
+    const current = nav.querySelector('[aria-current="page"]');
+    const links = block.querySelectorAll("a.header-link").concat(block.childNodes.filter((c) => c.nodeType === 1 && c.className !== "project-links"));
+    // The tabs' line shows 300 px; each tab's box follows its scroll, as on screen.
+    const at = (x, w) => () => ({ left: x - nav.scrollLeft, right: x + w - nav.scrollLeft, top: 0, bottom: 30, width: w, height: 30 });
+    tabs.forEach((a, i) => { a.getBoundingClientRect = at(i * 104, 100); a.closest = () => a; });
+    menu.getBoundingClientRect = () => ({ left: 0, right: 36, top: 0, bottom: 30, width: 36, height: 30 });
+    links.forEach((el, i) => { el.getBoundingClientRect = () => ({ left: 2000 + i * 86, right: 2080 + i * 86, top: 0, bottom: 28, width: 80, height: 28 }); });
+    block.querySelector(".project-links").getBoundingClientRect = () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 });
+    const need = 100 + 64 + 36 + 31 + links.length * 86 - 6;
+    const frame = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const seen = {};
+    // As a browser does (web-e2e on f531edd9): a node taken out of its parent takes the focus with it, the
+    // body gets it; only an explicit focus() gives it back. The block leaves the tabs' row for the head
+    // and comes back.
+    const dropsFocus = function (c) {
+      if (document.activeElement && c.contains(document.activeElement)) document.activeElement = document.body;
+      return El.prototype.removeChild.call(this, c);
+    };
+    sRow.removeChild = dropsFocus;
+    header.removeChild = dropsFocus;
+    const repo = block.querySelector("a.header-link");
+    repo.focus = function () { document.activeElement = this; };
+    repo.closest = () => repo;
+    try {
+      Object.assign(nav, { clientWidth: 300, scrollWidth: tabs.length * 104 - 4, scrollLeft: 0 });
+      nav.getBoundingClientRect = () => ({ left: 0, right: 300, top: 0, bottom: 30, width: 300, height: 30 });
+      sRow.clientWidth = need + 10;
+      watcher.fn([{ target: sRow }]);
+      await frame();
+      // Tabbed along to the last tab: the line scrolled to its end, that tab in sight, Maity out of it.
+      nav.scrollLeft = tabs.length * 104 - 4 - 300;
+      document.activeElement = far;
+      sRow.clientWidth = need - 10;
+      watcher.fn([{ target: sRow }]);
+      await frame();
+      const box = far.getBoundingClientRect();
+      seen.stacked = sRow.className;
+      seen.focused = document.activeElement === far;
+      seen.far = [box.left, box.right];
+      seen.current = current !== far && current.getAttribute("aria-current");
+      // The same form, a narrower line (review 258641): still stacked, the tabs' line shrinks from 300
+      // to 150 px, and the focused tab would stand outside it; it is brought back.
+      nav.clientWidth = 150;
+      nav.getBoundingClientRect = () => ({ left: 0, right: 150, top: 0, bottom: 30, width: 150, height: 30 });
+      sRow.clientWidth = need - 20;
+      watcher.fn([{ target: sRow }]);
+      await frame();
+      const shrunk = far.getBoundingClientRect();
+      seen.shrunk = [sRow.className, document.activeElement === far, shrunk.left, shrunk.right];
+      nav.clientWidth = 300;
+      nav.getBoundingClientRect = () => ({ left: 0, right: 300, top: 0, bottom: 30, width: 300, height: 30 });
+      // A link of the block, which is what moves: focused beside the tabs, still focused on its own line,
+      // and still focused back beside the tabs.
+      sRow.clientWidth = need + 10;
+      watcher.fn([{ target: sRow }]);
+      await frame();
+      document.activeElement = repo;
+      sRow.clientWidth = need - 10;
+      watcher.fn([{ target: sRow }]);
+      await frame();
+      seen.repo = [sRow.className, document.activeElement === repo, block.parentNode === header && block.nextSibling === vRow];
+      sRow.clientWidth = need + 10;
+      watcher.fn([{ target: sRow }]);
+      await frame();
+      seen.repoBack = [sRow.className, document.activeElement === repo, block.parentNode === sRow];
+    } finally {
+      // Back to the one line, the block in the tabs' row, for the cases after this one.
+      document.activeElement = undefined;
+      delete sRow.removeChild;
+      delete header.removeChild;
+      delete repo.focus;
+      delete repo.closest;
+      sRow.clientWidth = need + 10;
+      watcher.fn([{ target: sRow }]);
+      await frame();
+      delete sRow.clientWidth;
+      ["clientWidth", "scrollWidth", "scrollLeft", "getBoundingClientRect"].forEach((k) => { delete nav[k]; });
+      tabs.forEach((a) => { delete a.getBoundingClientRect; delete a.closest; });
+      delete menu.getBoundingClientRect;
+      links.forEach((el) => { delete el.getBoundingClientRect; });
+      delete block.querySelector(".project-links").getBoundingClientRect;
+    }
+    expect(tabs.length >= 3 && seen.stacked === "switcher-row stacked" && seen.focused && seen.current === "page"
+      && seen.far[0] >= 0 && seen.far[1] <= 300
+      && seen.shrunk[0] === "switcher-row stacked" && seen.shrunk[1] && seen.shrunk[2] >= 0 && seen.shrunk[3] <= 150
+      && seen.repo.join() === "switcher-row stacked,true,true" && seen.repoBack.join() === "switcher-row,true,true"
+      && sRow.childNodes.length === 3 && vRow.childNodes.length === 1,
+      "header: a focused tab far from the current one keeps its focus and stays in sight when the links go to their own line, the tabs never moved, and when the line shrinks in the same form; a focused link of the moved block gets its focus back either way " + JSON.stringify(seen));
+  }
+  // The current project tab stays in sight in the tabs' line when the tabs widen after it was brought
+  // there, by the views' rules (tsk-epkwyqrryhx7; #2371, #2378): the head is drawn and Maity, the current
+  // tab, brought into its line; a counts round draws the tabs anew (renderSwitcher) with All projects'
+  // count wider, which pushes Maity out past the line's end; a row nobody moved brings it back, through
+  // that redraw and through the observer on a narrower line in the same form; a row the reader scrolled
+  // by hand stays put. The shim lays the tabs' row out as a browser would: the line at 16..16+room, each
+  // tab 20 px of padding and 8 px a character, each digit of a count 40 px, 6 px apart, scrollLeft kept
+  // within the line; the tabs menu 36 px; the block's parts 80 px each, far to the right.
+  {
+    const LEFT = 16;
+    let room = 4000;
+    let rowRoom = 6000;
+    const isTabs = (el) => el.tagName === "NAV" && el.classList.contains("switcher") && header.contains(el);
+    const isRow = (el) => el.classList.contains("switcher-row") && header.contains(el);
+    const tabsOf = (nav) => nav.childNodes.filter((c) => c.nodeType === 1);
+    const width = (a) => {
+      const digits = a.querySelectorAll(".count").reduce((n, c) => n + c.textContent.length, 0);
+      return 20 + 8 * (a.textContent.length - digits) + 40 * digits;
+    };
+    const content = (nav) => tabsOf(nav).reduce((n, a, i) => n + width(a) + (i ? 6 : 0), 0);
+    const within = (nav, v) => Math.max(0, Math.min(v, content(nav) - room));
+    const scrolled = new WeakMap();
+    const placed = new WeakMap();
+    let nextPart = 0;
+    const box = (left, w) => ({ left, right: left + w, top: 0, bottom: 30, width: w, height: 30 });
+    const none = { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
+    const layout = {
+      clientWidth: { configurable: true, get() { return isRow(this) ? rowRoom : isTabs(this) ? room : undefined; } },
+      scrollWidth: { configurable: true, get() { return isTabs(this) ? Math.max(room, content(this)) : undefined; } },
+      scrollLeft: {
+        configurable: true,
+        get() {
+          if (!isTabs(this)) return scrolled.get(this);
+          const v = within(this, scrolled.has(this) ? scrolled.get(this) : 0);
+          scrolled.set(this, v);
+          return v;
+        },
+        set(v) { scrolled.set(this, isTabs(this) ? within(this, v) : v); },
+      },
+      getBoundingClientRect: {
+        configurable: true, writable: true,
+        value: function () {
+          if (isTabs(this)) return box(LEFT, room);
+          const nav = this.parentNode;
+          if (nav && nav.nodeType === 1 && isTabs(nav)) {
+            const tabs = tabsOf(nav);
+            const at = tabs.slice(0, tabs.indexOf(this)).reduce((n, a) => n + width(a) + 6, 0);
+            return box(LEFT + at - nav.scrollLeft, width(this));
+          }
+          if (this.classList.contains("tabs-menu-box")) return box(0, 36);
+          if (this.classList.contains("project-links")) return none;
+          const block = header.querySelector(".project-state");
+          if (block && block !== this && block.contains(this)) {
+            if (!placed.has(this)) placed.set(this, nextPart++);
+            return box(3000 + placed.get(this) * 86, 80);
+          }
+          return none;
+        },
+      },
+    };
+    const kept = {};
+    Object.keys(layout).forEach((k) => { kept[k] = Object.getOwnPropertyDescriptor(El.prototype, k); Object.defineProperty(El.prototype, k, layout[k]); });
+    const countsBefore = win.Maity.notify.state.counts;
+    const frame = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const tabsNow = () => {
+      const nav = header.querySelector("nav.switcher");
+      const cur = nav.querySelector('[aria-current="page"]');
+      const b = cur.getBoundingClientRect();
+      // The fade as drawn, and as the line's scroll now asks for it (updateCue's rule): no scroll event
+      // fires in the shim, so a fade that lags the redraw's own scroll stays wrong (review A3167).
+      const more = nav.scrollWidth - nav.clientWidth;
+      const at = Math.abs(nav.scrollLeft);
+      const cue = ["more-before", "more-after"].filter((c) => nav.classList.contains(c)).join();
+      const cueDue = [more > 1 && at > 1 ? "more-before" : "", more > 1 && at < more - 1 ? "more-after" : ""].filter(Boolean).join();
+      return { nav, label: text(cur), box: [b.left, b.right], line: [LEFT, LEFT + room], inSight: b.left >= LEFT - 1 && b.right <= LEFT + room + 1,
+        scrollLeft: nav.scrollLeft, all: chipCount("All projects"), stacked: header.querySelector(".switcher-row").classList.contains("stacked"),
+        block: header.querySelector(".project-state").parentNode === header.querySelector(".switcher-row"), cue, cueDue };
+    };
+    const seen = {};
+    try {
+      // Drawn on a wide line first, to read where Maity ends; then the line is made 10 px shorter than
+      // that, and the head drawn afresh at it brings Maity into sight, clear of the fade.
+      await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+      const first = tabsNow();
+      room = Math.round(first.box[1] - LEFT) - 10;
+      await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
+      seen.drawn = tabsNow();
+      // A counts round: All projects' count gains a digit, 40 px, and the tabs are drawn anew.
+      await fireMovedCounts(); for (let k = 0; k < 4; k++) await tick();
+      seen.counted = tabsNow();
+      // The line 20 px narrower, the same form: the observer's fit shows Maity again.
+      room -= 20;
+      const watcher = sizeWatchers.find((w) => w.watched.has(header.querySelector(".switcher-row")));
+      watcher.fn([{ target: header.querySelector(".switcher-row") }]); await frame();
+      seen.narrower = tabsNow();
+      // The reader scrolls the tabs back to the start by hand; another counts round moves nothing.
+      header.querySelector("nav.switcher").scrollLeft = 0;
+      await fireMovedCounts(); for (let k = 0; k < 4; k++) await tick();
+      seen.byHand = tabsNow();
+      // The fade after such a redraw (review A3167): a line where Maity stands clear of the fade
+      // unscrolled, then All projects' count a digit wider pushes it under the fade; the redraw's fit
+      // scrolls the new line, and its fade must follow in that turn, with no scroll event (the shim
+      // fires none).
+      room = 4000;
+      await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+      room = Math.round(tabsNow().box[1] - LEFT) + 32 + 2;
+      await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
+      seen.unscrolled = tabsNow();
+      const read = win.Maity.notify.read;
+      win.Maity.notify.read = () => read().then((answer) => {
+        const st = win.Maity.notify.state;
+        st.counts = Object.assign({}, st.counts, { inbox: ((st.counts || {}).inbox || 0) + 10000 });
+        return answer;
+      });
+      try { await fireIntervals(); } finally { win.Maity.notify.read = read; }
+      for (let k = 0; k < 4; k++) await tick();
+      seen.faded = tabsNow();
+    } finally {
+      Object.keys(layout).forEach((k) => { if (kept[k]) Object.defineProperty(El.prototype, k, kept[k]); else delete El.prototype[k]; });
+      win.Maity.notify.state.counts = countsBefore;
+    }
+    const brief = (s) => (s ? { label: s.label, box: s.box, line: s.line, inSight: s.inSight, scrollLeft: s.scrollLeft, all: s.all, stacked: s.stacked, block: s.block, cue: s.cue, cueDue: s.cueDue } : null);
+    expect(seen.drawn && seen.drawn.label.includes("Maity") && seen.drawn.inSight && seen.drawn.scrollLeft > 0 && !seen.drawn.stacked && seen.drawn.block
+      && seen.counted.nav !== seen.drawn.nav && seen.counted.all.length > seen.drawn.all.length && seen.counted.inSight
+      && seen.counted.scrollLeft === seen.drawn.scrollLeft + 40 * (seen.counted.all.length - seen.drawn.all.length),
+      "header: the current project tab stays in sight when a counts round draws the tabs anew wider before it " + JSON.stringify({ drawn: brief(seen.drawn), counted: brief(seen.counted) }));
+    // The redraw's fit scrolled the new line in the same form; its fade follows in that turn, not on a
+    // scroll event a turn later (renderSwitcher, review A3167).
+    expect(seen.unscrolled && seen.unscrolled.scrollLeft === 0 && seen.unscrolled.inSight && !seen.unscrolled.cue.includes("more-before")
+      && seen.faded && seen.faded.nav !== seen.unscrolled.nav && seen.faded.all.length > seen.unscrolled.all.length
+      && seen.faded.scrollLeft > 0 && seen.faded.inSight && seen.faded.cue === seen.faded.cueDue && seen.faded.cue.includes("more-before"),
+      "header: the tabs' fade follows the scroll a counts redraw's fit gave the line, in the same turn " + JSON.stringify({ unscrolled: brief(seen.unscrolled), faded: brief(seen.faded) }));
+    expect(seen.narrower && seen.narrower.inSight && !seen.narrower.stacked && seen.byHand && seen.byHand.scrollLeft === 0 && seen.byHand.all.length >= seen.counted.all.length,
+      "header: the tabs' line narrowed in the same form shows the current tab again; a line scrolled by hand stays put through a counts round " + JSON.stringify({ narrower: brief(seen.narrower), byHand: brief(seen.byHand) }));
+  }
+  // The same through the page's own path (web-e2e on #2372, tsk-v3rn9ekkn1jm): no counts read yet, the
+  // counts read held back, Settings drawn on a phone. The head draws without counts and brings Settings,
+  // the last view, into its stacked line; then the read answers, renderCounts (as countsRead.then calls
+  // it) gives Inbox and Chat their counts, and Settings must still stand inside the line. The shim lays
+  // the head's views row out as a 390 px browser would: the line at 16..374, each view 20 px of padding
+  // and 8 px a character, 4 px apart, a count 6 px of margin and 8 px a digit, scrollLeft kept within
+  // the line; the views alone in their row (the block stands in the tabs' row, tsk-epkwyqrryhx7). As a browser does,
+  // scrollLeft is kept within the row when it is read too, and stays where it was pulled back: a row
+  // whose range shrank (counts cleared, the line widened) has its scroll clamped with no reader
+  // involved (review A3152). All projects' row of pages is laid out the same way.
+  {
+    const LEFT = 16;
+    let room = 358;
+    const rowOf = (el) => { for (let x = el; x; x = x.parentNode) if (x.classList && x.classList.contains("views-row")) return x; return null; };
+    const isViews = (el) => el.tagName === "NAV" && el.classList.contains("views") && header.contains(el);
+    const width = (a) => {
+      const count = a.childNodes.find((c) => c.nodeType === 1 && c.classList.contains("count"));
+      const label = a.textContent.length - (count ? count.textContent.length : 0);
+      return 20 + 8 * label + (count ? 6 + 8 * count.textContent.length : 0);
+    };
+    const tabsOf = (nav) => nav.childNodes.filter((c) => c.nodeType === 1);
+    const content = (nav) => tabsOf(nav).reduce((n, a, i) => n + width(a) + (i ? 4 : 0), 0);
+    const scrolled = new WeakMap();
+    const placed = new WeakMap();
+    let nextPart = 0;
+    const box = (left, w) => ({ left, right: left + w, top: 0, bottom: 30, width: w, height: 30 });
+    const none = { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
+    // Right to left as in Chromium: the first view at the line's right, scrollLeft 0 at the start and
+    // negative toward the end.
+    let rtl = false;
+    const within = (nav, v) => (rtl ? Math.min(0, Math.max(v, room - content(nav))) : Math.max(0, Math.min(v, content(nav) - room)));
+    const layout = {
+      clientWidth: { configurable: true, get() { return this.classList.contains("views-row") || isViews(this) ? room : undefined; } },
+      scrollWidth: { configurable: true, get() { return isViews(this) ? Math.max(room, content(this)) : undefined; } },
+      scrollLeft: {
+        configurable: true,
+        get() {
+          if (!isViews(this)) return scrolled.get(this);
+          const v = within(this, scrolled.has(this) ? scrolled.get(this) : 0);
+          scrolled.set(this, v);
+          return v;
+        },
+        set(v) { scrolled.set(this, isViews(this) ? within(this, v) : v); },
+      },
+      getBoundingClientRect: {
+        configurable: true, writable: true,
+        value: function () {
+          if (this.classList.contains("views-row") || isViews(this)) return box(LEFT, room);
+          const nav = this.parentNode;
+          if (nav && nav.nodeType === 1 && isViews(nav)) {
+            const tabs = tabsOf(nav);
+            const at = tabs.slice(0, tabs.indexOf(this)).reduce((n, a) => n + width(a) + 4, 0);
+            return rtl ? box(LEFT + room - at - width(this) - nav.scrollLeft, width(this)) : box(LEFT + at - nav.scrollLeft, width(this));
+          }
+          if (this.classList.contains("project-links")) return none;
+          const block = rowOf(this) && rowOf(this).querySelector(".project-state");
+          if (block && block !== this && block.contains(this)) {
+            if (!placed.has(this)) placed.set(this, nextPart++);
+            return box(2000 + placed.get(this) * 86, 80);
+          }
+          return none;
+        },
+      },
+    };
+    const kept = {};
+    Object.keys(layout).forEach((k) => { kept[k] = Object.getOwnPropertyDescriptor(El.prototype, k); Object.defineProperty(El.prototype, k, layout[k]); });
+    const ncGet = win.Maity.api.get;
+    const ncCounts = win.Maity.notify.state.counts;
+    let ncRelease = null;
+    const seen = {};
+    // The first nav.views of the head: a project's views, or All projects' pages.
+    const settingsNow = () => {
+      const nav = header.querySelector("nav.views");
+      const cur = nav && nav.querySelector('[aria-current="page"]');
+      const b = cur ? cur.getBoundingClientRect() : null;
+      return { label: cur ? cur.textContent.replace(/\d+$/, "") : null, last: !!cur && tabsOf(nav).indexOf(cur) === tabsOf(nav).length - 1,
+        box: b ? [b.left, b.right] : null, line: [LEFT, LEFT + room], inSight: !!b && b.left >= LEFT - 1 && b.right <= LEFT + room + 1,
+        scrollLeft: nav ? nav.scrollLeft : null, counts: nav ? nav.querySelectorAll(".count").length : -1,
+        // The views' line alone in its row, the links above it (tsk-epkwyqrryhx7).
+        alone: !!header.querySelector(".views-row") && header.querySelector(".views-row").childNodes.length === 1 };
+    };
+    // Counts read later (a refresh round, fireIntervals): none at all, or 12 open requests and 3
+    // unread chats in Maity and across projects; null answers as the fixture does.
+    let answer = null;
+    const cleared = (r) => {
+      const by = { ...(r.by_project || {}) };
+      delete by["maintainer/maity"];
+      return { ...r, by_project: by, counts: { ...r.counts, inbox: 0, chat: 0 } };
+    };
+    const back = (r) => ({ ...r, counts: { ...r.counts, inbox: 12, chat: 3 },
+      by_project: { ...(r.by_project || {}), "maintainer/maity": { ...((r.by_project || {})["maintainer/maity"] || {}), inbox: 12, chat: 3 } } });
+    const refresh = async (to) => { answer = to; await fireIntervals(); for (let k = 0; k < 4; k++) await tick(); };
+    const frame = () => new Promise((resolve) => setTimeout(resolve, 0));
+    try {
+      win.Maity.notify.state.counts = null;
+      win.Maity.api.get = (p, ...rest) => (p.startsWith("/me/notifications?limit=0")
+        ? new Promise((resolve, reject) => { ncRelease = () => ncGet(p, ...rest).then(resolve, reject); }) : ncGet(p, ...rest));
+      await go("#/maintainer/maity/settings"); for (let k = 0; k < 6; k++) await tick();
+      seen.drawn = settingsNow();
+      seen.held = !!ncRelease;
+      if (ncRelease) ncRelease();
+      for (let k = 0; k < 6; k++) await tick();
+      seen.counted = settingsNow();
+      win.Maity.api.get = (p, ...rest) => (p.startsWith("/me/notifications?limit=0") && answer
+        ? ncGet(p, ...rest).then(answer) : ncGet(p, ...rest));
+      // The counts cleared (the row's range shrinks, the browser pulls its scroll back), then back.
+      await refresh(cleared); seen.cleared = settingsNow();
+      await refresh(back); seen.back = settingsNow();
+      // The phone turned on its side and back, still stacked, no focus: the line widens to 858 px,
+      // which clamps the scroll, and narrows again to 358.
+      const vRowNow = header.querySelector(".views-row");
+      const watcher = sizeWatchers.find((w) => w.watched.has(vRowNow));
+      room = 858; watcher.fn([{ target: vRowNow }]); await frame(); seen.side = settingsNow();
+      room = 358; watcher.fn([{ target: vRowNow }]); await frame(); seen.upright = settingsNow();
+      // Right to left, drawn afresh with the counts: Settings at the line's left end, scrollLeft
+      // negative; the counts cleared pull it back toward 0, then they come back.
+      rtl = true;
+      await go("#/maintainer/maity/settings"); for (let k = 0; k < 6; k++) await tick();
+      seen.rtl = settingsNow();
+      await refresh(cleared); seen.rtlCleared = settingsNow();
+      await refresh(back); seen.rtlBack = settingsNow();
+      rtl = false;
+      // All projects' pages, Runners the current and last one: counts there, cleared, back.
+      await go("#/runners"); for (let k = 0; k < 6; k++) await tick();
+      seen.all = settingsNow();
+      await refresh(cleared); seen.allCleared = settingsNow();
+      await refresh(back); seen.allBack = settingsNow();
+      // A page of that row with the focus, scrolled out by the current one: a count change brings it
+      // back into sight, not the current page.
+      const allNav = header.querySelector("nav.views");
+      const first = tabsOf(allNav)[0];
+      first.closest = () => first;
+      document.activeElement = first;
+      try {
+        await refresh(cleared);
+        const b = first.getBoundingClientRect();
+        seen.allFocused = [b.left, b.right, b.left >= LEFT - 1 && b.right <= LEFT + room + 1];
+      } finally {
+        document.activeElement = undefined;
+        delete first.closest;
+      }
+    } finally {
+      rtl = false;
+      win.Maity.api.get = ncGet;
+      if (!win.Maity.notify.state.counts) win.Maity.notify.state.counts = ncCounts;
+      Object.keys(layout).forEach((k) => { if (kept[k]) Object.defineProperty(El.prototype, k, kept[k]); else delete El.prototype[k]; });
+    }
+    expect(seen.held && seen.drawn.label === "Settings" && seen.drawn.last && seen.drawn.alone && seen.drawn.counts === 0
+      && seen.drawn.scrollLeft > 0 && seen.drawn.inSight
+      && seen.counted.counts > 0 && seen.counted.alone && seen.counted.inSight,
+      "header: on a phone the current view brought into sight before the counts were read stays in sight once renderCounts draws them " + JSON.stringify({ drawn: seen.drawn, held: seen.held, counted: seen.counted }));
+    expect(seen.cleared && seen.cleared.counts === 0 && seen.cleared.inSight && seen.back.counts === 2 && seen.back.alone && seen.back.inSight,
+      "header: counts cleared, then back: the browser's own pull-back of the scroll is no reader's, and Settings comes back into sight " + JSON.stringify({ cleared: seen.cleared, back: seen.back }));
+    expect(seen.side && seen.side.alone && seen.side.label === "Settings" && seen.side.inSight && seen.upright.alone && seen.upright.inSight,
+      "header: the line widened on the phone's side and narrowed again, without a focus: Settings stays in sight " + JSON.stringify({ side: seen.side, upright: seen.upright }));
+    expect(seen.all && seen.all.label === "Runners" && seen.all.last && seen.all.counts > 0 && seen.all.scrollLeft > 0 && seen.all.inSight
+      && seen.allCleared.counts === 0 && seen.allCleared.inSight && seen.allBack.counts > 0 && seen.allBack.inSight,
+      "header: All projects' pages, counts cleared, then back: Runners, the current page, stays in sight " + JSON.stringify({ all: seen.all, cleared: seen.allCleared, back: seen.allBack }));
+    expect(seen.rtl && seen.rtl.label === "Settings" && seen.rtl.scrollLeft < 0 && seen.rtl.inSight && seen.rtl.counts === 2
+      && seen.rtlCleared.counts === 0 && seen.rtlCleared.inSight && seen.rtlBack.counts === 2 && seen.rtlBack.scrollLeft < 0 && seen.rtlBack.inSight,
+      "header: right to left, counts cleared, then back: the pull-back keeps its sign and Settings comes back into sight " + JSON.stringify({ drawn: seen.rtl, cleared: seen.rtlCleared, back: seen.rtlBack }));
+    expect(seen.allFocused && seen.allFocused[2],
+      "header: All projects' pages, a focused page scrolled out of the line comes back into sight when a count changes " + JSON.stringify(seen.allFocused));
   }
   // Project tabs (tsk-p6aye59z0k7g, docs/api.md §5.1 "Start tabs"): this browser's own, per viewer;
   // the account's list only seeds a browser that has none.
@@ -4868,7 +5332,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(hlBlock[0] === "project-links" && hlBlock.findIndex((c) => c.split(" ").includes("state")) > 0
     && header.querySelector(".project-links").childNodes.length === hlLinks().length
     && !header.querySelector(".project-links").querySelector(".state"),
-    "header: the state stands to the right of the project's links (tsk-hf70q6maf8cv), outside the row that scrolls: " + hlBlock.join());
+    "header: the state stands to the right of the project's links (tsk-hf70q6maf8cv), after them in the block's one line: " + hlBlock.join());
   // Pull Requests per forge (tsk-hf70q6maf8cv) and Actions (tsk-kdkdy864q11r): none for a forge the table does not
   // know; Actions only where the forge calls its workflows so (GitHub, Gitea), between Repository and Pull Requests.
   const hlPulls = win.Maity.api.get;
@@ -10007,6 +10471,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   feed = [{ seq: 10004, kind: "request_created", actor: { member_id: "agt-b" }, payload: {} }];
   await fireIntervals(); await tick();
   expect(gets.slice(before).filter((p) => p === "/me").length >= 1, "a request event re-reads /me");
+  // A claim request filed or settled moves counts.inbox too (§18.2, tsk-ndmybdb2eeq7; a confirm settles
+  // through task_claimed): its event re-reads the counts at once as well. The round fired with it reads
+  // /me on its own, so the event's read is the one more than a card event's.
+  {
+    const meReads = async (kind) => {
+      const from = gets.length;
+      feed = [{ seq: 10004, kind, actor: { member_id: "agt-b" }, payload: {} }];
+      await fireIntervals(); await tick(); await tick();
+      return gets.slice(from).filter((p) => p === "/me").length;
+    };
+    const plain = await meReads("task_updated");
+    const claimKinds = {};
+    for (const kind of ["claim_requested", "claim_declined", "task_claimed"]) claimKinds[kind] = await meReads(kind);
+    feed = [];
+    expect(Object.values(claimKinds).every((n) => n > plain),
+      "a claim request's event (filed, declined, confirmed as task_claimed) re-reads the counts at once " + JSON.stringify({ plain, claimKinds }));
+  }
   const realGet4 = win.Maity.api.get;
   // One more open request: in /me and in §18.2's inbox count, which the list's reload follows.
   const bump = (slug) => (p) => (p === "/me"
@@ -19424,6 +19905,119 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       M_.api.get = ocGet; M_.api.getAll = ocAll; M_.api.post = ocPost;
       await go("#/all"); for (let k = 0; k < 4; k++) await tick();
     }
+    // The asks of one's own agent from outside (trust outside) to its owner, who is no member (§7, "An outside asker";
+    // tsk-rgx0h4k2gzjx): the dashed tab offers Inbox to that owner alone, and it lists their personal requests of this
+    // project from GET /requests alone, never another project's or a non-personal one, and reads no project request
+    // route (the hub answers an outsider not_found there). The hub's answers are stood in for here.
+    {
+      const oiGet = M_.api.get, oiAll = M_.api.getAll;
+      let oiTrust = "outside";
+      const oiRead = [];
+      const oiAsk = (id, title, slug, personal) => ({ id, class: "decision", title, summary: null, tried: null,
+        options: [{ id: "a", label: "Left" }, { id: "b", label: "Right" }], replies: [{ id: "a", label: "Left" }, { id: "b", label: "Right" }],
+        priority: "normal", to: "profile_owner:agt-tool-mine", held: [], asked_by: { member_id: "agt-tool-mine", display_name: "Helper", trust: "outside",
+          role: "coder", session_id: null }, on_behalf_of: null, task_id: null, task: null, while_open: "proceed_provisionally", needs_in_session: null,
+        ktw_ref: null, report: null, personal, status: "open", answer: null, created_at: "2026-12-02T08:00:00Z", answered_at: null,
+        project: { slug: slug.split("/")[1], full_name: slug, name: slug, state: "build" } });
+      const oiMine = oiAsk("req-oi01", "Helper asks which way", "stranger/tool", true);
+      const oiAnswered = (r) => Object.assign(r, { status: "answered", answered_at: "2026-12-02T09:00:00Z",
+        answer: { reply_id: "a", by: "hum-stranger", at: "2026-12-02T09:00:00Z" } });
+      const oiItems = [oiMine, oiAsk("req-oi02", "Another project's ask", "maintainer/maity", true),
+        oiAsk("req-oi03", "Not personal at all", "stranger/tool", false),
+        oiAnswered(oiAsk("req-oi04", "Helper asked earlier", "stranger/tool", true)),
+        oiAnswered(oiAsk("req-oi05", "Another project's answered ask", "maintainer/maity", true)),
+        // A personal request of the same project to the same human that no agent of theirs asked: an invitation.
+        Object.assign(oiAsk("req-oi06", "Join stranger/tool as coder", "stranger/tool", true), { class: "consent", to: "human:hum-maintainer",
+          asked_by: { member_id: "hum-olga", display_name: "Olga", trust: "owner", role: "owner", session_id: null } }),
+        // What the hub's count leaves out though that agent is its asker, to its owner, of this project (review of #2369,
+        // listing.py `_open_personal`): the hub's notices (a declined claim request's, an outage's) and a soul proposal,
+        // open or closed, whose list item says `has_proposal` and whose own read alone carries `memory_proposal`.
+        Object.assign(oiAsk("req-oi07", "Hub notice: claim declined", "stranger/tool", true), { filed_by: "hub",
+          claim_notice: { claim_request_id: "clr-oi07", reason: "not_a_fit", decided_by: "olga" } }),
+        Object.assign(oiAsk("req-oi08", "Hub notice: Helper is offline", "stranger/tool", true), { filed_by: "hub", claim_notice: null }),
+        Object.assign(oiAsk("req-oi09", "Helper proposes a new soul", "stranger/tool", true), { class: "consent", filed_by: null, has_proposal: true }),
+        oiAnswered(Object.assign(oiAsk("req-oi10", "Helper proposed a soul earlier", "stranger/tool", true), { class: "consent", filed_by: null, has_proposal: true }))];
+      const oiLeftOut = ["Hub notice: claim declined", "Hub notice: Helper is offline", "Helper proposes a new soul", "Helper proposed a soul earlier"];
+      // The reads of a request by its id: the asks alone are read, never a row left out.
+      const oiById = [];
+      const oiMembers = (r) => Object.assign({}, r, { items: r.items.map((m) => (m.id === "agt-tool-mine" ? Object.assign({}, m, { trust: oiTrust }) : m)) });
+      // Any request or claim-requests route of the project: the hub answers an outsider not_found on each.
+      const oiProjectRequests = (p) => /^\/projects\/stranger\/tool\/(requests|claim-requests)(\/|\?|$)/.test(String(p));
+      M_.api.get = (p, o) => {
+        if (oiProjectRequests(p)) oiRead.push(p);
+        if (p === "/projects/stranger/tool/members") return oiGet(p, o).then(oiMembers);
+        if (/^\/requests\/req-/.test(String(p))) oiById.push(p);
+        if (p === "/requests/req-oi01") return Promise.resolve(Object.assign({}, oiMine));
+        const oiFull = oiItems.find((r) => p === "/requests/" + r.id && r.has_proposal);
+        if (oiFull) return Promise.resolve(Object.assign({}, oiFull, { memory_proposal: { store: "soul", agent_id: "agt-tool-mine", markdown: "New soul", base_version: 0 } }));
+        return oiGet(p, o);
+      };
+      M_.api.getAll = (p, f) => {
+        if (oiProjectRequests(p)) oiRead.push(p);
+        if (p === "/projects/stranger/tool/members") return oiAll(p, f).then(oiMembers);
+        if (/^\/requests(\?|$)/.test(p)) return Promise.resolve({ items: oiItems.map((r) => Object.assign({}, r)), next_cursor: null });
+        return oiAll(p, f);
+      };
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      oiById.length = 0; // the inbox of all projects reads its open personal requests in full; the dashed tab's from here
+      await go("#/stranger/tool/inbox"); for (let k = 0; k < 10; k++) await tick();
+      const oiTabs = otShown().map((x) => x[0]);
+      const oiText = text(main);
+      expect(oiTabs.some((x) => x.startsWith("Inbox")) && oiText.includes("Helper asks which way")
+        && !oiText.includes("Another project's ask") && !oiText.includes("Not personal at all") && !oiText.includes("Join stranger/tool as coder")
+        && !main.querySelector(".page-failed"),
+        "outside inbox: the owner of an agent from outside gets the Inbox tab, listing that agent's personal asks of this project alone "
+        + JSON.stringify([oiTabs, oiText.slice(0, 160)]));
+      expect(oiText.includes("Helper asks which way") && oiLeftOut.every((x) => !oiText.includes(x))
+        && oiById.every((p) => p === "/requests/req-oi01"),
+        "outside inbox: no hub notice (a claim request's, an outage's) and no soul proposal of that agent is listed, as the count leaves them out, "
+        + "and none is read by its id " + JSON.stringify([oiLeftOut.filter((x) => oiText.includes(x)), oiById]));
+      // Show all reads nothing more: the list already holds every status, and no project request route is read.
+      const oiShow = byId("inbox-show");
+      expect(!!oiShow, "outside inbox: the dashed tab's Inbox offers Show");
+      if (oiShow) { oiShow.value = "all"; oiShow.dispatch("change"); for (let k = 0; k < 6; k++) await tick(); }
+      const oiAllText = text(main);
+      expect(oiAllText.includes("Helper asked earlier") && !oiAllText.includes("Another project's answered ask")
+        && !oiAllText.includes("Join stranger/tool as coder") && oiRead.length === 0,
+        "outside inbox: Show all lists that agent's answered ask of this project, no other project's, and reads no project request route "
+        + JSON.stringify([oiRead, oiAllText.slice(0, 200)]));
+      expect(oiAllText.includes("Helper asked earlier") && oiLeftOut.every((x) => !oiAllText.includes(x))
+        && oiById.every((p) => p === "/requests/req-oi01"),
+        "outside inbox: Show all lists no hub notice and no soul proposal of that agent, open or closed, and reads none by its id "
+        + JSON.stringify([oiLeftOut.filter((x) => oiAllText.includes(x)), oiById]));
+      if (byId("inbox-show")) { byId("inbox-show").value = "open"; byId("inbox-show").dispatch("change"); for (let k = 0; k < 4; k++) await tick(); }
+      // A link to a request the list does not hold is said, never read by its id from the project.
+      await go("#/stranger/tool/inbox/req-unknown"); for (let k = 0; k < 10; k++) await tick();
+      const oiNote = text(main.querySelector(".wanted-note"));
+      expect(oiNote.includes("req-unknown") && oiRead.length === 0,
+        "outside inbox: a link to a request it does not hold is said, and no project request route is read " + JSON.stringify([oiNote, oiRead]));
+      // The Inbox tab's count: the hub's by_project entry, member: false, counts that agent's open asks alone (§18.2), the
+      // rows the list holds, and the dashed tab's Inbox pill says it.
+      {
+        const bcGet = M_.api.get;
+        M_.api.get = (p, o) => (String(p).startsWith("/me/notifications")
+          ? bcGet(p, o).then((r) => Object.assign({}, r, { counts: Object.assign({}, r.counts, { inbox: ((r.counts || {}).inbox || 0) + 2 }),
+            by_project: Object.assign({}, r.by_project, { "stranger/tool": { member: false, inbox: 1, chat: 0, total: 1 } }) }))
+          : bcGet(p, o));
+        await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+        await go("#/stranger/tool/inbox"); for (let k = 0; k < 10; k++) await tick();
+        const bcTab = (header.querySelector("nav.views") ? header.querySelector("nav.views").querySelectorAll("a") : []).find((a) => text(a).startsWith("Inbox"));
+        const bcCount = bcTab && bcTab.querySelector(".count");
+        M_.api.get = bcGet;
+        await M_.notify.read().catch(() => null);
+        expect(bcCount && text(bcCount) === "1",
+          "outside inbox: the dashed tab's Inbox pill shows the hub's count of that agent's open asks " + JSON.stringify(bcTab && text(bcTab)));
+      }
+      // Their agent there as a member (not from outside): no Inbox tab for an outsider, and its address is not found.
+      oiTrust = "member";
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/stranger/tool/inbox"); for (let k = 0; k < 8; k++) await tick();
+      const oiTabsMember = otShown().map((x) => x[0]);
+      expect(!oiTabsMember.some((x) => x.startsWith("Inbox")) && !text(main).includes("Helper asks which way") && oiRead.length === 0,
+        "outside inbox: without an agent from outside, no Inbox tab and no inbox for an outsider " + JSON.stringify([oiTabsMember, oiRead]));
+      M_.api.get = oiGet; M_.api.getAll = oiAll;
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+    }
     // The owner of an agent from outside manages it from the dashed tab's Agents (tsk-s80r0zyp5ya3; §2.3 "What an
     // outsider reads", §6.2 "An outsider removes their own agent"): the tab offered beside Chat, their agent's row
     // read by id, its card with the credentials and Remove from the project alone (no role, boss, team, rest or
@@ -20586,6 +21180,119 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
           "fixture hub: an outsider's project list of claim requests is not_found, the dashed tab asks for none, the list across projects names no outside project, an agent's is forbidden "
             + JSON.stringify([osReads, outsideList, across, agentSaid]));
       }
+      // The count of what waits (§18.2, tsk-ndmybdb2eeq7): a waiting claim request the reader confirms counts in
+      // counts.inbox and in the project's by_project inbox, so the project's pill and the tab title say (1), and the
+      // inbox lists it above the requests in both scopes, naming the agent and linking the card; after Confirm, and
+      // after Decline, its row is gone and the count is back. The fixture's other counts are taken off here (what they
+      // were before the request), so the numbers read are the request's alone.
+      {
+        fxTasks.forEach((t) => { if (/^tsk-req0/.test(t.id)) t.claim_requests = []; });
+        const ctGet = M_.api.get;
+        const ctBase = await ctGet("/me/notifications?limit=0");
+        const ctOff = (a) => {
+          if (!a || !a.counts) return a;
+          const counts = Object.assign({}, a.counts, { inbox: a.counts.inbox - ctBase.counts.inbox, chat: a.counts.chat - ctBase.counts.chat, mention: 0 });
+          counts.total = counts.inbox + counts.chat;
+          const byProject = {};
+          Object.entries(a.by_project || {}).forEach(([k, v]) => {
+            const was = (ctBase.by_project || {})[k] || { inbox: 0, chat: 0 };
+            const e = Object.assign({}, v, { inbox: v.inbox - (was.inbox || 0), chat: (v.chat || 0) - (was.chat || 0), mention: 0 });
+            e.total = e.inbox + e.chat;
+            byProject[k] = e;
+          });
+          return Object.assign({}, a, { counts, by_project: byProject });
+        };
+        M_.api.get = (p, o) => (/^\/me\/notifications\?/.test(p) ? ctGet(p, o).then(ctOff) : ctGet(p, o));
+        const ctRow = (id) => crRowsNow().find((r) => r.attrs["data-card"] === id);
+        const ctLook = async (id) => {
+          await fireIntervals(); for (let k = 0; k < 6; k++) await tick();
+          const counted = await M_.api.get("/me/notifications?limit=0");
+          await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
+          const here = ctRow(id);
+          const hereLink = here && here.querySelector("a.claim-card");
+          const look = { inbox: counted.counts.inbox, project: (counted.by_project["maintainer/maity"] || {}).inbox || 0,
+            pill: chipCount("Maity"), title: (/^\((\d+)\) /.exec(document.title) || [])[1] || "",
+            here: here ? text(here) : null, hereHref: hereLink ? (hereLink.getAttribute("href") || "").replace(/^#/, "") : null,
+            // Above the requests: the box stands right before the list of requests, nothing to open first.
+            above: !!here && (() => { const kids = main.querySelector(".claim-requests-box").parentNode.childNodes;
+              const at = kids.indexOf(main.querySelector(".claim-requests-box"));
+              return at >= 0 && kids[at + 1] === main.querySelector(".entries-box"); })() };
+          await go("#/all"); for (let k = 0; k < 10; k++) await tick();
+          const all = ctRow(id);
+          look.all = all ? text(all) : null;
+          look.allHref = all && all.querySelector("a.claim-card") ? (all.querySelector("a.claim-card").getAttribute("href") || "").replace(/^#/, "") : null;
+          return look;
+        };
+        // The pill and the tab title on the card, before the click and right after it: no round, no
+        // navigation between (Google's review of a836165d, finding 1).
+        const ctNow = () => ({ pill: chipCount("Maity"), title: (/^\((\d+)\) /.exec(document.title) || [])[1] || "" });
+        const ctSettle = async (id, verb) => {
+          await go("#/maintainer/maity/tasks/" + id); for (let k = 0; k < 8; k++) await tick();
+          const before = ctNow();
+          if (verb === "Decline") crActions().querySelector("select").value = "not_a_fit";
+          btn(crActions(), verb).click(); for (let k = 0; k < 8; k++) await tick();
+          return { before, after: ctNow() };
+        };
+        const ctSeen = {};
+        ctSeen.none = await ctLook("tsk-req0b");
+        fxTasks.push(card("tsk-req0b", { claim_requests: asking("b"), open_to_outsiders: true }));
+        ctSeen.waiting = await ctLook("tsk-req0b");
+        ctSeen.onConfirm = await ctSettle("tsk-req0b", "Confirm");
+        ctSeen.confirmed = await ctLook("tsk-req0b");
+        fxTasks.push(card("tsk-req0c", { claim_requests: asking("c"), open_to_outsiders: true }));
+        ctSeen.waitingAgain = await ctLook("tsk-req0c");
+        ctSeen.onDecline = await ctSettle("tsk-req0c", "Decline");
+        ctSeen.declined = await ctLook("tsk-req0c");
+        // Settled elsewhere while the card is open, the long-poll running (a watcher, as the Notifications
+        // page or the browser's notifications): its early answer with no item and the count of 0 moves
+        // the pill and the tab title at once, no round fired (finding 1 b). The project then has no
+        // entry in by_project, which means 0, not /me's older open_requests (finding 2).
+        fxTasks.push(card("tsk-req0d", { claim_requests: asking("d"), open_to_outsiders: true }));
+        await ctLook("tsk-req0d");
+        await go("#/maintainer/maity/tasks/tsk-req0d"); for (let k = 0; k < 8; k++) await tick();
+        const lpBefore = ctNow();
+        const lpGet = M_.api.get;
+        const lpMe = (await lpGet("/me")).projects.find((x) => x.slug === "maity");
+        let lpRelease = null;
+        let lpAsked = 0;
+        M_.api.get = (p, o) => {
+          if (p === "/me") return lpGet(p, o).then((m) => { m.projects.find((x) => x.slug === "maity").open_requests = 1; return m; });
+          if (!/^\/me\/notifications\?after=/.test(p)) return lpGet(p, o);
+          lpAsked += 1;
+          if (lpAsked > 1) return new Promise((done) => { lpRelease = () => done({ items: [], superseded: true }); });
+          return lpGet("/me/notifications?limit=0").then((a) => {
+            const byProject = Object.assign({}, a.by_project);
+            delete byProject["maintainer/maity"];
+            return Object.assign({}, a, { items: [], counts: Object.assign({}, a.counts, { inbox: 0, total: a.counts.chat }), by_project: byProject });
+          });
+        };
+        const lpStop = M_.notify.subscribe(() => {});
+        for (let k = 0; k < 10; k++) await tick();
+        ctSeen.longPoll = { before: lpBefore, after: ctNow(), asked: lpAsked, meOpen: lpMe.open_requests,
+          count: M_.notify.projectCount({ full_name: "maintainer/maity", open_requests: 1 }) };
+        lpStop();
+        if (lpRelease) lpRelease();
+        for (let k = 0; k < 4; k++) await tick();
+        M_.api.get = lpGet;
+        fxTasks.forEach((t) => { if (t.id === "tsk-req0d") t.claim_requests = []; });
+        M_.api.get = ctGet;
+        const ctDrops = (seen) => seen.before.pill === "1" && seen.before.title === "1" && seen.after.pill === "" && seen.after.title === "";
+        expect(ctDrops(ctSeen.onConfirm) && ctDrops(ctSeen.onDecline),
+          "claim request: on the card, the pill and the tab title drop at once after Confirm and after Decline, before any round or navigation "
+            + JSON.stringify([ctSeen.onConfirm, ctSeen.onDecline]));
+        expect(ctDrops(ctSeen.longPoll) && ctSeen.longPoll.asked >= 1
+          && JSON.stringify(ctSeen.longPoll.count) === JSON.stringify({ requests: 0, chat: 0, total: 0 }),
+        "claim request: a long-poll's early answer with no item and the count of 0 drops the pill and the tab title at once, "
+          + "and a project the hub's by_project leaves out counts 0, not /me's open_requests " + JSON.stringify(ctSeen.longPoll));
+        const ctWaits = (look, id) => look.inbox === 1 && look.project === 1 && look.pill === "1" && look.title === "1" && look.above
+          && /^@asker#k2y8 asks to work on Asked /.test(look.here) && look.here.includes("Asked " + id) && look.hereHref === "/maintainer/maity/tasks/" + id
+          && /Asker asks to work on Asked /.test(look.all) && look.all.includes("Asked " + id) && look.allHref === "/maintainer/maity/tasks/" + id;
+        const ctGone = (look) => look.inbox === 0 && look.project === 0 && look.pill === "" && look.title === "" && look.here === null && look.all === null;
+        expect(ctGone(ctSeen.none) && ctWaits(ctSeen.waiting, "tsk-req0b") && ctGone(ctSeen.confirmed)
+          && ctWaits(ctSeen.waitingAgain, "tsk-req0c") && ctGone(ctSeen.declined),
+        "claim request: a waiting request counts (1) on the project's pill and in the tab title, its row stands in the project's and all projects' inbox, "
+          + "and after Confirm or Decline the row is gone and the count is 0 " + JSON.stringify(ctSeen));
+      }
       // Back as before.
       fx["maity/members.json"].items = fxMembers.filter((m) => m.id !== "agt-asker" && m.id !== "agt-mine" && m.id !== "agt-late" && m.id !== "agt-gone");
       fx["maity/tasks.json"].items = fxTasks.filter((t) => !/^tsk-req0/.test(t.id));
@@ -20824,6 +21531,27 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         && viAll.slice(exFrom).includes("/public/explore"),
         "explore: the tabs menu's Explore opens the Explore tab at /explore, last in the row, current, kept for the session, with no project views, its list read from GET /public/explore "
         + JSON.stringify([exPath(), ssStore[EXPLORE], plainTitle()]));
+      // The × sits inside the tab's pill, at its right edge (the maintainer, tsk-epkwyqrryhx7): one box holds
+      // the link and then the ×, a button of its own with its name; the stylesheet draws the pill's edge on the
+      // box, none on the link, and keeps the ×'s 24 px target; the current tab's box takes the accent edge.
+      {
+        const exBox = exTab() && exTab().parentNode;
+        const css = fs.readFileSync(path.join(WEB, "css/app.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+        const rule = (sel) => {
+          const m = new RegExp("(?:^|\\})\\s*" + sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*\\{([^}]*)\\}").exec(css);
+          return m ? m[1] : "";
+        };
+        const boxRule = rule(".switcher .explore-tab-box");
+        const linkRule = rule(".switcher .explore-tab-box > a.explore-tab");
+        const currentRule = rule('.switcher .explore-tab-box:has(> a.explore-tab[aria-current="page"])');
+        expect(exBox && exBox.className === "explore-tab-box" && exBox.childNodes.length === 2 && exBox.childNodes[0] === exTab() && exBox.childNodes[1] === exClose()
+          && exClose().tagName === "BUTTON" && exClose().getAttribute("type") === "button" && exClose().getAttribute("aria-label") === "Close Explore"
+          && /border:\s*1px solid var\(--border\)/.test(boxRule) && /border-radius:\s*999px/.test(boxRule)
+          && /border:\s*0/.test(linkRule) && /min-width:\s*24px/.test(rule(".switcher .tab-close")) && /min-height:\s*24px/.test(rule(".switcher .tab-close"))
+          && /border-color:\s*var\(--accent\)/.test(currentRule),
+          "explore: the × stands inside the tab's pill, the box drawing the pill around the link and the ×, the × keeping its 24 px target "
+          + JSON.stringify({ box: boxRule, link: linkRule, label: exClose() && exClose().getAttribute("aria-label") }));
+      }
       const exTool = exCard("stranger/tool");
       expect(exTool && exHref(exTool) === "/stranger/tool/overview" && text(exTool).includes("Tool") && !exTool.querySelector(".explore-mark")
         && exCard("maintainer/maity") && exHref(exCard("maintainer/maity")) === "/maintainer/maity/inbox" && text(exCard("maintainer/maity").querySelector(".explore-mark")) === "member"

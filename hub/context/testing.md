@@ -630,3 +630,240 @@ time.
   alternative): the first sweep starts as the client enters its lifespan, before
   a test can stop it, so a sweep already under way still lands; and every client
   of the file (the world's and a test's own) would need the stop.
+
+## Between tests, the reset waits for a running maintenance-frame read
+
+**Id:** 39129f79-aad9-44cb-914f-55a7f2058ef3
+**Type:** decision
+**Type:** incident
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-cpyqh9c2p9cs (`test_a_failing_frame_read_is_tried_again_only_after_a_rest` failed on MariaDB 11.4 on pull request #2357, run 46821921661, job 143257604562, 2026-12-02) and its deterministic reproduction in one process on SQLite; `_fresh_process_state` in `hub/tests/conftest.py`; card tsk-a9cds5kynax6 (review A3120 of #2362, P3 1 and 2: the join in teardown too, a helper and single-test regression tests; plan accepted by the lead, 2026-12-02), `settle_frame_reads` in `hub/tests/conftest.py` and its tests in `hub/tests/test_maintenance.py`; review A3145 of #2375 (P2 1: the teardown ran after monkeypatch's undo; P2 2: a lingering read skipped the resets; P3 1: tests of the order and of the shared deadline) and `pytest --setup-plan` on pytest 9.1.1, 2026-12-02; review A3144 of #2375 (P2: the deadline test counts on a clock of its own and covers a used-up deadline; P3: a read that ends within the wait is accepted, only one still alive after it fails), 2026-12-02
+**Revisit when:** the 503 page's frame stops being read in a thread of its own, `maintenance.forget_frame` stops being the tests' only reset of the frame, the read's thread is renamed, `settle_frame_reads` is no longer called in both setup and teardown of `_fresh_process_state`, or `_fresh_process_state` stops asking for `monkeypatch`
+**See:** maintenance.md#the-hubs-503-page-stands-in-the-frame-where-it-can-and-stays-the-small-page-where-it-cannot — 60989914-5970-4892-a84a-7da016e73402 — as of 2026-12-02
+**See:** maintenance.md#tests-hold-the-window-caches-clock-still — 09a4b0f6-6185-4765-bb6d-ea0280d2cc78 — as of 2026-12-02
+
+A test that renders the 503 page during a window, with no frame kept, calls
+`maintenance.cached_frame`, which starts the real `frame_of` read in a daemon
+thread named `maintenance-frame`, and nothing waits for it. `_fresh_process_state`
+calls `maintenance.forget_frame()` before every test, but a read still running
+then wrote its frame, or its failure, after that reset, into the next test. In
+`test_a_failing_frame_read_is_tried_again_only_after_a_rest` a leaked frame was
+younger than `FRAME_MAX_SECONDS` on the still clock, so `cached_frame` returned a
+`FrameInputs` where the test expects `None` (a failed read keeps the last frame by
+design); a leaked failure would make the test rest and read nothing. On MariaDB
+the read runs several queries over the network and often outlives its test; on
+SQLite it reads a local file and is nearly always done first, so only the timing
+is MariaDB's. The fixture now calls `settle_frame_reads()` (`hub/tests/conftest.py`)
+twice. The helper joins every live `maintenance-frame` thread against one deadline
+shared by all of them (15 s by default, not 15 s per thread) and raises
+`LingeringFrameRead`, named after `LeakedConnection`, for a read still alive after
+it. The first call is in setup, right before `forget_frame()`: a late read lands
+before the reset, never after it. The second is first thing after the `yield`, so
+a read a test's 503 page started is waited for in that test's teardown, up to the
+15 s. A read that ends within that wait, with its frame or its failure, is
+accepted and lands in the test that started it; only a read still alive after the
+wait raises, and fails that test, not the next one (review A3144). The setup call
+remains the backstop for a read started outside a test's function scope. With no
+read running the cost is one `threading.enumerate()` per call, two per test.
+
+The teardown call relies on the fixture order, and `_fresh_process_state` asks for
+`monkeypatch` as a parameter to fix it: monkeypatch is then set up before it and
+undone after its teardown, so a test's patched `frame_of` is still in place while
+the teardown waits. The first version argued from definition order, with
+`monkeypatch` brought in early by `_no_background_mail`; that was wrong (review
+A3145). pytest 9.1.1 sets up independent autouse fixtures of one scope by name,
+so `_fresh_process_state` came first, before `monkeypatch`, and its teardown ran
+after monkeypatch's undo, with `frame_of` already restored; `pytest --setup-plan`
+shows both orders. The stand-still `maintenance.monotonic` is set through the same
+monkeypatch, so a test that patches `monotonic` itself is undone to the process
+clock, not to the still one. The wait is in a `try` whose `finally` resets
+`clock` and `longpoll.stopping`: a read that does not end fails the leaking test's
+teardown, and the next test still starts with the real clock and `stopping`
+clear. On a worker's last test the wait also comes before the session-scoped
+`_leave_the_server_database_empty`. The test's own fixtures
+(`client`, `make_client`, `engine`) are torn down before ours, so a read can still
+meet a disposed engine or a downgraded schema; that read fails, logs a warning and
+ends inside the wait, so nothing leaks. A read stuck for more than 15 s is charged
+twice: the leaking test's teardown fails, and the setup call fails the next test
+after another 15 s, about 30 s and two red tests for a real hang.
+
+The reproduction: a temporary test before the target whose patched `frame_of`
+returns once the next test's setup has set its still clock, or at the latest
+after its own deadline of 3 s from the read's start. On main the setup resets the
+frame and then sets the clock, so the read returns after `forget_frame()`, its
+frame leaks, and the target fails every run. With the join, setup cannot reach
+the clock assignment while it is joining, so the deadline releases the read: the
+setup waits about 3 s in the join, the frame lands before the reset, and the pair
+passes. A read that never ends fails setup with `LingeringFrameRead` after 15 s
+instead of leaking. That two-test reproduction is not kept in the suite, since it
+depends on the order of two tests, which xdist does not keep. What is kept are
+single-test regression tests in `hub/tests/test_maintenance.py`: each starts a
+real background read through `cached_frame` with a patched `frame_of` held on an
+event, asserts that a thread named `maintenance-frame` runs (so a renamed thread,
+which the helper would silently skip, fails them), and then plays the reset
+between tests (`settle_frame_reads`, `forget_frame()`) and waits for the read. A
+late success and a late failure leave no frame and no rest behind; a stuck read
+makes `settle_frame_reads(0.2)` raise. Two more start a thread under the read's
+name whose `join` records when it is called and with which timeout. One shows the
+second of two reads gets what is left of one deadline, not a deadline of its own,
+and exactly zero once the first used it all up, with `LingeringFrameRead` naming
+the second read. Its deadline counts on a clock the test passes to
+`settle_frame_reads` (`monotonic=`) and that only the first join moves, so the
+timeouts are asserted exactly; the first version compared wall-clock times within
+50 ms and failed on a slow runner whose first join returned after the deadline,
+correctly giving the second zero (review A3144). The threads, their order and
+their cleanup stay real. The other leaves its thread for the fixture's teardown, whose `join` fails the
+test if the test's patched `frame_of` is gone by then. Each test starts and ends
+its own thread, so they hold under xdist in any order. Counter-checks: without
+the helper call in that reset, the late success fails with the frame kept and the
+late failure with `_frame_failed` set, both landed after the reset; without the
+`monkeypatch` parameter the order test errors in teardown; without the `finally`,
+a probe whose teardown raises `LingeringFrameRead` leaves its clock to the next
+test; a timeout per thread fails both deadline cases and a missing clamp at zero
+the used-up one, while a 0.2 s or 2.5 s pause before the first read ends changes
+neither.
+
+The MariaDB failure on run 46821921661 is consistent with this mechanism; that
+job did not capture the order of the threads, so a read outliving the test before
+it is an inference, not a proven cause.
+
+**Reason:** maintenance.py has no bug: in production nothing calls
+`forget_frame()`, and a read that finishes late is meant to keep its frame. The
+leak exists only because the tests reset the module between tests, so the reset
+is where it is closed, for every test, in any order, on any database.
+
+**Rejected alternatives:**
+- Running frame reads in place in every test (an autouse patch of `_in_background`,
+  as `_no_background_ktw_reads` does for the Keep the Why reads): every 503 test would
+  wait for the read, the tests would no longer use the thread that keeps the page from
+  waiting for the database, and `test_the_503_page_never_waits_for_the_frames_read`
+  needs the real thread anyway.
+- A generation counter in `forget_frame` and `refresh_frame`, so that a stale read
+  drops its result: a change to the hub for the tests' sake, with no production bug
+  behind it.
+- Clearing the frame again inside the test: the thread can still finish after that.
+- Waiting only in setup (as first built in #2362): a late result was caught, but
+  failed or delayed the next test, which did not start the read (review A3120).
+- Remembering threads already reported, so a hang fails only one test: more state
+  in the fixture for a case that should not happen; the double charge is accepted.
+- Waiting for the read in the `engine` fixture's teardown, so it never meets a
+  disposed engine: not done; such a read fails, logs and ends inside our wait.
+
+## A test that reads the read count holds the clock, so no minute ends between its reads
+
+**Id:** 605900d8-f511-4624-b0ca-6bd9244f0741
+**Type:** decision
+**Type:** incident
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-98pxf1nwdmt6 (`test_a_read_of_a_project_the_instance_is_not_attached_to_counts` saw `2 == 3` on pull request #2372, job 143545347983) and its deterministic reproduction; `read_limits.ReadCounter.take`; `World.hold` and `test_the_read_counts_hold_when_a_minute_ends_between_two_reads` in `hub/tests/test_instance_projects_auth.py`
+**Revisit when:** the read count stops being kept in fixed windows of `clock.now()`, or `_reads` reads more than the current window
+**See:** serving.md#a-signed-in-credentials-reads-have-a-limit-per-minute-and-a-project-may-cap-open-claims-per-member-both-settings — aaf47866-499a-46f5-be4c-51319a781dd9 — as of 2026-12-02
+
+The read count (aaf47866) keeps two numbers per credential, the reads of the current
+one-minute window of the clock and of the one before; windows start at whole minutes of
+`clock.now()`. The read-limit tests of `test_instance_projects_auth` ran on the wall clock
+and read only `current` (`_reads`). When a minute ended between two reads, the next read
+moved the earlier count to `previous` and started `current` at 1, so three counted reads
+showed as 2. With the clock 1 ms before an edge and moved 10 ms after each call, the test
+fails every run with the same `assert 2 == 3` (and `test_a_read_counts_once` with
+`1 == 2`); that is the kept regression test, which runs the four tests that way. Each of
+them now calls `World.hold()` first, which stops the clock at the world's `start`.
+
+The hub drops no read at an edge: `take` weighs `previous` by the part of the window still
+overlapping, which just after an edge is nearly all of it, so the read across the edge counts
+against the limit as before (`test_the_window_slides_across_its_edges_and_the_count_recovers`
+in `test_read_limits` holds that). Only the test's view of the count was wrong.
+
+**Reason:** a held clock gives every read the same window, so `current` is the whole count
+and the assertions stay exact; the calls these tests make do not need time to move.
+
+**Rejected alternatives:**
+- `_reads` returning `current + previous`: a count left from a window before would pass for
+  this test's reads, so the assertion would say less.
+- Pinning the clock to the start of the next window, as `test_forge_links` does: also exact,
+  but it moves the clock up to a minute past the world's leases and presence for no gain.
+
+## The Keep the Why deadline test proves the request waited for no read, not a tight wall clock
+
+**Id:** 0c3cc746-ddfd-4617-aa75-7a5f42639786
+**Type:** decision
+**Type:** incident
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-b5fwfaanaxzn (`test_a_slow_family_ends_at_the_deadline` failed on PostgreSQL on pull request #2385, run 47070001278, job 144127119226: the GET took 1.6127 s against `< 1.5`, deadline 0.3 s, fake reads 2.0 s); `ktw._read_exports` and `ktw.Cache._read`; implementation session, 2026-12-03 (local runs and two mutations of `_read_exports`); review A3168 on #2388 (the shared export deadline moved 1.3 s later still passed the loose bound), and the fix round's four mutations of `_read_exports`, 2026-12-03; review A3169 on #2388 (a budget computed once before the loop still passed, since a wait's end was never noted), and the second fix round's six mutations, 2026-12-03; review A3168's closure on #2388 (the exactness claim exceeded the evidence; a bounded join did not show a reader ended), and the third fix round's teardown control, 2026-12-03
+**Revisit when:** `_read_exports` stops reading the exports on threads of its own or stops waiting on `future.result(timeout=…)`, the family deadline starts to cover the whole request, or the test's `Fake.hold` is replaced
+
+`test_a_slow_family_ends_at_the_deadline` timed the whole `owner.get()` and
+required it below 1.5 s, with each export read sleeping 2.0 s and
+`FAMILY_DEADLINE` at 0.3 s. The deadline does not end late in the hub: it is
+set once in `Cache._read`, before the reader is bound and the configs are
+walked, so that work uses it up rather than extending it; every export future
+is waited on against that one deadline, not a full timeout each; and the pool
+is shut down with `wait=False`, so no thread is joined. What the deadline does
+not cover is the rest of the request: the test client round trip, the session
+and access lookups in the database before the family read starts, the checks
+after it, and building the JSON. Locally that is about 0.1 to
+0.4 s; on the loaded PostgreSQL runner it was about 1.3 s, which left nothing
+of the 1.2 s margin. That reading is inferred from the code and local
+timings; the CI job's log was not examined for an unusual stall.
+
+The test now holds every export read on a `threading.Event` (`Fake.hold`, at
+most 60 s) that the `fake` fixture releases in teardown, waiting until no
+read is left in the fake and the `maity-ktw-read` threads have ended, so the
+parse and keep after a read do not run into the next test; a reader still
+alive after those 10 s fails the teardown, naming it, since a bounded join
+alone does not show that the thread ended. It asserts that no
+read had returned when the answer came (`fake.finished == 0`), that every
+member read is `timeout`, and that the whole request took less than
+`FAMILY_DEADLINE + 10 s`, far below the 60 s the reads are held.
+
+That loose bound alone let the shared export deadline move 1.3 s later, the
+size of the CI overrun, and stay green. So the test also checks the budget
+each wait is given, apart from the wall clock: `ktw.now` is wrapped to note
+each thread's latest reading, `ktw.walk` to note the deadline it is handed
+and the reading as it begins, and `ktw.ThreadPoolExecutor` to hand out
+futures whose `result(timeout=…)` notes the timeout and the thread's latest
+reading, and takes a fresh reading of the same monotonic clock when the wait
+ends, returned or timed out. The deadline may be at most `FAMILY_DEADLINE`
+past the walk's start, and every timeout at most the deadline minus the
+latest reading before that wait began (1e-9 s for float rounding); all waits
+are checked in one assertion, so a failure shows each one. Both compare
+readings of one clock rather than elapsed wall time against a margin.
+Without the reading at a wait's end, a later wait whose timeout was not read
+off `ktw.now` was compared against the reading from before the first wait
+blocked: a budget computed once before the loop gave every future the
+full 0.3 s, so the four waited one after another, and stayed green.
+
+Counter-checks, each made temporarily in `_read_exports` with a 0.3 s
+deadline: a budget computed once before the loop fails with a 0.2989 s
+timeout against 0.0 s left; a fresh `FAMILY_DEADLINE` per future fails with
+0.3 s against 0.0 s on the second to fourth wait, with or without calling
+`ktw.now`; the deadline moved 1.3 s later fails with a 1.599 s timeout
+against 0.299 s left; `pool.shutdown(wait=True, …)` fails with
+`assert 4 == 0` after the reads' 60 s; 11 s added to each timeout fails the
+time bound with 44 s; one read made to sleep 3 s past its release, with the
+teardown budget lowered to 1 s, fails the teardown naming `maity-ktw-read_2`.
+
+**Reason:** what the test means is that the request does not wait for slow
+reads past the one family deadline. Whether a read had returned does not
+depend on runner load. The budget checks compare readings of one monotonic
+clock, with 1e-9 s slack for rounding: they bound each wait by what was left
+at the latest reading the test saw on that thread, the end of the previous
+wait included, not at the instant the wait began. The loose bound still
+catches a request that ends late by seconds for any other reason.
+
+**Rejected alternatives:**
+- Raising the 1.5 s bound against the 2.0 s sleep: the margin stays a guess
+  about runner load, and a bound close to the sleep no longer tells a waiting
+  request from a slow one.
+- Timing only `_read_exports`, or a fake clock for `ktw.now`: the futures wait
+  on real time, so a fake clock would not move them, and timing one function
+  still measures wall clock under load and misses work added outside it. The
+  budget check reads the real clock and only notes its readings.
+- A tighter whole-request bound to catch a deadline 1.3 s late: that is the
+  bound that failed on the loaded runner.
+- Changing the hub so the deadline covers the whole request: there is no
+  hub bug behind the failure, and the database work before the family read is
+  not the family's to bound.
