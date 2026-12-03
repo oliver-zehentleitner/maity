@@ -744,6 +744,9 @@ class OverlapTest(unittest.TestCase):
                 )
                 self.assertEqual(got.returncode, 2, got.stdout)
                 self.assertIn(message, got.stderr)
+                if message == "lists no pull request":
+                    # The case this costs is named: a repository with none open.
+                    self.assertIn("if none is open, there is nothing to check against", got.stderr)
                 self.assertEqual(got.stdout, "")
 
     def test_a_saved_list_of_another_shape_stops_the_check(self) -> None:

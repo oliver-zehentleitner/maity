@@ -84,7 +84,7 @@ In a runner's placed session gh does not run. Save what `maity gh pr list` print
 to a file in your clone with your editor tool, then run
 `tools/overlap.sh --prs-file <file>`; the lines and exit codes are the same. An
 empty file stops the check (exit 2), because `maity gh pr list` prints nothing
-when it fails.
+when it fails, too; if no pull request is open, there is nothing to check.
 
 ## The coverage check before a MERGE-READY
 

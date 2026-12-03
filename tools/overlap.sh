@@ -183,7 +183,7 @@ if [ -n "$prs_file" ]; then
   [ -f "$prs_file" ] && [ -r "$prs_file" ] || die "cannot read the list of open pull requests $prs_file"
   prs=$(<"$prs_file") || die "reading the list of open pull requests $prs_file failed"
   [ -n "${prs//[[:space:]]/}" ] \
-    || die "$prs_file lists no pull request; \`maity gh pr list\` prints nothing when it fails, so an empty list is not read as none open"
+    || die "$prs_file lists no pull request; \`maity gh pr list\` prints nothing both when it fails and when no pull request is open, so an empty list stops the check; if none is open, there is nothing to check against"
   check_prs
 else
   # The open pull requests of origin's repository, over REST: `gh pr list` asks GitHub's GraphQL
