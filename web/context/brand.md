@@ -115,7 +115,11 @@ stored public page in its frame, both maintenance pages) link
 dashboard's file (`hub/tests/test_tab_icon.py` compares them), through
 `render.icon_link()`. A stored public page's bytes hold no icon: the
 frame or the app shell adds it when the page is served, so the public
-pages' `FORMAT` did not change.
+pages' `FORMAT` did not change. The join host's own small page (live and
+dead link, `routes/joins.py` `_html`) links the same address, and the join
+host answers that one path itself in `join_host.route`, from the
+package's bytes with the landing files' cache headers
+(`landing_files.answer`); every other path there keeps its redirect.
 
 **Reason:** the tab is where a person finds Maity among their other
 tabs; an icon that changes with the project open made it look like a
@@ -128,4 +132,10 @@ directory (a hub may run without one), hence the copy in its own
 (`setFavicon`, from the project-logo change 9be634f1), with the browser's
 default where the project had none: what the owner asked to end. The
 icon in the stored page's own bytes: a new `FORMAT` and a re-render of
-every stored page for a link the frame carries anyway.
+every stored page for a link the frame carries anyway. On the join host
+(Codex review of #2393): an absolute link to the public host's file, which
+its policy (`default-src 'self'`) would have to name the public origin for,
+and which sends a cross-origin request, possibly with the public host's
+cookies, from a page whose address holds a token; an inline `data:` SVG,
+which needs `img-src data:` on a page that renders Markdown, the source
+the landing pages' policy keeps `data:` out for (hub/context/landing.md).

@@ -10,9 +10,10 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine
 
-from maity_hub import frame, landing_files, maintenance, render
+from maity_hub import frame, join_host, landing_files, maintenance, render
 from tests import flow
 from tests.conftest import ClientFactory
+from tests.test_join_host import create, join_client, token_of
 from tests.test_site_chrome import IMPRINT, LEGAL, publish
 
 WEB_ICON = Path(__file__).resolve().parents[2] / "web" / "brand" / "favicon.svg"
@@ -66,6 +67,36 @@ def test_a_stored_page_holds_no_icon_and_the_frame_puts_maitys_around_it(
     served = render.stored_in_frame(stored, inputs=inputs, lang=None, accept_language=None)
     assert served is not None
     assert icons(served) == [landing_files.url("brand/favicon.svg")]
+
+
+def test_the_join_hosts_live_and_dead_pages_link_maitys_icon_and_it_answers_there(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    # The join host's own small page (§1.1) links the same versioned address, and the join host
+    # answers that one path itself, from the package's bytes, as the public host does.
+    owner = flow.human(make_client, migrated)
+    flow.project(owner)
+    created = create(owner)
+    address = landing_files.url("brand/favicon.svg")
+    assert address is not None
+    client = join_client(make_client)
+    live = client.get(f"/{token_of(created)}", headers={"Accept": "text/html"})
+    assert live.status_code == 200 and icons(live.text) == [address]
+    owner.delete(f"/projects/{owner.handle}/maity/joins/{created['id']}")
+    dead = client.get(f"/{token_of(created)}", headers={"Accept": "text/html"})
+    assert dead.status_code == 404 and icons(dead.text) == [address]
+    assert live.headers["Referrer-Policy"] == dead.headers["Referrer-Policy"] == "no-referrer"
+    icon = client.get(address)
+    assert icon.status_code == 200 and icon.headers["content-type"].startswith("image/svg+xml")
+    assert icon.headers["cache-control"] == landing_files.IMMUTABLE
+    assert icon.content == make_client().get(address).content
+    assert "set-cookie" not in icon.headers
+    stale = client.get(join_host.ICON_PATH)  # no version: the file with no-cache
+    assert stale.status_code == 200 and stale.headers["cache-control"] == "no-cache"
+    assert client.head(address).status_code == 200
+    # Nothing else under the landing files is served there: the start-page redirect as before.
+    other = client.get(landing_files.url("landing.css") or "/x", follow_redirects=False)
+    assert other.status_code == 302
 
 
 def test_both_maintenance_pages_link_maitys_icon(migrated: Engine) -> None:

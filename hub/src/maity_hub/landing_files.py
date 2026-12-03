@@ -128,10 +128,19 @@ def svg(name: str) -> str:
 
 @router.api_route(PREFIX + "{name:path}", methods=["GET", "HEAD"], include_in_schema=False)
 def serve(name: str, request: Request) -> Response:
+    found = answer(name, request.query_params.get("v"), request.headers.get("if-none-match", ""))
+    if found is None:
+        raise not_found()
+    return found
+
+
+def answer(name: str, version: str | None, if_none_match: str) -> Response | None:
+    """One file's answer, None when the hub has none of that name: `immutable` when `version` is
+    the file's digest, else `no-cache`. Also the join host's one file (`join_host.ICON_PATH`)."""
     asset = _assets().get(name)
     if asset is None:
-        raise not_found()
-    current = request.query_params.get("v") == asset.digest
+        return None
+    current = version == asset.digest
     etag = f'"{asset.digest}"'
     headers = {
         "Cache-Control": IMMUTABLE if current else "no-cache",
@@ -139,10 +148,7 @@ def serve(name: str, request: Request) -> Response:
         "X-Content-Type-Options": "nosniff",
     }
     # A revalidation of a file that has not changed costs no body (a stale link's `no-cache`).
-    sent = {
-        tag.strip().removeprefix("W/")
-        for tag in request.headers.get("if-none-match", "").split(",")
-    }
+    sent = {tag.strip().removeprefix("W/") for tag in if_none_match.split(",")}
     if etag in sent or "*" in sent:
         return Response(status_code=304, headers=headers)
     return Response(asset.body, media_type=asset.kind, headers=headers)

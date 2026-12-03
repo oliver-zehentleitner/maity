@@ -62,7 +62,9 @@ called from the middleware after the body cap and the credential filter:
 `GET`/`POST /{token}` get their path rewritten to the public join page and
 exchange (`/join/{token}`, `/api/v1/join/{token}`), with `Cookie` and
 `Authorization` dropped; anything else is answered there (`302` or
-`not_found`) and never reaches a route.
+`not_found`) and never reaches a route. Since 2026-12-03 that includes the
+one file the join host serves, Maity's tab icon (`ICON_PATH`), answered
+from the package's bytes (web/context/brand.md 3ba6991f-2252-45b5-b232-77bf5ea3e791).
 
 **Reason:** the join on the join host must be exactly the public join, the
 same code, rate limit, transport rule and answer; a rewrite reuses all of
