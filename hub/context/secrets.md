@@ -46,6 +46,11 @@ stored SMTP password. A value the new key opens is skipped, so a second run rese
 - **A lock row deleted under a live lock:** `rekey` deletes each row at most once per run,
   and `addresses.take_lock` makes a row deleted between its insert and its lock again once,
   so a request that meets the deletion still locks.
+- **Memory, a known limit:** the check before the first write keeps every scanned row with
+  its plaintext until the run ends; only the writes are batched. The values are small (a
+  verifier is 32 bytes, a TOTP secret 20), so the lead left paging the two passes to a card
+  of its own (tsk-5vh7k71e1gfw, review A3156) rather than reworking the write path in the
+  pull request that brought the command.
 - **No secret in output:** keys are named by `secretbox.key_id`, the first 6 bytes of HKDF of
   the key under its own purpose, public. The startup log of a pod in a rotation names both.
 - **A TOTP check at the instant of its reseal:** the check consumes a code only while the
