@@ -69,6 +69,25 @@ def test_runners_stays_reserved_as_a_slug_but_is_no_view() -> None:
     assert not paths.never_a_page("/someone/project/settings/runners")
 
 
+def test_the_words_that_own_the_second_segment_are_the_ones_never_a_page_reads_there() -> None:
+    """`SECOND_SEGMENT_WORDS` is exactly the reserved slugs for which the shell reads
+    `/<owner>/<word>…` otherwise than an ordinary project's address, so that a word given a page
+    at the second segment later cannot slip past `reserved_holders` (§16.11, "When the list
+    grows"). Every other reserved slug answers as a free slug does at every depth."""
+    from maity_hub import namespace
+
+    reserved = namespace.ROUTE_WORDS | paths.PROJECT_VIEWS
+    tails = ["", *sorted(paths.PROJECT_VIEWS), "no-view", "why/a/b/c/d/e/f", "board/x/y/z/w"]
+
+    def reading(slug: str) -> list[bool]:
+        return [paths.never_a_page(f"/someone/{slug}/{tail}".rstrip("/")) for tail in tails]
+
+    free = reading("widget")
+    assert "widget" not in reserved
+    special = {word for word in reserved if reading(word) != free}
+    assert special == paths.SECOND_SEGMENT_WORDS
+
+
 def test_the_hub_paths_are_the_contracts() -> None:
     section = _section()
     table = section[section.index("**Hub paths.**") : section.index("The join host is unchanged")]

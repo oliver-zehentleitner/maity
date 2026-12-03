@@ -207,28 +207,23 @@ def test_a_reserved_first_segment_is_no_handle(migrated: Engine, handle: str) ->
         assert check_names(conn, handle, "Someone").get("handle") in ("reserved", "invalid")
 
 
-@pytest.mark.parametrize(
-    ("word", "dashboard"),
-    [("outsiders", 200), ("claim-requests", 200), ("agents", 404)],
-)
+@pytest.mark.parametrize("word", ["outsiders", "claim-requests"])
 def test_a_project_renamed_away_from_a_reserved_word_passes_migrate_and_its_alias_still_resolves(
     owner: flow.Human,
     migrated: Engine,
     database_url: str,
     monkeypatch: pytest.MonkeyPatch,
     word: str,
-    dashboard: int,
 ) -> None:
     """A project that held a word a later release reserved (§16.11) renames away from it; the
-    rename keeps the old slug as an alias (§6.25, "Aliases"). That alias stops no migrate and
-    still leads to its project in the API: the word is a third segment in every API route, so
-    nothing answers `/projects/maintainer/<word>` in its place, and no project can take the word.
-    The dashboard differs for `agents` alone: `/maintainer/agents` names nothing (`404` with the
-    shell, §16.11), so the old dashboard address of a project once named `agents` never reaches
-    it, while for the API words the shell answers `200` and the dashboard leads on."""
+    rename keeps the old slug as an alias (§6.25, "Aliases"). An alias that holds a word that is
+    a third segment only stops no migrate and still leads to its project: nothing answers
+    `/projects/maintainer/<word>` or `/maintainer/<word>` in its place, and no project can take
+    the word. (A word that owns the second segment, `agents`, is the next test.)"""
     from maity_hub import cli
 
     assert word in namespace.ROUTE_WORDS | hub_paths.PROJECT_VIEWS
+    assert word not in hub_paths.SECOND_SEGMENT_WORDS
     project_id = factory.project(migrated, word)  # inserted as before the word was reserved
     factory.membership(migrated, project_id, "owner", human_id=owner.id)
     with migrated.connect() as conn:
@@ -245,14 +240,15 @@ def test_a_project_renamed_away_from_a_reserved_word_passes_migrate_and_its_alia
     old = owner.get(f"/projects/maintainer/{word}")
     assert old.status_code == 200, old.text
     assert (old.json()["id"], old.json()["full_name"]) == (project_id, "maintainer/renamed")
-    via_alias = owner.get(f"/projects/maintainer/{word}/outsiders")
-    current = owner.get("/projects/maintainer/renamed/outsiders")
-    assert via_alias.status_code == current.status_code == 200, via_alias.text
-    assert via_alias.json() == current.json()
+    for route in ("outsiders", "claim-requests"):  # the word as the alias and as the route
+        via_alias = owner.get(f"/projects/maintainer/{word}/{route}")
+        current = owner.get(f"/projects/maintainer/renamed/{route}")
+        assert via_alias.status_code == current.status_code == 200, via_alias.text
+        assert via_alias.json() == current.json()
 
     page = owner.client.get(f"/maintainer/{word}", follow_redirects=False)
-    assert page.status_code == dashboard and "location" not in page.headers
-    assert "<title>dashboard</title>" in page.text  # the shell either way, never a redirect
+    assert page.status_code == 200 and "location" not in page.headers
+    assert "<title>dashboard</title>" in page.text  # the shell, which leads on to the current name
     assert owner.client.get("/maintainer/renamed", follow_redirects=False).status_code == 200
 
     created = owner.post("/projects", {"slug": word, "name": "Again"})
@@ -261,6 +257,47 @@ def test_a_project_renamed_away_from_a_reserved_word_passes_migrate_and_its_alia
     back = owner.patch("/projects/maintainer/renamed", {"slug": word})
     assert back.status_code == 400
     assert back.json()["error"]["details"]["fields"] == {"slug": "reserved"}
+
+
+def test_an_alias_that_holds_agents_still_stops_migrate_and_is_named_with_its_remedy(
+    owner: flow.Human,
+    migrated: Engine,
+    database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`agents` owns the second segment (§16.11, "When the list grows"): `/maintainer/agents`
+    names nothing and `/maintainer/agents/<handle>` is an agent's page, so the old dashboard
+    address of a project once named `agents` can never reach it. Its alias from a real rename
+    is therefore a holder: `reserved_holders` names it and `maity-hub migrate` refuses, naming
+    it and the hand delete, the one way to clear an alias."""
+    from maity_hub import cli
+
+    assert "agents" in hub_paths.SECOND_SEGMENT_WORDS
+    project_id = factory.project(migrated, "agents")  # inserted as before the word was reserved
+    factory.membership(migrated, project_id, "owner", human_id=owner.id)
+    with migrated.connect() as conn:
+        assert namespace.reserved_holders(conn) == ["slug 'agents'"]
+    renamed = owner.patch("/projects/maintainer/agents", {"slug": "renamed"})
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["aliases"] == ["maintainer/agents"]
+
+    with migrated.connect() as conn:
+        assert namespace.reserved_holders(conn) == ["project alias 'agents'"]
+    monkeypatch.setenv("MAITY_DATABASE_URL", database_url)
+    assert cli.main(["migrate"]) != 0
+    err = capsys.readouterr().err
+    assert "rename it first: project alias 'agents';" in err
+    assert "a project alias cannot be renamed" in err and "delete it by hand" in err
+
+    page = owner.client.get("/maintainer/agents", follow_redirects=False)
+    assert page.status_code == 404 and "location" not in page.headers  # never the project
+
+    with migrated.begin() as conn:  # the documented hand delete clears it
+        conn.execute(t.project_alias.delete().where(t.project_alias.c.slug == "agents"))
+    with migrated.connect() as conn:
+        assert namespace.reserved_holders(conn) == []
+    assert cli.main(["migrate"]) == 0
 
 
 def test_factory_projects_default_to_the_maintainers_namespace(migrated: Engine) -> None:

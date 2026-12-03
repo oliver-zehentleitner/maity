@@ -389,13 +389,20 @@ def namespace_owner_of(conn: Connection, human_id: str, project_ids: Iterable[st
         )
 
 
+ALIAS_HOLDER = "project alias"  # how `reserved_holders` names an alias; migrate adds its remedy
+
+
 def reserved_holders(conn: Connection) -> list[str]:
     """Who already holds a word that §16.11 reserves: a handle that is a reserved first
-    segment, or a slug that is a project view or a route word. A release that reserves such a
-    word does not go on; the operator renames the holder first. A project alias is not named:
-    it cannot be renamed, it collides with no page or route (each such word is a third
-    segment, after `{slug}`), and no project can take the word, so it stays and keeps leading
-    to its project (§16.11). Tables an older schema does not have yet are skipped."""
+    segment, a slug that is a project view or a route word, or a project alias that is a word
+    owning the second segment (`paths.SECOND_SEGMENT_WORDS`, today `agents`). A release that
+    reserves such a word does not go on; the operator renames a handle or a slug first and
+    deletes such an alias by hand, since an alias cannot be renamed. Its old dashboard address
+    is a page of the hub's own, never the project, while the API would still resolve it.
+    An alias that holds any other reserved word is not named: that word is a third segment
+    only (after `{slug}`), no page or route answers in the alias's place and no project can
+    take the word, so it stays and keeps leading to its project (§16.11, "When the list
+    grows"). Tables an older schema does not have yet are skipped."""
     present = set(inspect(conn).get_table_names())
     found: list[str] = []
     if "human" in present:
@@ -416,6 +423,12 @@ def reserved_holders(conn: Connection) -> list[str]:
             f"slug {slug!r}"
             for slug in conn.execute(select(t.project.c.slug)).scalars()
             if slug in slugs
+        ]
+    if t.project_alias.name in present:
+        found += [
+            f"{ALIAS_HOLDER} {slug!r}"
+            for slug in conn.execute(select(t.project_alias.c.slug)).scalars()
+            if slug in paths.SECOND_SEGMENT_WORDS
         ]
     return sorted(found)
 
