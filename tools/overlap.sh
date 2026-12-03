@@ -31,7 +31,8 @@
 # runs outside it only as a command of its own, never from inside this script), the list comes
 # from a file instead: what `maity gh pr list` printed, saved by the agent, passed with
 # --prs-file. That command prints the line this script builds from gh's answer, and the file is
-# checked line by line as gh's answer is, so the output is the same. gh is then not needed. An
+# checked line by line as gh's answer is, so the output is the same. gh is then not needed, and
+# python3 is (tools/lib/read_once.py copies the file without blocking on a pipe). An
 # empty file stops the check: `maity gh pr list` prints nothing when it fails, too. Save it fresh
 # and whole right before the run: every listed head is verified against origin, but a pull
 # request opened after the list was saved is not in it and not checked.
@@ -212,15 +213,24 @@ if [ -n "$prs_file" ]; then
   # `maity gh pr list` prints nothing when it fails, so an empty file cannot tell "none open"
   # from "not listed", and "no open pull request" would end in 0.
   listed_by="the list in $prs_file"
-  # A regular file only: a pipe or a device could block the read forever, or answer each open
-  # differently. Anything else stops the check.
-  [ -f "$prs_file" ] && [ -r "$prs_file" ] || die "cannot read the list of open pull requests $prs_file"
-  # One snapshot: `cat` copies the file once into a private file of this run, and its exit status
-  # reports a read error (exit 2) before any row is read. Everything after reads the snapshot
-  # alone, never the file again: a file replaced in the meantime changes nothing (reviews of
-  # #2389). The snapshot is removed on exit with the run's refs (`cleanup`).
+  # One snapshot, from one open: tools/lib/read_once.py opens the path once without blocking,
+  # checks that the file it opened is a regular file, and copies that same open file into a
+  # private file of this run. A pipe or a device could block the read forever, or answer each
+  # open differently, and a check of the path before a second open could be passed by a file
+  # replaced in between (tsk-0z240rf1ay77); bash has no open that does not block on a pipe.
+  # Its exit status reports a read error before any row is read. Everything after reads the
+  # snapshot alone, never the file again (reviews of #2389). The snapshot is removed on exit
+  # with the run's refs (`cleanup`).
   snap=$(mktemp) || die "cannot make a private copy of $prs_file"
-  cat -- "$prs_file" >"$snap" || die "reading the list of open pull requests $prs_file failed"
+  python3 -I "$(dirname -- "${BASH_SOURCE[0]}")/lib/read_once.py" "$prs_file" >"$snap"
+  case $? in
+    0) ;;
+    3) die "cannot read the list of open pull requests $prs_file" ;;
+    4) die "cannot read the list of open pull requests $prs_file: not a regular file" ;;
+    5) die "reading the list of open pull requests $prs_file failed" ;;
+    127) die "reading a saved list needs python3" ;;
+    *) die "cannot make a private copy of $prs_file" ;;
+  esac
   # The snapshot in one read: `read -d ''` stops at a NUL (status 0; `$(<file)` would drop it with
   # a warning, so `fal\0se` read as `false`) or at the end (status 1, `prs` holding every byte,
   # newlines included, and assigned even when empty). On a read error it also returns 1, but
