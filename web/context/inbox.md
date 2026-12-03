@@ -275,6 +275,62 @@ request broke the whole list.
 **Rejected alternative:** filling in an empty project: it shows a
 project that is not there, and the links behind it lead nowhere.
 
+## A project's inbox says how many personal requests about no project wait on All projects, and links there
+
+**Id:** 4790c1a4-dc7f-419b-81d1-f126239cc61a
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-v8z45qae5627 (an owner looked for the agent firewall's request in a project's inbox and found none, 2026-11-28); docs/api.md §7, §9.6; web/js/inbox.js
+**Revisit when:** a personal request about no project is listed in a project's inbox, or the hub gives such requests a project
+**See:** inbox.md#a-personal-request-may-carry-no-project — 5857ebb6-4ecb-47cc-8bb4-278c2c406abb — as of 2026-12-03
+
+A project's inbox starts its list with a muted line, "N personal
+request(s) wait on All projects.", linked to /all, when the `GET
+/requests` it already loads holds open personal requests with `project:
+null` (the agent firewall's request to chat with one's agents, §9.6,
+among them). It lists none of them itself; All projects shows no such
+line.
+
+**Reason:** the request was filed and open, but the owner looked for it
+in the project where the agent waited and found nothing, so it read as
+never filed. The count comes from the answer the project's inbox already
+reads, so nothing new is asked of the hub.
+
+**Alternatives considered:**
+- Listing those requests in every project's inbox: rejected, a request
+  about no project would show in each project at once, and answering it in
+  one would make it vanish from the others.
+- Leaving it to the bell and All projects: rejected, that is what the
+  owner missed.
+
+## The not-listening digest is told apart by class info, not by what it lacks
+
+**Id:** db563048-4dce-45b3-8456-12f81073778e
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-v8z45qae5627; docs/api.md §5.3 (the digest, class `info`), §7 (`class`), §9.6 (the request, class `consent`); web/js/inbox.js (`digest`, `nobodyWaits`)
+**Revisit when:** the hub files another personal `info` request without project, organisation or report, or gives the digest a field of its own
+
+The inbox treats a request as the not-listening digest (its "Your
+agents" link to /agents, no Meanwhile line) only when the hub filed it,
+it is personal, without project, organisation or report, and its class
+is `info`. The Meanwhile line is left out only for the hub's own notices:
+a hub-filed request that is not a consent.
+
+**Reason:** the earlier test matched every hub-filed personal request
+without project, organisation or report, so the agent firewall's request
+(§9.6, class `consent`) read as the digest and lost its Meanwhile line.
+`while_open` cannot tell them apart: the hub sets `wait` on everything it
+files.
+
+**Alternatives considered:**
+- One more exclusion for the §9.6 request: rejected, the next hub-filed
+  request without project would read as the digest again.
+- Telling them apart by `while_open`: rejected, the column is `wait` on
+  all of them.
+
 ## A report's request in the inbox only opens the report
 
 **Id:** f50ed8ee-5948-43c8-817a-d1b008bf1f5a

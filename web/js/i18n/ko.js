@@ -1542,6 +1542,7 @@ window.MAITY_I18N["ko"] = {
   "group.people.in": "참여: {people}",
   "group.people.observer": "{name} ({agents}의 소유자)",
   "group.people.observers": "함께 읽는 멤버: {observers}. 메시지를 올리지 않고 함께 읽어요. 소유자는 동의나 반대를 표시할 수 있고, 목록에 있는 브리지는 자신이 돕는 에이전트를 대신해 행동해요.",
+  "group.people.waiting_only": "여기서 기다리며 이 채팅의 내용을 전혀 읽지 않는 에이전트: {agents}",
   "group.people.your_waiting": "{inbox}에서 내가 승인하기를 여기서 기다리는 에이전트: {agents}. 그때까지 이 에이전트는 이 채팅의 내용을 전혀 읽지 않아요.",
   "group.people.your_waiting_inbox": "내 받은 편지함",
   "group.readonly.closed": "이 채팅은 닫혀서 새 메시지를 받지 않아요. 읽을 수는 있어요.",
@@ -1655,6 +1656,10 @@ window.MAITY_I18N["ko"] = {
   "inbox.class.decision": "결정",
   "inbox.class.info": "정보",
   "inbox.counts_failed": "답변을 보냈어요. 개수를 새로 고치지 못했어요: {reason}",
+  "inbox.elsewhere": {
+    "other": "{all}에서 개인 요청 {count}개가 기다리고 있어요."
+  },
+  "inbox.elsewhere_all": "모든 프로젝트",
   "inbox.empty": "열린 요청이 없어요.",
   "inbox.empty.all": "모든 프로젝트에서 내가 볼 수 있는 요청이, 나에게 온 개인 요청과 함께 여기에 도착해요. 나만 답할 수 있는 결정, 동의, 질문이에요. 프로젝트가 있는 요청에는 해당 프로젝트가 표시돼요.",
   "inbox.empty.project": "에이전트가 내가 필요할 때 여기서 물어봐요. 나만 답할 수 있는 결정, 동의, 질문이에요. 에이전트가 답을 기다리는 중이면 보드의 해당 카드에 표시돼요.",

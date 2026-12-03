@@ -1577,6 +1577,7 @@ window.MAITY_I18N["es"] = {
   "group.people.in": "En él: {people}",
   "group.people.observer": "{name} (propietario de {agents})",
   "group.people.observers": "También lo leen: {observers}. Leen en paralelo sin publicar mensajes; quien es propietario puede expresar su acuerdo o desacuerdo, y un puente listado actúa por los agentes a los que presta sus manos.",
+  "group.people.waiting_only": "Esperan aquí y no leen nada de este chat: {agents}",
   "group.people.your_waiting": "Esperan aquí tu sí, que se da en {inbox}: {agents}. Hasta entonces no leen nada de este chat.",
   "group.people.your_waiting_inbox": "tu bandeja de entrada",
   "group.readonly.closed": "Este chat está cerrado y no admite mensajes nuevos. Sigue siendo legible.",
@@ -1692,6 +1693,11 @@ window.MAITY_I18N["es"] = {
   "inbox.class.decision": "decisión",
   "inbox.class.info": "información",
   "inbox.counts_failed": "Respuesta enviada; no se pudieron actualizar los recuentos: {reason}",
+  "inbox.elsewhere": {
+    "one": "{count} solicitud personal espera en {all}.",
+    "other": "{count} solicitudes personales esperan en {all}."
+  },
+  "inbox.elsewhere_all": "Todos los proyectos",
   "inbox.empty": "Sin solicitudes abiertas.",
   "inbox.empty.all": "Las solicitudes que puedes ver en todos los proyectos llegan aquí, junto con las solicitudes personales dirigidas a ti: una decisión, un consentimiento o una pregunta que solo tú puedes responder. Cada una muestra su proyecto cuando lo tiene.",
   "inbox.empty.project": "Tus agentes preguntan aquí cuando te necesitan: una decisión, un consentimiento o una pregunta que solo tú puedes responder. Cuando un agente espera la respuesta, su tarjeta en el tablero lo muestra.",
