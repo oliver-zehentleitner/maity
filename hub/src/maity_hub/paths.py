@@ -132,6 +132,15 @@ PROJECT_VIEWS = frozenset(
 # Reserved as slugs, but no view any more: `404` with the shell, as any word that is no view.
 RESERVED_NO_VIEW = frozenset({"members", "runners"})
 
+# The reserved words that already own the second segment (§16.11, "When the list grows"):
+# `/<handle>/agents` names nothing and `/<owner>/agents/<handle>` is an agent's page, so an old
+# project address under such a word never reaches the project. A project alias that holds one
+# stops `maity-hub migrate` (`namespace.reserved_holders`); an alias that holds any other
+# reserved word is a third segment only and keeps leading to its project. A change that gives a
+# further word a page or a route at the second segment adds it here; `tests/test_paths.py`
+# checks this set against `never_a_page`.
+SECOND_SEGMENT_WORDS = frozenset({"agents"})
+
 # The first segments the hub answers itself (§16.11, "Hub paths"). A path under one of them
 # that names nothing is `not_found`, never the app shell. `r` and the files for crawlers
 # are not handles anyway; the legal pages are the reserved words `impressum`, `privacy`,

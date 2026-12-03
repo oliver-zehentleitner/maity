@@ -69,6 +69,25 @@ def test_runners_stays_reserved_as_a_slug_but_is_no_view() -> None:
     assert not paths.never_a_page("/someone/project/settings/runners")
 
 
+def test_the_words_that_own_the_second_segment_are_the_ones_never_a_page_reads_there() -> None:
+    """`SECOND_SEGMENT_WORDS` is exactly the reserved slugs for which the shell reads
+    `/<owner>/<word>…` otherwise than an ordinary project's address, so that a word given a page
+    at the second segment later cannot slip past `reserved_holders` (§16.11, "When the list
+    grows"). Every other reserved slug answers as a free slug does at every depth."""
+    from maity_hub import namespace
+
+    reserved = namespace.ROUTE_WORDS | paths.PROJECT_VIEWS
+    tails = ["", *sorted(paths.PROJECT_VIEWS), "no-view", "why/a/b/c/d/e/f", "board/x/y/z/w"]
+
+    def reading(slug: str) -> list[bool]:
+        return [paths.never_a_page(f"/someone/{slug}/{tail}".rstrip("/")) for tail in tails]
+
+    free = reading("widget")
+    assert "widget" not in reserved
+    special = {word for word in reserved if reading(word) != free}
+    assert special == paths.SECOND_SEGMENT_WORDS
+
+
 def test_the_hub_paths_are_the_contracts() -> None:
     section = _section()
     table = section[section.index("**Hub paths.**") : section.index("The join host is unchanged")]
@@ -135,15 +154,35 @@ def test_a_word_that_is_reserved_and_already_held_is_named_and_stops_the_migrati
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from maity_hub import cli, namespace
+    from sqlalchemy import insert, select
+
+    from maity_hub import cli, clock, namespace
+    from maity_hub import tables as t
     from tests import factory
 
     with migrated.connect() as conn:
         assert namespace.reserved_holders(conn) == []
     factory.human(migrated, "login")
-    factory.project(migrated, "board")
+    project_id = factory.project(migrated, "board")
+    # A project alias that holds a reserved word is not named and stops nothing: it cannot be
+    # renamed, and it keeps leading to its project (§16.11, "When the list grows").
+    with migrated.begin() as conn:
+        owner_id = conn.execute(
+            select(t.project.c.owner_id).where(t.project.c.id == project_id)
+        ).scalar_one()
+        for word in ("outsiders", "claim-requests"):
+            conn.execute(
+                insert(t.project_alias).values(
+                    project_id=project_id,
+                    **namespace.owner_values(owner_id),
+                    slug=word,
+                    created_at=clock.now(),
+                )
+            )
     with migrated.connect() as conn:
         assert namespace.reserved_holders(conn) == ["handle 'login'", "slug 'board'"]
     monkeypatch.setenv("MAITY_DATABASE_URL", database_url)
     assert cli.main(["migrate"]) != 0
-    assert "handle 'login', slug 'board'" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "handle 'login', slug 'board'" in err
+    assert "alias" not in err
