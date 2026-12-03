@@ -742,12 +742,12 @@ BRANCHES_NARROWER = [
     "@",  # git reads `@` as HEAD; check-ref-format --branch takes it, as refs/heads/@
     "x" * (ghpr.HEAD_BRANCH_MAX + 1),
     "é" * 513,  # 513 characters, 1026 bytes
-    "a b",  # no-break space
-    "a　b",  # ideographic space
-    "a b",  # line separator
-    "a​b",  # zero-width space
-    "a‮b",  # right-to-left override
-    "ab",  # private use
+    "a\u00a0b",  # no-break space
+    "a\u3000b",  # ideographic space
+    "a\u2028b",  # line separator
+    "a\u200bb",  # zero-width space
+    "a\u202eb",  # right-to-left override
+    "a\ue000b",  # private use
     "a\U000e0001b",  # language tag (format)
     "a\u0085b",  # next line, a C1 control
 ]
