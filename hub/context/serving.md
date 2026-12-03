@@ -314,6 +314,14 @@ may be; `tests/test_paths.py` compares both with §16.11, and registration, `mai
 handle, slug or project alias already holds a reserved word and names each holder (the contract: a release that
 reserves a held word does not go on); a hub started past it logs the same list at the error level.
 
+Changed on 2026-12-02 and 2026-12-03 (the lead's rulings on card tsk-ta7n3grzyfmg): of the project
+aliases the list names only those that hold a word owning the second segment
+(`paths.SECOND_SEGMENT_WORDS`, today `agents`). An alias that holds a reserved word that is a third
+segment only stops neither `migrate` nor shows in the start's log; it stays and keeps leading to its
+project. See
+namespace.md#a-project-alias-stops-migrate-only-over-a-word-that-owns-the-second-segment
+(de128cf9-8e88-47b0-9e0d-eefa5e874cf9).
+
 **Reason:** the old mount at `/` answered every path with a file or a 404 and needed a subclass to stay out of
 `/api`; the shell must be the answer for exactly the paths nothing else claims. A route of its own, not a
 catch-all `/{path:path}` on the app, because Starlette prefers a full match to a partial one, so a catch-all
