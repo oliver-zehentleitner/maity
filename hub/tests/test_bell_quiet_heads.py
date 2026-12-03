@@ -18,6 +18,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import Engine, event, func, select, update
 
 from maity_hub import clock, events, wakeups
@@ -88,6 +89,14 @@ def _registered(digest: str) -> bool:
 def _shared(owner: flow.Human) -> bool:
     engine: Engine = owner.client.app.state.engine  # type: ignore[attr-defined]
     return engine.dialect.name == "postgresql"
+
+
+def _sharing_app(owner: flow.Human) -> TestClient:
+    """A client of its own (no cookies) on the owner's running app, entered without a lifespan:
+    no second app, so no second wake-up listener in the process. Each request runs as a
+    TestClient outside `with` runs it, in a portal of its own."""
+    peer = ("203.0.113.7", 50000)
+    return TestClient(owner.client.app, base_url="https://hub.example", client=peer)
 
 
 def _while_held(
@@ -202,6 +211,12 @@ def test_a_read_mark_between_the_opening_answer_and_the_hold_answers_at_once(
     been, so a ring of the human counted between them is the mark's. Only then may the wait
     register. A quiet period instead would only make a late setup notice unlikely.
 
+    That order holds for one listener: every app a test client starts runs a listener of its
+    own (`app.py`), and all of them dispatch into this process's `wakeups.rung`, so a second
+    one would deliver each notice again, interleaved with the first's (review on PR 2392). The
+    agent's client therefore talks to the owner's app without a lifespan of its own, and the
+    test asserts that every dispatch it saw came from one thread.
+
     On PostgreSQL only: elsewhere the held bell polls, and `held_projects`, read in exactly
     that gap, is not called."""
     if not _shared(owner):
@@ -212,7 +227,7 @@ def test_a_read_mark_between_the_opening_answer_and_the_hold_answers_at_once(
     while not wakeups._listening.is_set() and time.monotonic() < until:
         time.sleep(0.02)
     assert wakeups._listening.is_set(), "the app's listener never listened"
-    one = flow.agent(make_client, owner)
+    one = flow.agent(lambda **_: _sharing_app(owner), owner)  # no second listener
     one.post(f"{PROJECT}/conversations/{one.id}/messages", {"body": "older"})
     head = bell(owner, limit=0)
     seen = head["next_after"]
@@ -220,17 +235,19 @@ def test_a_read_mark_between_the_opening_answer_and_the_hold_answers_at_once(
     digest = wakeups._digest("bell", owner.id)
     swallowing = threading.Event()
     rings: list[str] = []  # the human's rings and the flushes, in dispatch order
+    dispatchers: set[int] = set()  # the threads that dispatched them
     flushed: dict[str, threading.Event] = {}
     real_rung = wakeups.rung
 
     def delivered_before_the_hold(payload: str) -> None:
-        if payload in flushed:
+        if payload in flushed or (payload == digest and swallowing.is_set()):
+            dispatchers.add(threading.get_ident())
             rings.append(payload)
-            flushed[payload].set()
+            if payload in flushed:
+                flushed[payload].set()
+            # A ring of the human from the gap until the answer is delivered while no waiter
+            # was registered: it reaches nobody.
             return
-        if payload == digest and swallowing.is_set():  # from the gap until the answer
-            rings.append(payload)
-            return  # delivered while no waiter was registered: it reaches nobody
         real_rung(payload)
 
     def flush(name: str) -> None:
@@ -252,8 +269,11 @@ def test_a_read_mark_between_the_opening_answer_and_the_hold_answers_at_once(
             flush("test-flush-before-the-mark")  # every setup notice is dispatched
             assert owner.post("/me/notifications/read", {"up_to": seen}).status_code == 200
             flush("test-flush-after-the-mark")  # the mark's own ring is dispatched
-            between = rings[rings.index("test-flush-before-the-mark") + 1 : -1]
-            assert digest in between, rings  # the mark's ring arrived before the registration
+            assert len(dispatchers) == 1, dispatchers  # one listener: one commit order
+            first = rings.index("test-flush-before-the-mark")
+            last = rings.index("test-flush-after-the-mark")
+            # The mark's ring arrived before the registration.
+            assert digest in rings[first + 1 : last], rings
             marked.append(time.monotonic())
         return real(engine, human_id)
 
@@ -264,6 +284,7 @@ def test_a_read_mark_between_the_opening_answer_and_the_hold_answers_at_once(
     finally:
         swallowing.clear()
     assert marked, "the held call read no projects"
+    assert len(dispatchers) == 1, dispatchers  # every dispatch seen, to the answer
     assert answer["items"] == [] and answer["counts"]["chat"] == 0, answer
     # Without the look after the hold the lost ring wakes nothing: the 20 s safety re-check
     # (the listener listens), cut at the 8 s deadline.
