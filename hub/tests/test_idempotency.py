@@ -316,3 +316,30 @@ def test_an_old_name_of_the_project_replays_the_same_call(
     assert again.status_code == 201, again.text
     assert again.headers["Idempotent-Replayed"] == "true"
     assert again.json()["id"] == first.json()["id"]
+
+
+def test_a_served_member_or_a_go_scopes_the_key_within_the_stored_callers_length() -> None:
+    """One scope per served membership and `Maity-On-Request`, the credential's own
+    without either, and every one fits `idempotency_key.caller`, the longest credential id's
+    (a runner's) included."""
+    from dataclasses import replace
+
+    from maity_hub.auth.caller import Bridged, Caller, OnRequest
+    from maity_hub.ids import new_id
+
+    own = Caller(kind="agent", via="signed", agent_id="agt-x", credential_id=new_id("credential"))
+    bridged = replace(own, membership_id=7, bridge=Bridged(1, "agt-b", None, "brg-x"))
+    go = OnRequest(new_id("request"), "POST", "/x", None, None)
+    scopes = [
+        own,
+        bridged,
+        replace(bridged, membership_id=8),
+        replace(own, on_request=go),
+        replace(own, on_request=replace(go, request_id=new_id("request"))),
+        replace(bridged, on_request=go),
+        replace(bridged, credential_id=new_id("runner_credential"), on_request=go),
+    ]
+    callers = [scope.idempotency_caller for scope in scopes]
+    assert callers[0] == own.credential_id
+    assert len(set(callers)) == len(callers)
+    assert all(len(caller) <= t.ID for caller in callers)
