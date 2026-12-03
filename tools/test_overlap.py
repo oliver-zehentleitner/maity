@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import tempfile
 import textwrap
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -836,6 +838,85 @@ class OverlapTest(unittest.TestCase):
                 got = self.run_check([], "en", branch="", args=args)
                 self.assertEqual(got.returncode, 2, got.stdout)
                 self.assertIn("usage: tools/overlap.sh [--prs-file <file>] [<branch>]", got.stderr)
+
+    def test_the_saved_list_is_opened_and_read_once_and_that_read_is_parsed(self) -> None:
+        """Review of #2389 at 942d927c: the NUL check and the parse opened the file twice, so a
+        file replaced in between was parsed unchecked. A FIFO hands out one answer per open:
+        the first open gets #9 alone (clean, exit 0), a second open would get #7 (a conflict,
+        exit 1). The check must end with the first answer: one open, and the bytes checked are
+        the bytes parsed."""
+        prs = self.scenario()
+        seven, nine = prs[0], prs[2]
+        fifo = self.tmp / "list.fifo"
+        os.mkfifo(fifo)
+        answers = [
+            f"9 {nine['head']} false pr-9\n".encode(),
+            f"7 {seven['head']} false pr-7\n".encode(),
+        ]
+        served = []
+
+        def reader_open() -> bool:
+            """Whether a reader holds the FIFO open (a writer's non-blocking open succeeds)."""
+            try:
+                os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+            except OSError:
+                return False
+            return True
+
+        def serve() -> None:
+            for answer in answers:
+                try:
+                    # Blocks until the FIFO is opened for reading.
+                    with open(fifo, "wb") as pipe:
+                        served.append(answer)
+                        pipe.write(answer)
+                except OSError:
+                    return
+                # The next answer only for a new open: wait until this reader has closed, or
+                # the next answer would join this one's stream.
+                while reader_open():
+                    time.sleep(0.01)
+
+        writer = threading.Thread(target=serve, daemon=True)
+        writer.start()
+        try:
+            got = self.run_check([], "en", args=("--prs-file", str(fifo)))
+        finally:
+            # Release a writer still waiting for a second open: open the FIFO and drain it.
+            reader = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+            writer.join(5)
+            os.close(reader)
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertEqual(got.stdout.splitlines(), ["#9 [a.txt]: clean"])
+        self.assertEqual(served[:1], answers[:1])
+
+    def test_a_saved_list_reads_the_same_with_or_without_its_last_newline(self) -> None:
+        """The whole file in one read keeps its newlines: a last line without one, or blank lines
+        after it, give the same lines and exit as the list as printed."""
+        prs = self.scenario()
+        printed = Path(self.list_file(prs)).read_text()
+        expected = self.run_check(prs, "en")
+        for case, text in {
+            "no final newline": printed.rstrip("\n"),
+            "blank lines after": printed + "\n\n",
+            "a blank line between": printed.replace("\n", "\n\n", 1),
+        }.items():
+            with self.subTest(case=case):
+                listing = self.tmp / "variant.txt"
+                listing.write_text(text)
+                got = self.run_check([], "en", args=("--prs-file", str(listing)))
+                self.assertEqual(
+                    (got.returncode, got.stdout, got.stderr),
+                    (expected.returncode, expected.stdout, ""),
+                )
+
+    def test_a_long_saved_list_is_read_whole(self) -> None:
+        """251 rows, #7 the last: the one read takes every row, as gh's paged list does."""
+        prs = self.scenario()
+        listed = self.many([prs[0]])
+        got = self.run_check([], "en", args=("--prs-file", self.list_file(listed)))
+        self.assertEqual(got.returncode, 1, got.stderr)
+        self.assertEqual(got.stdout.splitlines(), ["#7 [a.txt]: CONFLICT in a.txt"])
 
     def test_a_second_prs_file_stops_the_check(self) -> None:
         """Review A3177: a repeated --prs-file took the last one. Now, in either form and in any

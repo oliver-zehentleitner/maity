@@ -189,13 +189,25 @@ if [ -n "$prs_file" ]; then
   # `maity gh pr list` prints nothing when it fails, so an empty file cannot tell "none open"
   # from "not listed", and "no open pull request" would end in 0.
   listed_by="the list in $prs_file"
-  [ -f "$prs_file" ] && [ -r "$prs_file" ] || die "cannot read the list of open pull requests $prs_file"
-  # A NUL byte: `$(<file)` drops it with a warning, and a damaged line would read as a good one.
-  # `read -d ''` succeeds only when it meets one; bash alone, no helper whose failure gets lost.
-  if IFS= read -r -d '' _ <"$prs_file"; then
-    die "$prs_file holds a NUL byte; it is not a list \`maity gh pr list\` printed"
-  fi
-  prs=$(<"$prs_file") || die "reading the list of open pull requests $prs_file failed"
+  # A directory opens, and reading it fails like an empty file; anything else readable is read
+  # (a pipe too: it is opened and read exactly once).
+  [ ! -d "$prs_file" ] && [ -r "$prs_file" ] || die "cannot read the list of open pull requests $prs_file"
+  # One open, one read: the bytes checked for a NUL are the bytes parsed, never a second read of a
+  # file that may have been replaced in between (review of #2389). `read -d ''` stops at a NUL
+  # (status 0: a NUL, which `$(<file)` would drop with a warning, so `fal\0se` read as `false`)
+  # or at the end (status 1, `prs` holding every byte, newlines included). Returning 0 and 3 for
+  # those leaves status 1 to the redirection alone: the file did not open. bash reports a read
+  # error as the end, with its own "read error" on stderr; what was read is then checked as usual.
+  load_list() {
+    IFS= read -r -d '' prs && return 3
+    return 0
+  }
+  load_list <"$prs_file"
+  case $? in
+    0) ;;
+    3) die "$prs_file holds a NUL byte; it is not a list \`maity gh pr list\` printed" ;;
+    *) die "cannot read the list of open pull requests $prs_file" ;;
+  esac
   [ -n "${prs//[[:space:]]/}" ] \
     || die "$prs_file lists no pull request; \`maity gh pr list\` prints nothing both when it fails and when no pull request is open, so an empty list stops the check; if none is open, there is nothing to check against"
   check_prs
