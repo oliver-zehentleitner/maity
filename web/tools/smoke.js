@@ -625,6 +625,16 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && seen.again.join("|") === seen.narrow.join("|")
       && seen.back.join("|") === "switcher-row|row:switcher,tabs-menu-box,project-state",
       "header: the links at the tabs' right while they leave room for the current tab, on a line of their own above the views once they would not, steady when measured again, moved in the next frame and not inside the observer's round " + JSON.stringify(seen));
+    // Until that frame (seen.inRound) the narrowed row still holds the block: it must shrink and scroll
+    // there once the tabs have no width left, not widen the page (web-e2e on #2387: 428 px at 390 with a
+    // flex: none block). The tabs give way first, by far the larger shrink factor.
+    const fitCss = fs.readFileSync(path.join(WEB, "css/app.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const blockFlex = /\.switcher-row > \.project-state \{ flex: 0 1 auto; \}/.test(fitCss) && !/\.switcher-row > \.project-state \{[^}]*flex: none/.test(fitCss);
+    const blockBase = (fitCss.match(/\n\.project-state \{[^}]*\}/) || [""])[0];
+    const tabsShrink = (fitCss.match(/\.switcher-row \.switcher \{ flex: 0 (\d+) auto; min-width: 0; \}/) || [])[1];
+    expect(blockFlex && /min-width: 0;/.test(blockBase) && /overflow-x: auto;/.test(blockBase) && /max-width: 100%;/.test(blockBase)
+      && Number(tabsShrink) >= 10000,
+      "header: before fitViews stacks it, the block beside the tabs shrinks and scrolls once the tabs have no width left, so it never widens a phone's page");
   }
   // A tab that has the focus keeps its place in sight when the head switches, not the current tab
   // (review A3133, as for the views): the reader tabbed past Maity, the current tab, to the last tab; the

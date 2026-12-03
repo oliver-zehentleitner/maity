@@ -666,8 +666,13 @@ The head has the same three kinds of row as before (7e0f50aa): the switcher's ta
 the project tabs, the tabs menu), the project's block of links, state, released mark and absence
 (`.project-state`), and the project's views (`nav.views`), which are always the bottom line and
 alone in it (`.views-row`). In a project the block stands in the tabs' row (`.switcher-row`), at
-its right end, after the tabs menu, at its full width (`flex: none`): every link shows whole, and
-`nav.switcher` scrolls in what the menu and the block leave it, with the tab rows' fade. Outside a
+its right end, after the tabs menu, at its full width: every link shows whole, and
+`nav.switcher` scrolls in what the menu and the block leave it, with the tab rows' fade. The block
+gives way last, not never: the tabs shrink first (`flex: 0 100000 auto` against the block's
+`flex: 0 1 auto`, so the block's share stays far under a pixel while the tabs have any width), and
+only once they have none does the block shrink and scroll in the row (`min-width: 0`,
+`overflow-x: auto`). That is the moment between a narrowing and `fitViews` stacking the row a frame
+later; a `flex: none` block widened a phone's page to 428 px at 390 there (web-e2e on #2387). Outside a
 project the row has no block. Once the block would leave no room for the current tab, the row gets
 `stacked` and the block a line of its own right above the views (in the page right before
 `.views-row`, after the state note and the absence line, where it stood on a phone before), the
@@ -707,7 +712,11 @@ are the author's.
 its own (4ff40142's old problem). A new wrapper around the tabs and the block: the card asked for
 none, and the row already holds both. The breakpoint at the current tab's width alone: at that
 width the tab stood under the fade on one side. A fixed width breakpoint: how wide the links are
-depends on the project and the language (7e0f50aa's own reason). The block after the tabs' row
+depends on the project and the language (7e0f50aa's own reason). The block at `flex: none` with
+the fit as the only guard: the fit comes a frame after the resize, and a page measured in between
+(web-e2e sets a phone's width and reads the page's width at once) was wider than the screen. A
+`max-width` on the block of the row less the tabs menu: the menu's width varies (the outsider mark),
+so the cap would hold only for its usual width. The block after the tabs' row
 but before the state note when stacked: the phone's order before was the note first, and the card
 asked for the phone's head as it was.
 

@@ -405,12 +405,16 @@ nav.views a:focus-visible { outline-offset: -2px; }
    stands at the row's right end, whole (tsk-epkwyqrryhx7, below). */
 /* One line at every width (tsk-vasrspg5j681): the tabs scroll, the menu keeps its place after them. */
 .switcher-row { --switcher-row-gap: 12px; display: flex; flex-wrap: nowrap; align-items: center; column-gap: var(--switcher-row-gap); }
-/* The block beside the tabs never gives way: its links stay whole and the tabs scroll in what it
-   leaves them. Where it would not leave room for the current tab, js/app.js fitViews sets .stacked on
-   the row and moves the block to a line of its own right above the views' row (#header > .project-state). */
-.switcher-row > .project-state { flex: none; }
+/* The block beside the tabs gives way last: its links stay whole and the tabs scroll in what it leaves
+   them. Where it would not leave room for the current tab, js/app.js fitViews sets .stacked on the row
+   and moves the block to a line of its own right above the views' row (#header > .project-state).
+   fitViews does that a frame after the row narrows, so until then the block still shrinks and scrolls
+   (.project-state: min-width 0, overflow-x auto) once the tabs have no width left, rather than widen
+   the page: a flex: none block took a phone's page to 428 px at 390 (web-e2e on #2387). The tabs'
+   shrink factor is so much larger that the block's share stays far under a pixel while they have any. */
+.switcher-row > .project-state { flex: 0 1 auto; }
 /* The tabs take their width, no more, so the tabs menu stands right after the last one (tsk-hp9gq9rmrdq2). */
-.switcher-row .switcher { flex: 0 1 auto; min-width: 0; }
+.switcher-row .switcher { flex: 0 100000 auto; min-width: 0; }
 /* On a wide screen many tabs scroll before the row wraps, so the tabs menu stays beside the last one
    instead of falling to a line of its own (tsk-qa2r972wjsws). The room kept is the menu's
    width as the font scales: 22px of padding and border, the 0.88rem glyph, 2px to spare (its negative
