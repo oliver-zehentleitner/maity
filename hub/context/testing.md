@@ -749,3 +749,53 @@ is where it is closed, for every test, in any order, on any database.
   in the fixture for a case that should not happen; the double charge is accepted.
 - Waiting for the read in the `engine` fixture's teardown, so it never meets a
   disposed engine: not done; such a read fails, logs and ends inside our wait.
+
+## The Keep the Why deadline test proves the request waited for no read, not a tight wall clock
+
+**Id:** 0c3cc746-ddfd-4617-aa75-7a5f42639786
+**Type:** decision
+**Type:** incident
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-b5fwfaanaxzn (`test_a_slow_family_ends_at_the_deadline` failed on PostgreSQL on pull request #2385, run 47070001278, job 144127119226: the GET took 1.6127 s against `< 1.5`, deadline 0.3 s, fake reads 2.0 s); `ktw._read_exports` and `ktw.Cache._read`; implementation session, 2026-12-03 (local runs and two mutations of `_read_exports`)
+**Revisit when:** `_read_exports` stops reading the exports on threads of its own, the family deadline starts to cover the whole request, or the test's `Fake.hold` is replaced
+
+`test_a_slow_family_ends_at_the_deadline` timed the whole `owner.get()` and
+required it below 1.5 s, with each export read sleeping 2.0 s and
+`FAMILY_DEADLINE` at 0.3 s. The deadline does not end late in the hub: it is
+set once in `Cache._read`, before the reader is bound and the configs are
+walked, so that work uses it up rather than extending it; every export future
+is waited on against that one deadline, not a full timeout each; and the pool
+is shut down with `wait=False`, so no thread is joined. What the deadline does
+not cover is the rest of the request: the test client round trip, the session
+and access lookups in the database before the family read starts, the checks
+after it, and building the JSON. Locally that is about 0.1 to
+0.4 s; on the loaded PostgreSQL runner it was about 1.3 s, which left nothing
+of the 1.2 s margin. That reading is inferred from the code and local
+timings; the CI job's log was not examined for an unusual stall.
+
+The test now holds every export read on a `threading.Event` (`Fake.hold`, at
+most 60 s) that the `fake` fixture releases in teardown, waiting until no
+read is left in the fake. It asserts that no read had returned when the answer
+came (`fake.finished == 0`), that every member read is `timeout`, and that the
+whole request took less than `FAMILY_DEADLINE + 10 s`, far below the 60 s the
+reads are held. Counter-checks, each made temporarily in `_read_exports`:
+`pool.shutdown(wait=True, …)` fails the test with `assert 4 == 0` after the
+reads' 60 s; 11 s added to each future's timeout, a late deadline that still
+waits for no read, fails the time bound with 44 s.
+
+**Reason:** what the test means is that the request does not wait for slow
+reads past the deadline; whether a read had returned is exact and independent
+of runner load, and the loose bound still catches a deadline that ends late by
+seconds.
+
+**Rejected alternatives:**
+- Raising the 1.5 s bound against the 2.0 s sleep: the margin stays a guess
+  about runner load, and a bound close to the sleep no longer tells a waiting
+  request from a slow one.
+- Timing only `_read_exports`, or a fake clock for `ktw.now`: the futures wait
+  on real time, so a fake clock would not move them, and timing one function
+  still measures wall clock under load and misses work added outside it.
+- Changing the hub so the deadline covers the whole request: there is no
+  hub bug behind the failure, and the database work before the family read is
+  not the family's to bound.

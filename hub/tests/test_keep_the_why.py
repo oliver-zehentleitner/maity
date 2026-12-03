@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
@@ -16,6 +17,7 @@ from tests.conftest import ClientFactory
 
 REPO = "https://github.com/acme/widget"
 BASE = "https://acme.example/ktw"
+HELD_READ_SECONDS = 60.0  # how long a held export read waits at most (`Fake.hold`)
 
 
 def kfile(
@@ -67,7 +69,11 @@ class Fake:
         self.state_reads: list[str] = []
         self.in_flight = 0
         self.most_in_flight = 0
+        self.finished = 0  # export reads that returned or raised
         self.delay = 0.0
+        # set: every export read waits on it (at most HELD_READ_SECONDS) instead of `delay`;
+        # the `fake` fixture releases it in teardown
+        self.hold: threading.Event | None = None
         self.lock = threading.Lock()
         fake = self
 
@@ -84,7 +90,10 @@ class Fake:
                 fake.most_in_flight = max(fake.most_in_flight, fake.in_flight)
                 fake.state_reads.append(url)
             try:
-                time.sleep(fake.delay)
+                if fake.hold is not None:
+                    fake.hold.wait(HELD_READ_SECONDS)
+                else:
+                    time.sleep(fake.delay)
                 found = fake.states.get(url)
                 if isinstance(found, BaseException):
                     raise found
@@ -98,9 +107,20 @@ class Fake:
             finally:
                 with fake.lock:
                     fake.in_flight -= 1
+                    fake.finished += 1
 
         monkeypatch.setattr(forge.Forge, "file", file)
         monkeypatch.setattr(outbound, "read", read)
+
+    def release(self) -> None:
+        """Lets held export reads go and waits, up to 10 s, until none is in the fake,
+        so no held read outlives its test."""
+        if self.hold is None:
+            return
+        self.hold.set()
+        until = time.monotonic() + 10.0
+        while self.in_flight and time.monotonic() < until:
+            time.sleep(0.01)
 
     def family(self) -> None:
         """A root with two children: hub (with its own child, api) and a URL child."""
@@ -127,8 +147,12 @@ class Fake:
 
 
 @pytest.fixture
-def fake(monkeypatch: pytest.MonkeyPatch) -> Fake:
-    return Fake(monkeypatch)
+def fake(monkeypatch: pytest.MonkeyPatch) -> Iterator[Fake]:
+    made = Fake(monkeypatch)
+    try:
+        yield made
+    finally:
+        made.release()
 
 
 @pytest.fixture
@@ -648,13 +672,19 @@ def test_an_unexpected_error_digesting_an_export_is_shape(
 def test_a_slow_family_ends_at_the_deadline(
     owner: flow.Human, fake: Fake, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The answer comes at FAMILY_DEADLINE with every export read still held, never after
+    them. What proves it is that no read had returned when the answer came; the wall clock
+    of the whole request (auth, database, configs, JSON) is bounded only loosely, since the
+    deadline does not cover that work and a loaded runner once took 1.3 s for it."""
     monkeypatch.setattr(ktw, "FAMILY_DEADLINE", 0.3)
     fake.family()
-    fake.delay = 2.0
+    fake.hold = threading.Event()  # released by the `fake` fixture's teardown
     flow.project(owner, "widget", repository={"url": REPO})
     started = time.monotonic()
     body = owner.get("/projects/maintainer/widget/keep-the-why").json()
-    assert time.monotonic() - started < 1.5
+    elapsed = time.monotonic() - started
+    assert fake.finished == 0  # the request waited for none of the held reads
+    assert elapsed < ktw.FAMILY_DEADLINE + 10.0 < HELD_READ_SECONDS
     read = [m for m in body["members"] if m["state_url"]]
     assert {m["error"]["reason"] for m in read} == {"timeout"}
 
