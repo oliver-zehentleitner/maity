@@ -194,9 +194,14 @@ check_prs() {
 # fetched into. One trap for both, set before either exists.
 snap=""
 tmp=""
+# The refs are deleted in bash, one `git update-ref -d` each, not through `xargs`: `git` here is
+# this script's function, which `xargs` cannot run (shellcheck SC2033).
 cleanup() {
+  local fetched_ref
   [ -z "$snap" ] || rm -f -- "$snap"
-  [ -z "$tmp" ] || git for-each-ref --format="%(refname)" "$tmp" | xargs -r -n1 git update-ref -d
+  [ -z "$tmp" ] || git for-each-ref --format="%(refname)" "$tmp" | while IFS= read -r fetched_ref; do
+    git update-ref -d "$fetched_ref"
+  done
 }
 trap cleanup EXIT
 
