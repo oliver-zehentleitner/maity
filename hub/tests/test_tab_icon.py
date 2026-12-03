@@ -99,6 +99,41 @@ def test_the_join_hosts_live_and_dead_pages_link_maitys_icon_and_it_answers_ther
     assert other.status_code == 302
 
 
+DIGEST = (landing_files.url("brand/favicon.svg") or "?v=").split("?v=")[1]
+ETAG = f'"{DIGEST}"'
+
+
+@pytest.mark.parametrize(
+    ("query", "if_none_match"),
+    [
+        (f"v={DIGEST}&v=old", []),
+        (f"v={DIGEST}&v=", []),
+        (f"v=old&v={DIGEST}", []),
+        (f"v=&v={DIGEST}", []),
+        (f"v={DIGEST}", [ETAG, '"other"']),
+        (f"v={DIGEST}", ['"other"', ETAG]),
+        ("", [ETAG, '"other"']),
+        ("", ['"other"', ETAG]),
+    ],
+)
+def test_the_join_host_answers_the_icon_request_as_the_public_host_does(
+    make_client: ClientFactory, query: str, if_none_match: list[str]
+) -> None:
+    # Repeated `v` values and repeated `If-None-Match` fields are read in one place for both
+    # hosts (`landing_files.answer_for`): whichever wins, it wins on both.
+    path = join_host.ICON_PATH + (f"?{query}" if query else "")
+    headers = [("if-none-match", value) for value in if_none_match]
+    answers = [
+        client.get(path, headers=headers, follow_redirects=False)
+        for client in (make_client(join_url="https://join.example"), join_client(make_client))
+    ]
+    public, joined = answers
+    assert public.status_code in (200, 304)
+    assert (joined.status_code, joined.content) == (public.status_code, public.content)
+    for name in ("cache-control", "etag", "content-type"):
+        assert joined.headers.get(name) == public.headers.get(name), name
+
+
 def test_both_maintenance_pages_link_maitys_icon(migrated: Engine) -> None:
     found: dict[str, Any] = {"until": "2026-11-03T12:00:00Z", "text": "Upgrade"}
     expected = [landing_files.url("brand/favicon.svg")]

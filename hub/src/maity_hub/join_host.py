@@ -16,8 +16,8 @@ from __future__ import annotations
 
 import re
 from typing import Any
-from urllib.parse import parse_qs
 
+from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 from starlette.types import Scope
 
@@ -86,12 +86,9 @@ def route(scope: Scope, settings: Settings) -> Response | None:
     if invited and method == "GET":
         return RedirectResponse(f"{settings.public_url}/invite/{invited.group(1)}", status_code=302)
     if method in ("GET", "HEAD") and scope.get("path") == ICON_PATH:
-        query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
-        if_none_match = ""
-        for name, value in scope.get("headers", []):
-            if name == b"if-none-match":
-                if_none_match = value.decode("latin-1")
-        icon = landing_files.answer(ICON_NAME, (query.get("v") or [None])[0], if_none_match)
+        # Read as the public host's route reads it (`landing_files.answer_for`): a `Request` over
+        # the scope only parses the query and the headers on access; no body is read.
+        icon = landing_files.answer_for(ICON_NAME, Request(scope))
         if icon is not None:
             return icon
     if method == "GET" and SEO_FILES.fullmatch(scope.get("path", "")):

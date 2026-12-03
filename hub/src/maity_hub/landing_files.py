@@ -128,10 +128,16 @@ def svg(name: str) -> str:
 
 @router.api_route(PREFIX + "{name:path}", methods=["GET", "HEAD"], include_in_schema=False)
 def serve(name: str, request: Request) -> Response:
-    found = answer(name, request.query_params.get("v"), request.headers.get("if-none-match", ""))
+    found = answer_for(name, request)
     if found is None:
         raise not_found()
     return found
+
+
+def answer_for(name: str, request: Request) -> Response | None:
+    """`answer` with the request's fields read in the one place both hosts read them (the join
+    host's icon, `join_host.route`): the last `v`, and `If-None-Match` as Starlette gives it."""
+    return answer(name, request.query_params.get("v"), request.headers.get("if-none-match", ""))
 
 
 def answer(name: str, version: str | None, if_none_match: str) -> Response | None:
