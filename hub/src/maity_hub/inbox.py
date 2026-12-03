@@ -177,7 +177,10 @@ def outside_ask(request: Any, mine: Membership) -> bool:
     membership of any other trust, and any other request, is no outside ask (fail closed).
 
     Restated in SQL by `events._outside_requests` and `notifications.listing._open_personal`
-    (the owner's `by_project` count): a change here is a change there."""
+    (the owner's `by_project` count): a change here is a change there. The count takes the
+    shape alone and matches by the profile, not by `mine`: it counts what the owner's dashed
+    tab lists, the asks of a profile whose current membership there the outsider reads
+    (tsk-7bdmppqfma8r)."""
     from maity_hub.scopes import OUTSIDE
 
     return (

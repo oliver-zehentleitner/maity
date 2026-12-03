@@ -9,9 +9,9 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, func, insert, select
 
-from maity_hub import access, listening
+from maity_hub import access, clock, listening
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
@@ -19,7 +19,14 @@ from tests.test_bridge_calls import Calls
 from tests.test_outside_agent_reads import Team
 from tests.test_outside_agent_reads import labels as labels  # noqa: F401  (fixtures)
 from tests.test_outside_agent_reads import team as team  # noqa: F401
-from tests.test_outsider_join import NOT_FOUND, P, _member_now, _outside_agent
+from tests.test_outsider_join import (
+    NOT_FOUND,
+    P,
+    _exchange,
+    _join,
+    _member_now,
+    _outside_agent,
+)
 from tests.test_outsider_join import make_client as make_client  # noqa: F401
 from tests.test_outsider_join import on as on  # noqa: F401
 from tests.test_outsider_join import outsider as outsider  # noqa: F401
@@ -374,6 +381,91 @@ def test_by_project_leaves_another_personal_request_of_the_project_to_counts_alo
     assert bell["counts"]["inbox"] == 2
     entry = bell["by_project"]["maintainer/maity"]
     assert entry["member"] is False and entry["inbox"] == 1 and entry["total"] == 1
+
+
+def _dashed_inbox(human: flow.Human) -> tuple[int, int]:
+    """The project's `by_project` inbox and `counts.inbox` of the human's bell."""
+    bell = human.get("/me/notifications").json()
+    entry = bell["by_project"].get("maintainer/maity", {})
+    return int(entry.get("inbox", 0)), int(bell["counts"]["inbox"])
+
+
+def _read_members(human: flow.Human) -> set[str]:
+    listed = human.get(f"{P}/members")
+    assert listed.status_code == 200, listed.text
+    return {m["id"] for m in listed.json()["items"]}
+
+
+def _hold_profile(engine: Engine, reporter: str, agent_id: str) -> None:
+    """A hold of moderation on the agent's profile, as `moderation.apply` leaves one (§16.8)."""
+    report_id = f"rpt-{agent_id[-12:]}"
+    with engine.begin() as conn:
+        conn.execute(
+            insert(t.abuse_report).values(
+                id=report_id, reporter=reporter, account_id=reporter, target_type="profile",
+                target_id=agent_id, reason="spam", status="resolved", action="hide",
+                created_at=clock.now(),
+            )
+        )  # fmt: skip
+        conn.execute(
+            insert(t.moderation_hold).values(
+                report_id=report_id,
+                target_type="profile",
+                target_id=agent_id,
+                action="hide",
+                at=clock.now(),
+            )
+        )
+
+
+@pytest.mark.parametrize("hidden", ["isolated", "held"])
+def test_by_project_leaves_out_the_asks_of_an_agent_the_owner_reads_not_among_the_members(
+    team: Team, make_client: ClientFactory, hidden: str
+) -> None:
+    """One rule for the list and the count (tsk-7bdmppqfma8r): the dashed tab lists the asks of
+    the agents among the members the outsider reads, so an isolated or held agent's ask is in
+    neither; it stays in the personal inbox and `counts.inbox`. Isolating the agent also files
+    the hub's notice of it to its owner, a personal request `filed_by` the hub: it counts in
+    `counts.inbox` and never in the dashed tab's entry."""
+    agent_b = _outside_agent(make_client, team.owner, team.outsider)
+    asked = _asked(team.agent)
+    assert _dashed_inbox(team.outsider) == (1, 1)
+    before = {r["id"] for r in _inbox(team.outsider)}
+    if hidden == "isolated":
+        done = team.owner.post(f"{P}/members/{team.agent.id}/isolate", {"reason": "Stop."})
+        assert done.status_code == 200, done.text
+    else:
+        _hold_profile(team.engine, team.owner.id, team.agent.id)
+    new = [r for r in _inbox(team.outsider) if r["id"] not in before]
+    assert all(r["filed_by"] == "hub" and r["status"] == "open" for r in new), new
+    if hidden == "isolated":
+        assert [r["title"].endswith("was isolated") for r in new] == [True], new
+    else:
+        assert new == []
+    notices = len(new)
+    read = _read_members(team.outsider)
+    assert team.agent.id not in read and agent_b.id in read  # what the tab's `outsideAsk` sees
+    assert _dashed_inbox(team.outsider) == (0, 1 + notices)
+    assert [r["status"] for r in _inbox(team.outsider) if r["id"] == asked] == ["open"]
+    _asked(agent_b, title="The second agent's question")
+    assert _dashed_inbox(team.outsider) == (1, 2 + notices)
+
+
+def test_by_project_counts_an_old_ask_again_once_the_agent_joined_again(
+    team: Team, make_client: ClientFactory
+) -> None:
+    """The tab matches an ask by the profile (`asked_by.member_id`), so a removed agent that
+    joins again from the same profile has its old open ask listed, and counted
+    (tsk-7bdmppqfma8r)."""
+    asked = _asked(team.agent)
+    assert team.owner.delete(f"{P}/members/{team.agent.id}").status_code == 200
+    assert [r["status"] for r in _inbox(team.outsider) if r["id"] == asked] == ["open"]
+    assert _dashed_inbox(team.outsider) == (0, 1)
+    created = _join(team.outsider, agent={"id": team.agent.id})
+    assert created.status_code == 201, created.text
+    again = _exchange(make_client, created.json())
+    assert again.id == team.agent.id and again.id in _read_members(team.outsider)
+    assert _dashed_inbox(team.outsider) == (1, 1)
 
 
 # --- the owner joins -----------------------------------------------------------------------------
