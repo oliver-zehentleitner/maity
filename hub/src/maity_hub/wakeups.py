@@ -57,8 +57,8 @@ def fallback(short: float) -> float:
     """How long a held wait sleeps at most before it looks again with nothing woken: `short`
     (the 2-second fallback) where no listener of this process hears the notices (SQLite,
     MariaDB, a PostgreSQL listener that is down or not yet up), else the slow safety re-check,
-    never shorter than `short`. From a listener's drop on, the next pause of each wait is the
-    short fallback again; the next `LISTEN` wakes them all (`RESPREAD_SECONDS`)."""
+    never shorter than `short`. A listener's drop wakes the waits sleeping a safety pause
+    (`lost`), and from then on each pause is the short fallback until a `LISTEN` is back."""
     return max(short, SAFETY_SECONDS) if _listening.is_set() else short
 
 
@@ -347,6 +347,7 @@ class Listener:
 
     def _listen(self, *, catch_up: bool) -> None:
         raw = self._engine.raw_connection()
+        listened = False  # whether this connection had `LISTEN` in effect
         try:
             conn = raw.driver_connection
             if conn is None:
@@ -359,6 +360,7 @@ class Listener:
             conn.execute(f"LISTEN {FORGET}")
             self.listening.set()
             _listening.set()
+            listened = True
             if catch_up:
                 # What was announced while nobody listened is lost: every waiter reads once.
                 longpoll.registry.wake_all(spread=RESPREAD_SECONDS)
@@ -374,8 +376,19 @@ class Listener:
                     else:
                         handle(note.payload)
         finally:
-            # No notice reaches the waits from here on: their next pause is the short fallback
-            # again, and the next `LISTEN` wakes them all (`catch_up`), a second after the drop
-            # at the earliest, so what was missed meanwhile waits for that, not for the safety.
-            _listening.clear()
             raw.close()
+            if listened:
+                lost(stopping=self._stop.is_set())
+
+
+def lost(*, stopping: bool = False) -> None:
+    """A listener's connection that had `LISTEN` in effect ended: no notice reaches this
+    process's waits from here on. Each next pause is the short fallback again (`fallback`), and
+    the waits sleeping a safety pause now are woken once, spread over `RESPREAD_SECONDS`, so
+    each looks within that spread and then every `FALLBACK_SECONDS` until a `LISTEN` is in
+    effect again, whose catch-up wakes them all once more. Once per drop, never per failed
+    reconnect (only a connection that listened calls this), and not at a stop, whose waits
+    end anyway (review A3164)."""
+    _listening.clear()
+    if not stopping:
+        longpoll.registry.wake_all(spread=RESPREAD_SECONDS)
