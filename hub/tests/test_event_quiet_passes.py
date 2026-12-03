@@ -27,7 +27,7 @@ import pytest
 from sqlalchemy import Engine, event, update
 from starlette.requests import Request
 
-from maity_hub import clock, events, longpoll
+from maity_hub import clock, events, longpoll, wakeups
 from maity_hub import tables as t
 from maity_hub.routes import events as events_route
 from tests import factory, flow
@@ -47,6 +47,7 @@ def owner(make_client: ClientFactory, migrated: Engine) -> flow.Human:
 @pytest.fixture
 def fast(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(events_route, "FALLBACK_SECONDS", FAST)
+    monkeypatch.setattr(wakeups, "SAFETY_SECONDS", FAST)  # with a listener (PostgreSQL) too
 
 
 class _Steps:

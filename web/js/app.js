@@ -26,7 +26,10 @@ window.Maity = window.Maity || {};
   // route is switched on here alone, Why's included (its reads open to an outsider only while
   // the repository is public, #2078); every other route is not found for an outsider.
   const NAV = [
-    { route: "inbox", get label() { return M.t("nav.inbox"); } },
+    // An outsider who owns an agent here (trust `outside`) reads that agent's asks of them here
+    // (§7, "An outside asker", tsk-rgx0h4k2gzjx): their personal requests of this project alone,
+    // from `GET /requests`, never a project request route (js/inbox.js, `outside`).
+    { route: "inbox", get label() { return M.t("nav.inbox"); }, outsider: "owner" },
     // Redrawn in place on task_*, request_*, probe_observed and member_* (js/overview.js).
     { route: "overview", get label() { return M.t("nav.overview"); }, outsider: true },
     { route: "board", get label() { return M.t("nav.board"); }, outsider: true, watch: /^task_/, get changed() { return M.t("nav.board.changed"); } },
@@ -100,7 +103,9 @@ window.Maity = window.Maity || {};
 
   // Events that change the header of every project view.
   const PROJECT_KINDS = /^(state_changed|absence_changed|policy_changed|rules_changed|project_updated)$/;
-  const REQUEST_KINDS = /^request_/;
+  // Events that move counts.inbox (§18.2): a request's, and a claim request's filing and settling,
+  // a confirm settling through `task_claimed` (§6.5, tsk-ndmybdb2eeq7).
+  const REQUEST_KINDS = /^(request_.*|claim_requested|claim_declined|task_claimed)$/;
 
   const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 
@@ -240,6 +245,131 @@ window.Maity = window.Maity || {};
       fail: (sentence, err) => { el.textContent = M.reasonIn(sentence, (M.dom.ambiguousMention(err) || err).message); el.className = "send-status failed"; },
     };
   }
+
+  // A paged listing the project's feed keeps current, as Messages (§8.8) and the Ticker
+  // (§17.9) read theirs: the newest page first, older ones by the listing's cursor, and on
+  // a signal the listing forward from the newest item shown, oldest first. Every read follows
+  // next_cursor, which is null only on the last page (§1.4): a page may be short, even empty,
+  // while more follow. Each view draws its items, its Older control and its empty line.
+  //   list, status       the view's list and status line
+  //   query(extra)       the listing's path, its filters and limit, extra appended
+  //   forward(from, cur) the extra of a forward page: from the seq after which it reads, cur the cursor to follow
+  //   item(x)            an item's element
+  //   words              { readFailed(), newFailed(), added(count) }: what the status line says, read when said
+  //   drawMore(), fillEmpty()   the view's Older control and empty line, from feed.cursor and feed.busy
+  //   olderFocused(), paged(added, hadFocus)   optional: whether Older held the focus, and what an older page then does
+  // A read belongs to one filter set: load(true) starts a new one, and an answer of an older one is dropped.
+  const LIVE_PAGES = 20; // how many pages one forward round reads at most; the next round goes on from its cursor
+  function pagedFeed(opts) {
+    const { list, status, words } = opts;
+    const shown = new Map();
+    const feed = { shown, cursor: null, busy: false, top: 0, floor: 0 };
+    let gen = 0;
+    // A first page still on its way: no forward read until it is in, since top is not known
+    // yet; a signal meanwhile is kept for after. True from the start, for the view's first page.
+    let resetting = true;
+    let liveAgain = false;
+    // Whether the first page of this filter set is in; after a failed one a signal reads
+    // that page again rather than everything from the start.
+    let loaded = false;
+    let liveBusy = false;
+    // A forward round out of pages leaves its start and cursor to the next round.
+    let liveFrom = null;
+    let liveCursor = null;
+    // The view left (feed.dispose, the route's disposer): no read starts any more, and one under
+    // way drops its answer, as for a filter set replaced.
+    let disposed = false;
+    // Items of one answer not shown yet, each once, also within the answer.
+    const fresh = (items) => items.filter((x, i) => !shown.has(x.seq) && items.findIndex((y) => y.seq === x.seq) === i);
+    const mark = (x) => { shown.set(x.seq, x); if (x.seq > feed.top) feed.top = x.seq; };
+
+    // A page, newest first: the first one of a filter set (reset), or the next older one
+    // by the listing's cursor. given: a page already read.
+    async function load(reset, given) {
+      if (!reset && feed.busy) return;
+      const mine = reset ? ++gen : gen;
+      if (reset) { clear(list); shown.clear(); feed.top = 0; feed.cursor = null; liveFrom = null; liveCursor = null; resetting = true; loaded = false; }
+      feed.busy = true;
+      opts.drawMore();
+      const hadFocus = !reset && !!opts.olderFocused && opts.olderFocused();
+      let page = given;
+      try {
+        if (!page) page = await M.api.get(opts.query(feed.cursor ? "cursor=" + encodeURIComponent(feed.cursor) : null));
+      } catch (err) {
+        if (mine !== gen) return;
+        feed.busy = false;
+        resetting = false;
+        opts.drawMore();
+        status.fail(words.readFailed(), err);
+        return;
+      }
+      if (mine !== gen) return;
+      feed.busy = false;
+      const added = fresh(page.items);
+      added.forEach((x) => { mark(x); append(list, opts.item(x)); });
+      feed.cursor = page.next_cursor;
+      opts.fillEmpty();
+      opts.drawMore();
+      if (opts.paged) opts.paged(added, hadFocus);
+      if (reset) {
+        resetting = false;
+        loaded = true;
+        // The page is in: a failure said before is over.
+        status.done();
+        if (liveAgain) live();
+      }
+    }
+
+    // New items with the feed. A signal while a read runs, or while a first page is on its
+    // way, is kept: the read runs once more afterwards, so nothing waits for the next event.
+    async function live() {
+      if (disposed) return;
+      if (liveBusy || resetting) { liveAgain = true; return; }
+      if (!loaded) { load(true); return; }
+      liveBusy = true;
+      liveAgain = false;
+      const mine = gen;
+      let added = 0;
+      const from = liveCursor ? liveFrom : feed.top || feed.floor;
+      let next = liveCursor;
+      try {
+        for (let n = 0; n < LIVE_PAGES; n++) {
+          const page = await M.api.get(opts.query(opts.forward(from, next)));
+          if (mine !== gen) return;
+          fresh(page.items).forEach((x) => { mark(x); list.insertBefore(opts.item(x), list.firstChild); added += 1; });
+          next = page.next_cursor;
+          if (!next) break;
+        }
+        liveFrom = next ? from : null;
+        liveCursor = next;
+        // A round out of pages yields, then goes on by itself for the same filter set: a quiet
+        // feed brings no second signal, and the cursor says more is there (A2972 at #2309). A
+        // reset, or a signal's round that reached the end meanwhile, makes it a no-op.
+        if (next) window.setTimeout(() => { if (mine === gen && liveCursor && list.isConnected !== false) live(); }, pagedFeed.pauseMs);
+      } catch (err) {
+        if (mine === gen) status.fail(words.newFailed(), err);
+        return;
+      } finally {
+        liveBusy = false;
+        if (liveAgain && !resetting) live();
+      }
+      // Nothing new: a failure said earlier is over.
+      if (!added) { status.done(); return; }
+      opts.fillEmpty();
+      status.done();
+      append(status.el, h("span", null, words.added(added)));
+    }
+
+    feed.load = load;
+    feed.live = live;
+    // Seqs that arrived while none is shown: a forward read starts just below the first of them.
+    // The generation moves on, so every await of a read under way finds its answer stale.
+    feed.dispose = () => { disposed = true; gen += 1; };
+    feed.below = (seqs) => { const at = Math.min(...seqs) - 1; feed.floor = feed.floor ? Math.min(feed.floor, at) : at; };
+    return feed;
+  }
+  // The pause between a round out of pages and the next, in ms; a test may shorten it.
+  pagedFeed.pauseMs = 1000;
 
   // The header lockup (web/brand/BRAND.md: 28 px, the small mark), one file
   // per theme; app.css shows the one the page's theme asks for, so a theme
@@ -749,6 +879,7 @@ window.Maity = window.Maity || {};
     "tester": () => M.t("settings.onboarding.role.tester"),
     "designer": () => M.t("settings.onboarding.role.designer"),
     "writer": () => M.t("settings.onboarding.role.writer"),
+    "marketing": () => M.t("settings.onboarding.role.marketing"),
     "ops": () => M.t("settings.onboarding.role.ops"),
     "proxy": () => M.t("settings.onboarding.role.proxy"),
     "manager": () => M.t("settings.onboarding.role.manager"),
@@ -1221,6 +1352,9 @@ window.Maity = window.Maity || {};
   // member". Unset, the setting follows the public page; the form says what it
   // reads now, and once set it has no way back to unset, as in the hub.
   const OUTSIDE_BASES = ["coder", "designer", "writer"];  // never blue-team (B.1 of §6.30)
+  // The built-in roles offered for the list: the bases above and marketing, which has the
+  // writer's scopes and is no base (§2.3 "Marketing").
+  const OUTSIDE_BUILTIN = [...OUTSIDE_BASES, "marketing"];
   function agentOwnersForm(ctx, save) {
     const pol = ctx.project.policy;
     const stored = pol.agent_owners || null;
@@ -1233,7 +1367,7 @@ window.Maity = window.Maity || {};
     select.value = stored || "";
     const current = pol.outside_roles || ["coder"];
     // A role already on the list stays offered, so that saving never drops it unseen.
-    const offered = [...new Set([...OUTSIDE_BASES, ...current])];
+    const offered = [...new Set([...OUTSIDE_BUILTIN, ...current])];
     const boxes = offered.map((r) => {
       const box = h("input", { type: "checkbox", id: "outside-role-" + r, value: r });
       box.checked = current.includes(r);
@@ -1246,7 +1380,7 @@ window.Maity = window.Maity || {};
     // Added beside the others, so that what was ticked or typed meanwhile stays. A failed read
     // is said in the hint line: else a custom role missing from the list looks like none offered.
     M.api.get(ctx.base + "/roles").then((r) => {
-      ((r && r.custom) || []).filter((x) => OUTSIDE_BASES.includes(x.base)).map((x) => x.name)
+      ((r && r.custom) || []).filter((x) => OUTSIDE_BASES.includes(x.base) && !M.trust.ROLES.includes(x.name)).map((x) => x.name)
         .filter((name) => !offered.includes(name)).forEach((name) => {
           offered.push(name);
           boxes.push(h("input", { type: "checkbox", id: "outside-role-" + name, value: name }));
@@ -1417,9 +1551,10 @@ window.Maity = window.Maity || {};
     h("button", { type: "submit" }, M.t("board.save")));
   }
 
-  // §6.1 looking_for_coders, outside_claims and outside_claims_max, §6.5 "An outsider's claim":
-  // which cards an outsider's agent may claim, who confirms its claim, and how many one outsider's
-  // agents may hold or ask for. A human with project:admin, with a reason; `agent` and `direct`
+  // §6.1 looking_for_coders, outside_claims, outside_claims_max and outside_claim_requests_open_max,
+  // §6.5 "An outsider's claim": which cards an outsider's agent may claim, who confirms its claim, how
+  // many one outsider's agents may hold or ask for, and how many requests one such agent may have
+  // waiting at once. A human with project:admin, with a reason; `agent` and `direct`
   // only a human owner's (owner_only), and the form says in plain words what they hand over.
   const LOOKING_FOR_CODERS = () => [["per_card", M.t("settings.looking_for_coders.per_card")], ["all", M.t("settings.looking_for_coders.all")],
     ["off", M.t("settings.looking_for_coders.off")]];
@@ -1453,6 +1588,13 @@ window.Maity = window.Maity || {};
     const maxInput = h("input", { id: "outside-claims-max", type: "number", min: "1", max: "2147483647", step: "1", placeholder: M.t("settings.outside_claims_max.none"),
       "aria-describedby": "outside-claims-error" });
     maxInput.value = max === null ? "" : String(max);
+    // §6.1 outside_claim_requests_open_max: how many claim requests one outsider's agent may have
+    // waiting at once, 1 to 100, never empty; 3 for a project that predates it.
+    const openMax = Number.isInteger(pol.outside_claim_requests_open_max) ? pol.outside_claim_requests_open_max : 3;
+    const openInput = h("input", { id: "outside-claim-requests-open-max", type: "number", min: "1", max: "100", step: "1",
+      "aria-describedby": "outside-claim-requests-open-max-hint outside-claims-error" });
+    openInput.value = String(openMax);
+    const openError = () => M.t("settings.outside_claim_requests_open_max.error.out_of_range");
     const reason = h("input", { id: "outside-claims-reason", required: true, placeholder: M.t("settings.reason_placeholder"),
       "aria-describedby": "outside-claims-error" });
     const error = h("p", { class: "field-error", id: "outside-claims-error", role: "alert" });
@@ -1464,6 +1606,7 @@ window.Maity = window.Maity || {};
         e.preventDefault();
         error.textContent = "";
         maxInput.removeAttribute("aria-invalid");
+        openInput.removeAttribute("aria-invalid");
         reason.removeAttribute("aria-invalid");
         const policy = {};
         const typed = maxInput.value.trim();
@@ -1476,9 +1619,19 @@ window.Maity = window.Maity || {};
           maxInput.focus();
           return;
         }
+        // Never empty: there is no "no limit" for the waiting requests.
+        const openTyped = openInput.value.trim();
+        const open = Number(openTyped);
+        if (openTyped === "" || (openInput.validity && openInput.validity.badInput) || !Number.isInteger(open) || open < 1 || open > 100) {
+          error.textContent = openError();
+          openInput.setAttribute("aria-invalid", "true");
+          openInput.focus();
+          return;
+        }
         if (lookingSelect.value !== looking) policy.looking_for_coders = lookingSelect.value;
         if (claimsSelect.value !== claims) policy.outside_claims = claimsSelect.value;
         if (n !== max) policy.outside_claims_max = n;
+        if (open !== openMax) policy.outside_claim_requests_open_max = open;
         if (!Object.keys(policy).length) return;
         // novalidate turns the browser's own `required` off: the form says a missing reason itself.
         if (!reason.value.trim()) {
@@ -1490,10 +1643,12 @@ window.Maity = window.Maity || {};
         save({ policy, reason: reason.value.trim() }, { saved: M.t("settings.outside_claims.saved"), notSaved: M.t("settings.outside_claims.not_saved") }, (err) => {
           const fields = (err.details || {}).fields || {};
           const atMax = fieldError(fields.outside_claims_max || fields["policy.outside_claims_max"]);
-          const said = fieldError((err.details || {}).reason) || atMax;
+          const atOpen = (fields.outside_claim_requests_open_max || fields["policy.outside_claim_requests_open_max"]) === "out_of_range" ? openError() : null;
+          const said = fieldError((err.details || {}).reason) || atMax || atOpen;
           if (!said) return false;
           error.textContent = said;
           if (atMax && said === atMax) maxInput.setAttribute("aria-invalid", "true");
+          if (atOpen && said === atOpen) openInput.setAttribute("aria-invalid", "true");
           return true;
         });
       },
@@ -1505,6 +1660,8 @@ window.Maity = window.Maity || {};
     owner ? null : h("p", { class: "hint" }, M.t("settings.outside_claims.owner_only")),
     warning,
     h("label", { for: "outside-claims-max" }, M.t("settings.outside_claims_max.label")), maxInput,
+    h("label", { for: "outside-claim-requests-open-max" }, M.t("settings.outside_claim_requests_open_max.label")), openInput,
+    h("p", { class: "hint", id: "outside-claim-requests-open-max-hint" }, M.t("settings.outside_claim_requests_open_max.hint")),
     error,
     h("label", { for: "outside-claims-reason" }, M.t("settings.reason")), reason,
     h("button", { type: "submit" }, M.t("board.save")));
@@ -1854,7 +2011,10 @@ window.Maity = window.Maity || {};
   // Explore as a tab of its own (docs/api.md §16.9, "Explore, signed in"; the lead's decision of
   // 2026-11-25 on the maintainer's design): last in the row while it is open in this browser
   // session (js/tabs.js exploreOpen), current at /explore, never moved, with no project's views
-  // under it, and closed with its own ×, which sends nothing.
+  // under it, and closed with its own ×, which sends nothing. The × stands inside the tab's pill, at
+  // its right edge (`.explore-tab-box` draws the pill around both, as `.outsider-tab` does around a
+  // star; the maintainer, tsk-epkwyqrryhx7): still a button beside the link, since a link holds no
+  // other control.
   function exploreTab(ctx) {
     if (!M.tabs.exploreOpen(ctx)) return null;
     const link = h("a", { href: "/explore", class: "explore-tab", "aria-current": ctx.scope === "explore" ? "page" : null },
@@ -2158,11 +2318,34 @@ window.Maity = window.Maity || {};
   // the window's resize listener below stays the only one.
   let cueSized = null;
   const cueRows = new Set();
+  // The tabs' and the views' rows are fitted in the next frame, not inside the observer's own round:
+  // fitViews moves the block, which changes the rows' height, and a size changed there makes the browser report a
+  // ResizeObserver loop (review A3134; js/chat.js does the same). Each row once per frame.
+  const fitLater = new Set();
+  let fitQueued = false;
+  function fitSoon(row) {
+    fitLater.add(row);
+    if (fitQueued) return;
+    fitQueued = true;
+    const later = window.requestAnimationFrame ? (f) => window.requestAnimationFrame(f) : (f) => window.setTimeout(f, 0);
+    later(() => {
+      fitQueued = false;
+      const rows = Array.from(fitLater);
+      fitLater.clear();
+      rows.forEach((row) => { if (row.isConnected !== false) fitViews(row); });
+    });
+  }
   function watchSize(nav) {
     if (typeof window.ResizeObserver !== "function") return;
     if (!cueSized) {
       cueSized = new window.ResizeObserver((entries) => {
-        entries.forEach((entry) => { if (entry.target.isConnected !== false) updateCue(entry.target); });
+        entries.forEach((entry) => {
+          if (entry.target.isConnected === false) return;
+          // The rows of the tabs and of the views are watched by the same observer (fitViews), a frame
+          // later; the fade only sets a mask, which sizes nothing, so it follows at once.
+          if (entry.target.classList.contains("views-row") || entry.target.classList.contains("switcher-row")) fitSoon(entry.target);
+          else updateCue(entry.target);
+        });
       });
     }
     cueRows.forEach((row) => {
@@ -2176,6 +2359,92 @@ window.Maity = window.Maity || {};
     nav.addEventListener("scroll", () => updateCue(nav), { passive: true });
     watchSize(nav);
     updateCue(nav);
+  }
+
+  // A project's block of links and state stands in the tabs' line, at its right, whole
+  // (tsk-epkwyqrryhx7): the tabs scroll in what it leaves them. While the block leaves room for at
+  // least the current tab, with the fade's width on either side so that tab is drawn clear of it, it
+  // stays there; once it would not (a phone), the row gets the class "stacked" and the block a line of
+  // its own between the tabs and the views, as on a phone before (tsk-vasrspg5j681). No line wraps:
+  // each scrolls. The block moves in the page to where it is seen, after the tabs menu either way, so
+  // Tab reaches the rows in the order they are seen (WCAG 2.4.3, as 7c3e9a41 kept it). The decision
+  // compares natural widths (the current tab's box, the tabs menu's, the block's from its first item's
+  // start to its last one's end) with the row's own width: none changes with the class, the scroll or
+  // a squeezed part, so the row cannot swing between the two forms. The views' row has no block: its
+  // fit only keeps its current view or its focus in sight.
+  // nav.switcher's end padding, .switcher-row's column gap and .project-state's separator (padding
+  // and border), app.css; the tabs menu's negative margin cancels the gap before it.
+  const LINKS_GAP = 6 + 12 + 13;
+  function boxWidth(el) {
+    if (!el) return 0;
+    const box = el.getBoundingClientRect();
+    return box.right - box.left;
+  }
+  // A tab drawn with a control of its own (a star, the Explore ×) is its box: the pill around both.
+  function tabBox(tab) {
+    const box = tab && tab.parentNode;
+    return box && box.classList && (box.classList.contains("outsider-tab") || box.classList.contains("explore-tab-box")) ? box : tab;
+  }
+  function linksNeed(row, nav, block) {
+    const current = tabBox(nav.querySelector('[aria-current="page"]')) || nav.firstElementChild || null;
+    return boxWidth(current) + 2 * CUE_WIDTH + boxWidth(row.querySelector(".tabs-menu-box")) + LINKS_GAP + naturalSpan(block);
+  }
+  function naturalSpan(el) {
+    let start = Infinity;
+    let end = -Infinity;
+    const walk = (parent) => parent.childNodes.forEach((c) => {
+      if (c.nodeType !== 1) return;
+      const box = c.getBoundingClientRect();
+      // .project-links draws no box (display: contents): its links are the block's items.
+      if (!box.width && !box.height) { walk(c); return; }
+      start = Math.min(start, box.left);
+      end = Math.max(end, box.right);
+    });
+    walk(el);
+    return end > start ? end - start : 0;
+  }
+  function fitViews(row) {
+    // The row's own line: nav.switcher in .switcher-row, nav.views in .views-row.
+    const nav = row.querySelector("nav");
+    const head = row.parentNode;
+    // Not laid out (not in the page yet, or a shim without layout): left as drawn, one line that scrolls.
+    if (!nav || !head || !row.clientWidth) return;
+    const block = row.classList.contains("switcher-row") ? head.querySelector(".project-state") : null;
+    const stack = !!block && linksNeed(row, nav, block) > row.clientWidth;
+    if (stack === row.classList.contains("stacked")) {
+      // The same form, a narrower line (1280 px to a phone, both stacked): a focused tab, view or link
+      // that now stands outside its line is brought back into it (review 258641). Without a focus in
+      // the line, a line still where showCurrent left it shows its current tab again: the counts
+      // drawn after the head (renderTabCounts, renderSwitcher) widen the tabs and push the current one
+      // out of a phone's line (web-e2e on #2372, tsk-v3rn9ekkn1jm). Nothing else moves: a line the
+      // reader scrolled by hand, with no focus in it, stays where they left it (keepCurrent).
+      const held = document.activeElement && document.activeElement.closest ? document.activeElement.closest("a, button") : null;
+      if (held && nav.contains(held)) intoRow(nav, held);
+      else keepCurrent(nav);
+      if (block && held && block.contains(held)) intoRow(block, held);
+      return;
+    }
+    row.classList.toggle("stacked", stack);
+    // Only the block moves, never the tabs or the views: a node moved in the page loses the focus, and
+    // a tab or a view is where a keyboard reader most often stands (the views moved before, and
+    // Chromium dropped the focus of Settings, web-e2e on f531edd9). Stacked, the block goes right
+    // before the views' row (after the state note and the absence line, as on a phone before); beside
+    // the tabs, it is the tabs' row's last part, after the tabs menu.
+    const focused = document.activeElement;
+    if (stack) head.insertBefore(block, head.querySelector(".views-row"));
+    else row.appendChild(block);
+    // A link of the block that had the focus gets it back, the row unscrolled. Asked whatever the
+    // document says now: a browser may report the moved node as focused until it fixes the focus up.
+    if (focused && focused !== document.body && block.contains(focused)) focused.focus({ preventScroll: true });
+    // The new form scrolls both lines afresh. A tab or link that has the focus is brought into sight
+    // in its line, rather than the current tab: a keyboard reader who went past it keeps their place
+    // (review A3133). Only the tabs without the focus bring the current tab into sight.
+    const item = focused && focused.closest ? focused.closest("a, button") : null;
+    if (item && nav.contains(item)) intoRow(nav, item);
+    else showCurrent(nav);
+    if (item && block.contains(item)) intoRow(block, item);
+    updateCue(nav);
+    updateCue(block);
   }
 
   // A tab row scrolls sideways on its own when it is wider than its room;
@@ -2192,8 +2461,29 @@ window.Maity = window.Maity || {};
     if (tab.left < row.left + CUE_WIDTH) nav.scrollLeft += tab.left - (row.left + CUE_WIDTH);
     else if (tab.right > row.right - CUE_WIDTH) nav.scrollLeft += tab.right - (row.right - CUE_WIDTH);
   }
+  // Where showCurrent left each row's scroll. A row still there was moved by nobody since: no wheel,
+  // no touch, no Tab, no focus brought into sight. Such a row brings its current view into sight
+  // again when its items widen (keepCurrent); one the reader moved stays where they left it.
+  // A row whose scroll range shrank (counts cleared, the line widened) was pulled back to its end by
+  // the browser, with no reader involved: that end counts as untouched too, and the reveal it leads
+  // to records the row afresh, so the next pass compares with where the row really is (review A3152).
+  const shownAt = new WeakMap();
   function showCurrent(nav) {
-    if (nav) intoRow(nav, nav.querySelector('[aria-current="page"]'));
+    if (!nav) return;
+    // A tab with a control of its own comes into sight with it, the pill whole (tabBox).
+    intoRow(nav, tabBox(nav.querySelector('[aria-current="page"]')));
+    shownAt.set(nav, nav.scrollLeft);
+  }
+  function keepCurrent(nav) {
+    const at = shownAt.get(nav);
+    if (typeof at !== "number") return;
+    const now = nav.scrollLeft;
+    // scrollLeft runs from 0 to the end, negative in a right-to-left row; the browser keeps it there.
+    const end = Math.max(0, (nav.scrollWidth || 0) - (nav.clientWidth || 0));
+    const clamped = Math.abs(at) > end ? Math.sign(at) * end : at;
+    if (!(Math.abs(now - at) <= 1 || Math.abs(now - clamped) <= 1)) return;
+    if (document.activeElement && nav.contains(document.activeElement)) return;
+    showCurrent(nav);
   }
   // A tab reached with Tab stands in sight too, not under the fade (tsk-dradpje67ak1). Only a
   // focus the browser would ring (:focus-visible, a keyboard's): a mouse press focuses the tab
@@ -2272,7 +2562,11 @@ window.Maity = window.Maity || {};
         const fresh = allCount(page);
         if (fresh) a.appendChild(fresh);
       });
-      // A count that came or went changed the row's width: the fade follows.
+      // A count that came or went changed the row's width: a focused page is brought back into sight,
+      // else the current page in a row nobody moved (keepCurrent), as fitViews does; the fade follows.
+      const held = document.activeElement && document.activeElement.closest ? document.activeElement.closest("a, button") : null;
+      if (held && nav.contains(held)) intoRow(nav, held);
+      else keepCurrent(nav);
       updateCue(nav);
       return;
     }
@@ -2285,7 +2579,9 @@ window.Maity = window.Maity || {};
       const fresh = tabCount(ctx, route.route);
       if (fresh) a.appendChild(fresh);
     });
-    // The fade follows the row's new width; the scroll stays where the reader left it.
+    // The fade follows the row's new width; a scroll the reader made stays where they left it, a row
+    // nobody moved shows its current view again (fitViews, keepCurrent).
+    if (nav.parentNode && nav.parentNode.classList.contains("views-row")) fitViews(nav.parentNode);
     updateCue(nav);
   }
 
@@ -2382,6 +2678,11 @@ window.Maity = window.Maity || {};
       const again = Array.from(fresh.querySelectorAll("a")).find((a) => keyOf(a) === focusedKey);
       if (again) again.focus({ preventScroll: true });
     }
+    // The new row takes the old one's place in keepCurrent's record, so a row nobody moved shows its
+    // current tab again once the new counts widen the tabs, and one the reader scrolled stays put; the
+    // block's place follows the current tab's new width (fitViews, tsk-epkwyqrryhx7).
+    if (shownAt.has(old)) shownAt.set(fresh, shownAt.get(old));
+    if (fresh.parentNode && fresh.parentNode.classList.contains("switcher-row")) fitViews(fresh.parentNode);
   }
 
   function renderHeader(ctx, current) {
@@ -2454,42 +2755,50 @@ window.Maity = window.Maity || {};
         // (Lead,) Chat, "+", the gear, Notifications, the profile: in one row on a phone too.
         // The Lead button goes in right before Chat once known (renderLead).
         h("span", { class: "me" }, M.notify.chatButton(ctx), add ? add.el : null, settings.el, M.notify.bell(ctx, () => ctx.refreshCounts()), profile.el)),
-      // The projects and their tabs menu.
+      // The projects and their tabs menu, and in a project at their right, apart, its links, its state
+      // and the owner's absence, in one line (the maintainer, tsk-epkwyqrryhx7): the links keep their
+      // full width and the tabs scroll in what is left. Where the links would not leave room for the
+      // current tab beside them, they take a line of their own above the views (fitViews); each line
+      // scrolls, none wraps.
       h("div", { class: "switcher-row" },
         switcher(ctx),
-        tabsMenu(ctx)),
+        tabsMenu(ctx),
+        ctx.scope === "project"
+          ? h("div", { class: "project-state", role: "group", "aria-label": M.t("header.state_group") },
+            // The links and the state scroll as one line (tsk-vasrspg5j681).
+            projectLinkRow(ctx.project),
+            stateBadge(ctx.project.state, ctx.project.state_note),
+            releasedMark(ctx.project),
+            absence ? h("span", { class: "state away", title: absence.scope }, M.t("header.away_until", { time: formatTime(absence.until) })) : null)
+          : null),
       ctx.scope === "project" && ctx.project.state_note ? h("p", { class: "state-note" }, ctx.project.state_note) : null,
       // The time is in the block below; what holds meanwhile, here.
       absence
         ? h("p", { class: "flag absence" }, M.t("header.while_away", { scope: absence.scope }))
         : null,
-      // The project's tabs, and at their right, apart, its links, its state and the owner's
-      // absence, in one line: the tabs take the room the block leaves and scroll in it (the
-      // maintainer, tsk-dradpje67ak1). On a phone the block is a line of its own under the tabs,
-      // in the order the keyboard reaches them.
+      // The project's views, always the head's bottom line, alone in it (tsk-vasrspg5j681,
+      // tsk-epkwyqrryhx7): one line that scrolls; the block of links stands in the tabs' line above,
+      // or in a line of its own right above the views.
       ctx.scope === "project"
         ? h("div", { class: "views-row" },
           h("nav", { class: "views", "aria-label": M.t("header.views") },
             NAV.filter((item) => offered(ctx, item) && item.tab !== false).map((item) => h("a", {
               href: projectLink(ctx.slug, item.route),
               "aria-current": item.route === current ? "page" : null,
-            }, item.label, tabCount(ctx, item.route)))),
-          h("div", { class: "project-state", role: "group", "aria-label": M.t("header.state_group") },
-            // On a phone the links and the state wrap as one list under the tabs (tsk-v1hb8543hxa1).
-            projectLinkRow(ctx.project),
-            stateBadge(ctx.project.state, ctx.project.state_note),
-            releasedMark(ctx.project),
-            absence ? h("span", { class: "state away", title: absence.scope }, M.t("header.away_until", { time: formatTime(absence.until) })) : null))
+            }, item.label, tabCount(ctx, item.route)))))
         : ALL_PAGES.some((page) => page.scope === ctx.scope)
           ? h("nav", { class: "views", "aria-label": M.t("all.pages") },
             ALL_PAGES.filter((page) => !page.when || page.when(ctx)).map((page) => h("a", { href: page.href, "aria-current": !ctx.visiting && ctx.scope === page.scope ? "page" : null }, page.label(), allCount(page))))
           : null);
     M.dom.keepImages(previous, fresh);
     while (fresh.firstChild) header.appendChild(fresh.firstChild);
+    // Measured once at once, before anything is painted, so the head does not jump; then on every
+    // change of the row's size by the rows' one ResizeObserver (watchSize).
+    header.querySelectorAll(".switcher-row, .views-row").forEach((row) => { fitViews(row); watchSize(row); });
     header.querySelectorAll("nav").forEach((nav) => { showCurrent(nav); scrollCue(nav); showFocused(nav); });
     header.querySelectorAll(".views-row nav.views").forEach(wheelSideways);
-    const linkRow = header.querySelector(".project-links");
-    if (linkRow) scrollCue(linkRow);
+    const block = header.querySelector(".project-state");
+    if (block) { scrollCue(block); showFocused(block); }
     // Whom the Lead button reaches: known at once in a project, read for every project outside one.
     // A failed lookup draws no button, as where it reaches no one: found() already takes a project
     // it cannot read as one without leads, so only a fault of its own is let go here.
@@ -2830,11 +3139,12 @@ window.Maity = window.Maity || {};
   function watch(ctx, where, item, main, countsRead, live) {
     // The inbox count as §18.2 keeps it (counts.inbox, by_project's inbox),
     // which counts the personal requests the list holds; /me's open_requests
-    // does not. Until the counts are read: open_requests.
+    // does not. Until the counts are read: open_requests. A dashed tab's project is none of
+    // ctx.projects: its by_project entry by name, as tabCount reads it.
     const notified = () => M.notify.state.counts;
     const openNow = () => (where.scope === "all"
       ? (notified() ? M.notify.state.counts.inbox || 0 : ctx.projects.reduce((n, p) => n + (p.open_requests || 0), 0))
-      : (() => { const p = ctx.projects.find((x) => x.full_name === ctx.slug); return p ? (notified() ? M.notify.projectCount(p).requests : p.open_requests) : undefined; })());
+      : (() => { const p = ctx.projects.find((x) => x.full_name === ctx.slug) || { full_name: ctx.slug }; return notified() ? M.notify.projectCount(p).requests : p.open_requests; })());
     // Where the count is offered (the inbox), its list was read after the page's own counts read
     // answered (render): the count starts there, and a later difference is a change.
     let seen = openNow();
@@ -3561,6 +3871,9 @@ window.Maity = window.Maity || {};
     // Any answer that moves `sessions_rev` builds the banner again, the long-poll's too where
     // it runs (the Notifications page), not only the count round (§2.6.5 "shows at once").
     ctx.onDispose(M.notify.onSessionsRev(() => { if (seq === renderSeq && !bannerWaits && sessionsRev() !== bannerFor) renderBanner(ctx); }));
+    // The long-poll's counts, where it runs: an early answer with no item and new counts (a claim
+    // request settled, §18.2) moves the pills and the tab title at once, not at the next round.
+    ctx.onDispose(M.notify.onCounts(() => { if (seq === renderSeq) renderCounts(ctx); }));
     // Settings → Runners says when the runners changed, as their own route did (runner_ events).
     const runnersTab = known && !!item && item.route === "settings" && (where.args || [])[0] === "runners";
     watch(ctx, where, runnersTab ? { watch: /^runner_/, changed: M.t("nav.runners.changed") } : known ? item : null, main, countsRead, () => seq === renderSeq);
@@ -3652,6 +3965,7 @@ window.Maity = window.Maity || {};
   M.logout = logout;
   M.brandTitle = brandTitle;
   M.statusLine = statusLine;
+  M.pagedFeed = pagedFeed;
 
   // Back, forward, a link of the dashboard, M.route.go: the view follows. Another view starts
   // at the top of the page: the window keeps its scroll over a change of the address, so a
@@ -3678,7 +3992,9 @@ window.Maity = window.Maity || {};
     render(SWITCH);
   });
   window.addEventListener("resize", () => {
-    document.getElementById("header").querySelectorAll("nav, .project-links").forEach(updateCue);
+    // Without a ResizeObserver the window's resize is the one signal for the tabs' and the views' rows too.
+    if (typeof window.ResizeObserver !== "function") document.getElementById("header").querySelectorAll(".switcher-row, .views-row").forEach(fitViews);
+    document.getElementById("header").querySelectorAll("nav, .project-state").forEach(updateCue);
     document.querySelectorAll("nav.account-tabs").forEach(updateCue);
   });
   // The fonts load with font-display: swap, so a view can be drawn in the fallback face first.
@@ -3688,8 +4004,10 @@ window.Maity = window.Maity || {};
   if (document.fonts && document.fonts.addEventListener) {
     document.fonts.addEventListener("loadingdone", () => {
       const header = document.getElementById("header");
+      // Inter is wider: the current tab and the block may no longer fit side by side, or fit again.
+      header.querySelectorAll(".switcher-row, .views-row").forEach(fitViews);
       header.querySelectorAll("nav").forEach((nav) => { showCurrent(nav); updateCue(nav); });
-      header.querySelectorAll(".project-links").forEach(updateCue);
+      header.querySelectorAll(".project-state").forEach(updateCue);
       document.querySelectorAll("nav.account-tabs").forEach((nav) => { showCurrent(nav); updateCue(nav); });
     });
   }

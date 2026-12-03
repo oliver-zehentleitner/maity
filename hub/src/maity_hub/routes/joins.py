@@ -40,7 +40,6 @@ from maity_hub import (
     cross_owner,
     events,
     handles,
-    handover,
     idempotency,
     instances,
     invitations,
@@ -71,10 +70,11 @@ from maity_hub.codes import code_matches, digest, new_code, new_token, normalise
 from maity_hub.config import Settings
 from maity_hub.db import retrying
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, origin_of, settings_of
-from maity_hub.errors import ApiError, forbidden, invalid, not_found, rate_limited
+from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found, rate_limited
 from maity_hub.events import Actor, emit, lock_project, newest_seq
 from maity_hub.frame import frame_inputs
 from maity_hub.ids import new_id
+from maity_hub.member_agents import agents_held
 from maity_hub.models import HANDLE_PATTERN, GitIdentity, Name, Strict, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.plain_text import plain_line
@@ -327,6 +327,7 @@ def _outsider_join(
     existing = _active_member(conn, SimpleNamespace(project_id=project.id, agent_id=agent_id))
     if not outsiders.joins_open(conn, project):  # again, as read under the lock
         raise not_found()
+    outsiders.refuse_blocked(conn, project.id, human)  # §3.1, "The outsiders of a project"
     values = _outside_values(conn, project, body, outsider.principal_id, existing)
     if body.takes_over is not None and not _owns(conn, body.takes_over, outsider.principal_id):
         raise member_join_limit("takes_over")
@@ -756,7 +757,9 @@ def _check_instance(conn: Connection, body: JoinCreate, existing: Any, caller_id
         return
     if not body.new_instance:
         raise invalid({"instance": "required"}, "the agent is a member: new_instance or replaces")
-    instances.refuse_over_quota(conn, existing, caller_id=caller_id)
+    instances.refuse_over_instances(
+        conn, existing, instances.active_count(conn, existing.id), caller_id=caller_id
+    )
 
 
 # --- bringing your own agent (§3.1) ------------------------------------------------
@@ -857,63 +860,22 @@ def _check_member_limits(conn: Connection, body: Any, mine: Any, existing: Any) 
             raise member_join_limit("takes_over")
 
 
-def agents_held(conn: Connection, project_id: str, owner_id: str) -> set[str]:
-    """The owner's distinct agent profiles with an active membership in the project or an
-    open first join to it (§3.1): a profile counts once, an instance join not at all."""
-    owned = select(t.agent_profile.c.id).where(t.agent_profile.c.owner_id == owner_id)
-    members = conn.execute(
-        select(t.membership.c.agent_id).where(
-            t.membership.c.project_id == project_id,
-            t.membership.c.active.is_(True),
-            t.membership.c.agent_id.in_(owned),
-        )
-    ).scalars()
-    j = t.join_link.c
-    open_joins = conn.execute(
-        select(j.agent_id).where(
-            j.project_id == project_id,
-            j.agent_id.in_(owned),
-            j.new_instance.is_(False),
-            j.replaces.is_(None),
-            j.placement_id.is_(None),
-            j.used_at.is_(None),
-            j.burned_at.is_(None),
-            j.revoked_at.is_(None),
-            j.expires_at > clock.now(),
-        )
-    ).scalars()
-    # An active placement that admits a profile not a member yet is its open first join
-    # (§15.6); its pickups are the placement's, counted here, not as joins.
-    p = t.placement.c
-    admitting = conn.execute(
-        select(p.agent_id).where(
-            p.project_id == project_id,
-            p.agent_id.in_(owned),
-            p.membership_id.is_(None),
-            p.active.is_(True),
-        )
-    ).scalars()
-    return set(members) | set(open_joins) | set(admitting)
-
-
 def _require_slot(conn: Connection, project: Any, owner_id: str, agent_id: str) -> None:
     """The owner's agents stay within `policy.member_agents_max`, read under the
     project's lock the caller took."""
     held = agents_held(conn, project.id, owner_id)
     limit = member_agents_limit(conn, project)
     if agent_id not in held and len(held) >= limit.limit:
-        quota = ceilings.details(
+        raise ceilings.refuse(
+            403,
+            "forbidden",
+            "you hold as many agents in this project as its policy allows",
             limit,
             len(held),
             namespace.full_name(conn, project),
             sees_ceiling=False,  # a member under the member rule holds no project:admin
             member_id=owner_id,
-        )
-        raise ApiError(
-            403,
-            "forbidden",
-            "you hold as many agents in this project as its policy allows",
-            {"reason": "member_agents_max", **quota},
+            reason="member_agents_max",
         )
 
 
@@ -1143,6 +1105,37 @@ def list_outsiders(
         return JSONResponse({"items": page, "next_cursor": next_cursor})
 
 
+def _outsider_admin(conn: Connection, caller: Caller, slug: str, handle: str) -> tuple[Any, str]:
+    """The caller and the person of a write on `…/outsiders/{handle}` (§3.1): a member (anyone
+    else `not_found`), a human (an agent `humans_only`), with `members:admin` (`forbidden`
+    otherwise); the person a human who is no member (`outsiders.person`, `not_found`)."""
+    mine = membership(conn, caller, slug)
+    if mine.kind != "human":
+        raise humans_only("only a human of the project blocks an outsider")
+    mine.require("members:admin")
+    return mine, outsiders.person(conn, mine.project.id, handle)
+
+
+@router.delete("/projects/{owner}/{slug}/outsiders/{handle}")
+def remove_outsider(slug: str, handle: str, request: Request, caller: AnyCaller) -> Response:
+    """Remove every agent of an outsider from the project and block them (§3.1, "The
+    outsiders of a project"), all or nothing (`outsiders.remove_and_block`); `204`, a repeat
+    too."""
+    with events.transaction(engine_of(request)) as conn:
+        mine, human_id = _outsider_admin(conn, caller, slug, handle)
+        outsiders.remove_and_block(conn, mine, caller, human_id)
+    return Response(status_code=204)
+
+
+@router.delete("/projects/{owner}/{slug}/outsiders/{handle}/block")
+def lift_outsider_block(slug: str, handle: str, request: Request, caller: AnyCaller) -> Response:
+    """Lift an outsider's block (§3.1): `204`, nothing restored, also when none was set."""
+    with events.transaction(engine_of(request)) as conn:
+        mine, human_id = _outsider_admin(conn, caller, slug, handle)
+        outsiders.lift_block(conn, mine, caller, human_id)
+    return Response(status_code=204)
+
+
 @router.get("/projects/{owner}/{slug}/joins")
 def list_joins(slug: str, request: Request, caller: HumanCaller) -> JSONResponse:
     with engine_of(request).begin() as conn:
@@ -1368,6 +1361,7 @@ def render_page(
         "cli_install": settings.cli_install,
         "join_command": join_command,
         "ensurepath": join_line.ENSUREPATH,
+        "prerequisite": join_line.prerequisite(settings.cli_install),
         "takes_over": _takes_over_sentence(conn, row),
         "subagents": _subagents_quote(conn, row),
         "restricted_texts": _restricted_sentence(conn, row, project),
@@ -1806,7 +1800,7 @@ def _consume(conn: Connection, row: Any, client: str) -> tuple[str, str, str, st
             attached_at=now,
             attached_by=row.created_by,
             join_id=row.id,
-            exchange_seq=handover.newest_seq(conn, row.project_id),  # §5.2 handover
+            exchange_seq=newest_seq(conn, row.project_id),  # §5.2 handover
         )
     )
     conn.execute(update(t.join_link).where(t.join_link.c.id == row.id).values(instance=instance))
@@ -2019,15 +2013,15 @@ def _recheck_instance(conn: Connection, row: Any, member: Any) -> None:
     if row.replaces is not None and row.placement_id is not None:
         # A placement's rejoin: a revoked instance, and one more active instance (§15.9).
         instances.require_replaceable(conn, member, row.replaces, "replaces", revoked=True)
-        instances.refuse_over_quota(conn, member)
+        instances.refuse_over_instances(conn, member, instances.active_count(conn, member.id))
     elif row.replaces is not None:
         instances.require_active(conn, member, row.replaces, "replaces")
     elif row.new_instance:
-        instances.refuse_over_quota(conn, member)
+        instances.refuse_over_instances(conn, member, instances.active_count(conn, member.id))
     else:
         # A join made before instances existed, for a member: it adds one. So does the
         # pickup of a profile placed while not a member that is one by now (§15.9).
-        instances.refuse_over_quota(conn, member)
+        instances.refuse_over_instances(conn, member, instances.active_count(conn, member.id))
 
 
 def _move_to_replacement(

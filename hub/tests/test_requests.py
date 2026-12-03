@@ -21,6 +21,7 @@ REQUEST_KEYS = {
     "held",  # §7, §9.6: the agents of other owners it is held for, [] when none
     "claim_request_id",  # §6.5: the lapse's decision only, null otherwise
     "claim_notice",  # §6.5: the outside owner's notice only, null otherwise
+    "has_proposal",  # §7: true when it carries a proposal (§19), never the proposal itself
     "id",
     "class",
     "title",
@@ -265,10 +266,12 @@ def test_waiting_on_a_request_blocks_the_card_and_the_answer_restores_it(
     request = asked(agent, task_id=card["id"], while_open="wait")
     blocked = owner.get(f"/projects/maintainer/maity/tasks/{card['id']}").json()
     assert (blocked["status"], blocked["blocked_by_request"]) == ("blocked", request["id"])
+    assert blocked["status_before_block"] == "in_progress"  # §6.4: what the answer restores
     assert request["task"] == {"id": card["id"], "title": "A card", "status": "blocked"}
     answer(owner, request, text="go ahead")
     restored = owner.get(f"/projects/maintainer/maity/tasks/{card['id']}").json()
     assert (restored["status"], restored["blocked_by_request"]) == ("in_progress", None)
+    assert restored["status_before_block"] is None
 
 
 def test_a_request_after_the_report_restores_review(
@@ -279,10 +282,13 @@ def test_a_request_after_the_report_restores_review(
     _claim(agent, card)
     agent.post(f"/projects/maintainer/maity/tasks/{card['id']}/report", _report())
     request = asked(agent, task_id=card["id"], while_open="wait")
+    blocked = owner.get(f"/projects/maintainer/maity/tasks/{card['id']}").json()
+    assert (blocked["status"], blocked["status_before_block"]) == ("blocked", "review")
     agent.post(
         f"/projects/maintainer/maity/requests/{request['id']}/withdraw", {"reason": "found it"}
     )
-    assert owner.get(f"/projects/maintainer/maity/tasks/{card['id']}").json()["status"] == "review"
+    after = owner.get(f"/projects/maintainer/maity/tasks/{card['id']}").json()
+    assert (after["status"], after["status_before_block"]) == ("review", None)
 
 
 def test_proceeding_provisionally_does_not_block(

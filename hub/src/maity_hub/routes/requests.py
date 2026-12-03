@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import heapq
 import json
 import logging
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from itertools import islice
 from types import SimpleNamespace
 from typing import Any, Literal, cast
 
@@ -479,6 +481,10 @@ def _view(conn: Connection, row: Any, known: _Known) -> dict[str, Any]:
         # An outsider's claim request (§6.5): the lapse's decision and the owner's notice.
         "claim_request_id": row.claim_request_id,
         "claim_notice": claim_notice,
+        # That it carries a proposal (§19), never the proposal itself, which stays in the hub
+        # (tests/test_proposals.py): a list shows that much, so an outsider's Inbox leaves one
+        # out as the count does (`listing._open_personal`).
+        "has_proposal": row.proposal is not None,
     }
 
 
@@ -574,7 +580,7 @@ def may_see(conn: Connection, request_id: str, caller: Caller) -> bool:
     except ApiError:
         return False
     if reads_from_outside(mine):
-        return False
+        return inbox.outside_ask(row, mine)  # its own ask of its owner alone (§7)
     if _withdrew_the_pair(conn, row, mine):
         return True
     if row.personal and (row.filed_by == "hub" or not inbox.is_asker(row, mine)):
@@ -611,6 +617,10 @@ def _project_request(conn: Connection, mine: Membership, request_id: str) -> Any
         )
     ).first()
     if row is None:
+        raise not_found()
+    if reads_from_outside(mine) and not inbox.outside_ask(row, mine):
+        # An agent with trust `outside` finds its own ask of its owner and nothing else: any
+        # other request of the project is one that does not exist (§2.3, §7).
         raise not_found()
     if inbox.owners_alone(conn, [row]) and not inbox.may_read(conn, row, mine):
         raise not_found()  # the project route never tells anyone else it exists (§20.7)
@@ -794,6 +804,13 @@ def create_request(
     def action(conn: Connection) -> idempotency.Outcome:
         mine = membership(conn, caller, slug)
         mine.require("requests:ask")
+        if reads_from_outside(mine):
+            # An agent with trust `outside` asks its own owner alone, as a personal request
+            # (§7, "An outside asker"): refused before anything of the project is looked up.
+            owner = _refuse_outside_ask(conn, mine, body)
+            mine = _locked(conn, mine)
+            mine.require("requests:ask")
+            return _file_outside_ask(conn, mine, caller, body, owner)
         mine = _locked(conn, mine)
         # Again on the row read under the lock: a role change to expert that committed
         # since the first read leaves no `requests:ask` (§2.3 "The expert"), and the
@@ -904,6 +921,97 @@ def create_request(
         return idempotency.Outcome(201, "request", request_id, view)
 
     return idempotency.run(engine_of(request), request, caller, action)
+
+
+# What an agent with trust `outside` may not set on its ask (§7, "An outside asker"): every
+# field that reaches into the project or names someone, refused whatever its value names.
+OUTSIDE_REFUSED_FIELDS = ("on_behalf_of", "action", "task_id", "needs_in_session", "ktw_ref")
+
+
+def _refuse_outside_ask(conn: Connection, mine: Membership, body: RequestCreate) -> str:
+    """The checks of an outside agent's ask (§7, "An outside asker"), before anything of the
+    project is read; returns the human who owns the asking profile, the only one it asks.
+
+    `to` is omitted or that human's own id: any other value, a member, `owner`, a token, a
+    name or an id nobody has, is the same `invalid` before any lookup, so the answer tells
+    nothing of who exists. Then the class (`decision`, `info`, `consent`; a `contract` is the
+    arbiter's), `urgent`, and every field of `OUTSIDE_REFUSED_FIELDS` and `humans_only`,
+    all refused in one answer; the rest is checked as any asker's (`_validate`)."""
+    agent_id = mine.row.agent_id
+    if agent_id is None:  # trust `outside` is an agent's alone (§2.3): never reached
+        raise not_found()
+    owner: str = conn.execute(
+        select(t.agent_profile.c.owner_id).where(t.agent_profile.c.id == agent_id)
+    ).scalar_one()
+    if body.to is not None and body.to != owner:
+        raise invalid({"to": "own_owner_only"}, "an outside agent asks its own owner alone")
+    errors: dict[str, str] = {}
+    if body.class_ not in inbox.CLASSES:
+        errors["class"] = "unknown"
+    elif body.class_ not in inbox.OUTSIDE_CLASSES:
+        errors["class"] = "outside_agent"
+    if body.priority == "urgent":
+        errors["priority"] = "outside_agent"
+    for field in OUTSIDE_REFUSED_FIELDS:
+        if getattr(body, field) is not None:
+            errors[field] = "outside_agent"
+    if body.humans_only:
+        errors["humans_only"] = "outside_agent"
+    if errors:
+        raise invalid(errors, "an outside agent asks its own owner a decision, info or consent")
+    _validate(body, mine)
+    return owner
+
+
+def _file_outside_ask(
+    conn: Connection, mine: Membership, caller: Caller, body: RequestCreate, owner: str
+) -> idempotency.Outcome:
+    """An outside agent's ask (§7, "An outside asker"), checked by `_refuse_outside_ask`: a
+    personal request `to: profile_owner:<its agent id>`, filed as the hub's personal requests
+    are (`_file_personal`) but with the asker's class, text, options, priority and
+    `while_open`, and the agent as its asker. It stays personal whatever the owner's membership
+    becomes; its events carry ids and status only (`_payload`) and reach the asking instance,
+    and the owner while a member (`_asker_audience`): no audience rule of its own."""
+    agent_id = mine.principal_id
+    request_id = new_id("request")
+    conn.execute(
+        insert(t.request).values(
+            {
+                "id": request_id,
+                "project_id": mine.project.id,
+                "class": body.class_,
+                "title": body.title,
+                "summary": body.summary,
+                "tried": body.tried,
+                "options": [o.model_dump() for o in body.options],
+                "priority": body.priority,
+                "to_kind": "profile_owner",
+                "to_profile": agent_id,
+                "to_human": owner,
+                "personal": True,
+                "asked_by": mine.id,
+                "asked_session_id": caller.session_id,
+                "while_open": _while_open(body),
+                "status": "open",
+                "changed_by_credential": caller.credential_id,
+                "changed_via": caller.via,
+                "created_at": clock.now(),
+            }
+        )
+    )
+    row = _row(conn, request_id)
+    records.personal_request(conn, row)
+    view = request_view(conn, row)
+    emit(
+        conn,
+        mine.project.id,
+        "request_created",
+        _asker_audience(conn, row),
+        _payload(row, view),
+        actor=caller.actor(mine.id),
+        subject=("request", request_id),
+    )
+    return idempotency.Outcome(201, "request", request_id, view)
 
 
 def _is_addressee(conn: Connection, mine: Membership, to: inbox.Addressee, member: int) -> bool:
@@ -1143,10 +1251,15 @@ def _page(
     next_cursor = _next_cursor(sort, _key(page[-1], sort)) if len(views) > limit else None
     if render is not None:
         page = render(page)
-    for view in page:
+    return {"items": _shown(page), "next_cursor": next_cursor}
+
+
+def _shown(views: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The page's views without what only sorted them."""
+    for view in views:
         view.pop("_asker_handle", None)
         view.pop("_created", None)
-    return {"items": page, "next_cursor": next_cursor}
+    return views
 
 
 def _next_cursor(sort: str, key: list[Any]) -> str:
@@ -1205,7 +1318,8 @@ def _key_shaped(key: Any, sort: str) -> bool:
 LEFTOVER_BATCH_MAX = 1000
 # What `_decided` reads of a leftover request beyond `request_sql.DECIDED_BY`: the address.
 _ADDRESS = ("to_profile", "to_human", "to_instance")
-# The rounds a page reads on past keys whose rows all fail when read in full (`_project_page`).
+# The rounds a page reads on past keys whose rows all fail when read in full (`_project_page`,
+# `_all_page`).
 READ_ON_ROUNDS = 3
 # `_start_key`'s place before every request: times outside any request's, within every
 # database's range, and an id no request needs.
@@ -1312,89 +1426,21 @@ def _project_page(
     limit: int,
     cursor: str | None,
 ) -> dict[str, Any]:
-    """`_page(_sorted(_entries(_filtered(…))))` with the database ordering and limiting.
-
-    Statement A reads the keys of the plain requests the caller sees after the cursor, the
-    page plus one. Statement B reads the other requests after the cursor, up to A's last key
-    when A filled its page, a batch at a time with the columns `_decided` needs, and decides
-    them with it, until it holds the page plus one. Both merged in order are the page's keys;
-    only those rows are read in full, and decided again by the same filters and `_decided`:
-    a request gone since its key was read, or one the listing no longer holds, is left out.
+    """`_page(_sorted(_entries(_filtered(…))))` with the database ordering and limiting: the
+    listing's keys after the cursor (`_listing_keys`), and only the page's rows read in full,
+    and decided again by the listing's own filters and `_decided` (`_redecided`): a request
+    gone since its key was read, or one the listing no longer holds, is left out.
     The cursor is built from the last row the page keeps. A page that keeps none reads on
     past its keys, up to `READ_ON_ROUNDS` times, and then answers an empty page with the
     cursor it was called with (`_start_key` on the first page)."""
-    r = t.request.c
-    _check_status(status)
-    where = [r.project_id == mine.project.id, r.personal.is_(False)]
-    if status != "all":
-        where.append(r.status.in_([s for s in status.split(",") if s]))
-    if class_ is not None:
-        where.append(r["class"] == class_)
-    asker_known = True
-    if asked_by is not None:
-        if asked_by == "me":
-            where.append(r.asked_by == mine.id)
-        else:
-            try:
-                where.append(r.asked_by == member_row(conn, mine.project.id, asked_by).id)
-            except ApiError:
-                asker_known = False  # nothing is listed: `to` is not read, as in `_filtered`
-    target = None if not asker_known or to in ("me", "all") else _parse_to(conn, mine, to)
+    listing = _listing(conn, mine, status=status, class_=class_, asked_by=asked_by, to=to)
     after_key = _cursor_key(cursor, sort) if cursor is not None else None
-    if not asker_known:
+    if listing is None:
         return {"items": [], "next_cursor": None}
     order = _order(conn, sort)
-    if to == "me":
-        visible = [request_sql.addressed(mine)]
-    elif to == "all":
-        visible = request_sql.listed_to_all(mine)
-    else:
-        assert target is not None
-        whole_team = target.kind == "member" and target.instance is None
-        visible = [request_sql.addressed_as(target, whole_team), request_sql.may_read(mine)]
-    plain = request_sql.plain(mine)
-    keys: list[Any] = [r.id, r.priority, r.created_at]
-    if sort == "agent":
-        keys.append(order.columns[0].label("asker_handle"))
-    listed = list(where)  # the listing's own filters
-    decided_by = [r[name] for name in (*request_sql.DECIDED_BY, *_ADDRESS)] + keys[3:]
-
-    def keys_after(position: tuple[Any, ...] | None) -> list[Any]:
-        """The keys of the page plus one after `position` (statements A and B), merged."""
-        after = [order.after(position)] if position is not None else []
-        taken = list(
-            conn.execute(
-                select(*keys)
-                .select_from(order.source)
-                .where(*listed, *plain, *visible, *after)
-                .order_by(*order.ordered())
-                .limit(limit + 1)
-            ).all()
-        )
-        bound = []
-        if len(taken) > limit:  # nothing after A's last key can be on this page
-            bound.append(not_(order.after(order.key(taken[-1]))))
-        leftover = select(*decided_by).select_from(order.source)
-        leftover = leftover.where(*listed, *bound, not_(and_(*plain)))
-        # By id: under READ COMMITTED a request can change between the statements. One that got
-        # a `cover` after A read it as plain is read again by B; the later read wins, as its key
-        # is the request's newer place and the rule that now decides it is B's (3c9e5a71).
-        kept: dict[str, Any] = {}
-        for size in _leftover_batches(limit):
-            batch = list(
-                conn.execute(leftover.where(*after).order_by(*order.ordered()).limit(size)).all()
-            )
-            decided = _decided(conn, mine, relayed(batch, mine), to, target)
-            kept.update((row.id, row) for row in decided)
-            if len(kept) > limit or len(batch) < size:
-                break
-            after = [order.after(order.key(batch[-1]))]
-        rows = {row.id: row for row in taken} | kept
-        return sorted(rows.values(), key=order.key, reverse=order.descending)[: limit + 1]
-
     position = _sql_key(sort, after_key) if after_key is not None else None
     for _ in range(READ_ON_ROUNDS):
-        merged = keys_after(position)
+        merged = _listing_keys(conn, listing, order, position, limit)
         page = merged[:limit]
         if not page:
             return {"items": [], "next_cursor": None}
@@ -1402,8 +1448,8 @@ def _project_page(
         # on PostgreSQL each statement reads its own snapshot (READ COMMITTED), and a row may
         # have changed since its key was read. One that fails now is left out, and the cursor
         # is built from the last row the page keeps (3c9e5a71).
-        full = _read_in_full(conn, [row.id for row in page], listed)
-        found = {row.id: row for row in _decided(conn, mine, relayed(full, mine), to, target)}
+        full = _read_in_full(conn, [row.id for row in page], listing.where)
+        found = {row.id: row for row in _redecided(conn, listing, full)}
         shown = [row for row in page if row.id in found]
         if shown:
             # More may follow the last row kept: keys past the page, or rows left out after it,
@@ -1422,6 +1468,123 @@ def _project_page(
     return {"items": [], "next_cursor": start}
 
 
+@dataclass(frozen=True)
+class _Listing:
+    """One membership's listing with its filters read and `to` parsed (`_listing`): what
+    `_listing_keys` pages. `where` is the listing's own filters (project, not personal,
+    `status`, `class`, `asked_by`), which the full read applies again (`_read_in_full`)."""
+
+    mine: Membership
+    where: tuple[Any, ...]
+    to: str
+    target: inbox.Addressee | None
+
+
+def _redecided(conn: Connection, listing: _Listing, rows: Sequence[Any]) -> list[Any]:
+    """The `rows`, read in full with `listing.where`, that `listing` still holds by `_decided`."""
+    return _decided(conn, listing.mine, relayed(rows, listing.mine), listing.to, listing.target)
+
+
+def _listing(
+    conn: Connection,
+    mine: Membership,
+    *,
+    status: str,
+    class_: str | None,
+    asked_by: str | None,
+    to: str,
+) -> _Listing | None:
+    """`_filtered`'s filters for `mine`, `to` parsed and refused as there (`_parse_to`). None
+    when `asked_by` names no member: nothing is listed and `to` is not read, as in
+    `_filtered`."""
+    r = t.request.c
+    _check_status(status)
+    where = [r.project_id == mine.project.id, r.personal.is_(False)]
+    if status != "all":
+        where.append(r.status.in_([s for s in status.split(",") if s]))
+    if class_ is not None:
+        where.append(r["class"] == class_)
+    if asked_by is not None:
+        if asked_by == "me":
+            where.append(r.asked_by == mine.id)
+        else:
+            try:
+                where.append(r.asked_by == member_row(conn, mine.project.id, asked_by).id)
+            except ApiError:
+                return None
+    target = None if to in ("me", "all") else _parse_to(conn, mine, to)
+    return _Listing(mine, tuple(where), to, target)
+
+
+def _key_columns(order: _Order) -> list[Any]:
+    """What `_Order.key` reads of a row: the id, the priority, the time and, for `agent`, the
+    asker's handle."""
+    r = t.request.c
+    keys: list[Any] = [r.id, r.priority, r.created_at]
+    if order.sort == "agent":
+        keys.append(order.columns[0].label("asker_handle"))
+    return keys
+
+
+def _listing_keys(
+    conn: Connection,
+    listing: _Listing,
+    order: _Order,
+    after: tuple[Any, ...] | None,
+    limit: int,
+) -> list[Any]:
+    """The keys (`_key_columns`) of the first `limit + 1` requests of one membership's
+    listing after `after` (`_sql_key`), in `order`.
+
+    Statement A reads the keys of the plain requests the caller sees after the cursor, the
+    page plus one. Statement B reads the other requests after the cursor, up to A's last key
+    when A filled its page, a batch at a time with the columns `_decided` needs, and decides
+    them with it, until it holds the page plus one. Both merged in order are the result."""
+    r = t.request.c
+    mine, to, target = listing.mine, listing.to, listing.target
+    since = [order.after(after)] if after is not None else []
+    if to == "me":
+        visible = [request_sql.addressed(mine)]
+    elif to == "all":
+        visible = request_sql.listed_to_all(mine)
+    else:
+        assert target is not None
+        whole_team = target.kind == "member" and target.instance is None
+        visible = [request_sql.addressed_as(target, whole_team), request_sql.may_read(mine)]
+    plain = request_sql.plain(mine)
+    keys = _key_columns(order)
+    taken = list(
+        conn.execute(
+            select(*keys)
+            .select_from(order.source)
+            .where(*listing.where, *plain, *visible, *since)
+            .order_by(*order.ordered())
+            .limit(limit + 1)
+        ).all()
+    )
+    bound = []
+    if len(taken) > limit:  # nothing after A's last key can be on this page
+        bound.append(not_(order.after(order.key(taken[-1]))))
+    decided_by = [r[name] for name in (*request_sql.DECIDED_BY, *_ADDRESS)] + keys[3:]
+    leftover = select(*decided_by).select_from(order.source)
+    leftover = leftover.where(*listing.where, *bound, not_(and_(*plain)))
+    # By id: under READ COMMITTED a request can change between the statements. One that got a
+    # `cover` after A read it as plain is read again by B; the later read wins, as its key is
+    # the request's newer place and the rule that now decides it is B's (3c9e5a71).
+    kept: dict[str, Any] = {}
+    for size in _leftover_batches(limit):
+        batch = list(
+            conn.execute(leftover.where(*since).order_by(*order.ordered()).limit(size)).all()
+        )
+        decided = _decided(conn, mine, relayed(batch, mine), to, target)
+        kept.update((row.id, row) for row in decided)
+        if len(kept) > limit or len(batch) < size:
+            break
+        since = [order.after(order.key(batch[-1]))]
+    rows = {row.id: row for row in taken} | kept
+    return sorted(rows.values(), key=order.key, reverse=order.descending)[: limit + 1]
+
+
 def _cursor_at(sort: str, key: tuple[Any, ...]) -> str:
     """A cursor at `_Order.key`'s `key`, in `_key`'s shape: the time as text."""
     *head, at, row_id = key
@@ -1433,6 +1596,253 @@ def _start_key(sort: str) -> list[Any]:
     if sort == "date":  # newest first
         return [_START_LATEST, _START_ID]
     return [0 if sort == "priority" else "", _START_EARLIEST, _START_ID]
+
+
+def _all_redecided(
+    conn: Connection,
+    caller: Caller,
+    listings: Sequence[tuple[_Listing, Any]],
+    source: dict[str, int | None],
+    status: str,
+    class_: str | None,
+    asked_by: str | None,
+) -> dict[str, Any]:
+    """The rows of `GET /requests`' page in full, by id, those still listed: `source` maps
+    each id to the index in `listings` of the listing its key came from, None for the
+    personal inbox. One statement reads them all, each id with its own listing's filters
+    (`_Listing.where`, `_personal_where`); a project's rows are decided again by their
+    listing (`_redecided`), the personal ones by the inbox's rule (`_personal_decided`), as in
+    `_project_page` (3c9e5a71). A row that fails is left out."""
+    if not source:
+        return {}
+    r = t.request.c
+    by_source: dict[int | None, list[str]] = {}
+    for row_id, n in source.items():
+        by_source.setdefault(n, []).append(row_id)
+    personal = _personal_where(caller, status=status, class_=class_, asked_by=asked_by)
+    each = [
+        and_(r.id.in_(ids), *(personal if n is None else listings[n][0].where))
+        for n, ids in by_source.items()
+    ]
+    full: dict[int | None, list[Any]] = {}
+    for row in _read_in_full(conn, list(source), [or_(*each)]):
+        full.setdefault(source[row.id], []).append(row)
+    found: dict[str, Any] = {}
+    for n, rows in full.items():
+        if n is None:
+            kept = _personal_decided(caller, rows)
+        else:
+            kept = _redecided(conn, listings[n][0], rows)
+        found.update((row.id, row) for row in kept)
+    return found
+
+
+def _personal_keys(
+    conn: Connection,
+    caller: Caller,
+    order: _Order,
+    after: tuple[Any, ...] | None,
+    limit: int,
+    *,
+    status: str,
+    class_: str | None,
+    asked_by: str | None,
+    to: str,
+) -> list[Any]:
+    """`_personal_inbox` paged: the keys (`_key_columns`) of the first `limit + 1` personal
+    requests in the caller's inbox after `after`, in `order`. They are read in order, a batch
+    at a time with what `_personal_inbox` decides by, and decided as it does; the asker filter
+    is in SQL (`_personal_where`), so a page sends no statement per candidate.
+
+    A request is kept once, at its first read: under the `agent` sort a handle renamed between
+    two batches moves a request already read past the position the next batch starts from,
+    and it would be read again under its new key. The first read is in this list's order; the
+    page's rows are read in full and decided again anyway (`_all_redecided`)."""
+    if to not in ("me", "all"):
+        return []  # addressed to the caller, never to a member, role or the owner
+    r = t.request.c
+    where = _personal_where(caller, status=status, class_=class_, asked_by=asked_by)
+    keys = _key_columns(order)
+    decided_by = [*keys, r.to_human, r.proposal]
+    query = select(*decided_by).select_from(order.source).where(*where)
+    since = [order.after(after)] if after is not None else []
+    kept: dict[str, Any] = {}
+    for size in _leftover_batches(limit):
+        batch = list(conn.execute(query.where(*since).order_by(*order.ordered()).limit(size)))
+        for row in _personal_decided(caller, batch):
+            kept.setdefault(row.id, row)
+        if len(kept) > limit or len(batch) < size:
+            break
+        since = [order.after(order.key(batch[-1]))]
+    return list(kept.values())[: limit + 1]
+
+
+def _personal_where(
+    caller: Caller, *, status: str, class_: str | None, asked_by: str | None = None
+) -> list[Any]:
+    """The personal inbox's filters in SQL: addressed to the caller, or a cross-owner
+    `reports_to` request they asked as an owner outside the project (§7), as `_personal_inbox`
+    reads them; then `status`, `class` and the asker (`_personal_asker`)."""
+    r = t.request.c
+    where: list[Any] = [
+        r.personal.is_(True),
+        (r.to_human == caller.human_id) | (r.asked_by_human == caller.human_id),
+    ]
+    if status != "all":
+        where.append(r.status.in_([s for s in status.split(",") if s]))
+    if class_ is not None:
+        where.append(r["class"] == class_)
+    if asked_by is not None:
+        where.append(_personal_asker(caller, asked_by))
+    return where
+
+
+def _personal_asker(caller: Caller, asked_by: str) -> Any:
+    """`_asker_matches` in SQL: the asking membership's member id (`principal_ids`: its agent,
+    else its human) is `asked_by`, or, with no asking membership, the asking human is; `me` is
+    the caller's human. One clause, so the filter costs no statement per request."""
+    r = t.request.c
+    asker = t.membership.alias("personal_asker")
+    wanted = caller.human_id if asked_by == "me" else asked_by
+    member = (
+        select(asker.c.id)
+        .where(
+            asker.c.id == r.asked_by,
+            or_(
+                asker.c.agent_id == wanted,
+                and_(asker.c.agent_id.is_(None), asker.c.human_id == wanted),
+            ),
+        )
+        .exists()
+    )
+    return or_(
+        and_(r.asked_by.is_not(None), member),
+        and_(r.asked_by.is_(None), r.asked_by_human == wanted),
+    )
+
+
+def _personal_decided(caller: Caller, rows: Sequence[Any]) -> list[Any]:
+    """The `rows` (read with `_personal_where`, the asker filter included) that
+    `_personal_inbox` keeps: addressed to the caller, or a cross-owner request."""
+    return [row for row in rows if row.to_human == caller.human_id or _is_cross_owner(row)]
+
+
+def _all_page(
+    conn: Connection,
+    caller: Caller,
+    *,
+    status: str,
+    class_: str | None,
+    asked_by: str | None,
+    to: str,
+    sort: str,
+    limit: int,
+    cursor: str | None,
+) -> dict[str, Any]:
+    """`GET /requests`: `_page(_sorted(_all_entries(…)))` with the database ordering and
+    limiting. Each membership's listing gives its first page plus one after the cursor
+    (`_listing_keys`), the personal inbox its own (`_personal_keys`); merged by key, the first
+    page plus one are the page's keys, and only those rows are read in full and decided again
+    (`_all_redecided`). The cursor is built from the last row the page keeps; a page that keeps
+    none reads on, all streams merged again past its keys, as `_project_page` does. A project
+    whose `to` is no address there is left out, as before (`_all_entries`)."""
+    listings: list[tuple[_Listing, dict[str, Any]]] = []
+    for project in _member_projects(conn, caller):
+        full_name = namespace.full_name(conn, project)
+        mine = membership(conn, caller, full_name)
+        if not mine.may("project:read"):
+            continue
+        try:
+            listing = _listing(conn, mine, status=status, class_=class_, asked_by=asked_by, to=to)
+        except ApiError as error:
+            if error.code == "invalid" and "to" in error.details.get("fields", {}):
+                continue  # that member is not in this project
+            raise
+        if listing is not None:
+            inline = {
+                "slug": project.slug,
+                "full_name": full_name,
+                "name": project.name,
+                "state": project.state,
+            }
+            listings.append((listing, {"project": inline}))
+    after_key = _cursor_key(cursor, sort) if cursor is not None else None
+    order = _order(conn, sort)
+
+    def keys_after(at: tuple[Any, ...] | None) -> list[tuple[Any, int | None]]:
+        """The page plus one's keys after `at`, every stream merged. Each key with the listing
+        it came from (its index in `listings`), None for the personal inbox: the row read in
+        full is decided again by that listing's rule."""
+        streams: list[list[tuple[Any, int | None]]] = [
+            [(row, n) for row in _listing_keys(conn, listing, order, at, limit)]
+            for n, (listing, _extra) in enumerate(listings)
+        ]
+        personal = _personal_keys(
+            conn, caller, order, at, limit, status=status, class_=class_, asked_by=asked_by, to=to
+        )
+        streams.append([(row, None) for row in personal])
+        merged = heapq.merge(
+            *streams, key=lambda kept: order.key(kept[0]), reverse=order.descending
+        )
+        return list(islice(merged, limit + 1))
+
+    # As in `_project_page`: the cursor is built from the last row the page keeps, and a page
+    # that keeps none reads on past its keys, up to `READ_ON_ROUNDS` times (3c9e5a71).
+    position = _sql_key(sort, after_key) if after_key is not None else None
+    for _ in range(READ_ON_ROUNDS):
+        merged = keys_after(position)
+        page = merged[:limit]
+        if not page:
+            return {"items": [], "next_cursor": None}
+        source = {row.id: n for row, n in page}
+        decided = _all_redecided(conn, caller, listings, source, status, class_, asked_by)
+        shown = [(row, n) for row, n in page if row.id in decided]
+        if shown:
+            # More may follow the last row kept: keys past the page, or rows left out after it,
+            # which the next page reads afresh.
+            more = len(merged) > limit or shown[-1][0] is not page[-1][0]
+            next_cursor = _cursor_at(sort, order.key(shown[-1][0])) if more else None
+            break
+        if len(merged) <= limit:  # no key after the rows left out: nothing more is listed
+            return {"items": [], "next_cursor": None}
+        position = order.key(page[-1][0])  # every row left out: read on past them
+    else:
+        # No row kept in `READ_ON_ROUNDS` rounds: the position this call started from, which
+        # the next call reads afresh.
+        start = cursor if cursor is not None else _next_cursor(sort, _start_key(sort))
+        return {"items": [], "next_cursor": start}
+    extras = {row.id: None if n is None else listings[n][1] for row, n in shown}
+    rows = [decided[row.id] for row, _ in shown]
+    project_inline: dict[str, Any] = {}
+    org_inline: dict[str, Any] = {}
+
+    def extra_of(row: Any) -> dict[str, Any]:
+        found = extras[row.id]
+        if found is not None:
+            return found
+        # A personal request, member of its project or not (§7), as `_personal_inbox` has it.
+        if row.project_id and row.project_id not in project_inline:
+            project_inline[row.project_id] = _project_inline(conn, row.project_id)
+        if row.org_id and row.org_id not in org_inline:
+            org_inline[row.org_id] = _org_inline_of(conn, row.org_id)
+        return {
+            "project": project_inline[row.project_id] if row.project_id else None,
+            "org": org_inline[row.org_id] if row.org_id else None,
+        }
+
+    # `_entries`' shape for `_render`; the handle has sorted already and is not shown.
+    entries = [
+        {
+            "id": row.id,
+            "priority": row.priority,
+            "_created": row.created_at,
+            "_asker_handle": "",
+            "_row": row,
+            **extra_of(row),
+        }
+        for row in rows
+    ]
+    return {"items": _shown(_render(conn)(entries)), "next_cursor": next_cursor}
 
 
 def _asker_handles(conn: Connection, rows: list[Any]) -> dict[str, str]:
@@ -1578,35 +1988,66 @@ def list_all_requests(
     _check_sort(sort)
     _check_status(status)
     with read_transaction(engine_of(request)) as conn:
-        projects = conn.execute(
+        return JSONResponse(
+            _all_page(
+                conn,
+                caller,
+                status=status,
+                class_=class_,
+                asked_by=asked_by,
+                to=to,
+                sort=sort,
+                limit=limit,
+                cursor=cursor,
+            )
+        )
+
+
+def _member_projects(conn: Connection, caller: Caller) -> list[Any]:
+    """The projects of the human's active memberships, for `GET /requests`."""
+    return list(
+        conn.execute(
             select(t.project)
             .join(t.membership, t.membership.c.project_id == t.project.c.id)
             .where(t.membership.c.human_id == caller.human_id, t.membership.c.active.is_(True))
         ).all()
-        views: list[dict[str, Any]] = []
-        for project in projects:
-            mine = membership(conn, caller, namespace.full_name(conn, project))
-            if not mine.may("project:read"):
-                continue
-            try:
-                rows = _filtered(conn, mine, status=status, class_=class_, asked_by=asked_by, to=to)
-            except ApiError as error:
-                if error.code == "invalid" and "to" in error.details.get("fields", {}):
-                    continue  # that member is not in this project
-                raise
-            inline = {
-                "slug": project.slug,
-                "full_name": namespace.full_name(conn, project),
-                "name": project.name,
-                "state": project.state,
-            }
-            views += _entries(conn, rows, _in_project(inline))
-        # Personal requests, member of their project or not (§7). The project listings
-        # above never contain them.
-        views += _personal_inbox(
-            conn, caller, status=status, class_=class_, asked_by=asked_by, to=to
-        )
-        return JSONResponse(_page(_sorted(views, sort), sort, limit, cursor, _render(conn)))
+    )
+
+
+def _all_entries(
+    conn: Connection,
+    caller: Caller,
+    *,
+    status: str,
+    class_: str | None,
+    asked_by: str | None,
+    to: str,
+) -> list[dict[str, Any]]:
+    """`GET /requests` as the readable rule, and `_all_page`'s test oracle with `_sorted`
+    and `_page`: every listed request of every membership (`_filtered`), a project whose `to`
+    is no address there left out, and the personal inbox (`_personal_inbox`)."""
+    views: list[dict[str, Any]] = []
+    for project in _member_projects(conn, caller):
+        mine = membership(conn, caller, namespace.full_name(conn, project))
+        if not mine.may("project:read"):
+            continue
+        try:
+            rows = _filtered(conn, mine, status=status, class_=class_, asked_by=asked_by, to=to)
+        except ApiError as error:
+            if error.code == "invalid" and "to" in error.details.get("fields", {}):
+                continue  # that member is not in this project
+            raise
+        inline = {
+            "slug": project.slug,
+            "full_name": namespace.full_name(conn, project),
+            "name": project.name,
+            "state": project.state,
+        }
+        views += _entries(conn, rows, _in_project(inline))
+    # Personal requests, member of their project or not (§7). The project listings above
+    # never contain them.
+    views += _personal_inbox(conn, caller, status=status, class_=class_, asked_by=asked_by, to=to)
+    return views
 
 
 @router.get("/projects/{owner}/{slug}/requests/{request_id}")
@@ -2311,7 +2752,13 @@ def withdraw(
                     "an agent that did not ask for the edge does not end the owners' decision",
                     {"reason": "pending_consent"},
                 )
-        elif row.personal and not org_transfer and not _foreign_asker(row, mine):
+        elif (
+            row.personal
+            and not org_transfer
+            and not _foreign_asker(row, mine)
+            # An outside agent withdraws its own ask of its owner (§7, "An outside asker").
+            and not inbox.outside_ask(row, mine)
+        ):
             raise not_found()
         if not pair and not (inbox.is_asker(row, mine) or mine.may("requests:answer")):
             raise forbidden("requests:answer")
@@ -3427,7 +3874,8 @@ def _is_cross_owner(row: Any) -> bool:
 
 def _asker_matches(conn: Connection, row: Any, caller: Caller, asked_by: str) -> bool:
     """`asked_by` of a personal request: a member id, or `me` for a request the caller asked
-    themselves as an owner outside the project (§7)."""
+    themselves as an owner outside the project (§7). Its SQL twin is `_personal_asker`,
+    which `GET /requests` filters by; this stays the readable rule (`_personal_inbox`)."""
     asker = principal_id(conn, row.asked_by) if row.asked_by is not None else row.asked_by_human
     return asker == asked_by or (asked_by == "me" and asker == caller.human_id)
 

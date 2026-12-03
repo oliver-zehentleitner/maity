@@ -1,4 +1,4 @@
-"""The runner's watch, its pure parts (maity.runner.watch) and its settings (`[limits.watch]`):
+"""The runner's watch, its pure parts (maity_runner.watch) and its settings (`[limits.watch]`):
 docs/api.md §15.7 "A finding", §15.14 "The runner's watch"; card tsk-bzmd0avm4yhb."""
 
 from __future__ import annotations
@@ -9,8 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
-from maity.runner import config, keeper, watch
+from maity_runner import config, keeper, tmux, watch
 
 MINIMAL = """\
 [hub]
@@ -298,7 +297,8 @@ def login(harness: str, probe: Probe, binary: str | None = "/bin/tool") -> str:
     ("harness", "probe", "answer"),
     [
         ("claude-code", Probe(0), "ok"),
-        ("claude-code", Probe(1), "unknown"),  # no confirmed marker yet (the lead, 189704)
+        # A logout and an error answer alike (ops' live check, keeper.LOGIN_NEEDED).
+        ("claude-code", Probe(1), "unknown"),
         ("claude-code", Probe(1, out="Not logged in\n"), "unknown"),
         ("claude-code", Probe(2), "unknown"),
         ("claude-code", Probe(127), "unknown"),
@@ -457,7 +457,7 @@ def test_the_lists_are_the_hubs() -> None:
         "harness_exited", "not_waiting", "wait_deaf", "never_joined", "usage_limit",
         "login_invalid", "pickup_refused", "unknown",
     )  # fmt: skip
-    assert watch.PANE_CODES == ("usage_limit", "login_prompt")
+    assert watch.PANE_CODES == ("usage_limit", "login_prompt", "question_prompt")
     restarting = {"harness_exited", "wait_deaf", "never_joined", "unknown"}
     assert set(watch.RESTART_CAUSES) == restarting
 
@@ -465,20 +465,92 @@ def test_the_lists_are_the_hubs() -> None:
 # --- the pane's signatures -------------------------------------------------------------------
 
 
-def test_no_signature_is_verified_yet() -> None:
-    assert watch.PANE_SIGNATURES == ()
+# Codex 0.172.0 waiting at its sign-in onboarding, as `tmux capture-pane -p` showed it on a host
+# (ops, 2026-12-01, tsk-c1jqteyv1wza): the screen the one verified signature is read from. Kept
+# as quoted lines, so this file shown in a pane is not that screen itself.
+CODEX_0172_SIGNIN = "\n".join([
+    "  Welcome to Codex, OpenAI's command-line coding agent",
+    "",
+    "  Choose how you want to use Codex.",
+    "",
+    "> 1. Sign in with ChatGPT",
+    "     Usage included with Plus, Pro, Business, and Enterprise plans",
+    "",
+    "  2. Sign in with Device Code",
+    "     Sign in from another device with a one-time code",
+    "",
+    "  3. Sign in another way",
+    "     Use an API key or another provider",
+    "",
+    "  Press enter to continue",
+    "",
+])  # fmt: skip
+RUNNER_SRC = Path(watch.__file__).parent
+
+
+def pane(screen: str, tmp_path: Path) -> tmux.Tmux:
+    """A Tmux whose pane shows `screen`, read through the real `pane_lines`."""
+
+    def run(argv: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(list(argv), 0, screen, "")
+
+    return tmux.Tmux(tmp_path / "s", tmp_path / "c", "/h", "/bin", tmp_path, run=run)
+
+
+def codes_on(screen: str, tmp_path: Path, version: str | None = "0.172.0") -> list[str]:
+    lines = watch.pane_texts("codex", version)
+    return watch.pane_match("codex", version, pane(screen, tmp_path).pane_lines("s_1", lines))
+
+
+def test_the_verified_signatures_are_codex_0172_sign_in_only() -> None:
+    assert watch.PANE_SIGNATURES == (
+        watch.PaneSignature(
+            "codex", ("0.172.0",), "login_prompt",
+            ("Choose how you want to use Codex.", "Use an API key or another provider",
+             "Press enter to continue"),
+        ),
+    )  # fmt: skip
     assert watch.pane_texts("claude-code", "2.1.300") == ()
     assert watch.pane_match("claude-code", "2.1.300", {"anything"}) == []
 
 
+def test_codex_0172_sign_in_screen_reads_as_login_prompt(tmp_path: Path) -> None:
+    """The captured screen, through the real matcher: only the pinned version a run verified
+    matches. The cursor on another option changes nothing the signature reads."""
+    assert codes_on(CODEX_0172_SIGNIN, tmp_path) == ["login_prompt"]
+    # Exactly the verified version: a later patch, a prerelease or a shorter form is another one
+    # (A3054: a prefix-matching gate passed the tests without these).
+    for other in ("0.171.0", "0.172.1", "0.172.0-alpha.1", "0.172", "0.172.0+build", None):
+        assert codes_on(CODEX_0172_SIGNIN, tmp_path, other) == [], other
+    moved = CODEX_0172_SIGNIN.replace("> 1.", "  1.").replace("  2.", "> 2.")
+    assert codes_on(moved, tmp_path) == ["login_prompt"]
+
+
+def test_the_signature_words_in_source_or_a_diff_are_no_sign_in_screen(tmp_path: Path) -> None:
+    """Review A3053: an agent reading the code that holds the signature, or this test, or a diff
+    of either, shows the same words, but never as lines of their own, and never all of them."""
+    for source in (RUNNER_SRC / "watch.py", Path(__file__)):
+        text = source.read_text(encoding="utf-8")
+        assert codes_on(text, tmp_path) == [], source
+        diff = "\n".join("+" + line for line in text.splitlines())
+        assert codes_on(diff, tmp_path) == [], source
+        numbered = "\n".join(f"{n:>5}  {line}" for n, line in enumerate(text.splitlines(), 1))
+        assert codes_on(numbered, tmp_path) == [], source
+    # One line of the menu alone, as a page or a log line could show it, is not the menu.
+    assert codes_on("  Choose how you want to use Codex.\n", tmp_path) == []
+    assert codes_on("codex is thinking\n> run the tests\n", tmp_path) == []
+
+
 def test_a_signature_matches_only_its_harness_and_versions() -> None:
     known = (
-        watch.PaneSignature("codex", ("0.169.0",), "login_prompt", "Sign in"),
-        watch.PaneSignature("codex", ("0.169.0",), "usage_limit", "limit reached"),
+        watch.PaneSignature("codex", ("0.169.0",), "login_prompt", ("Sign in", "Pick one")),
+        watch.PaneSignature("codex", ("0.169.0",), "usage_limit", ("limit reached",)),
     )
-    assert watch.pane_texts("codex", "0.169.0", known) == ("Sign in", "limit reached")
-    shown = {"limit reached", "Sign in"}
+    assert watch.pane_texts("codex", "0.169.0", known) == ("Sign in", "Pick one", "limit reached")
+    shown = {"limit reached", "Sign in", "Pick one"}
     assert watch.pane_match("codex", "0.169.0", shown, known) == ["usage_limit", "login_prompt"]
+    # Every line of a signature, not one of them.
+    assert watch.pane_match("codex", "0.169.0", {"Sign in"}, known) == []
     assert watch.pane_match("codex", "0.170.0", shown, known) == []
     assert watch.pane_match("codex", None, shown, known) == []
     assert watch.pane_match("claude-code", "0.169.0", shown, known) == []

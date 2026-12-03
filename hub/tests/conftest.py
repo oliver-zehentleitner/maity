@@ -12,7 +12,8 @@ import os
 import re
 import shutil
 import sys
-import zlib
+import threading
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
@@ -27,6 +28,7 @@ from maity_hub.app import create_app
 from maity_hub.config import Settings, normalize_database_url
 from maity_hub.db import current_revision, downgrade, head_revision, make_engine, migrate
 from maity_hub.ratelimit import Limiter
+from tests.shard import shard_index
 
 
 def _shard() -> tuple[int, int] | None:
@@ -60,8 +62,9 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     module-scoped fixtures start in that shard only (in it, once per xdist worker that runs some
     of the file's tests, as without shards; the session fixtures start once per worker in every
     shard). The file
-    path's CRC-32 picks the shard, the same on every run and machine, so each file runs in
-    exactly one shard and the shards together run the whole suite (CI's `hub-postgresql`)."""
+    path's CRC-32 picks the shard (tests/shard.py), the same on every run and machine, so each
+    file runs in exactly one shard and the shards together run the whole suite (CI's
+    `hub-postgresql` and `hub-sqlite`, and the pull request's MariaDB 11.4 run)."""
     shard = _shard()
     if shard is None:
         return
@@ -70,7 +73,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     drop: list[pytest.Item] = []
     for item in items:
         path = item.nodeid.split("::", 1)[0]
-        (keep if zlib.crc32(path.encode()) % n == k - 1 else drop).append(item)
+        (keep if shard_index(path, n) == k - 1 else drop).append(item)
     if drop:
         config.hook.pytest_deselected(items=drop)
     items[:] = keep
@@ -333,6 +336,9 @@ def settings(database_url: str, web_dir: Path) -> Settings:
             # The agent firewall's tests are written against the gate on; the default (off) is
             # tested where it is set (`agent_firewall=False`, tests/test_firewall_switch.py).
             "MAITY_AGENT_FIREWALL": "on",
+            # A slow CI runner must not hit the public page render limit (#2315); the limit's
+            # behaviour is tested on a clock of its own (tests/test_public_pages_timing.py).
+            "MAITY_PUBLIC_PAGES_RENDER_SECONDS": "60",
         }
     )
 
@@ -405,10 +411,38 @@ def process_limiters() -> Iterator[Limiter]:
                         yield inner
 
 
+class LingeringFrameRead(RuntimeError):
+    """A maintenance-frame read a 503 page started did not end in time; it would write its
+    frame, or its failure, after the reset between tests."""
+
+
+def settle_frame_reads(
+    timeout: float = 15.0, *, monotonic: Callable[[], float] = time.monotonic
+) -> None:
+    """Wait for every running `maintenance-frame` read, all of them within one deadline, and
+    raise `LingeringFrameRead` naming a read still alive after it (tsk-cpyqh9c2p9cs: a late
+    read wrote its frame into the next test). A read that ends within the wait, with its frame
+    or its failure, is accepted. Joins nothing when the thread is renamed, so the regression
+    tests in `test_maintenance.py` assert the thread's name first. `monotonic` is the clock of
+    the deadline, which a test gives to check each join's share of it (review A3144)."""
+    deadline = monotonic() + timeout
+    for reading in threading.enumerate():
+        if reading.name != "maintenance-frame":
+            continue
+        reading.join(max(0.0, deadline - monotonic()))
+        if reading.is_alive():
+            raise LingeringFrameRead(
+                f"the frame read {reading!r} did not end within {timeout:g} s; it would land"
+                " after the reset between tests"
+            )
+
+
 @pytest.fixture(autouse=True)
-def _fresh_process_state() -> Iterator[None]:
+def _fresh_process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """In-process state (limits, nonces, clock, the forge's repository visibility)
-    must not leak between tests."""
+    must not leak between tests. It asks for `monkeypatch` so that monkeypatch is set up
+    before it and undone after its teardown: pytest orders independent autouse fixtures by
+    name, which would put this one first and its teardown last (review A3145)."""
     from maity_hub import (
         availability,
         clock,
@@ -480,16 +514,36 @@ def _fresh_process_state() -> Iterator[None]:
     from maity_hub import maintenance
 
     maintenance.forget()  # one test's window must not refuse the next test's requests
+    # A frame read an earlier test's 503 page started may still run; it would write its frame,
+    # or its failure, after the reset below (tsk-cpyqh9c2p9cs), so it ends first. The teardown
+    # below already waits for a test's own reads; this one catches a read started outside a
+    # test's function scope.
+    settle_frame_reads()
     maintenance.forget_frame()
     # The window cache's clock stands still: a counting test must not see the window read
     # again because its runner is slow (tsk-aaprca1rs4ny); a test that wants expiry moves it.
-    maintenance.monotonic = lambda: 0.0
+    # Through monkeypatch, so a test's own patch of `monotonic` is undone to the process clock,
+    # not to this stand-still one.
+    monkeypatch.setattr(maintenance, "monotonic", lambda: 0.0)
     yield
-    maintenance.monotonic = maintenance._process_monotonic
-    clock.reset()
     from maity_hub import longpoll
 
-    longpoll.stopping.clear()
+    # A read this test's 503 page started is waited for here, so its late result lands in this
+    # test, not the next one; a read that ends within the wait is accepted. This fixture asks for
+    # `monkeypatch`, so its undo comes after this teardown and a test's patched `frame_of` is
+    # still in place while the read is waited for. Only a read still alive after the wait fails
+    # this test's teardown; the resets below run all the same, so the next test does not find
+    # this one's clock or a set `stopping` (reviews A3144, A3145).
+    try:
+        settle_frame_reads()
+    finally:
+        clock.reset()
+        longpoll.stopping.clear()
+        from maity_hub import wakeups
+
+        # A listener a test left running would keep the next test's waits on the slow safety
+        # re-check; a stopped one has cleared it already (tsk-pekzwky49pa8).
+        wakeups._listening.clear()
 
 
 @pytest.fixture

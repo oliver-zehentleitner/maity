@@ -106,23 +106,24 @@ the outsider's joins as H1 (tsk-enfbkj0xqq5m) contracts them
 hub does not let them read "not a member"; the stored public page is
 never shown inside the tab. In a
 project, the project's state and the owner's absence ("Away until …")
-sit at the right of the project's tabs, behind a separator, in the same
-row: where there is room they keep their full width, and the tabs take
-what is left and scroll sideways there (the mouse wheel turns them; a
-fade marks the side with more; the current tab and one reached with the
-keyboard are brought into sight). Where that would leave the tabs less
-than about two tabs' width (12rem), the block gives way instead: its
-links scroll in a row of their own and the state goes under them, still
-beside the tabs; on a phone, upright or on its side (up to 960 px), the
-tabs keep a line of their own and the block is the line under them. To their left, where the project has them,
+sit at the right of the project tabs (All projects, the projects and the
+tabs menu), behind a separator, in the same row, at their full width;
+the tabs take what is left and scroll sideways there (a fade marks the
+side with more; the current tab and one reached with the keyboard are
+brought into sight, and the current tab stays there when counts widen
+the tabs). Where they would leave no room for the current tab (a phone),
+they take a line of their own between the tabs and the project's views,
+which is one line that scrolls. The views (Inbox to Settings) are always
+the header's bottom line, alone, scrolling sideways (the mouse wheel
+turns them). No row wraps. To their left, where the project has them,
 links in tabs of their own: its repository, with the forge's name and
 mark (GitHub and GitLab their own; Gitea and any other a branch mark),
 **Actions** on GitHub and Gitea, **Pull Requests** on GitHub, GitLab, Gitea and Bitbucket, the project's own
 links, and **Why**, the
 Keep the Why dashboard of the family's root (`keep_the_why_export`'s
 member at `path: ""`); each only when its address is plain `https`. On a
-phone the links, the state and the absence wrap as one list, each whole,
-none scrolled out of sight. At the top right, in this order, are the
+phone the links, the state and the absence are their own line that
+scrolls sideways. At the top right, in this order, are the
 **Lead** button where there is a lead to reach, **Chat**, **"+"**, the gear, the
 bell (notifications) and the profile. **"+"** (humans only) is a menu
 with, in this order, **Agent** (the agents page, `/agents`), **User** (the
@@ -321,10 +322,16 @@ project does not list and anyone in a read-along view are plain text.
 
 Every role picker (a member's form, an invitation, a join, a member's own
 agent) offers the roles of `docs/api.md` §2.3 from one list (`js/trust.js`):
-coder, reviewer, tester, designer, writer, ops, proxy, manager, red team,
+coder, reviewer, tester, designer, writer, marketing, ops, proxy, manager, red team,
 blue team, purple team, expert and steward, each by its label, with what the role does as
 a hint under the picker; each picker keeps its own rule of what it may
-offer. Every picker drops the steward where the project's memory provider
+offer. A project role that kept the name of a built-in role added after it
+(`marketing`, §2.3 "Marketing") is no choice of its own: the pickers offer the
+built-in one, and a member who holds the project's (its `role_base` is not the
+role itself, `M.trust.keptCustom`) reads as "marketing (custom)" in the member
+list and in Settings → Roles. Its pickers in Manage keep that role by a value of
+its own (`kept:marketing`, `M.trust.currentValue`), which sends no role, and
+offer the built-in marketing beside it, which sends `role: "marketing"`. Every picker drops the steward where the project's memory provider
 is `none` (`M.trust.offered`); a member that already is a steward keeps
 its role. For a steward, Join shows the Expert for and Sources the hub
 fills (`context/`), and Manage shows both fields editable, prefilled with
@@ -1245,9 +1252,9 @@ shows the steps for the machine (the name follows the handle rule, said
 under the field) in one of two ways the person chooses
 (docs/runners.md, "Pair a runner"). **As a service on Linux**, chosen
 first: the Debian/Ubuntu packages (and those for a project's own
-checks), `sudo pipx install --global maity`, the install line (the
-pairing's code piped into `sudo maity runner install <url> --code-file
--`; shown once, like the pairing line), the configuration for
+checks), `sudo pipx install --global maity-runner && sudo pipx install
+--global maity`, the install line (the pairing's code piped into
+`sudo maity-runner install <url> --code-file -`; shown once, like the pairing line), the configuration for
 `/etc/maity-runner/runner.toml`, the restart, the tool's login and the
 forge login as `maity-runner`, then `check` as that user (last: before the
 login its probe run fails), each command as `maity-runner` started in a
@@ -1255,11 +1262,12 @@ directory that user can enter; the hints say that install
 makes the user itself (home `/var/lib/maity-runner`), starts the service
 only once `[limits]` and a harness are there, and that only installed
 tools belong in the file. **In a terminal** (the only way on macOS):
-`pipx install maity`, save the **starter configuration** generated in the
-browser as `~/.config/maity-runner/runner.toml`, run the pairing line
+`pipx install maity-runner && pipx install maity` (the runner's package
+and the CLI its agents use, one pipx call each, which every pipx
+accepts), save the **starter configuration** generated in the browser as `~/.config/maity-runner/runner.toml`, run the pairing line
 (shown once, gone after leaving the view, and replaced by a note once it
-is used or expired, also while no runner is paired yet), then `maity
-runner check` and `maity runner serve`. Every pairing line is built by the
+is used or expired, also while no runner is paired yet), then
+`maity-runner check` and `maity-runner serve`. Every pairing line is built by the
 page from the enrollment's URL and code, both single-quoted, the code piped
 into `--code-file -`, never the hub's `pair_line` with `--code`.
 The terminal's configuration holds only the keys without a default: this
@@ -1281,7 +1289,7 @@ revocable. Each runner can be renamed, re-paired (a new line for the same
 runner; the old credential ends at the exchange), revoked, and removed;
 removing lists the agents that were still running on it, which are then
 the operator's to end on that machine: with its runner service stopped,
-`maity runner stop-all` there.
+`maity-runner stop-all` there.
 
 **Users of this hub** (the Users section of `/admin`, `docs/api.md` §16.1) lists the
 instance's humans for the instance admin, by handle: name and handle
@@ -1814,7 +1822,12 @@ A key left out reads in English and is only a note. `make fixtures` keeps
 follows, so a change of the English marks it out of date until its translation
 changes too (so correcting a typo there marks it current even if the English
 is newer); `tools/check.py --missing <lang>` lists what is missing or out of
-date, and `make release-check` fails on either.
+date, and `make release-check` fails on either. `tools/check.py --family
+'*.security'` lists, per language and English first, the key and text of each
+key the glob matches, so two words for one term show before review (the
+glossary's checklist, `i18n/glossary.md`); it checks nothing and leaves
+`make check` as it is, but fails on an unreadable catalog or entry before it
+lists anything, and cannot be combined with `--release`, `--write` or `--missing`.
 
 The hub's refusals stay in English in the API. `js/errors.js` gives them the
 reader's words by `code` and `details.reason`, in one place (`ApiError`), so
@@ -1864,7 +1877,7 @@ key not yet translated. `make check` fails on a code of `docs/api.md` §1.3 with
 ```sh
 make check   # structure and the e2e harness's judgement of answers, Python standard library only
 make smoke   # behaviour, needs a node binary (no packages)
-make starter-configs   # the Runners view's configurations through maity runner check
+make starter-configs   # the Runners view's configurations through maity-runner check
 ```
 
 `make starter-configs` runs `tools/starter_configs.py`: the starter
@@ -1873,10 +1886,20 @@ repository URL with `.git`, one with a host in capitals), a project
 without a repository and none, each written by the page's own "copy as a
 command" into a throwaway HOME under umask 002. The file has to be
 exactly the configuration, owner-only, not overwritten by a second run,
-and loaded by `maity runner check --offline` without a word about the
+and loaded by `maity-runner check --offline` without a word about the
 file; what check says about the machine is ignored. It needs `node`,
-`bash` and `maity` from `cli/` (Python 3.11+); CI runs it in the
-`web-e2e` job, where the CLI is installed.
+`bash` and `maity-runner` from `cli/runner/` (Python 3.11+); CI runs it in the
+`web-e2e` job, where the runner is installed.
+
+`make check` also runs `tools/shell_budget.py`: the script and style files
+`index.html` loads, with their `@import`s, against `tools/shell-budget.json`.
+`bytes` and `gzip_bytes` are ceilings about 10 % over the size when they
+were set, and the check fails only above them; each run prints the measured
+size, the ceiling and what is left. An ordinary pull request does not touch
+the file. A ceiling is raised only on purpose, in a commit of its own whose
+message says why. `files` is the count itself: a pull request that adds or
+drops a file in the shell sets it. Why: `context/stack.md`, "The shell's
+script and style files are held to a committed budget".
 
 `make smoke` runs `tools/smoke.js`: the page's scripts against a minimal
 DOM shim, walking every view in fixture mode and against a fake hub in
@@ -2026,7 +2049,7 @@ is the `maity` CLI in scratch git clones (`context/stack.md`). One run:
     install's `state_dir`; the page no wider than a phone), then the
     terminal's, with the starter configuration (this hub, both projects)
     and the line; the
-    line's exchange done as `maity runner pair` would (`POST
+    line's exchange done as `maity-runner pair` would (`POST
     /runners/pair/{token}`), after which the panel says the runner is
     paired and its card says offline, never connected, with the credential
     id from the exchange; rename; re-pair, whose exchange replaces the

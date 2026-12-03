@@ -42,7 +42,27 @@ SUPERSEDE = "maity_supersede"  # `<sha256 of kind:key>:<start in µs on the data
 RINGS = {"bell": "maity_bell", "device": "maity_device"}
 FORGET = "maity_forget"  # `token:<app id>:<installation id>` or `repository:<project id>`
 FALLBACK_SECONDS = 2.0  # a rung wait looks again at the latest after this, as the events do
+# While this process listens, an idle bell or event wait looks again only this often: its
+# notices wake it, and this re-check is the safety net for what announces nothing
+# (tsk-pekzwky49pa8: 378 statements per idle 56-second bell wait, 51 per event wait, at 2 s).
+SAFETY_SECONDS = 20.0
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+# Set while a `Listener` of this process has `LISTEN` in effect: only then does a notice reach
+# its waits, so only then may they sleep past the short fallback. One listener per process
+# (`app.py`, each worker its own); a second one in the same process, as only tests make, clears
+# it when either stops, which errs toward the short fallback.
+_listening = threading.Event()
+
+
+def fallback(short: float) -> float:
+    """How long a held wait sleeps at most before it looks again with nothing woken: `short`
+    (the 2-second fallback) where no listener of this process hears the notices (SQLite,
+    MariaDB, a PostgreSQL listener that is down or not yet up), else the slow safety re-check,
+    never shorter than `short`. A listener's drop wakes the waits sleeping a safety pause
+    (`lost`), and from then on each pause is the short fallback until a `LISTEN` is back."""
+    return max(short, SAFETY_SECONDS) if _listening.is_set() else short
+
 
 # The waits this process holds, by the hash of their kind and key: per wait its start on the
 # database clock and what ends it.
@@ -131,21 +151,23 @@ def rung(payload: str) -> None:
 @dataclass
 class Held:
     """What a held bell or device-code wait waits on between two looks: on PostgreSQL its
-    ring, an event in `project_ids` and the fallback; elsewhere the old poll."""
+    ring, an event in `project_ids` and the fallback; elsewhere the old poll. `slow`: what the
+    wait compares changes only with a notice, so while this process listens the fallback is
+    the slow safety re-check (`fallback`); otherwise it stays `FALLBACK_SECONDS`."""
 
     poll: float
     waiter: longpoll.Waiter | None = None
     digest: str = ""
     _wake: Callable[[], None] = field(default=lambda: None)
+    slow: bool = False
 
     async def pause(self, remaining: float) -> None:
         if self.waiter is None:
             await asyncio.sleep(max(0.0, min(self.poll, remaining)))
             return
+        limit = fallback(FALLBACK_SECONDS) if self.slow else FALLBACK_SECONDS
         with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(
-                self.waiter.event.wait(), max(0.0, min(FALLBACK_SECONDS, remaining))
-            )
+            await asyncio.wait_for(self.waiter.event.wait(), max(0.0, min(limit, remaining)))
         self.waiter.event.clear()  # what rings from here on wakes the next pause
 
     def wake(self) -> None:
@@ -172,10 +194,11 @@ def held(
     ring_key: str,
     poll: float,
     project_ids: frozenset[str] = frozenset(),
+    slow: bool = False,
 ) -> Held:
     """Hold a bell or device-code wait (`wait_key`, one per key as before), woken by `ring`
     of `ring_key` and by every event in `project_ids`. A newer wait of the same key in this
-    process wakes the older one at once."""
+    process wakes the older one at once. `slow`: see `Held`."""
     if engine.dialect.name != "postgresql":
         return Held(poll)
     waiter = longpoll.Waiter(
@@ -189,7 +212,7 @@ def held(
     digest = _digest(kind, ring_key)
     with _held_lock:
         _rings.setdefault(digest, set()).add(waiter.wake)
-    return Held(poll, waiter, digest, waiter.wake)
+    return Held(poll, waiter, digest, waiter.wake, slow)
 
 
 def supersede(payload: str) -> None:
@@ -326,6 +349,7 @@ class Listener:
 
     def _listen(self, *, catch_up: bool) -> None:
         raw = self._engine.raw_connection()
+        listened = False  # whether this connection had `LISTEN` in effect
         try:
             conn = raw.driver_connection
             if conn is None:
@@ -337,6 +361,8 @@ class Listener:
                 conn.execute(f"LISTEN {channel}")
             conn.execute(f"LISTEN {FORGET}")
             self.listening.set()
+            _listening.set()
+            listened = True
             if catch_up:
                 # What was announced while nobody listened is lost: every waiter reads once.
                 longpoll.registry.wake_all(spread=RESPREAD_SECONDS)
@@ -353,3 +379,18 @@ class Listener:
                         handle(note.payload)
         finally:
             raw.close()
+            if listened:
+                lost(stopping=self._stop.is_set())
+
+
+def lost(*, stopping: bool = False) -> None:
+    """A listener's connection that had `LISTEN` in effect ended: no notice reaches this
+    process's waits from here on. Each next pause is the short fallback again (`fallback`), and
+    the waits sleeping a safety pause now are woken once, spread over `RESPREAD_SECONDS`, so
+    each looks within that spread and then every `FALLBACK_SECONDS` until a `LISTEN` is in
+    effect again, whose catch-up wakes them all once more. Once per drop, never per failed
+    reconnect (only a connection that listened calls this), and not at a stop, whose waits
+    end anyway (review A3164)."""
+    _listening.clear()
+    if not stopping:
+        longpoll.registry.wake_all(spread=RESPREAD_SECONDS)

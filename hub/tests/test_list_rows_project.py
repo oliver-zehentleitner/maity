@@ -617,10 +617,12 @@ def test_the_project_s_limits_cost_the_same_for_3_and_for_30_agents(
     owner: flow.Human, migrated: Engine
 ) -> None:
     project_id = _project_id(migrated)
+    # Agents of several owners, so the owners' account overrides are read for many at once.
+    keepers = [owner.id, *(factory.human(migrated, f"limits-owner-{n}") for n in range(2))]
 
     def grow(n: int) -> None:
         for _ in range(n):
-            factory.agent(migrated, project_id, owner.id)
+            factory.agent(migrated, project_id, keepers[next(_STEP) % 3])
 
     same_for_3_and_30(
         migrated,

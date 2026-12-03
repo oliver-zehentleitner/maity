@@ -10,12 +10,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from maity_runner import adapters, capabilities, commands, config, keeper, supervisor, tools
+from maity_runner.asuser import RUNNER
 from test_runner import MINIMAL, parse
 from test_runner_tools import FakeInstaller
 
 from maity import __version__
-from maity.runner import adapters, capabilities, commands, config, keeper, supervisor, tools
-from maity.runner.asuser import RUNNER
 
 BASE = MINIMAL.format(url="https://hub.example", state_dir="/srv/runner-state")
 DAY = 24 * 3600.0
@@ -374,7 +374,7 @@ def test_the_update_follows_the_track(
 def test_maity_runner_tools_shows_and_rolls_back_against_the_active_track(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
 ) -> None:
-    """The hold `maity runner tools` shows, and what its rollback measures against, follow the
+    """The hold `maity-runner tools` shows, and what its rollback measures against, follow the
     configuration at once after a switch of `track`, before the next check."""
     installer = FakeInstaller("2.1.325")
     monkeypatch.setitem(tools.INSTALLERS, "claude-code", lambda: installer)

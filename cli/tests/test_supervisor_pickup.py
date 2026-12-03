@@ -7,11 +7,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from maity_runner import supervisor
 from test_supervisor import Reports, placement, recorded, settle
 from test_supervisor_watch import make
 
 from maity import hub
-from maity.runner import supervisor
 
 FACTS = {"started_at": None, "not_listening_since": None, "paused": False, "dormant": False}
 NEW_MEMBER = {"id": "agt-3", "handle": "agent-3", "member": False, "credential_expected": False}
@@ -82,6 +82,29 @@ def test_a_coded_pickup_refusal_carries_its_finding(tmp_path: Path) -> None:
     sup.tick()
     sup.tick()
     assert len(findings(client)) == 1  # sent once
+
+
+def test_the_refusal_finding_stays_the_last_report_while_the_refusal_stands(
+    tmp_path: Path,
+) -> None:
+    """The hub keeps a finding in `reported` until the runner's next report, which stores
+    `finding: null` (§15.14, "Where it is kept"). So while the refusal stands, with the same
+    placement and generation, the runner sends no other report that would take the why out of
+    `reported` (tsk-c1jqteyv1wza)."""
+    sup, client = start(tmp_path, Hub(refusal("pickup_not_allowed", 409, why="handle_taken")))
+    sent = len(client.sent)
+    (finding,) = findings(client)
+    lines = [entry["line"] for entry in finding["log"]]
+    assert ("plc-0003: warning: join pickup refused: pickup_not_allowed (reason -, why "
+            "handle_taken)") in lines  # fmt: skip
+    data = placement(agent=NEW_MEMBER)
+    data["session"] = FACTS
+    for _ in range(5):
+        sup.update([data])  # the hub hands out the same placement again
+        settle(sup)
+        sup.tick()
+    assert len(client.sent) == sent, client.sent[sent:]
+    assert last(client).get("finding") == finding
 
 
 def test_a_forbidden_pickup_names_its_reason(tmp_path: Path) -> None:

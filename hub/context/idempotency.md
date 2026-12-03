@@ -7,7 +7,7 @@ built the way it is.
 
 **Id:** be28183d-90cd-4acd-b043-59819643f89d
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** review of the card import (#271), where a key reused in another project replayed the first project's resource; the coordinator's ruling of 2026-10-29 to fix it apart from the import, as a security fix, with the project named by its id
 **Revisit when:** keys are scoped by something other than the caller, or a resource gets more than one route that writes the same thing
@@ -101,3 +101,62 @@ required argument, and the test makes a new type a deliberate choice.
 - Admitting the member who forwarded an owners' round request on: the
   request stays open, so the replay would show what the next holder does
   with it, which the round keeps from them. Their retry gets `not_found`.
+
+## A key is kept apart per served member and per go, under the credential
+
+**Id:** 98f50584-04d7-4724-be27-e2b78d22915a
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-8t9gdtv7v1rw, hardening from the security rounds, 2026-11-29, whose done-when asks that one bridge with one key runs the call for two served members
+**Revisit when:** the `idempotency_key` table is migrated (its `caller` column widened, or a scope column added), or `Maity-For` or `Maity-On-Request` changes what a call acts for
+**See:** idempotency.md#a-key-replays-only-the-call-it-was-first-used-for-method-route-resource-and-body — be28183d-90cd-4acd-b043-59819643f89d — as of 2026-11-29
+
+A bridge's keys belong to its own credential (§1.5), and with `Maity-For`
+it acts for several served members. The same key and body for a second
+served member replayed the first member's call, so the second call never
+ran; the same held for a proxy's second go (`Maity-On-Request`) on an
+identical call. `Caller.idempotency_caller` now gives such a call a scope
+of its own: the credential id, `~`, and a SHA-256 of the served membership
+and the request id, cut to the `caller` column's 40 characters, which
+leaves at least 22 hex digits of the hash under the longest credential id.
+A call with neither header keeps the bare credential id, so keys stored
+before stay valid.
+
+The transition, raised in review: a bridge's write stored before the
+scope sits under the bare credential id, so after the upgrade its retry
+with the same key and `Maity-For` would find nothing under the scoped
+caller and run a second time. A scoped call that finds nothing under its
+own scope therefore also looks for an unexpired row with the same key
+under the bare credential id (`idempotency._replay`, same transaction as
+the main lookup) and, if there is one, answers `idempotency_mismatch`
+without running and without replaying or showing the stored call; the
+client takes a new key. The old row names no served member, so whose
+call it was cannot be told. Consequences: the rule outlives the 24-hour
+window harmlessly (old rows expire, and then only a plain call of the
+credential holds a bare row); a plain call and a scoped call reusing one
+key on one credential now meet the same refusal, which is a client error
+anyway. Not covered: a plain call and a scoped call with one key racing
+each other (or an old-version process during a rolling deploy writing
+the bare row while the new code checks) are two different `caller`
+values, so the unique key does not serialise them; under READ COMMITTED
+both may run. A plain call after a scoped one with the same key still
+runs, as no bare row exists for it.
+
+**Rejected alternatives:**
+- For the transition, rewriting the legacy rows to an owner's scope in a
+  migration: the old rows store no served member, so ownership cannot be
+  established.
+- For the transition, replaying the legacy row's stored outcome to the
+  scoped call: it may be another served member's call, and the replay
+  would show that member's resource across scopes.
+- For the transition, ignoring legacy rows: a write that succeeded before
+  the upgrade runs twice on a retry within its 24 hours.
+- The served member and the request in the fingerprint: a second member's
+  call would then be `idempotency_mismatch`, not run, and the bridge would
+  need a key per member it serves, which the card's done-when rules out.
+- A scope column in the key table, or a wider `caller`: a migration for
+  what a derived value in the existing column does as well.
+- The served membership and request id written out in `caller` instead of
+  hashed: a credential id, a membership id and a request id together do
+  not fit 40 characters.

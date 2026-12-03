@@ -366,8 +366,9 @@ workflow refuses to build unless the tag, `cli/pyproject.toml` and
 `__version__` name the same version, requires a green ci on the
 tagged commit (ea58fdd2-6e3f-45df-ae48-4ce6825cafde), builds
 and checks sdist and wheel, and uploads them from a job that proves its
-identity to PyPI with a short-lived token. Versions start as
-pre-releases (`0.1.0a1`) while Maity is before its beta.
+identity to PyPI with a short-lived token. Versions were pre-releases
+(`0.1.0a1`, …) up to 0.1.0; after 0.1.0 only final versions ship
+(3c7cf11d-3633-4476-9862-71440d25c437).
 
 **Reason:** agents on fresh machines could not install the CLI without
 the Git URL, and the maintainer wants agents on the official path so it
@@ -382,6 +383,62 @@ long-lived PyPI token out of the repository's secrets.
   that can leak; trusted publishing needs none.
 - Publishing on the hub's `v*` tags: CLI and hub do not release
   together.
+
+## After 0.1.0, the hub, the CLI and the runner package ship final versions only
+
+**Id:** 3c7cf11d-3633-4476-9862-71440d25c437
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the maintainer's decision, request req-ss41ca9bad8b, 2026-12-01
+**Revisit when:** a release needs a channel for testing before it is final, or the test system the decision announces is built
+**See:** process.md#the-cli-is-published-to-pypi-as-maity-from-a-cli-v-tag-through-trusted-publishing — 227cd75c-bfc7-4cd8-9ba8-cf877cd3bf21 — as of 2026-12-01
+**See:** https://github.com/oliver-zehentleitner/maity — 843b8d35-45c7-4b91-827f-7109f470ca54 — as of 2026-12-01
+**See:** https://github.com/oliver-zehentleitner/maity — 1555765c-85df-41a5-9929-2ee3479ce1fc — as of 2026-12-01
+
+Up to 0.1.0, the hub, the CLI and the runner package were released as
+pre-releases (`0.1.0a1`, `0.1.0a2`, …). From 0.1.0 on, every release of
+the three is a final version (0.1.1, 0.2.0, …): no `aN`, no betas, no
+release candidates. A plain pip or pipx install or upgrade therefore gets
+the newest release without `--pre`. This replaces the pre-release
+statements in 227cd75c (the CLI) and 843b8d35 (the hub); both entries
+stay active for the rest of what they decide.
+
+**Reason:** the decision itself is confirmed: the maintainer stated it
+in the request named under Source. The only further part stated is that
+a test system will come later. That pre-releases are therefore not
+needed as a testing channel is inferred from that statement, not
+stated; that inferred part is why the entry's Evidence is `inferred`.
+
+**Rejected alternative:** continuing `aN` pre-releases after 0.1.0, or
+switching to betas or release candidates. No reason beyond the decision
+was stated for rejecting them.
+
+## From 0.1.0, Maity is classified Beta, not Alpha and not Production/Stable
+
+**Id:** 8687720e-abdd-4645-befe-58cdf78a1c21
+**Type:** decision
+**Status:** active
+**Evidence:** unknown
+**Source:** the maintainer's decision, request req-e9d0cmsbr2ws, 2026-12-01
+**Revisit when:** a release is to be classified Production/Stable, or the released rules of `docs/api.md` §6.1 change
+**See:** process.md#after-010-the-hub-the-cli-and-the-runner-package-ship-final-versions-only — 3c7cf11d-3633-4476-9862-71440d25c437 — as of 2026-12-01
+
+From 0.1.0 on, Maity's stated maturity is beta: the `maity` and runner
+packages carry `Development Status :: 4 - Beta`, and the contract's
+passages that said "Maity is alpha" now say it is beta and a released
+project, under the released rules (`docs/api.md` §6.1, "Released";
+§1.6). Beta is the stated maturity, not a version form: the releases
+stay final versions with no `b` suffix, as 3c7cf11d decides.
+
+**Reason:** the decision itself is confirmed: the maintainer stated it
+in the request named under Source. No reason beyond it was given, so
+why beta rather than either neighbour is unknown; that unknown reason
+is why the entry's Evidence is `unknown`.
+
+**Rejected alternatives:** `Development Status :: 3 - Alpha`, the
+classifier up to 0.1.0, and `Development Status :: 5 -
+Production/Stable`. No reason was stated for rejecting either.
 
 ## The CLI's sdist and wheel are built from hashed, pinned tools in a job apart from the checks
 
@@ -440,8 +497,8 @@ pinned uv instead of a second tool.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-qcsd79map0yq (the maintainer's approval, 2026-11-09, after the v0.1.0a1 release run spent most of its time rerunning the hub suite; the MariaDB rule, the hand-run title and gating the image approved by the team lead); card tsk-5cah3a82dv63 (the 11.8 job beside the 11.4 suite, #2022); card tsk-07hb18s4j47f (from the reviews of #2022 and #2025: the reader, then the table of introducing commits, the lead's decision of 2026-11-20 after three review rounds); `tools/release_gate.py`, `.github/workflows/release-hub.yml`, `release-cli.yml`, `publish-image.yml`, `hub-mariadb.yml`
-**Revisit when:** ci stops running on every push to main, hub-mariadb comes back into the pull request gate, or GitHub's run list starts carrying a dispatch's inputs
+**Source:** card tsk-qcsd79map0yq (the maintainer's approval, 2026-11-09, after the v0.1.0a1 release run spent most of its time rerunning the hub suite; the MariaDB rule, the hand-run title and gating the image approved by the team lead); card tsk-5cah3a82dv63 (the 11.8 job beside the 11.4 suite, #2022); card tsk-07hb18s4j47f (from the reviews of #2022 and #2025: the reader, then the table of introducing commits, the lead's decision of 2026-11-20 after three review rounds); card tsk-jm1kgypy9rd7 (2026-12-01, the retry: at the v0.1.0 release the gate of publish-image run 46729852790 got `HTTP Error 502: Bad Gateway` at 20:12:05Z and ended, so `image` and `sign` were skipped; the lead counted two such 502s that night); `tools/release_gate.py`, `.github/workflows/release-hub.yml`, `release-cli.yml`, `publish-image.yml`, `hub-mariadb.yml`
+**Revisit when:** ci stops running on every push to main, hub-mariadb comes back into the pull request gate, or GitHub's run list starts carrying a dispatch's inputs; or a release gate still ends on a 5xx after the 5 attempts, or a look's retries come near the 10 minutes between `--wait-minutes` and the job's `timeout-minutes`
 **See:** process.md#the-cli-is-published-to-pypi-as-maity-from-a-cli-v-tag-through-trusted-publishing — 227cd75c-bfc7-4cd8-9ba8-cf877cd3bf21 — as of 2026-11-09
 **See:** process.md#mariadb-checks-main-after-every-ci-run-and-every-hour-not-every-pull-request-postgresql-and-sqlite-stay-in-the-gate — 75a2382c-6a3d-450d-873e-8aade80d6e3b — as of 2026-11-09
 **See:** https://github.com/oliver-zehentleitner/maity — 843b8d35-45c7-4b91-827f-7109f470ca54 — as of 2026-11-09
@@ -495,6 +552,21 @@ commit in its title (`hub-mariadb hand <sha>`, or `hand head`): its
 head_sha is the head of the ref it ran on, not the `sha` it tested, and
 the title is the only place the run list carries it.
 
+A request GitHub's API does not answer, a 5xx, no connection, a
+timeout, a connection closed or reset before the answer or a body cut
+short, is tried again before it stops the gate: 5 attempts, with 10,
+20, 30 and 60 seconds between them (2 minutes of waiting), each retry a
+`retry:` line in the log. When the last one fails too, the gate stops
+as before, exit 1, with an `::error::` line naming the request, the last
+error and the number of attempts. A 4xx is an answer (no access, no such
+run) and stops the gate at once, as does a body that is not JSON. The
+retries only decide whether a look gets its answer, never what the
+answer means. Their time counts against `--wait-minutes` like any other
+part of a look, since the deadline is read from the same clock between
+looks; it does not cut a retry short, so a look that starts before the
+deadline still ends with its verdict, as a slow look always did. The
+job's `timeout-minutes` leaves 10 minutes above the wait for that.
+
 **Reason:** the tagged commit has already passed ci, PostgreSQL
 included; running the suite again on it only costs the release an hour
 and tests nothing new. What the rerun did guard was a tag on a commit
@@ -504,9 +576,24 @@ MariaDB is not in ci-ok and runs after main moves on, so its run is
 often on a later commit; a later commit counts only when the files the
 suite reads are the same, since a change there could be the very fix
 the tag lacks.
+The gate polls for up to four hours, so one bad answer from GitHub in
+that time is likely; without a retry a single 502 cost the release its
+image (v0.1.0, below), though nothing about the release was wrong.
 
 **Rejected alternatives:**
 - Keeping the rerun: the cost above, for a result ci already has.
+- No retry, re-running the job by hand after a 5xx: what v0.1.0 had; it
+  restarts the whole wait and leaves the image unbuilt until someone
+  notices.
+- Retrying a 4xx too: a 4xx is GitHub's answer (a token without access,
+  a run that does not exist, a rate limit), and asking again two minutes
+  later hides a real fault behind a delay.
+- Retrying until the gate's deadline, or without a bound: an outage
+  then holds the job for hours and ends in the job's timeout instead of
+  a message naming the request.
+- Cutting a retry short at the deadline: a passing release would then
+  fail on a 502 in its last minutes that one more attempt would have
+  answered; the job's timeout already bounds the overrun.
 - Any green hub-mariadb run on a later commit of main: it may have
   passed only because of a fix in hub files the tag does not have.
 - Only a hub-mariadb run on exactly the tagged commit: an hour with
@@ -1835,6 +1922,82 @@ alternative; an edit that drops the check, or a new job that checks out `inputs.
 - Changing the steps only so that the scanner stops reporting them: the steps are already safe, and the reason would
   still be unwritten.
 
+## A pull request that changes migrations, locks or race tests also gets the MariaDB suites, hosted and advisory
+
+**Id:** 273d7464-1bcc-42f3-ae9d-435ffa21d002
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-wq507j34fthg, from the jour fixe of 2026-11-09 (round jfx-6h6k3m2q5sdg), and the team lead's order for it (a path filter in the workflow, not every pull request, main's runs as they are); lead's decision 2026-11-30 on the four points the implementing agent had proposed (advisory outside `ci-ok`, the wide rule-derived list, the pull request's merge commit, the 300-file limit accepted); the first run, hub-mariadb-pr 46733946835 at c94bdc83 (the 11.4 suite in one hosted job cancelled at 90 minutes, the 11.8 subset green in 6), and lotse's decision of 2026-12-01 to shard it (option A of three)
+**Revisit when:** MariaDB faults still reach main through files the list does not name, the run is made a required check or moved into `ci-ok`, rented runners take pull requests again, a hub pull request changes more than 300 files often, a shard nears its 90 minutes or the four take very different times, or main's `hub-mariadb` is sharded itself
+**See:** process.md#mariadb-checks-main-after-every-ci-run-and-every-hour-not-every-pull-request-postgresql-and-sqlite-stay-in-the-gate — 75a2382c-6a3d-450d-873e-8aade80d6e3b — as of 2026-11-30
+**See:** process.md#the-mariadb-suites-check-out-only-a-validated-commit-of-main-and-a-test-holds-every-checkout-step-to-it — c4c37421-e251-4f98-840b-4754000692d9 — as of 2026-11-30
+**See:** process.md#only-a-push-to-main-goes-to-the-rented-runner-pull-requests-stay-hosted — 2f1a3417-3e68-4241-a9b2-c113b7d2b93b — as of 2026-11-30
+
+`.github/workflows/hub-mariadb-pr.yml` runs the two suites of `hub-mariadb.yml` (11.4 in full, the 11.8 subset) on a
+`pull_request` whose diff touches its `paths` list, on the pull request's merge commit as `ci.yml` checks it. The list
+is three kinds of file: the migrations (the whole `migrations/` directory, `tables.py` and the migration, schema and
+reserved-word tests); every module under `hub/src/maity_hub/` that calls `.with_for_update(` or `xact_lock(`, and the
+deadlock retry's test; and the race tests (`hub/tests/concurrency.py`, every test file that imports it, and those named
+for a race, a lock or concurrency); plus both MariaDB workflows, and the claim release (`isolation.py`) with its tests
+(`test_isolation.py`, `test_merged_closes.py`), whose UPDATE once read a column it set, which MariaDB's left-to-right
+SET got wrong (review A3105, tsk-swb2jdknx6ev). `tools/test_mariadb_pr_workflow.py` holds the list
+equal to what those rules find in the tree, so a new locking module fails the tools tests until it is listed, and holds
+the run's form: `pull_request` with `paths` only, a literal `ubuntu-*` runner in every job, no `self-hosted` and no
+repository variable anywhere, no cache, the default checkout without credentials, and each job equal to
+`hub-mariadb.yml`'s as a whole (its ordered steps in full, services, variables, defaults, timeout and conditions, and
+the top-level defaults and env) but for the runner, main's `decide` condition and the checkout's `ref`, which the test
+names as the only intended differences, and one named exception: the 11.4 suite runs here in four shards side by side,
+as `hub-postgresql` does (a matrix `shard: [1, 2, 3, 4]` with `fail-fast: false`, `MAITY_TEST_SHARD: ${{ matrix.shard }}/4`,
+`hub/tests/conftest.py` keeping a shard's test files by `hub/tests/shard.py`), each leg with its own MariaDB and main's
+90 minutes on its own. Only that test selection (the job's `strategy` and its shard variable) may differ from main's
+job; its steps, its other variables, its services and its timeout stay main's. The test runs `shard.py`'s function, the
+one conftest selects by, over the tree: every test file the full suite collects is in exactly one leg and no leg is
+empty, so the legs together run what main's one job runs. It is not in `ci.yml` and not in `ci-ok`: advisory, read before
+asking for a merge. A PostgreSQL-only lock (`pg_advisory_xact_lock` in `shared_counts.py`) is not a reason: MariaDB
+keeps those counters per process.
+
+**Reason:** the faults that only MariaDB finds (a migration it refuses, InnoDB's deadlocks and snapshots under a lock,
+a race that SQLite serialises away) sit in these files, and on main they show up an hour after the merge, as a ci-red
+issue for the next author. The suite is the slowest, so it runs only where those faults live. A file of its own keeps
+the guarantee of `hub-mariadb.yml` (every checkout a commit of main, its own test) untouched, keeps a pull request's code
+off the rented runners (only what runs on main goes there) and out of any cache main's runs read, and keeps `ci.yml`'s
+run, which `tools/ci_watch.py` and `tools/coverage.sh` wait for to complete, as long as it was. Advisory because the
+entry above took MariaDB out of the gate for its length; the lead kept it out of `ci-ok` (decision of 2026-11-30) and
+reads it as a merge check instead: when the run went red on the exact head of a pull request, that pull request is not
+merged. The wide list was chosen over a short one because it is exact and cannot go stale silently, and hosted minutes on
+this public repository are not the bottleneck; the merge commit is what `ci.yml` tests too.
+
+The shards (lotse's decision of 2026-12-01): the first run's 11.4 job, a copy of main's with its 90 minutes, was cancelled
+after exactly 90 on a hosted runner (hub-mariadb-pr 46733946835); main's job fits in 90 on the rented runner, where it
+took up to 29 (the entry on job timeouts). The same coverage in shards beats a longer job or a subset, and hosted minutes
+are not the constraint on a public repository. Four legs rather than `hub-postgresql`'s three because the cancel says
+only that the suite runs past 90, not by how much, while each leg keeps main's 90; the split is the one `hub-postgresql`
+and `hub-sqlite` use, by test file. The first sharded run is on the push that added the shards; its leg times are not
+known yet.
+
+**Rejected alternatives:**
+- A `pull_request` trigger in `hub-mariadb.yml`: its `decide` refuses any commit outside main, its suites may run on the
+  self-hosted machine, and the checkout guarantee (and the code-scanning findings dismissed on it) would have to be
+  argued again; its report job would open ci-red issues for a pull request.
+- A job in `ci.yml` behind the `changes` job: `ci-ok` would need an exception, and `ci_watch.py` and `coverage.sh`
+  wait for the whole `ci` run, so every such pull request would wait up to 90 more minutes for its green report.
+- A reusable workflow shared with `hub-mariadb.yml`: `tools/test_mariadb_workflow.py` refuses a job that calls one,
+  since it cannot see the called workflow's checkouts; the copy is held equal by the new test instead.
+- Only the central lock helpers (`db.py`, `events.py`, `write_guard.py`): a short list, but a new `with_for_update` in
+  any other module would change locks without the run; the rule-derived list is longer and cannot go stale silently.
+- Every pull request that touches `hub/`: the lead asked for a filter, not every pull request.
+- The 11.4 suite in one job with a longer timeout than main's 90 (option B): a pull request would wait for one long job,
+  and the timeout would no longer be main's; the shards give the same coverage sooner.
+- Only a subset on 11.4, as on 11.8 (option C): the faults this run is for (deadlocks, snapshots, a refused migration)
+  are not confined to a few test files, and a subset would cover less than main's run.
+- The same three shards as `hub-postgresql`: the cancel at 90 gives no upper bound for the whole suite on a hosted
+  runner, so the fourth leg is the margin.
+
+GitHub reads at most the first 300 changed files for a `paths` filter (its documentation), so a larger pull request
+may miss the run. The lead accepted that limit (2026-11-30); it rests on the documentation and has not been seen here
+yet, so it stays named as unverified.
+
 ## Before the launch the contract says what runs, and nothing is built only to fulfil it
 
 **Id:** 55dd3656-2dbe-4c9b-bca6-5b3505545b92
@@ -2199,6 +2362,7 @@ every line that was missed.
 **Evidence:** inferred
 **Source:** card tsk-3t1tvkd5ktxs (plan approved by the team lead, the reasons below are the author's); `.github/workflows/ci.yml` (`web-e2e`, `join-smoke`), `web/requirements/e2e.in`, `web/Makefile`
 **Revisit when:** the CLI gets a hashed dev lock of its own (then that environment can serve), the hub's runtime lock stops constraining Playwright's dependencies (the e2e lock would then need its own environment), or pip installs from a standard lock (`pylock.toml`) without uv
+**See:** https://github.com/oliver-zehentleitner/maity — afbc9bc4-712e-4d6e-bf22-1a97ddb98c97 — as of 2026-11-30
 
 `web-e2e` installs the hub from `hub/requirements/runtime.txt` and `build.txt` and Playwright from
 `web/requirements/e2e.txt`, all with hashes, then the hub editable without build isolation.
@@ -2211,8 +2375,11 @@ and `join-smoke` ran `pip install -e cli`.
 
 **Reason:**
 - The hub's and the CLI's editable installs each need their build backend. With build isolation pip
-  fetches it for every run without a hash (hatchling with only a lower bound); without it, it comes
-  from a hashed lock.
+  fetches it for every run without a hash; without it, it comes from a hashed lock. (Revised
+  2026-11-30: this said "hatchling with only a lower bound". Since then the hub's `[build-system]`
+  pins hatchling exactly, as the CLI's pins setuptools, the hub context's entry
+  afbc9bc4-712e-4d6e-bf22-1a97ddb98c97; an isolated build still fetches it without a hash, so the
+  reason stands.)
 - The CLI's build backend is setuptools, pinned in `cli/requirements/release.txt`, which a lock-check
   holds equal to the CLI's `[build-system]`. That lock is compiled without the hub's pins, so it gets
   an environment of its own rather than meeting the hub's locks in one.
@@ -2261,6 +2428,47 @@ Python 3.11 (the CLI's oldest) with `hub/requirements/dev.txt` as constraints (`
   hub's lock holds the hub's runtime dependencies, which the CLI must not be tested with.
 - Pinning the tools by version in `pyproject.toml`'s dev extra without hashes: the versions would hold, but
   not the files.
+
+## The four lock checks run one script, which recompiles with each package's own `make lock`
+
+**Id:** e52a6fdf-3d3f-4ab9-b166-e1a117b7df5e
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** clean-up card tsk-kgkh3gz3mkfz (audit tsk-hgnbapyw7hnh, area 15, item A15-6; the shared script ordered by the team lead, the Python form and the use of `make lock` are the author's); `tools/lock_check.py`, `tools/test_lock_check.py`, `hub/Makefile`, `cli/Makefile`, `web/Makefile`, `tools/Makefile`
+**Revisit when:** a lock needs a step the script does not do (a lock compiled by another tool than uv, a lock that may not be recompiled offline from its copy), or pip installs from a standard lock (`pylock.toml`) without uv
+**See:** https://github.com/oliver-zehentleitner/maity — c43481ca-facf-4f92-bac4-df5c6468cde8 — as of 2026-11-30
+
+`make lock-check` in `hub/`, `cli/`, `web/` and `tools/` calls `tools/lock_check.py locks`: it copies the
+named inputs and locks into a temporary mirror of the repository (a constraint such as
+`../hub/requirements/dev.txt` keeps its relative path), drops the hash lines of the lock copies, runs the
+package's own `make lock` (the hub's `_lock`) in the mirror and compares each lock with `diff -u`. Each
+Makefile keeps its `LOCK` line, so the uv flags and the Python version stay per package: 3.12 for the hub
+and web (the hub's oldest; the e2e lock goes into the hub's environment) and 3.11 for the CLI and the
+tools (their oldest). `lock_check.py pins` holds a build backend to one exact version across
+`[build-system]`, the `.in` file and, for the CLI, the dev extra: each needs exactly one
+unconditional exact pin `name==VERSION` (no wildcard, marker, extras or second specifier; a
+trailing comment in the `.in` file is fine), since equal lists alone let `==1.*` in both pass
+while an isolated sdist build picks a later backend. Until 2026-11-30 each Makefile had its
+own copy of the copy, strip, compile and diff steps, and the CLI's pin check was an inline `python3 -c`.
+A change to the script alone runs only ci.yml's `changelog` job, which always runs: its tests
+(`tools/test_lock_check.py`) and the tools' lock check; `hub-lock`, `cli` and `web-e2e` run it when their
+own parts change (open: whether the paths filter should name the script for them too).
+
+**Reason:**
+- A fix to the stripping or the compile had to be made four times, and the copies had already drifted in
+  form (the hub's ran `make _lock`, the other three repeated their `make lock` lines by hand).
+- Running `make lock` in the mirror checks exactly what `make lock` writes; a repeated compile line could
+  differ from it unseen.
+- The output is the same as before: the same uv arguments on the same input files, checked on the day
+  with a stand-in for uv, and the same diff when a lock is stale.
+
+**Rejected alternatives:**
+- A shell script taking `<lock> -- <uv args>` (the audit's proposal): one compile per lock does not fit the
+  hub's chain, where each lock is compiled against the ones recompiled before it, and it would repeat the
+  compile lines beside `make lock` again.
+- Keeping the pin check as inline Python in the CLI's Makefile and copying it to the hub's: a second copy
+  of the same check, which is what this removes.
 
 ## The overlap check before a push decides by merge-tree's exit code, and counts only the conflicts the branch adds
 

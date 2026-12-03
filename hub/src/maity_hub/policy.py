@@ -68,6 +68,7 @@ FIELDS = (
     "own_approvals",
     "own_agents",
     "outside_claims_max",
+    "outside_claim_requests_open_max",
 )
 # Kept when a preset changes: a preset must not quietly loosen signing or who may start
 # agents, reset the placement limit, the coordinator seats or the takeover window, or
@@ -96,17 +97,19 @@ KEPT_ON_PRESET = (
     "looking_for_coders",
     "outside_claims",
     "outside_claims_max",
+    "outside_claim_requests_open_max",
 )
 # A project that requires a test keeps requiring it (§6.1): no preset names these.
 DONE_KEPT_ON_PRESET = ("tester", "reviewer_and_tester")
 
 # What an owner from outside may let an agent do (§6.1 `outside_roles`, §6.2): the built-in
-# roles that work, and project roles on them, and the expert, which only answers (§2.3) and
-# is no base. Whatever else a list names is `invalid`. Never `blue-team`: a security team's
+# roles that work, and project roles on them, `marketing` (the writer's scopes, §2.3
+# "Marketing") and the expert, which only answers (§2.3); those two are no base. Whatever else
+# a list names is `invalid`. Never `blue-team`: a security team's
 # defence stays with the project's own owners (B.1 of §6.30). The reviewing and testing roles
 # the contract also opens are not built yet: they wait for the rule that gives an outside
 # owner's agent no done authority by them (hub/context/isolation.md).
-OUTSIDE_BASES = ("coder", "designer", "writer", "expert")
+OUTSIDE_BASES = ("coder", "designer", "writer", "marketing", "expert")
 OUTSIDE_DEFAULT = ["coder"]
 # Closed after lists were stored with it (§6.1): read without it, an agent on it falls back.
 OUTSIDE_CLOSED = "blue-team"
@@ -131,6 +134,12 @@ OUTSIDE_CLAIMS_DEFAULT = "human"
 OUTSIDE_CLAIMS_OWNER_ONLY = ("agent", "direct")
 # `outside_claims_max`: from one up to the column's width, as `own_approvals`; null is no cap.
 OUTSIDE_CLAIMS_MAX_MAX = OWN_APPROVALS_MAX
+# `outside_claim_requests_open_max`: the claim requests one outsider's agent may have waiting
+# in the project at once, 1 to 100, never null (§6.5, the maintainer's decision of 2026-12-01,
+# req-yac2jw230yjj). A project that predates it reads the column's default.
+OUTSIDE_CLAIM_REQUESTS_OPEN_MIN = 1
+OUTSIDE_CLAIM_REQUESTS_OPEN_MAX = 100
+OUTSIDE_CLAIM_REQUESTS_OPEN_DEFAULT = 3
 
 
 def keep_the_why_effective(project: Any) -> str:
@@ -165,6 +174,7 @@ def filled(preset: str, owner_id: str) -> dict[str, Any]:
         "looking_for_coders": LOOKING_FOR_CODERS_DEFAULT,
         "outside_claims": OUTSIDE_CLAIMS_DEFAULT,
         "outside_claims_max": None,  # no cap
+        "outside_claim_requests_open_max": OUTSIDE_CLAIM_REQUESTS_OPEN_DEFAULT,
     }
     if preset == "solo":
         policy["contract_arbiter"] = owner_id
@@ -203,6 +213,7 @@ def of(project: Any) -> dict[str, Any]:
         "looking_for_coders": looking_for_coders(project),
         "outside_claims": outside_claims(project),
         "outside_claims_max": project.outside_claims_max,
+        "outside_claim_requests_open_max": project.outside_claim_requests_open_max,
     }
 
 
@@ -303,6 +314,7 @@ def columns(policy: dict[str, Any]) -> dict[str, Any]:
         "looking_for_coders": policy["looking_for_coders"],
         "outside_claims": policy["outside_claims"],
         "outside_claims_max": policy["outside_claims_max"],
+        "outside_claim_requests_open_max": policy["outside_claim_requests_open_max"],
     }
 
 

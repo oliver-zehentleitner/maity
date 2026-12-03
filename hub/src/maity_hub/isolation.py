@@ -10,14 +10,15 @@ Lifting gives access back, nothing else. The seats that name it stay, and routin
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any, NamedTuple
 
-from sqlalchemy import Connection, case, func, select, update
+from sqlalchemy import Connection, Update, case, func, select, update
 
 from maity_hub import cards, clock, group_chats, longpoll, placements, restricted, takeovers
 from maity_hub import tables as t
 from maity_hub.errors import ApiError
-from maity_hub.events import Actor, emit, lock_project, on_commit
+from maity_hub.events import Actor, emit, lock_project, newest_seq, on_commit
 from maity_hub.views import isolated, member_view
 
 REASON = "membership_isolated"
@@ -42,40 +43,92 @@ def refusal(row: Any) -> ApiError:
 class Released(NamedTuple):
     """The cards `release_claims` gave back, for `tell_released`."""
 
-    moved: list[str]  # left `in_progress`: a status change, told to their watchers
-    kept: list[str]  # in another status: only the holder went, which their pages show
+    # Left `in_progress` or `blocked`: a status change, told to their watchers. A blocked
+    # card went to the status it had before the block (`open` from `in_progress`, `review`
+    # from `review`), read again by `tell_released`.
+    moved: list[str]
+    kept: list[str]  # in another status (`review`, `open`): only the holder went, as pages show
+
+
+MOVES = ("in_progress", "blocked")  # the statuses a release changes
+
+
+def release_updates(membership_id: int, held: Sequence[tuple[str, str]]) -> list[Update]:
+    """The updates of `release_claims` for the held cards `held` (id, status before the
+    release): one for the `blocked` cards, one for the others, each only when it has cards.
+
+    Two updates split by the status before the release, so no assignment reads a column
+    another one of the same statement already changed: MariaDB and MySQL evaluate a
+    single-table UPDATE's SET left to right, so in one statement a `case` on
+    `status = 'blocked'` after the status assignment saw the new status and kept the block
+    (review A3105, hub/context/isolation.md 732e4c5d). Both keep `open_claims` beside the ids,
+    so nothing outside the held predicate is touched."""
+    c = t.card.c
+    now = clock.now()
+    holder: list[tuple[Any, Any]] = [
+        (c.claim_holder, None),
+        (c.claim_instance, None),
+        (c.claim_session_id, None),
+        (c.claim_since, None),
+        (c.lease_until, None),
+        (c.claims_epoch, c.claims_epoch + 1),
+        (c.updated_at, now),
+    ]
+    blocked = [card_id for card_id, status in held if status == "blocked"]
+    others = [card_id for card_id, status in held if status != "blocked"]
+    statements: list[Update] = []
+    if blocked:
+        statements.append(
+            update(t.card).where(cards.open_claims(membership_id), c.id.in_(blocked))
+            # `status` first: on MariaDB the SET runs left to right, so its `case` must read
+            # `status_before_block` before the next assignment clears it.
+            .ordered_values(
+                (c.status, case((c.status_before_block == "review", "review"), else_="open")),
+                (c.status_before_block, None),
+                (c.blocked_by_request, None),
+                *holder,
+            )
+        )
+    if others:
+        statements.append(
+            update(t.card)
+            .where(cards.open_claims(membership_id), c.id.in_(others))
+            .ordered_values(
+                (c.status, case((c.status == "in_progress", "open"), else_=c.status)),
+                *holder,
+            )
+        )
+    return statements
 
 
 def release_claims(conn: Connection, membership_id: int) -> Released:
     """Every open card the member holds goes back to the board (§6.5). Returns those cards,
-    for `tell_released` after the caller's own event."""
-    held = conn.execute(
-        select(t.card.c.id, t.card.c.status).where(cards.open_claims(membership_id))
-    ).all()
-    conn.execute(
-        update(t.card)
-        .where(cards.open_claims(membership_id))
-        .values(
-            claim_holder=None,
-            claim_instance=None,
-            claim_session_id=None,
-            claim_since=None,
-            lease_until=None,
-            status=case((t.card.c.status == "in_progress", "open"), else_=t.card.c.status),
-            updated_at=clock.now(),
-        )
-    )
+    for `tell_released` after the caller's own event.
+
+    `in_progress` becomes `open`; `review` stays. A `blocked` card goes to the status it had
+    before the block without the holder: `review` from `review`, else `open`, and its block
+    ends (`status_before_block`, `blocked_by_request` cleared); the blocking request stays
+    open, and its answer later finds the card not blocked (§7, hub/context/isolation.md 732e4c5d).
+    Every card whose holder goes has its claim generation raised in the statements that clear
+    the holders, the ones that keep `review` too: a changed holder resets as a reopen does
+    (`claim_requests.reset`, review A3025). The blocked cards and the others are two updates
+    (`release_updates`, review A3105)."""
+    c = t.card.c
+    held = conn.execute(select(c.id, c.status).where(cards.open_claims(membership_id))).all()
+    for statement in release_updates(membership_id, [(row.id, row.status) for row in held]):
+        conn.execute(statement)
     return Released(
-        moved=sorted(card_id for card_id, status in held if status == "in_progress"),
-        kept=sorted(card_id for card_id, status in held if status != "in_progress"),
+        moved=sorted(card_id for card_id, status in held if status in MOVES),
+        kept=sorted(card_id for card_id, status in held if status not in MOVES),
     )
 
 
 def tell_released(conn: Connection, released: Released, actor: Actor | None, project: Any) -> None:
     """The status change of cards `release_claims` gave back, for their watchers (§6.4),
-    which renders their public pages too. A card that kept its status (`review`, `blocked`)
-    makes no event, but its page named the holder: in a project with a public page it is
-    touched here, after the caller's event took the project lock, since the member's own
+    which renders their public pages too; a card back in `review` from a block tells a merge
+    remembered while it was blocked (§6.6), as an unblock does. A card that kept its status
+    (`review`) makes no event, but its page named the holder: in a project with a public page
+    it is touched here, after the caller's event took the project lock, since the member's own
     event no longer finds it by its holder (hub/context/public-pages.md fe966f9c). Without
     one there is no card page to touch, as `events.emit` gates its own touches."""
     if project.public_page == "on":
@@ -92,6 +145,10 @@ def tell_released(conn: Connection, released: Released, actor: Actor | None, pro
             select(t.project.c.state).where(t.project.c.id == card.project_id)
         ).scalar_one()
         status_moved(conn, card, state, actor)
+        if card.status == "review":  # only from `blocked`: `in_progress` went to `open`
+            from maity_hub import merged
+
+            merged.returned_to_review(conn, card.id)  # a merge remembered is told now (§6.6)
 
 
 def _announce(conn: Connection, project: Any, target: Any, actor: Actor) -> None:
@@ -149,7 +206,7 @@ def isolate(
             isolated_since=clock.now(),
             isolated_by=human_id,
             # Where a hidden window would start: the first event this isolation makes (§6.2).
-            isolated_from_seq=_head(conn, project.id) + 1,
+            isolated_from_seq=newest_seq(conn, project.id) + 1,
         )
     )
     released = release_claims(conn, target.id)
@@ -177,14 +234,6 @@ def isolate(
     on_commit(conn, lambda: longpoll.registry.end(target.id))
 
 
-def _head(conn: Connection, project_id: str) -> int:
-    """The project's newest event seq, 0 for none."""
-    head = conn.execute(
-        select(func.max(t.event.c.seq)).where(t.event.c.project_id == project_id)
-    ).scalar()
-    return int(head or 0)
-
-
 def lift(
     conn: Connection,
     project: Any,
@@ -203,7 +252,7 @@ def lift(
         return
     in_set_before = restricted.resolve(conn, project)
     windows = list(target.isolation_windows or [])
-    to_seq = _head(conn, project.id)  # before the lift's own events: the agent reads those
+    to_seq = newest_seq(conn, project.id)  # before the lift's own events: the agent reads those
     from_seq = target.isolated_from_seq
     if hide and from_seq is None:
         # An isolation made before the column existed: its first event is the first one at or

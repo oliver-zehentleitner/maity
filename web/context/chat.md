@@ -481,7 +481,7 @@ types and still does not give a phone its screen.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-j10w2hsm1h90 (the owner, 2026-11-03: the chat no longer ended at the window's bottom edge after the product line of #1290; the Chats list column too; "Sending…" to move beside the meat-proxy switch); card tsk-df4tcq83pnf6 (the maintainer, 2026-11-02: the chat input ran past the bottom of the screen and the page had to be scrolled; wanted the input inside the viewport on desktop and phone, light and dark); browser measurements at 1280 × 800, 390 × 844 and 375 × 667 in the PR; card tsk-zgs8yzjervkr (the maintainer on release a13, 2026-11-29, Android Firefox, two screenshots: with the keyboard open a blank band below the composer in full screen and below the product line in the page, about a third of what was seen); the band's top read from the code, not measured on a phone
+**Source:** card tsk-j10w2hsm1h90 (the owner, 2026-11-03: the chat no longer ended at the window's bottom edge after the product line of #1290; the Chats list column too; "Sending…" to move beside the meat-proxy switch); card tsk-df4tcq83pnf6 (the maintainer, 2026-11-02: the chat input ran past the bottom of the screen and the page had to be scrolled; wanted the input inside the viewport on desktop and phone, light and dark); browser measurements at 1280 × 800, 390 × 844 and 375 × 667 in the PR; card tsk-zgs8yzjervkr (the maintainer on release a13, 2026-11-29, Android Firefox, two screenshots: with the keyboard open a blank band below the composer in full screen and below the product line in the page, about a third of what was seen); the band's top read from the code, not measured on a phone; card tsk-jnc2x70t1s1d (the maintainer, 2026-11-12, Firefox on Android at 1080 × 2340 with the keyboard open: no Send under the field now and then, only Attach and the meat-proxy switch); the wrap read from the stylesheet, not measured on a phone; review A3072 (2026-12-01: a long word spilling from the row's status line and widening the switch, read from the stylesheet)
 **Revisit when:** the chat stops sizing itself with `--chat-h`, the product line moves out of the page's flow, or the viewport meta takes `interactive-widget` (then the layout viewport, not the visual one, is what a keyboard shrinks)
 **See:** chat.md#a-chats-composer-hides-for-reading-on-a-phone-and-grows-on-a-wide-screen-both-are-the-browsers-choice — 5af3970c-0f6a-42e7-a211-13ba27fbae5d — as of 2026-11-05
 
@@ -512,6 +512,19 @@ while its view is still drawn, is measured once it is there, a few tries at most
 its listeners; the holder a pane is drawn into on Chats is not measured at all, Chats measures the
 layout the pane moves into. While a message is sent, "Sending…" and a failure stand in the composer's
 row, after the meat-proxy switch and before Send, so no line appears below the row and nothing moves.
+On a phone that row does not wrap either (tsk-jnc2x70t1s1d): Send keeps its size at the row's end, and
+what stands between Attach and Send (the switch with Follow my profile, the status line) gives way and
+wraps inside itself. A wrapping row put Send, its last part, on a line of its own under the others as
+soon as they were wider than the phone (German at 412 px with Follow my profile or a status line); that
+line was the composer's last, under the keyboard, and the maintainer saw no Send now and then.
+Giving way needs both parts to break a word inside themselves (`overflow-wrap: anywhere` on the row's
+status line and on the switch): in one row the status line is a few dozen pixels wide, and a word
+wider than that (German, an error code, a URL) ran out of its box behind Send; the switch keeps its
+own failure, and a flex item is never narrower than its longest word, so a long one there pushed
+Send past the screen's edge (review A3072). `min-width: 0` on the switch was suggested as well and
+left out: once a word can break, its narrowest is its 40 px button or a word of Follow my profile,
+and below that floor the button would spill over the status line. Hiding the rest of a long message
+(an ellipsis, `overflow: hidden`) was not an option: the reason a send failed would be cut off.
 
 **Reason:** the earlier measure took the header's bottom and 16 px. It left out what stands between
 the header and the chat and everything below it, so the product line pushed the composer past the
@@ -528,6 +541,9 @@ without a phone. The e2e step (`page_over_keyboard`, `full_over_keyboard`) moves
 visual viewport in a desktop browser.
 
 **Rejected alternatives:**
+- On a phone, a row that wraps with Send moved first (`order`) or Follow my profile hidden: Send then
+  leads a row the designer put at its end, and Follow my profile is the only way back to the profile's
+  choice in that chat; a row that stays one row keeps both where they are.
 - A blank band filled by a bottom padding or a spacer the size of the keyboard: the band is the
   page ending too early, not room the keyboard needs, and a padding would count the keyboard a
   second time where the browser already shrinks the band.

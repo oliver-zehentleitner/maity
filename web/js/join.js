@@ -34,6 +34,35 @@ window.Maity = window.Maity || {};
   const EXPIRY_MS = 10000;
   const GRACE_MS = 60000;
 
+  // How an outsider's agent gets its cards, as GET …/contribution reads the project (§6.1 "What
+  // the project allows"; §6.5, "An outsider's claim"; tsk-k12x0rb6z70g, A2986 at #2316): under
+  // `looking_for_coders` `per_card` or `all` it claims an open card itself, and `outside_claims`
+  // says who confirms the claim (`human`, `agent` too) or that it takes the card at once
+  // (`direct`). Otherwise, and under `claim_policy: assign-only`, where no claim of its own takes
+  // a card (tsk-nn1v88dszy7r), a person gives it its cards. A value the hub adds later reads as
+  // the narrowest: `off`, `human` for who confirms, and assignment for a claim policy other than
+  // `self-claim`, `null` included; a hub that does not send `claim_policy` yet reads as before.
+  const OUTSIDER_HINTS = {
+    per_card: {
+      human: () => M.t("join.field.outsider_hint.per_card.human"),
+      agent: () => M.t("join.field.outsider_hint.per_card.agent"),
+      direct: () => M.t("join.field.outsider_hint.per_card.direct"),
+    },
+    all: {
+      human: () => M.t("join.field.outsider_hint.all.human"),
+      agent: () => M.t("join.field.outsider_hint.all.agent"),
+      direct: () => M.t("join.field.outsider_hint.all.direct"),
+    },
+  };
+  function outsiderHint(o) {
+    const which = Object.hasOwn(OUTSIDER_HINTS, o.lookingForCoders || "") ? OUTSIDER_HINTS[o.lookingForCoders] : null;
+    // Only a hub that sends no `claim_policy` at all reads as before; `null`, which no hub sends,
+    // reads as a value unknown here (A2992 at #2319).
+    const claims = o.claimPolicy === undefined || o.claimPolicy === "self-claim";
+    if (!which || !claims) return M.t("join.field.outsider_hint");
+    return (Object.hasOwn(which, o.outsideClaims || "") ? which[o.outsideClaims] : which.human)();
+  }
+
   // A member bringing their own agent (§3.1): M.trust.MEMBER_TRUSTS and
   // MEMBER_ROLES and nothing else; an admin assigns areas and capabilities
   // later, and the agent reports to them.
@@ -668,6 +697,8 @@ window.Maity = window.Maity || {};
         j.instruction ? h("div", { class: "join-instruction" },
           h("p", null, M.t("join.line.instruction")),
           h("blockquote", { class: "join-instruction-text" }, j.instruction)) : null,
+        // What the line needs, above it (§3.2); pipx only where the hub's line installs with it.
+        h("p", { class: "join-needs" }, /command -v pipx /.test(lines.posix) ? M.t("join.line.needs_pipx") : M.t("join.line.needs")),
         h("div", { class: "paste-row" }, line, copy),
         h("p", { class: "first-hint" }, M.t("join.line.hint")),
         h("div", { class: "actions" }, again, h("button", { type: "button", class: "primary", onclick: () => close(true) }, M.t("join.line.done")))));
@@ -1020,7 +1051,7 @@ window.Maity = window.Maity || {};
         stewardField,
         reportsField,
         memberReportsField,
-        outside ? h("p", { class: "hint field wide join-outside-hint" }, M.t("join.field.outsider_hint"))
+        outside ? h("p", { class: "hint field wide join-outside-hint" }, outsiderHint(outside))
           : own ? h("p", { class: "hint field wide" }, M.t("join.field.own_hint"))
           : h("div", { class: "field" }, h("label", { for: "join-areas" }, M.t("members.edit.areas")), areas,
             h("p", { class: "hint", id: "join-areas-hint" }, M.t("members.edit.areas.hint"))),

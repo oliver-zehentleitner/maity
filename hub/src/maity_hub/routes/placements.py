@@ -24,10 +24,10 @@ from sqlalchemy import ColumnElement, Connection, and_, select
 from maity_hub import (
     agent_owners,
     allowed_projects,
-    ceilings,
     events,
     handles,
     idempotency,
+    instances,
     moderation,
     namespace,
     outsiders,
@@ -403,23 +403,11 @@ def placement_reports(
 
 
 def _refuse_over_placements(conn: Connection, mine: Any, project: Any) -> None:
-    """`placement_quota` with the quota details (§6.31) when the project holds as many
-    active placements as `max_placements` in effect allows. The details name the project
-    by its current full name, never the alias the request came by (§6.25)."""
-    limit = ceilings.resolve(conn, "max_placements", project, project.max_placements)
-    count = pl.active_count(conn, project.id)
-    if count >= limit.limit:
-        raise ApiError(
-            409,
-            "placement_quota",
-            "the project's placements are at its limit",
-            ceilings.details(
-                limit,
-                count,
-                namespace.full_name(conn, project),
-                sees_ceiling=mine.kind == "human" and mine.may("project:admin"),
-            ),
-        )
+    """`placements.refuse_over_placements`, the ceiling's value shown to a human who holds
+    `project:admin`, the right that sets `max_placements` (§6.31)."""
+    pl.refuse_over_placements(
+        conn, project, sees_ceiling=mine.kind == "human" and mine.may("project:admin")
+    )
 
 
 # --- creating -------------------------------------------------------------------------------
@@ -495,9 +483,10 @@ def create_placement(
             credential_id = pl.carried_credential(conn, member_id, runner.id, clone)
             member = conn.execute(select(t.membership).where(t.membership.c.id == member_id)).one()
             # A carried-over credential is an instance already; anything else starts one.
-            pl.refuse_over_instances(
+            instances.refuse_over_instances(
                 conn,
                 member,
+                pl.instances_held(conn, member.id),
                 adding=0 if credential_id else 1,
                 caller_id=mine.principal_id if mine.kind == "human" else None,
             )
@@ -550,6 +539,8 @@ def _outsider_places(
     project = events.lock_project(conn, outsider.project.id)
     if not outsiders.joins_open(conn, project):  # again, as read under the lock
         raise not_found()
+    # A person the project's admins blocked places nothing, before the repository (§3.1).
+    outsiders.refuse_blocked(conn, project.id, human)
     if project.repository_public is not True:
         raise ApiError(
             403,
@@ -651,7 +642,13 @@ def _outsider_places(
     credential_id = None
     if existing is not None:
         credential_id = pl.carried_credential(conn, existing.id, runner.id, clone)
-        pl.refuse_over_instances(conn, existing, adding=0 if credential_id else 1, caller_id=human)
+        instances.refuse_over_instances(
+            conn,
+            existing,
+            pl.instances_held(conn, existing.id),
+            adding=0 if credential_id else 1,
+            caller_id=human,
+        )
     reservations = [(joins.OUTSIDER_JOINS_HOUR, human), (joins.OUTSIDER_JOINS_DAY, human)]
     if first:
         reservations.append((joins.OUTSIDER_FIRST_JOINS_DAY, arrival))

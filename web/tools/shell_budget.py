@@ -1,15 +1,18 @@
-"""The script and style files the dashboard shell loads stay within a committed budget.
+"""The script and style files the dashboard shell loads stay under a committed ceiling.
 
 Reads web/index.html: every <script src> and <link rel="stylesheet" href>, and every @import of
 a stylesheet it loads, followed. Counts the files, their bytes as stored, and their bytes
-gzipped (level 9, what a compressed answer is near), and fails when one of the three is over
-tools/shell-budget.json, or when the files are fewer: `files` is the count itself. Files a
-script loads later by a name it builds (another language's catalog, the fixtures, Keep the
-Why's views) are not counted: the shell does not name them.
+gzipped (level 9, what a compressed answer is near), and compares them with
+tools/shell-budget.json. `bytes` and `gzip_bytes` are ceilings with headroom: the check fails
+only above them, and every run prints the measured size, the ceiling and what is left, so
+growth shows in each CI log. `files` is the count itself: more files fail, and so do fewer.
+Files a script loads later by a name it builds (another language's catalog, the fixtures, Keep
+the Why's views) are not counted: the shell does not name them.
 
-A pull request that needs more raises the number in shell-budget.json, and one that drops a
-file lowers `files`, so the change is in its diff and its review (context/performance.md, item 15; web/context/stack.md). Python standard
-library only: python3 web/tools/shell_budget.py [--root DIR]
+A ceiling is raised only on purpose, in a commit of its own whose message says why; a pull
+request that adds or drops a file sets `files` in its own diff (context/performance.md, item
+15; web/context/stack.md). Python standard library only:
+python3 web/tools/shell_budget.py [--root DIR]
 """
 
 import gzip
@@ -22,6 +25,7 @@ from html.parser import HTMLParser
 WEB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 IMPORT = re.compile(r"""@import\s+(?:url\(\s*)?["']?([^"')\s;]+)""")
 KEYS = ("files", "bytes", "gzip_bytes")
+CEILINGS = ("bytes", "gzip_bytes")
 
 
 class _Shell(HTMLParser):
@@ -85,28 +89,63 @@ def measure(root):
     return {"files": len(files), "bytes": sizes, "gzip_bytes": packed}, outside, missing
 
 
+def _whole(value):
+    """A whole number of zero or more; JSON true is an int in Python, and is not one."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _share(part, ceiling):
+    """`part` as a percentage of the ceiling, for the log and the failure."""
+    return f"{100 * part / ceiling:.1f} % of the ceiling" if ceiling > 0 else "no ceiling to share"
+
+
 def check(root, budget_path):
     """The problems, empty when the shell is within its budget; and the measured numbers."""
     with open(budget_path, encoding="utf-8") as f:
         budget = json.load(f)
     measured, outside, missing = measure(root)
+    # Named from the dashboard's parent, so the real run says web/tools/shell-budget.json.
+    where = os.path.relpath(budget_path, os.path.dirname(os.path.abspath(root)))
     problems = [f"{ref}: not a file of the dashboard, so not measured" for ref in outside]
     problems += [f"{os.path.relpath(p, root)}: loaded by the shell, missing" for p in missing]
     for key in KEYS:
         value = budget.get(key)
-        if not isinstance(value, int) or isinstance(value, bool):
-            problems.append(f"{os.path.basename(budget_path)}: `{key}` is not a whole number")
-        elif key == "files" and measured[key] < budget[key]:
+        if not _whole(value):
+            problems.append(f"{os.path.basename(budget_path)}: `{key}` is not a whole number of zero or more")
+        elif key == "files" and measured[key] != value:
+            more = measured[key] > value
             problems.append(
-                f"{key}: {measured[key]} under the budget of {budget[key]}; lower it in "
-                f"{os.path.relpath(budget_path, root)} so the budget stays the count"
+                f"files: the shell loads {measured[key]} files, {where} says "
+                f"{value}. `files` is the count itself: "
+                + (
+                    "a new file in the shell is a deliberate act, so raise it in the same pull "
+                    "request and say why in its description"
+                    if more
+                    else "lower it in the pull request that drops the file"
+                )
             )
-        elif measured[key] > budget[key]:
+        elif key in CEILINGS and measured[key] > value:
+            over = measured[key] - value
             problems.append(
-                f"{key}: {measured[key]} over the budget of {budget[key]}; raise it in "
-                f"{os.path.relpath(budget_path, root)} if the pull request means to"
+                f"{key}: {measured[key]} is over the ceiling of {value} by {over} "
+                f"({_share(over, value)}). Make the shell smaller, or, if the growth is "
+                f"meant, raise `{key}` in {where} in a commit of its own whose message says why "
+                f"(about 10 % over the new size, as its `about` says)"
             )
     return problems, measured, budget
+
+
+def report(key, measured, ceiling):
+    """One line per key for the log: the measured size, the ceiling, and what is left."""
+    if not _whole(ceiling):
+        return f"shell {key}: {measured} (no valid ceiling)"
+    if key == "files":
+        return f"shell files: {measured} of {ceiling} (held exactly)"
+    left = ceiling - measured
+    share = _share(abs(left), ceiling)
+    if left >= 0:
+        return f"shell {key}: {measured} of a ceiling of {ceiling}, {left} ({share}) left"
+    return f"shell {key}: {measured} of a ceiling of {ceiling}, {-left} ({share}) over"
 
 
 def main(argv):
@@ -115,7 +154,7 @@ def main(argv):
         root = argv[argv.index("--root") + 1]
     problems, measured, budget = check(root, os.path.join(root, "tools", "shell-budget.json"))
     for key in KEYS:
-        print(f"shell {key}: {measured[key]} of {budget.get(key)}")
+        print(report(key, measured[key], budget.get(key)))
     for problem in problems:
         print(f"shell budget: {problem}")
     return 1 if problems else 0

@@ -14,7 +14,7 @@ import pytest
 from sqlalchemy import Engine, select, update
 from sqlalchemy.exc import OperationalError
 
-from maity_hub import clock, db, deps, read_limits
+from maity_hub import clock, db, deps, read_limits, wakeups
 from maity_hub import instance_settings as store
 from maity_hub import tables as t
 from maity_hub.auth import caller as auth_caller
@@ -406,6 +406,7 @@ def test_a_long_poll_counts_once_however_many_passes_it_makes(
     moment: Moment, agent: factory.Agent, client: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(events_route, "FALLBACK_SECONDS", 0.02)  # about 50 passes in 1 s
+    monkeypatch.setattr(wakeups, "SAFETY_SECONDS", 0.02)  # with a listener (PostgreSQL) too
     passes: list[str] = []
     began = time.monotonic()
     with listening(client.app.state.engine, lambda *a: passes.append(a[2])):
@@ -430,6 +431,7 @@ def test_a_maity_wait_loop_at_its_cadence_never_meets_the_limit(
     # every poll answers at once with events and is armed again a second later, at the
     # default, 1000.
     monkeypatch.setattr(events_route, "FALLBACK_SECONDS", 0.05)
+    monkeypatch.setattr(wakeups, "SAFETY_SECONDS", 0.05)  # with a listener (PostgreSQL) too
     client = make_client() if busy else make_client(max_reads_per_minute=LOW)
     sent = owner.post(
         f"{PROJECT}/events",

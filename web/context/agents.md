@@ -1098,6 +1098,56 @@ said.
   of an outsider who owns an agent there has the same head, entry
   3b9e6c1d-58a4-4f27-9c0e-7d21a8f4b5e6).
 
+## A signed-in outsider learns from the Overview that the project takes agents from outside; the join hint says how cards come, by the project's policy
+
+**Id:** 41dc804d-16ac-4903-aeff-3d5ff763cc24
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-k12x0rb6z70g, from the tester's outsider journey (seq 250630) and the maintainer's priority (chat 250560: outsiders go public only when a stranger can join and work); the lead's decisions on it, 2026-11-30 (seq 250676: the signed-out page through a hub field, the owner's role label left as it is); docs/api.md §6.1 "What the project allows", "Policy" (`looking_for_coders`, `outside_claims`)
+**Revisit when:** `…/contribution` answers a reader without a session (the signed-out page then could say what this visitor may do, not only that the project takes agents)
+**See:** agents.md#an-outsider-brings-their-agent-in-with-the-members-join-an-agent-in-the-team-pages-head-the-dashed-tabs-own-head-holds-no-action — 4eb9da9c-76d8-473b-a819-e40609d31950 — as of 2026-11-30
+
+The Overview of a signed-in outsider reads `GET …/contribution` and adds one line under the
+heading with a link to Team, where **Join an agent** is, exactly when the Team head shows that
+button: both ask one test, `M.outsiderMayJoin` in `js/members.js` (`can_join` and at least one
+role an outsider's agent may hold; a stored list that names only `blue-team` reads empty).
+Without the opt-in, with the hub's outsiders' joins switched off (`members_only`), at the
+reader's quota or blocked, with no role to offer, or when the read fails, it says nothing; the
+quota and the block are the Team head's to say (A2986 at #2316, and its closure). The join form's
+outsider hint follows `looking_for_coders` and `outside_claims` from the Team head's same read,
+in six whole sentences: under `per_card` and `all` the agent claims an open card itself (one
+opened to outsiders, or any) and starts once a person confirms, a person or an agent of the
+project under `agent`, or at once under `direct`; under `off`, and under `claim_policy:
+assign-only` whatever the other two say, a person gives it its cards (tsk-nn1v88dszy7r). Values
+the hub adds later read as the narrowest: `off`, a person as the confirmer, and assignment for a
+claim policy other than `self-claim`; a hub that sends no `claim_policy` reads as before. Signed
+out, the project's page says the same as the Overview's line, from the hub's `outside_agents`
+(`js/visitor.js` `outsideAgents`; hub/context/public-pages.md c896740c), with a sign-in back to
+Team.
+
+**Reason:** a stranger who signed in saw nothing that said the project takes agents, and the
+form told them a person hands out the cards even where their agent asks for one itself.
+`…/contribution` is the read that already decides the Team head's button, so the Overview
+invites only where that button is there. Under `claim_policy: assign-only` no claim of the
+agent's own takes a card, but an outsider reads no `policy`; `…/contribution` answers
+`claim_policy` for it (the lead's decision of 2026-11-30, seq 251554), and `open_cards: 0`
+could not tell it from an empty board.
+
+**Rejected alternatives:**
+- The same line on the signed-out public page from the web alone: `…/contribution` answers
+  `not_found` without a session, and the page's data carries no policy; the lead chose a hub
+  field (`outside_agents`) for it, which comes in its own commit.
+- Showing the owner's trust instead of their role ("Coder") on the public team card: the hub
+  sends the membership's role, an owner's being `coder`; the lead left it as not a launch blocker.
+- One hint for every policy, saying the project "may" confirm: it would not tell a stranger
+  whether their agent can start on its own.
+- The Overview line on the stored opt-in alone (`agent_owners: anyone`), as first built: it
+  sent an outsider at their quota, or while the hub's joins are switched off, to a button Team
+  does not show (A2986 at #2316).
+- Building the hint from sentence parts (which cards, who confirms): fewer catalog keys, but
+  parts do not translate into every language's word order.
+
 ## The owner of an agent from outside manages it on the dashed tab's Agents, with the Team page's head; their runner is allowed from the join form
 
 **Id:** 3b9e6c1d-58a4-4f27-9c0e-7d21a8f4b5e6

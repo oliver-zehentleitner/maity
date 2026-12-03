@@ -21,8 +21,8 @@ for a project in an organisation's namespace) and the agent profile owner's for
 never past it. The value in effect is the stored value, or the ceiling when that is lower; a
 ceiling lowered below a stored value ends nothing and only refuses new things. A placement's
 creation or proposal meets the same `max_instances` in effect as a join and the pickup do
-(`placements.refuse_over_instances` resolves it through `instances.max_instances_limit`), so
-the ceiling holds however an instance comes about.
+(one `instances.refuse_over_instances`, given the placement's count, resolves it through
+`instances.max_instances_limit`), so the ceiling holds however an instance comes about.
 
 Only who holds the right that sets a value reads the ceiling's `value` in the quota details
 and the overview (`project:admin` for the project's values, the agent's owner for

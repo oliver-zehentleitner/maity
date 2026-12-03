@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import time
 from dataclasses import replace
 from typing import Annotated, Any, Literal
@@ -47,9 +48,11 @@ from maity_hub.deps import AnyCaller, EventsCaller, engine_of, settings_of, wait
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
 from maity_hub.models import Strict, Written, markdown
 from maity_hub.namespace import ProjectRoute
+from maity_hub.scopes import OUTSIDE
 from maity_hub.views import event_views
 
 router = APIRouter(route_class=ProjectRoute)
+log = logging.getLogger(__name__)
 
 FALLBACK_SECONDS = 2.0
 PAGE_DEFAULT, PAGE_MAX = 50, 200
@@ -329,49 +332,98 @@ async def read_events(slug: str, request: Request, caller: EventsCaller) -> JSON
             cursor = rows[-1].seq if rows else max(examined, since)
             return event_views(conn, rows, mine), cursor
 
-    def quiet(since: int) -> bool:
+    def quiet(since: int, waiter: longpoll.Waiter) -> bool:
         """Whether a later pass of the wait may skip its read (tsk-x1rsd4r6htcv): no event of
-        the project past `since`, and the reader as the read would find it, an agent's row
+        the project past `since` but those the waiter skipped (its copy taken here, just
+        before the statement, at most `longpoll.SKIPPED_MAX`, each one an event this process
+        wrote that cannot concern it, `longpoll.could_concern`; one skipped after the copy is
+        in none, so the look sees it and the pass reads), and the reader as the read would
+        find it, an agent's row
         present and not isolated, a bridge's connection still carrying it. One statement
         (two with the bridge's check) where the read costs four for an agent or a bridge and
         two for a human, without `BEGIN IMMEDIATE` and the `long_poll` row. Under the project's lock
         `seq` follows commit order (`events.emit`), and the read reads only `seq > since`,
-        so it could only answer nothing. Anything else is not quiet and reads in full,
-        which ends the wait or delivers exactly as it does without this check."""
+        so it could only answer nothing that wakes. Anything else is not quiet and reads in
+        full, which ends the wait or delivers exactly as it does without this check."""
+        skipped, _ = waiter.skipped_now()
         with engine.begin() as conn:
             if carried and not _still_carried(conn, reader):
                 return False
-            head = (
-                select(func.max(t.event.c.seq))
-                .where(t.event.c.project_id == mine.project.id)
-                .scalar_subquery()
-            )
-            # In the same statement, so the look stays one: the caller's credential or
-            # session still holds (`gone`), not null where it does.
-            live = live_column()
-            if caller.kind == "agent":
-                found = conn.execute(
-                    select(t.membership, head.label("head"), live.label("live")).where(
-                        t.membership.c.id == mine.id
-                    )
-                ).first()
-                if found is None or not found.live or events.is_isolated(found):
-                    return False
-            else:
-                found = conn.execute(
-                    select(t.membership.c.active, head.label("head"), live.label("live")).where(
-                        t.membership.c.id == mine.id
-                    )
-                ).first()
-                if found is None or not found.live or found.active is not True:
-                    return False
-            top = found.head
-            return top is None or top <= since
+            top = look(conn, since, skipped)
+            if top is False or top is None or top <= since:
+                return top is not False
+            # The event the look found may have been skipped since the copy: committed, its
+            # notice not yet heard (on SQLite the look waits for that writer's lock). Asked
+            # once more with a fresh copy, one statement against a read's four.
+            again, _ = waiter.skipped_now()
+            if top not in again:
+                return False
+            top = look(conn, since, again)
+            return top is not False and (top is None or top <= since)
+
+    def look(conn: Connection, since: int, skipped: frozenset[int]) -> int | None | Literal[False]:
+        """`quiet`'s one statement: the project's highest `seq` past `since` but `skipped`, or
+        False where the reader's own checks fail."""
+        past = [t.event.c.project_id == mine.project.id, t.event.c.seq > since]
+        left_out = sorted(seq for seq in skipped if seq > since)
+        if left_out:
+            past.append(t.event.c.seq.not_in(left_out))
+        head = select(func.max(t.event.c.seq)).where(*past).scalar_subquery()
+        # In the same statement, so the look stays one: the caller's credential or
+        # session still holds (`gone`), not null where it does.
+        live = live_column()
+        if caller.kind == "agent":
+            found = conn.execute(
+                select(t.membership, head.label("head"), live.label("live")).where(
+                    t.membership.c.id == mine.id
+                )
+            ).first()
+            if found is None or not found.live or events.is_isolated(found):
+                return False
+        else:
+            found = conn.execute(
+                select(t.membership.c.active, head.label("head"), live.label("live")).where(
+                    t.membership.c.id == mine.id
+                )
+            ).first()
+            if found is None or not found.live or found.active is not True:
+                return False
+        top: int | None = found.head
+        return top
 
     if wait == 0:
         found = await run_in_threadpool(read, False, after)
         if found is None:
             return answer([], after, superseded=False)
+        return answer(*found, superseded=False)
+
+    async def final_read(since: int) -> JSONResponse:
+        """The read before an empty answer of a wait that skipped events (c6d62f26). Not for a
+        superseded or ended wait, which answer as at the top of the loop; the read checks the
+        reader as every read does. After it, the loop's order: a reader gone (None) answers
+        `since`, then a supersession during the read wins over rows and over a failure. A
+        read that fails while the process stops (any exception:
+        a closing pool raises no one class) answers `since`, which no pass went beyond, as
+        the pass without it did; at any other time the failure is the call's, as for every
+        other read of the wait."""
+        if waiter.superseded:
+            return answer([], after, superseded=True)
+        if waiter.ended:
+            return answer([], since, superseded=False)
+        try:
+            found = await run_in_threadpool(read, True, since)
+        except Exception:
+            if waiter.superseded:
+                return answer([], after, superseded=True)
+            if not longpoll.stopping.is_set():
+                raise
+            log.warning("a stopping wait's final read failed; its cursor stays", exc_info=True)
+            return answer([], since, superseded=False)
+        # In the loop's order after its read: a reader gone first, then a supersession.
+        if found is None:
+            return answer([], since, superseded=False)
+        if waiter.superseded:
+            return answer([], after, superseded=True)
         return answer(*found, superseded=False)
 
     key = caller.credential_id or f"session:{caller.human_session}"
@@ -384,6 +436,14 @@ async def read_events(slug: str, request: Request, caller: EventsCaller) -> JSON
         membership_id=reader.membership_id,
         bridge_id=reader.bridge.bridge_id if reader.bridge else None,
         bridge_membership_id=reader.bridge.membership_id if reader.bridge else None,
+        # Fixed for the wait: no trust or role, which may change while it waits (c6d62f26).
+        identity=longpoll.Identity(
+            # The membership row's id, a human's too: what `event_watcher` lists (§6.4).
+            membership_id=mine.id,
+            principal=mine.principal_id,
+            instance=mine.instance,
+            served=reader.agent_id if carried else None,
+        ),
     )
     closed = await wakeups.opened(
         engine,
@@ -407,10 +467,16 @@ async def read_events(slug: str, request: Request, caller: EventsCaller) -> JSON
             waiter.event.clear()  # an event after this read wakes the next pass
             # The first pass reads; a later one first looks whether anything moved, after the
             # clear above, so an event committed after the look still wakes the pause below.
-            if passes and await run_in_threadpool(quiet, since):
+            # The look leaves out the events the waiter skipped (`Waiter.skip`, copied in
+            # `quiet`); a saturated set reads in full instead.
+            looked = bool(passes) and not waiter.saturated_now()
+            if looked and await run_in_threadpool(quiet, since, waiter):
                 found = ([], since)
             else:
+                looked = False
                 found = await run_in_threadpool(read, True, since)
+                if found is not None:
+                    waiter.read_up_to(found[1])
             passes += 1
             if found is None:
                 return answer([], since, superseded=False)
@@ -423,9 +489,18 @@ async def read_events(slug: str, request: Request, caller: EventsCaller) -> JSON
             remaining = deadline - time.monotonic()
             if remaining <= 0 or longpoll.stopping.is_set():
                 # Also when the process stops: the client simply waits again (§8.3).
+                if looked and waiter.skipped_past(since):
+                    # The last pass was a look that left skipped events out: one read in full
+                    # first, so the items and the cursor are the ones a read on every wake
+                    # gives (§8.3), at the deadline as at the shutdown.
+                    return await final_read(since)
                 return answer([], cursor, superseded=False)
-            with contextlib.suppress(TimeoutError):  # the fallback re-read
-                await asyncio.wait_for(waiter.event.wait(), min(remaining, FALLBACK_SECONDS))
+            # The fallback re-read: the slow safety re-check while this process listens for
+            # the notices that wake the wait, else every `FALLBACK_SECONDS` (tsk-pekzwky49pa8).
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(
+                    waiter.event.wait(), min(remaining, wakeups.fallback(FALLBACK_SECONDS))
+                )
     finally:
         closed()
         longpoll.registry.leave(waiter)
@@ -793,9 +868,22 @@ def post_message(
         # each participant mentioned but the writer counts one ping (§8.6).
         inside = {group_chats.principal(s) for s in current if not s.waiting}  # §9.6
         mentioned = mentions.resolve(
-            conn, mine.project.id, body.body, "body", reader=mine, among=inside
+            conn, mine.project.id, body.body, "body", reader=mine, among=inside, groups=True
         )
-        mentions.charge(conn, mine.id, len([m for m in mentions.members(mentioned) if m != me]))
+        charged = set(mentions.members(mentioned))
+        if mentions.has_all(mentioned):
+            # `@all` reaches every participant but the writer, a waiting agent (§9.6) and an
+            # agent with trust `outside`, which takes part in no group chat (§2.3): one ping
+            # each, together with the names the text gives, the write charged whole (§8.6).
+            # Names resolve among the non-waiting participants only, so the union with the
+            # names is this one eligible set: an outside agent named beside `@all` is not
+            # charged either (§8.6 "Rate"; review A3104).
+            charged = {
+                group_chats.principal(s)
+                for s in current
+                if not s.waiting and not (s.agent_id and s.trust == OUTSIDE)
+            }
+        mentions.charge(conn, mine.id, len(charged - {me}))
         # An instance mention wakes the instance it comes down to, a successor when the one
         # named was replaced (§8.2, §8.6): `events.wakes` reads that token, not the written id.
         audience = list(

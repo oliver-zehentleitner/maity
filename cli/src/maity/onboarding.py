@@ -936,6 +936,17 @@ def is_admin(packet: dict[str, Any]) -> bool:
     return ms.get("trust") == "admin" and ms.get("role") != "proxy"
 
 
+# A member's `presence` as §5.3 computes it; anything else (an outsider reads members without
+# it) prints nothing rather than `None`.
+PRESENCES = ("online", "away", "offline", "paused")
+
+
+def _presence(member: dict[str, Any]) -> str:
+    """`, <presence>` for a value of §5.3, else nothing."""
+    value = member.get("presence")
+    return f", {value}" if value in PRESENCES else ""
+
+
 def _trust_role(member: dict[str, Any], text: str) -> str:
     """A member's trust and role (§2.3); `?` for one the hub left out."""
     return text.format(
@@ -1269,7 +1280,7 @@ def render(packet: Any, first: bool = False, board_empty: bool = False, full: bo
                 if isinstance(p.get("member_id"), str)
                 else inline(p.get("handle") or "?")
             )
-            + f" ({_trust_role(p, '{trust} {role}')}, {inline(p.get('presence'))}"
+            + f" ({_trust_role(p, '{trust} {role}')}{_presence(p)}"
             + _formerly(p)
             + ")"
             for p in peers

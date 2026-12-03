@@ -33,6 +33,30 @@ raised on the card, not replaced in one place. Translations carry no note saying
   `2 人`) is not a subject and stays. Japanese example: the table's `人間` stands for a human as opposed to
   an agent; the word replaced is the short `人`, by `メンバー`, `相手` (the other side), `全員` (everyone) or `外部` (outside).
 
+## Before review: a checklist
+
+The reviews of `es`, `fr`, `it` and `pt` found the same classes of error one language after another, and
+`make check` sees none of them. A translation goes through each line before it goes to review.
+
+- **Person where an agent can stand:** each word of the `human, person` and `user` rows names a real human,
+  as **Member, not person** above says. Check: search the catalog for the language's words of those rows and
+  read each hit against its English.
+- **Who can do what:** a text saying who can or may do something (an admin can, only the owner, members may)
+  names the same callers the hub lets through, no more and no fewer. Check: the route the view calls, its
+  `Scope:` line in `docs/api.md` and its `may("…")` check in `hub/src/maity_hub/routes/`.
+- **No time preposition before a date and time:** a placeholder filled by `M.fmt.dateTime` (`js/i18n.js`)
+  starts with the date, so no word for "at" (`um`, `à`, `alle`, `às`, `om`) stands before it; only one filled by
+  `M.fmt.time` takes it. Check: find where the view fills the placeholder and with which `M.fmt` function.
+- **One word per term:** a term reads as its row in the Words table and, where the table has none, as the
+  catalog on main already says it; a new key brings no second word for it. Check: `python3 tools/check.py
+  --family '*.security'` (in `web/`) lists a family's keys per language, to compare their words.
+- **Pronoun gender:** a pronoun for a member, an agent or a person assumes no gender (**No gender guess**); one
+  for a thing agrees with the noun it stands for in the language, not with English's "it". Check: read each
+  third-person pronoun against the word it stands for.
+- **ASCII in address examples:** an example address, handle or slug in a hint or placeholder
+  (`ada@example.net`, `@agent-b`) stays as English writes it, in plain ASCII, with no accented letter brought
+  in by a translated word. Check: compare each example with English's.
+
 ## How the reader is addressed
 
 | Language | Address |
@@ -115,6 +139,7 @@ raised on the card, not replaced in one place. Translations carry no note saying
 | lead | Lead | responsable | responsable | responsabile | responsável | lead | リード | 리드 | 负责人 |
 | arbiter (a position, whoever holds it) | Schiedsinstanz | arbitre | árbitro | arbitro | árbitro | arbiter | 調停者 | 중재자 | 仲裁者 |
 | subtask | Teilaufgabe | sous-tâche | subtarea | sottoattività | subtarefa | deeltaak | サブタスク | 하위 작업 | 子任务 |
+| milestone | Meilenstein | jalon | hito | milestone | marco | mijlpaal | マイルストーン | 마일스톤 | 里程碑 |
 | Keep the Why, Meat Proxy, harness, resume | unchanged | unchanged | unchanged | unchanged | unchanged | unchanged | unchanged | unchanged | unchanged |
 
 `resume` stays as it is where it names the command or the agent's step; as an ordinary verb ("when they resume") it is translated.

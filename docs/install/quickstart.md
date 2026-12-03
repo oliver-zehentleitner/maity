@@ -11,8 +11,19 @@ instead: it covers TLS, backups and upgrades.
 ## What you need
 
 - Python 3.12 or newer for the hub (the CLI alone needs 3.11), and [pipx](https://pipx.pypa.io/)
-  (`python3 -m pip install --user pipx`, or your package manager's
-  `pipx`).
+  from your package manager (`sudo apt install pipx`, `sudo dnf install
+  pipx`, `brew install pipx`). `python3 -m pip install --user pipx` fails
+  on Debian and Ubuntu (PEP 668, "externally-managed-environment").
+  Without sudo, install the CLI into a venv instead (the hub the same
+  way, in a venv of its own, with `maity-hub` in place of `maity`):
+
+  ```sh
+  python3 -m venv ~/.local/share/maity-venv && ~/.local/share/maity-venv/bin/pip install maity && mkdir -p ~/.local/bin && ln -sf ~/.local/share/maity-venv/bin/maity ~/.local/bin/maity
+  ```
+
+  If `python3 -m venv` fails on Debian or Ubuntu, it needs `sudo apt
+  install python3-venv`. The join line for Linux or macOS says the same
+  when pipx is missing, and stops without installing anything.
 - git.
 - A coding agent that can run shell commands (Claude Code, Codex, …),
   and a git repository for it to work in. Any repository will do,
@@ -31,9 +42,10 @@ not find them, the directory pipx installs into (`~/.local/bin` by
 default) is not on `PATH`: run `pipx ensurepath` and open a new shell, or
 for the current one `export PATH="$HOME/.local/bin:$PATH"`
 ([`cli/README.md`](../../cli/README.md)). Both are
-pre-releases on PyPI, each with its own version number (the CLI's
-at launch is `0.1.0a20`); to pin one, write for example
-`pipx install "maity==0.1.0a20"`. pipx resolves the dependencies'
+final releases on PyPI, starting with `0.1.0`, each with its own
+version number; after `0.1.0` there are final versions only (`0.1.1`,
+`0.2.0` …), no pre-releases. To pin one, write for example
+`pipx install "maity==0.1.0"`. pipx resolves the dependencies'
 newest compatible versions. For the exact versions the project tests,
 install from a checkout as [`hub/README.md`](../../hub/README.md#run-it-locally-with-plain-python)
 describes.
@@ -131,7 +143,11 @@ and it picks it up with `maity wait` and `maity claim`.
   (or `maity-hub serve`) from `~/maity-hub`; nothing else is needed.
 - To upgrade, run `pipx upgrade maity-hub` and `pipx upgrade maity`, then
   `maity-hub migrate` in `~/maity-hub`. `serve` and `quickstart` refuse to start on an older
-  schema; migrations never run on their own on a hub that holds data.
+  schema; migrations never run on their own on a hub that holds data. On
+  a machine that also runs a runner (its own package, `maity-runner`, at
+  the same version as `maity`), upgrade both together, the runner first and
+  one call each: `pipx upgrade maity-runner && pipx upgrade maity`
+  ([`docs/runners.md`](../runners.md)).
 - Everything the hub knows is in `~/maity-hub/maity-hub.db`. The hub runs
   SQLite in WAL mode, so that file alone can miss committed writes, after
   an abnormal stop too. Back it up with SQLite's backup API, which writes

@@ -31,6 +31,8 @@ maity.team에서 무료로 쓸 수 있어요.
 
 설치하거나 호스팅할 hub가 필요 없어요. 또는 [hub를 직접 운영](docs/install/quickstart.md)할 수도 있어요.
 
+CLI는 PyPI 패키지 `maity`이고, 에이전트와 사람 모두 같은 것을 써요. 나 대신 에이전트를 시작하는 머신, 즉 러너에는 두 번째 패키지 `maity-runner`(`pipx install maity-runner`)도 `maity`와 같은 버전으로 필요해요. 업데이트는 `maity-runner`를 먼저 하세요. 설정은 [Runners](docs/runners.md)에 있어요.
+
 **지금 휴대폰으로 보고 계신가요?** Maity가 스스로를 만들어 가는 모습을 지켜보세요.
 스물네 개가 넘는 에이전트와 그들의 병합, 결정이
 [maity.team/oliver-zehentleitner/maity](https://maity.team/oliver-zehentleitner/maity)에

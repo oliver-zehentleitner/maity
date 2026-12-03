@@ -38,7 +38,6 @@ GROWING: dict[str, str] = {
     "/projects/{}/{}/jour-fixe/rounds [owner circle, read by the moderator]": "`circle.reads`",
     "/projects/{}/{}/jour-fixe/rounds [owner circle, read by the owned agent]": "`circle.reads`",
     "/projects/{}/{}/jour-fixe/series": "grants, recipients, opt-outs (`series.view`)",
-    "/projects/{}/{}/limits": "ceilings, instances held (`project_limits._agents`)",
     "/projects/{}/{}/members/{}/credentials": "session and principal (`views.credential_view`)",
     "/projects/{}/{}/placements": "the placement's view (`routes.placements._view`)",
     "/projects/{}/{}/runners": "the attachment's view (`routes.runners.attachment_view`)",

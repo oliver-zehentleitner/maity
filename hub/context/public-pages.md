@@ -98,7 +98,8 @@ moment, and every touched target is queued in the transaction's `events.scratch`
 answer arrives. A write that rolls back renders nothing, and its deletions roll back with it. A `touch` from a
 plain `engine.begin()` (no `on_commit` there) renders in that transaction as before. `refresh` treats a render of
 one target that takes longer than `MAITY_PUBLIC_PAGES_RENDER_SECONDS` (default 2) as a failed one: logged, the
-pages deleted. A starting process takes up no further target after `MAITY_PUBLIC_PAGES_STARTUP_SECONDS` (default
+pages deleted (refined by 5fef8a4f-da8e-478a-9161-fd057d5dbf09: an overlong render is logged and stored like
+any other; only a failed one is deleted). A starting process takes up no further target after `MAITY_PUBLIC_PAGES_STARTUP_SECONDS` (default
 30), and the pages of the targets not reached by then are deleted. The check comes before a target's transaction
 and lock, so a target taken up before the budget ends is rendered all the same: it may first wait for its lock
 while another process renders it, and a running render cannot be interrupted from another thread; the render
@@ -135,6 +136,48 @@ removal; only the render, which shows the state after the change, moves after th
   the missing rows already say).
 - Deleting without the per-target lock and accepting the window: on PostgreSQL a render already running when
   a removal commits wrote the removed content back until the removal's own render ended.
+
+## A render over its time limit is logged and stored like any other; only a failed render is deleted
+
+**Id:** 5fef8a4f-da8e-478a-9161-fd057d5dbf09
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-5xbagm60s4ds (CI flake on #2315: a project render on PostgreSQL took 2.1 s, its page was deleted and the request got the app shell); the plan on that card and the lead's go (2026-12-01: the limit raised only in the test settings, the contract sentence in the same change); the review of #2326 that found removals seen only at render time, and the lead's choice of storing the slow render (2026-12-01); `docs/api.md` §16.9; `public_pages.refresh`
+**See:** public-pages.md#a-touched-page-is-taken-off-in-the-writers-transaction-and-rendered-after-its-commit-one-render-has-a-time-limit-and-a-start-takes-up-no-target-after-its-budget — deafb243-f385-4108-8de4-81fc8f9a7872 — as of 2026-12-01
+**Revisit when:** the render limit has to bound something a page shows (a render that could return part of its pages, or one that runs outside the target's lock), or slow renders need to be seen elsewhere than in the log
+
+This refines deafb243's render limit. `refresh` still judges a render against `MAITY_PUBLIC_PAGES_RENDER_SECONDS`
+(default 2, unchanged), but a render over it no longer counts as a failed one: it is logged as a WARNING ("…
+over the limit of 2 s; stored") and its pages are written as any render's are, a page it no longer makes
+deleted, a row of an earlier `FORMAT` replaced. That holds at a start (`fresh`) as well, and for a target with no
+stored page. A render that raises is still deleted until a later render succeeds. `touch` is unchanged: its
+plain `engine.begin()` branch renders in place, without deleting first.
+
+**Reason:** the render returns every page or raises, so a slow render's output is complete; it read the current
+state under the target's lock (a removal waiting on that lock deletes after it, as after a fast render); and the
+limit exists for the interpreter lock and the locks a render holds (deafb243), a cost that is spent once the
+render has ended. Deleting or keeping frees nothing then. Deleting serves the app shell until the next touch,
+snapshot or worker pass, up to six hours for a quiet project, which #2315's flake showed. At a start the slow
+render is this version's render of the state now, so storing it serves nothing from an earlier state; whether a
+slow start render should rather keep deleting was left to the lead to overrule.
+
+**Rejected alternatives:**
+- Keeping the last page stored within the limit (this entry's first form, in the same pull request): unsafe,
+  because some removals are found only by the render and no writer touches with `removal=True` for them: a Why
+  export withdrawn or a later read with fewer attention items or family members (`why_data`), a harness replaced
+  or cleared (`me_session`, `removal=False`), and what ages out by the clock (the Board's closed window, the
+  ticker's seven days, who is online, the 30-day statistics). The kept page went on showing them.
+- Targeted fixes beside keeping (an unreadable Why treated as a takedown, the harness touched with
+  `removal=True`): they miss the fewer-items case and everything that ages by the clock, and under `interval` a
+  harness change would render at once each time.
+- Deleting on a timeout as before: safe, but a slow runner or a busy moment takes the public page off and a
+  visitor gets the app shell, the problem the card was opened for.
+- Keeping only when nothing was withdrawn and no removal-like change happened: a render cannot tell; it takes a
+  flag set by each renderer or a diff against the stored data per view, and any source nobody flags is kept, so
+  the rule fails open.
+- Raising the limit itself: a real slowdown in production would no longer be logged; the limit is raised only in the test settings
+  (`hub/tests/conftest.py`), and its behaviour is tested on a clock of its own.
 
 ## A test that deletes stored pages keeps the pages worker from running
 
@@ -636,9 +679,9 @@ session, who still reads only `GET /public/pages/{path}`.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's decision of 2026-11-14 (tsk-yr3ckca01b9q, "public is public", `docs/api.md` §2.3); the lead's rulings of 2026-11-19 and 2026-11-20 (tsk-kqn8zhptf06k, #2001); split out of eb7fd1c7 on the card tsk-jk2psmarajjb; the owner's answer on req-adh287znbx64 (2026-11-21, o1: the stricter condition with the shared max_age window); the lead's decision, seq 186180, 2026-11-21 (the Why only where the instance's token serves the project)
+**Source:** the maintainer's decision of 2026-11-14 (tsk-yr3ckca01b9q, "public is public", `docs/api.md` §2.3); the lead's rulings of 2026-11-19 and 2026-11-20 (tsk-kqn8zhptf06k, #2001); split out of eb7fd1c7 on the card tsk-jk2psmarajjb; the owner's answer on req-adh287znbx64 (2026-11-21, o1: the stricter condition with the shared max_age window); the lead's decision, seq 186180, 2026-11-21 (the Why only where the instance's token serves the project); the maintainer's and the lead's go of 2026-12-02 (the asks of an outsider's agent reach them as personal requests, never through a project request route; card tsk-rgx0h4k2gzjx)
 **See:** public-pages.md#visitors-read-the-app-from-one-route-over-stored-rows-and-the-member-routes-stay-closed — eb7fd1c7-d4f1-478f-b77f-bb6878cd515a — as of 2026-11-21
-**Revisit when:** an outsider needs a project read outside `access.OUTSIDE_READS`, or the public page shows a member or project field the allow-lists do not name
+**Revisit when:** an outsider needs a project read outside `access.OUTSIDE_READS`, the public page shows a member or project field the allow-lists do not name, or an outsider is to read or answer any request of the project but their own agent's asks
 
 A signed-in human without an active membership reads a public project through the member routes (`docs/api.md`
 §2.3). The risk eb7fd1c7 names for a visitor caller in those routes (a field added later becomes public) is met
@@ -791,10 +834,17 @@ for the outsider by closing every list instead of filtering it (tsk-kqn8zhptf06k
   redaction's tombstone without its reason; no read of a card carries a restricted text; the outsider has no
   hidden window of its own. Reading a public project never makes the outsider a colleague for `links_visible`.
   `GET /bootstrap` stays with members.
+- No request route is on the list, also since an outsider's agent asks them (2026-12-02, card tsk-rgx0h4k2gzjx,
+  `docs/api.md` §7 "An outside asker"): those asks are personal requests, which the outsider reads and answers in
+  their personal inbox (`GET /requests`, `GET /requests/{id}`, `POST /requests/{id}/answer`, account routes that
+  need no membership), and the dashed tab's Inbox reads that list for the project alone (web/context/inbox.md).
+  `GET …/requests` and `GET …/requests/{id}` still answer them `not_found`.
 
 Rejected: filtering the member routes by a denylist for the outsider (the risk above, route by route); reusing the
 public page's stored `data` for the outsider (a visitor's projection of a few views, partly rendered on a timer,
-without the card history and the member and card fields the contract opens to an outsider).
+without the card history and the member and card fields the contract opens to an outsider); opening the project's
+request routes to an outsider for their agent's asks (2026-12-02): the list and the read by id would need a filter
+of their own for them, the route-by-route risk again, where the personal inbox already shows exactly their own.
 
 ## A visitor on the way to a public page never ends at the login
 
@@ -1044,6 +1094,25 @@ reloads to see more, and the hub's cost is one render per project per interval, 
 `data.online.as_of` changes with every render and is stored with it, while the HTML, its ETag and the sitemap's date
 change only with what the page shows.
 
+Because that render repeats for every public project on the timer, its reads are per page, not per item (card
+tsk-8bckx5n50193, audit round 6; the prod load test of 2026-12-03 found the nodes' CPU the limit). The holds on all
+the members' and agent owners' profiles are one read (`public_people.held_profiles`, `in_standing` for the account
+columns); the agents' public projects one read and `served_of` once (`public_agents.memberships_of`); their latest
+sessions one read (`latest_sessions`); the cards of every ticker event scanned one read plus one of their holds
+(`public_snapshot._Cards`), the decision's current title taken from those rows; and who is online is judged on the
+membership rows `members` read (`Person.row`), not read again. The person page's agents use the same helpers. On
+SQLite, one project page with 3 members, agents and ticker items of each kind took 59 statements and with 12 took 136;
+batched, 41 for both. A person page with 3 and with 12 agents took 37 and 118; batched, 15. The pages are byte for
+byte what the per-item reads rendered: `tests/test_public_render_cost.py` pins their digests, taken at 046a4d3b,
+and fails on the per-item form for the counts. `latest_sessions` is the hub's first window function
+(`row_number() OVER (PARTITION BY agent …)`, on SQLite 3.25+, PostgreSQL and MariaDB 10.2+): reading every
+session of every agent and keeping the newest in Python grows with the agents' history, and a query per agent was
+the cost being removed. Across `chunks.CHUNK` batches of memberships the newer of two firsts wins in Python, by
+(`started_at`, id), which only differs from the database's order on equal start times. `public_people.served` and
+`latest_session` for one stay as single reads: the people route and several tests fake `moderation.hold`, and
+`served_of` is `served` for many by the same columns. Reusing the membership rows means who is online is as of the
+members read, a moment earlier in the same render, which the shared read already decides for who is named.
+
 **Rejected:**
 - A live connection for visitors (a stream or polling the ticker): its load grows with every open tab, and it waits
   for a load test.
@@ -1134,8 +1203,9 @@ the principal held in the project (`public_cards.naming`: claim holder, note aut
 editor is in JSON, so the project's few edited notes are matched in Python, as for a person's cards).
 `events.emit` hands that list to `public_pages.touch` as `others`, read only when pages are rendered at all.
 A removal and an isolation give the member's cards back (`isolation.release_claims`) before their event, so
-the holder is no longer there to be found: a card that left `in_progress` is rendered by its own status event,
-and one that kept its status (`review`, `blocked`, `open`) is touched by `isolation.tell_released` after the
+the holder is no longer there to be found: a card that left `in_progress` or `blocked` (back to its status
+before the block, isolation.md, tsk-swb2jdknx6ev) is rendered by its own status event, and one that kept its
+status (`review`, `open`) is touched by `isolation.tell_released` after the
 member's event, under the project lock that event took (a review found the gap on #1700; a test holds both).
 Every page that named the member is still taken off in the writer's transaction and rendered after its commit;
 every other card page is left as it is, since it shows nothing of the member. A test holds the statement
@@ -1725,8 +1795,9 @@ isolated agent is in neither. `render_project` reads the members once and hands 
 counts and whose pictures and presence are looked up cannot come from two membership reads.
 The shared read is a shared membership selection, not a snapshot of the page: the roles
 (`team_details`), the profile order, the pictures, the online state and the statistics are
-later reads, each as the database has it when it runs (`public_snapshot.online` reads the
-memberships again by the shared ids).
+later reads, each as the database has it when it runs. `public_snapshot.online` read the
+memberships again by the shared ids until tsk-8bckx5n50193; it judges the rows of the shared
+read since (the snapshot entry, 65c0167c).
 
 The order read does not filter the memberships again. Under READ COMMITTED (and on MariaDB,
 where the render's `xact_lock` is no lock) a member can leave, or an agent be isolated,
@@ -1821,7 +1892,7 @@ be cached publicly and stays a plain public read; what differs per reader is alr
 
 **Id:** 6f980a4a-0765-447a-8e8f-9fc911126903
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** card tsk-mtyyaqj39c22 (point 12 of its remainder: the rule of which cards are public spelled in several places); the lead's go of 2026-11-27 for the smallest part of it, with snapshot batching kept out; `public_cards.shown`, `shown_clause`, `public_project_views.board_rows`, `tests/test_public_board_rule.py`
 **See:** public-pages.md#who-a-public-page-names-lives-in-one-module-team-is-the-shown-members-of-that-read — cc4685d4-6489-4858-bd5e-cb0f490e853f — as of 2026-11-27
@@ -2014,3 +2085,35 @@ whether the owner has a page; the address `/{handle}` is the one place a person'
 contract's keys are tested one by one) and every toggle of a person's profile or an organisation's page would have
 to render the owner's projects' pages again, which no `dependents` hook does today. Cost of the choice: an owner
 with no public page is a link to a page that is not found (the dashboard's "not found" with sign-in one link away).
+
+## A project's page says when it takes agents from outside, by the outsiders' join predicate, rendered on the opt-in's change
+
+**Id:** c896740c-4b81-48a4-bd3e-38ae53ad2797
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-nn1v88dszy7r, the follow-up of tsk-k12x0rb6z70g (the tester's outsider journey: a stranger signed out learns nothing of whether they can bring an agent); the lead's decisions of 2026-11-30 (seq 250676: a hub field, not the web alone; seq 251554: the field on `outsiders.joins_open` rather than the stored `agent_owners` alone, and `claim_policy` on `…/contribution`, no other policy field); docs/api.md §16.9 (`project` data), §6.1 "What the project allows"; `public_projects.render_project`, `public_design.outside_agents`, `web/js/visitor.js` `outsideAgents`; hub/tests/test_public_page_data.py, hub/tests/test_outside_claims_shape.py
+**Revisit when:** the outsider's own quota or block becomes something a page could say without a session, or `joins_open` gains a condition a page cannot follow by rendering (one that changes without a write the hub sees)
+**See:** joins.md#an-outsiders-join-sits-behind-one-switch-and-one-predicate-and-its-card-behind-one-refusal — 0bd49a9b-ee36-4f41-9c5b-d050bb136341 — as of 2026-12-01
+
+A project's page `data` carries `outside_agents`, `outsiders.joins_open(project)`: the stored opt-in
+`policy.agent_owners: anyone` while the hub takes outsiders' joins (`JOINS_ON`) and the page is served. The
+stored page and its copy in the dashboard show one line and a sign-in that comes back to the Team page, where
+Join an agent is, only while it is `true`. A `PATCH` that changes `agent_owners` touches the page at once
+(`routes.projects`, `opt_in_changed`), the project's own page alone (`dependents=False`): no card, view or
+person's page shows the field, so none of them is taken off and rendered again for it (A2992 at #2319); a change
+of another page input in the same call keeps the full touch. `FORMAT` is 5, so a page stored before the field is
+rendered again.
+`GET …/contribution` answers `claim_policy` as stored, the one more policy field an outsider reads.
+
+**Reason:** the stranger reads the page signed out, where `…/contribution` answers `not_found`; the page is the
+only place that can tell them. `joins_open` is the one answer to "may an outsider bring an agent into this project
+now" (joins.md 0bd49a9b): the stored `agent_owners` alone would invite while the switch is off. The page says
+only whether the project takes agents, not whether this visitor may (a quota, a block), which needs a session.
+
+**Rejected alternatives:**
+- The line from the web alone, signed out: the page's data had no policy, and `…/contribution` needs a session.
+- `outside_agents` on the stored `agent_owners` alone: it would invite while the hub's joins are switched off.
+- `looking_for_coders` answering `off` under `assign-only`, instead of `claim_policy`: an existing field would
+  change its meaning (the lead's decision).
+- Leaving `FORMAT` at 4: a project that opted in before would show no line until some other change rendered it.

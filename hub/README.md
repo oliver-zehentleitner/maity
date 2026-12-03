@@ -272,7 +272,7 @@ All settings come from the environment.
 | `MAITY_HSTS_MAX_AGE` | `31536000` | `Strict-Transport-Security: max-age=<seconds>` on every answer that went out over TLS (as decided by `MAITY_TRUSTED_PROXIES`), 0 to 63072000; `0` sends none. A plain-HTTP answer never carries it, so a hub at home over `http://` is unaffected. No `includeSubDomains`. (`docs/api.md` §1.1, §2.5) |
 | `MAITY_FORGE_GITHUB_TOKEN` | unset | The read-only GitHub token of the forge probe: fine-grained, with read access to Contents, Pull requests, Checks and Commit statuses of the repositories the hub probes (without Checks or Commit statuses, `checks` reads `unknown`; a repository the token cannot see is `probe_unavailable`, never a missing pull request). It is sent only to `api.github.com`, never logged or returned. Without it no release is ever ready. It reads only for projects in `MAITY_FORGE_INSTANCE_NAMESPACES`. |
 | `MAITY_FORGE_INSTANCE_NAMESPACES` | empty | The operator's own namespaces, comma separated (a human's handle or an organisation's, compared in lower case): the only projects the token above reads for, and there only public repositories (`docs/api.md` §11.4). Empty: it serves no project; every other project is read through its namespace owner's GitHub App installation or token. A listed name nobody has is held for the operator (registration, `POST /orgs` and renames answer `reserved`; `maity-hub owner create` may take it), and the hub warns at start about such a name and about a listed former name. |
-| `MAITY_FORGE_GITHUB_APP_ID`, `MAITY_FORGE_GITHUB_APP_SLUG` | unset | The GitHub App of the instance (`docs/api.md` §11.4): its id and its URL name, for the installation link. All five `MAITY_FORGE_GITHUB_APP_*` or none; a partial set stops the hub. |
+| `MAITY_FORGE_GITHUB_APP_ID`, `MAITY_FORGE_GITHUB_APP_SLUG` | unset | The GitHub App of the instance (`docs/api.md` §11.4): its id and its URL name, for the installation link. All five `MAITY_FORGE_GITHUB_APP_*` or none; a partial set stops the hub. The slug is the name alone (lower-case letters, digits and `-`, not the App's URL); anything else stops the hub. |
 | `MAITY_FORGE_GITHUB_APP_PRIVATE_KEY` | unset | The App's private key (PEM), from a Secret; never logged, never in an answer. |
 | `MAITY_FORGE_GITHUB_APP_CLIENT_ID`, `MAITY_FORGE_GITHUB_APP_CLIENT_SECRET` | unset | The App's OAuth client, used once per link to confirm who installed it; the secret from a Secret. |
 | `MAITY_SMTP_HOST`, `MAITY_SMTP_PORT` | unset; port 587, 465 or 25 by `MAITY_SMTP_TLS` | The one SMTP server the hub sends through (`docs/api.md` §16.2). Every mail setting but `MAITY_MAIL_SIGNING_KEY`, `MAITY_SMTP_CA_FILE` and `MAITY_SMTP_ALLOW_PLAINTEXT`, which come from the environment only, may instead be set by the instance admin in the dashboard; a value set here wins and cannot be changed there. |
@@ -289,6 +289,8 @@ All settings come from the environment.
 | `MAITY_WEB_DIR` | `web/` beside `hub/` in a checkout; the dashboard the package carries (`maity_hub/web`) when installed | The static dashboard. Set and empty: no dashboard, the API is served alone. Set to a path: it must be a directory, or the hub does not start. Unset: the default, and if that directory is missing the API is served alone. Dotfiles, paths under `/api`, and web/'s `fixtures/` and `tools/` are never served from it. |
 
 Moving a volume's files into the bucket: `maity-hub attachments copy-to-s3` copies every file under `MAITY_ATTACHMENT_DIR` into the bucket of the `s3` settings, under the same key, and skips an object the bucket already holds with the same SHA-256; an object the hub wrote with other bytes is reported, not overwritten (exit 1), and a file whose attachment is deleted or has no row is not copied. With `--apply` it then removes from the bucket what was deleted since an earlier run (a deleted attachment's object at once, an object no row names once it is 30 minutes old), and leaves alone the objects of a project the database does not know. Without `--apply` it only counts, the removals too, and it never changes the files. There is no copy back: after the switch, new uploads are only in the bucket. Run it with `MAITY_ATTACHMENT_STORE=s3` before switching the store, and once more after (`deploy/helm/maity-hub/README.md`, *Moving attachments to S3*). With the bucket's versioning on, a deletion is final only once a lifecycle rule expires the noncurrent versions.
+
+On Linux, `maity-hub serve` (and `quickstart`) marks its serving processes not dumpable (the supervisor and each of several `MAITY_WORKERS`), which narrows what other processes running as the hub's user can read of them. Keep Yama's `kernel.yama.ptrace_scope` at its default of 1 or higher. The hub then writes no core dump, and a debugger or profiler (`gdb`, `py-spy`) attached as the hub's user is refused: attach as root (or with `CAP_SYS_PTRACE`) instead. This is intended, and there is no setting that switches it off. To debug a running hub, run the tool as root on the host (`sudo py-spy dump --pid <pid>`), or in Kubernetes from an ephemeral container that shares the hub container's processes and runs as root with `SYS_PTRACE`, e.g. `kubectl debug -it <pod> --target=hub --profile=sysadmin --image=<an image with py-spy or gdb>` (a namespace that enforces the restricted Pod Security Standard refuses that container; the hub's own container stays non-root without capabilities). Where a seccomp profile refuses `prctl`, the hub logs a warning and serves without the flag. Once a serving process has read its settings, it removes the secret ones (those `GET /api/v1/admin/instance` shows only as set or not set) from its own environment, so no process it starts inherits them; with several `MAITY_WORKERS` the supervisor passes them to each worker privately. The image decoder also asks for `no_new_privs`. Where the kernel refuses it (a seccomp profile that forbids `prctl`), the decoder processes no image: avatar and attachment image uploads fail with `503 decoder_unavailable`, smaller sizes of a picture are served at the stored 256 pixels, and the hub logs an ERROR `image decoder refused (…): no_new_privs not set (errno …)`, once when a serving process starts (each of several `MAITY_WORKERS`) and again for each refused upload; the start itself goes on. Allow `prctl` in the profile. That line in the log tells you this is the cause.
 
 ### Settings for a public instance
 
@@ -331,7 +333,7 @@ dashboard; the environment wins.
 | `MAITY_PUBLIC_PAGES_RENDER`, `MAITY_PUBLIC_PAGES_INTERVAL_HOURS` | `on_change`, `6` | Pages render on change and at least every interval. | §16.9 |
 | `MAITY_PUBLIC_PAGES_SNAPSHOT_MINUTES` | `5` | How often a project's page is rendered again for its ticker and online snapshot (1–60). | §16.9 |
 | `MAITY_PUBLIC_PAGES_STARTUP_SECONDS` | `30` | After how long a starting process takes up no further public page target before it serves (1–600); the targets it took up are rendered to the end, and the rest are deleted and rendered right after the start. It does not bound the whole start: size the startup probe from the observed start. | §16.9 |
-| `MAITY_PUBLIC_PAGES_RENDER_SECONDS` | `2` | The longest render of one target's public pages (1–60); a longer one takes them off, as a failed render does. | §16.9 |
+| `MAITY_PUBLIC_PAGES_RENDER_SECONDS` | `2` | How long a render of one target's public pages may take before it is logged (1–60); a longer one is stored like any other, while a render that fails takes the pages off until a later one succeeds. | §16.9 |
 | `MAITY_ROUTE_LIMITS` | empty | No route has a limit beyond its own; the ingress holds the general limit per client. For an emergency, entries `<METHOD> <route> = <count>/<seconds>`, one per line or separated by `;`, the route as `/api/v1/openapi.json` lists it. Counted per client address in each process, so with several replicas each counts its own share. A route the hub lacks stops it at the start; a change takes a restart, and a restart is slow while the hub renders its public pages. Examples below. | §1.7 |
 | `MAITY_PUBLIC_PAGE_LIMIT`, `MAITY_BADGE_LIMIT` | `60/60` | Reads of the public pages and of the badges, each per client address: `<count>/<seconds>`. An office behind one address may need more. | §1.7, §16.9, §6.20 |
 
@@ -467,13 +469,18 @@ the image and migrates with it, and runs the join smoke script — all on the
 locked dependencies below. The suite on MariaDB 11.4 runs hourly on main
 (`.github/workflows/hub-mariadb.yml`), not per pull request; beside it, the
 migrations, the schema checks and the notification tests run on MariaDB
-11.8. The supported database versions are in
+11.8. A pull request that changes the migrations, a file that takes a row or
+advisory lock, or a race test gets both on hosted runners too, the 11.4
+suite split by test file into four shards side by side
+(`.github/workflows/hub-mariadb-pr.yml`), as an advisory check outside
+`ci-ok`. The supported database versions are in
 [Database versions](../docs/install/README.md#database-versions).
 
 ### Dependencies
 
-`pyproject.toml` states what the hub needs (lower bounds). What CI tests
-and the image ships is pinned, with hashes, in `requirements/`:
+`pyproject.toml` states what the hub needs (lower bounds; only the build
+backend, hatchling, is pinned exactly). What CI tests and the image ships
+is pinned, with hashes, in `requirements/`:
 
 | File | Holds | Used by |
 |---|---|---|
@@ -500,11 +507,14 @@ The locking needs uv, in the pinned version:
 To bump: run `make lock-upgrade`, commit the five `.txt` files, and let CI
 prove the new set on SQLite, PostgreSQL, MariaDB, the wheel and the image
 in the pull request. `make lock-upgrade PACKAGE=<name>` bumps one package
-only. `build.in` and `tools.in` pin hatchling's floor, uv and pip-audit
-exactly: to move those, change the line there first, then run `make lock` (for uv, run it
-once more with the new uv, `make lock UV=<new uv>`, and `make lock-check`
-with it, since CI checks with the uv the file pins). A bump is its own pull
-request.
+only. `build.in` and `tools.in` pin hatchling, uv and pip-audit
+exactly, and `pyproject.toml`'s `[build-system]` names the same exact
+hatchling (`make lock-check` fails when the two differ), so a build from
+the sdist uses the backend the release was built with. To move those,
+change the line there first (hatchling in both files), then run `make lock`
+(for uv, run it once more with the new uv, `make lock UV=<new uv>`, and
+`make lock-check` with it, since CI checks with the uv the file pins). A
+bump is its own pull request.
 
 **Advisories.** The `audit` workflow (`.github/workflows/audit.yml`) runs
 pip-audit against all five files on every push to main, every pull request
@@ -535,8 +545,8 @@ python3 -m venv /tmp/audit && /tmp/audit/bin/pip install --require-hashes -r req
 A tag `v<version>` publishes the hub: `release-hub.yml` uploads the sdist
 and wheel to PyPI as `maity-hub`, and `publish-image.yml` pushes the image,
 so both carry the same version. The tag must name the version in
-`pyproject.toml` (`v0.1.0a1` for `0.1.0a1`), or nothing is uploaded.
-Versions are pre-releases (`0.1.0aN`) before the beta, as the CLI's are. The
+`pyproject.toml` (`v0.1.0` for `0.1.0`), or nothing is uploaded.
+Versions are final versions only (`0.1.1`, `0.2.0` …), as the CLI's are. The
 wheel carries the dashboard (`web/`) and the join page (`docs/join-page.md`);
 `hatch_build.py` takes them from the checkout, and an sdist carries a copy
 under `bundled/`, so a wheel built from it has them too. The same build and
@@ -551,7 +561,7 @@ Every deploy of maity.team is a release, so what runs there can be installed
 under the same version. Per deploy:
 
 1. A pull request raises `version` in `pyproject.toml` to the next
-   pre-release (`0.1.0a2` after `0.1.0a1`) and folds the changelog: in a
+   version (`0.1.1` after `0.1.0`) and folds the changelog: in a
    commit of its own, `python3 tools/changelog.py release <version>` from the
    repository root, its output unchanged, with the command in the commit
    message. It is the last merge before the deploy. A pull request merged

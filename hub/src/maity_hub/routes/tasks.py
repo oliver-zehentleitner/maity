@@ -51,7 +51,7 @@ from maity_hub.auth.caller import Caller
 from maity_hub.board import history
 from maity_hub.board import links as card_links
 from maity_hub.db import read_transaction
-from maity_hub.deps import AnyCaller, engine_of, reader_of
+from maity_hub.deps import AnyCaller, HumanCaller, engine_of, reader_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found
 from maity_hub.events import Actor, emit, lock_project
 from maity_hub.forge import Forge
@@ -628,6 +628,23 @@ def _refuse_outside_assignment(mine: Membership, given: set[str]) -> None:
             "forbidden",
             "a card is assigned by the project's own members",
             {"reason": "outside_trust", "field": "assigned_to"},
+        )
+
+
+def _refuse_outside_release(mine: Membership, kind: str) -> None:
+    """`kind: release` in a `POST …/tasks` body of a caller with trust `outside` (§2.3 "What
+    it writes", §6.7): `forbidden` `outside_trust` with `field: kind`, whatever scope its role
+    gives it, `releases:write` of `reviewer` and `purple-team` included. Schema-invalid bodies
+    keep their 400 `invalid` first, which says nothing about the project; among schema-valid
+    bodies it comes before every other check. It could never read the card it made, and a
+    release takes the cards of its milestone (§6.33), which it may not see. The role's scope
+    is not asked first, so the answer is the same with or without `releases:write`."""
+    if kind == "release" and mine.trust == OUTSIDE:
+        raise ApiError(
+            403,
+            "forbidden",
+            "a release card is created by the project's own members",
+            {"reason": "outside_trust", "field": "kind"},
         )
 
 
@@ -1217,6 +1234,9 @@ def create_card(
     observation of its one link, read before the transaction."""
     mine = membership(conn, caller, slug)
     mine.require("tasks:write")
+    # Schema-invalid bodies keep their 400 `invalid` first; before every other check of a
+    # schema-valid body: never a trust-`outside` caller's release (§2.3).
+    _refuse_outside_release(mine, body.kind)
     open_to_outsiders = _open_to_outsiders(mine, body.model_fields_set, body.open_to_outsiders)
     _refuse_outside_assignment(mine, body.model_fields_set)
     _refuse_forge_links(mine, body.links)
@@ -1410,7 +1430,8 @@ def patch_task(
         mine = _locked(conn, mine)
         if given != {"contract"}:
             mine.require("tasks:write")  # again, on the row read under the lock
-        # Before every other check of the body: never a trust-`outside` caller's (§6.4).
+        # Schema-invalid bodies keep their 400 `invalid` first; before every other check of a
+        # schema-valid body: never a trust-`outside` caller's (§6.4).
         open_to_outsiders = _open_to_outsiders(mine, given, body.open_to_outsiders)
         _refuse_outside_assignment(mine, given)  # as `open_to_outsiders`, before the card
         card = _project_card(conn, mine, card_id)
@@ -1660,6 +1681,8 @@ def patch_task(
         )
         _touch_partners(conn, mine, caller, partners, fg)
         _touch_partners(conn, mine, caller, related, fg, "related")
+        if "status" in changed or "assigned_to" in changed:
+            claim_requests.reset(conn, card.id)  # reopened or reassigned (§6.5)
         # A status change off `open` (`taken`, the re-check's first reason) or a change that
         # hides the card settles its waiting claim request here, so the one `task_updated` of
         # this write names it and reaches the confirmers too (§6.5).
@@ -1790,6 +1813,7 @@ def release_from_outside(conn: Connection, card_id: str, actor: Actor) -> bool:
                 changed_via=None,
             )
         )
+        claim_requests.reset(conn, card.id)  # reopened (§6.5)
         card = _card(conn, card.id)
         emit(
             conn,
@@ -1817,6 +1841,7 @@ def release_from_outside(conn: Connection, card_id: str, actor: Actor) -> bool:
                 changed_via=None,
             )
         )
+        claim_requests.reset(conn, card.id)  # reassigned (§6.5)
         card = _card(conn, card.id)
         entries = history.record(
             conn,
@@ -2029,6 +2054,9 @@ def claim(
             # card's pending request, then a request under `human` and `agent`.
             waiting = claim_requests.refuse_own_claim(conn, mine, card)
             if waiting is None and policy.outside_claims(mine.project) != "direct":
+                # Only where a new request would be filed: a confirmer's decline on the card
+                # since it was reopened or reassigned, then the cap of its waiting requests.
+                claim_requests.refuse_new_request(conn, mine, card)
                 waiting = claim_requests.file(conn, mine, card, caller.actor(mine.id))
             if waiting is not None:
                 return idempotency.Outcome(
@@ -2063,6 +2091,7 @@ def claim(
         if won != 1:
             raise _already_claimed(conn, _card(conn, card.id))
         cover.touch(conn, card, mine.principal_id)  # a substitute claimed what it was handed
+        claim_requests.reset(conn, card.id)  # taken: an earlier decline refuses no more
         # A claim that takes the card declines its waiting request (§6.5, `taken`).
         settled = claim_requests.taken(
             conn, card.id, mine.id, caller.actor(mine.id), task_updated=False
@@ -2148,6 +2177,90 @@ def decline_claim(
         return _card(conn, card.id)
 
     return _claim_request_call(slug, card_id, request, caller, decide)
+
+
+def _waiting_page(
+    conn: Connection,
+    project_ids: list[str],
+    own: str | None,
+    limit: int,
+    cursor: str | None,
+    bound: str,
+) -> tuple[list[Any], list[dict[str, Any]], str | None]:
+    """One page of the waiting claim requests (§6.5, "What waits for a confirmer", §1.4):
+    oldest `requested_at` first, then by id, after the cursor's (`requested_at`, id), chosen,
+    ordered and limited in the database (`claim_requests.waiting_rows`) and only the page
+    dressed. The cursor is read first, so a bad one is `invalid` for every caller."""
+    after = paging.uncursor(cursor, bound) if cursor is not None else None
+    if not project_ids:
+        return [], [], None
+    rows = claim_requests.waiting_rows(conn, project_ids, own, limit, after)
+    page = rows[:limit]
+    following = (
+        paging.cursor(page[-1].requested_at, page[-1].id, bound) if len(rows) > limit else None
+    )
+    return page, claim_requests.waiting_items(conn, page), following
+
+
+@router.get("/projects/{owner}/{slug}/claim-requests")
+def list_claim_requests(
+    slug: str,
+    request: Request,
+    caller: AnyCaller,
+    limit: int = Query(default=PAGE_DEFAULT, ge=1, le=PAGE_MAX),
+    cursor: str | None = None,
+) -> JSONResponse:
+    """The project's waiting claim requests the caller confirms now (§6.5): a member's list,
+    on no outsider's, outside agent's or outside owner's allow-list (`not_found` for them, as
+    for every non-member), `[]` for a member who confirms nothing."""
+    with read_transaction(engine_of(request)) as conn:
+        mine = membership(conn, caller, slug)
+        mine.require("project:read")
+        check = claim_requests.confirmer_check(conn, mine)
+        _, items, following = _waiting_page(
+            conn,
+            [mine.project.id] if check.able else [],
+            check.own,
+            limit,
+            cursor,
+            paging.scope(list="project", project=mine.project.id),  # one project's list
+        )
+        return JSONResponse({"items": items, "next_cursor": following})
+
+
+@router.get("/claim-requests")
+def list_all_claim_requests(
+    request: Request,
+    caller: HumanCaller,
+    limit: int = Query(default=PAGE_DEFAULT, ge=1, le=PAGE_MAX),
+    cursor: str | None = None,
+) -> JSONResponse:
+    """The same across every active membership of the human (§6.5), each item with its
+    `project` as `GET /requests` gives it (§7). The memberships and their confirmer facts are
+    read at once (`claim_requests.confirming`), then one page over the projects it confirms in."""
+    with read_transaction(engine_of(request)) as conn:
+        confirmed = {
+            project.id: {
+                "slug": project.slug,
+                "full_name": full_name,
+                "name": project.name,
+                "state": project.state,
+            }
+            for project, full_name in claim_requests.confirming(conn, caller.human_id)
+        }
+        rows, items, following = _waiting_page(
+            conn,
+            sorted(confirmed),
+            caller.human_id,
+            limit,
+            cursor,
+            paging.scope(list="all"),
+        )
+        shown = [
+            {**item, "project": confirmed[row.project_id]}
+            for row, item in zip(rows, items, strict=True)
+        ]
+        return JSONResponse({"items": shown, "next_cursor": following})
 
 
 def status_moved(
@@ -2311,6 +2424,7 @@ def release(slug: str, card_id: str, request: Request, caller: AnyCaller) -> JSO
         )
         if released.rowcount != 1:
             raise _lease_active(_card(conn, card.id))
+        claim_requests.reset(conn, card.id)  # reopened (§6.5)
         card = _card(conn, card.id)
         emit(
             conn,
@@ -2523,6 +2637,8 @@ def assign(
         )
         if assigned.rowcount != 1:  # the holder renewed in the meantime
             raise _lease_active(_card(conn, card.id))
+        if assignee != card.assigned_to or moves_claim:
+            claim_requests.reset(conn, card.id)  # reassigned (§6.5)
         if assignee != card.assigned_to:
             # Not stamped onto `task_assigned`: §8.2 gives that event no `history`, and its
             # value is a member id, which carries nothing a redaction would need to reach.
@@ -2830,6 +2946,8 @@ def report(
                 changed_via=caller.via,
             )
         )
+        if values.get("status") == "open":
+            claim_requests.reset(conn, card.id)  # a done card reopened with no holder (§6.5)
         status_before = card.status
         card = _card(conn, card.id)
         targets = _member(principal_id(conn, card.claim_holder)) + _member(

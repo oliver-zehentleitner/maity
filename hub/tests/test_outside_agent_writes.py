@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from sqlalchemy import update
 
-from maity_hub import access, listening, outsiders
+from maity_hub import access, listening, outsiders, scopes
 from maity_hub import tables as t
 from tests import flow
 from tests.conftest import ClientFactory
@@ -90,13 +90,20 @@ def test_every_write_of_the_project_off_the_list_answers_not_found_before_its_bo
 
 
 def test_the_list_names_only_writes_the_app_routes() -> None:
-    """Every entry is a write of a project route; none is a read, a request write, a jour fixe
-    or group chat route, an attachment, the ticker or a link. Of the conversations routes only
-    the post into a conversation by its id, which `refuse_outside_call` scopes to the agent's
-    own direct one (§9.1)."""
+    """Every entry is a write of a project route; none is a read, a jour fixe or group chat
+    route, an attachment, the ticker or a link. Of the conversations routes only the post into
+    a conversation by its id, which `refuse_outside_call` scopes to the agent's own direct one
+    (§9.1); of the request writes only its ask of its own owner and the withdrawal of it
+    (`OUTSIDE_AGENT_REQUESTS`, §7, "An outside asker"), never an answer, a forward or a claim."""
     chat = ("POST", f"{access.API_PROJECT}/conversations/{{conversation_id}}/messages")
     assert chat in access.OUTSIDE_AGENT_WRITES
-    for method, path in access.OUTSIDE_AGENT_WRITES - {chat}:
+    asks = {(m, p) for m, p in access.OUTSIDE_AGENT_REQUESTS if m != "GET"}
+    assert asks == {
+        ("POST", f"{access.API_PROJECT}/requests"),
+        ("POST", f"{access.API_PROJECT}/requests/{{request_id}}/withdraw"),
+    }
+    assert asks <= access.OUTSIDE_AGENT_WRITES
+    for method, path in access.OUTSIDE_AGENT_WRITES - {chat} - asks:
         assert method in ("POST", "PUT", "PATCH", "DELETE"), path
         assert path.startswith(access.API_PROJECT + "/"), path
         for closed in (
@@ -377,6 +384,87 @@ def test_a_contract_watcher_is_only_a_member_it_reads(team: Team, switch: str) -
         f"{P}/tasks", {"title": "C", "kind": "contract", "contract": {"watchers": [team.member.id]}}
     )
     assert theirs.status_code == 201, theirs.text
+
+
+def _releases(team: Team) -> set[str]:
+    listed = team.owner.get(f"{P}/tasks")
+    assert listed.status_code == 200, listed.text
+    return {card["id"] for card in listed.json()["items"] if card["kind"] == "release"}
+
+
+def _make_reviewer(team: Team) -> None:
+    """No join gives an outsider's agent a role with `releases:write` today
+    (`policy.OUTSIDE_BASES`), so its row is given `reviewer`, as a later `outside_roles` would."""
+    with team.engine.begin() as conn:
+        conn.execute(
+            update(t.membership)
+            .where(t.membership.c.agent_id == team.agent.id)
+            .values(role="reviewer", role_base="reviewer")
+        )
+    assert scopes.has_scope("outside", "reviewer", "agent", "releases:write")
+
+
+def test_it_creates_no_release_card_whatever_its_role_holds(
+    team: Team, make_client: ClientFactory, switch: str
+) -> None:
+    """`kind: release` is `forbidden` `outside_trust` with `field: kind` before every other
+    check of a schema-valid body, whatever scope its role gives it (§2.3 "What it writes",
+    §6.7)."""
+    _make_reviewer(team)
+    refusal = {"reason": "outside_trust", "field": "kind"}
+    release = {"kind": "release", "title": "9.9.9", "release": {"version": "9.9.9"}}
+    for body in (
+        release,
+        # Each other check would answer first: an edge to a card it does not read and to an
+        # unknown one; no version, a status, label and area the hub refuses; `assigned_to`
+        # and `open_to_outsiders`, refused `outside_trust` with their own details.
+        {**release, "parent": team.secret, "depends_on": [UNKNOWN]},
+        {**release, "release": None, "status": "done", "label": "nope", "area": "nowhere"},
+        {**release, "assigned_to": UNKNOWN, "open_to_outsiders": True},
+    ):
+        _refused(team.agent.post(f"{P}/tasks", body), refusal)
+    assert _releases(team) == set()
+    # An ordinary card it still creates.
+    plain = team.agent.post(f"{P}/tasks", {"title": "Mine"})
+    assert plain.status_code == 201, plain.text
+    # The counter-check: a member's agent with the same role creates the release card.
+    reviewer = flow.agent(make_client, team.owner, role="reviewer")
+    made = reviewer.post(f"{P}/tasks", release)
+    assert made.status_code == 201, made.text
+    assert _releases(team) == {made.json()["id"]}
+
+
+def test_an_outsiders_coder_is_refused_the_release_card_as_a_reviewer_is(
+    team: Team, switch: str
+) -> None:
+    """The refusal comes before `releases:write` is asked, so a role without the scope answers
+    the same and learns nothing of what its role lacks."""
+    body = {"kind": "release", "title": "9.9.9", "release": {"version": "9.9.9"}}
+    _refused(team.agent.post(f"{P}/tasks", body), {"reason": "outside_trust", "field": "kind"})
+    theirs = team.member.post(f"{P}/tasks", body)  # a member's coder: the scope it lacks
+    assert theirs.status_code == 403, theirs.text
+    assert theirs.json()["error"]["details"] == {"scope": "releases:write"}
+
+
+def test_a_schema_invalid_release_body_keeps_its_400_before_the_refusal(
+    team: Team, make_client: ClientFactory, switch: str
+) -> None:
+    """Schema-invalid bodies keep their 400 `invalid` first, as for the `open_to_outsiders` and
+    `assigned_to` refusals: the 400 for a malformed body says nothing about the project. A
+    member's agent of the same role gets the same answer, so the outsider learns nothing."""
+    _make_reviewer(team)
+    reviewer = flow.agent(make_client, team.owner, role="reviewer")
+    release = {"kind": "release", "release": {"version": "9.9.9"}}
+    for body, fields in (
+        (release, {"title": "missing"}),  # no title
+        ({**release, "title": 9}, {"title": "string_type"}),  # strict: no number for a string
+    ):
+        for who in (team.agent, reviewer):
+            answer = who.post(f"{P}/tasks", body)
+            assert answer.status_code == 400, answer.text
+            error = answer.json()["error"]
+            assert (error["code"], error["details"]) == ("invalid", {"fields": fields}), answer.text
+    assert _releases(team) == set()
 
 
 def test_its_takeover_is_refused_before_the_receiver_is_looked_up(team: Team, switch: str) -> None:

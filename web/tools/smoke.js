@@ -16,6 +16,23 @@ if (Object.entries(PINNED).some(([k, v]) => process.env[k] !== v)) {
     { stdio: "inherit", env: Object.assign({}, process.env, PINNED) });
   process.exit(again.status === null ? 1 : again.status);
 }
+// Every run also reads one clock, not the day it runs on. The fixtures carry fixed dates, and the page
+// measures windows from now (the board's and the Overview's 14 closed days, js/board.js
+// CLOSED_WINDOW_DAYS): the outsider's done card tsk-t003, closed 2026-11-17T09:00Z, left that window
+// at 2026-12-01T09:00Z and every run after it failed. So the clock starts at CLOCK_START, a moment
+// the whole run was green at, and moves on with the real time elapsed, so timeouts, waits and "a
+// minute later" still pass. The page reads the clock through this Date (`ctx` below hands it over);
+// a case that sets Date.now itself still does so, as before.
+const CLOCK_START = Date.parse("2026-12-01T00:00:00Z");
+{
+  const Real = Date;
+  const startedAt = Real.now();
+  const now = () => CLOCK_START + (Real.now() - startedAt);
+  globalThis.Date = class Date extends Real {
+    constructor(...args) { if (args.length === 0) super(now()); else super(...args); }
+    static now() { return now(); }
+  };
+}
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
@@ -32,7 +49,8 @@ class Node_ {
   appendChild(c) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; this.childNodes.push(c); return c; }
   append(...cs) { cs.forEach((c) => this.appendChild(typeof c === "string" ? new Text_(c) : c)); }
   prepend(c) { c.parentNode = this; this.childNodes.unshift(c); }
-  insertBefore(c, ref) { c.parentNode = this; const i = ref ? this.childNodes.indexOf(ref) : -1; if (i < 0) this.childNodes.push(c); else this.childNodes.splice(i, 0, c); return c; }
+  // As a browser's: a node already in the page leaves its place first (the head's block, js/app.js fitViews).
+  insertBefore(c, ref) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; const i = ref ? this.childNodes.indexOf(ref) : -1; if (i < 0) this.childNodes.push(c); else this.childNodes.splice(i, 0, c); return c; }
   // A stress condition of the shim, not a browser's behaviour (Chromium keeps a detached field's
   // selection when it is put back, #1581 review): a removed subtree's fields get the caret at the
   // end, so a smoke case that keeps a caret across a redraw holds only with the code that restores
@@ -456,6 +474,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const allViews = header.querySelector("nav.views");
     expect(allViews && !header.querySelector(".views-row") && !(allViews.listeners.wheel || []).length,
       "header: All projects' pages row takes no wheel");
+    // Outside a project the tabs' row holds no block of links (tsk-epkwyqrryhx7).
+    expect(header.querySelector(".switcher-row").childNodes.length === 2 && !header.querySelector(".project-state"),
+      "header: outside a project the tabs' row has the tabs and the tabs menu alone");
   }
   // Who asked, across projects too: a link into the request's project (tsk-3re8qp89hc18).
   const allAsker = main.querySelector(".current .entry-body a.member-ref");
@@ -485,13 +506,16 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(header).includes("Build") && text(header).includes("Fixtures") && header.querySelectorAll("button").some((b) => (b.getAttribute("aria-label") || "").startsWith("Your profile: ")), "project header: state, fixtures label, sign out");
   expect(chip("Maity").getAttribute("aria-current") === "page", "switcher marks the current project");
   const sRow = header.querySelector(".switcher-row");
-  expect(sRow && sRow.childNodes.length === 2 && sRow.childNodes[0].className === "switcher" && sRow.childNodes[1].className === "tabs-menu-box",
-    "header: the tabs menu at the projects' right ends the row, no Explore link beside it (tsk-hfxadm6w4s6p)");
-  // The project's tabs and, at their right, its links and state share one row (tsk-dradpje67ak1).
+  expect(sRow && sRow.childNodes.length === 3 && sRow.childNodes[0].className === "switcher" && sRow.childNodes[1].className === "tabs-menu-box"
+    && sRow.childNodes[2].className === "project-state",
+    "header: the tabs menu right after the project tabs, no Explore link beside it (tsk-hfxadm6w4s6p), the project's block last in the row (tsk-epkwyqrryhx7)");
+  // The project's links and state stand at the project tabs' right, in their row (tsk-epkwyqrryhx7); the
+  // views are a line of their own under it (tsk-vasrspg5j681).
   const vRow = header.querySelector(".views-row");
-  expect(vRow && vRow.childNodes.length === 2 && vRow.childNodes[0].tagName === "NAV" && vRow.childNodes[0].className === "views"
-    && vRow.childNodes[1].className === "project-state" && vRow.childNodes[1].querySelector(".state") && !header.querySelector(".bar .state"),
-    "header: the state sits at the project tabs' right, apart, in their row, not in the top bar");
+  expect(vRow && vRow.childNodes.length === 1 && vRow.childNodes[0].tagName === "NAV" && vRow.childNodes[0].className === "views"
+    && sRow.childNodes[2].querySelector(".state") && sRow.childNodes[2].querySelector("a.header-link")
+    && header.childNodes.indexOf(sRow) < header.childNodes.indexOf(vRow) && !header.querySelector(".bar .state") && !vRow.querySelector(".project-state"),
+    "header: the links and the state sit at the project tabs' right, apart, in their row, not in the top bar nor beside the views");
   // The tabs' row right to left (review, PR #2115): scrollLeft runs from 0 to minus the overflow, the fade
   // follows the row's start and end, a tab reached with the keyboard comes clear of the 32 px fade by the
   // boxes on screen, a mouse press moves nothing, and the wheel turns the row until its end, then not.
@@ -549,9 +573,436 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       nav.dispatch("scroll");
     }
     expect(sizeWatchers.length === 1 && watcher && header.querySelectorAll("nav").every((n) => watcher.watched.has(n))
-      && watcher.watched.has(header.querySelector(".project-links"))
+      && watcher.watched.has(header.querySelector(".project-state")) && watcher.watched.has(vRow) && watcher.watched.has(sRow)
       && seen.fits === "views" && seen.unseen === "views" && seen.narrowed === "views more-after",
-      "header: one ResizeObserver watches every header row with a fade, and a narrowed tab row gets its fade from it " + JSON.stringify(seen));
+      "header: one ResizeObserver watches every header row with a fade, the tabs' row and the views' row, and a narrowed tab row gets its fade from it " + JSON.stringify(seen));
+  }
+  // The links share the tabs' line (tsk-epkwyqrryhx7): the block stands at the tabs' right, whole, while it
+  // leaves room for the current tab clear of the 32 px fade on either side; once it would not, the tabs'
+  // row is stacked and the block a line of its own right above the views (after the tabs menu either way,
+  // as Tab reaches it), by natural widths, so a row measured again in its new form keeps it; the same
+  // observer decides, and the views never move.
+  {
+    const nav = sRow.querySelector("nav.switcher");
+    const block = header.querySelector(".project-state");
+    const menu = sRow.querySelector(".tabs-menu-box");
+    const cur = nav.querySelector('[aria-current="page"]');
+    const watcher = sizeWatchers.find((w) => w.watched.has(sRow));
+    const blockItems = block.querySelectorAll("a.header-link").concat(block.childNodes.filter((c) => c.nodeType === 1 && c.className !== "project-links"));
+    const box = (left, right) => () => ({ left, right, top: 0, bottom: 30, width: right - left, height: 30 });
+    // The current tab 150 px, the tabs menu 36, every link or state part 80, 6 px apart. A box for each,
+    // whatever the row's form: they are the parts' natural widths. The other tabs are not counted.
+    cur.getBoundingClientRect = box(200, 350);
+    menu.getBoundingClientRect = box(400, 436);
+    blockItems.forEach((el, i) => { el.getBoundingClientRect = box(2000 + i * 86, 2000 + i * 86 + 80); });
+    // display: contents draws no box: an empty rectangle, as a browser gives it.
+    block.querySelector(".project-links").getBoundingClientRect = () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 });
+    const need = 150 + 64 + 36 + 31 + blockItems.length * 86 - 6;
+    const where = () => (block.parentNode === sRow ? "row:" + sRow.childNodes.map((c) => c.className.split(" ")[0]).join()
+      : block.parentNode === header && block.nextSibling === vRow && header.childNodes.indexOf(sRow) < header.childNodes.indexOf(block) ? "above-views" : "elsewhere");
+    // The observer fits the row in the next frame, not in its own round (review A3134): the shim has no
+    // requestAnimationFrame, so the page takes setTimeout(0), and a timer after it is past that frame.
+    const frame = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const seen = {};
+    try {
+      sRow.clientWidth = need + 10;
+      watcher.fn([{ target: sRow }]); await frame(); seen.wide = [sRow.className, where()];
+      sRow.clientWidth = need - 10;
+      watcher.fn([{ target: sRow }]); seen.inRound = [sRow.className, where()];
+      await frame(); seen.narrow = [sRow.className, where(), vRow.childNodes.length];
+      watcher.fn([{ target: sRow }]); await frame(); seen.again = [sRow.className, where(), vRow.childNodes.length];
+      sRow.clientWidth = need + 10;
+      watcher.fn([{ target: sRow }]); await frame(); seen.back = [sRow.className, where()];
+    } finally {
+      delete sRow.clientWidth;
+      [cur, menu].concat(blockItems).forEach((el) => { delete el.getBoundingClientRect; });
+      delete block.querySelector(".project-links").getBoundingClientRect;
+    }
+    expect(blockItems.length >= 2
+      && seen.wide.join("|") === "switcher-row|row:switcher,tabs-menu-box,project-state"
+      && seen.inRound.join("|") === "switcher-row|row:switcher,tabs-menu-box,project-state"
+      && seen.narrow.join("|") === "switcher-row stacked|above-views|1"
+      && seen.again.join("|") === seen.narrow.join("|")
+      && seen.back.join("|") === "switcher-row|row:switcher,tabs-menu-box,project-state",
+      "header: the links at the tabs' right while they leave room for the current tab, on a line of their own above the views once they would not, steady when measured again, moved in the next frame and not inside the observer's round " + JSON.stringify(seen));
+    // Until that frame (seen.inRound) the narrowed row still holds the block: it must shrink and scroll
+    // there once the tabs have no width left, not widen the page (web-e2e on #2387: 428 px at 390 with a
+    // flex: none block). The tabs give way first, by far the larger shrink factor.
+    const fitCss = fs.readFileSync(path.join(WEB, "css/app.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const blockFlex = /\.switcher-row > \.project-state \{ flex: 0 1 auto; \}/.test(fitCss) && !/\.switcher-row > \.project-state \{[^}]*flex: none/.test(fitCss);
+    const blockBase = (fitCss.match(/\n\.project-state \{[^}]*\}/) || [""])[0];
+    const tabsShrink = (fitCss.match(/\.switcher-row \.switcher \{ flex: 0 (\d+) auto; min-width: 0; \}/) || [])[1];
+    expect(blockFlex && /min-width: 0;/.test(blockBase) && /overflow-x: auto;/.test(blockBase) && /max-width: 100%;/.test(blockBase)
+      && Number(tabsShrink) >= 10000,
+      "header: before fitViews stacks it, the block beside the tabs shrinks and scrolls once the tabs have no width left, so it never widens a phone's page");
+  }
+  // A tab that has the focus keeps its place in sight when the head switches, not the current tab
+  // (review A3133, as for the views): the reader tabbed past Maity, the current tab, to the last tab; the
+  // window narrows, the block goes to its own line, and the tabs' line shows the focused tab, not Maity.
+  {
+    const nav = sRow.querySelector("nav.switcher");
+    const block = header.querySelector(".project-state");
+    const menu = sRow.querySelector(".tabs-menu-box");
+    const watcher = sizeWatchers.find((w) => w.watched.has(sRow));
+    const tabs = nav.childNodes.filter((c) => c.nodeType === 1);
+    const far = tabs[tabs.length - 1];
+    const current = nav.querySelector('[aria-current="page"]');
+    const links = block.querySelectorAll("a.header-link").concat(block.childNodes.filter((c) => c.nodeType === 1 && c.className !== "project-links"));
+    // The tabs' line shows 300 px; each tab's box follows its scroll, as on screen.
+    const at = (x, w) => () => ({ left: x - nav.scrollLeft, right: x + w - nav.scrollLeft, top: 0, bottom: 30, width: w, height: 30 });
+    tabs.forEach((a, i) => { a.getBoundingClientRect = at(i * 104, 100); a.closest = () => a; });
+    menu.getBoundingClientRect = () => ({ left: 0, right: 36, top: 0, bottom: 30, width: 36, height: 30 });
+    links.forEach((el, i) => { el.getBoundingClientRect = () => ({ left: 2000 + i * 86, right: 2080 + i * 86, top: 0, bottom: 28, width: 80, height: 28 }); });
+    block.querySelector(".project-links").getBoundingClientRect = () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 });
+    const need = 100 + 64 + 36 + 31 + links.length * 86 - 6;
+    const frame = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const seen = {};
+    // As a browser does (web-e2e on f531edd9): a node taken out of its parent takes the focus with it, the
+    // body gets it; only an explicit focus() gives it back. The block leaves the tabs' row for the head
+    // and comes back.
+    const dropsFocus = function (c) {
+      if (document.activeElement && c.contains(document.activeElement)) document.activeElement = document.body;
+      return El.prototype.removeChild.call(this, c);
+    };
+    sRow.removeChild = dropsFocus;
+    header.removeChild = dropsFocus;
+    const repo = block.querySelector("a.header-link");
+    repo.focus = function () { document.activeElement = this; };
+    repo.closest = () => repo;
+    try {
+      Object.assign(nav, { clientWidth: 300, scrollWidth: tabs.length * 104 - 4, scrollLeft: 0 });
+      nav.getBoundingClientRect = () => ({ left: 0, right: 300, top: 0, bottom: 30, width: 300, height: 30 });
+      sRow.clientWidth = need + 10;
+      watcher.fn([{ target: sRow }]);
+      await frame();
+      // Tabbed along to the last tab: the line scrolled to its end, that tab in sight, Maity out of it.
+      nav.scrollLeft = tabs.length * 104 - 4 - 300;
+      document.activeElement = far;
+      sRow.clientWidth = need - 10;
+      watcher.fn([{ target: sRow }]);
+      await frame();
+      const box = far.getBoundingClientRect();
+      seen.stacked = sRow.className;
+      seen.focused = document.activeElement === far;
+      seen.far = [box.left, box.right];
+      seen.current = current !== far && current.getAttribute("aria-current");
+      // The same form, a narrower line (review 258641): still stacked, the tabs' line shrinks from 300
+      // to 150 px, and the focused tab would stand outside it; it is brought back.
+      nav.clientWidth = 150;
+      nav.getBoundingClientRect = () => ({ left: 0, right: 150, top: 0, bottom: 30, width: 150, height: 30 });
+      sRow.clientWidth = need - 20;
+      watcher.fn([{ target: sRow }]);
+      await frame();
+      const shrunk = far.getBoundingClientRect();
+      seen.shrunk = [sRow.className, document.activeElement === far, shrunk.left, shrunk.right];
+      nav.clientWidth = 300;
+      nav.getBoundingClientRect = () => ({ left: 0, right: 300, top: 0, bottom: 30, width: 300, height: 30 });
+      // A link of the block, which is what moves: focused beside the tabs, still focused on its own line,
+      // and still focused back beside the tabs.
+      sRow.clientWidth = need + 10;
+      watcher.fn([{ target: sRow }]);
+      await frame();
+      document.activeElement = repo;
+      sRow.clientWidth = need - 10;
+      watcher.fn([{ target: sRow }]);
+      await frame();
+      seen.repo = [sRow.className, document.activeElement === repo, block.parentNode === header && block.nextSibling === vRow];
+      sRow.clientWidth = need + 10;
+      watcher.fn([{ target: sRow }]);
+      await frame();
+      seen.repoBack = [sRow.className, document.activeElement === repo, block.parentNode === sRow];
+    } finally {
+      // Back to the one line, the block in the tabs' row, for the cases after this one.
+      document.activeElement = undefined;
+      delete sRow.removeChild;
+      delete header.removeChild;
+      delete repo.focus;
+      delete repo.closest;
+      sRow.clientWidth = need + 10;
+      watcher.fn([{ target: sRow }]);
+      await frame();
+      delete sRow.clientWidth;
+      ["clientWidth", "scrollWidth", "scrollLeft", "getBoundingClientRect"].forEach((k) => { delete nav[k]; });
+      tabs.forEach((a) => { delete a.getBoundingClientRect; delete a.closest; });
+      delete menu.getBoundingClientRect;
+      links.forEach((el) => { delete el.getBoundingClientRect; });
+      delete block.querySelector(".project-links").getBoundingClientRect;
+    }
+    expect(tabs.length >= 3 && seen.stacked === "switcher-row stacked" && seen.focused && seen.current === "page"
+      && seen.far[0] >= 0 && seen.far[1] <= 300
+      && seen.shrunk[0] === "switcher-row stacked" && seen.shrunk[1] && seen.shrunk[2] >= 0 && seen.shrunk[3] <= 150
+      && seen.repo.join() === "switcher-row stacked,true,true" && seen.repoBack.join() === "switcher-row,true,true"
+      && sRow.childNodes.length === 3 && vRow.childNodes.length === 1,
+      "header: a focused tab far from the current one keeps its focus and stays in sight when the links go to their own line, the tabs never moved, and when the line shrinks in the same form; a focused link of the moved block gets its focus back either way " + JSON.stringify(seen));
+  }
+  // The current project tab stays in sight in the tabs' line when the tabs widen after it was brought
+  // there, by the views' rules (tsk-epkwyqrryhx7; #2371, #2378): the head is drawn and Maity, the current
+  // tab, brought into its line; a counts round draws the tabs anew (renderSwitcher) with All projects'
+  // count wider, which pushes Maity out past the line's end; a row nobody moved brings it back, through
+  // that redraw and through the observer on a narrower line in the same form; a row the reader scrolled
+  // by hand stays put. The shim lays the tabs' row out as a browser would: the line at 16..16+room, each
+  // tab 20 px of padding and 8 px a character, each digit of a count 40 px, 6 px apart, scrollLeft kept
+  // within the line; the tabs menu 36 px; the block's parts 80 px each, far to the right.
+  {
+    const LEFT = 16;
+    let room = 4000;
+    let rowRoom = 6000;
+    const isTabs = (el) => el.tagName === "NAV" && el.classList.contains("switcher") && header.contains(el);
+    const isRow = (el) => el.classList.contains("switcher-row") && header.contains(el);
+    const tabsOf = (nav) => nav.childNodes.filter((c) => c.nodeType === 1);
+    const width = (a) => {
+      const digits = a.querySelectorAll(".count").reduce((n, c) => n + c.textContent.length, 0);
+      return 20 + 8 * (a.textContent.length - digits) + 40 * digits;
+    };
+    const content = (nav) => tabsOf(nav).reduce((n, a, i) => n + width(a) + (i ? 6 : 0), 0);
+    const within = (nav, v) => Math.max(0, Math.min(v, content(nav) - room));
+    const scrolled = new WeakMap();
+    const placed = new WeakMap();
+    let nextPart = 0;
+    const box = (left, w) => ({ left, right: left + w, top: 0, bottom: 30, width: w, height: 30 });
+    const none = { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
+    const layout = {
+      clientWidth: { configurable: true, get() { return isRow(this) ? rowRoom : isTabs(this) ? room : undefined; } },
+      scrollWidth: { configurable: true, get() { return isTabs(this) ? Math.max(room, content(this)) : undefined; } },
+      scrollLeft: {
+        configurable: true,
+        get() {
+          if (!isTabs(this)) return scrolled.get(this);
+          const v = within(this, scrolled.has(this) ? scrolled.get(this) : 0);
+          scrolled.set(this, v);
+          return v;
+        },
+        set(v) { scrolled.set(this, isTabs(this) ? within(this, v) : v); },
+      },
+      getBoundingClientRect: {
+        configurable: true, writable: true,
+        value: function () {
+          if (isTabs(this)) return box(LEFT, room);
+          const nav = this.parentNode;
+          if (nav && nav.nodeType === 1 && isTabs(nav)) {
+            const tabs = tabsOf(nav);
+            const at = tabs.slice(0, tabs.indexOf(this)).reduce((n, a) => n + width(a) + 6, 0);
+            return box(LEFT + at - nav.scrollLeft, width(this));
+          }
+          if (this.classList.contains("tabs-menu-box")) return box(0, 36);
+          if (this.classList.contains("project-links")) return none;
+          const block = header.querySelector(".project-state");
+          if (block && block !== this && block.contains(this)) {
+            if (!placed.has(this)) placed.set(this, nextPart++);
+            return box(3000 + placed.get(this) * 86, 80);
+          }
+          return none;
+        },
+      },
+    };
+    const kept = {};
+    Object.keys(layout).forEach((k) => { kept[k] = Object.getOwnPropertyDescriptor(El.prototype, k); Object.defineProperty(El.prototype, k, layout[k]); });
+    const countsBefore = win.Maity.notify.state.counts;
+    const frame = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const tabsNow = () => {
+      const nav = header.querySelector("nav.switcher");
+      const cur = nav.querySelector('[aria-current="page"]');
+      const b = cur.getBoundingClientRect();
+      return { nav, label: text(cur), box: [b.left, b.right], line: [LEFT, LEFT + room], inSight: b.left >= LEFT - 1 && b.right <= LEFT + room + 1,
+        scrollLeft: nav.scrollLeft, all: chipCount("All projects"), stacked: header.querySelector(".switcher-row").classList.contains("stacked"),
+        block: header.querySelector(".project-state").parentNode === header.querySelector(".switcher-row") };
+    };
+    const seen = {};
+    try {
+      // Drawn on a wide line first, to read where Maity ends; then the line is made 10 px shorter than
+      // that, and the head drawn afresh at it brings Maity into sight, clear of the fade.
+      await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+      const first = tabsNow();
+      room = Math.round(first.box[1] - LEFT) - 10;
+      await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
+      seen.drawn = tabsNow();
+      // A counts round: All projects' count gains a digit, 40 px, and the tabs are drawn anew.
+      await fireMovedCounts(); for (let k = 0; k < 4; k++) await tick();
+      seen.counted = tabsNow();
+      // The line 20 px narrower, the same form: the observer's fit shows Maity again.
+      room -= 20;
+      const watcher = sizeWatchers.find((w) => w.watched.has(header.querySelector(".switcher-row")));
+      watcher.fn([{ target: header.querySelector(".switcher-row") }]); await frame();
+      seen.narrower = tabsNow();
+      // The reader scrolls the tabs back to the start by hand; another counts round moves nothing.
+      header.querySelector("nav.switcher").scrollLeft = 0;
+      await fireMovedCounts(); for (let k = 0; k < 4; k++) await tick();
+      seen.byHand = tabsNow();
+    } finally {
+      Object.keys(layout).forEach((k) => { if (kept[k]) Object.defineProperty(El.prototype, k, kept[k]); else delete El.prototype[k]; });
+      win.Maity.notify.state.counts = countsBefore;
+    }
+    const brief = (s) => (s ? { label: s.label, box: s.box, line: s.line, inSight: s.inSight, scrollLeft: s.scrollLeft, all: s.all, stacked: s.stacked, block: s.block } : null);
+    expect(seen.drawn && seen.drawn.label.includes("Maity") && seen.drawn.inSight && seen.drawn.scrollLeft > 0 && !seen.drawn.stacked && seen.drawn.block
+      && seen.counted.nav !== seen.drawn.nav && seen.counted.all.length > seen.drawn.all.length && seen.counted.inSight
+      && seen.counted.scrollLeft === seen.drawn.scrollLeft + 40 * (seen.counted.all.length - seen.drawn.all.length),
+      "header: the current project tab stays in sight when a counts round draws the tabs anew wider before it " + JSON.stringify({ drawn: brief(seen.drawn), counted: brief(seen.counted) }));
+    expect(seen.narrower && seen.narrower.inSight && !seen.narrower.stacked && seen.byHand && seen.byHand.scrollLeft === 0 && seen.byHand.all.length >= seen.counted.all.length,
+      "header: the tabs' line narrowed in the same form shows the current tab again; a line scrolled by hand stays put through a counts round " + JSON.stringify({ narrower: brief(seen.narrower), byHand: brief(seen.byHand) }));
+  }
+  // The same through the page's own path (web-e2e on #2372, tsk-v3rn9ekkn1jm): no counts read yet, the
+  // counts read held back, Settings drawn on a phone. The head draws without counts and brings Settings,
+  // the last view, into its stacked line; then the read answers, renderCounts (as countsRead.then calls
+  // it) gives Inbox and Chat their counts, and Settings must still stand inside the line. The shim lays
+  // the head's views row out as a 390 px browser would: the line at 16..374, each view 20 px of padding
+  // and 8 px a character, 4 px apart, a count 6 px of margin and 8 px a digit, scrollLeft kept within
+  // the line; the views alone in their row (the block stands in the tabs' row, tsk-epkwyqrryhx7). As a browser does,
+  // scrollLeft is kept within the row when it is read too, and stays where it was pulled back: a row
+  // whose range shrank (counts cleared, the line widened) has its scroll clamped with no reader
+  // involved (review A3152). All projects' row of pages is laid out the same way.
+  {
+    const LEFT = 16;
+    let room = 358;
+    const rowOf = (el) => { for (let x = el; x; x = x.parentNode) if (x.classList && x.classList.contains("views-row")) return x; return null; };
+    const isViews = (el) => el.tagName === "NAV" && el.classList.contains("views") && header.contains(el);
+    const width = (a) => {
+      const count = a.childNodes.find((c) => c.nodeType === 1 && c.classList.contains("count"));
+      const label = a.textContent.length - (count ? count.textContent.length : 0);
+      return 20 + 8 * label + (count ? 6 + 8 * count.textContent.length : 0);
+    };
+    const tabsOf = (nav) => nav.childNodes.filter((c) => c.nodeType === 1);
+    const content = (nav) => tabsOf(nav).reduce((n, a, i) => n + width(a) + (i ? 4 : 0), 0);
+    const scrolled = new WeakMap();
+    const placed = new WeakMap();
+    let nextPart = 0;
+    const box = (left, w) => ({ left, right: left + w, top: 0, bottom: 30, width: w, height: 30 });
+    const none = { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
+    // Right to left as in Chromium: the first view at the line's right, scrollLeft 0 at the start and
+    // negative toward the end.
+    let rtl = false;
+    const within = (nav, v) => (rtl ? Math.min(0, Math.max(v, room - content(nav))) : Math.max(0, Math.min(v, content(nav) - room)));
+    const layout = {
+      clientWidth: { configurable: true, get() { return this.classList.contains("views-row") || isViews(this) ? room : undefined; } },
+      scrollWidth: { configurable: true, get() { return isViews(this) ? Math.max(room, content(this)) : undefined; } },
+      scrollLeft: {
+        configurable: true,
+        get() {
+          if (!isViews(this)) return scrolled.get(this);
+          const v = within(this, scrolled.has(this) ? scrolled.get(this) : 0);
+          scrolled.set(this, v);
+          return v;
+        },
+        set(v) { scrolled.set(this, isViews(this) ? within(this, v) : v); },
+      },
+      getBoundingClientRect: {
+        configurable: true, writable: true,
+        value: function () {
+          if (this.classList.contains("views-row") || isViews(this)) return box(LEFT, room);
+          const nav = this.parentNode;
+          if (nav && nav.nodeType === 1 && isViews(nav)) {
+            const tabs = tabsOf(nav);
+            const at = tabs.slice(0, tabs.indexOf(this)).reduce((n, a) => n + width(a) + 4, 0);
+            return rtl ? box(LEFT + room - at - width(this) - nav.scrollLeft, width(this)) : box(LEFT + at - nav.scrollLeft, width(this));
+          }
+          if (this.classList.contains("project-links")) return none;
+          const block = rowOf(this) && rowOf(this).querySelector(".project-state");
+          if (block && block !== this && block.contains(this)) {
+            if (!placed.has(this)) placed.set(this, nextPart++);
+            return box(2000 + placed.get(this) * 86, 80);
+          }
+          return none;
+        },
+      },
+    };
+    const kept = {};
+    Object.keys(layout).forEach((k) => { kept[k] = Object.getOwnPropertyDescriptor(El.prototype, k); Object.defineProperty(El.prototype, k, layout[k]); });
+    const ncGet = win.Maity.api.get;
+    const ncCounts = win.Maity.notify.state.counts;
+    let ncRelease = null;
+    const seen = {};
+    // The first nav.views of the head: a project's views, or All projects' pages.
+    const settingsNow = () => {
+      const nav = header.querySelector("nav.views");
+      const cur = nav && nav.querySelector('[aria-current="page"]');
+      const b = cur ? cur.getBoundingClientRect() : null;
+      return { label: cur ? cur.textContent.replace(/\d+$/, "") : null, last: !!cur && tabsOf(nav).indexOf(cur) === tabsOf(nav).length - 1,
+        box: b ? [b.left, b.right] : null, line: [LEFT, LEFT + room], inSight: !!b && b.left >= LEFT - 1 && b.right <= LEFT + room + 1,
+        scrollLeft: nav ? nav.scrollLeft : null, counts: nav ? nav.querySelectorAll(".count").length : -1,
+        // The views' line alone in its row, the links above it (tsk-epkwyqrryhx7).
+        alone: !!header.querySelector(".views-row") && header.querySelector(".views-row").childNodes.length === 1 };
+    };
+    // Counts read later (a refresh round, fireIntervals): none at all, or 12 open requests and 3
+    // unread chats in Maity and across projects; null answers as the fixture does.
+    let answer = null;
+    const cleared = (r) => {
+      const by = { ...(r.by_project || {}) };
+      delete by["maintainer/maity"];
+      return { ...r, by_project: by, counts: { ...r.counts, inbox: 0, chat: 0 } };
+    };
+    const back = (r) => ({ ...r, counts: { ...r.counts, inbox: 12, chat: 3 },
+      by_project: { ...(r.by_project || {}), "maintainer/maity": { ...((r.by_project || {})["maintainer/maity"] || {}), inbox: 12, chat: 3 } } });
+    const refresh = async (to) => { answer = to; await fireIntervals(); for (let k = 0; k < 4; k++) await tick(); };
+    const frame = () => new Promise((resolve) => setTimeout(resolve, 0));
+    try {
+      win.Maity.notify.state.counts = null;
+      win.Maity.api.get = (p, ...rest) => (p.startsWith("/me/notifications?limit=0")
+        ? new Promise((resolve, reject) => { ncRelease = () => ncGet(p, ...rest).then(resolve, reject); }) : ncGet(p, ...rest));
+      await go("#/maintainer/maity/settings"); for (let k = 0; k < 6; k++) await tick();
+      seen.drawn = settingsNow();
+      seen.held = !!ncRelease;
+      if (ncRelease) ncRelease();
+      for (let k = 0; k < 6; k++) await tick();
+      seen.counted = settingsNow();
+      win.Maity.api.get = (p, ...rest) => (p.startsWith("/me/notifications?limit=0") && answer
+        ? ncGet(p, ...rest).then(answer) : ncGet(p, ...rest));
+      // The counts cleared (the row's range shrinks, the browser pulls its scroll back), then back.
+      await refresh(cleared); seen.cleared = settingsNow();
+      await refresh(back); seen.back = settingsNow();
+      // The phone turned on its side and back, still stacked, no focus: the line widens to 858 px,
+      // which clamps the scroll, and narrows again to 358.
+      const vRowNow = header.querySelector(".views-row");
+      const watcher = sizeWatchers.find((w) => w.watched.has(vRowNow));
+      room = 858; watcher.fn([{ target: vRowNow }]); await frame(); seen.side = settingsNow();
+      room = 358; watcher.fn([{ target: vRowNow }]); await frame(); seen.upright = settingsNow();
+      // Right to left, drawn afresh with the counts: Settings at the line's left end, scrollLeft
+      // negative; the counts cleared pull it back toward 0, then they come back.
+      rtl = true;
+      await go("#/maintainer/maity/settings"); for (let k = 0; k < 6; k++) await tick();
+      seen.rtl = settingsNow();
+      await refresh(cleared); seen.rtlCleared = settingsNow();
+      await refresh(back); seen.rtlBack = settingsNow();
+      rtl = false;
+      // All projects' pages, Runners the current and last one: counts there, cleared, back.
+      await go("#/runners"); for (let k = 0; k < 6; k++) await tick();
+      seen.all = settingsNow();
+      await refresh(cleared); seen.allCleared = settingsNow();
+      await refresh(back); seen.allBack = settingsNow();
+      // A page of that row with the focus, scrolled out by the current one: a count change brings it
+      // back into sight, not the current page.
+      const allNav = header.querySelector("nav.views");
+      const first = tabsOf(allNav)[0];
+      first.closest = () => first;
+      document.activeElement = first;
+      try {
+        await refresh(cleared);
+        const b = first.getBoundingClientRect();
+        seen.allFocused = [b.left, b.right, b.left >= LEFT - 1 && b.right <= LEFT + room + 1];
+      } finally {
+        document.activeElement = undefined;
+        delete first.closest;
+      }
+    } finally {
+      rtl = false;
+      win.Maity.api.get = ncGet;
+      if (!win.Maity.notify.state.counts) win.Maity.notify.state.counts = ncCounts;
+      Object.keys(layout).forEach((k) => { if (kept[k]) Object.defineProperty(El.prototype, k, kept[k]); else delete El.prototype[k]; });
+    }
+    expect(seen.held && seen.drawn.label === "Settings" && seen.drawn.last && seen.drawn.alone && seen.drawn.counts === 0
+      && seen.drawn.scrollLeft > 0 && seen.drawn.inSight
+      && seen.counted.counts > 0 && seen.counted.alone && seen.counted.inSight,
+      "header: on a phone the current view brought into sight before the counts were read stays in sight once renderCounts draws them " + JSON.stringify({ drawn: seen.drawn, held: seen.held, counted: seen.counted }));
+    expect(seen.cleared && seen.cleared.counts === 0 && seen.cleared.inSight && seen.back.counts === 2 && seen.back.alone && seen.back.inSight,
+      "header: counts cleared, then back: the browser's own pull-back of the scroll is no reader's, and Settings comes back into sight " + JSON.stringify({ cleared: seen.cleared, back: seen.back }));
+    expect(seen.side && seen.side.alone && seen.side.label === "Settings" && seen.side.inSight && seen.upright.alone && seen.upright.inSight,
+      "header: the line widened on the phone's side and narrowed again, without a focus: Settings stays in sight " + JSON.stringify({ side: seen.side, upright: seen.upright }));
+    expect(seen.all && seen.all.label === "Runners" && seen.all.last && seen.all.counts > 0 && seen.all.scrollLeft > 0 && seen.all.inSight
+      && seen.allCleared.counts === 0 && seen.allCleared.inSight && seen.allBack.counts > 0 && seen.allBack.inSight,
+      "header: All projects' pages, counts cleared, then back: Runners, the current page, stays in sight " + JSON.stringify({ all: seen.all, cleared: seen.allCleared, back: seen.allBack }));
+    expect(seen.rtl && seen.rtl.label === "Settings" && seen.rtl.scrollLeft < 0 && seen.rtl.inSight && seen.rtl.counts === 2
+      && seen.rtlCleared.counts === 0 && seen.rtlCleared.inSight && seen.rtlBack.counts === 2 && seen.rtlBack.scrollLeft < 0 && seen.rtlBack.inSight,
+      "header: right to left, counts cleared, then back: the pull-back keeps its sign and Settings comes back into sight " + JSON.stringify({ drawn: seen.rtl, cleared: seen.rtlCleared, back: seen.rtlBack }));
+    expect(seen.allFocused && seen.allFocused[2],
+      "header: All projects' pages, a focused page scrolled out of the line comes back into sight when a count changes " + JSON.stringify(seen.allFocused));
   }
   // Project tabs (tsk-p6aye59z0k7g, docs/api.md §5.1 "Start tabs"): this browser's own, per viewer;
   // the account's list only seeds a browser that has none.
@@ -919,6 +1370,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(CR("a `b` c") === "[[2,5]]" && CR("x ``a`b`` y") === "[[2,9]]" && CR("`open") === "[]"
     && CR("t\n```js\n@x\n```\nz") === "[[2,15]]" && CR("~~~\n@x") === "[[0,6]]" && CR("``a`") === "[]",
     "mentions: code as §8.6 reads it — spans by matching runs, fences to their close or the end, an unclosed run is text");
+  // The group word as the hub scans it, the cases of hub/tests/test_chat_at_all.py (§8.6, A3104).
+  const allCases = [["@all release is tagged", [0]], ["ping @all.", [5]], ["(@all) and @all again", [1, 11]], ["@all-", [0]],
+    ["@all-- now", [0]], ["@all-x", []], ["@All @ALL", []], ["@all#wqe2", []], ["@all/agent-b", []], ["x@all a/@all @allx @all_", []],
+    ["`@all` and\n```\n@all\n```", []], ["@here @everyone @owner", []]];
+  const allWrong = allCases.filter(([t, want]) => JSON.stringify(win.Maity.mentionAll(t)) !== JSON.stringify(want));
+  expect(!allWrong.length, "mentions: @all is one whole candidate as the hub reads it, a trailing - not part of it " + JSON.stringify(allWrong));
   freeText.value = "`@age` and more"; freeText.selectionStart = 5; freeText.dispatch("input"); await tick();
   expect(pickList.hidden, "mentions: nothing inside an inline code span");
   freeText.selectionStart = undefined;
@@ -982,6 +1439,35 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "summary", (id) => "/m/" + id));
   expect(gnStored.querySelector("a.mention") && text(gnStored.querySelector("a.mention")) === "@anna/shop-dev" && gnStored.querySelector("a.mention").getAttribute("href") === "#/m/agt-s2",
     "global names: a stored long mention is a link to its member");
+  // @all in a group chat (docs/api.md §8.6): a stored entry is highlighted and links to nobody; a
+  // literal @all without one, or one whose text moved, stays text.
+  const allEntry = { member_id: null, handle: null, name: null, instance: null, group: "all", field: "body", offset: 0, length: 4 };
+  let allHrefs = 0;
+  const allDrawn = idBoxGn(mentionsDrawn("@all the tag is out", [allEntry], "body", () => { allHrefs += 1; return "/m/x"; }));
+  const allMark = allDrawn.querySelector(".mention");
+  expect(allMark && text(allMark) === "@all" && !allDrawn.querySelector("a") && allHrefs === 0
+    && allMark.getAttribute("title") === "everyone in this chat", "@all: a stored @all is highlighted as a mention, linked to no member");
+  expect(!idBoxGn(mentionsDrawn("@all the tag is out", [], "body", () => "/m/x")).querySelector(".mention")
+    && !idBoxGn(mentionsDrawn("@alt the tag is out", [allEntry], "body", () => "/m/x")).querySelector(".mention"),
+    "@all: without a stored entry, or where the text there is not @all, it stays text");
+  // The picker offers @all in a group chat only, after the members that match.
+  const allText = document.createElement("textarea");
+  const allList = win.Maity.mentionPicker(allText, () => Promise.resolve([
+    { id: "hum-a", kind: "human", handle: "alma", display_name: "Alma" },
+    { id: "hum-l", kind: "human", handle: "all", display_name: "A member named all" }]), "me", { everyone: true });
+  const allOpts = () => allList.querySelectorAll("li.mention-option").map((li) => text(li.childNodes[0]));
+  allText.value = "@a"; allText.dispatch("input"); await tick(); await tick();
+  expect(JSON.stringify(allOpts()) === JSON.stringify(["@alma", "@all"]) && text(allList.querySelectorAll("li")[1]).includes("everyone in this chat"),
+    "@all: the group chat's picker offers @all after the members, never a member named all " + JSON.stringify(allOpts()));
+  allList.querySelectorAll("li.mention-option")[1].dispatch("mousedown"); await tick();
+  expect(allText.value === "@all ", "@all: picking it puts @all in");
+  allText.value = "@b"; allText.dispatch("input"); await tick();
+  expect(allList.hidden, "@all: not offered once the typed handle no longer starts it");
+  const plainText = document.createElement("textarea");
+  const plainList = win.Maity.mentionPicker(plainText, () => Promise.resolve([{ id: "hum-a", kind: "human", handle: "alma", display_name: "Alma" }]), "me");
+  plainText.value = "@al"; plainText.dispatch("input"); await tick(); await tick();
+  expect(JSON.stringify(plainList.querySelectorAll("li.mention-option").map((li) => text(li.childNodes[0]))) === JSON.stringify(["@alma"]),
+    "@all: any other field's picker never offers it");
   // A project with two shop-dev of different owners (fixtures/sample): both by their global names; a
   // project without a shared handle keeps the short ones; the hub's refusal of the short form is said.
   // The old Join and Organisation addresses are gone (§16.11): no view, no redirect.
@@ -2936,7 +3422,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   byId("join-agent").value = "agt-c"; byId("join-agent").dispatch("change");
   const iqPost = win.Maity.api.post;
   win.Maity.api.post = (p, b) => (p === "/projects/maintainer/maity/placements"
-    ? Promise.reject(new win.Maity.api.ApiError("the team has as many instances as its rulebook allows", 409, p, "instance_quota", { max: 3 }))
+    ? Promise.reject(new win.Maity.api.ApiError("the agent runs as many instances as its rulebook allows", 409, p, "instance_quota", { max: 3 }))
     : iqPost(p, b));
   await srSubmit();
   const iqSaid = srForm() && srForm().querySelector(".send-status");
@@ -3070,7 +3556,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const srOwnRoles = srForm() ? byId("join-role").querySelectorAll("option").map((o) => o.getAttribute("value") + ":" + text(o)) : [];
   if (srForm()) { byId("join-role").value = "popelwerfer"; byId("join-role").dispatch("change"); }
   // The steward is the join form's too (§2.3 "The steward"), after the expert, hidden under memory provider none.
-  expect(srOwnRoles.length === 14 && srOwnRoles.slice(-2).join("|") === "popelwerfer:popelwerfer (permissions of Coder)|deployer:deployer (permissions of Ops)"
+  expect(srOwnRoles.length === 15 && srOwnRoles.indexOf("marketing:Marketing") === srOwnRoles.indexOf("writer:Writer") + 1 && srOwnRoles.slice(-2).join("|") === "popelwerfer:popelwerfer (permissions of Coder)|deployer:deployer (permissions of Ops)"
     && srOwnRoles.indexOf("steward:Steward") === srOwnRoles.indexOf("expert:Expert") + 1
     && text(byId("join-role-help")) === "throws popels",
     "placements: a new profile's role offers the project's own roles after the built-in ones, with their base and description " + JSON.stringify(srOwnRoles));
@@ -3521,13 +4007,13 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   const serviceLines = service.querySelectorAll("pre.paste-line").map((p) => text(p));
   const serviceConfig = service.querySelector(".runner-config").textContent;
   expect(JSON.stringify(serviceLines.slice(0, 3)) === JSON.stringify(["sudo apt install tmux socat bubblewrap git pipx",
-    "sudo apt install make python3-venv python3-dev build-essential postgresql && sudo systemctl disable --now postgresql", "sudo pipx install --global maity"])
-    && /^printf '%s\\n' 'FIXT-URE0-RUNR' \| sudo maity runner install 'https:\/\/maity\.example\/r\/FIXTURE-\S+' --code-file -$/.test(serviceLines[3])
+    "sudo apt install make python3-venv python3-dev build-essential postgresql && sudo systemctl disable --now postgresql", "sudo pipx install --global maity-runner && sudo pipx install --global maity"])
+    && /^printf '%s\\n' 'FIXT-URE0-RUNR' \| sudo maity-runner install 'https:\/\/maity\.example\/r\/FIXTURE-\S+' --code-file -$/.test(serviceLines[3])
     && JSON.stringify(serviceLines.slice(4)) === JSON.stringify(["sudo systemctl restart maity-runner",
       "sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions",
       "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions/<version>/bin/claude'",
       "cd / && sudo -u maity-runner -H gh auth login", "cd / && sudo -u maity-runner -H gh auth setup-git",
-      "cd / && sudo -u maity-runner -H maity runner check --config /etc/maity-runner/runner.toml"])
+      "cd / && sudo -u maity-runner -H maity-runner check --config /etc/maity-runner/runner.toml"])
     && text(service).includes("Without it the first push fails with \"could not read Username\".")
     && text(service).includes("in maity-runner's home (/var/lib/maity-runner); trust that folder"),
     "runners: the service's steps: packages, the CLI for every user, install with the code on stdin, restart, tool and forge login from a directory maity-runner can enter, then check " + JSON.stringify(serviceLines));
@@ -3550,19 +4036,20 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(service.hidden && !steps.hidden, "runners: choosing the terminal shows its steps instead");
   const config = text(steps.querySelector(".runner-config"));
   const pairText = text(steps.querySelector(".pair-line-step pre"));
-  expect(/^printf '%s\\n' 'FIXT-URE0-RUNR' \| maity runner pair 'https:\/\/maity\.example\/r\/FIXTURE-\S+' --code-file -$/.test(pairText)
+  expect(/^printf '%s\\n' 'FIXT-URE0-RUNR' \| maity-runner pair 'https:\/\/maity\.example\/r\/FIXTURE-\S+' --code-file -$/.test(pairText)
     && !text(steps).includes("--code FIXT"), "runners: the terminal's pair line pipes the code in too " + JSON.stringify(pairText));
-  expect(text(steps).includes("maity runner pair 'https://maity.example/r/FIXTURE-") && text(steps).includes("pipx install")
-    && text(steps).includes("maity runner check") && text(steps).includes("maity runner serve"), "runners: the steps: install, configure, pair, check, serve");
+  expect(text(steps).includes("maity-runner pair 'https://maity.example/r/FIXTURE-") && text(steps).includes("pipx install maity-runner && pipx install maity")
+    && text(steps).includes("maity-runner check") && text(steps).includes("maity-runner serve"), "runners: the steps: install, configure, pair, check, serve");
   expect(config.includes('url = "https://maity.example"') && config.includes('projects = ["maintainer/maity", "maintainer/sample"]')
     && config.includes('"github.com/oliver-zehentleitner/maity"') && config.includes('"github.com/example/sample-shop"')
     && config.includes("[harness.claude-code]") && config.includes('layout = "single"') && !config.includes("FIXT-URE0") && !config.includes("/r/FIXTURE"),
     "runners: the starter configuration names the hub, the projects and their repositories, and no secret");
   expect(["state_dir", "workspaces", "tmux_socket", "max_agents", "default_mode", "default_model", "binary"].every((k) => !config.includes(k + " =")),
     "runners: the starter configuration holds only the keys without a default");
-  expect(text(steps).includes("installs the published CLI, which brings maity runner pair, check, serve and stop-all")
-    && text(steps).includes("Start it: maity runner serve.") && !text(steps).includes("not in the CLI yet"),
-    "runners: the steps name the published CLI and how to start the runner");
+  expect(text(steps).includes("Install the Maity runner and CLI:")
+    && text(steps).includes("installs the runner (maity-runner pair, check, serve, stop-all) and the maity CLI its agents use")
+    && text(steps).includes("Start it: maity-runner serve.") && !text(steps).includes("not in the CLI yet"),
+    "runners: the steps name the runner's package beside the CLI and how to start the runner");
   const hostile = win.Maity.runnerStarterConfig("https://h.example", [{ full_name: "a\"b\\c\u007f\n\ud800", repository: null }]);
   expect(hostile.includes('projects = ["a\\"b\\\\c\\u007f\\u000a\ufffd"]'), "runners: TOML strings escape quotes, backslashes, control characters and DEL; a lone surrogate is replaced");
   expect(win.Maity.runnerStarterConfig("https://h.example", []).includes("projects = []   # none chosen"), "runners: no project chosen is said in the configuration");
@@ -3596,9 +4083,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(byId("pair-way-service").checked && !rpService.hidden && rpTerminal.hidden
     && JSON.stringify(rpLines.slice(0, 2)) === JSON.stringify(["sudo systemctl stop maity-runner",
       "sudo -u maity-runner mv /var/lib/maity-runner/state/credential /var/lib/maity-runner/state/credential.old"])
-    && /^cd \/ && printf '%s\\n' 'FIXT-URE0-RUNR' \| sudo -u maity-runner -H maity runner pair 'https:\/\/maity\.example\/r\/FIXTURE-\S+' --code-file - --config \/etc\/maity-runner\/runner\.toml$/.test(rpLines[2])
+    && /^cd \/ && printf '%s\\n' 'FIXT-URE0-RUNR' \| sudo -u maity-runner -H maity-runner pair 'https:\/\/maity\.example\/r\/FIXTURE-\S+' --code-file - --config \/etc\/maity-runner\/runner\.toml$/.test(rpLines[2])
     && JSON.stringify(rpLines.slice(3)) === JSON.stringify(["sudo systemctl restart maity-runner",
-      "cd / && sudo -u maity-runner -H maity runner check --config /etc/maity-runner/runner.toml"])
+      "cd / && sudo -u maity-runner -H maity-runner check --config /etc/maity-runner/runner.toml"])
     && !rpService.querySelector(".runner-config") && rpService.querySelectorAll(".pair-line-step").length === 1,
     "runners: a service's re-pair stops it, moves the credential aside, pairs as maity-runner with install's file, starts and checks it " + JSON.stringify(rpLines));
   expect(rpTerminal.querySelectorAll("pre.paste-line").map((p) => text(p)).includes("mv ~/.local/state/maity-runner/credential ~/.local/state/maity-runner/credential.old"),
@@ -3656,7 +4143,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   btn(card("home-laptop"), "Remove").click(); await tick(); await tick(); await tick();
   win.Maity.api.del = rDelNow;
   expect(!card("home-laptop") && text(main).includes("home-laptop was removed.") && text(main).includes("plc-0003")
-    && text(main).includes("maity runner stop-all"), "runners: removed, with the agents still running that are now the operator's to end");
+    && text(main).includes("maity-runner stop-all"), "runners: removed, with the agents still running that are now the operator's to end");
   win.Maity.api.post = rPost; win.Maity.api.patch = rPatch; win.Maity.api.del = rDel;
   const rAgain = await win.Maity.api.del("/runners/rnr-0002");
   const rApplied = rFirst && rFirst.on_runner_revoke;
@@ -3903,9 +4390,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "trust: a proxy never governs; an admin reviewer does; a guest reviewer reviews nothing");
   // Every role of §2.3, once, with its label and help; a security team holds the scopes of its base.
   const rlT = win.Maity.trust;
-  expect(rlT.ROLES.join() === "coder,reviewer,tester,designer,writer,ops,proxy,manager,red-team,blue-team,purple-team,expert,steward"
+  expect(rlT.ROLES.join() === "coder,reviewer,tester,designer,writer,marketing,ops,proxy,manager,red-team,blue-team,purple-team,expert,steward"
     && rlT.roleLabel("red-team") === "Red team" && rlT.roleLabel("manager") === "Manager" && rlT.ROLES.every((r) => rlT.roleHelp(r).length > 10)
-    && rlT.MEMBER_ROLES.join() === "coder,reviewer,tester,designer,writer,manager,red-team,blue-team,purple-team,expert,steward"
+    && rlT.MEMBER_ROLES.join() === "coder,reviewer,tester,designer,writer,marketing,manager,red-team,blue-team,purple-team,expert,steward"
     && !rlT.NEEDS_ROLES.includes("expert") && rlT.tokenWords("role:expert") === "every expert"
     && !rlT.NEEDS_ROLES.includes("steward") && rlT.tokenWords("role:steward") === "every steward" && rlT.roleLabel("steward") === "Steward",
     "roles: the dashboard's one list holds every role of §2.3 with a label and a help text; a member's own agent gets all but ops and proxy");
@@ -3913,6 +4400,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(rlT.offered({ project: { memory: { provider: "none" } } }, rlT.ROLES).join() === rlT.ROLES.filter((r) => r !== "steward").join()
     && rlT.offered({ project: { memory: { provider: "keep-the-why" } } }, rlT.ROLES).includes("steward"),
     "roles: the steward is offered only where the project has a memory provider");
+  // Marketing (§2.3 "Marketing"): a built-in role after writer, a card may need it; a project role
+  // that kept its name reads "marketing (custom)" by its role_base, and the built-in one does not.
+  const keptMk = { trust: "member", role: "marketing", role_base: "coder" };
+  const builtMk = { trust: "member", role: "marketing", role_base: "marketing" };
+  expect(rlT.roleLabel("marketing") === "Marketing" && rlT.NEEDS_ROLES.includes("marketing")
+    && rlT.tokenWords("role:marketing") === "every marketing member"
+    && rlT.keptCustom(keptMk) && !rlT.keptCustom(builtMk) && !rlT.keptCustom({ role: "legal", role_base: "coder" })
+    && rlT.words(keptMk) === "member · marketing (custom)" && rlT.words(builtMk) === "member · marketing",
+    "roles: marketing is built in after writer; a project role that kept the name reads as custom");
+  {
+    const sel = win.Maity.dom.h("select", { id: "smoke-kept-marketing" });
+    rlT.fillRoles(sel, ["writer", "marketing"], rlT.currentValue(keptMk), "writer", [], keptMk);
+    const opts = sel.querySelectorAll("option");
+    expect(opts.length === 3 && opts[1].getAttribute("value") === "kept:marketing" && opts[1].textContent === "marketing (custom)"
+      && opts[2].getAttribute("value") === "marketing" && opts[2].textContent === "Marketing" && sel.value === "kept:marketing"
+      && rlT.currentValue(builtMk) === "marketing" && !rlT.isKeptValue("marketing"),
+      "roles: the picker of a member who holds the kept project role marketing keeps it by a value of its own, the built-in one beside it");
+  }
   expect(rlT.tests({ trust: "member", role: "red-team" }) && !rlT.reviews({ trust: "member", role: "red-team" })
     && rlT.reviews({ trust: "member", role: "purple-team" }) && rlT.releases({ trust: "member", role: "purple-team" })
     && !rlT.tests({ trust: "member", role: "blue-team" }) && !rlT.reviews({ trust: "member", role: "blue-team" }),
@@ -4529,6 +5034,19 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "board: a member moves only its own cards; a reviewer has done authority");
   expect(JSON.stringify(T(Object.assign({}, mctx, { project: { policy: { done_authority: "holder" } } }), tc("in_progress", { claim: { holder: "hum-maintainer" } }))) === JSON.stringify(["done"]),
     "board: with holder authority the holder moves its card to done");
+  // §6.6: a card blocked from review whose merge is observed is closed by the done authority.
+  const mergedReport = (observed, mismatch) => ({ report: { observed: { pr_state: observed }, mismatch } });
+  const tb = (from, report) => tc("blocked", Object.assign({ status_before_block: from, blocked_by_request: "req-1" }, report));
+  const asReviewer = Object.assign({}, mctx, { trust: "member", role: "reviewer" });
+  expect(JSON.stringify(T(bctx, tb("review", mergedReport("merged", false)))) === JSON.stringify(["done", "cancelled"])
+    && JSON.stringify(T(asReviewer, tb("review", mergedReport("merged", false)))) === JSON.stringify(["done"]),
+    "board: a card blocked from review with its merge observed offers Done to the done authority");
+  expect(JSON.stringify(T(bctx, tb("in_progress", mergedReport("merged", false)))) === JSON.stringify(["cancelled"])
+    && JSON.stringify(T(bctx, tb("review", mergedReport("open", false)))) === JSON.stringify(["cancelled"])
+    && JSON.stringify(T(bctx, tb("review", mergedReport("merged", true)))) === JSON.stringify(["cancelled"])
+    && !T(mctx, tb("review", mergedReport("merged", false))).length
+    && !T(Object.assign({}, bctx, { project: { policy: { done_authority: "reviewer_and_tester" } } }), tb("review", mergedReport("merged", false))).includes("done"),
+    "board: no Done when blocked from in_progress, not merged, merged with a mismatch, for a coder, or under two signatures");
   // Two signatures (§6.4): done is a signature; holding both, only the menu can say which; one member never fills both.
   const SS = win.Maity.boardEdit.signSlots;
   const twoCtx = (x) => Object.assign({}, bctx, { project: { policy: { done_authority: "reviewer_and_tester" } } }, x);
@@ -4784,7 +5302,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(hlBlock[0] === "project-links" && hlBlock.findIndex((c) => c.split(" ").includes("state")) > 0
     && header.querySelector(".project-links").childNodes.length === hlLinks().length
     && !header.querySelector(".project-links").querySelector(".state"),
-    "header: the state stands to the right of the project's links (tsk-hf70q6maf8cv), outside the row that scrolls: " + hlBlock.join());
+    "header: the state stands to the right of the project's links (tsk-hf70q6maf8cv), after them in the block's one line: " + hlBlock.join());
   // Pull Requests per forge (tsk-hf70q6maf8cv) and Actions (tsk-kdkdy864q11r): none for a forge the table does not
   // know; Actions only where the forge calls its workflows so (GitHub, Gitea), between Repository and Pull Requests.
   const hlPulls = win.Maity.api.get;
@@ -5270,7 +5788,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(byoButton() && !byoButton().disabled && /^\d+ of 10 agents of yours$/.test(text(byoNote())), "own agents: below the limit, Add my agent is on");
   await joinAny(); await tick();
   expect(byId("join-trust") && byId("join-trust").querySelectorAll("option").map((o) => o.getAttribute("value")).join() === "member,guest"
-    && byId("join-role").querySelectorAll("option").map((o) => o.getAttribute("value")).join() === "coder,reviewer,tester,designer,writer,manager,red-team,blue-team,purple-team,expert,steward"
+    && byId("join-role").querySelectorAll("option").map((o) => o.getAttribute("value")).join() === "coder,reviewer,tester,designer,writer,marketing,manager,red-team,blue-team,purple-team,expert,steward"
     && byId("join-reports") && byId("join-reports").querySelectorAll("option").map((o) => o.getAttribute("value")).join() === "hum-maintainer"
     && byId("join-reports").value === "hum-maintainer" && !byId("join-areas") && text(main.querySelector(".join-panel")).includes("Join my agent"),
     "own agents: the panel offers only member or guest, every role but ops and proxy, reports to oneself or one's own managers (§3.1), no areas");
@@ -5283,7 +5801,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/agents"); for (let k = 0; k < 6; k++) await tick(); await openAgentCards();
   await joinAny(); for (let k = 0; k < 4; k++) await tick();
   const byoOwnRoles = byId("join-role") ? byId("join-role").querySelectorAll("option").map((o) => o.getAttribute("value")).join() : null;
-  expect(byoOwnRoles === "coder,reviewer,tester,designer,writer,manager,red-team,blue-team,purple-team,expert,steward,popelwerfer",
+  expect(byoOwnRoles === "coder,reviewer,tester,designer,writer,marketing,manager,red-team,blue-team,purple-team,expert,steward,popelwerfer",
     "own agents: the project's own roles follow the built-in ones, one on ops not " + byoOwnRoles);
   win.Maity.api.get = byoRolesGet;
   // One's own agent with the role manager is offered as its boss; one on a project role based on
@@ -5331,7 +5849,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const mrPlacement = { id: "plc-own1", project: "maintainer/maity", agent: { id: "agt-n", handle: "nova", display_name: "Nova", avatar_url: null },
       runner: { id: "rnr-m1", name: "my-box" }, target: null, harness: "claude-code", mode: "interactive", model: null, workspace: { clone: "nova", branch: null },
       desired: "stopped", generation: 1, rejoin: false, fresh_session: false, approval: { status: "approved", request_id: null, pending_change: null },
-      credential_id: null, instance: null, reported_current: false, reported: null, session_hint: null, logs_hint: "maity runner logs plc-own1",
+      credential_id: null, instance: null, reported_current: false, reported: null, session_hint: null, logs_hint: "maity-runner logs plc-own1",
       active: true, closed_at: null, closed_reason: null, created_by: "hum-maintainer", proposed_by: null, foreign: false };
     let mrListed = false, mrNoRunners = false;
     win.Maity.api.getAll = (p, ...rest) => {
@@ -5902,7 +6420,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(aoForm() && byId("agent-owners-select").value === "" && text(byId("agent-owners-select")).includes("Not set, follows the public page (now: "),
     "agent owners: unset, the form says what it reads now");
   const aoRoles = aoForm().querySelectorAll("input").filter((b) => b.attrs.type === "checkbox").map((b) => b.attrs.value);
-  expect(aoRoles.join() === "coder,designer,writer" && byId("outside-role-coder").checked && !byId("outside-role-writer").checked,
+  expect(aoRoles.join() === "coder,designer,writer,marketing" && byId("outside-role-coder").checked && !byId("outside-role-writer").checked,
     "agent owners: only the working roles are offered, coder by default " + aoRoles.join());
   const aoPatches = [];
   const aoPatch = win.Maity.api.patch;
@@ -6085,6 +6603,40 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(JSON.stringify(ocAnswers) === JSON.stringify(['invalid:{"fields":{"policy.looking_for_coders":"unknown"}}', 'invalid:{"fields":{"policy.outside_claims":"unknown"}}',
     'invalid:{"fields":{"outside_claims_max":"out_of_range"}}', 'invalid:{"fields":{"outside_claims_max":"out_of_range"}}', "ok", "ok"]),
     "fixture hub: an unknown looking_for_coders or outside_claims and a limit of 0 are refused, no limit is taken " + JSON.stringify(ocAnswers));
+  // §6.1 outside_claim_requests_open_max: 1 to 100, never null, 3 by default (req-yac2jw230yjj).
+  const ocOpenAnswers = [];
+  for (const v of [0, 101, null, "3", 1.5, 1, 100, 3]) ocOpenAnswers.push(await oaHub({ outside_claim_requests_open_max: v }));
+  const ocOpenWrong = 'invalid:{"fields":{"outside_claim_requests_open_max":"out_of_range"}}';
+  expect(JSON.stringify(ocOpenAnswers) === JSON.stringify([ocOpenWrong, ocOpenWrong, ocOpenWrong, ocOpenWrong, ocOpenWrong, "ok", "ok", "ok"]),
+    "fixture hub: outside_claim_requests_open_max takes 1 to 100 and refuses 0, 101, null, a string and a fraction " + JSON.stringify(ocOpenAnswers));
+  win.Maity.onWrite("/projects/maintainer/maity");
+  await projectSettings("work");
+  const ocOpen = () => byId("outside-claim-requests-open-max");
+  expect(ocOpen() && ocOpen().value === "3" && ocOpen().attrs.min === "1" && ocOpen().attrs.max === "100"
+    && text(ocForm()).includes("Claim requests one outside agent may have waiting at once"),
+    "outside claims: the cap of waiting claim requests is shown with its stored 3, from 1 to 100");
+  const ocOpenSent = [];
+  win.Maity.api.patch = (p, b) => { ocOpenSent.push(b); return Promise.resolve({}); };
+  for (const wrong of ["0", "101", "", "2.5"]) {
+    ocOpen().value = wrong; byId("outside-claims-reason").value = "fewer";
+    ocForm().dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+    expect(!ocOpenSent.length && text(byId("outside-claims-error")) === "Enter a whole number from 1 to 100."
+      && ocOpen().attrs["aria-invalid"] === "true",
+      "outside claims: a cap of waiting requests of " + JSON.stringify(wrong) + " is refused before it is sent");
+  }
+  ocOpen().value = "3";
+  ocForm().dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+  expect(!ocOpenSent.length, "outside claims: an unchanged cap of waiting requests sends nothing");
+  ocOpen().value = "5";
+  ocForm().dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+  expect(ocOpenSent.length === 1 && JSON.stringify(ocOpenSent[0]) === JSON.stringify({ policy: { outside_claim_requests_open_max: 5 }, reason: "fewer" }),
+    "outside claims: a changed cap of waiting requests is sent alone with its reason " + JSON.stringify(ocOpenSent[0]));
+  win.Maity.api.patch = (p, b) => { ocOpenSent.push(b); return Promise.reject(new win.Maity.api.ApiError("x", 400, p, "invalid", { fields: { outside_claim_requests_open_max: "out_of_range" } })); };
+  ocOpen().value = "7"; byId("outside-claims-reason").value = "fewer";  // the saved form was drawn again
+  ocForm().dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
+  expect(ocOpenSent.length === 2 && text(byId("outside-claims-error")) === "Enter a whole number from 1 to 100." && ocOpen().attrs["aria-invalid"] === "true",
+    "outside claims: the hub's out_of_range on the cap of waiting requests is said at its field");
+  win.Maity.api.patch = ocPatch;
   // The fixture hub's own refusals, the caller's trust set in its me.json: an admin who is no owner sets
   // human but not agent or direct (owner_only); a caller with trust outside names no open_to_outsiders on
   // POST or PATCH (outside_trust), and the refused PATCH changes nothing.
@@ -6143,6 +6695,56 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   aoManage().querySelector("form.member-lift").dispatch("submit"); for (let k = 0; k < 6; k++) await tick();
   expect(text(main).includes("This isolation cannot be lifted: the agent's owner is no member"), "agent owners: a refused lift explains owner_not_member");
   win.Maity.api.del = ownersDel; win.Maity.api.get = ownersGet;
+
+  // Remove and block (§3.1, "The outsiders of a project"; tsk-7npvfxs9fmgn): on the Manage row of an agent whose
+  // owner is no member, after a confirmation; the blocked people under their own filter, each with Lift block.
+  const blGet = win.Maity.api.get, blAll = win.Maity.api.getAll, blDel = win.Maity.api.del, blConfirm = win.confirm;
+  const blOwner = { id: "hum-gone", handle: "gone", display_name: "Gone Person" };
+  const blItem = { person: { handle: "gone", display_name: "Gone Person", avatar_url: null }, agents: [], open_joins: [], claims: [],
+    agents_max: null, blocked: { since: "2026-11-30T10:00:00Z", by: "hum-maintainer" } };
+  let blBlocked = [];
+  const blDels = [];
+  const blMembers = (x) => (x && x.items
+    ? Object.assign({}, x, { items: x.items.map((m) => (m.id === "agt-b" ? Object.assign({}, m, { owner_id: "hum-gone", owner: blOwner }) : m)) })
+    : x);
+  win.Maity.api.get = (p) => blGet(p).then((x) => (p.startsWith("/projects/maintainer/maity/members") ? blMembers(x) : x));
+  win.Maity.api.getAll = (p, first) => (p.startsWith("/projects/maintainer/maity/outsiders")
+    ? Promise.resolve({ items: blBlocked.slice(), next_cursor: null })
+    : blAll(p, first).then((x) => (p.startsWith("/projects/maintainer/maity/members") ? blMembers(x) : x)));
+  win.Maity.api.del = (p) => {
+    blDels.push(p);
+    if (p === "/projects/maintainer/maity/outsiders/gone") blBlocked = [blItem];
+    if (p === "/projects/maintainer/maity/outsiders/gone/block") blBlocked = [];
+    return Promise.resolve(null);
+  };
+  win.Maity.onWrite("/projects/maintainer/maity");
+  await go("#/maintainer/maity/team"); for (let k = 0; k < 6; k++) await tick();
+  const blRow = main.querySelectorAll("tr.member").find((r) => r.getAttribute("data-member") === "agt-b");
+  blRow.querySelectorAll("button").find((x) => /^Manage /.test(x.getAttribute("aria-label") || "")).click(); for (let k = 0; k < 6; k++) await tick();
+  const blManage = () => main.querySelectorAll("tr.member-manage").find((r) => r.id === "member-manage-agt-b");
+  const blButton = () => blManage() && blManage().querySelectorAll("button").find((x) => text(x) === "Remove and block Gone Person");
+  expect(blButton(), "block: the Manage row of an agent whose owner is no member offers Remove and block");
+  let blAsked = null;
+  win.confirm = (q) => { blAsked = q; return false; };
+  blButton().click(); for (let k = 0; k < 6; k++) await tick();
+  expect(blAsked && blAsked.startsWith("Remove every agent of Gone Person") && blDels.length === 0,
+    "block: asked first; declined, nothing sent " + JSON.stringify([blAsked, blDels]));
+  win.confirm = () => true;
+  blButton().click(); for (let k = 0; k < 6; k++) await tick();
+  expect(blDels.length === 1 && blDels[0] === "/projects/maintainer/maity/outsiders/gone" && text(main).includes("Gone Person is blocked; their agents were removed."),
+    "block: the call names the owner by handle, and the outcome is said " + JSON.stringify(blDels));
+  const blFilter = byId("members-blocked");
+  expect(blFilter && !blFilter.checked, "block: an admin has a Blocked from outside filter, off at first");
+  blFilter.checked = true; blFilter.dispatch("change"); for (let k = 0; k < 6; k++) await tick();
+  const blLift = main.querySelectorAll("button").find((x) => text(x) === "Lift block");
+  expect(blLift && text(main).includes("Blocked from outside (1)") && text(main).includes("@gone") && !main.querySelectorAll("tr.member").some((r) => r.getAttribute("data-member")),
+    "block: the filter lists the blocked person with Lift block, in place of the members");
+  blLift.click(); for (let k = 0; k < 6; k++) await tick();
+  expect(blDels.length === 2 && blDels[1] === "/projects/maintainer/maity/outsiders/gone/block"
+    && text(main).includes("The block on Gone Person is lifted.") && text(main).includes("Nobody is blocked from this project."),
+    "block: Lift block sends the lift, and the list is empty again " + JSON.stringify(blDels));
+  win.Maity.api.get = blGet; win.Maity.api.getAll = blAll; win.Maity.api.del = blDel; win.confirm = blConfirm;
+  win.Maity.onWrite("/projects/maintainer/maity");
   await go("#/maintainer/maity/inbox");
 
   // Outage and cover (§6.12) in a member list: the limit and its reason, who covers, whom one covers; nothing for the rest.
@@ -6411,6 +7013,17 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && fsCss.includes("html.chat-full .chat-pane.chat-full-pane .compose { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }")
       && fsCss.includes("html.chat-full .chat-pane.chat-full-pane .compose > textarea { flex: 0 1 auto; min-height: 44px; }"),
       "chat full screen: short of room, the history gives up all of it first, then the field down to one line; Send's row keeps its own");
+    // On a phone the composer's action row does not wrap (tsk-jnc2x70t1s1d): Send, its last part, wrapped to a
+    // line of its own under the keyboard once Follow my profile or a status line made the row too long. The
+    // layout itself is measured in the browser (web/tools/e2e.py chat_send_row_long); this keeps the rule.
+    expect(fsPhone.includes(".compose-actions { flex-wrap: nowrap; }") && !/\.compose-actions \{[^}]*flex-wrap: wrap/.test(fsCss)
+      && fsPhone.includes(".compose-actions > button, .compose-actions .send-with-keys > button { flex: 0 0 auto; min-height: 44px; }"),
+      "phone width: the composer's action row stays one row, Send never shrinks or wraps off it");
+    // In that one row the parts between Attach and Send break a long word (an error, a URL, German) inside
+    // themselves: the status line would spill behind Send, and the switch's own failure would widen it past the edge.
+    expect(/\.compose-actions > \.send-status \{[^}]*min-width: 0;[^}]*overflow-wrap: anywhere;/.test(fsCss)
+      && /\.meat-chat \{[^}]*overflow-wrap: anywhere;/.test(fsCss),
+      "composer row: the status line and the meat-proxy switch break a long word inside themselves");
   }
   {
     // A direct chat offers the members too; a pick keeps the draft and the hint that a mention tells nobody here.
@@ -6708,7 +7321,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     // Copy beside the runner owner's logs command is no action on the placement.
     && !plRow("plc-0004").querySelectorAll("button").filter((b) => b.textContent !== "Copy").length,
     "placements: pending consent links to its request in the inbox, and offers nothing else here");
-  expect(text(plRow("plc-0001")).includes("Session: tmux -S /var/lib/maity-runner/tmux.sock attach") && text(plRow("plc-0001")).includes("Logs: maity runner logs plc-0001")
+  expect(text(plRow("plc-0001")).includes("Session: tmux -S /var/lib/maity-runner/tmux.sock attach") && text(plRow("plc-0001")).includes("Logs: maity-runner logs plc-0001")
     && plRow("plc-0001").querySelectorAll(".placement-command").length === 2 && plRow("plc-0001").querySelectorAll(".placement-command button").every((b) => b.textContent === "Copy")
     && !text(plRow("plc-0002")).includes("Session:"), "placements: the runner's owner sees how to look at it, each command in its box with Copy");
   expect(plRow("plc-0003").querySelector(".placement-state").classList.contains("pill-bad") && plRow("plc-0004").querySelector(".placement-consent").classList.contains("pill-warn"),
@@ -9828,6 +10441,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   feed = [{ seq: 10004, kind: "request_created", actor: { member_id: "agt-b" }, payload: {} }];
   await fireIntervals(); await tick();
   expect(gets.slice(before).filter((p) => p === "/me").length >= 1, "a request event re-reads /me");
+  // A claim request filed or settled moves counts.inbox too (§18.2, tsk-ndmybdb2eeq7; a confirm settles
+  // through task_claimed): its event re-reads the counts at once as well. The round fired with it reads
+  // /me on its own, so the event's read is the one more than a card event's.
+  {
+    const meReads = async (kind) => {
+      const from = gets.length;
+      feed = [{ seq: 10004, kind, actor: { member_id: "agt-b" }, payload: {} }];
+      await fireIntervals(); await tick(); await tick();
+      return gets.slice(from).filter((p) => p === "/me").length;
+    };
+    const plain = await meReads("task_updated");
+    const claimKinds = {};
+    for (const kind of ["claim_requested", "claim_declined", "task_claimed"]) claimKinds[kind] = await meReads(kind);
+    feed = [];
+    expect(Object.values(claimKinds).every((n) => n > plain),
+      "a claim request's event (filed, declined, confirmed as task_claimed) re-reads the counts at once " + JSON.stringify({ plain, claimKinds }));
+  }
   const realGet4 = win.Maity.api.get;
   // One more open request: in /me and in §18.2's inbox count, which the list's reload follows.
   const bump = (slug) => (p) => (p === "/me"
@@ -10121,8 +10751,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(main).includes("maity join https://maity.example/j/FIXTURE") && text(main).includes("shown once"), "paste line shown once");
   expect(text(main).includes("as a message in its clone of the repository") && text(main).includes("install the maity CLI first") && text(main).includes("follows the join page"), "the paste line says where it goes");
   btn(main, "Copy").click(); await tick();
-  expect(ctx.copied && ctx.copied.startsWith("export PATH=") && ctx.copied.includes("|| { pipx install maity; }; }") && / && maity join https:\/\/maity\.example\/j\/FIXTURE-\S+ --code FIXT-URE0-0000$/.test(ctx.copied),
+  expect(ctx.copied && ctx.copied.startsWith("export PATH=") && ctx.copied.includes("&& { pipx install maity; }; }; }") && / && maity join https:\/\/maity\.example\/j\/FIXTURE-\S+ --code FIXT-URE0-0000$/.test(ctx.copied),
     "copy puts the line as the hub gave it on the clipboard: installs if missing, and joins");
+  // What the line needs, above it (§3.2, tsk-dmyp29k2y4cq): Python 3.11 and pipx, or the venv the line names.
+  const needsResult = main.querySelector(".join-result");
+  const needs = needsResult.querySelector("p.join-needs");
+  expect(needs && text(needs) === win.Maity.t("join.line.needs_pipx") && text(needs).includes("Python 3.11") && text(needs).includes("venv")
+    && needsResult.childNodes.indexOf(needs) < needsResult.childNodes.indexOf(needsResult.querySelector(".paste-row")),
+    "join: the prerequisite (Python 3.11, pipx or a venv) stands above the line");
   expect(byId("join-line-posix").checked === true && !byId("join-line-join").checked, "the line starts at the browser's system");
   byId("join-line-windows").checked = true; byId("join-line-windows").dispatch("change");
   btn(main, "Copy").click(); await tick();
@@ -10218,7 +10854,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "join: a replacing instance's line comes after the note on its own state directory, the export named, resume warned off");
   await inAgain(); inPick("agt-b"); inNew(); await inSubmit();
   expect(inPosts.length === 2 && inPosts[1][1].new_instance === true && !("replaces" in inPosts[1][1]) && !main.querySelector(".join-result")
-    && text(main).includes("No join created: the team has as many instances as its rulebook allows"),
+    && text(main).includes("No join created: the agent runs as many instances as its rulebook allows"),
     "join: another instance beyond the team's limit shows the hub's instance_quota as it is");
   const inQuota = main.querySelector("a.join-quota-link");
   expect(inQuota && inQuota.getAttribute("href") === "#/maintainer/maity/agents/agt-b/rulebook" && text(inQuota) === "Raise it in the team's rulebook",
@@ -13644,7 +14280,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const gcView = await win.Maity.api.get("/projects/maintainer/maity/conversations/cnv-0007");
     const inChat = gcView.participants.map((p) => "@" + p.handle);
     const offered = await picksOn(byId("chat-text"), "@");
-    expect(offered.length > 0 && offered.every((o) => inChat.includes(o.split("#")[0])) && !offered.includes("@maintainer"), "mentions: a group chat offers its participants, not the reader " + JSON.stringify(offered) + JSON.stringify(inChat));
+    // `@all` comes last, after the participants (§8.6 "`@all` in a group chat").
+    const members = offered.filter((o) => o !== "@all");
+    expect(members.length > 0 && members.every((o) => inChat.includes(o.split("#")[0])) && !offered.includes("@maintainer") && offered[offered.length - 1] === "@all", "mentions: a group chat offers its participants, not the reader, then @all " + JSON.stringify(offered) + JSON.stringify(inChat));
     byId("chat-text").value = ""; byId("chat-text").dispatch("input");
   }
   win.Maity.chatParts.follower = gfReal;
@@ -13686,6 +14324,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   });
   expect(JSON.stringify(gcHints) === JSON.stringify(["", "", "", "", "@agent-c"]),
     "group chat: hyphenated global names, a run with _ after it and a participant with a trailing - give no hint; a trailing - is not the handle's " + JSON.stringify(gcHints));
+  // @all mentions everyone in the chat (§8.6): no handle to check.
+  byId("chat-text").value = "@all go ahead"; byId("chat-text").dispatch("input");
+  expect(main.querySelector(".group-chat .mention-hint").hidden, "group chat: @all gives no hint");
   byId("chat-text").value = "@agent-a go ahead"; byId("chat-text").dispatch("input");
   expect(main.querySelector(".group-chat .mention-hint").hidden, "group chat: a mention of a participant gives no hint");
   main.querySelector(".group-chat form.compose").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
@@ -14990,6 +15631,84 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   for (let i = 0; i < 60; i++) await win.Maity.api.post("/projects/maintainer/maity/ticker", { type: "note", text: "burst " + i, to: ["trust:admin"] });
   await fireIntervals(); for (let k = 0; k < 12; k++) await tick();
   expect(tkItems().length === tkMany + 60 && text(tkItems()[0]).includes("burst 59"), "ticker: more than a page of new items, every one arrives");
+  // A forward page shorter than the limit is not the end while next_cursor is set (§1.4): the read
+  // follows it, by the cursor alone, which the hub takes without after= (tsk-5q6vkgn4syh6).
+  const tkFwd = [];
+  win.Maity.api.get = (p) => {
+    if (!p.includes("/ticker?") || !(p.includes("after=") || p.includes("cursor=%2B"))) return tkGet(p);
+    tkFwd.push(p);
+    return tkGet(p.replace("limit=50", "limit=1"));
+  };
+  const tkShort = tkItems().length;
+  for (let i = 0; i < 3; i++) await win.Maity.api.post("/projects/maintainer/maity/ticker", { type: "note", text: "short page " + i, to: ["trust:admin"] });
+  await fireIntervals(); for (let k = 0; k < 12; k++) await tick();
+  expect(tkItems().length === tkShort + 3 && text(tkItems()[0]).includes("short page 2") && tkFwd.length >= 3
+    && /after=\d+/.test(tkFwd[0]) && tkFwd.slice(1).every((p) => p.includes("cursor=%2B") && !p.includes("after=")),
+    "ticker: short forward pages are followed by next_cursor, alone, until it is null " + JSON.stringify([tkItems().length - tkShort, tkFwd.length]));
+  // A round reads 20 pages at most; with a cursor left it goes on by itself after a pause, with no second
+  // signal: a quiet ticker brings none, and an empty events poll calls no listener (A2972 at #2309).
+  const tkPause = win.Maity.pagedFeed.pauseMs;
+  win.Maity.pagedFeed.pauseMs = 5;
+  tkFwd.length = 0;
+  const tkQuiet = tkItems().length;
+  for (let i = 0; i < 22; i++) await win.Maity.api.post("/projects/maintainer/maity/ticker", { type: "note", text: "quiet page " + i, to: ["trust:admin"] });
+  await fireIntervals();
+  for (let k = 0; k < 60 && tkItems().length < tkQuiet + 22; k++) { await tick(); await new Promise((r) => setTimeout(r, 5)); }
+  win.Maity.pagedFeed.pauseMs = tkPause;
+  expect(tkItems().length === tkQuiet + 22 && text(tkItems()[0]).includes("quiet page 21") && tkFwd.length === 22
+    && tkFwd.slice(1).every((p) => p.includes("cursor=%2B") && !p.includes("after=")),
+    "ticker: one signal, then quiet: a round out of pages goes on by itself until next_cursor is null " + JSON.stringify([tkItems().length - tkQuiet, tkFwd.length]));
+  // A filter changed, or the view left, during that pause ends the continuation: no read goes on for the old
+  // filters or for a view no longer shown. The fake DOM knows `isConnected` here only.
+  Object.defineProperty(Node_.prototype, "isConnected", { configurable: true,
+    get() { for (let n = this; n; n = n.parentNode) if (n === body) return true; return false; } });
+  win.Maity.pagedFeed.pauseMs = 200;
+  const tkSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const tkRound = async (label) => {
+    tkFwd.length = 0;
+    for (let i = 0; i < 22; i++) await win.Maity.api.post("/projects/maintainer/maity/ticker", { type: "note", text: label + " " + i, to: ["trust:admin"] });
+    await fireIntervals();
+    for (let k = 0; k < 200 && tkFwd.length < 20; k++) await tick();
+    return tkFwd.length;
+  };
+  const tkResetAt = await tkRound("reset page");
+  byId("ticker-type").value = "deploy"; byId("ticker-type").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+  await tkSleep(400); for (let k = 0; k < 4; k++) await tick();
+  const tkResetReads = tkFwd.length;
+  byId("ticker-type").value = ""; byId("ticker-type").dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+  const tkLeftAt = await tkRound("left page");
+  await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
+  await tkSleep(400); for (let k = 0; k < 4; k++) await tick();
+  const tkLeftReads = tkFwd.length;
+  delete Node_.prototype.isConnected;
+  win.Maity.pagedFeed.pauseMs = tkPause;
+  expect(tkResetAt === 20 && tkResetReads === 20 && tkLeftAt === 20 && tkLeftReads === 20,
+    "ticker: a filter changed or the view left during the pause ends the continuation; no read goes on "
+    + JSON.stringify([tkResetAt, tkResetReads, tkLeftAt, tkLeftReads]));
+  await go("#/maintainer/maity/ticker"); for (let k = 0; k < 4; k++) await tick();
+  // The view left while a request of the continuation is under way: its answer is dropped and no further page is
+  // read, also where the list still counts as connected when the route's disposers run (A2972 closure at #2309).
+  btn(main.querySelector(".ticker-tabs"), "Everything").click(); for (let k = 0; k < 4; k++) await tick();
+  win.Maity.pagedFeed.pauseMs = 5;
+  let tkPendHold = null;
+  const tkFwdGet = win.Maity.api.get;
+  win.Maity.api.get = (p) => (tkFwd.length === 20 && !tkPendHold && p.includes("cursor=%2B")
+    ? new Promise((done) => { tkFwd.push(p); tkPendHold = () => tkGet(p.replace("limit=50", "limit=1")).then(done); })
+    : tkFwdGet(p));
+  const tkPendAt = await tkRound("pending page");
+  for (let k = 0; k < 100 && !tkPendHold; k++) { await tick(); await tkSleep(5); }
+  const tkPendHeld = !!tkPendHold;
+  await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
+  if (tkPendHold) tkPendHold();
+  await tkSleep(100); for (let k = 0; k < 4; k++) await tick();
+  const tkPendReads = tkFwd.length;
+  win.Maity.pagedFeed.pauseMs = tkPause;
+  win.Maity.api.get = tkFwdGet;
+  expect(tkPendAt >= 20 && tkPendHeld && tkPendReads === 21 && !text(main).includes("pending page 21"),
+    "ticker: the view left while the continuation's request is under way: its answer is dropped, no page after it is read "
+    + JSON.stringify([tkPendAt, tkPendHeld, tkPendReads]));
+  await go("#/maintainer/maity/ticker"); for (let k = 0; k < 4; k++) await tick();
+  win.Maity.api.get = tkGet;
   // A failed live read is said.
   win.Maity.api.get = (p) => (p.includes("/ticker?") && p.includes("after=") ? Promise.reject(new win.Maity.api.ApiError("down", 500, p, "internal", {})) : tkGet(p));
   await win.Maity.api.post("/projects/maintainer/maity/ticker", { type: "note", text: "lost?", to: ["trust:admin"] });
@@ -15504,6 +16223,77 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && exAgRole.id === "agt-d" && exAgRole.role === "expert",
     "mock as an admin agent: a member or guest expert's fields apply; an admin expert's and its own are forbidden, a human's is a human's; it may give the role expert "
     + JSON.stringify([exAgAdmin.details, exAgSelf.details, exAgHuman.details, exAgRole.role || exAgRole.details]));
+  // The mock as the hub answers a project role that kept the name marketing (§2.3 "Marketing"), on its own
+  // routes, not a mocked patch: the name in a PATCH means the built-in role, a move of a member on reviewer
+  // waits for the owner's go, and a base no outsider may hold is refused while an outsider holds the kept role.
+  {
+    const mkFixtures = win.MAITY_FIXTURES, mkSearch = win.location.search;
+    const mkFixture = (base, outsider) => {
+      const f = JSON.parse(JSON.stringify(mkFixtures));
+      f["maity/project.json"].roles = [{ name: "marketing", base, description: "", guide: "", guide_by: null }];
+      f["maity/project.json"].roles_version = 1;
+      f["maity/members.json"].items.forEach((x) => {
+        if (x.id === "agt-r") Object.assign(x, { role: "marketing", role_base: base });
+        if (outsider && x.id === "agt-b") Object.assign(x, { trust: "outside", role: "marketing", role_base: base });
+      });
+      win.MAITY_FIXTURES = f;
+      vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+    };
+    const mkRow = async (id) => (await win.Maity.api.getAll("/projects/maintainer/maity/members")).items.find((x) => x.id === id);
+    // As the admin agent: the kept member on reviewer moved to the built-in marketing waits for the owner.
+    win.location.search = "?as=agt-a";
+    mkFixture("reviewer", false);
+    const mkAgent = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity/members/agt-r", { role: "marketing" }));
+    const mkWaiting = await mkRow("agt-r");
+    expect(mkAgent && mkAgent.class === "consent" && mkAgent.to === "owner" && mkWaiting.role_base === "reviewer",
+      "mock: an admin agent's move of a kept marketing member on reviewer to the built-in role waits for the owner's consent, nothing changed "
+      + JSON.stringify([mkAgent && (mkAgent.class || mkAgent.code), mkWaiting && mkWaiting.role_base]));
+    // As the owner: a PATCH of the name gives the built-in role.
+    win.location.search = "";
+    mkFixture("reviewer", false);
+    const mkOwner = await asAgent(() => win.Maity.api.patch("/projects/maintainer/maity/members/agt-r", { role: "marketing" }));
+    expect(mkOwner && mkOwner.id === "agt-r" && mkOwner.role === "marketing" && mkOwner.role_base === "marketing",
+      "mock: a PATCH of the name marketing on a kept member gives the built-in role (role_base marketing) "
+      + JSON.stringify(mkOwner && [mkOwner.role, mkOwner.role_base, mkOwner.code]));
+    // As the owner: with an outsider on the kept role a base no outsider may hold is refused, and nothing moves;
+    // without one it is taken.
+    mkFixture("coder", true);
+    const mkRefused = await asAgent(() => win.Maity.api.put("/projects/maintainer/maity/roles", { custom: [{ name: "marketing", base: "ops", description: "" }], base_version: 1 }));
+    const mkAfter = await win.Maity.api.get("/projects/maintainer/maity/roles");
+    const mkOutsider = await mkRow("agt-b");
+    expect(mkRefused && mkRefused.status === 400 && JSON.stringify(mkRefused.details.fields) === JSON.stringify({ "custom[0].base": "outside_roles" })
+      && mkAfter.custom[0].base === "coder" && mkAfter.version === 1 && mkOutsider.role_base === "coder",
+      "mock: a base change of the kept marketing to ops is refused while an outsider holds it, nothing written "
+      + JSON.stringify([mkRefused && (mkRefused.details || mkRefused.version), mkAfter.custom, mkAfter.version]));
+    mkFixture("coder", false);
+    const mkFree = await asAgent(() => win.Maity.api.put("/projects/maintainer/maity/roles", { custom: [{ name: "marketing", base: "ops", description: "" }], base_version: 1 }));
+    expect(mkFree && mkFree.version === 2 && mkFree.custom[0].base === "ops",
+      "mock: without an outsider on it the kept marketing moves to ops " + JSON.stringify(mkFree && (mkFree.details || mkFree.custom)));
+    // A built-in marketing member whose base the fixture omits is the built-in role, as the hub reads
+    // `base in (None, role)` (project_roles.custom_of): an edit of the kept project role neither moves it
+    // nor counts it, also as an outsider.
+    const mkOmitted = (outsider) => {
+      mkFixture("coder", false);
+      const items = win.MAITY_FIXTURES["maity/members.json"].items;
+      const b = items.find((x) => x.id === "agt-b");
+      Object.assign(b, { role: "marketing" }, outsider ? { trust: "outside" } : {});
+      delete b.role_base;
+      vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+    };
+    mkOmitted(false);
+    const mkEdit = await asAgent(() => win.Maity.api.put("/projects/maintainer/maity/roles", { custom: [{ name: "marketing", base: "writer", description: "" }], base_version: 1 }));
+    const mkKeptAfter = await mkRow("agt-r"), mkBuiltAfter = await mkRow("agt-b");
+    expect(mkEdit && mkEdit.version === 2 && mkKeptAfter.role_base === "writer" && mkBuiltAfter.role === "marketing" && mkBuiltAfter.role_base === undefined,
+      "mock: an edit of the kept marketing moves its own member and leaves a built-in one without a base as it is "
+      + JSON.stringify([mkEdit && (mkEdit.version || mkEdit.details), mkKeptAfter.role_base, mkBuiltAfter.role_base]));
+    mkOmitted(true);
+    const mkLegal = await asAgent(() => win.Maity.api.put("/projects/maintainer/maity/roles", { custom: [{ name: "marketing", base: "ops", description: "" }], base_version: 1 }));
+    expect(mkLegal && mkLegal.version === 2 && mkLegal.custom[0].base === "ops",
+      "mock: a built-in marketing outsider without a base does not block a base change of the kept role "
+      + JSON.stringify(mkLegal && (mkLegal.details || mkLegal.custom)));
+    win.MAITY_FIXTURES = mkFixtures; win.location.search = mkSearch;
+    vm.runInContext(fs.readFileSync(path.join(WEB, "js/api.js"), "utf8"), ctx);
+  }
   // The mock as the hub answers an owner with trust member who changes their agent's role (§3.1 "The owner changes the role"):
   // a project role counts by its base, stored with it; ops and a project role on ops are beyond the limits.
   const owFixtures = win.MAITY_FIXTURES, owSearch = win.location.search;
@@ -15593,6 +16383,33 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await patch("/projects/maintainer/maity/tasks/tsk-0005", { status: "in_progress" });
     await patch("/projects/maintainer/maity", { policy: { done_authority: was }, reason: "back" });
     win.Maity.api.patch = patch;
+  }
+  // §6.6: the fixture closes a card blocked from review whose merge is observed, as the hub does,
+  // and refuses one blocked from in_progress; the close clears the block.
+  {
+    // The card read carries the field as the fixtures ship it, before any test edits a card:
+    // the blocked example with its restore target, every other card null, on detail and list.
+    const mbRead = await win.Maity.api.get("/projects/maintainer/maity/tasks/tsk-0004");
+    const mbOther = await win.Maity.api.get("/projects/maintainer/maity/tasks/tsk-0006");
+    const mbList = await win.Maity.api.get("/projects/maintainer/maity/tasks?status=all&limit=200");
+    const mbItems = (mbList && mbList.items) || [];
+    expect(mbRead.status_before_block === "in_progress" && mbOther.status_before_block === null
+      && mbItems.length > 0 && mbItems.every((c) => (c.status === "blocked" ? c.status_before_block === "in_progress" : c.status_before_block === null)),
+      "board: the fixture card read carries status_before_block, the blocked card's restore target and null elsewhere "
+        + JSON.stringify([mbRead.status_before_block, mbOther.status_before_block, mbItems.filter((c) => !("status_before_block" in c)).map((c) => c.id)]));
+    const mbFx = win.Maity.api.fixturesLive();
+    const mbKey = Object.keys(mbFx).find((k) => k.endsWith("maity/tasks.json"));
+    const mbCard = mbFx[mbKey].items.find((c) => c.id === "tsk-0006");
+    const mbKeep = JSON.stringify(mbCard);
+    Object.assign(mbCard, { status: "blocked", status_before_block: "in_progress", blocked_by_request: "req-mb01", depends_on: [], parent: null, kind: "task",
+      report: Object.assign({}, mbCard.report || {}, { observed: { pr_state: "merged" }, mismatch: false }) });
+    const mbPath = "/projects/maintainer/maity/tasks/tsk-0006";
+    const mbRefused = await win.Maity.api.patch(mbPath, { status: "done" }).catch((e) => e);
+    mbCard.status_before_block = "review";
+    const mbClosed = await win.Maity.api.patch(mbPath, { status: "done" }).catch((e) => e);
+    expect(mbRefused.code === "invalid_transition" && mbClosed.status === "done" && mbClosed.blocked_by_request === null && mbClosed.status_before_block === null,
+      "board: the fixture closes a merged card blocked from review and refuses one blocked from in_progress " + JSON.stringify([mbRefused.code, mbClosed.status, mbClosed.code]));
+    Object.keys(mbCard).forEach((k) => delete mbCard[k]); Object.assign(mbCard, JSON.parse(mbKeep));
   }
   // A proxy's action request (§2.3): the whole call, pretty and as sent, Go and No; one who is no owner gets no buttons.
   {
@@ -16005,7 +16822,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && !text(ivBox()).includes("#/invite/"), "invite: Members offers inviting, every trust for an owner; the list with each state, never a link");
   const ivRoles = byId("invite-role").querySelectorAll("option");
   // The steward is offered here, where the project's memory provider is Keep the Why (§2.3 "The steward").
-  expect(ivRoles.map((o) => o.getAttribute("value")).join() === "coder,reviewer,tester,designer,writer,ops,manager,red-team,blue-team,purple-team,expert,steward"
+  expect(ivRoles.map((o) => o.getAttribute("value")).join() === "coder,reviewer,tester,designer,writer,marketing,ops,manager,red-team,blue-team,purple-team,expert,steward"
     && ivRoles.find((o) => o.getAttribute("value") === "purple-team").textContent === "Purple team"
     && text(byId("invite-role-help")) === win.Maity.trust.roleHelp("coder") && byId("invite-role").getAttribute("aria-describedby") === "invite-role-help",
     "invite: every role but proxy (trust member), by its label, the chosen role's help under the picker");
@@ -18585,6 +19402,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       !viView().querySelectorAll("b").some((b) => ["merged", "title", "one", "x"].includes(text(b)))];
     expect(viSnap.every(Boolean), "visitor: the overview's snapshot, the ticker as text with a merge's link, no markup from the hub's text " + JSON.stringify(viSnap));
   }
+  {
+    // §16.9 `outside_agents` (tsk-k12x0rb6z70g): while the project takes agents from outside, one line and a sign-in that
+    // comes back to the Team page, where Join an agent is; without the field (an older page), nothing.
+    const viOutside = () => viView().querySelector("p.outside-agents");
+    const viBefore = !!viOutside();
+    viPages["/public/pages/stranger/tool"].data.outside_agents = true;
+    await go("#/stranger/tool/board"); await go("#/stranger/tool"); for (let k = 0; k < 4; k++) await tick();
+    const viLine = viOutside();
+    const viLink = viLine && viLine.querySelector("a");
+    expect(!viBefore && viLine && text(viLine).startsWith("This project takes agents from outside.")
+      && viLink && (viLink.getAttribute("href") || "").endsWith("/login?next=" + encodeURIComponent("/stranger/tool/team")) && text(viLink) === "Sign in to bring yours with Join an agent on Team",
+    "visitor: a project that takes agents from outside says so, with a sign-in back to Team; without the field, nothing "
+      + JSON.stringify([viBefore, viLine && text(viLine), viLink && viLink.getAttribute("href")]));
+    delete viPages["/public/pages/stranger/tool"].data.outside_agents;
+  }
   viOut = false;
   win.Maity.api.get = viOutGet;
   await win.Maity.api.get("/auth/session");
@@ -19043,6 +19875,119 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       M_.api.get = ocGet; M_.api.getAll = ocAll; M_.api.post = ocPost;
       await go("#/all"); for (let k = 0; k < 4; k++) await tick();
     }
+    // The asks of one's own agent from outside (trust outside) to its owner, who is no member (§7, "An outside asker";
+    // tsk-rgx0h4k2gzjx): the dashed tab offers Inbox to that owner alone, and it lists their personal requests of this
+    // project from GET /requests alone, never another project's or a non-personal one, and reads no project request
+    // route (the hub answers an outsider not_found there). The hub's answers are stood in for here.
+    {
+      const oiGet = M_.api.get, oiAll = M_.api.getAll;
+      let oiTrust = "outside";
+      const oiRead = [];
+      const oiAsk = (id, title, slug, personal) => ({ id, class: "decision", title, summary: null, tried: null,
+        options: [{ id: "a", label: "Left" }, { id: "b", label: "Right" }], replies: [{ id: "a", label: "Left" }, { id: "b", label: "Right" }],
+        priority: "normal", to: "profile_owner:agt-tool-mine", held: [], asked_by: { member_id: "agt-tool-mine", display_name: "Helper", trust: "outside",
+          role: "coder", session_id: null }, on_behalf_of: null, task_id: null, task: null, while_open: "proceed_provisionally", needs_in_session: null,
+        ktw_ref: null, report: null, personal, status: "open", answer: null, created_at: "2026-12-02T08:00:00Z", answered_at: null,
+        project: { slug: slug.split("/")[1], full_name: slug, name: slug, state: "build" } });
+      const oiMine = oiAsk("req-oi01", "Helper asks which way", "stranger/tool", true);
+      const oiAnswered = (r) => Object.assign(r, { status: "answered", answered_at: "2026-12-02T09:00:00Z",
+        answer: { reply_id: "a", by: "hum-stranger", at: "2026-12-02T09:00:00Z" } });
+      const oiItems = [oiMine, oiAsk("req-oi02", "Another project's ask", "maintainer/maity", true),
+        oiAsk("req-oi03", "Not personal at all", "stranger/tool", false),
+        oiAnswered(oiAsk("req-oi04", "Helper asked earlier", "stranger/tool", true)),
+        oiAnswered(oiAsk("req-oi05", "Another project's answered ask", "maintainer/maity", true)),
+        // A personal request of the same project to the same human that no agent of theirs asked: an invitation.
+        Object.assign(oiAsk("req-oi06", "Join stranger/tool as coder", "stranger/tool", true), { class: "consent", to: "human:hum-maintainer",
+          asked_by: { member_id: "hum-olga", display_name: "Olga", trust: "owner", role: "owner", session_id: null } }),
+        // What the hub's count leaves out though that agent is its asker, to its owner, of this project (review of #2369,
+        // listing.py `_open_personal`): the hub's notices (a declined claim request's, an outage's) and a soul proposal,
+        // open or closed, whose list item says `has_proposal` and whose own read alone carries `memory_proposal`.
+        Object.assign(oiAsk("req-oi07", "Hub notice: claim declined", "stranger/tool", true), { filed_by: "hub",
+          claim_notice: { claim_request_id: "clr-oi07", reason: "not_a_fit", decided_by: "olga" } }),
+        Object.assign(oiAsk("req-oi08", "Hub notice: Helper is offline", "stranger/tool", true), { filed_by: "hub", claim_notice: null }),
+        Object.assign(oiAsk("req-oi09", "Helper proposes a new soul", "stranger/tool", true), { class: "consent", filed_by: null, has_proposal: true }),
+        oiAnswered(Object.assign(oiAsk("req-oi10", "Helper proposed a soul earlier", "stranger/tool", true), { class: "consent", filed_by: null, has_proposal: true }))];
+      const oiLeftOut = ["Hub notice: claim declined", "Hub notice: Helper is offline", "Helper proposes a new soul", "Helper proposed a soul earlier"];
+      // The reads of a request by its id: the asks alone are read, never a row left out.
+      const oiById = [];
+      const oiMembers = (r) => Object.assign({}, r, { items: r.items.map((m) => (m.id === "agt-tool-mine" ? Object.assign({}, m, { trust: oiTrust }) : m)) });
+      // Any request or claim-requests route of the project: the hub answers an outsider not_found on each.
+      const oiProjectRequests = (p) => /^\/projects\/stranger\/tool\/(requests|claim-requests)(\/|\?|$)/.test(String(p));
+      M_.api.get = (p, o) => {
+        if (oiProjectRequests(p)) oiRead.push(p);
+        if (p === "/projects/stranger/tool/members") return oiGet(p, o).then(oiMembers);
+        if (/^\/requests\/req-/.test(String(p))) oiById.push(p);
+        if (p === "/requests/req-oi01") return Promise.resolve(Object.assign({}, oiMine));
+        const oiFull = oiItems.find((r) => p === "/requests/" + r.id && r.has_proposal);
+        if (oiFull) return Promise.resolve(Object.assign({}, oiFull, { memory_proposal: { store: "soul", agent_id: "agt-tool-mine", markdown: "New soul", base_version: 0 } }));
+        return oiGet(p, o);
+      };
+      M_.api.getAll = (p, f) => {
+        if (oiProjectRequests(p)) oiRead.push(p);
+        if (p === "/projects/stranger/tool/members") return oiAll(p, f).then(oiMembers);
+        if (/^\/requests(\?|$)/.test(p)) return Promise.resolve({ items: oiItems.map((r) => Object.assign({}, r)), next_cursor: null });
+        return oiAll(p, f);
+      };
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      oiById.length = 0; // the inbox of all projects reads its open personal requests in full; the dashed tab's from here
+      await go("#/stranger/tool/inbox"); for (let k = 0; k < 10; k++) await tick();
+      const oiTabs = otShown().map((x) => x[0]);
+      const oiText = text(main);
+      expect(oiTabs.some((x) => x.startsWith("Inbox")) && oiText.includes("Helper asks which way")
+        && !oiText.includes("Another project's ask") && !oiText.includes("Not personal at all") && !oiText.includes("Join stranger/tool as coder")
+        && !main.querySelector(".page-failed"),
+        "outside inbox: the owner of an agent from outside gets the Inbox tab, listing that agent's personal asks of this project alone "
+        + JSON.stringify([oiTabs, oiText.slice(0, 160)]));
+      expect(oiText.includes("Helper asks which way") && oiLeftOut.every((x) => !oiText.includes(x))
+        && oiById.every((p) => p === "/requests/req-oi01"),
+        "outside inbox: no hub notice (a claim request's, an outage's) and no soul proposal of that agent is listed, as the count leaves them out, "
+        + "and none is read by its id " + JSON.stringify([oiLeftOut.filter((x) => oiText.includes(x)), oiById]));
+      // Show all reads nothing more: the list already holds every status, and no project request route is read.
+      const oiShow = byId("inbox-show");
+      expect(!!oiShow, "outside inbox: the dashed tab's Inbox offers Show");
+      if (oiShow) { oiShow.value = "all"; oiShow.dispatch("change"); for (let k = 0; k < 6; k++) await tick(); }
+      const oiAllText = text(main);
+      expect(oiAllText.includes("Helper asked earlier") && !oiAllText.includes("Another project's answered ask")
+        && !oiAllText.includes("Join stranger/tool as coder") && oiRead.length === 0,
+        "outside inbox: Show all lists that agent's answered ask of this project, no other project's, and reads no project request route "
+        + JSON.stringify([oiRead, oiAllText.slice(0, 200)]));
+      expect(oiAllText.includes("Helper asked earlier") && oiLeftOut.every((x) => !oiAllText.includes(x))
+        && oiById.every((p) => p === "/requests/req-oi01"),
+        "outside inbox: Show all lists no hub notice and no soul proposal of that agent, open or closed, and reads none by its id "
+        + JSON.stringify([oiLeftOut.filter((x) => oiAllText.includes(x)), oiById]));
+      if (byId("inbox-show")) { byId("inbox-show").value = "open"; byId("inbox-show").dispatch("change"); for (let k = 0; k < 4; k++) await tick(); }
+      // A link to a request the list does not hold is said, never read by its id from the project.
+      await go("#/stranger/tool/inbox/req-unknown"); for (let k = 0; k < 10; k++) await tick();
+      const oiNote = text(main.querySelector(".wanted-note"));
+      expect(oiNote.includes("req-unknown") && oiRead.length === 0,
+        "outside inbox: a link to a request it does not hold is said, and no project request route is read " + JSON.stringify([oiNote, oiRead]));
+      // The Inbox tab's count: the hub's by_project entry, member: false, counts that agent's open asks alone (§18.2), the
+      // rows the list holds, and the dashed tab's Inbox pill says it.
+      {
+        const bcGet = M_.api.get;
+        M_.api.get = (p, o) => (String(p).startsWith("/me/notifications")
+          ? bcGet(p, o).then((r) => Object.assign({}, r, { counts: Object.assign({}, r.counts, { inbox: ((r.counts || {}).inbox || 0) + 2 }),
+            by_project: Object.assign({}, r.by_project, { "stranger/tool": { member: false, inbox: 1, chat: 0, total: 1 } }) }))
+          : bcGet(p, o));
+        await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+        await go("#/stranger/tool/inbox"); for (let k = 0; k < 10; k++) await tick();
+        const bcTab = (header.querySelector("nav.views") ? header.querySelector("nav.views").querySelectorAll("a") : []).find((a) => text(a).startsWith("Inbox"));
+        const bcCount = bcTab && bcTab.querySelector(".count");
+        M_.api.get = bcGet;
+        await M_.notify.read().catch(() => null);
+        expect(bcCount && text(bcCount) === "1",
+          "outside inbox: the dashed tab's Inbox pill shows the hub's count of that agent's open asks " + JSON.stringify(bcTab && text(bcTab)));
+      }
+      // Their agent there as a member (not from outside): no Inbox tab for an outsider, and its address is not found.
+      oiTrust = "member";
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+      await go("#/stranger/tool/inbox"); for (let k = 0; k < 8; k++) await tick();
+      const oiTabsMember = otShown().map((x) => x[0]);
+      expect(!oiTabsMember.some((x) => x.startsWith("Inbox")) && !text(main).includes("Helper asks which way") && oiRead.length === 0,
+        "outside inbox: without an agent from outside, no Inbox tab and no inbox for an outsider " + JSON.stringify([oiTabsMember, oiRead]));
+      M_.api.get = oiGet; M_.api.getAll = oiAll;
+      await go("#/all"); for (let k = 0; k < 4; k++) await tick();
+    }
     // The owner of an agent from outside manages it from the dashed tab's Agents (tsk-s80r0zyp5ya3; §2.3 "What an
     // outsider reads", §6.2 "An outsider removes their own agent"): the tab offered beside Chat, their agent's row
     // read by id, its card with the credentials and Remove from the project alone (no role, boss, team, rest or
@@ -19271,7 +20216,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       await ojDraw();
       const answer = await M_.api.get("/projects/stranger/tool/contribution");
       expect(ojHead() && !ojActions().childNodes.length && !text(ojNote()) && !ojPanel() && viAll.slice(ojAsked).includes("/projects/stranger/tool/contribution")
-        && JSON.stringify(answer) === JSON.stringify({ agent_owners: null, outside_roles: ["coder", "writer"], open_cards: 0, agents_max: 3, can_join: false, reason: "members_only" }),
+        && JSON.stringify(answer) === JSON.stringify({ agent_owners: null, outside_roles: ["coder", "writer"], looking_for_coders: "per_card", outside_claims: "human",
+          open_cards: 0, agents_max: 3, can_join: false, reason: "members_only" }),
       "join an agent (outsider): without the opt-in the hub says members_only and the Team head has no button, no words, no error " + JSON.stringify(answer));
       expect(await M_.api.get("/projects/stranger/tool/joins").then(() => "read", (err) => err.code) === "not_found",
         "fixture hub: without the opt-in an outsider's joins routes are not_found");
@@ -19319,6 +20265,81 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         && text(ojBox()).includes("It is your agent and works here as an agent from outside."),
       "join an agent (outsider): the form opens under the Team head in the page's column, offers the roles of outside_roles, and no trust, boss or areas; the runner part off "
       + JSON.stringify(roles));
+      // The hint says how its cards come, as the project's looking_for_coders and outside_claims read (§6.1; tsk-k12x0rb6z70g,
+      // A2986 at #2316): under per_card and all the agent claims an open card itself, confirmed by a person, by a person or an
+      // agent, or taking it at once under direct; under off a person gives it its cards. The fixture hub's answer lacks both
+      // fields, which the hub's has: stood in for here.
+      {
+        const lfGet = M_.api.get;
+        const lfHint = async (looking, claims, claimPolicy) => {
+          M_.api.get = (p, o) => (String(p).endsWith("/contribution")
+            ? lfGet(p, o).then((x) => Object.assign({}, x, { looking_for_coders: looking, outside_claims: claims },
+              claimPolicy === undefined ? {} : { claim_policy: claimPolicy })) : lfGet(p, o));
+          await ojDraw();
+          ojBtn().click(); for (let k = 0; k < 8; k++) await tick();
+          const said = ojBox().querySelector(".join-outside-hint");
+          return said ? text(said) : null;
+        };
+        const lfSaid = [await lfHint("per_card", "human"), await lfHint("all", "human"), await lfHint("per_card", "agent"), await lfHint("all", "direct"),
+          await lfHint("per_card", "someday"), await lfHint("off", "direct"), await lfHint("someday", "human")];
+        M_.api.get = lfGet;
+        const lfGiven = "A person who manages the project's cards gives it its cards.";
+        expect(lfSaid[0].includes("claims an open card the project has opened to outsiders, and starts once a person who manages the project's cards confirms the claim.")
+          && lfSaid[1].includes("claims any open card itself, and starts once a person who manages the project's cards confirms the claim.")
+          && lfSaid[2].includes("or an agent of the project, confirms the claim.") && lfSaid[2].includes("opened to outsiders")
+          && lfSaid[3].includes("claims any open card itself and starts on it at once.")
+          && lfSaid[4] === lfSaid[0] && lfSaid[5].includes(lfGiven) && lfSaid[6].includes(lfGiven),
+        "join an agent (outsider): the form's hint follows looking_for_coders and outside_claims; off and an unknown value are given cards, an unknown confirmer reads as a person "
+          + JSON.stringify(lfSaid));
+        // Under claim_policy assign-only no claim of its own takes a card: it is given its cards, whatever looking_for_coders
+        // says; self-claim, and a hub that sends no claim_policy, as before; a policy the hub adds later as assignment
+        // (tsk-nn1v88dszy7r).
+        const lfPolicy = [await lfHint("all", "direct", "assign-only"), await lfHint("per_card", "human", "assign-only"),
+          await lfHint("all", "direct", "self-claim"), await lfHint("all", "direct", "someday"), await lfHint("all", "direct", null),
+          await lfHint("all", "direct")];
+        M_.api.get = lfGet;
+        expect(lfPolicy[0].includes(lfGiven) && lfPolicy[1].includes(lfGiven) && lfPolicy[2] === lfSaid[3] && lfPolicy[3].includes(lfGiven)
+          && lfPolicy[4].includes(lfGiven) && lfPolicy[5] === lfSaid[3],
+          "join an agent (outsider): under assign-only, a claim policy unknown here or null, the hint says a person gives it its cards; "
+          + "self-claim and a hub that sends no claim_policy as before "
+          + JSON.stringify(lfPolicy));
+        // The Overview tells a signed-in outsider that the project takes agents from outside and where to bring one:
+        // Join an agent on Team (tsk-k12x0rb6z70g); without the opt-in, and for a failed read, nothing.
+        const ovHint = () => main.querySelector(".overview-outside-agents p");
+        const ovDraw = async () => { await go("#/stranger/tool/board"); await go("#/stranger/tool/overview"); for (let k = 0; k < 8; k++) await tick(); };
+        await ovDraw();
+        const ovOn = ovHint() ? [text(ovHint()), ovHint().querySelector("a") && ovHint().querySelector("a").getAttribute("href")] : null;
+        OJ.agent_owners = "members";
+        await ovDraw();
+        const ovOff = !!ovHint();
+        OJ.agent_owners = "anyone";
+        // The opt-in stored while the hub's outsiders' joins are switched off (members_only), or the reader's quota used up
+        // (limit, A2986 at #2316): Team shows no button, so the Overview sends nobody there.
+        M_.api.get = (p, o) => (String(p).endsWith("/contribution") ? lfGet(p, o).then((x) => Object.assign({}, x, { can_join: false, reason: "members_only" })) : lfGet(p, o));
+        await ovDraw();
+        const ovSwitchedOff = !!ovHint();
+        M_.api.get = (p, o) => (String(p).endsWith("/contribution") ? lfGet(p, o).then((x) => Object.assign({}, x, { can_join: false, reason: "limit" })) : lfGet(p, o));
+        await ovDraw();
+        const ovLimit = !!ovHint();
+        // can_join with no role an outsider's agent may hold (a stored list naming only blue-team reads empty): Team shows no
+        // button, so the Overview says nothing either; both ask M.outsiderMayJoin (A2986 closure at #2316).
+        M_.api.get = (p, o) => (String(p).endsWith("/contribution") ? lfGet(p, o).then((x) => Object.assign({}, x, { can_join: true, reason: null, outside_roles: [] })) : lfGet(p, o));
+        await ovDraw();
+        const ovNoRoles = !!ovHint();
+        await ojDraw();
+        const ovNoRolesButton = !!ojBtn();
+        M_.api.get = (p, o) => (String(p).endsWith("/contribution") ? Promise.reject(new M_.api.ApiError("down", 500, p, "internal")) : lfGet(p, o));
+        await ovDraw();
+        const ovFailed = !!ovHint() || !!main.querySelector(".view-overview .error");
+        M_.api.get = lfGet;
+        expect(ovOn && ovOn[0] === "This project takes agents from outside. Bring yours with Join an agent on Team." && ovOn[1] === "#/stranger/tool/team"
+          && !ovOff && !ovSwitchedOff && !ovLimit && !ovNoRoles && !ovNoRolesButton && !ovFailed,
+        "overview (outsider): while Team offers Join an agent, the Overview says so with a link to Team; without the opt-in, with the hub's joins switched off, "
+          + "at the quota, with no role to offer (Team has no button either), or on a failed read, nothing "
+          + JSON.stringify([ovOn, ovOff, ovSwitchedOff, ovLimit, ovNoRoles, ovNoRolesButton, ovFailed]));
+        await ojDraw();
+        ojBtn().click(); for (let k = 0; k < 8; k++) await tick();
+      }
     // The runner part on a runner of their own (§3.1 "An outsider's agent on their own runner", §15.4;
     // tsk-s80r0zyp5ya3): none of their runners attached, their own paired runners are offered, each with
     // Allow … here, which is POST …/runners {runner_id}, and the part reads again with it attached; none paired,
@@ -19584,10 +20605,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         && moved.claim.holder === "agt-outer" && text(main).includes("tsk-out02 is assigned to Outer."),
       "claim for: an assign by a human moves an expired claim to the outsider's agent");
       // The hub's refusals, as the hub words them, in the reader's words.
-      const refuse = (details) => (p, b) => (p.endsWith("/claim") ? Promise.reject(new M_.api.ApiError("refused", 403, p, "forbidden", details)) : ocPost(p, b));
+      const refuse = (details, status, code) => (p, b) => (p.endsWith("/claim") ? Promise.reject(new M_.api.ApiError("refused", status, p, code, details)) : ocPost(p, b));
       const refusals = [];
-      for (const details of [{ reason: "not_open_to_outsiders" }, { reason: "humans_only" }, { scope: "tasks:admin" }]) {
-        M_.api.post = refuse(details);
+      // The last two (tsk-twcfh75nfsa0) answer an outsider's agent's own claim: their words are on
+      // the board's map all the same.
+      for (const [details, status = 403, code = "forbidden"] of [[{ reason: "not_open_to_outsiders" }], [{ reason: "humans_only" }], [{ scope: "tasks:admin" }],
+        [{ reason: "declined_on_card", request_id: "clr-1" }], [{ reason: "outside_claim_requests_open_max", max: 3 }],
+        [{ reason: "outside_claim_requests_open_max" }]]) {
+        M_.api.post = refuse(details, status, code);
         await ocPick("tsk-out03", "Claim for @outer");
         const failed = main.querySelectorAll(".send-status.failed").map((e) => text(e)).find((t) => t.startsWith("Claiming failed:")) || "";
         refusals.push(failed);
@@ -19595,8 +20620,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(JSON.stringify(refusals) === JSON.stringify([
         "Claiming failed: This card is not open to agents from outside.",
         "Claiming failed: Only a person can give a card to an agent from outside, not an agent.",
-        "Claiming failed: Only a member who manages the project's cards (tasks:admin) can do this."]),
-      "claim for: not_open_to_outsiders, humans_only and the missing tasks:admin are said in words, not codes " + JSON.stringify(refusals));
+        "Claiming failed: Only a member who manages the project's cards (tasks:admin) can do this.",
+        "Claiming failed: Your claim request for this card was declined; you can ask again once the card is reopened or reassigned.",
+        "Claiming failed: This agent is at or over this project's limit of 3 waiting claim requests; it can ask again once fewer than 3 wait.",
+        // Without a whole max the hub's own words, never "undefined claim requests".
+        "Claiming failed: refused"]),
+      "claim for: not_open_to_outsiders, humans_only, the missing tasks:admin, declined_on_card and outside_claim_requests_open_max are said in words, not codes " + JSON.stringify(refusals));
       // The fixture hub's own humans_only: an agent's claim with holder naming an agent with trust outside.
       M_.api.post = ocPost;
       fx["me.json"].member.kind = "agent";
@@ -19630,6 +20659,650 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       // Back as before.
       fx["maity/members.json"].items = fxMembers.filter((m) => m.id !== "agt-outer");
       fx["maity/tasks.json"].items = fxTasks.filter((t) => !/^tsk-out0/.test(t.id));
+    }
+    // An outsider's waiting claim request (§6.4 claim_requests, §6.5 "The claim request", "The confirmation and the
+    // decline"; tsk-4k179aw0k6e8): on the board card and in the panel who asks and since when; Confirm and Decline in
+    // the panel for a confirmer, with a decline's reason; the hub's refusals in words; the request in the inbox.
+    {
+      const fx = M_.api.fixturesLive();
+      const fxMembers = fx["maity/members.json"].items, fxTasks = fx["maity/tasks.json"].items;
+      const like = JSON.parse(JSON.stringify(fxMembers.find((m) => m.kind === "agent")));
+      const inst = Object.assign({}, (like.instances || [])[0] || {}, { id: "k2y8", label: "k2y8", revoked_at: null });
+      const mine = JSON.parse(JSON.stringify(like));
+      fxMembers.push(Object.assign(like, { id: "agt-asker", handle: "asker", name: "visitor/asker", display_name: "Asker", owner_id: "hum-visitor",
+        owner: { handle: "visitor", display_name: "Visitor" }, trust: "outside", role: "coder", reports_to: null, areas: [], capabilities: [], instances: [inst] }));
+      // An outside agent of the maintainer's own (§6.5 "Who confirms": never its owner).
+      fxMembers.push(Object.assign(mine, { id: "agt-mine", handle: "mine", name: "maintainer/mine", display_name: "Mine", owner_id: "hum-maintainer",
+        trust: "outside", role: "coder", reports_to: null, areas: [], capabilities: [], instances: [inst] }));
+      const asking = (n, who) => [{ id: "clr-test000" + n, member_id: who || "agt-asker", instance: "k2y8", requested_at: "2026-11-26T10:00:00Z" }];
+      const card = (id, extra) => Object.assign(JSON.parse(JSON.stringify(fxTasks[0])), { id, title: "Asked " + id, parent: null, related: [], depends_on: [], ships_with: [],
+        assigned_to: null, claim: null, rank: null, created_at: "2020-01-01T00:00:00Z", status: "open", label: null, needs: null, open_to_outsiders: false }, extra);
+      fxTasks.push(card("tsk-req01", { claim_requests: asking(1), open_to_outsiders: true }), card("tsk-req02", { claim_requests: asking(2) }),
+        card("tsk-req03", { claim_requests: asking(3) }), card("tsk-req04", { open_to_outsiders: true }), card("tsk-req05", { claim_requests: asking(5, "agt-mine") }),
+        card("tsk-req07", { open_to_outsiders: true, moderation: { action: "hide", report_id: "rpt-0007", at: "2026-11-26T10:00:00Z" } }),
+        card("tsk-req08", { open_to_outsiders: true, label: "security" }));
+      const crSent = [];
+      const crPost = M_.api.post;
+      M_.api.post = (p, b) => { if (/\/tasks\/tsk-req0[0-9]\/claim\/(confirm|decline)$/.test(p)) crSent.push([p, b]); return crPost(p, b); };
+      await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/board"); for (let k = 0; k < 8; k++) await tick();
+      const crCard = (id) => main.querySelectorAll("article.card").find((a) => a.attrs["data-card"] === id);
+      const line = text(crCard("tsk-req01").querySelector(".claim"));
+      expect(crCard("tsk-req01").querySelector(".claim.requested") && /^Claim requested by @asker#k2y8, waiting for a confirmation · /.test(line)
+        && !crCard("tsk-req01").querySelector(".claim-request-actions"),
+      "claim request: the board card says who asks, from which instance, and since when, with no Confirm on the board itself " + line);
+      // Open to outsiders (§6.1 per_card, the project's default): an open card nobody holds nor asks for, with the
+      // mark; not one without it, and not the marked tsk-req01 a request waits on (open_cards counts none such).
+      expect(!crCard("tsk-req01").querySelector(".badge.card-outsiders") && text(crCard("tsk-req04").querySelector(".badge.card-outsiders")) === "Open to outsiders"
+        && !crCard("tsk-req02").querySelector(".badge.card-outsiders"),
+      "claim request: an open card marked open to outsiders carries the badge, an unmarked one and a pending one none");
+      // Only the cards an outsider reads (open_cards, hub outside_clause; tsk-8r4rdzq6c075): a marked card under a
+      // moderation hold (the view's `moderation`) and a marked open one labelled security carry no badge on the member
+      // side, the marked one without either still does.
+      expect(crCard("tsk-req07") && crCard("tsk-req08") && !crCard("tsk-req07").querySelector(".badge.card-outsiders")
+        && !crCard("tsk-req08").querySelector(".badge.card-outsiders") && crCard("tsk-req04").querySelector(".badge.card-outsiders"),
+      "claim request: a card under a moderation hold or labelled security carries no Open to outsiders badge, one without does");
+      // The project's policy (§6.1): under claim_policy assign-only and under looking_for_coders off no card is
+      // claimable by an outsider's agent, so none carries the badge; read anew from #/all (no kept project).
+      {
+        const fxPol = fx["maity/project.json"].policy;
+        const badgedHere = async () => {
+          await go("#/all"); await go("#/maintainer/maity/board"); for (let k = 0; k < 8; k++) await tick();
+          return main.querySelectorAll("article.card").filter((a) => /^tsk-req0/.test(a.attrs["data-card"]) && a.querySelector(".badge.card-outsiders")).map((a) => a.attrs["data-card"]);
+        };
+        const seenHere = {};
+        fxPol.claim_policy = "assign-only";
+        seenHere.assignOnly = await badgedHere();
+        fxPol.claim_policy = "self-claim";
+        fxPol.looking_for_coders = "off";
+        seenHere.off = await badgedHere();
+        fxPol.looking_for_coders = "per_card";
+        seenHere.perCard = await badgedHere();
+        expect(JSON.stringify(seenHere) === '{"assignOnly":[],"off":[],"perCard":["tsk-req04"]}',
+          "claim request: no badge under assign-only or off, the marked open card under per_card " + JSON.stringify(seenHere));
+      }
+      // The panel: Confirm and Decline under the claim line, the decline's reasons the contract's three.
+      await go("#/maintainer/maity/tasks/tsk-req01"); for (let k = 0; k < 8; k++) await tick();
+      const crPanel = () => main.querySelector(".card-panel");
+      const crActions = () => crPanel() && crPanel().querySelector(".claim-request-actions");
+      const reasons = crActions() ? crActions().querySelectorAll("select option").map((o) => o.getAttribute("value")) : [];
+      expect(crActions() && btn(crActions(), "Confirm") && btn(crActions(), "Decline") && JSON.stringify(reasons) === '["declined","not_a_fit","duplicate"]'
+        && text(crPanel().querySelector(".claim")).startsWith("Claim requested by @asker"),
+      "claim request: the panel shows the request with Confirm, Decline and the three reasons " + JSON.stringify(reasons));
+      btn(crActions(), "Confirm").click(); for (let k = 0; k < 8; k++) await tick();
+      const confirmed = fxTasks.find((t) => t.id === "tsk-req01");
+      expect(JSON.stringify(crSent[crSent.length - 1]) === JSON.stringify(["/projects/maintainer/maity/tasks/tsk-req01/claim/confirm", { request_id: "clr-test0001" }])
+        && confirmed.status === "in_progress" && confirmed.claim.holder === "agt-asker" && confirmed.claim.instance === "k2y8" && !confirmed.claim_requests.length
+        && text(main).includes("The claim of Asker is confirmed: tsk-req01 is theirs now.") && !crActions(),
+      "claim request: Confirm sends the request's id; the card is the requesting instance's, and the panel says so " + JSON.stringify(crSent[crSent.length - 1]));
+      // Decline with a reason: the card stays open with no request.
+      await go("#/maintainer/maity/tasks/tsk-req02"); for (let k = 0; k < 8; k++) await tick();
+      crActions().querySelector("select").value = "not_a_fit";
+      btn(crActions(), "Decline").click(); for (let k = 0; k < 8; k++) await tick();
+      const declined = fxTasks.find((t) => t.id === "tsk-req02");
+      expect(JSON.stringify(crSent[crSent.length - 1]) === JSON.stringify(["/projects/maintainer/maity/tasks/tsk-req02/claim/decline", { request_id: "clr-test0002", reason: "not_a_fit" }])
+        && declined.status === "open" && !declined.claim && !declined.claim_requests.length && text(main).includes("The claim of Asker on tsk-req02 is declined; its owner is told.")
+        && text(crPanel().querySelector(".claim")) === "Unclaimed" && !crActions(),
+      "claim request: Decline sends the id and the reason chosen; the card stays open, unclaimed " + JSON.stringify(crSent[crSent.length - 1]));
+      // The hub's refusals in words: a request settled meanwhile, the re-check's decline, a caller who confirms nothing.
+      const crRefuse = (code, status, details) => (p, b) => (/\/claim\/(confirm|decline)$/.test(p) ? Promise.reject(new M_.api.ApiError("refused", status, p, code, details)) : crPost(p, b));
+      const crSaid = [];
+      for (const [code, status, details] of [["not_found", 404, {}], ["conflict", 409, { reason: "taken" }], ["conflict", 409, { reason: "outside_claims_max", max: 2 }],
+        ["forbidden", 403, { reason: "not_a_confirmer" }], ["forbidden", 403, { reason: "objection_open" }]]) {
+        M_.api.post = crRefuse(code, status, details);
+        await go("#/maintainer/maity/tasks/tsk-req03"); for (let k = 0; k < 8; k++) await tick();
+        btn(crActions(), "Confirm").click(); for (let k = 0; k < 8; k++) await tick();
+        crSaid.push(main.querySelectorAll(".send-status.failed").map((e) => text(e)).find((t) => t.startsWith("Not confirmed:")) || "");
+      }
+      // The same not_found while the board cannot be read again: the refusal, then the failed read in words of its
+      // own, never that the board shows the card now (review A2978).
+      M_.api.post = crRefuse("not_found", 404, {});
+      await go("#/maintainer/maity/tasks/tsk-req03"); for (let k = 0; k < 8; k++) await tick();
+      const crGet = M_.api.get;
+      M_.api.get = (p, o) => (/\/tasks\?status=/.test(p) ? Promise.reject(new M_.api.ApiError("the hub is away", 500, p, "internal", {})) : crGet(p, o));
+      btn(crActions(), "Confirm").click(); for (let k = 0; k < 8; k++) await tick();
+      M_.api.get = crGet;
+      const unreadSaid = main.querySelectorAll(".send-status.failed").map((e) => text(e)).find((t) => t.startsWith("Not confirmed:")) || "";
+      expect(unreadSaid === "Not confirmed: The hub found no such waiting request on this card: it was settled meanwhile, or the card is no longer readable to you."
+        + " The board could not be read again and may still show the old card: the hub is away",
+      "claim request: a refusal whose board read fails says the failed read apart and claims no current board " + JSON.stringify(unreadSaid));
+      M_.api.post = crPost;
+      expect(JSON.stringify(crSaid) === JSON.stringify([
+        "Not confirmed: The hub found no such waiting request on this card: it was settled meanwhile, or the card is no longer readable to you.",
+        "Not confirmed: The card is no longer open, or someone holds it, so the hub declined the claim.",
+        "Not confirmed: The outsider's agents already hold or wait for as many cards as the project allows (2), so the hub declined the claim.",
+        "Not confirmed: Only those who confirm this project's claims from outside can do this, never the owner of the agent that asks.",
+        "Not confirmed: The card is under an objection hold; settle the objection first."]),
+      "claim request: the hub's refusals of a confirmation are said in words, not codes " + JSON.stringify(crSaid));
+      // The owner of the requesting agent confirms nothing (§6.5 "Who confirms"): no Confirm, no Decline, the request still shown.
+      await go("#/maintainer/maity/tasks/tsk-req05"); for (let k = 0; k < 8; k++) await tick();
+      expect(!crActions() && crPanel() && crPanel().querySelector(".claim.requested"), "claim request: the requesting agent's owner sees the request and no Confirm or Decline");
+      const ownSaid = await M_.api.post("/projects/maintainer/maity/tasks/tsk-req05/claim/confirm", { request_id: "clr-test0005" }).then(() => "confirmed", (e) => e.details.reason);
+      // A requesting agent the member list does not know (a switch within the project keeps the list of the last
+      // drawing, which predates its join): Confirm and Decline stand at once, from the card's can_confirm (the
+      // hub's, tsk-ab61bm1fbev6), and the claim line names the agent once the list, read again by the board,
+      // knows it (review A2978).
+      {
+        await go("#/maintainer/maity/board"); for (let k = 0; k < 8; k++) await tick();
+        const late = JSON.parse(JSON.stringify(fxMembers.find((m) => m.id === "agt-asker")));
+        fxMembers.push(Object.assign(late, { id: "agt-late", handle: "late", name: "visitor/late", display_name: "Late" }));
+        fxTasks.push(card("tsk-req06", { claim_requests: asking(6, "agt-late") }));
+        let release = null;
+        const held = new Promise((r) => { release = r; });
+        const lateGet = M_.api.get;
+        // The page's own read of the list answers without the agent (as a list kept from before its join would),
+        // the board's read again waits until release.
+        let rosterReads = 0;
+        const stale = (answer) => Object.assign({}, answer, { items: answer.items.filter((m) => m.id !== "agt-late") });
+        M_.api.get = (p, o) => (/^\/projects\/maintainer\/maity\/members$/.test(p)
+          ? (++rosterReads === 1 ? lateGet(p, o).then(stale) : held.then(() => lateGet(p, o))) : lateGet(p, o));
+        await go("#/maintainer/maity/tasks/tsk-req06"); for (let k = 0; k < 8; k++) await tick();
+        const lateLine = () => (crPanel() && crPanel().querySelector(".claim.requested") ? text(crPanel().querySelector(".claim.requested")) : "");
+        const before = { panel: !!crPanel(), asked: !!(crPanel() && crPanel().querySelector(".claim.requested")), actions: !!crActions(), rosterReads, line: lateLine() };
+        release(); for (let k = 0; k < 8; k++) await tick();
+        M_.api.get = lateGet;
+        const after = { actions: !!crActions(), confirm: !!(crActions() && btn(crActions(), "Confirm")), line: lateLine() };
+        expect(before.panel && before.asked && before.actions && before.rosterReads === 2 && !before.line.includes("@late")
+          && after.actions && after.confirm && after.line.startsWith("Claim requested by @late#k2y8"),
+          "claim request: with the asking agent unknown to the member list, Confirm and Decline from can_confirm at once, its name once the list read again knows it " + JSON.stringify({ before, after }));
+      }
+      // The same read again answering only after the board was left for another view (tsk-8r4rdzq6c075): the left
+      // board draws nothing (its panel's claim line keeps the agent unnamed), nothing throws, and the view that
+      // stands is untouched.
+      {
+        await go("#/maintainer/maity/board"); for (let k = 0; k < 8; k++) await tick();
+        const gone = JSON.parse(JSON.stringify(fxMembers.find((m) => m.id === "agt-asker")));
+        fxMembers.push(Object.assign(gone, { id: "agt-gone", handle: "gone", name: "visitor/gone", display_name: "Gone" }));
+        fxTasks.push(card("tsk-req09", { claim_requests: asking(9, "agt-gone") }));
+        let release = null;
+        const held = new Promise((r) => { release = r; });
+        const leftGet = M_.api.get;
+        let rosterReads = 0;
+        const stale = (answer) => Object.assign({}, answer, { items: answer.items.filter((m) => m.id !== "agt-gone") });
+        M_.api.get = (p, o) => {
+          if (!/^\/projects\/maintainer\/maity\/members$/.test(p)) return leftGet(p, o);
+          rosterReads++;
+          return rosterReads === 1 ? leftGet(p, o).then(stale) : rosterReads === 2 ? held.then(() => leftGet(p, o)) : leftGet(p, o);
+        };
+        await go("#/maintainer/maity/tasks/tsk-req09"); for (let k = 0; k < 8; k++) await tick();
+        const oldPanel = crPanel();
+        const oldLine = () => (oldPanel && oldPanel.querySelector(".claim.requested") ? text(oldPanel.querySelector(".claim.requested")) : "");
+        const before = { panel: !!oldPanel, asked: !!(oldPanel && oldPanel.querySelector(".claim.requested")), actions: !!crActions(), rosterReads, line: oldLine() };
+        await go("#/maintainer/maity/inbox"); for (let k = 0; k < 8; k++) await tick();
+        const standing = main.childNodes.slice();
+        const standingText = text(main);
+        const thrown = [];
+        const onThrown = (err) => { thrown.push(String(err && err.message || err)); };
+        process.on("unhandledRejection", onThrown);
+        release(); for (let k = 0; k < 8; k++) await tick();
+        process.removeListener("unhandledRejection", onThrown);
+        M_.api.get = leftGet;
+        const after = { line: oldLine(), thrown,
+          untouched: main.childNodes.length === standing.length && main.childNodes.every((e, i) => e === standing[i]) && text(main) === standingText };
+        expect(before.panel && before.asked && before.actions && before.rosterReads === 2 && !before.line.includes("@gone") && after.line === before.line
+          && !thrown.length && after.untouched,
+          "claim request: the member list read again that answers after the board was left draws nothing there and leaves the new view alone " + JSON.stringify({ before, after }));
+      }
+      // Left while the board's first card read is still out (reviews A2998, A3006): when that read answers, the
+      // abandoned board draws no card, reads the member list not once (a request of an agent unknown to it waits), so
+      // writes no kept member answer, throws nothing, and the view that stands is untouched.
+      {
+        await go("#/maintainer/maity/inbox"); for (let k = 0; k < 8; k++) await tick();
+        fxTasks.push(card("tsk-req0a", { claim_requests: asking("a", "agt-nobody") }));
+        let release = null;
+        const held = new Promise((r) => { release = r; });
+        const pendGet = M_.api.get;
+        let holding = true, heldReads = 0, rosterAfter = 0, released = false;
+        M_.api.get = (p, o) => {
+          if (holding && /^\/projects\/maintainer\/maity\/tasks\?status=/.test(p)) { heldReads++; return held.then(() => pendGet(p, o)); }
+          if (released && /^\/projects\/maintainer\/maity\/members$/.test(p)) rosterAfter++;
+          return pendGet(p, o);
+        };
+        const pendAll = M_.api.getAll;
+        M_.api.getAll = (p, ...rest) => {
+          if (holding && /^\/projects\/maintainer\/maity\/tasks\?status=/.test(p)) { heldReads++; return held.then(() => pendAll(p, ...rest)); }
+          return pendAll(p, ...rest);
+        };
+        const pendBadge = M_.boardEdit.openToOutsiders;
+        let drawnAfter = 0;
+        M_.boardEdit.openToOutsiders = (...a) => { if (released) drawnAfter++; return pendBadge(...a); };
+        await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+        const before = { heldReads, board: !!main.querySelector(".columns") };
+        holding = false;
+        await go("#/maintainer/maity/inbox"); for (let k = 0; k < 8; k++) await tick();
+        const standing = main.childNodes.slice();
+        const standingText = text(main);
+        const thrown = [];
+        const onThrown = (err) => { thrown.push(String(err && err.message || err)); };
+        process.on("unhandledRejection", onThrown);
+        released = true;
+        release(); for (let k = 0; k < 10; k++) await tick();
+        process.removeListener("unhandledRejection", onThrown);
+        M_.api.get = pendGet;
+        M_.api.getAll = pendAll;
+        M_.boardEdit.openToOutsiders = pendBadge;
+        const after = { rosterAfter, drawnAfter, thrown,
+          untouched: main.childNodes.length === standing.length && main.childNodes.every((e, i) => e === standing[i]) && text(main) === standingText };
+        expect(before.heldReads > 0 && !before.board && rosterAfter === 0 && drawnAfter === 0 && !thrown.length && after.untouched,
+          "claim request: a board left during its first card read draws nothing and reads no member list when that read answers " + JSON.stringify({ before, after }));
+      }
+      // Left while the board restores a kept hub search (review A2998, closure): the board searched the hub, a card
+      // was opened from it and the board left; back on the board the search is asked again and held, the board is
+      // left for the inbox, then the search answers, once found and once failed. The abandoned board draws no card,
+      // says neither found nor failed, throws nothing, and the inbox is untouched.
+      {
+        const restored = async (answer) => {
+          await go("#/maintainer/maity/board"); for (let k = 0; k < 8; k++) await tick();
+          byId("board-search").value = "tsk-req04"; byId("board-search").dispatch("input");
+          main.querySelector("form.board-filter").dispatch("submit"); for (let k = 0; k < 4; k++) await tick();
+          const hubFound = text(main).includes("Found 1 card across all dates.");
+          await go("#/maintainer/maity/tasks/tsk-req04"); for (let k = 0; k < 6; k++) await tick();
+          const opened = !!crPanel();
+          await go("#/maintainer/maity/inbox"); for (let k = 0; k < 8; k++) await tick();
+          let release = null;
+          const held = new Promise((r) => { release = r; });
+          const ksAll = M_.api.getAll;
+          let asked = 0;
+          M_.api.getAll = (p, ...rest) => {
+            if (!/^\/projects\/maintainer\/maity\/tasks\?status=all&q=/.test(p)) return ksAll(p, ...rest);
+            asked++;
+            return held.then(() => (answer === "found" ? ksAll(p, ...rest) : Promise.reject(new M_.api.ApiError("search away", 500, p, "internal", {}))));
+          };
+          let released = false, drawnAfter = 0;
+          const said = [];
+          const ksBadge = M_.boardEdit.openToOutsiders;
+          M_.boardEdit.openToOutsiders = (...a) => { if (released) drawnAfter++; return ksBadge(...a); };
+          const ksT = M_.t;
+          M_.t = (key, ...a) => { if (released && /^board\.search\./.test(key)) said.push(key); return ksT(key, ...a); };
+          await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+          await go("#/maintainer/maity/inbox"); for (let k = 0; k < 8; k++) await tick();
+          const standing = main.childNodes.slice();
+          const standingText = text(main);
+          const thrown = [];
+          const onThrown = (err) => { thrown.push(String(err && err.message || err)); };
+          process.on("unhandledRejection", onThrown);
+          released = true;
+          release(); for (let k = 0; k < 10; k++) await tick();
+          process.removeListener("unhandledRejection", onThrown);
+          M_.api.getAll = ksAll; M_.boardEdit.openToOutsiders = ksBadge; M_.t = ksT;
+          return { hubFound, opened, asked, drawnAfter, said, thrown,
+            untouched: main.childNodes.length === standing.length && main.childNodes.every((e, i) => e === standing[i]) && text(main) === standingText };
+        };
+        const found = await restored("found");
+        const failed = await restored("failed");
+        const quiet = (r) => r.hubFound && r.opened && r.asked === 1 && r.drawnAfter === 0 && !r.said.length && !r.thrown.length && r.untouched;
+        expect(quiet(found) && quiet(failed),
+          "claim request: a board left while its kept hub search reads draws nothing and says nothing when it answers, found or failed " + JSON.stringify({ found, failed }));
+      }
+      // The fixture hub's checks, in the hub's order: the body, the confirmer, the request, then the reason.
+      const fxSay = (p, b) => M_.api.post(p, b).then(() => "ok", (e) => e.code + ":" + JSON.stringify(e.details));
+      const fxChecks = [await fxSay("/projects/maintainer/maity/tasks/tsk-req03/claim/confirm", { request_id: "clr-test0003", reason: "declined" }),
+        await fxSay("/projects/maintainer/maity/tasks/tsk-req03/claim/confirm", { request_id: "clr-other" }),
+        await fxSay("/projects/maintainer/maity/tasks/tsk-req03/claim/decline", { request_id: "clr-test0003", reason: "rude" })];
+      expect(ownSaid === "not_a_confirmer" && JSON.stringify(fxChecks) === JSON.stringify(['invalid:{"fields":{"reason":"extra_forbidden"}}', 'not_found:{}',
+        'invalid:{"fields":{"reason":"unknown"}}']) && fxTasks.find((t) => t.id === "tsk-req03").claim_requests.length === 1,
+      "fixture hub: the owner is not_a_confirmer; a reason on confirm, another request's id and an unknown reason are refused, the request still waiting " + JSON.stringify([ownSaid, fxChecks]));
+      // The card's can_confirm is the reader's (§6.4, tsk-ab61bm1fbev6): the fixture hub puts it on every read, never
+      // stores it, false for the requesting agent's owner.
+      {
+        const one = await M_.api.get("/projects/maintainer/maity/tasks/tsk-req03");
+        const own = await M_.api.get("/projects/maintainer/maity/tasks/tsk-req05");
+        const listed = (await M_.api.get("/projects/maintainer/maity/tasks?status=open")).items.find((t) => t.id === "tsk-req03");
+        expect(one.claim_requests[0].can_confirm === true && own.claim_requests[0].can_confirm === false && listed && listed.claim_requests[0].can_confirm === true
+          && !("can_confirm" in fxTasks.find((t) => t.id === "tsk-req03").claim_requests[0]),
+        "fixture hub: a card's claim request carries the reader's can_confirm on every read, false to the agent's owner, and stores none "
+          + JSON.stringify([one.claim_requests, own.claim_requests]));
+      }
+      // What waits for a confirmer (§6.5, tsk-ab61bm1fbev6): the inbox lists the hub's GET …/claim-requests, oldest
+      // first then by id, each row its agent and its card; tsk-req01 and tsk-req02 were settled above and tsk-req05 is
+      // the reader's own agent's, so none of them makes a row. aria-busy is "false" once the first page is in.
+      const crWaiting = ["tsk-req03", "tsk-req06", "tsk-req09", "tsk-req0a"];
+      const crRowsNow = () => main.querySelectorAll(".claim-requests li.claim-entry");
+      const crReads = [];
+      const crGet0 = M_.api.get;
+      M_.api.get = (p, o) => { if (/claim-requests/.test(p)) crReads.push(p); return crGet0(p, o); };
+      await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
+      M_.api.get = crGet0;
+      const crRows = crRowsNow();
+      const crLink = crRows.length ? crRows[0].querySelector("a.claim-card") : null;
+      expect(JSON.stringify(crRows.map((r) => r.attrs["data-card"])) === JSON.stringify(crWaiting) && crLink
+        && (crLink.getAttribute("href") || "").replace(/^#/, "") === "/maintainer/maity/tasks/tsk-req03"
+        && /^@asker#k2y8 asks to work on Asked tsk-req03 · /.test(text(crRows[0])) && text(main.querySelector(".claim-requests h3")).startsWith("Claim requests4")
+        && main.querySelector(".claim-requests-box").getAttribute("aria-busy") === "false" && !main.querySelector(".claim-requests button.claims-more")
+        && crReads.length > 0 && crReads.every((p) => p === "/projects/maintainer/maity/claim-requests?limit=50"),
+      "claim request: the project's inbox lists what waits for the reader from the hub's list, linked to its card, none settled nor its own agent's "
+        + JSON.stringify([crRows.map((r) => text(r)), crReads]));
+      // Paged by next_cursor (§1.4): a page of two here, Show more reads the next by its cursor and puts its rows
+      // after the first, the focus on the first new row's card; on the last page no Show more.
+      {
+        const pgGet = M_.api.get;
+        const pgReads = [];
+        M_.api.get = (p, o) => {
+          if (!/claim-requests\?limit=50/.test(p)) return pgGet(p, o);
+          pgReads.push(p);
+          return pgGet(p.replace("limit=50", "limit=2"), o);
+        };
+        const pgProto = Object.getPrototypeOf(main);
+        const pgFocus = pgProto.focus;
+        pgProto.focus = function () { document.activeElement = this; };
+        await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
+        const moreButton = main.querySelector(".claim-requests button.claims-more");
+        const first = { rows: crRowsNow().map((r) => r.attrs["data-card"]), more: moreButton ? text(moreButton) : "" };
+        if (moreButton) moreButton.click();
+        for (let k = 0; k < 10; k++) await tick();
+        const focused = document.activeElement;
+        const second = { rows: crRowsNow().map((r) => r.attrs["data-card"]), more: !!main.querySelector(".claim-requests button.claims-more"),
+          focus: !!(focused && focused.getAttribute && focused.getAttribute("class") === "claim-card" && text(focused) === "Asked tsk-req09") };
+        pgProto.focus = pgFocus; document.activeElement = undefined;
+        M_.api.get = pgGet;
+        expect(JSON.stringify(first.rows) === JSON.stringify(crWaiting.slice(0, 2)) && first.more === "Show more (2 loaded)"
+          && JSON.stringify(second.rows) === JSON.stringify(crWaiting) && !second.more && second.focus
+          && pgReads.length === 2 && pgReads[0] === "/projects/maintainer/maity/claim-requests?limit=50"
+          && /^\/projects\/maintainer\/maity\/claim-requests\?limit=50&cursor=[A-Za-z0-9_%-]+$/.test(pgReads[1]),
+        "claim request: the waiting list pages by next_cursor, Show more appending the next page and focusing its first row " + JSON.stringify({ first, second, pgReads }));
+      }
+      // The fixture hub's cursor is the hub's (paging.cursor, review A3080): after the last row's (requested_at, id) and
+      // bound to its list, so a request settled between two reads leaves the rest of the list where it was, and a
+      // cursor of the other list, or an offset, is invalid.
+      {
+        const csSay = (p) => M_.api.get(p).then((r) => r, (e) => e.code + ":" + JSON.stringify(e.details));
+        const csHere = "/projects/maintainer/maity/claim-requests";
+        const csOne = await M_.api.get(csHere + "?limit=2");
+        const csAll = await M_.api.get("/claim-requests?limit=2");
+        const csCard = fxTasks.find((t) => t.id === "tsk-req03");
+        const csKept = csCard.claim_requests;
+        csCard.claim_requests = [];
+        const csTwo = await csSay(csHere + "?limit=2&cursor=" + encodeURIComponent(csOne.next_cursor));
+        csCard.claim_requests = csKept;
+        const csRefused = [await csSay("/claim-requests?limit=2&cursor=" + encodeURIComponent(csOne.next_cursor)),
+          await csSay(csHere + "?limit=2&cursor=" + encodeURIComponent(csAll.next_cursor)),
+          await csSay(csHere + "?limit=2&cursor=2")];
+        const csInvalid = 'invalid:{"fields":{"cursor":"invalid"}}';
+        expect(JSON.stringify(csOne.items.map((x) => x.task.id)) === JSON.stringify(crWaiting.slice(0, 2)) && csOne.next_cursor
+          && csTwo.items && JSON.stringify(csTwo.items.map((x) => x.task.id)) === JSON.stringify(crWaiting.slice(2)) && csTwo.next_cursor === null
+          && csRefused.every((x) => x === csInvalid),
+        "fixture hub: the waiting list's next page resumes after its last row when one before it was settled, and a cursor of the other list or an offset is invalid "
+          + JSON.stringify({ csOne, csTwo, csRefused }));
+      }
+      // Across projects, GET /claim-requests, each row with its project's badge.
+      await go("#/all"); for (let k = 0; k < 10; k++) await tick();
+      const allRows = crRowsNow();
+      expect(JSON.stringify(allRows.map((r) => r.attrs["data-card"])) === JSON.stringify(crWaiting) && allRows[0].querySelector(".project-label")
+        && (allRows[0].querySelector("a.claim-card").getAttribute("href") || "").replace(/^#/, "") === "/maintainer/maity/tasks/tsk-req03",
+        "claim request: the inbox of all projects lists them with their project's badge " + JSON.stringify(allRows.map((r) => [text(r), r.querySelector("a.claim-card") && r.querySelector("a.claim-card").getAttribute("href")]))
+        + " " + text(main.querySelector(".claim-requests-box")));
+      // A failed read of the list says so, never "No open requests"; a failed further page keeps the rows read and
+      // says the list may lack some.
+      {
+        const flGet = M_.api.get;
+        M_.api.get = (p, o) => (/claim-requests/.test(p) ? Promise.reject(new M_.api.ApiError("list read failed", 500, p, "internal", {})) : flGet(p, o));
+        await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
+        const box = main.querySelector(".claim-requests-box");
+        const failed = { rows: crRowsNow().length, busy: box.getAttribute("aria-busy"), said: box.querySelectorAll(".send-status.failed").map((e) => text(e))[0] || "",
+          empty: !!main.querySelector("ol.entries li.empty") };
+        M_.api.get = (p, o) => (/claim-requests.*cursor=/.test(p) ? Promise.reject(new M_.api.ApiError("page read failed", 500, p, "internal", {}))
+          : /claim-requests\?limit=50/.test(p) ? flGet(p.replace("limit=50", "limit=2"), o) : flGet(p, o));
+        // The redraw takes the focused Show more away: a failed page puts the focus on the new one, which retries,
+        // and a read retry on its first new row, with the failure no longer said (review A3080).
+        const flProto = Object.getPrototypeOf(main);
+        const flFocus = flProto.focus;
+        flProto.focus = function () { document.activeElement = this; };
+        const isMore = (e) => !!(e && e.getAttribute && /\bclaims-more\b/.test(e.getAttribute("class") || "") && main.querySelector(".claim-requests button.claims-more") === e);
+        await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
+        const laterMore = main.querySelector(".claim-requests button.claims-more");
+        if (laterMore) laterMore.click();
+        for (let k = 0; k < 10; k++) await tick();
+        const box2 = main.querySelector(".claim-requests-box");
+        const later = { rows: crRowsNow().length, said: box2.querySelectorAll(".send-status.failed").map((e) => text(e))[0] || "",
+          more: !!main.querySelector(".claim-requests button.claims-more"), focus: isMore(document.activeElement) };
+        const pagesOk = (p, o) => (/claim-requests\?limit=50/.test(p) ? flGet(p.replace("limit=50", "limit=2"), o) : flGet(p, o));
+        M_.api.get = pagesOk;
+        const retryMore = main.querySelector(".claim-requests button.claims-more");
+        if (retryMore) retryMore.click();
+        for (let k = 0; k < 10; k++) await tick();
+        const retried = { rows: crRowsNow().map((r) => r.attrs["data-card"]), said: main.querySelectorAll(".claim-requests-box .send-status.failed").length,
+          focus: !!(document.activeElement && document.activeElement.getAttribute && document.activeElement.getAttribute("class") === "claim-card"
+            && text(document.activeElement) === "Asked tsk-req09") };
+        // Across projects, filtered to a project with nothing open and no claim request of its own: the box offers
+        // Show more alone, and no "No open requests" stands while it does or while a failed page is said; the read
+        // retry, the last page, shows none of its rows under the filter, so the focus goes to the view's title and the
+        // empty state comes back.
+        const flSample = fx["sample/requests.json"].items;
+        const flPersonal = (fx["personal-requests.json"] || { items: [] }).items;
+        fx["sample/requests.json"].items = [];
+        if (fx["personal-requests.json"]) fx["personal-requests.json"].items = [];
+        M_.api.get = (p, o) => (/claim-requests.*cursor=/.test(p) ? Promise.reject(new M_.api.ApiError("page read failed", 500, p, "internal", {})) : pagesOk(p, o));
+        await go("#/all"); for (let k = 0; k < 10; k++) await tick();
+        const flFilter = byId("inbox-project");
+        const flWas = flFilter.value;
+        flFilter.value = "maintainer/sample"; flFilter.dispatch("change"); for (let k = 0; k < 4; k++) await tick();
+        const emptyNow = () => !!main.querySelector("ol.entries li.empty");
+        const filtered = { rows: crRowsNow().length, more: !!main.querySelector(".claim-requests button.claims-more"), empty: emptyNow() };
+        const fMore = main.querySelector(".claim-requests button.claims-more");
+        if (fMore) fMore.click();
+        for (let k = 0; k < 10; k++) await tick();
+        const fFailed = { empty: emptyNow(), focus: isMore(document.activeElement) };
+        M_.api.get = pagesOk;
+        const fRetry = main.querySelector(".claim-requests button.claims-more");
+        if (fRetry) fRetry.click();
+        for (let k = 0; k < 10; k++) await tick();
+        const fDone = { empty: emptyNow(), more: !!main.querySelector(".claim-requests button.claims-more"),
+          focus: !!(document.activeElement && document.activeElement.tagName && document.activeElement.tagName.toLowerCase() === "h2"
+            && document.activeElement.getAttribute("tabindex") === "-1") };
+        flFilter.value = flWas; flFilter.dispatch("change"); await tick();
+        fx["sample/requests.json"].items = flSample;
+        if (fx["personal-requests.json"]) fx["personal-requests.json"].items = flPersonal;
+        flProto.focus = flFocus; document.activeElement = undefined;
+        M_.api.get = flGet;
+        expect(failed.rows === 0 && failed.busy === "false" && !failed.empty && failed.said === "The claim requests waiting for you could not be read: list read failed"
+          && later.rows === 2 && later.more && later.focus && later.said === "Not every claim request waiting for you could be read, so this list may lack some: page read failed"
+          && JSON.stringify(retried.rows) === JSON.stringify(crWaiting) && !retried.said && retried.focus,
+        "claim request: a failed read of the waiting list is said, a failed further page keeps the rows, says the list may lack some and focuses Show more, and its read retry focuses the first new row "
+          + JSON.stringify({ failed, later, retried }));
+        expect(filtered.rows === 0 && filtered.more && !filtered.empty && fFailed.focus && !fFailed.empty && fDone.empty && !fDone.more && fDone.focus,
+          "claim request: filtered to a project none of them is in, a failed Show more keeps the focus on Show more and no empty state, and the read retry brings the empty state back and focuses the title "
+            + JSON.stringify({ filtered, fFailed, fDone }));
+      }
+      // A member who confirms nothing (trust member, no coordinator seat): the hub's can_confirm is false, so the panel
+      // shows the request and no Confirm or Decline, whatever the page last knew of the reader's trust; the waiting
+      // list is [] and the inbox has no Claim requests. Seated as coordinator the same member confirms: the buttons
+      // and the rows follow the hub (§6.5 "Who confirms"), the web decides nothing.
+      {
+        const ncMe = fx["me.json"].projects.find((x) => x.slug === "maity");
+        const ncTrust = ncMe.trust;
+        const ncPol = fx["maity/project.json"].policy;
+        const ncSeat = ncPol.coordinator;
+        const look = async () => {
+          await go("#/maintainer/maity/tasks/tsk-req03"); for (let k = 0; k < 8; k++) await tick();
+          const panel = { asked: !!(crPanel() && crPanel().querySelector(".claim.requested")), actions: !!crActions() };
+          await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
+          const listed = (await M_.api.get("/projects/maintainer/maity/claim-requests")).items.map((x) => x.task.id);
+          return Object.assign(panel, { rows: crRowsNow().length, section: !!main.querySelector(".claim-requests"), listed });
+        };
+        ncMe.trust = "member";
+        ncPol.coordinator = null;
+        const none = await look();
+        ncPol.coordinator = fx["me.json"].member.id;
+        const seated = await look();
+        ncMe.trust = ncTrust;
+        ncPol.coordinator = ncSeat;
+        expect(none.asked && !none.actions && none.rows === 0 && !none.section && JSON.stringify(none.listed) === "[]"
+          && seated.asked && seated.actions && seated.rows === crWaiting.length && JSON.stringify(seated.listed) === JSON.stringify(crWaiting),
+        "claim request: a member who confirms nothing sees the request without Confirm and no waiting list; seated as coordinator, both follow the hub "
+          + JSON.stringify({ none, seated }));
+      }
+      // From outside (§6.5): the project's list is not_found to an outsider, and the dashed tab asks for none; across
+      // projects the outsider's public project lists nothing.
+      {
+        const osReads = [];
+        const osGet = M_.api.get;
+        M_.api.get = (p, o) => { if (/claim-requests/.test(p)) osReads.push(p); return osGet(p, o); };
+        await go("#/stranger/tool/board"); for (let k = 0; k < 8; k++) await tick();
+        M_.api.get = osGet;
+        const outsideList = await M_.api.get("/projects/stranger/tool/claim-requests").then(() => "listed", (e) => e.code);
+        const across = (await M_.api.get("/claim-requests")).items.map((x) => x.project.full_name);
+        // An agent's call of the list across projects is forbidden, as GET /requests is (§6.5).
+        const osKind = fx["me.json"].member.kind;
+        fx["me.json"].member.kind = "agent";
+        const agentSaid = await M_.api.get("/claim-requests").then(() => "listed", (e) => e.code + ":" + JSON.stringify(e.details));
+        fx["me.json"].member.kind = osKind;
+        expect(!osReads.length && outsideList === "not_found" && !across.includes("stranger/tool") && across.length === crWaiting.length
+          && agentSaid === 'forbidden:{"reason":"humans_only"}',
+          "fixture hub: an outsider's project list of claim requests is not_found, the dashed tab asks for none, the list across projects names no outside project, an agent's is forbidden "
+            + JSON.stringify([osReads, outsideList, across, agentSaid]));
+      }
+      // The count of what waits (§18.2, tsk-ndmybdb2eeq7): a waiting claim request the reader confirms counts in
+      // counts.inbox and in the project's by_project inbox, so the project's pill and the tab title say (1), and the
+      // inbox lists it above the requests in both scopes, naming the agent and linking the card; after Confirm, and
+      // after Decline, its row is gone and the count is back. The fixture's other counts are taken off here (what they
+      // were before the request), so the numbers read are the request's alone.
+      {
+        fxTasks.forEach((t) => { if (/^tsk-req0/.test(t.id)) t.claim_requests = []; });
+        const ctGet = M_.api.get;
+        const ctBase = await ctGet("/me/notifications?limit=0");
+        const ctOff = (a) => {
+          if (!a || !a.counts) return a;
+          const counts = Object.assign({}, a.counts, { inbox: a.counts.inbox - ctBase.counts.inbox, chat: a.counts.chat - ctBase.counts.chat, mention: 0 });
+          counts.total = counts.inbox + counts.chat;
+          const byProject = {};
+          Object.entries(a.by_project || {}).forEach(([k, v]) => {
+            const was = (ctBase.by_project || {})[k] || { inbox: 0, chat: 0 };
+            const e = Object.assign({}, v, { inbox: v.inbox - (was.inbox || 0), chat: (v.chat || 0) - (was.chat || 0), mention: 0 });
+            e.total = e.inbox + e.chat;
+            byProject[k] = e;
+          });
+          return Object.assign({}, a, { counts, by_project: byProject });
+        };
+        M_.api.get = (p, o) => (/^\/me\/notifications\?/.test(p) ? ctGet(p, o).then(ctOff) : ctGet(p, o));
+        const ctRow = (id) => crRowsNow().find((r) => r.attrs["data-card"] === id);
+        const ctLook = async (id) => {
+          await fireIntervals(); for (let k = 0; k < 6; k++) await tick();
+          const counted = await M_.api.get("/me/notifications?limit=0");
+          await go("#/maintainer/maity/board"); await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
+          const here = ctRow(id);
+          const hereLink = here && here.querySelector("a.claim-card");
+          const look = { inbox: counted.counts.inbox, project: (counted.by_project["maintainer/maity"] || {}).inbox || 0,
+            pill: chipCount("Maity"), title: (/^\((\d+)\) /.exec(document.title) || [])[1] || "",
+            here: here ? text(here) : null, hereHref: hereLink ? (hereLink.getAttribute("href") || "").replace(/^#/, "") : null,
+            // Above the requests: the box stands right before the list of requests, nothing to open first.
+            above: !!here && (() => { const kids = main.querySelector(".claim-requests-box").parentNode.childNodes;
+              const at = kids.indexOf(main.querySelector(".claim-requests-box"));
+              return at >= 0 && kids[at + 1] === main.querySelector(".entries-box"); })() };
+          await go("#/all"); for (let k = 0; k < 10; k++) await tick();
+          const all = ctRow(id);
+          look.all = all ? text(all) : null;
+          look.allHref = all && all.querySelector("a.claim-card") ? (all.querySelector("a.claim-card").getAttribute("href") || "").replace(/^#/, "") : null;
+          return look;
+        };
+        // The pill and the tab title on the card, before the click and right after it: no round, no
+        // navigation between (Google's review of a836165d, finding 1).
+        const ctNow = () => ({ pill: chipCount("Maity"), title: (/^\((\d+)\) /.exec(document.title) || [])[1] || "" });
+        const ctSettle = async (id, verb) => {
+          await go("#/maintainer/maity/tasks/" + id); for (let k = 0; k < 8; k++) await tick();
+          const before = ctNow();
+          if (verb === "Decline") crActions().querySelector("select").value = "not_a_fit";
+          btn(crActions(), verb).click(); for (let k = 0; k < 8; k++) await tick();
+          return { before, after: ctNow() };
+        };
+        const ctSeen = {};
+        ctSeen.none = await ctLook("tsk-req0b");
+        fxTasks.push(card("tsk-req0b", { claim_requests: asking("b"), open_to_outsiders: true }));
+        ctSeen.waiting = await ctLook("tsk-req0b");
+        ctSeen.onConfirm = await ctSettle("tsk-req0b", "Confirm");
+        ctSeen.confirmed = await ctLook("tsk-req0b");
+        fxTasks.push(card("tsk-req0c", { claim_requests: asking("c"), open_to_outsiders: true }));
+        ctSeen.waitingAgain = await ctLook("tsk-req0c");
+        ctSeen.onDecline = await ctSettle("tsk-req0c", "Decline");
+        ctSeen.declined = await ctLook("tsk-req0c");
+        // Settled elsewhere while the card is open, the long-poll running (a watcher, as the Notifications
+        // page or the browser's notifications): its early answer with no item and the count of 0 moves
+        // the pill and the tab title at once, no round fired (finding 1 b). The project then has no
+        // entry in by_project, which means 0, not /me's older open_requests (finding 2).
+        fxTasks.push(card("tsk-req0d", { claim_requests: asking("d"), open_to_outsiders: true }));
+        await ctLook("tsk-req0d");
+        await go("#/maintainer/maity/tasks/tsk-req0d"); for (let k = 0; k < 8; k++) await tick();
+        const lpBefore = ctNow();
+        const lpGet = M_.api.get;
+        const lpMe = (await lpGet("/me")).projects.find((x) => x.slug === "maity");
+        let lpRelease = null;
+        let lpAsked = 0;
+        M_.api.get = (p, o) => {
+          if (p === "/me") return lpGet(p, o).then((m) => { m.projects.find((x) => x.slug === "maity").open_requests = 1; return m; });
+          if (!/^\/me\/notifications\?after=/.test(p)) return lpGet(p, o);
+          lpAsked += 1;
+          if (lpAsked > 1) return new Promise((done) => { lpRelease = () => done({ items: [], superseded: true }); });
+          return lpGet("/me/notifications?limit=0").then((a) => {
+            const byProject = Object.assign({}, a.by_project);
+            delete byProject["maintainer/maity"];
+            return Object.assign({}, a, { items: [], counts: Object.assign({}, a.counts, { inbox: 0, total: a.counts.chat }), by_project: byProject });
+          });
+        };
+        const lpStop = M_.notify.subscribe(() => {});
+        for (let k = 0; k < 10; k++) await tick();
+        ctSeen.longPoll = { before: lpBefore, after: ctNow(), asked: lpAsked, meOpen: lpMe.open_requests,
+          count: M_.notify.projectCount({ full_name: "maintainer/maity", open_requests: 1 }) };
+        lpStop();
+        if (lpRelease) lpRelease();
+        for (let k = 0; k < 4; k++) await tick();
+        M_.api.get = lpGet;
+        fxTasks.forEach((t) => { if (t.id === "tsk-req0d") t.claim_requests = []; });
+        M_.api.get = ctGet;
+        const ctDrops = (seen) => seen.before.pill === "1" && seen.before.title === "1" && seen.after.pill === "" && seen.after.title === "";
+        expect(ctDrops(ctSeen.onConfirm) && ctDrops(ctSeen.onDecline),
+          "claim request: on the card, the pill and the tab title drop at once after Confirm and after Decline, before any round or navigation "
+            + JSON.stringify([ctSeen.onConfirm, ctSeen.onDecline]));
+        expect(ctDrops(ctSeen.longPoll) && ctSeen.longPoll.asked >= 1
+          && JSON.stringify(ctSeen.longPoll.count) === JSON.stringify({ requests: 0, chat: 0, total: 0 }),
+        "claim request: a long-poll's early answer with no item and the count of 0 drops the pill and the tab title at once, "
+          + "and a project the hub's by_project leaves out counts 0, not /me's open_requests " + JSON.stringify(ctSeen.longPoll));
+        const ctWaits = (look, id) => look.inbox === 1 && look.project === 1 && look.pill === "1" && look.title === "1" && look.above
+          && /^@asker#k2y8 asks to work on Asked /.test(look.here) && look.here.includes("Asked " + id) && look.hereHref === "/maintainer/maity/tasks/" + id
+          && /Asker asks to work on Asked /.test(look.all) && look.all.includes("Asked " + id) && look.allHref === "/maintainer/maity/tasks/" + id;
+        const ctGone = (look) => look.inbox === 0 && look.project === 0 && look.pill === "" && look.title === "" && look.here === null && look.all === null;
+        expect(ctGone(ctSeen.none) && ctWaits(ctSeen.waiting, "tsk-req0b") && ctGone(ctSeen.confirmed)
+          && ctWaits(ctSeen.waitingAgain, "tsk-req0c") && ctGone(ctSeen.declined),
+        "claim request: a waiting request counts (1) on the project's pill and in the tab title, its row stands in the project's and all projects' inbox, "
+          + "and after Confirm or Decline the row is gone and the count is 0 " + JSON.stringify(ctSeen));
+      }
+      // Back as before.
+      fx["maity/members.json"].items = fxMembers.filter((m) => m.id !== "agt-asker" && m.id !== "agt-mine" && m.id !== "agt-late" && m.id !== "agt-gone");
+      fx["maity/tasks.json"].items = fxTasks.filter((t) => !/^tsk-req0/.test(t.id));
+    }
+    // Open to outsiders in the dashed tab (§6.1, §6.4): an outsider reads no policy, so the board takes
+    // looking_for_coders from GET …/contribution.
+    {
+      const pol = M_.api.fixtureOutsidePolicy;
+      const t001 = M_.api.fixtureOutsideTasks.find((c) => c.id === "tsk-t001");
+      const badged = async () => {
+        await go("#/stranger/tool/team"); await go("#/stranger/tool/board"); for (let k = 0; k < 8; k++) await tick();
+        return main.querySelectorAll("article.card").filter((a) => a.querySelector(".badge.card-outsiders")).map((a) => a.attrs["data-card"]);
+      };
+      const seen = {};
+      seen.unmarked = await badged();
+      t001.open_to_outsiders = true;
+      seen.marked = await badged();
+      pol.looking_for_coders = "off";
+      seen.off = await badged();
+      t001.open_to_outsiders = false;
+      pol.looking_for_coders = "all";
+      seen.all = await badged();
+      pol.looking_for_coders = "per_card";
+      t001.open_to_outsiders = true;
+      // Not claimable now (review A2978): a request waits on it, the project is assign-only (open_cards 0), or the
+      // contribution answer is not known (a failed read): no badge.
+      t001.claim_requests = [{ id: "clr-test0099", member_id: "agt-x", instance: "p4tz", requested_at: "2026-11-26T10:00:00Z" }];
+      seen.pending = await badged();
+      delete t001.claim_requests;
+      pol.claim_policy = "assign-only";
+      seen.assignOnly = await badged();
+      pol.claim_policy = "self-claim";
+      const olGet = M_.api.get;
+      M_.api.get = (p, o) => (/\/contribution$/.test(p) ? Promise.reject(new M_.api.ApiError("contribution read failed", 500, p, "internal", {})) : olGet(p, o));
+      seen.unread = await badged();
+      M_.api.get = olGet;
+      seen.again = await badged();
+      delete t001.open_to_outsiders;
+      expect(JSON.stringify(seen) === '{"unmarked":[],"marked":["tsk-t001"],"off":[],"all":["tsk-t001"],"pending":[],"assignOnly":[],"unread":[],"again":["tsk-t001"]}',
+        "outsider: the board marks the open cards an outsider's agent may claim now, as the contribution answer says " + JSON.stringify(seen));
     }
     // An agent's public page stays its page, signed in too, and reports by its global name.
     await go("#/stranger/agents/overview"); for (let k = 0; k < 4; k++) await tick();
@@ -19828,6 +21501,27 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
         && viAll.slice(exFrom).includes("/public/explore"),
         "explore: the tabs menu's Explore opens the Explore tab at /explore, last in the row, current, kept for the session, with no project views, its list read from GET /public/explore "
         + JSON.stringify([exPath(), ssStore[EXPLORE], plainTitle()]));
+      // The × sits inside the tab's pill, at its right edge (the maintainer, tsk-epkwyqrryhx7): one box holds
+      // the link and then the ×, a button of its own with its name; the stylesheet draws the pill's edge on the
+      // box, none on the link, and keeps the ×'s 24 px target; the current tab's box takes the accent edge.
+      {
+        const exBox = exTab() && exTab().parentNode;
+        const css = fs.readFileSync(path.join(WEB, "css/app.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+        const rule = (sel) => {
+          const m = new RegExp("(?:^|\\})\\s*" + sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\s*\\{([^}]*)\\}").exec(css);
+          return m ? m[1] : "";
+        };
+        const boxRule = rule(".switcher .explore-tab-box");
+        const linkRule = rule(".switcher .explore-tab-box > a.explore-tab");
+        const currentRule = rule('.switcher .explore-tab-box:has(> a.explore-tab[aria-current="page"])');
+        expect(exBox && exBox.className === "explore-tab-box" && exBox.childNodes.length === 2 && exBox.childNodes[0] === exTab() && exBox.childNodes[1] === exClose()
+          && exClose().tagName === "BUTTON" && exClose().getAttribute("type") === "button" && exClose().getAttribute("aria-label") === "Close Explore"
+          && /border:\s*1px solid var\(--border\)/.test(boxRule) && /border-radius:\s*999px/.test(boxRule)
+          && /border:\s*0/.test(linkRule) && /min-width:\s*24px/.test(rule(".switcher .tab-close")) && /min-height:\s*24px/.test(rule(".switcher .tab-close"))
+          && /border-color:\s*var\(--accent\)/.test(currentRule),
+          "explore: the × stands inside the tab's pill, the box drawing the pill around the link and the ×, the × keeping its 24 px target "
+          + JSON.stringify({ box: boxRule, link: linkRule, label: exClose() && exClose().getAttribute("aria-label") }));
+      }
       const exTool = exCard("stranger/tool");
       expect(exTool && exHref(exTool) === "/stranger/tool/overview" && text(exTool).includes("Tool") && !exTool.querySelector(".explore-mark")
         && exCard("maintainer/maity") && exHref(exCard("maintainer/maity")) === "/maintainer/maity/inbox" && text(exCard("maintainer/maity").querySelector(".explore-mark")) === "member"
@@ -20104,6 +21798,21 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       expect(text(tabSec("team").querySelector(".sec-h p")) === "1 person and 1 agent" && !tabSec("team").querySelector("ul.role-counts") && !tabSec("team").querySelector("b b")
         && JSON.stringify(t4Cards) === JSON.stringify([["Sam", "av hu av-44 ini", "S"], ["Bot <b>one</b>", "av ag av-44", "/api/v1/avatars/public/abc00000000000000000000000000000?s=128"]]),
       "visitor: without a session, the Team tab's cards carry the picture from its data, the people first, an agent square " + JSON.stringify(t4Cards));
+      // A named member of a project's own role that kept the name marketing carries role_custom (§2.3
+      // "Marketing", §16.9): its chip reads "marketing (custom)"; a member of the built-in role, "Marketing".
+      {
+        const mkTeam = viPages["/public/pages/stranger/tool/team"];
+        viPages["/public/pages/stranger/tool/team"] = { path: "/stranger/tool/team", kind: "team", data: { shown: [
+          { name: "Bot", handle: "bot", page: "/stranger/agents/bot", picture: null, trust: "member", role: "marketing", role_custom: true },
+          { name: "Sam", handle: "sam", page: "/sam", picture: null, trust: "owner", role: "marketing", role_custom: false }], others: [{ role: "marketing", count: 1 }] } };
+        await go("#/stranger/tool/organisation"); for (let k = 0; k < 4; k++) await tick();
+        await go("#/stranger/tool/team"); for (let k = 0; k < 4; k++) await tick();
+        const mkChips = tabSec("team") ? tabSec("team").querySelectorAll("div.mgrid a.mcard").map((c) => [text(c.querySelector(".mc-t b")), text(c.querySelector(".chip.role"))]) : [];
+        const mkOthers = tabSec("team") ? tabSec("team").querySelectorAll("ul.role-counts li").map((li) => text(li.querySelector(".chip.role"))) : [];
+        expect(JSON.stringify(mkChips) === JSON.stringify([["Sam", "Marketing"], ["Bot", "marketing (custom)"]]) && JSON.stringify(mkOthers) === JSON.stringify(["Marketing"]),
+          "visitor: a named kept marketing member's chip reads marketing (custom), the built-in Marketing; the counted ones by name " + JSON.stringify([mkChips, mkOthers]));
+        viPages["/public/pages/stranger/tool/team"] = mkTeam;
+      }
       await go("#/stranger/tool/organisation"); for (let k = 0; k < 4; k++) await tick();
       const o3 = tabSec("organisation");
       const o3Nodes = o3 ? o3.querySelectorAll(".otree li").map((li) => { const n = li.firstChild;
@@ -20611,6 +22320,36 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && hsInput("sources").value === "context/" && text(hsRow).includes("Expert for"),
       "expert: Manage on a human steward's row offers a human admin its Expert for and Sources, prefilled with context/");
     win.Maity.api.get = orGet; win.Maity.api.getAll = orAll;
+    await go("#/maintainer/maity/inbox");
+  }
+  // A member of a project role that kept the name marketing (§2.3 "Marketing"): Manage keeps it
+  // by a choice of its own, and the built-in marketing is a change it sends.
+  {
+    const mkMember = { id: "hum-mk", kind: "human", handle: "mkt", display_name: "Mark Eting", trust: "member", role: "marketing", role_base: "coder", reports_to: null,
+      areas: [], capabilities: [], expert_for: null, expert_sources: [], last_seen_at: "2026-11-01T09:00:00Z", presence: "offline", paused: null, removed_at: null, joined_at: "2026-11-01T09:00:00Z", placements: [] };
+    const mkWith = (r) => Object.assign({}, r, { items: r.items.concat([mkMember]) });
+    const mkPatches = [];
+    const mkPatch = win.Maity.api.patch;
+    win.Maity.api.getAll = (p) => (p.startsWith("/projects/maintainer/maity/members") ? orAll(p).then(mkWith) : orAll(p));
+    win.Maity.api.get = (p) => (p.startsWith("/projects/maintainer/maity/members") ? orGet(p).then((r) => (r && r.items ? mkWith(r) : r)) : orGet(p));
+    win.Maity.api.patch = (p, b) => { mkPatches.push([p, b]); return Promise.resolve(Object.assign({}, mkMember, b || {})); };
+    await go("#/maintainer/maity/team"); for (let k = 0; k < 6; k++) await tick();
+    const mkManage = main.querySelectorAll("button").find((b) => (b.getAttribute("aria-label") || "") === "Manage Mark Eting");
+    if (mkManage) mkManage.click();
+    for (let k = 0; k < 4; k++) await tick();
+    const mkRole = byId("member-role-hum-mk");
+    const mkOpts = mkRole ? mkRole.querySelectorAll("option").map((o) => o.getAttribute("value") + ":" + text(o)) : [];
+    expect(mkRole && mkRole.value === "kept:marketing"
+      && mkOpts.indexOf("kept:marketing:marketing (custom)") >= 0
+      && mkOpts.indexOf("marketing:Marketing") === mkOpts.indexOf("kept:marketing:marketing (custom)") + 1,
+      "roles: Manage of a kept marketing member starts on keeping it, the built-in marketing a choice beside it " + JSON.stringify(mkOpts));
+    const mkForm = mkRole ? main.querySelectorAll("form.member-edit").find((f) => f.querySelectorAll("select").includes(mkRole)) : null;
+    if (mkForm) { mkForm.dispatch("submit"); for (let k = 0; k < 4; k++) await tick(); }
+    const keptSent = mkPatches.length;
+    if (mkForm) { mkRole.value = "marketing"; mkRole.dispatch("change"); mkForm.dispatch("submit"); for (let k = 0; k < 4; k++) await tick(); }
+    expect(mkForm && keptSent === 0 && mkPatches.length === 1 && mkPatches[0][1].role === "marketing",
+      "roles: keeping the kept marketing sends no role, choosing the built-in marketing sends role marketing " + JSON.stringify(mkPatches));
+    win.Maity.api.get = orGet; win.Maity.api.getAll = orAll; win.Maity.api.patch = mkPatch;
     await go("#/maintainer/maity/inbox");
   }
   // Lead routing and the direct/group boundary.

@@ -1,10 +1,10 @@
 [build-system]
-requires = ["hatchling>=1.25"]
+requires = ["hatchling==1.32.4"]  # the same pin as requirements/build.in (`make lock-check`)
 build-backend = "hatchling.build"
 
 [project]
 name = "maity-hub"
-version = "0.1.0a13"
+version = "0.1.2"
 description = "The Maity hub: the server humans and their coding agents join"
 readme = "README.md"
 license = "MIT"

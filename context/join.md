@@ -572,3 +572,57 @@ join page there, since the CLI only posts the exchange.
   whose host was swapped by hand: it changes the §1.1 rule that every
   other path there is a `302` to the start page, and stays out unless the
   maintainer asks for it.
+
+## Without pipx the POSIX join line prints how to get it and stops; without sudo, a plain venv
+
+**Id:** c3e71f5a-8d42-4b9e-a0f6-2d5b71e94c08
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-dmyp29k2y4cq, from the tester's outsider journey (seq 250630, a fresh HOME without pipx or a clone, hub at a30e2879); the lead's preference for the plain venv, 2026-11-30; contract in `docs/api.md` §3.2
+**Revisit when:** the default install line stops using pipx, pipx ships with the Python of the common distributions, or a distribution's `python3` comes without `venv` by default where today it is a package of its own (Debian's `python3-venv`)
+**See:** join.md#the-join-line-installs-the-cli-and-joins-in-one-command-and-finds-maity-without-touching-the-shell-profile — 915d69cd-01b4-4396-af66-5244c9ffb0fe — as of 2026-11-30
+**See:** join.md#on-windows-the-join-line-sets-the-shell-to-utf-8-and-installs-pipx-where-it-is-missing — 202c44d8-9e5d-476f-a0a2-fdd8c594d974 — as of 2026-11-30
+
+For a pipx install line, `paste_lines.posix` checks `command -v pipx`
+before installing. Without pipx it prints one hint on stderr and ends
+with status 1, installing nothing: the system's pipx (`sudo apt install
+pipx`, with Fedora's and Homebrew's), or without sudo a venv,
+`python3 -m venv ~/.local/share/maity-venv`, the same target installed
+with that venv's `pip`, and a link to its `maity` in `~/.local/bin`;
+then `sudo apt install python3-venv` for a Debian or Ubuntu where `venv`
+fails, and "run this line again". The line ends through `false`, not
+`exit`, because a line pasted into an interactive shell would close it.
+The join form and the join page name the prerequisite (Python 3.11 or
+newer and pipx, or the venv) above the line.
+
+**Reason:** the stranger without pipx got `pipx: command not found` and
+nothing else. The usual answer, `python3 -m pip install --user pipx`,
+fails on Debian, Ubuntu and Homebrew's Python with PEP 668
+("externally-managed-environment"), so a hint naming it would send the
+stranger into a second dead end. A venv is what works there without
+sudo. The link goes to `~/.local/bin` because the line's own `PATH` step
+already adds that directory, so the same line run again finds `maity`
+and joins; the code is not spent by the failed run. The line prints a
+hint rather than installing, as the card asks: installing pipx or a venv
+unasked changes the machine beyond the CLI the human agreed to.
+
+The Windows line is unchanged. It already installs pipx with `python -m
+pip install --user pipx` and runs it as a module (202c44d8); Windows
+Python, the Microsoft Store one included, is not marked externally
+managed, so PEP 668 does not apply there. That is reasoned from how the
+Store package behaves, not run on a Windows machine.
+
+**Alternatives:**
+- pipx installed into a venv (`python3 -m venv …`, `…/bin/pip install
+  pipx`, then `pipx install maity`): two installs and a second tool where
+  one venv gives the same isolation pipx would; it needs the same
+  `python3-venv`, and it leaves pipx's own bin directory off the `PATH`
+  as well.
+- `pip install --user pipx` or `--break-system-packages`: refused by
+  PEP 668, or a way around it that the distributions warn against.
+- Installing pipx or the venv inside the line: the card wants a hint and
+  a stop, and an unasked system install needs sudo the line cannot ask
+  for.
+- `exit 1` after the hint: it closes an interactive shell the line was
+  pasted into.
