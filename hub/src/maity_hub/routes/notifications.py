@@ -187,15 +187,22 @@ async def list_notifications(
         with engine_of(request).begin() as conn:
             _require_live(conn, session)
 
-    def projects() -> frozenset[str]:
+    def projects() -> tuple[frozenset[str], bool]:
+        """The human's member projects, which wake the wait, and whether any of them names the
+        human its coordinator substitute: such a seat stands in by the clock, when the
+        coordinator's grace runs out, with no row or notice (`claim_requests._seated`), so that
+        wait keeps looking at the short fallback (tsk-pekzwky49pa8). One statement."""
+        p = t.project.c
         with engine_of(request).connect() as conn:
-            return frozenset(
-                conn.execute(
-                    select(t.membership.c.project_id).where(
-                        t.membership.c.human_id == human_id, t.membership.c.active.is_(True)
-                    )
-                ).scalars()
-            )
+            rows = conn.execute(
+                select(t.membership.c.project_id, p.coordinator_substitute)
+                .join(t.project, p.id == t.membership.c.project_id)
+                .where(t.membership.c.human_id == human_id, t.membership.c.active.is_(True))
+            ).all()
+        return (
+            frozenset(row.project_id for row in rows),
+            any(row.coordinator_substitute == human_id for row in rows),
+        )
 
     def a_session_record_past_after(conn: Connection, rev: str | None) -> bool:
         """A sign-in or end recorded past `after` before the wait began: it lists no item, so
@@ -224,13 +231,23 @@ async def list_notifications(
 
     engine = engine_of(request)
     shared = engine.dialect.name == "postgresql"
-    project_ids = await run_in_threadpool(projects) if shared else frozenset()
+    project_ids, by_clock = (
+        await run_in_threadpool(projects) if shared else (frozenset[str](), False)
+    )
     token = object()
     _holding[session] = token  # held before the announcement, which may supersede it at once
     # Woken by an event in the human's projects and by the human's own records and read
-    # marks; every event there wakes it, and the stamp tells whether the answer moved.
+    # marks; every event there wakes it, and the stamp tells whether the answer moved. With
+    # nothing woken it looks again only at the slow safety re-check while this process
+    # listens (`wakeups.fallback`), unless a seat of the human follows the clock.
     hold = wakeups.held(
-        engine, "bell", wait_key=session, ring_key=human_id, poll=POLL, project_ids=project_ids
+        engine,
+        "bell",
+        wait_key=session,
+        ring_key=human_id,
+        poll=POLL,
+        project_ids=project_ids,
+        slow=not by_clock,
     )
 
     def taken_over() -> None:  # a newer wait of the session on another replica (`wakeups`)

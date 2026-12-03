@@ -338,6 +338,74 @@ def test_without_postgresql_a_held_wait_polls(migrated: Engine) -> None:
     assert asyncio.run(hold_and_wait()) < 0.5
 
 
+# --- the slow safety re-check while listening (tsk-pekzwky49pa8) ----------------------------
+
+
+@pytest.fixture
+def not_listening() -> Iterator[None]:
+    """Whatever an earlier test's listener left, each case sets the flag itself."""
+    wakeups._listening.clear()
+    yield
+    wakeups._listening.clear()
+
+
+def test_the_fallback_is_the_safety_only_while_listening(
+    not_listening: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(wakeups, "SAFETY_SECONDS", 20.0)
+    assert wakeups.fallback(2.0) == 2.0  # SQLite, MariaDB, a listener down or not yet up
+    wakeups._listening.set()
+    assert wakeups.fallback(2.0) == 20.0
+    assert wakeups.fallback(30.0) == 30.0  # never shorter than the short one
+    wakeups._listening.clear()
+    assert wakeups.fallback(2.0) == 2.0
+
+
+def _paused(*, slow: bool, listening: bool) -> float:
+    """How long a held wait with a registry waiter (the PostgreSQL shape, built here on any
+    engine) sleeps with nothing woken."""
+
+    async def hold_and_wait() -> float:
+        waiter = longpoll.Waiter(
+            key="bell:slow-test",
+            project_id=None,
+            session_id=None,
+            loop=asyncio.get_running_loop(),
+        )
+        hold = wakeups.Held(0.01, waiter, "", waiter.wake, slow)
+        if listening:
+            wakeups._listening.set()
+        began = time.monotonic()
+        await hold.pause(5)
+        return time.monotonic() - began
+
+    return asyncio.run(hold_and_wait())
+
+
+def test_a_slow_held_wait_sleeps_the_safety_only_while_listening(
+    not_listening: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(wakeups, "FALLBACK_SECONDS", 0.05)
+    monkeypatch.setattr(wakeups, "SAFETY_SECONDS", 0.6)
+    assert _paused(slow=True, listening=True) >= 0.55
+    wakeups._listening.clear()
+    assert _paused(slow=True, listening=False) < 0.4
+    assert _paused(slow=False, listening=True) < 0.4  # the device codes keep the short one
+
+
+def test_a_listener_listens_and_stops_listening(
+    postgres: Engine, monkeypatch: pytest.MonkeyPatch, not_listening: None
+) -> None:
+    monkeypatch.setattr(wakeups, "BACKOFF_FIRST", 0.05)
+    running = wakeups.Listener(_url(postgres))
+    running.start()
+    try:
+        assert _until(wakeups._listening.is_set)
+    finally:
+        running.stop()
+    assert not wakeups._listening.is_set()
+
+
 def test_two_waits_arriving_in_the_opposite_order_of_their_starts_leave_the_newer(
     postgres: Engine,
 ) -> None:
