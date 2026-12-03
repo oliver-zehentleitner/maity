@@ -8025,6 +8025,7 @@ window.MAITY_FIXTURES = {
         },
         "class": "consent",
         "created_at": "2026-10-21T13:05:00Z",
+        "has_proposal": false,
         "held": [],
         "id": "req-0003",
         "ktw_ref": null,

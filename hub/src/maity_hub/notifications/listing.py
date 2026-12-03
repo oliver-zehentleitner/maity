@@ -10,7 +10,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, and_, case, func, insert, or_, select, update
+from sqlalchemy import Connection, and_, case, false, func, insert, or_, select, true, update
 from sqlalchemy.dialects import postgresql, sqlite
 
 from maity_hub import (
@@ -86,8 +86,9 @@ def counts(
             entry["inbox"] += open_count
             continue
         # A project they are no member of: its entry counts what its dashed tab's Inbox lists, the
-        # asks of their agents there with trust `outside` (§7, "An outside asker"); the rest of its
-        # personal requests counts in `counts.inbox` alone, as one with no project does.
+        # asks of their agents there with trust `outside` that they read among its members (§7,
+        # "An outside asker"); the rest of its personal requests counts in `counts.inbox` alone,
+        # as one with no project does.
         entry["inbox"] += int(outside_asks or 0)
         loose += open_count - int(outside_asks or 0)
     for item in found:
@@ -125,16 +126,31 @@ def counts(
 
 def _open_personal(conn: Connection, human_id: str) -> list[Any]:
     """`(project_id, count, outside_asks)` of the human's open personal requests, counted in
-    SQL: `outside_asks` the ones an agent of theirs with trust `outside` asked them in its own
-    name, the shape `inbox.outside_ask` reads (restated here: a change there is a change here)."""
+    SQL: `outside_asks` the rows the project's dashed tab lists in its Inbox (js/inbox.js
+    `outsideAsk`, §18.2), by one rule for both: an ask in the shape `inbox.outside_ask` reads,
+    asked by a membership of the profile it is addressed to (`to_profile`), whose CURRENT
+    membership in the project has trust `outside` and is one the outsider reads among the
+    members (`routes.members.outside_shown`: `public_members.agent_shown`, its owner, this
+    human, served), the profile theirs now. So an isolated or held agent's ask counts in
+    `counts.inbox` alone, as its tab lists it not, and the ask of a membership since removed
+    counts again once the profile joined again, as its tab lists it again by the profile
+    (tsk-7bdmppqfma8r). The shape is restated here: a change there is a change here."""
+    from maity_hub import public_members, public_people
+
     c = t.request.c
-    m = t.membership.c
+    asker = t.membership.alias("asker")
+    now = t.membership.alias("now")
+    agent = t.agent_profile.c
+    human = conn.execute(select(t.human).where(t.human.c.id == human_id)).one()
     outside_ask = and_(
-        m.trust == OUTSIDE,
-        m.active.is_(True),
+        # The owner's account served: else the members the outsider reads name no agent of theirs.
+        true() if public_people.served(conn, human) else false(),
         c.filed_by.is_(None),
         c.to_kind == "profile_owner",
-        c.to_profile == m.agent_id,
+        asker.c.agent_id == c.to_profile,
+        now.c.trust == OUTSIDE,
+        public_members.agent_shown(now.c, c.to_profile),
+        agent.owner_id == human_id,
         c.on_behalf_of.is_(None),
         c.proposal.is_(None),
         c.placement_id.is_(None),
@@ -143,10 +159,25 @@ def _open_personal(conn: Connection, human_id: str) -> list[Any]:
         c.claim_notice.is_(None),
         c.claim_request_id.is_(None),
     )
+    # No join multiplies a request: `asker` and the profile by their keys, `now` by the
+    # unique (project_id, agent_id, active), which holds one active membership per profile and
+    # project (a removed one's `active` is NULL).
+    joined = (
+        t.request.outerjoin(asker, asker.c.id == c.asked_by)
+        .outerjoin(
+            now,
+            and_(
+                now.c.agent_id == c.to_profile,
+                now.c.project_id == c.project_id,
+                now.c.active.is_(True),
+            ),
+        )
+        .outerjoin(t.agent_profile, agent.id == c.to_profile)
+    )
     return list(
         conn.execute(
             select(c.project_id, func.count(), func.sum(case((outside_ask, 1), else_=0)))
-            .select_from(t.request.outerjoin(t.membership, m.id == c.asked_by))
+            .select_from(joined)
             .where(c.personal.is_(True), c.to_human == human_id, c.status == "open")
             .group_by(c.project_id)
         ).all()
