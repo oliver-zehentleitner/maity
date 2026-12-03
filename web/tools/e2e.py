@@ -8519,6 +8519,26 @@ def crowd_tabs(page: Page, count: int = 16) -> int:
       return nav.children.length; }""", count)
 
 
+def counts_read(response) -> bool:
+    """The notifications head that fills the tabs' counts, GET /me/notifications?limit=0 (js/notify.js
+    read, the boot's head beside /bootstrap): not the long-poll's ?after= reads."""
+    url = urllib.parse.urlsplit(response.url)
+    return (response.request.method == "GET" and url.path.endswith("/api/v1/me/notifications")
+            and urllib.parse.parse_qs(url.query).get("limit") == ["0"])
+
+
+def reload_counted(page: Page) -> None:
+    """A reload that returns once the head is drawn and the counts read it asks has answered, its body
+    read: js/app.js draws the counts after the head (renderCounts), and a count that changes the tabs
+    redraws their row (renderSwitcher), which drops copies put in by crowd_tabs (tsk-xqk2qq2v3dw7, the
+    wide check on #2310's web-e2e saw 3 tabs). Every reload of a signed-in page asks this read, so the
+    wait cannot outlast a page that draws; head_settled after it gives the answer its frames."""
+    with page.expect_response(counts_read) as counted:
+        page.reload()
+    counted.value.finished()
+    expect(page.locator("header .project-links a.header-link", has_text="Actions")).to_be_visible()
+
+
 def project_links_step(run: Run, page: Page) -> None:
     """The project's own links (docs/api.md §6.11): set in Project settings against the real
     hub, shown beside the state in the header, refused at the field where the hub refuses them."""
@@ -8580,22 +8600,25 @@ def project_links_step(run: Run, page: Page) -> None:
             ("phone", {"width": 390, "height": 844}, True),
         ):
             page.set_viewport_size({"width": size["width"] + 40, "height": size["height"]})
-            page.reload()
-            expect(page.locator("header .project-links a.header-link", has_text="Actions")).to_be_visible()
+            # The counts answered and drawn before the copies go in: a later redraw of the tabs would
+            # drop them (reload_counted).
+            reload_counted(page)
             head_settled(page, None)
             held = crowd_tabs(page)
             page.set_viewport_size(size)
             # The picture first, of the settled head, so a failing check below still leaves it.
             head_settled(page, stacked)
             run.shot(page, f"head-rows-{name}")
+            copies = page.locator("header .switcher-row nav.switcher .e2e-extra-tab").count()
+            assert copies == 16, (f"the tabs' row was redrawn after crowd_tabs at {name} {size['width']} px: {copies} of 16"
+                                  " copies left, so the overflow is not tested")
             seen = header_rows(page, f"{name} {size['width']} px, {held} tabs", stacked, tabs_scroll=True)
             print(f"   head rows {name} {size['width']} px: stacked {seen['stacked']}, current tab and links need"
                   f" {seen['need']:.0f} px of {seen['room']}, tops of tabs/links/views {seen['tabs'][0]:.0f}"
                   f"/{seen['block'][0]:.0f}/{seen['views'][0]:.0f}, current tab {seen['current']} in"
                   f" {seen['tabs'][2]:.0f}..{seen['tabs'][3]:.0f}", flush=True)
             # The same width drawn afresh, without the copies: the real row, as a reader gets it.
-            page.reload()
-            expect(page.locator("header .project-links a.header-link", has_text="Actions")).to_be_visible()
+            reload_counted(page)
             header_rows(page, f"{name} {size['width']} px, drawn afresh", stacked)
         # The counts drawn after the head (tsk-v3rn9ekkn1jm; web-e2e on #2372 saw Settings at 324..403 in
         # a views line at 16..374): on a phone, at Settings, the notifications head that fills the tabs'
