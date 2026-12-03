@@ -19,6 +19,7 @@ from tests.conftest import ClientFactory
 REPO = "https://github.com/acme/widget"
 BASE = "https://acme.example/ktw"
 HELD_READ_SECONDS = 60.0  # how long a held export read waits at most (`Fake.hold`)
+RELEASE_SECONDS = 10.0  # how long teardown waits for released reads to end (`Fake.release`)
 
 
 def kfile(
@@ -114,18 +115,22 @@ class Fake:
         monkeypatch.setattr(outbound, "read", read)
 
     def release(self) -> None:
-        """Lets held export reads go and waits, up to 10 s in all, until none is in the fake
-        and the export readers (`maity-ktw-read`) have ended, so no held read, nor the parse
-        and keep after it, nor a reader yet to start its read, outlives its test."""
+        """Lets held export reads go and waits, up to RELEASE_SECONDS in all, until none is in
+        the fake and the export readers (`maity-ktw-read`) have ended, so no held read, nor
+        the parse and keep after it, nor a reader yet to start its read, outlives its test.
+        A bounded join alone does not show that: a reader still alive after the budget fails
+        the teardown, naming it."""
         if self.hold is None:
             return
-        self.hold.set()
-        until = time.monotonic() + 10.0
+        self.hold.set()  # first, so a failing teardown still lets every held read go
+        until = time.monotonic() + RELEASE_SECONDS
         while self.in_flight and time.monotonic() < until:
             time.sleep(0.01)
-        for reader in threading.enumerate():
-            if reader.name.startswith("maity-ktw-read"):
-                reader.join(max(0.0, until - time.monotonic()))
+        readers = [r for r in threading.enumerate() if r.name.startswith("maity-ktw-read")]
+        for reader in readers:
+            reader.join(max(0.0, until - time.monotonic()))
+        alive = [reader.name for reader in readers if reader.is_alive()]
+        assert not alive, f"export readers still alive after {RELEASE_SECONDS:g} s: {alive}"
 
     def family(self) -> None:
         """A root with two children: hub (with its own child, api) and a URL child."""
