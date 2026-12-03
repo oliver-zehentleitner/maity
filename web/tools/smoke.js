@@ -17161,10 +17161,25 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(hbRelease && main.querySelector("section.view-board") && bellBtn() && bellBtn().getAttribute("aria-label") === "2 new notifications"
     && chatBtn().getAttribute("aria-label") === "1 unread chat message",
     "notifications: with the counts read held back, the page draws, with the counts read before " + (bellBtn() && bellBtn().getAttribute("aria-label")));
+  // What web/tools/e2e.py reload_counted waits for (COUNTS_DRAWN, review A3192): tabs put into the row while the
+  // page's counts are still to be drawn go with the row they change (renderSwitcher), and the same renderCounts
+  // puts a new Chat button in the same `.me` (renderChat); put in after that, a round with the same counts keeps them.
+  const sgCrowd = () => { const nav = header.querySelector("nav.switcher");
+    for (let k = 0; k < 16; k++) { const a = document.createElement("a"); a.setAttribute("class", "e2e-extra-tab"); nav.appendChild(a); } return nav; };
+  const sgCopies = () => header.querySelector("nav.switcher").querySelectorAll(".e2e-extra-tab").length;
+  const sgMe = header.querySelector(".me"), sgChat = chatBtn(), sgNav = sgCrowd();
   hbRelease(); for (let k = 0; k < 4; k++) await tick();
   expect(main.querySelector("section.view-board") && bellBtn().getAttribute("aria-label") === "10 new notifications"
     && chatBtn().getAttribute("aria-label") === "4 unread chat messages" && /^\(\d+\) Board · /.test(document.title),
     "notifications: when the held counts answer, the bell, Chat and the title follow on the drawn page " + bellBtn().getAttribute("aria-label") + " " + document.title);
+  expect(header.querySelector("nav.switcher") !== sgNav && sgCopies() === 0 && header.querySelector(".me") === sgMe && chatBtn() !== sgChat,
+    "notifications: the page's counts drawn after the tabs were crowded drop the copies, and put a new Chat button in the same header " + sgCopies());
+  const sgAfterNav = sgCrowd(), sgAfterChat = chatBtn();
+  win.Maity.api.get = (p, ...rest) => (p.startsWith("/me/notifications?limit=0")
+    ? hbGet(p, ...rest).then((r) => ({ ...r, counts: { ...r.counts, mention: (r.counts.mention || 0) + 5, chat: 4 } })) : hbGet(p, ...rest));
+  await fireIntervals(); for (let k = 0; k < 4; k++) await tick();
+  expect(header.querySelector("nav.switcher") === sgAfterNav && sgCopies() === 16 && header.querySelector(".me") === sgMe && chatBtn() !== sgAfterChat,
+    "notifications: tabs crowded once the counts are drawn stay through a round with the same counts, which draws Chat anew " + sgCopies());
   // A held read that fails: the page stands, and the notice says so when the answer comes.
   hbRelease = null;
   win.Maity.api.get = (p) => (p.startsWith("/me/notifications?limit=0")

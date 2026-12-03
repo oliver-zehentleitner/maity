@@ -8519,24 +8519,38 @@ def crowd_tabs(page: Page, count: int = 16) -> int:
       return nav.children.length; }""", count)
 
 
-def counts_read(response) -> bool:
-    """The notifications head that fills the tabs' counts, GET /me/notifications?limit=0 (js/notify.js
-    read, the boot's head beside /bootstrap): not the long-poll's ?after= reads."""
-    url = urllib.parse.urlsplit(response.url)
-    return (response.request.method == "GET" and url.path.endswith("/api/v1/me/notifications")
-            and urllib.parse.parse_qs(url.query).get("limit") == ["0"])
+# Which header the counts were last drawn into, for reload_counted: js/app.js renderCounts redraws the
+# tabs (renderSwitcher) and then always puts a new Chat button in the old one's place in the same `.me`
+# (renderChat), where renderHeader builds a new `.me` instead. A Chat button taken out of a `.me` is
+# a renderCounts done, its tabs drawn with counts already applied (js/notify.js read, knowCounts).
+COUNTS_DRAWN = """(() => {
+  window.__e2eCountsMe = null;
+  new MutationObserver((records) => records.forEach((r) => {
+    const me = r.target;
+    if (!me.classList || !me.classList.contains('me') || !me.closest('#header')) return;
+    if (Array.from(r.removedNodes).some((n) => n.nodeType === 1 && n.matches('a.chat-button'))) window.__e2eCountsMe = me;
+  })).observe(document, { childList: true, subtree: true });
+})();"""
 
 
 def reload_counted(page: Page) -> None:
-    """A reload that returns once the head is drawn and the counts read it asks has answered, its body
-    read: js/app.js draws the counts after the head (renderCounts), and a count that changes the tabs
-    redraws their row (renderSwitcher), which drops copies put in by crowd_tabs (tsk-xqk2qq2v3dw7, the
-    wide check on #2310's web-e2e saw 3 tabs). Every reload of a signed-in page asks this read, so the
-    wait cannot outlast a page that draws; head_settled after it gives the answer its frames."""
-    with page.expect_response(counts_read) as counted:
-        page.reload()
-    counted.value.finished()
+    """A reload that returns once the counts are drawn into the head that stands: js/app.js draws them
+    after the head (renderCounts, once the page's counts read answered, or the long-poll's head moved
+    them), and a count that changes the tabs redraws their row (renderSwitcher), which drops copies put
+    in by crowd_tabs (tsk-xqk2qq2v3dw7, the wide check on #2310's web-e2e saw 3 tabs). The page's DOM
+    says so (COUNTS_DRAWN, installed by the caller), not a response: which counts read answers first
+    (the page's or the long-poll's head, both ?limit=0) does not matter, and the continuation that draws
+    them is waited for, not only the transport (review A3192). Once drawn, a later round with the same
+    counts draws the tabs alike and keeps the row (renderSwitcher's drawnAs). At most 10 s."""
+    page.reload()
     expect(page.locator("header .project-links a.header-link", has_text="Actions")).to_be_visible()
+    try:
+        page.wait_for_function(
+            "() => { const me = document.querySelector('#header .me'); return !!me && window.__e2eCountsMe === me; }",
+            timeout=10000)
+    except PlaywrightError as err:
+        raise AssertionError("the counts were not drawn into the head within 10 s of the reload,"
+                             " so a later redraw could still drop crowd_tabs' copies") from err
 
 
 def project_links_step(run: Run, page: Page) -> None:
@@ -8585,6 +8599,8 @@ def project_links_step(run: Run, page: Page) -> None:
     repo_in_bundle = bundled("project", repo_on)
     page.route(project_read, with_repo)
     page.route(BOOTSTRAP, repo_in_bundle)
+    # Every load of this page from here on says when its counts are drawn (reload_counted).
+    page.add_init_script(COUNTS_DRAWN)
     try:
         # The head's rows at the card's four widths (tsk-epkwyqrryhx7), with the GitHub links: on a
         # desktop the links stand at the tabs' right, whole, and the tabs scroll in what is left; on a
