@@ -688,7 +688,8 @@ gets it back. The keep-current rules of the views (`keepCurrent`, #2371, #2378) 
 tabs' line too: a line nobody moved shows its current tab again when a counts round draws the
 tabs anew wider (`renderSwitcher` hands the old row's record to the new one) or the line narrows in
 the same form; one the reader scrolled stays where they left it; a focused tab is brought back
-instead.
+instead. `renderSwitcher` sets the new line's fade after that fit, as `renderTabCounts` does: a fit in
+the same form scrolls the line, and the scroll event that would set the fade comes a turn later (A3167).
 
 The Explore tab's × stands inside the tab's pill, at its right edge: `.explore-tab-box` draws the
 pill around the link and the ×, as `.outsider-tab` does around a star, and the link inside draws
