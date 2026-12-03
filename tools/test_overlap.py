@@ -193,6 +193,7 @@ class OverlapTest(unittest.TestCase):
         branch: str = "mine",
         extra: dict[str, str] | None = None,
         args: tuple[str, ...] = (),
+        timeout: float | None = None,
     ):
         if not installed(locale):
             self.skipTest(f"locale {LOCALES[locale]['LC_ALL']} is not installed")
@@ -205,6 +206,7 @@ class OverlapTest(unittest.TestCase):
             env={**self.env, **LOCALES[locale], **(extra or {})},
             capture_output=True,
             text=True,
+            timeout=timeout,
         )
 
     def scenario(self) -> list[dict[str, object]]:
@@ -838,12 +840,13 @@ class OverlapTest(unittest.TestCase):
                 self.assertEqual(got.returncode, 2, got.stdout)
                 self.assertIn("usage: tools/overlap.sh [--prs-file <file>] [<branch>]", got.stderr)
 
-    def stub_cat(self, body: str) -> None:
-        """A `cat` first on the PATH for the script (by name, as it calls it), running `body`
-        with $REAL the real cat and $SRC the file asked for; nothing else the script runs uses
-        cat."""
-        real = shutil.which("cat")
-        stub = self.bin / "cat"
+    def stub_copy(self, body: str) -> None:
+        """A `python3` first on the PATH for the script (by name, as it calls it to copy the
+        saved list with tools/lib/read_once.py), running `body` with $REAL the real python3 and
+        $SRC the file asked for; nothing else the script runs on the --prs-file path uses
+        python3. `"$REAL" "$@"` runs the real copy."""
+        real = shutil.which("python3")
+        stub = self.bin / "python3"
         stub.write_text(f'#!/usr/bin/env bash\nREAL={real}\nSRC="${{@: -1}}"\n{body}\n')
         stub.chmod(0o755)
 
@@ -857,26 +860,26 @@ class OverlapTest(unittest.TestCase):
 
     def test_a_read_error_after_a_valid_first_part_stops_the_check(self) -> None:
         """Closing review of #2389 at f83555ee: a read error must not let a valid first row pass
-        (#9 clean, exit 0) while #7, unread, conflicts. `cat` reports it by its exit status:
-        exit 2, nothing on stdout."""
+        (#9 clean, exit 0) while #7, unread, conflicts. The copy reports it by its exit status
+        (read_once.py's 5, after copying the first row): exit 2, nothing on stdout."""
         prs = self.scenario()
         seven, nine = prs[0], prs[2]
         listing = self.list_file([nine, seven])
         first_row = Path(listing).read_text().splitlines()[0]
-        self.stub_cat(f"printf '%s\\n' '{first_row}'\necho 'cat: read error' >&2\nexit 1")
+        self.stub_copy(f"printf '%s\\n' '{first_row}'\necho 'read error' >&2\nexit 5")
         got = self.run_with_private_tmp(("--prs-file", listing))
         self.assertEqual(got.returncode, 2, got.stdout)
         self.assertIn(f"reading the list of open pull requests {listing} failed", got.stderr)
         self.assertEqual(got.stdout, "")
 
     def test_the_check_parses_its_snapshot_never_the_file_again(self) -> None:
-        """The list is copied once and only the copy is read: a `cat` that copies #9 (clean) and
-        then replaces the file with #7 (a conflict) still gives #9's answer, exit 0."""
+        """The list is copied once and only the copy is read: a copy of #9 (clean), the real one,
+        after which the file is replaced with #7 (a conflict), still gives #9's answer, exit 0."""
         prs = self.scenario()
         seven, nine = prs[0], prs[2]
         listing = self.list_file([nine])
         replaced = f"7 {seven['head']} false pr-7\n"
-        self.stub_cat(f'"$REAL" -- "$SRC" || exit\nprintf \'%s\' \'{replaced}\' >"$SRC"')
+        self.stub_copy(f'"$REAL" "$@" || exit\nprintf \'%s\' \'{replaced}\' >"$SRC"')
         got = self.run_with_private_tmp(("--prs-file", listing))
         self.assertEqual(Path(listing).read_text(), replaced, "the stub replaced the file")
         self.assertEqual(got.returncode, 0, got.stderr)
@@ -916,7 +919,7 @@ class OverlapTest(unittest.TestCase):
     def test_a_read_error_on_the_snapshot_stops_the_check(self) -> None:
         """bash's `read` returns 1 on a read error as at the end, but leaves its variable
         unassigned: the snapshot's read is checked for that. A `mktemp` that names
-        /proc/self/mem and a `cat` that copies nothing make the snapshot read fail: exit 2,
+        /proc/self/mem and a copy that copies nothing make the snapshot read fail: exit 2,
         with `prs` unset (no unbound-variable crash, exit 1) and exported (no exit 0)."""
         if not self.mem_fails():
             self.skipTest("/proc/self/mem is not a regular file that fails to read here")
@@ -926,7 +929,7 @@ class OverlapTest(unittest.TestCase):
         mktemp = self.bin / "mktemp"
         mktemp.write_text("#!/usr/bin/env bash\necho /proc/self/mem\n")
         mktemp.chmod(0o755)
-        self.stub_cat("exit 0")
+        self.stub_copy("exit 0")
         for case, extra in {
             "prs unset": {},
             "prs exported": {"prs": f"9 {nine['head']} false pr-9"},
@@ -970,15 +973,49 @@ class OverlapTest(unittest.TestCase):
         self.assertTrue(sentinel.exists())
         self.assertIn("refs/heads/main", self.git("for-each-ref", "--format=%(refname)"))
 
+    def run_unblocked(self, fifo: Path, args: tuple[str, ...]):
+        """The check with a bound on its time: a run still going after 30 s is blocked on the
+        pipe, which no writer is ever attached to. The bound is the guard; it fails the test,
+        after opening the pipe for writing once so that a reader left behind sees its end."""
+        try:
+            return self.run_check([], "en", args=args, timeout=30)
+        except subprocess.TimeoutExpired:
+            try:
+                os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+            except OSError:
+                pass
+            self.fail(f"the check blocked on the pipe {fifo}")
+
     def test_a_pipe_as_the_saved_list_stops_the_check_unread(self) -> None:
         """A FIFO (or a device) could block the read forever or answer each open differently:
-        only a regular file is read. Exit 2 without opening it (no writer is ever attached)."""
+        only a regular file is read. The one open does not block and reads nothing: exit 2 at
+        once, though no writer is ever attached."""
         self.scenario()
         fifo = self.tmp / "list.fifo"
         os.mkfifo(fifo)
-        got = self.run_check([], "en", args=("--prs-file", str(fifo)))
+        got = self.run_unblocked(fifo, ("--prs-file", str(fifo)))
         self.assertEqual(got.returncode, 2, got.stdout)
-        self.assertIn(f"cannot read the list of open pull requests {fifo}", got.stderr)
+        self.assertIn(
+            f"cannot read the list of open pull requests {fifo}: not a regular file", got.stderr
+        )
+        self.assertEqual(got.stdout, "")
+
+    def test_a_list_swapped_for_a_pipe_before_the_copy_stops_the_check_at_once(self) -> None:
+        """tsk-0z240rf1ay77: a regular file when the run starts, replaced by a pipe right before
+        the copy opens it (the stand-in `python3` swaps it, then runs the real copy). The check
+        once tested the path and opened it again, and that second open blocked; now the copy
+        opens it once without blocking and checks what it opened: exit 2 within the bound."""
+        prs = self.scenario()
+        listing = Path(self.list_file([prs[2]]))
+        self.assertTrue(listing.is_file())
+        self.stub_copy('rm -f -- "$SRC" && mkfifo -- "$SRC" || exit 9\nexec "$REAL" "$@"')
+        got = self.run_unblocked(listing, ("--prs-file", str(listing)))
+        self.assertTrue(listing.is_fifo(), "the stand-in swapped the file for a pipe")
+        self.assertEqual(got.returncode, 2, got.stdout)
+        self.assertIn(
+            f"cannot read the list of open pull requests {listing}: not a regular file",
+            got.stderr,
+        )
         self.assertEqual(got.stdout, "")
 
     def test_a_saved_list_reads_the_same_with_or_without_its_last_newline(self) -> None:
@@ -1029,6 +1066,79 @@ class OverlapTest(unittest.TestCase):
                 self.assertIn("more than one --prs-file given", got.stderr)
                 self.assertIn("usage: tools/overlap.sh [--prs-file <file>] [<branch>]", got.stderr)
                 self.assertEqual(got.stdout, "")
+
+
+READ_ONCE = Path(__file__).parent / "lib" / "read_once.py"
+
+
+class ReadOnceTest(unittest.TestCase):
+    """tools/lib/read_once.py, the copy overlap.sh makes of a saved list: one open that never
+    blocks, the opened file checked, its bytes copied as they are."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def copy(self, *args: str, pipe: Path | None = None) -> subprocess.CompletedProcess[bytes]:
+        try:
+            return subprocess.run(
+                ["python3", "-I", str(READ_ONCE), *args],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=30,
+            )
+        except subprocess.TimeoutExpired:
+            if pipe is not None:
+                try:
+                    os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+                except OSError:
+                    pass
+            self.fail("the copy blocked")
+
+    def test_a_regular_file_is_copied_byte_for_byte(self) -> None:
+        data = b"7 abc false pr-7\r\n\x00\xff no final newline"
+        source = self.tmp / "list.txt"
+        source.write_bytes(data)
+        got = self.copy(str(source))
+        self.assertEqual((got.returncode, got.stdout, got.stderr), (0, data, b""))
+
+    def test_an_empty_file_is_copied_empty(self) -> None:
+        source = self.tmp / "empty.txt"
+        source.write_bytes(b"")
+        got = self.copy(str(source))
+        self.assertEqual((got.returncode, got.stdout), (0, b""))
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
+    def test_a_pipe_without_a_writer_is_refused_without_blocking(self) -> None:
+        pipe = self.tmp / "list.fifo"
+        os.mkfifo(pipe)
+        got = self.copy(str(pipe), pipe=pipe)
+        self.assertEqual((got.returncode, got.stdout), (4, b""))
+
+    def test_what_is_not_a_regular_file_is_refused(self) -> None:
+        cases = {"a directory": str(self.tmp)}
+        if os.path.exists(os.devnull) and not os.path.isfile(os.devnull):
+            cases["a device"] = os.devnull
+        for case, path in cases.items():
+            with self.subTest(case=case):
+                got = self.copy(path)
+                self.assertIn(got.returncode, (3, 4) if case == "a directory" else (4,))
+                self.assertEqual(got.stdout, b"")
+
+    def test_a_missing_file_is_not_opened(self) -> None:
+        got = self.copy(str(self.tmp / "none.txt"))
+        self.assertEqual((got.returncode, got.stdout), (3, b""))
+
+    def test_a_file_that_fails_to_read_is_a_read_error(self) -> None:
+        if not OverlapTest.mem_fails():
+            self.skipTest("/proc/self/mem is not a regular file that fails to read here")
+        got = self.copy("/proc/self/mem")
+        self.assertEqual((got.returncode, got.stdout), (5, b""))
+
+    def test_one_file_or_nothing(self) -> None:
+        for args in ((), ("a", "b")):
+            with self.subTest(args=args):
+                self.assertEqual(self.copy(*args).returncode, 7)
 
 
 if __name__ == "__main__":
