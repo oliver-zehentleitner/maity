@@ -74,9 +74,15 @@ def _held(owner: flow.Human, after: str, wait: int) -> tuple[threading.Thread, l
         # answer's snapshot is in it, so the wait would rightly hold to its deadline.
         digest = wakeups._digest("bell", owner.id)
         until = time.monotonic() + 10
-        while digest not in wakeups._rings and waiter.is_alive() and time.monotonic() < until:
+        while not _registered(digest) and waiter.is_alive() and time.monotonic() < until:
             time.sleep(0.02)
     return waiter, answers
+
+
+def _registered(digest: str) -> bool:
+    """Whether a held bell's ring is registered, read under the lock `wakeups` keeps it by."""
+    with wakeups._held_lock:
+        return digest in wakeups._rings
 
 
 def _shared(owner: flow.Human) -> bool:
@@ -173,7 +179,6 @@ def test_a_read_mark_moving_still_derives(
 def test_a_read_mark_between_the_opening_answer_and_the_hold_answers_at_once(
     make_client: ClientFactory,
     owner: flow.Human,
-    derives: list[int],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A mark that commits after the opening answer's snapshot and whose ring is delivered
@@ -205,8 +210,7 @@ def test_a_read_mark_between_the_opening_answer_and_the_hold_answers_at_once(
 
     def watched(payload: str) -> None:
         if payload == digest and armed.is_set():  # a ring from the mark on, not from the setup
-            with wakeups._held_lock:
-                unheard.append(digest not in wakeups._rings)
+            unheard.append(not _registered(digest))
             delivered.set()
         real_rung(payload)
 
