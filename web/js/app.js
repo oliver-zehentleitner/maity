@@ -2683,6 +2683,9 @@ window.Maity = window.Maity || {};
     // block's place follows the current tab's new width (fitViews, tsk-epkwyqrryhx7).
     if (shownAt.has(old)) shownAt.set(fresh, shownAt.get(old));
     if (fresh.parentNode && fresh.parentNode.classList.contains("switcher-row")) fitViews(fresh.parentNode);
+    // fitViews may scroll the tabs in the same form (keepCurrent) and then sets no fade; the scroll
+    // event comes a turn later, so the fade follows here, as in renderTabCounts (review A3167).
+    updateCue(fresh);
   }
 
   function renderHeader(ctx, current) {

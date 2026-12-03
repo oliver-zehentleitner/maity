@@ -8637,7 +8637,8 @@ def project_links_step(run: Run, page: Page) -> None:
             expect(tab_counts.first).to_be_visible()
             head_settled(page, True)
             seen = header_rows(page, "phone 390 px, once the held counts are drawn", True)
-            print(f"   head rows with the counts drawn late: current view {seen['current']} in the views' line"
+            print(f"   head rows with the counts drawn late: current tab {seen['current']} in the tabs' line"
+                  f" {seen['tabs'][2]:.0f}..{seen['tabs'][3]:.0f}, current view {seen['currentView']} in the views' line"
                   f" {seen['views'][2]:.0f}..{seen['views'][3]:.0f}", flush=True)
         finally:
             heads["hold"] = False
