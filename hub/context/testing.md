@@ -750,6 +750,41 @@ is where it is closed, for every test, in any order, on any database.
 - Waiting for the read in the `engine` fixture's teardown, so it never meets a
   disposed engine: not done; such a read fails, logs and ends inside our wait.
 
+## A test that reads the read count holds the clock, so no minute ends between its reads
+
+**Id:** 605900d8-f511-4624-b0ca-6bd9244f0741
+**Type:** decision
+**Type:** incident
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-98pxf1nwdmt6 (`test_a_read_of_a_project_the_instance_is_not_attached_to_counts` saw `2 == 3` on pull request #2372, job 143545347983) and its deterministic reproduction; `read_limits.ReadCounter.take`; `World.hold` and `test_the_read_counts_hold_when_a_minute_ends_between_two_reads` in `hub/tests/test_instance_projects_auth.py`
+**Revisit when:** the read count stops being kept in fixed windows of `clock.now()`, or `_reads` reads more than the current window
+**See:** serving.md#a-signed-in-credentials-reads-have-a-limit-per-minute-and-a-project-may-cap-open-claims-per-member-both-settings — aaf47866-499a-46f5-be4c-51319a781dd9 — as of 2026-12-02
+
+The read count (aaf47866) keeps two numbers per credential, the reads of the current
+one-minute window of the clock and of the one before; windows start at whole minutes of
+`clock.now()`. The read-limit tests of `test_instance_projects_auth` ran on the wall clock
+and read only `current` (`_reads`). When a minute ended between two reads, the next read
+moved the earlier count to `previous` and started `current` at 1, so three counted reads
+showed as 2. With the clock 1 ms before an edge and moved 10 ms after each call, the test
+fails every run with the same `assert 2 == 3` (and `test_a_read_counts_once` with
+`1 == 2`); that is the kept regression test, which runs the four tests that way. Each of
+them now calls `World.hold()` first, which stops the clock at the world's `start`.
+
+The hub drops no read at an edge: `take` weighs `previous` by the part of the window still
+overlapping, which just after an edge is nearly all of it, so the read across the edge counts
+against the limit as before (`test_the_window_slides_across_its_edges_and_the_count_recovers`
+in `test_read_limits` holds that). Only the test's view of the count was wrong.
+
+**Reason:** a held clock gives every read the same window, so `current` is the whole count
+and the assertions stay exact; the calls these tests make do not need time to move.
+
+**Rejected alternatives:**
+- `_reads` returning `current + previous`: a count left from a window before would pass for
+  this test's reads, so the assertion would say less.
+- Pinning the clock to the start of the next window, as `test_forge_links` does: also exact,
+  but it moves the clock up to a minute past the world's leases and presence for no gain.
+
 ## The Keep the Why deadline test proves the request waited for no read, not a tight wall clock
 
 **Id:** 0c3cc746-ddfd-4617-aa75-7a5f42639786
