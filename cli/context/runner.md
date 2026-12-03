@@ -6218,7 +6218,10 @@ only.
 
 Known gap: neither agy nor opencode has a login question the runner
 asks (`keeper.LOGIN_STATUS`), so a runner-installed opencode is offered
-before anyone signed in.
+before anyone signed in. Not verified: that OpenCode reads the two
+self-update switches the runner sets for it (`autoupdate: false`,
+`OPENCODE_DISABLE_AUTOUPDATE=1`); they were set from what was known of
+OpenCode, with no documentation or live session read.
 
 **Rejected alternatives:**
 - Verifying OpenCode's build-provenance attestation: stronger, but the
