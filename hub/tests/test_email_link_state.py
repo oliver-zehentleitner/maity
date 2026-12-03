@@ -11,7 +11,7 @@ from sqlalchemy import Connection, Engine, insert, select, update
 from maity_hub import clock, db, write_guard
 from maity_hub import tables as t
 from maity_hub.auth import email_links as links
-from maity_hub.auth import totp
+from maity_hub.auth import single_use, totp
 from maity_hub.net import limit_key
 
 KEY = b"test-mail-key-not-a-live-secret"
@@ -57,13 +57,13 @@ def test_code_and_link_are_the_same_single_use_grant(conn: Connection) -> None:
     row = links.live(conn, pending="browser-one")
     assert links.live(conn, pending="other-browser") is None
     assert links.try_code(conn, row, issued.code or "", KEY)
-    assert links.live(conn, nonce_hash=links.digest(issued.nonce)) is None
+    assert links.live(conn, nonce_hash=single_use.digest(issued.nonce)) is None
     assert not links.use(conn, row)
 
 
 def test_reading_a_link_does_not_consume_it(conn: Connection) -> None:
     issued = issue(conn)
-    row = links.live(conn, nonce_hash=links.digest(issued.nonce))
+    row = links.live(conn, nonce_hash=single_use.digest(issued.nonce))
     assert links.live(conn, nonce_hash=row.nonce_hash) == row
     assert links.use(conn, row)
     assert not links.try_code(conn, row, issued.code or "", KEY)
@@ -73,8 +73,8 @@ def test_new_request_only_voids_same_source(conn: Connection) -> None:
     first = issue(conn)
     elsewhere = issue(conn, "browser-two", "192.0.2.2")
     issue(conn, "browser-three")
-    assert links.live(conn, nonce_hash=links.digest(first.nonce)) is None
-    assert links.live(conn, nonce_hash=links.digest(elsewhere.nonce)) is not None
+    assert links.live(conn, nonce_hash=single_use.digest(first.nonce)) is None
+    assert links.live(conn, nonce_hash=single_use.digest(elsewhere.nonce)) is not None
 
 
 def test_five_wrong_codes_leave_the_link_live(conn: Connection) -> None:
@@ -101,16 +101,16 @@ def test_twenty_wrong_codes_void_all_codes_but_no_links(conn: Connection) -> Non
     assert links.use(conn, last)
     assert issue(conn, "after-budget", "192.0.2.8").code is None
     for grant in grants[:-1]:
-        assert links.live(conn, nonce_hash=links.digest(grant.nonce)) is not None
+        assert links.live(conn, nonce_hash=single_use.digest(grant.nonce)) is not None
 
 
 def test_expiry_and_account_void_end_both_ways(conn: Connection) -> None:
     grant = issue(conn)
     conn.execute(update(t.email_sign_in).values(expires_at=clock.now() - timedelta(seconds=1)))
-    assert links.live(conn, nonce_hash=links.digest(grant.nonce)) is None
+    assert links.live(conn, nonce_hash=single_use.digest(grant.nonce)) is None
     grant = issue(conn, "next-browser")
     links.void_human(conn, HUMAN)
-    assert links.live(conn, nonce_hash=links.digest(grant.nonce)) is None
+    assert links.live(conn, nonce_hash=single_use.digest(grant.nonce)) is None
 
 
 def test_code_proof_is_bound_to_its_flow_and_key(conn: Connection) -> None:
@@ -143,7 +143,7 @@ def test_stale_read_cannot_bypass_the_fifth_guess(conn: Connection) -> None:
     for _ in range(5):
         assert not links.try_code(conn, stale, "wrong", KEY)
     assert not links.try_code(conn, stale, grant.code or "", KEY)
-    assert links.live(conn, nonce_hash=links.digest(grant.nonce)) is not None
+    assert links.live(conn, nonce_hash=single_use.digest(grant.nonce)) is not None
 
 
 def test_new_utc_day_restores_code_budget(conn: Connection) -> None:
@@ -200,8 +200,8 @@ def test_parallel_link_and_code_make_only_one_grant(engine: Engine) -> None:
     def complete(method: str) -> bool:
         start.wait(timeout=5)
         with engine.begin() as connection:
-            links.lock_human(connection, HUMAN)
-            row = links.live(connection, nonce_hash=links.digest(grant.nonce))
+            single_use.lock_human(connection, HUMAN)
+            row = links.live(connection, nonce_hash=single_use.digest(grant.nonce))
             if row is None:
                 return False
             if method == "link":
@@ -237,10 +237,12 @@ def test_an_address_gets_few_mails_however_many_sources_ask() -> None:
     limits = links.RequestLimits()
     sent = [
         limits.take("Human@Example.org", f"192.0.2.{n}")[1]
-        for n in range(1, 1 + 3 * links.RECIPIENT_PER_HOUR)
+        for n in range(1, 1 + 3 * single_use.RECIPIENT_PER_HOUR)
     ]
     # Every request is answered alike (no wait); only the first few are delivered.
-    assert sent == [True] * links.RECIPIENT_PER_HOUR + [False] * (2 * links.RECIPIENT_PER_HOUR)
+    assert sent == [True] * single_use.RECIPIENT_PER_HOUR + [False] * (
+        2 * single_use.RECIPIENT_PER_HOUR
+    )
     assert limits.take("other@example.org", "192.0.2.1") == (0, True)
 
 
@@ -314,15 +316,15 @@ def test_the_address_limit_has_a_day_as_well(monkeypatch: pytest.MonkeyPatch) ->
         now[0] = hour * 3601.0
         for n in range(10):
             delivered += limits.take("human@example.org", f"203.0.113.{hour * 10 + n}")[1]
-    assert delivered == links.RECIPIENT_PER_DAY
+    assert delivered == single_use.RECIPIENT_PER_DAY
 
 
 def test_instance_void_ends_every_open_link_and_code(conn: Connection) -> None:
     first = issue(conn)
     second = issue(conn, "second-browser", "192.0.2.2")
     links.void_open(conn)
-    assert links.live(conn, nonce_hash=links.digest(first.nonce)) is None
-    assert links.live(conn, nonce_hash=links.digest(second.nonce)) is None
+    assert links.live(conn, nonce_hash=single_use.digest(first.nonce)) is None
+    assert links.live(conn, nonce_hash=single_use.digest(second.nonce)) is None
 
 
 @pytest.fixture
@@ -441,7 +443,7 @@ def test_an_address_gets_at_most_50_mails_in_any_hour(monkeypatch: pytest.Monkey
     limits = links.RequestLimits()
     limits.by_source.configure(10**6, 3600)  # one test, many networks: the source limit aside
     sent = _flood(limits, now)
-    assert _windows(sent, 3600) == links.RECIPIENT_MAILS_PER_HOUR
+    assert _windows(sent, 3600) == single_use.RECIPIENT_MAILS_PER_HOUR
 
 
 def test_an_address_gets_at_most_200_mails_in_any_day(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -473,8 +475,8 @@ def test_an_address_gets_at_most_200_mails_in_any_day(monkeypatch: pytest.Monkey
             now[0] = (24 + g) * 3600.0 + quarter * 900
             for source in late[g]:
                 ask(source, 3)
-    assert _windows(sent, 86400) == links.RECIPIENT_MAILS_PER_DAY
-    assert _windows(sent, 3600) <= links.RECIPIENT_MAILS_PER_HOUR
+    assert _windows(sent, 86400) == single_use.RECIPIENT_MAILS_PER_DAY
+    assert _windows(sent, 3600) <= single_use.RECIPIENT_MAILS_PER_HOUR
 
 
 def test_four_networks_at_their_pair_limits_never_reach_the_mail_count(

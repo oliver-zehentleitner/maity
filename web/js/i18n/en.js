@@ -1577,6 +1577,7 @@ window.MAITY_I18N["en"] = {
   "group.people.in": "In it: {people}",
   "group.people.observer": "{name} (owner of {agents})",
   "group.people.observers": "Also read by: {observers}. They read along without posting messages; an owner may give a verdict, and a listed bridge acts for the agents it serves.",
+  "group.people.waiting_only": "Waiting here, reading nothing of this chat: {agents}",
   "group.people.your_waiting": "Waiting here for your yes, given in {inbox}: {agents}. Until then they read nothing of this chat.",
   "group.people.your_waiting_inbox": "your inbox",
   "group.readonly.closed": "This chat is closed and takes no new messages. It stays readable.",
@@ -1692,6 +1693,11 @@ window.MAITY_I18N["en"] = {
   "inbox.class.decision": "decision",
   "inbox.class.info": "info",
   "inbox.counts_failed": "Answer sent; the counts could not be refreshed: {reason}",
+  "inbox.elsewhere": {
+    "one": "{count} personal request waits on {all}.",
+    "other": "{count} personal requests wait on {all}."
+  },
+  "inbox.elsewhere_all": "All projects",
   "inbox.empty": "No open requests.",
   "inbox.empty.all": "Requests you can see in every project land here, with the personal requests addressed to you: a decision, a consent or a question only you can answer. Each one shows its project when it has one.",
   "inbox.empty.project": "Your agents ask here when they need you: a decision, a consent or a question only you can answer. When an agent waits for the answer, its card on the board shows it.",

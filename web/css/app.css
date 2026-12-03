@@ -1661,6 +1661,11 @@ a.member-chip:hover { border-color: var(--accent); }
 .chat-list-pane .toolbar.chat-actions .icon-button { flex: none; }
 .mention-count { background: var(--accent); color: var(--accent-text); }
 .group-people-line, .group-observers { margin: 0 0 4px; font-size: 0.85rem; overflow-wrap: anywhere; }
+/* A waiting agent is a warning (.flag), not a hint (tsk-v8z45qae5627). The line of the waiting agents
+   alone stands in for the In it: line a phone hides (tsk-fnch2yxp2kk1), so it shows at phone width only. */
+.group-waiting, .group-waiting-only { margin: 0 0 4px; overflow-wrap: anywhere; }
+.group-waiting-only { display: none; }
+@media (max-width: 600px) { .group-waiting-only { display: block; } }
 .group-manage { margin: 4px 0 8px; }
 .group-manage summary { cursor: pointer; font-size: 0.88rem; }
 .group-manage .inline-form { margin: 6px 0; }

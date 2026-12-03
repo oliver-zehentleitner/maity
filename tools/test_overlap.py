@@ -18,6 +18,8 @@ LOCALES = {
     "de": {"LANGUAGE": "de", "LANG": "de_DE.UTF-8", "LC_ALL": "de_DE.UTF-8"},
     "en": {"LANGUAGE": "en", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"},
 }
+# Laid over "en" for a run in the C locale, where bash reads a name beyond ASCII byte by byte.
+C_LOCALE = {"LANG": "C", "LC_ALL": "C"}
 
 
 def installed(name: str) -> bool:
@@ -27,6 +29,28 @@ def installed(name: str) -> bool:
         ["bash", "-c", "true"], env={**os.environ, **LOCALES[name]}, capture_output=True, text=True
     )
     return "setlocale" not in probe.stderr
+
+
+# UTF-8 locales whose collation may widen a bracket range such as `[0-9]` beyond ASCII in bash.
+RANGE_LOCALES = ("de_DE.UTF-8", "en_US.UTF-8", "de_AT.UTF-8")
+
+
+def range_widening_locales() -> list[str]:
+    """The installed locales of RANGE_LOCALES in which bash's `[0-9]` takes an Arabic-Indic
+    digit: those where a range check would let a byte beyond ASCII through."""
+    found = []
+    for name in RANGE_LOCALES:
+        probe = subprocess.run(
+            ["bash", "-c", '[[ $1 =~ ^[0-9]$ ]]', "probe", "١"],
+            env={**os.environ, "LANG": name, "LC_ALL": name},
+            capture_output=True,
+            text=True,
+        )
+        if "setlocale" not in probe.stderr and probe.returncode == 0:
+            found.append(name)
+    return found
+
+
 # A stand-in for gh: `gh api` of origin's repository, answering GitHub's REST list of open pull
 # requests from prs.json next to it, 100 to a page, every page with --paginate, the first alone
 # without; `head_repo` is the pull request's head repository (default origin's, None for a deleted
@@ -632,7 +656,8 @@ class OverlapTest(unittest.TestCase):
             "".join(
                 f"{pr['number']} {pr['head']} {str('head_repo' in pr).lower()} {pr['name']}\n"
                 for pr in prs
-            )
+            ),
+            encoding="utf-8",
         )
         return str(path)
 
@@ -777,6 +802,111 @@ class OverlapTest(unittest.TestCase):
                 self.assertEqual(got.returncode, 2, got.stdout)
                 self.assertEqual(got.stdout, "")
                 self.assertRegex(got.stderr, "unexpected line|is listed twice")
+
+    def test_a_branch_name_beyond_ascii_reads_the_same_in_the_c_locale(self) -> None:
+        """tsk-enwdjj893ebj: Git for Windows' bash in the C locale refused the row of
+        `日本/ブランチ` by `[^[:space:][:cntrl:]]` (exit 2) and took `feat/café`. The name is now
+        tested only for the ASCII bytes it may not hold. In the C locale and in UTF-8, through gh
+        and through a saved list, a name beyond ASCII (`feat/Åà` holds the UTF-8 bytes 0x85 and
+        0xa0, which a class may count as a control and a space) is checked like any other, and
+        the branch's own row is still left out by such a name."""
+        prs = self.scenario()
+        seven = prs[0]
+        locales = (("C", C_LOCALE), ("C.UTF-8", {}))
+        for label, locale in locales:
+            for name in ("feat/café", "日本/ブランチ", "feat/Åà"):
+                row = {**seven, "name": name}
+                for path, args in (("gh", ()), ("file", ("--prs-file", self.list_file([row])))):
+                    with self.subTest(locale=label, name=name, path=path):
+                        got = self.run_check([row], "en", extra=locale, args=args)
+                        self.assertEqual(got.returncode, 1, got.stderr)
+                        self.assertEqual(got.stdout.splitlines(), ["#7 [a.txt]: CONFLICT in a.txt"])
+        own = "日本/ブランチ"
+        self.git("branch", own, "mine")
+        row = {**seven, "name": own}
+        for label, locale in locales:
+            for path, args in (("gh", ()), ("file", ("--prs-file", self.list_file([row])))):
+                with self.subTest(locale=label, own=own, path=path):
+                    got = self.run_check([row], "en", branch=own, extra=locale, args=args)
+                    self.assertEqual(got.returncode, 0, got.stderr)
+                    self.assertEqual(
+                        got.stdout.strip(), f"overlap: no open pull request changes a file of {own}"
+                    )
+
+    def test_a_space_or_control_byte_in_a_row_stops_the_check_in_every_locale(self) -> None:
+        """A space or an ASCII control byte in the branch name, and a row whose fields are not
+        joined by exactly one space each, stop the check with exit 2 in the C locale and in UTF-8;
+        the cases of the name through gh as well."""
+        prs = self.scenario()
+        seven = prs[0]
+        head = seven["head"]
+        names = {
+            "tab": "pr\t7",
+            "carriage return": "pr\r7",
+            "carriage return at the end": "pr-7\r",
+            "escape": "pr\x1b[2J",
+            "DEL": "pr\x7f7",
+            "start of heading": "\x01pr-7",
+            "unit separator": "pr-7\x1f",
+            "vertical tab": "pr\x0b7",
+            "form feed": "pr\x0c7",
+            "an extra field": "pr-7 extra",
+            "no branch": "",
+        }
+        rows = {
+            **{case: f"7 {head} false {name}" for case, name in names.items()},
+            "no branch field": f"7 {head} false",
+            "a doubled space": f"7  {head} false pr-7",
+            "a leading space": f" 7 {head} false pr-7",
+            "a trailing space": f"7 {head} false pr-7 ",
+            "a fork flag beyond ASCII": f"7 {head} falsé pr-7",
+        }
+        listing = self.tmp / "odd.txt"
+        for label, locale in (("C", C_LOCALE), ("C.UTF-8", {})):
+            for case, row in rows.items():
+                with self.subTest(locale=label, case=case, path="file"):
+                    listing.write_bytes(f"{row}\n".encode())
+                    got = self.run_check([], "en", extra=locale, args=("--prs-file", str(listing)))
+                    self.assertEqual(got.returncode, 2, got.stdout)
+                    self.assertEqual(got.stdout, "")
+                    self.assertIn("unexpected line in the list of open pull requests", got.stderr)
+            for case, name in names.items():
+                with self.subTest(locale=label, case=case, path="gh"):
+                    got = self.run_check([{**seven, "name": name}], "en", extra=locale)
+                    self.assertEqual(got.returncode, 2, got.stdout)
+                    self.assertEqual(got.stdout, "")
+                    self.assertIn("unexpected line in the list of open pull requests", got.stderr)
+
+    def test_a_number_or_commit_beyond_ascii_stops_the_check_in_every_locale(self) -> None:
+        """tsk-enwdjj893ebj, review A3202: bash in a German or US English UTF-8 locale took an
+        Arabic-Indic digit for `[0-9]` and accented letters for `[0-9a-f]`. The number and the
+        commit are now matched by lists of ASCII characters, so a saved line with `١` as its
+        number or forty `é` as its commit stops the check with exit 2 in C, in C.UTF-8 and in a
+        locale whose ranges take them."""
+        head = self.scenario()[0]["head"]
+        rows = {
+            "an Arabic-Indic digit as the number": f"١ {head} false pr-7",
+            "an Arabic-Indic digit after an ASCII one": f"7١ {head} false pr-7",
+            "forty accented letters as the commit": f"7 {'é' * 40} false pr-7",
+            "sixty-four accented letters as the commit": f"7 {'é' * 64} false pr-7",
+        }
+        locales = [("C", C_LOCALE), ("C.UTF-8", {})]
+        widening = range_widening_locales()
+        locales += [(name, {"LANG": name, "LC_ALL": name}) for name in widening]
+        listing = self.tmp / "beyond-ascii.txt"
+        for label, locale in locales:
+            for case, row in rows.items():
+                with self.subTest(locale=label, case=case):
+                    listing.write_bytes(f"{row}\n".encode())
+                    got = self.run_check([], "en", extra=locale, args=("--prs-file", str(listing)))
+                    self.assertEqual(got.returncode, 2, got.stdout)
+                    self.assertEqual(got.stdout, "")
+                    self.assertIn("unexpected line in the list of open pull requests", got.stderr)
+        if not widening:
+            self.skipTest(
+                f"none of {', '.join(RANGE_LOCALES)} is installed with ranges beyond ASCII; "
+                "C and C.UTF-8 were checked"
+            )
 
     def test_a_saved_list_of_another_repository_stops_the_check(self) -> None:
         """A head origin serves other than the file names (another clone's list, a push since):

@@ -8,8 +8,9 @@ of one human or of the instance (`void_human`, `void_open`), and `RequestLimits`
 recipient's limits (`recipient_over`). Each kind's own parts stay in its module: the sign-in
 code, its MAC and the per-day count of wrong codes in auth/email_links.py; the signed reset
 token, the password generation and the wrong codes at resets in auth/password_resets.py. Both
-modules keep their former names as thin wrappers over this one, and this module imports
-neither of them.
+wrap this one for their table (`issue`, `use`, `void_human`, `void_open`, `RequestLimits`);
+the lock, `digest` and the recipient's limits are imported from here by every caller, and this
+module imports neither of them.
 
 A human row lock serialises issuance, guesses and use on all three engines; a conditional
 update remains the final single-use check.
@@ -241,8 +242,9 @@ def recipient_over(limiters: Recipient, address_key: str, asker: str) -> bool:
 
 class RequestLimits:
     """The anonymous request's limits of one path, in buckets of its own named under
-    `prefix` (`auth.email_links`, `auth.password_resets`): the names key the shared counts
-    (`rate_count`), so they must never change. Only the source limit is observable; the pair
+    `prefix` (`auth.email_links`, `auth.password_resets`, `routes.registration`): the names
+    key the shared counts (`rate_count`), so a change resets the counts in flight once (as
+    registration's did, tsk-w9wy6x7s3p5a). Only the source limit is observable; the pair
     limits and the recipient's silently suppress delivery. The address is counted by its
     `known_sources.address_key`, and existing and unknown addresses take the same path.
     `source` is the caller's `Origin.limit_key`."""
@@ -269,17 +271,29 @@ class RequestLimits:
         )
 
     def take(self, address_key: str, source: str) -> tuple[int, bool]:
-        """`address_key`: the asked address's `known_sources.address_key`."""
-        wait = self.by_source.hit(source)
+        """`address_key`: the asked address's `known_sources.address_key`. The wait of the
+        source limit (0 when it lets the request through) and whether a mail may go out."""
+        wait = self.take_source(source)
         if wait:
             return wait, False
+        return 0, self.take_pair_and_recipient(address_key, source)
+
+    def take_source(self, source: str) -> int:
+        """The observable half: the source's limit, its wait or 0. Registration counts it
+        before the password's hash, the rest after its answer (routes/registration.py)."""
+        return self.by_source.hit(source)
+
+    def take_pair_and_recipient(self, address_key: str, source: str) -> bool:
+        """The silent half: whether a mail may go out to the address for `source`. Both pair
+        limits count every request, a refusal by one included (hub/context/auth.md); the
+        recipient's are counted in networks, only for a mail the pair limits let through
+        (`recipient_over`)."""
         pair = f"{address_key} {source}"
         quarter = self.pair_quarter.hit(pair)
         day = self.pair_day.hit(pair)
         if quarter or day:
-            return 0, False
-        # Counted in networks, only for a mail the pair limits let through (`recipient_over`).
-        return 0, not recipient_over(self.recipient(), address_key, source)
+            return False
+        return not recipient_over(self.recipient(), address_key, source)
 
     def recipient(self) -> Recipient:
         return (
