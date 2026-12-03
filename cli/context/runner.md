@@ -5304,7 +5304,11 @@ symbol passes, as git and overlap.sh in a UTF-8 locale take it; a Unicode space 
 control or format character (a direction override, a zero-width space), a private-use or
 unassigned code point or a longer name refuses the list, though git takes them: overlap.sh's
 `[:space:]` counts some of them as space, and the others print as something other than what
-they are. One refused name refuses the whole list, not only its row. An `allow` entry naming gh is not applied:
+they are. One refused name refuses the whole list, not only its row. A known gap: Git for
+Windows' bash in the C locale matches no non-ASCII byte with overlap.sh's
+`[^[:space:][:cntrl:]]`, so there overlap.sh refuses a saved list with a non-ASCII branch that
+maity printed (exit 2, failing closed, never a wrong 0; #2364's Windows CI run); a
+locale-independent branch-field check in overlap.sh is card tsk-enwdjj893ebj. An `allow` entry naming gh is not applied:
 `maity runner check` warns about it and names `pull_requests`, and the
 runner still starts. Codex gets neither `allow` nor `pull_requests`
 (79837674-493a-43dd-8670-e8b163309bca): it cannot honour a command
