@@ -17,9 +17,12 @@ authenticated once for all of them and acts, on each call, in the projects the c
 from __future__ import annotations
 
 import json
+import math
 import secrets
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -86,6 +89,13 @@ class World:
     def later(self, hours: int = 1) -> None:
         """Move the clock past `SEEN_EVERY` and past the cards' leases."""
         moment = self.start + timedelta(hours=hours)
+        clock.set_source(lambda: moment)
+
+    def hold(self) -> None:
+        """Stop the clock at `start`. The read count (§1.7) is kept in one-minute windows of the
+        clock and `_reads` reads the current one: a minute ending between two reads would move
+        the earlier ones to the previous window, where they still weigh against the limit."""
+        moment = self.start
         clock.set_source(lambda: moment)
 
     def seen(self, membership_id: int) -> datetime | None:
@@ -381,7 +391,8 @@ def test_a_single_attachment_acts_in_its_one_membership(world: World) -> None:
 
 
 def _reads(w: World) -> int:
-    """The reads counted against the instance's credential in this process (`read_limits`)."""
+    """The reads counted against the instance's credential in this process (`read_limits`), in
+    the current window: a test that reads it holds the clock first (`World.hold`)."""
     found = read_limits.COUNTER._counts.get(w.agent.credential_id)
     return 0 if found is None else found.current
 
@@ -390,6 +401,7 @@ def test_an_isolated_read_in_a_is_not_counted(world: World) -> None:
     """Isolated in A: a read of A's routes is `isolated` and leaves no count, as an isolated
     read always did (§6.2 "Those two calls leave no trace")."""
     w = world
+    w.hold()
     w.isolate(w.in_a)
     refused = w.call("GET", f"{A}/tasks")
     assert refused.status_code == 403, refused.text
@@ -401,6 +413,7 @@ def test_isolated_everywhere_a_read_outside_a_project_is_not_counted(world: Worl
     """Every attachment isolated: a read outside a project is `isolated` with no count; the
     calls it may still make (`GET /me`) count, as before."""
     w = world
+    w.hold()
     w.isolate(w.in_a)
     w.isolate(w.in_b)
     refused = w.call("GET", "/me/cross-chats")
@@ -415,6 +428,7 @@ def test_a_read_of_a_project_the_instance_is_not_attached_to_counts(world: World
     """B detached, and a project with no membership at all: each read is `not_found` and is
     counted, so probing other projects stays limited."""
     w = world
+    w.hold()
     w.detach(w.in_b)
     factory.project(w.engine, "gamma")
     for path in (f"{B}/tasks", "/projects/maintainer/gamma/tasks", "/projects/nobody/x/tasks"):
@@ -425,10 +439,47 @@ def test_a_read_of_a_project_the_instance_is_not_attached_to_counts(world: World
 
 def test_a_read_counts_once(world: World) -> None:
     w = world
+    w.hold()
     assert w.call("GET", f"{A}/tasks").status_code == 200
     assert _reads(w) == 1
     assert w.call("GET", "/me/cross-chats").status_code == 200
     assert _reads(w) == 2
+
+
+@pytest.fixture
+def at_an_edge() -> list[float]:
+    """The hub's clock 1 ms before the edge of a read-count window, after the process started
+    (a signed call's timestamp is refused before that); set before `world` is made."""
+    window = read_limits.WINDOW_SECONDS
+    at = [(math.floor(time.time() / window) + 2) * window - 0.001]
+    clock.set_source(lambda: datetime.fromtimestamp(at[0], UTC))
+    return at
+
+
+@pytest.mark.parametrize(
+    "test",
+    [
+        test_an_isolated_read_in_a_is_not_counted,
+        test_isolated_everywhere_a_read_outside_a_project_is_not_counted,
+        test_a_read_of_a_project_the_instance_is_not_attached_to_counts,
+        test_a_read_counts_once,
+    ],
+)
+def test_the_read_counts_hold_when_a_minute_ends_between_two_reads(
+    at_an_edge: list[float], world: World, test: Callable[[World], None]
+) -> None:
+    """Each test above, with the clock moving 10 ms after every call as the wall clock does,
+    across a window's edge after the first: the counts it reads stay those of one window (CI
+    saw 2 counted reads for 3 once, the first moved to the previous window)."""
+    request = world.client.request
+
+    def then_later(*args: Any, **kwargs: Any) -> Any:
+        answer = request(*args, **kwargs)
+        at_an_edge[0] += 0.01
+        return answer
+
+    world.client.request = then_later  # type: ignore[method-assign]
+    test(world)
 
 
 # --- routes outside a project name their project (§5.1, §5.3, §6.12, §6.23, §6.17) ---------
