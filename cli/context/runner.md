@@ -5257,7 +5257,7 @@ configured `agent_path` is the one `check` reported.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's decision on req-mvywh1gykvpg (option o1), 2026-11-11, recorded on card tsk-3qb19f0r56zf: placed agents open their pull requests themselves, scoped to the project's repository; the shape (a maity command instead of gh rules) by the lead on #1663, messages 113208 and 113224; `pr list` and its fixed four fields by card tsk-m7vpf3b3zfss and the lead's approval of its scope, 2026-12-02; its head branch check by reviews A3182 and A3183 of #2364 and the lead's brief and go on them (git's rules, fail closed on a name refused, non-ASCII letters taken, Unicode spaces and format characters refused, a 1024-byte bound), 2026-12-03
+**Source:** the maintainer's decision on req-mvywh1gykvpg (option o1), 2026-11-11, recorded on card tsk-3qb19f0r56zf: placed agents open their pull requests themselves, scoped to the project's repository; the shape (a maity command instead of gh rules) by the lead on #1663, messages 113208 and 113224; `pr list` and its fixed four fields by card tsk-m7vpf3b3zfss and the lead's approval of its scope, 2026-12-02; its head branch check by reviews A3182 and A3183 of #2364 and the closing review of its second round (exactly `HEAD`), and the lead's brief and go on them (git's rules, fail closed on a name refused, non-ASCII letters taken, Unicode spaces and format characters refused, a 1024-byte bound), 2026-12-03
 **Revisit when:** the runner gets a forge credential per placement or per repository (tsk-anek9pkb5r82), a harness's sandbox can deny reading a file to one command and allow it to another, a placed agent's tool needs more than the open pull requests' four fields from `pr list` (closed or merged history, files, the base), or git changes its rules for a branch name or `tools/overlap.sh` its row check
 
 Every placed session denies `gh` and `gh *` (`adapters.GH_DENIED`);
@@ -5297,8 +5297,8 @@ Python, plus not `@` alone (git reads it as HEAD), every character printable
 (`str.isprintable`) and at most 1024 bytes (`ghpr.HEAD_BRANCH_MAX`; git sets no limit, and
 SELECTOR's 255 could refuse a real branch): so a name git takes prints (`release+notes`, a
 Dependabot `dependabot/npm_and_yarn/@scope/pkg-1.2.3`, `a=b`), one git refuses never does
-(`version.`, `a..b`, `a@{b}`, a leading `-`, which would also read as an option on a command
-line), and each printed name is one token of no space and no control character, the field
+(`version.`, `a..b`, `a@{b}`, exactly `HEAD` while `head` and `x/HEAD` pass, a leading `-`,
+which would also read as an option on a command line), and each printed name is one token of no space and no control character, the field
 `tools/overlap.sh`'s row check takes (reviews A3182 and A3183 of #2364). A non-ASCII letter or
 symbol passes, as git and overlap.sh in a UTF-8 locale take it; a Unicode space or separator, a
 control or format character (a direction override, a zero-width space), a private-use or

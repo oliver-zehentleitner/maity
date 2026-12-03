@@ -691,6 +691,10 @@ BRANCHES_KEPT = [
     "renovate/@types-node-20.x",
     "a=b",
     "a-",
+    "head",  # only exactly `HEAD` is refused
+    "x/HEAD",
+    "HEAD/x",
+    "refs/heads/x",  # becomes refs/heads/refs/heads/x, which git takes
     "a{b}",
     "a,b=c%d!e&f'g\"h#i$j;k<l>m|n`o",
     "100%",
@@ -720,6 +724,7 @@ BRANCHES_REFUSED = [
     "a*",
     "a[b",
     "a\\b",
+    "HEAD",  # strbuf_check_branch_ref (review of #2364 at 38fa3c07)
     "a@{b",
     "@{-1}",
     "a//b",
@@ -834,15 +839,17 @@ def test_list_prints_a_valid_branch_selector_refused_and_refuses_one_git_refuses
     placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Review A3182 of #2364, both directions through the command: `release+notes` is listed,
-    `version.` and `a..b` list nothing."""
+    `version.` and `a..b` list nothing; so does a `HEAD` row beside a valid one (review of
+    #2364 at 38fa3c07), as a line and as JSON."""
     list_gh(placed, [entry(headRefName="release+notes")])
     assert cli.main(["gh", "pr", "list"]) == 0
     assert capsys.readouterr().out == f"2359 {'a' * 40} false release+notes\n"
-    for bad in ("version.", "a..b"):
-        list_gh(placed, [LISTED[1], entry(headRefName=bad)])
-        assert cli.main(["gh", "pr", "list"]) == cli.EXIT_REFUSED
-        seen = capsys.readouterr()
-        assert seen.out == "" and "not a branch name; nothing listed" in seen.err
+    for bad in ("version.", "a..b", "HEAD"):
+        for json_flag in ([], ["--json"]):
+            list_gh(placed, [LISTED[1], entry(headRefName=bad)])
+            assert cli.main(["gh", "pr", "list", *json_flag]) == cli.EXIT_REFUSED
+            seen = capsys.readouterr()
+            assert seen.out == "" and "not a branch name; nothing listed" in seen.err
 
 
 def test_a_detached_head_without_head_is_refused(

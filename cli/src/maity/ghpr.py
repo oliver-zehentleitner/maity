@@ -828,10 +828,11 @@ def head_branch(name: object) -> bool:
     and no ASCII control character, no empty component (so no leading or trailing `/` and no
     `//`), no component that starts with `.` or ends in `.lock`, no trailing `.`, and, for a
     branch, no leading `-`, which `--branch` refuses and which would read as an option where a
-    tool passes the name on a command line. So `@` inside a name (`dependabot/npm_and_yarn/
-    @scope/pkg-1.2.3`), `+` and `=` pass. On top, not `@` alone, which git reads as HEAD
-    (check-ref-format takes it as `refs/heads/@`), at most HEAD_BRANCH_MAX bytes, and every
-    character printable (`str.isprintable`): a
+    tool passes the name on a command line, and not exactly `HEAD` (`strbuf_check_branch_ref`;
+    `head` and `x/HEAD` are branches; review of #2364 at 38fa3c07). So `@` inside a name
+    (`dependabot/npm_and_yarn/@scope/pkg-1.2.3`), `+` and `=` pass. On top, not `@` alone,
+    which git reads as HEAD (check-ref-format takes it as `refs/heads/@`), at most
+    HEAD_BRANCH_MAX bytes, and every character printable (`str.isprintable`): a
     non-ASCII letter, mark, digit, symbol or punctuation passes, as git and overlap.sh in a
     UTF-8 locale take them; a Unicode space, line or paragraph separator, format character
     (a direction override, a zero-width space), surrogate, private-use or unassigned code point
@@ -840,7 +841,7 @@ def head_branch(name: object) -> bool:
     any other this refuses, refuses the whole list, never only its row: a list with a row left
     out would read as all the open pull requests. The forge keeps branches as git refs, so a
     name git refuses is not a real branch's, and refusing it costs no list of real ones."""
-    if not isinstance(name, str) or not name or name == "@" or not name.isprintable():
+    if not isinstance(name, str) or name in ("", "@", "HEAD") or not name.isprintable():
         return False
     if len(name.encode("utf-8")) > HEAD_BRANCH_MAX or name.startswith("-"):
         return False
