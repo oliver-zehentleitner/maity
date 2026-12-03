@@ -8532,16 +8532,44 @@ COUNTS_DRAWN = """(() => {
   })).observe(document, { childList: true, subtree: true });
 })();"""
 
+HEAD_READ = re.compile(r"/api/v1/me/notifications\?limit=0$")
+
+
+def pinned_heads(first: dict):
+    """A route handler for the notifications head (HEAD_READ, docs/api.md §18.2) that answers every head
+    with the counts the first one it fetched carried, for reload_counted. The heads of one page overlap:
+    the page's own read and, where the stream runs, the long-poll's first head (js/notify.js read,
+    ensureLoop), and a count round's later. The one that answers last with other counts than the first
+    draws the tabs anew (renderCounts, renderSwitcher) after the counts were drawn and the row crowded
+    (review A3192 closure: boot then stream, 16 copies, then 0). With one set of counts for all of them
+    the order does not matter, and a redraw with the same counts must still keep the row (drawnAs): a
+    row replaced for nothing still loses the copies and fails. A head that did not answer 200 goes on as
+    the hub sent it."""
+    def handler(route) -> None:
+        response = route.fetch()
+        if response.status != 200:
+            route.fulfill(response=response)
+            return
+        body = response.json()
+        if "counts" not in first:
+            first["counts"] = body.get("counts") or {}
+            first["by_project"] = body.get("by_project") or {}
+        body["counts"], body["by_project"] = first["counts"], first["by_project"]
+        route.fulfill(response=response, json=body)
+    return handler
+
 
 def reload_counted(page: Page) -> None:
     """A reload that returns once the counts are drawn into the head that stands: js/app.js draws them
     after the head (renderCounts, once the page's counts read answered, or the long-poll's head moved
     them), and a count that changes the tabs redraws their row (renderSwitcher), which drops copies put
     in by crowd_tabs (tsk-xqk2qq2v3dw7, the wide check on #2310's web-e2e saw 3 tabs). The page's DOM
-    says so (COUNTS_DRAWN, installed by the caller), not a response: which counts read answers first
-    (the page's or the long-poll's head, both ?limit=0) does not matter, and the continuation that draws
-    them is waited for, not only the transport (review A3192). Once drawn, a later round with the same
-    counts draws the tabs alike and keeps the row (renderSwitcher's drawnAs). At most 10 s."""
+    says so (COUNTS_DRAWN, installed by the caller), not a response: the continuation that draws them is
+    waited for, not only the transport (review A3192). Which head answers first (the page's or the
+    long-poll's, both ?limit=0) does not matter only while they all carry the same counts: the caller
+    answers every head alike (pinned_heads), else a later head with other counts redraws the row after
+    this returned (review A3192 closure). Once drawn, a later head or round with the same counts draws
+    the tabs alike and keeps the row (renderSwitcher's drawnAs). At most 10 s."""
     page.reload()
     expect(page.locator("header .project-links a.header-link", has_text="Actions")).to_be_visible()
     try:
@@ -8601,6 +8629,10 @@ def project_links_step(run: Run, page: Page) -> None:
     page.route(BOOTSTRAP, repo_in_bundle)
     # Every load of this page from here on says when its counts are drawn (reload_counted).
     page.add_init_script(COUNTS_DRAWN)
+    # Every head of the rows' check answers the counts the first one read (pinned_heads), so no head
+    # that answers later redraws the crowded tabs with other counts (review A3192 closure).
+    pin = pinned_heads({})
+    page.route(HEAD_READ, pin)
     try:
         # The head's rows at the card's four widths (tsk-epkwyqrryhx7), with the GitHub links: on a
         # desktop the links stand at the tabs' right, whole, and the tabs scroll in what is left; on a
@@ -8636,6 +8668,8 @@ def project_links_step(run: Run, page: Page) -> None:
             # The same width drawn afresh, without the copies: the real row, as a reader gets it.
             reload_counted(page)
             header_rows(page, f"{name} {size['width']} px, drawn afresh", stacked)
+        # The case below answers the heads itself.
+        page.unroute(HEAD_READ, pin)
         # The counts drawn after the head (tsk-v3rn9ekkn1jm; web-e2e on #2372 saw Settings at 324..403 in
         # a views line at 16..374): on a phone, at Settings, the notifications head that fills the tabs'
         # counts is held until the head drew without counts and brought Settings into its line, then
@@ -8644,7 +8678,7 @@ def project_links_step(run: Run, page: Page) -> None:
         # counts, so a later one (the long-poll's) cannot take them away before the measure.
         held: list = []
         heads = {"hold": True}
-        head_read = re.compile(r"/api/v1/me/notifications\?limit=0$")
+        head_read = HEAD_READ
 
         def with_counts(route) -> None:
             body = route.fetch().json()
@@ -8819,6 +8853,7 @@ def project_links_step(run: Run, page: Page) -> None:
         run.shot(page, "project-links-actions-phone")
         run.a11y(page, "project links with Actions")
     finally:
+        page.unroute(HEAD_READ, pin)
         page.unroute(project_read, with_repo)
         page.unroute(BOOTSTRAP, repo_in_bundle)
         page.emulate_media(color_scheme="light")

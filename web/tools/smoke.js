@@ -17180,6 +17180,54 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await fireIntervals(); for (let k = 0; k < 4; k++) await tick();
   expect(header.querySelector("nav.switcher") === sgAfterNav && sgCopies() === 16 && header.querySelector(".me") === sgMe && chatBtn() !== sgAfterChat,
     "notifications: tabs crowded once the counts are drawn stay through a round with the same counts, which draws Chat anew " + sgCopies());
+  // The unequal snapshot (review A3192 closure): the page's counts drawn first, which is all reload_counted waits
+  // for, then the stream's first head (js/notify.js ensureLoop) with other counts. Without the e2e's pin
+  // (pinned_heads) that head redraws the crowded row; with it every head carries the first one's counts, and the
+  // copies stay. The hub answers the page's round with chat 6 and the stream's head with chat 7.
+  {
+    let usPhase = "page", usHeads = 0, usRelease = null;
+    const usHub = (p, ...rest) => {
+      if (p.startsWith("/me/notifications?after=")) return new Promise((resolve) => { usRelease = () => resolve({ items: [], superseded: true }); });
+      if (!p.startsWith("/me/notifications?limit=0")) return hbGet(p, ...rest);
+      const chat = usPhase === "page" ? 6 : 7;
+      if (usPhase === "stream") usHeads += 1;
+      return hbGet(p, ...rest).then((r) => ({ ...r, counts: { ...r.counts, chat },
+        by_project: { ...(r.by_project || {}), "maintainer/maity": { ...((r.by_project || {})["maintainer/maity"] || {}), chat } } }));
+    };
+    // What e2e.py pinned_heads does: the first head's counts on every head after it.
+    const usPinned = () => { let first = null;
+      return (p, ...rest) => (p.startsWith("/me/notifications?limit=0")
+        ? usHub(p, ...rest).then((r) => { if (!first) first = { counts: r.counts, by_project: r.by_project || {} }; return { ...r, ...first }; })
+        : usHub(p, ...rest)); };
+    // One run: the page's round drawn (what COUNTS_DRAWN reports: a new Chat button in the same `.me`), the row
+    // crowded, then the stream's first head answered and applied.
+    const usRun = async (get) => {
+      usPhase = "page"; usHeads = 0; usRelease = null;
+      win.Maity.api.get = get;
+      const chat0 = chatBtn();
+      await fireIntervals(); for (let k = 0; k < 4; k++) await tick();
+      const drawn = header.querySelector(".me") === sgMe && chatBtn() !== chat0;
+      sgCrowd();
+      const crowded = sgCopies();
+      usPhase = "stream";
+      const stop = win.Maity.notify.subscribe(() => {});
+      for (let k = 0; k < 6; k++) await tick();
+      const seen = { drawn, crowded, heads: usHeads, polled: !!usRelease, copies: sgCopies(), chat: chatBtn().getAttribute("aria-label") };
+      stop();
+      if (usRelease) usRelease();
+      for (let k = 0; k < 4; k++) await tick();
+      return seen;
+    };
+    // Its negative control: the hub's unequal heads as they are. The wait passed before the crowding, yet the
+    // stream's head drops every copy.
+    const usRaw = await usRun(usHub);
+    expect(usRaw.drawn && usRaw.crowded === 16 && usRaw.heads === 1 && usRaw.polled && usRaw.copies === 0 && usRaw.chat === "7 unread chat messages",
+      "notifications: a stream head with other counts than the page's, after the counts were drawn and the row crowded, redraws the row and drops the copies " + JSON.stringify(usRaw));
+    const usPin = await usRun(usPinned());
+    expect(usPin.drawn && usPin.crowded === 16 && usPin.heads === 1 && usPin.polled && usPin.copies === 16 && usPin.chat === "6 unread chat messages",
+      "notifications: with every head pinned to the first one's counts, the stream's later head with other counts keeps the crowded row " + JSON.stringify(usPin));
+    win.Maity.api.get = hbGet;
+  }
   // A held read that fails: the page stands, and the notice says so when the answer comes.
   hbRelease = null;
   win.Maity.api.get = (p) => (p.startsWith("/me/notifications?limit=0")
