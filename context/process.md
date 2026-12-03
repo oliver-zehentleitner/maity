@@ -2476,8 +2476,8 @@ own parts change (open: whether the paths filter should name the script for them
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-kpbatay0r79a, from the jour fixe of 2026-11-07 (proposal t5.s1, adopted by the maintainer as req-pcxh3qdmser4); the REST list from card tsk-epkk0yd19wxs, reported by a cloud coder; the not-counting rule is the author's and the review of #1462 agreed with it; the shared origin parser from the clean-up card tsk-hq56zjtmx55j; the saved list for placed sessions from card tsk-9gky71wychvj, its shape (the agent saves `maity gh pr list` and passes `--prs-file`, no file write in maity) from the lead's approved plan on card tsk-m7vpf3b3zfss, 2026-12-02, the empty-file rule the author's, confirmed by the lead's ruling on the go request, 2026-12-03 (fail closed, the message naming the case it costs); verifying every listed head before leaving out the branch's own, the NUL refusal and the limits of a saved list from review A3176 of #2389, the snapshot read from the closing reviews of those fixes (a second open, then a read error read as the end) and the lead's ruling on it, 2026-12-03; the unassigned variable after a read error and the cleared environment from Google's second closing review, 2026-12-03; the one open that never blocks from card tsk-0z240rf1ay77, a follow-up the review of #2389 left, which named the options, the choice among them the author's, 2026-12-03; the row check's branch name tested for named ASCII bytes from card tsk-enwdjj893ebj, a follow-up of tsk-m7vpf3b3zfss after Git for Windows' bash in the C locale refused a row beyond ASCII in that pull request's CI, the card's direction the lead's, the named bytes over the classes the author's, 2026-12-03, the Git for Windows cause an inference not run on Windows; `tools/overlap.sh`, `tools/lib/origin.sh`, `tools/lib/read_once.py`, `tools/test_overlap.py`, `CONTRIBUTING.md` ("The overlap check before a push")
-**Revisit when:** git's `merge-tree --write-tree` changes its exit codes, the team wants a branch to stop for conflicts it does not cause, GitHub's REST list of pull requests changes its fields or paging, `maity gh pr list` changes its line, prints something on an empty success, or can be run from inside a placed session's sandbox (the script could then list for itself and the saved list, with its freshness limit, could go), or a machine that runs the check with a saved list has no `python3` (the copy needs it), or bash gains an open that does not block on a pipe, or the tools' tests start running on Windows (the row check there is shown so far only by the CLI's test on its Windows leg), or a branch name GitHub lists needs a byte the row check names
+**Source:** card tsk-kpbatay0r79a, from the jour fixe of 2026-11-07 (proposal t5.s1, adopted by the maintainer as req-pcxh3qdmser4); the REST list from card tsk-epkk0yd19wxs, reported by a cloud coder; the not-counting rule is the author's and the review of #1462 agreed with it; the shared origin parser from the clean-up card tsk-hq56zjtmx55j; the saved list for placed sessions from card tsk-9gky71wychvj, its shape (the agent saves `maity gh pr list` and passes `--prs-file`, no file write in maity) from the lead's approved plan on card tsk-m7vpf3b3zfss, 2026-12-02, the empty-file rule the author's, confirmed by the lead's ruling on the go request, 2026-12-03 (fail closed, the message naming the case it costs); verifying every listed head before leaving out the branch's own, the NUL refusal and the limits of a saved list from review A3176 of #2389, the snapshot read from the closing reviews of those fixes (a second open, then a read error read as the end) and the lead's ruling on it, 2026-12-03; the unassigned variable after a read error and the cleared environment from Google's second closing review, 2026-12-03; the one open that never blocks from card tsk-0z240rf1ay77, a follow-up the review of #2389 left, which named the options, the choice among them the author's, 2026-12-03; the row check's branch name tested for named ASCII bytes from card tsk-enwdjj893ebj, a follow-up of tsk-m7vpf3b3zfss after Git for Windows' bash in the C locale refused a row beyond ASCII in that pull request's CI, the card's direction the lead's, the named bytes over the classes the author's, 2026-12-03, the Git for Windows cause an inference not run on Windows; the number and commit id matched against listed ASCII characters instead of ranges from review A3202 of #2396, which ran an Arabic-Indic digit and accented letters through the ranges under German and US English UTF-8 locales on Linux, 2026-12-03; `tools/overlap.sh`, `tools/lib/origin.sh`, `tools/lib/read_once.py`, `tools/test_overlap.py`, `CONTRIBUTING.md` ("The overlap check before a push")
+**Revisit when:** git's `merge-tree --write-tree` changes its exit codes, the team wants a branch to stop for conflicts it does not cause, GitHub's REST list of pull requests changes its fields or paging, `maity gh pr list` changes its line, prints something on an empty success, or can be run from inside a placed session's sandbox (the script could then list for itself and the saved list, with its freshness limit, could go), or a machine that runs the check with a saved list has no `python3` (the copy needs it), or bash gains an open that does not block on a pipe, or the tools' tests start running on Windows (the row check there is shown so far only by the CLI's test on its Windows leg), or a branch name GitHub lists needs a byte the row check names, or GitHub's pull request numbers or commit ids take characters beyond the ASCII digits and lower-case hex the row check lists
 **See:** process.md#the-shell-tools-read-origin-with-one-parser-on-prshs-strict-rules — aeb11112-e42f-4eec-b03a-60a1b41c83c4 — as of 2026-11-29
 **See:** https://github.com/oliver-zehentleitner/maity — 9f43804d-cfdc-4496-b07b-b01e65fc6410 — as of 2026-12-03
 
@@ -2496,8 +2496,8 @@ from origin's URL as configured by the shell tools' one parser (`tools/lib/origi
 owner/repo after the host, in the forms pr.sh reads), never from `gh`'s default, and from origin's
 host (`--hostname`; a proxy on the loopback stands for github.com). Each line of the list must be
 exactly the four fields it writes, joined by one space each (number, a commit id, whether the head is
-in a fork, the branch name). Number, commit id and fork flag are matched by regexes of ASCII alone;
-the branch name may hold any byte but the ASCII space and the ASCII control characters, named one by
+in a fork, the branch name). Number, commit id and fork flag are matched by regexes that list
+their ASCII characters one by one (`[0123456789]`, not `[0-9]`); the branch name may hold any byte but the ASCII space and the ASCII control characters, named one by
 one, so a row reads the same in every locale. A pull request whose fork was deleted has no head
 repository and counts as a fork.
 
@@ -2636,6 +2636,16 @@ server, count as minor (the coordinator's scope for #1475).
   compared as a string), which such a character does not change, and `maity gh pr list` refuses
   such names itself, for how they print. The tests run in the C locale and in UTF-8 on Linux; the
   tools' tests do not run on the Windows CI leg.
+- The number and the commit id are matched against their ASCII characters listed one by one,
+  `[0123456789]` and `[0123456789abcdef]`, not the ranges `[0-9]` and `[0-9a-f]`. A range in a
+  bash regex is the C library's `regcomp` and follows the locale's collation (`globasciiranges`
+  covers globs only): under German and US English UTF-8 locales on Linux, `[0-9]+` took the
+  Arabic-Indic digit `١` as a pull request number and `[0-9a-f]{40}` took forty `é` as a commit id,
+  where C and C.UTF-8 refused both (review A3202). Such a row did not pass the check unnoticed, the
+  fetch or the head comparison stopped it later, but with a message that blamed origin or the
+  fetch, not the line. A listed character is the same byte in every locale. The tests run such rows
+  in C, in C.UTF-8 and in every installed UTF-8 locale whose `[0-9]` takes `١`, and skip that last
+  part with its reason where none is installed.
 - The saved list is read in one snapshot: the file is copied once into a private temporary file
   of the run (`mktemp`, removed on exit by the trap that also removes the run's refs), and only the
   snapshot is read and parsed after that, with bash's `read -d ''`, which stops at a NUL or takes
@@ -2731,6 +2741,9 @@ server, count as minor (the coordinator's scope for #1475).
 - A range of control bytes in a bracket (`\x01` to `\x20`): a range follows the collation unless
   `globasciiranges` is set, bash 5's default and not bash 4's.
 - `LC_ALL=C` around the row check: Git for Windows' C locale is where it failed.
+- `[0-9]` and `[0-9a-f]` for the number and the commit id, as before: the ranges follow the
+  collation and took `١` and `é` in German and US English UTF-8 (review A3202). `[[:digit:]]` and
+  `[[:xdigit:]]` were not taken either: a class is again the C library's and the locale's to answer.
 
 ## The coverage check before a MERGE-READY reads the main the ci-ok run tested from its checkout log
 

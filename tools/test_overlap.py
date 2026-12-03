@@ -29,6 +29,28 @@ def installed(name: str) -> bool:
         ["bash", "-c", "true"], env={**os.environ, **LOCALES[name]}, capture_output=True, text=True
     )
     return "setlocale" not in probe.stderr
+
+
+# UTF-8 locales whose collation may widen a bracket range such as `[0-9]` beyond ASCII in bash.
+RANGE_LOCALES = ("de_DE.UTF-8", "en_US.UTF-8", "de_AT.UTF-8")
+
+
+def range_widening_locales() -> list[str]:
+    """The installed locales of RANGE_LOCALES in which bash's `[0-9]` takes an Arabic-Indic
+    digit: those where a range check would let a byte beyond ASCII through."""
+    found = []
+    for name in RANGE_LOCALES:
+        probe = subprocess.run(
+            ["bash", "-c", '[[ $1 =~ ^[0-9]$ ]]', "probe", "١"],
+            env={**os.environ, "LANG": name, "LC_ALL": name},
+            capture_output=True,
+            text=True,
+        )
+        if "setlocale" not in probe.stderr and probe.returncode == 0:
+            found.append(name)
+    return found
+
+
 # A stand-in for gh: `gh api` of origin's repository, answering GitHub's REST list of open pull
 # requests from prs.json next to it, 100 to a page, every page with --paginate, the first alone
 # without; `head_repo` is the pull request's head repository (default origin's, None for a deleted
@@ -854,6 +876,37 @@ class OverlapTest(unittest.TestCase):
                     self.assertEqual(got.returncode, 2, got.stdout)
                     self.assertEqual(got.stdout, "")
                     self.assertIn("unexpected line in the list of open pull requests", got.stderr)
+
+    def test_a_number_or_commit_beyond_ascii_stops_the_check_in_every_locale(self) -> None:
+        """tsk-enwdjj893ebj, review A3202: bash in a German or US English UTF-8 locale took an
+        Arabic-Indic digit for `[0-9]` and accented letters for `[0-9a-f]`. The number and the
+        commit are now matched by lists of ASCII characters, so a saved line with `١` as its
+        number or forty `é` as its commit stops the check with exit 2 in C, in C.UTF-8 and in a
+        locale whose ranges take them."""
+        head = self.scenario()[0]["head"]
+        rows = {
+            "an Arabic-Indic digit as the number": f"١ {head} false pr-7",
+            "an Arabic-Indic digit after an ASCII one": f"7١ {head} false pr-7",
+            "forty accented letters as the commit": f"7 {'é' * 40} false pr-7",
+            "sixty-four accented letters as the commit": f"7 {'é' * 64} false pr-7",
+        }
+        locales = [("C", C_LOCALE), ("C.UTF-8", {})]
+        widening = range_widening_locales()
+        locales += [(name, {"LANG": name, "LC_ALL": name}) for name in widening]
+        listing = self.tmp / "beyond-ascii.txt"
+        for label, locale in locales:
+            for case, row in rows.items():
+                with self.subTest(locale=label, case=case):
+                    listing.write_bytes(f"{row}\n".encode())
+                    got = self.run_check([], "en", extra=locale, args=("--prs-file", str(listing)))
+                    self.assertEqual(got.returncode, 2, got.stdout)
+                    self.assertEqual(got.stdout, "")
+                    self.assertIn("unexpected line in the list of open pull requests", got.stderr)
+        if not widening:
+            self.skipTest(
+                f"none of {', '.join(RANGE_LOCALES)} is installed with ranges beyond ASCII; "
+                "C and C.UTF-8 were checked"
+            )
 
     def test_a_saved_list_of_another_repository_stops_the_check(self) -> None:
         """A head origin serves other than the file names (another clone's list, a push since):

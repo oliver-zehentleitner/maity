@@ -190,12 +190,16 @@ check_prs() {
     [ -n "$line" ] || continue
     # The four fields split at spaces, and the line must be exactly them joined by one space each:
     # no space before, after or doubled, no fifth field (it would end up in the name, which holds
-    # no space). number, head and fork are matched by regexes of ASCII alone; the name is only
-    # tested for the bytes it may not hold, so no class is asked about a byte beyond ASCII.
+    # no space). number, head and fork are matched by regexes that list their ASCII characters one
+    # by one: a range such as 0-9 follows the locale's collation, and in a German or US English
+    # UTF-8 locale it took an Arabic-Indic digit and accented letters (review A3202). The name is
+    # only tested for the bytes it may not hold, so no class or range is asked about a byte beyond
+    # ASCII.
     IFS=' ' read -r number head fork name <<<"$line" \
       || die "unexpected line in the list of open pull requests: $line"
-    if ! { [ "$line" = "$number $head $fork $name" ] && [[ $number =~ ^[0-9]+$ ]] \
-      && [[ $head =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] && [[ $fork =~ ^(true|false)$ ]] \
+    if ! { [ "$line" = "$number $head $fork $name" ] && [[ $number =~ ^[0123456789]+$ ]] \
+      && [[ $head =~ ^([0123456789abcdef]{40}|[0123456789abcdef]{64})$ ]] \
+      && [[ $fork =~ ^(true|false)$ ]] \
       && [ -n "$name" ] && [[ $name != *["$NOT_IN_NAME"]* ]]; }; then
       die "unexpected line in the list of open pull requests: $line"
     fi
