@@ -106,23 +106,24 @@ the outsider's joins as H1 (tsk-enfbkj0xqq5m) contracts them
 hub does not let them read "not a member"; the stored public page is
 never shown inside the tab. In a
 project, the project's state and the owner's absence ("Away until …")
-sit at the right of the project's tabs, behind a separator, in the same
-row: where there is room they keep their full width, and the tabs take
-what is left and scroll sideways there (the mouse wheel turns them; a
-fade marks the side with more; the current tab and one reached with the
-keyboard are brought into sight). Where that would leave the tabs less
-than about two tabs' width (12rem), the block gives way instead: its
-links scroll in a row of their own and the state goes under them, still
-beside the tabs; on a phone, upright or on its side (up to 960 px), the
-tabs keep a line of their own and the block is the line under them. To their left, where the project has them,
+sit at the right of the project tabs (All projects, the projects and the
+tabs menu), behind a separator, in the same row, at their full width;
+the tabs take what is left and scroll sideways there (a fade marks the
+side with more; the current tab and one reached with the keyboard are
+brought into sight, and the current tab stays there when counts widen
+the tabs). Where they would leave no room for the current tab (a phone),
+they take a line of their own between the tabs and the project's views,
+which is one line that scrolls. The views (Inbox to Settings) are always
+the header's bottom line, alone, scrolling sideways (the mouse wheel
+turns them). No row wraps. To their left, where the project has them,
 links in tabs of their own: its repository, with the forge's name and
 mark (GitHub and GitLab their own; Gitea and any other a branch mark),
 **Actions** on GitHub and Gitea, **Pull Requests** on GitHub, GitLab, Gitea and Bitbucket, the project's own
 links, and **Why**, the
 Keep the Why dashboard of the family's root (`keep_the_why_export`'s
 member at `path: ""`); each only when its address is plain `https`. On a
-phone the links, the state and the absence wrap as one list, each whole,
-none scrolled out of sight. At the top right, in this order, are the
+phone the links, the state and the absence are their own line that
+scrolls sideways. At the top right, in this order, are the
 **Lead** button where there is a lead to reach, **Chat**, **"+"**, the gear, the
 bell (notifications) and the profile. **"+"** (humans only) is a menu
 with, in this order, **Agent** (the agents page, `/agents`), **User** (the
