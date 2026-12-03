@@ -316,7 +316,8 @@ reserves a held word does not go on); a hub started past it logs the same list a
 
 Changed on 2026-12-02 (the lead's ruling on card tsk-ta7n3grzyfmg): the list names handles and slugs
 only. A project alias that holds a reserved word stops neither `migrate` nor shows in the start's
-log; it stays and keeps leading to its project, see
+log; it stays and keeps leading to its project in the API (in the dashboard too, except
+under `/<owner>/agents`, which the dashboard keeps for agents), see
 namespace.md#a-project-alias-never-stops-migrate-an-alias-that-holds-a-reserved-word-keeps-resolving
 (de128cf9-8e88-47b0-9e0d-eefa5e874cf9).
 

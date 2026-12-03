@@ -207,21 +207,28 @@ def test_a_reserved_first_segment_is_no_handle(migrated: Engine, handle: str) ->
         assert check_names(conn, handle, "Someone").get("handle") in ("reserved", "invalid")
 
 
-@pytest.mark.parametrize("word", ["outsiders", "claim-requests"])
+@pytest.mark.parametrize(
+    ("word", "dashboard"),
+    [("outsiders", 200), ("claim-requests", 200), ("agents", 404)],
+)
 def test_a_project_renamed_away_from_a_reserved_word_passes_migrate_and_its_alias_still_resolves(
     owner: flow.Human,
     migrated: Engine,
     database_url: str,
     monkeypatch: pytest.MonkeyPatch,
     word: str,
+    dashboard: int,
 ) -> None:
     """A project that held a word a later release reserved (§16.11) renames away from it; the
     rename keeps the old slug as an alias (§6.25, "Aliases"). That alias stops no migrate and
-    still leads to its project: the word is a third segment in every route, so nothing answers
-    `/projects/maintainer/<word>` in its place, and no project can take the word."""
+    still leads to its project in the API: the word is a third segment in every API route, so
+    nothing answers `/projects/maintainer/<word>` in its place, and no project can take the word.
+    The dashboard differs for `agents` alone: `/maintainer/agents` names nothing (`404` with the
+    shell, §16.11), so the old dashboard address of a project once named `agents` never reaches
+    it, while for the API words the shell answers `200` and the dashboard leads on."""
     from maity_hub import cli
 
-    assert word in namespace.ROUTE_WORDS
+    assert word in namespace.ROUTE_WORDS | hub_paths.PROJECT_VIEWS
     project_id = factory.project(migrated, word)  # inserted as before the word was reserved
     factory.membership(migrated, project_id, "owner", human_id=owner.id)
     with migrated.connect() as conn:
@@ -242,6 +249,11 @@ def test_a_project_renamed_away_from_a_reserved_word_passes_migrate_and_its_alia
     current = owner.get("/projects/maintainer/renamed/outsiders")
     assert via_alias.status_code == current.status_code == 200, via_alias.text
     assert via_alias.json() == current.json()
+
+    page = owner.client.get(f"/maintainer/{word}", follow_redirects=False)
+    assert page.status_code == dashboard and "location" not in page.headers
+    assert "<title>dashboard</title>" in page.text  # the shell either way, never a redirect
+    assert owner.client.get("/maintainer/renamed", follow_redirects=False).status_code == 200
 
     created = owner.post("/projects", {"slug": word, "name": "Again"})
     assert created.status_code == 400

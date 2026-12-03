@@ -14595,7 +14595,11 @@ project, `rate_limited`). The project view (§6.1) lists them as
 `aliases`: each alias as a full name `<handle>/<slug>` with that owner's
 current handle, oldest first, `[]` for a project with no aliases. An alias is never released, not even when the
 project is closed or its slug becomes a reserved word later (§16.11), and is never given to another project, so an old link
-can never lead somewhere else. A namespace owner's handle rename (§6.24) needs no
+can never lead to another project. One dashboard address is the
+exception to the redirect below: a second segment with a page of its
+own (`agents`, §16.11, "When the list grows") is that page, so the old
+dashboard address of a project once named `agents` does not reach it,
+while the API resolves the alias as any other. A namespace owner's handle rename (§6.24) needs no
 alias of its own: the owner's handle aliases already resolve, so
 `<old handle>/<slug>` reaches the same project.
 
@@ -29726,14 +29730,21 @@ alias or a slug already holds does not migrate:
 `maity-hub migrate` refuses and names each holder to the operator, who
 renames it first, as the namespace migration did (§6.25). A hub started
 past such a release logs the holders and runs. A project alias that
-holds such a word stops neither and is not named: it stays and still
-leads to its project (§6.25, "Aliases"), and no project can take the
-word, so the old link never leads elsewhere. The project views and the
-words after `{slug}` are a third segment, so no page or route answers
-such an alias's address in its place. A later change that gives a reserved word
-a page or a route of its own at the second segment (`/<owner>/<word>`
-in the dashboard, `/projects/{owner}/<word>` in the API) settles the
-project aliases that hold it in that change, as it settles a slug. A handle of the form
+holds such a word stops neither and is not named: it stays, and no
+project can take the word. In the API the alias still leads to its
+project (§6.25, "Aliases"): the words after `{slug}` are a third
+segment and no route has a literal word at the second, so nothing
+answers `/projects/{owner}/<word>` in its place. In the dashboard
+`/<owner>/<word>` leads on to the current name as any alias does,
+except where the second segment has a meaning of its own. Today that
+is `agents`: `/<owner>/agents` names nothing (`404`, above) and
+`/<owner>/agents/<handle>` is an agent's page, so the old dashboard
+address of a project once named `agents` shows that, never the
+project, while its old API address still resolves; the hub does not
+redirect it. A later change that gives a further reserved word a page
+or a route of its own at the second segment (`/<owner>/<word>` in the
+dashboard, `/projects/{owner}/<word>` in the API) settles the project
+aliases that hold it in that change, as it settles a slug. A handle of the form
 `lt-` followed by digits is not such a word: whoever holds one already
 keeps it, and migrate does not name them (above).
 
