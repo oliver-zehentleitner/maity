@@ -6127,7 +6127,7 @@ Rejected:
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-29nmydbzrg5z, the lead's rules for the installers (2026-11-14: no script fetched and run unless its version is pinned, the vendor's package at an exact version, the vendor's checksum checked, refuse rather than fall back, what each tool verifies written down for the security team) and the lead's approval of the agent_user scope (2026-11-14); the vendors' install scripts and documentation read 2026-11-14 (Claude Code's signed `manifest.json`, release key fingerprint 31DD DE24 DDFA B679 F42D 7BD2 BAA9 29FF 1A7E CACE; Codex's GitHub releases with a SHA-256 `digest` per asset and a sigstore bundle); `cli/src/maity/runner/installers.py`, `tools.py`, `keeper.py`; updated 2026-11-17 when opencode was offered (req-g4d2cskx6zxv): it still has no installer, and the "not offered to placements yet" wording was dropped
+**Source:** card tsk-29nmydbzrg5z, the lead's rules for the installers (2026-11-14: no script fetched and run unless its version is pinned, the vendor's package at an exact version, the vendor's checksum checked, refuse rather than fall back, what each tool verifies written down for the security team) and the lead's approval of the agent_user scope (2026-11-14); the vendors' install scripts and documentation read 2026-11-14 (Claude Code's signed `manifest.json`, release key fingerprint 31DD DE24 DDFA B679 F42D 7BD2 BAA9 29FF 1A7E CACE; Codex's GitHub releases with a SHA-256 `digest` per asset and a sigstore bundle); `cli/src/maity/runner/installers.py`, `tools.py`, `keeper.py`; updated 2026-11-17 when opencode was offered (req-g4d2cskx6zxv): it still has no installer, and the "not offered to placements yet" wording was dropped; updated 2026-12-03 when opencode got an installer (card tsk-9hs09m3y4cm1)
 **Revisit when:** a vendor stops publishing the checksum or signature used here, the runner gains a sigstore verifier, or an operator of the agent_user layout needs managed tools
 **See:** runner.md#the-runner-installs-and-updates-the-harness-tools-and-maity-only-where-its-owner-allows-it-per-tool — 4c984f97-09b8-479b-bd1a-f56bb41057fd — as of 2026-11-14
 
@@ -6149,8 +6149,9 @@ passes, before anything is unpacked or run:
   tarfile's `data` filter. Not checked: the sigstore bundle, since the
   runner has no verifier for it; that trust is GitHub's and the vendor's
   account over HTTPS.
-- **opencode** has no installer: its install route offers no checksum,
-  so the runner installs and updates no opencode (the operator installs it).
+- **opencode** had no installer here, since its install script checks
+  no checksum; it has one now, checked as Codex is (2026-12-03, the next
+  entry). agy still has none.
 
 The versions live in `~/.local/share/maity-runner/tools`, not in the
 state directory: the state directory is hidden from every sandboxed
@@ -6178,6 +6179,59 @@ changes the version.
   could not run them.
 - A world-readable tools directory for the agent_user layout now: only
   built when someone needs it (the lead's decision).
+
+## OpenCode is installed on GitHub's release digest; agy waits for a decision
+
+**Id:** 34f47f6e-068d-4a45-b6fc-a59457c67763
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-9hs09m3y4cm1 (the owner's wish of 2026-12-03 that the runner install agy and OpenCode as it does Claude Code and Codex); the lead's look at the vendors' releases (message seq 265573, 2026-12-03: OpenCode's GitHub releases in `anomalyco/opencode`, a SHA-256 `digest` per asset in the release API, no checksum file or signature, a build-provenance attestation per asset; agy's official installer reading `<manifest host>/manifests/<platform>.json` with `version`, `url` and `sha512` from the same server, no signature) and the coordinator's order to build OpenCode's installer on the Codex model and leave agy refused until the owner decides
+**Revisit when:** the owner decides how agy is verified, OpenCode publishes a checksum file or signature, or the runner gains a sigstore verifier for the attestations
+**See:** runner.md#the-runner-takes-a-tool-only-as-an-exact-vendor-release-it-can-check-and-keeps-it-beside-its-state-directory — 841ed5f8-10e3-4682-8d8e-76adf97edf15 — as of 2026-12-03
+
+OpenCode's installer checks what Codex's does: the release tagged
+`v<version>`, neither draft nor prerelease, the tag matching the version
+asked for, the package's SHA-256 and size as GitHub's release API states
+them, downloaded only from that release's own asset URL in
+`anomalyco/opencode`. The vendor publishes no checksum file and no
+signature, so this per-asset digest is the one check there is; the trust
+is GitHub's and the vendor's release account over HTTPS, as for Codex.
+The package follows the machine as the vendor's builds are cut:
+`-baseline` on an x86-64 without AVX2, or where that cannot be read,
+since the baseline build runs on every x86-64 and the plain one does not;
+`-musl` on a Linux without glibc, read the way Claude Code's installer
+reads it (Codex ships one static musl build, OpenCode both). From the
+macOS zip only the `opencode` member is taken, refused when it is a link,
+since `zipfile` keeps no Unix mode and would write a link as a file.
+
+agy stays refused (`install` and `update` under `[harness.antigravity]`).
+Its checksum comes from the same server as its binary, so it proves the
+download arrived whole, not that it is Google's; the choice between
+pinning the checksums in maity, accepting that check, or refusing is a
+security decision that is the owner's.
+
+`maity-runner check` warns when a managed tool shares a `single`-layout
+runner with opencode: an installed opencode still has no OS sandbox and
+can replace the other tools' binaries, which are checked on download
+only.
+
+Known gap: neither agy nor opencode has a login question the runner
+asks (`keeper.LOGIN_STATUS`), so a runner-installed opencode is offered
+before anyone signed in.
+
+**Rejected alternatives:**
+- Verifying OpenCode's build-provenance attestation: stronger, but the
+  runner carries no sigstore verifier (the same reason as for Codex);
+  left as a possible strengthening.
+- Taking the version from the release tag instead of the binary's
+  answer: the runner's rule is that a new version runs and answers its
+  own version before it is used; the answer is read tolerantly instead
+  (the first word of the form 1.2.3, a leading `v` dropped).
+- Building agy's installer on its manifest's SHA-512 now: that would
+  decide the security question for the owner.
+- Always taking OpenCode's plain x64 build: it needs AVX2 and fails on
+  older CPUs; the baseline build is the safe fallback.
 
 ## Placed sessions commit as the runner's `[git]` identity, set through the environment
 

@@ -95,15 +95,16 @@ managed Claude Code settings set `disableAllHooks` or
 `allowManagedHooksOnly`
 ([`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#git-in-an-agents-session)).
 
-`install = true` and `update = "daily"` under `[harness.claude-code]` or
-`[harness.codex]` let the runner install that tool and keep it current
-in `~/.local/share/maity-runner/tools/` (default off; local backend,
-`single` layout only; no `binary` with them). It runs no vendor install
-script: it fetches the exact release and checks Claude Code's signed
-manifest with `gpgv` (needed on the machine) or Codex's SHA-256 from
-GitHub, and refuses otherwise. `maity-runner tools` lists the versions,
+`install = true` and `update = "daily"` under `[harness.claude-code]`,
+`[harness.codex]` or `[harness.opencode]` let the runner install that
+tool and keep it current in `~/.local/share/maity-runner/tools/`
+(default off; local backend, `single` layout only; no `binary` with
+them; not yet for agy). It runs no vendor install script: it fetches the
+exact release and checks Claude Code's signed manifest with `gpgv`
+(needed on the machine), or Codex's and OpenCode's SHA-256 from GitHub,
+and refuses otherwise. `maity-runner tools` lists the versions,
 `maity-runner tools rollback <tool>` swaps the kept one in for new
-sessions ([`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#keeping-claude-code-and-codex-current)).
+sessions ([`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#keeping-the-harness-tools-current)).
 `track` under `[harness.claude-code]` chooses what its update takes:
 `"checked"` (the default) at most the version whose sandbox was checked,
 never going back on its own from a newer one, `"newest"` every new

@@ -23577,10 +23577,10 @@ nor shows it, and a runner view carries none (below).
     dashboard names a
     model for every opencode placement it makes and does not offer
     opencode where the runner advertises no `models`.
-  - **Login.** The runner has no installer for opencode: `install` and
-    `update` under its harness are refused by the runner's configuration
-    check, so opencode never reports `login_needed` (§15.16). The
-    operator installs it and signs in once as the agents' OS user; the
+  - **Login.** The runner can install and update opencode (§15.16), but
+    it has no login check for it, so opencode never reports
+    `login_needed`: a runner-installed opencode is offered as soon as it
+    is installed. The operator signs in once as the agents' OS user; the
     runner neither signs in nor reads that login.
 - `efforts` are the reasoning efforts a placement may name for the harness
   (`effort`, §15.5), each `[a-z]{1,16}`, at most 16; the values are the

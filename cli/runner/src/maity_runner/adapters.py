@@ -1275,7 +1275,11 @@ def _opencode(ctx: Context, env: dict[str, str]) -> Launch:
     # The model is the configuration's top-level `model` for both modes: opencode 2.3's TUI
     # (no subcommand) has no `--model` and exits on it (tsk-daa6e0gfncg0). `opencode run`
     # still takes `--model`, so a supervised run carries it twice, the same value.
-    path = _write(ctx, ctx.agent_dir / "opencode.json", {**opencode_config(ctx), "model": model})
+    written = {**opencode_config(ctx), "model": model}
+    if managed(ctx):  # the runner swaps versions (§15.16); the tool never updates itself
+        written["autoupdate"] = False
+        env = {**env, "OPENCODE_DISABLE_AUTOUPDATE": "1"}
+    path = _write(ctx, ctx.agent_dir / "opencode.json", written)
     # Without the switch the repository's opencode.json wins over OPENCODE_CONFIG, and its
     # .opencode/ directories bring agents, commands and plugins.
     env = {**env, "OPENCODE_DISABLE_PROJECT_CONFIG": "1", "OPENCODE_CONFIG": str(path)}

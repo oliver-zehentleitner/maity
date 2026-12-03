@@ -67,8 +67,45 @@ def test_the_configuration_names_install_and_update(fake: FakeInstaller) -> None
 
 
 def test_a_harness_without_an_installer_cannot_be_managed() -> None:
-    found = problems(BASE + "\n[harness.opencode]\ninstall = true\n")
+    """agy has none yet (its vendor signs nothing; the choice is open, tsk-9hs09m3y4cm1)."""
+    for table in ("antigravity", "pi"):
+        found = problems(BASE + f"\n[harness.{table}]\ninstall = true\n")
+        assert any("no installer for this harness" in p for p in found), (table, found)
+    found = problems(BASE + '\n[harness.antigravity]\nupdate = "daily"\n')
     assert any("no installer for this harness" in p for p in found), found
+
+
+def test_opencode_can_be_installed_and_updated() -> None:
+    cfg = parse(
+        BASE + '\n[harness.opencode]\ninstall = true\nupdate = "daily"\n'
+        'models = ["xai/grok-4"]\n'
+    )
+    assert (cfg.harnesses["opencode"].install, cfg.harnesses["opencode"].update) == (
+        True,
+        "daily",
+    )
+    assert tools.INSTALLERS["opencode"] is installers.OpenCode
+    # `track` stays for a harness with a sandbox-checked version only.
+    found = problems(BASE + '\n[harness.opencode]\ninstall = true\ntrack = "newest"\n')
+    assert any("only a harness with a sandbox-checked version" in p for p in found), found
+
+
+def test_check_says_opencode_can_replace_the_other_managed_tools() -> None:
+    """In the `single` layout an installed opencode still has no OS sandbox, so `check` keeps
+    saying that its agents can replace the binaries of the other tools the runner manages."""
+    from maity_runner import commands
+
+    def warnings(harnesses: str) -> list[str]:
+        report = commands.Report()
+        commands._check_managed_beside_unsandboxed(report, parse(BASE + harnesses))
+        return [text for level, text in report.lines if level == "warn"]
+
+    opencode = '\n[harness.opencode]\ninstall = true\nmodels = ["xai/grok-4"]\n'
+    found = warnings(opencode + '[harness.codex]\nupdate = "daily"\n[harness.claude-code]\n')
+    assert len(found) == 1 and "replace the binaries" in found[0], found
+    assert "(codex)" in found[0]  # claude-code is not managed here, opencode itself is left out
+    assert warnings(opencode) == []
+    assert warnings("\n[harness.codex]\ninstall = true\n") == []
 
 
 def test_a_managed_tool_takes_no_binary_of_the_operators(fake: FakeInstaller) -> None:
