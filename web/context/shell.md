@@ -600,7 +600,8 @@ recomputed only on scroll and window resize: a row narrowed by itself kept a sta
 
 **Id:** 7e0f50aa-0656-4079-b77c-8b0de04b72b4
 **Type:** decision
-**Status:** active
+**Status:** superseded
+**Superseded by:** 2be18595-81d2-42a8-a199-3549f02c30a5
 **Evidence:** inferred
 **Source:** the maintainer's card tsk-vasrspg5j681, 2026-12-02 (screenshots of prod 0.1.0 on a desktop, a narrow desktop and a phone: at a narrow desktop width the links squeezed the views to Inbox, Overview and Board and cut the rest off; on a phone the links wrapped onto two lines and the views' row was cut); the order of the three lines when stacked (the switcher's tabs, the links, the views) confirmed by the maintainer through the lead the same day
 **Revisit when:** the head gets a fourth kind of row, the views get a place other than the head's bottom line, or a reader cannot find a link that scrolled out of sight in its line
@@ -648,6 +649,76 @@ clientWidth`): the block's move changes the views' room, so the decision would f
 result. A fixed width breakpoint: how much room the views need depends on the project's links and
 the language, so any one width is wrong for some project. The block wrapping under the tabs on a
 phone (6db07445) and giving way beside the views on a desktop (7c3e9a41): what the card asked to end.
+
+## A project's links share the line of the project tabs, whole, and the tabs scroll; where they leave no room for the current tab, they take their own line above the views; a closable tab's × sits inside its pill
+
+**Id:** 2be18595-81d2-42a8-a199-3549f02c30a5
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** the maintainer's direction of 2026-12-03 relayed by the lead on card tsk-epkwyqrryhx7 (the head wastes a line on laptop and desktop screens; the links move into the project tab row, tabs on the left, links on the right; the links always fully visible, the tabs scrolling; the current tab kept in sight by the views' rules of #2371 and #2378; on a phone the head as before; the breakpoint where the links no longer fit next to at least the current project tab), and the maintainer's addition the same day on that card (the × of a closable tab such as Explore inside the pill, at its right edge, same hit area and keyboard)
+**Supersedes:** 7e0f50aa-0656-4079-b77c-8b0de04b72b4
+**Revisit when:** the tabs' row gets another part beside the tabs menu and the links, a project gets so many links that they leave no room for the current tab on a desktop, the views get a place other than the head's bottom line, or another tab gets a control of its own
+**See:** shell.md#the-projects-views-are-always-the-heads-bottom-line-its-links-share-it-while-the-views-fit-whole-else-take-a-line-of-their-own-above-no-row-wraps — 7e0f50aa-0656-4079-b77c-8b0de04b72b4 — as of 2026-12-03
+**See:** shell.md#the-tabs-menu-is-drawn-as-the-rows-last-tab-fixed-after-the-tabs-and-stays-a-menu-button-the-row-has-no-explore-link-the-tabs-menu-leads-to-explore — 73171920-4add-4b27-81ef-543d8f4d6f3b — as of 2026-12-03
+
+The head has the same three kinds of row as before (7e0f50aa): the switcher's tabs (All projects,
+the project tabs, the tabs menu), the project's block of links, state, released mark and absence
+(`.project-state`), and the project's views (`nav.views`), which are always the bottom line and
+alone in it (`.views-row`). In a project the block stands in the tabs' row (`.switcher-row`), at
+its right end, after the tabs menu, at its full width: every link shows whole, and
+`nav.switcher` scrolls in what the menu and the block leave it, with the tab rows' fade. The block
+gives way last, not never: the tabs shrink first (`flex: 0 100000 auto` against the block's
+`flex: 0 1 auto`, so the block's share stays far under a pixel while the tabs have any width), and
+only once they have none does the block shrink and scroll in the row (`min-width: 0`,
+`overflow-x: auto`). That is the moment between a narrowing and `fitViews` stacking the row a frame
+later; a `flex: none` block widened a phone's page to 428 px at 390 there (web-e2e on #2387). Outside a
+project the row has no block. Once the block would leave no room for the current tab, the row gets
+`stacked` and the block a line of its own right above the views (in the page right before
+`.views-row`, after the state note and the absence line, where it stood on a phone before), the
+line scrolling as before. No row ever wraps.
+
+`fitViews(row)` in `js/app.js` decides, as it did for the views: the current tab's box (a dashed
+tab's or Explore's pill with its star or ×), 32 px of fade on either side of it, the tabs menu,
+the gaps and the separator (31 px), and the block's natural span, against the row's width. None of
+these changes with the form or the scroll, so the decision cannot flip. The same ResizeObserver
+fits the tabs' row in the next frame (A3134), the fonts' load and the window's resize as before,
+and only the block moves in the page, so a focused tab or view keeps its focus and a focused link
+gets it back. The keep-current rules of the views (`keepCurrent`, #2371, #2378) now hold for the
+tabs' line too: a line nobody moved shows its current tab again when a counts round draws the
+tabs anew wider (`renderSwitcher` hands the old row's record to the new one) or the line narrows in
+the same form; one the reader scrolled stays where they left it; a focused tab is brought back
+instead.
+
+The Explore tab's × stands inside the tab's pill, at its right edge: `.explore-tab-box` draws the
+pill around the link and the ×, as `.outsider-tab` does around a star, and the link inside draws
+none. The × is still a button beside the link (a link holds no other control), with its 24 px
+target, its name and its place in the Tab order after the link.
+
+**Reason:** on a laptop or desktop the links took a line of their own whenever the views did not
+fit beside them (7e0f50aa), which the maintainer read as a wasted line; the tab row has room to
+spare once its tabs may scroll, and the links are the part a reader cannot get back by scrolling
+without losing track of them. On a phone the links alone are wider than the screen, so they keep
+the scrolling line they had. The × outside the pill read as a separate control beside the tab.
+The links in the tab row, whole, the tabs scrolling, the current tab in sight, the phone as
+before, the breakpoint at "at least the current project tab" and the × inside the pill are the
+maintainer's; the fade's 32 px on either side counted into that breakpoint (so the current tab can
+stand clear of the fade, as `intoRow` puts it), the block's place right before the views when
+stacked, keeping `fitViews` and its natural widths, and handing the record on in `renderSwitcher`
+are the author's.
+
+**Rejected alternatives:** the block wrapping onto a second line inside the tabs' row
+(`flex-wrap`): the tabs' row would wrap by the tabs' full width and put the tabs menu on a line of
+its own (4ff40142's old problem). A new wrapper around the tabs and the block: the card asked for
+none, and the row already holds both. The breakpoint at the current tab's width alone: at that
+width the tab stood under the fade on one side. A fixed width breakpoint: how wide the links are
+depends on the project and the language (7e0f50aa's own reason). The block at `flex: none` with
+the fit as the only guard: the fit comes a frame after the resize, and a page measured in between
+(web-e2e sets a phone's width and reads the page's width at once) was wider than the screen. A
+`max-width` on the block of the row less the tabs menu: the menu's width varies (the outsider mark),
+so the cap would hold only for its usual width. The block after the tabs' row
+but before the state note when stacked: the phone's order before was the note first, and the card
+asked for the phone's head as it was.
 
 ## The dashboard keys a project by its full name, everywhere
 
@@ -832,7 +903,7 @@ Since 2026-11-25 a signed-in human's row also carries the link to Explore (`expl
 **See:** shell.md#the-row-of-tabs-has-no-new-project-tab-the-tabs-menu-follows-the-tabs-a-dragged-tabs-place-is-a-line — 4ff40142-df78-4c11-8f0c-c0024adecd79 — as of 2026-11-29
 **See:** shell.md#the-tabs-menu-offers-new-project-and-explore-too-first-then-the-projects-it-shows-for-every-signed-in-human-the--menu-keeps-its-entry — 6fd6bc4c-d67a-41bc-93fd-a37f3f4082ef — as of 2026-11-29
 
-The tabs menu ("⋯", `tabsMenu` in `js/app.js`) is drawn like a project tab: the same pill, padding, height, font, colours and bottom edge, on the tabs' line, the tabs' gap after the last one (`.tabs-menu-box .menu-button.tabs-menu` in `css/app.css`). Wider than a phone, many tabs scroll before the row wraps (`max-width: calc(100% - 24px - 0.88rem)` on `.switcher` in a row with the menu, the menu's own width at any root font size), so the menu stays on their line. Open, it takes the current tab's accent edge and raised ground. It stays an `M.menuButton`: `aria-haspopup="menu"`, named "Project tabs", no `role="tab"`, and Enter, ArrowDown and Escape work as before. It stands outside `nav.switcher`, so dragging and Alt+Shift+Arrow move only the project tabs and never past it, and on a phone it keeps the row's right end beside the scrolling tabs. It ends the row: nothing stands after it.
+The tabs menu ("⋯", `tabsMenu` in `js/app.js`) is drawn like a project tab: the same pill, padding, height, font, colours and bottom edge, on the tabs' line, the tabs' gap after the last one (`.tabs-menu-box .menu-button.tabs-menu` in `css/app.css`). Wider than a phone, many tabs scroll before the row wraps (`max-width: calc(100% - 24px - 0.88rem)` on `.switcher` in a row with the menu, the menu's own width at any root font size), so the menu stays on their line. Open, it takes the current tab's accent edge and raised ground. It stays an `M.menuButton`: `aria-haspopup="menu"`, named "Project tabs", no `role="tab"`, and Enter, ArrowDown and Escape work as before. It stands outside `nav.switcher`, so dragging and Alt+Shift+Arrow move only the project tabs and never past it, and on a phone it keeps the row's right end beside the scrolling tabs. It ends the row: nothing stands after it. Since 2026-12-03 (tsk-epkwyqrryhx7) one exception: in a project the block of its links and state follows it at the row's right end, while it leaves room for the current tab (2be18595-81d2-42a8-a199-3549f02c30a5); the menu still stands right after the tabs.
 
 From 2026-11-25 to 2026-11-29 a link to Explore stood after the menu at the row's right end (dd8eaa01), and the row did not wrap while it was there. Since 2026-11-29 the row has no such link: Explore is reached from the tabs menu's **Explore** (6fd6bc4c) and the address `/explore`, and the Explore tab, once open, stands inside `nav.switcher` before the menu as before (621d3034-0e4a-4a59-9b84-fd9c62dea509). The link's own rules (`nowrap`, the lifted `max-width`, the compass-only form on a phone) went with it, so the row wraps as it did before the link. Closing the Explore tab elsewhere puts the focus on the tabs menu, where Explore opens again. The project's own tab row below (its views, and on a phone up to 960 px the forge links wrapping under them) is not this row and did not change.
 
@@ -858,7 +929,7 @@ From 2026-11-25 to 2026-11-29 a link to Explore stood after the menu at the row'
 **See:** routing.md#explore-and-forslug-are-the-hubs-pages-a-click-on-a-link-to-them-a-page-load-except-bare-explore-signed-in-the-dashboards-explore-tab-both-stay-routes — b8377791-ca86-4ebe-82a3-dbf40b17daa2 — as of 2026-11-25
 **Revisit when:** Explore needs a state of its own that outlives the browser session (a filter, a search, a sort), or the stars move out of the dashed tab
 
-A signed-in human finds Explore inside the dashboard, not in the hub's frame. The tabs menu's **Explore** (6fd6bc4c) opens the Explore tab, or goes to it where it is open (the row's own Explore link, there from 2026-11-25, went on the maintainer's request of 2026-11-29: 73171920); so does the address `/explore`, which the hub answers a session with the shell (b8377791), so a reload or a deep link opens it too. The tab stands last in the row, drawn as a tab and never moved; it shows Explore instead of a project, with no project views under it. It lasts for the browser session, as an outsider's unstarred tab does (kept in sessionStorage, never sent), and closes with its own × beside the link; from its own page the × leads to All projects. Its page lists `GET /public/explore`, the same answer for everyone: a member's project opens as its own tab, any other as the outsider's dashed tab, where the star is; a card shows "member" or "starred" from `/me`, nothing else. Signed out, and with `?as=public`, `/explore` is the hub's page as before.
+A signed-in human finds Explore inside the dashboard, not in the hub's frame. The tabs menu's **Explore** (6fd6bc4c) opens the Explore tab, or goes to it where it is open (the row's own Explore link, there from 2026-11-25, went on the maintainer's request of 2026-11-29: 73171920); so does the address `/explore`, which the hub answers a session with the shell (b8377791), so a reload or a deep link opens it too. The tab stands last in the row, drawn as a tab and never moved; it shows Explore instead of a project, with no project views under it. It lasts for the browser session, as an outsider's unstarred tab does (kept in sessionStorage, never sent), and closes with its own × beside the link, inside the tab's pill since 2026-12-03 (2be18595-81d2-42a8-a199-3549f02c30a5); from its own page the × leads to All projects. Its page lists `GET /public/explore`, the same answer for everyone: a member's project opens as its own tab, any other as the outsider's dashed tab, where the star is; a card shows "member" or "starred" from `/me`, nothing else. Signed out, and with `?as=public`, `/explore` is the hub's page as before.
 
 **Reason:** the maintainer's design, as the lead ruled it: a signed-in reader explores without leaving the dashboard, and a project found there opens where every project opens, in the tab row. The star already lives in the dashed tab (f461c919), which reads the project's id; one place to star a project keeps one way to do it, and the public list stays free of per-reader data. That a click on the menu's link to `/explore` is a route change, not a page load, rests on b8377791, whose part on it is inferred.
 
