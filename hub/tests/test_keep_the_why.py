@@ -687,7 +687,7 @@ def test_a_slow_family_ends_at_the_deadline(
     local timings."""
     monkeypatch.setattr(ktw, "FAMILY_DEADLINE", 0.3)
     real_now, real_walk = ktw.now, ktw.walk
-    last = threading.local()  # each thread's latest `ktw.now` reading
+    last = threading.local()  # each thread's latest reading: `ktw.now`, or a wait's end
 
     def now() -> float:
         last.at = real_now()
@@ -699,7 +699,7 @@ def test_a_slow_family_ends_at_the_deadline(
         walks.append((deadline, now()))
         return real_walk(reader, repository, deadline)
 
-    waits: list[tuple[float, float]] = []  # (timeout, the `now` reading it was computed from)
+    waits: list[tuple[float, float]] = []  # (timeout, the latest reading before it began)
 
     class Waited:
         def __init__(self, future: Future[Any]) -> None:
@@ -708,7 +708,10 @@ def test_a_slow_family_ends_at_the_deadline(
         def result(self, timeout: float | None = None) -> Any:
             assert timeout is not None  # never an unbounded wait
             waits.append((timeout, last.at))
-            return self.future.result(timeout)
+            try:
+                return self.future.result(timeout)
+            finally:  # a later wait not read off `ktw.now` is checked against this end
+                last.at = real_now()
 
     class Pool(ThreadPoolExecutor):
         def submit(self, fn: Any, /, *args: Any, **kwargs: Any) -> Any:
@@ -731,8 +734,9 @@ def test_a_slow_family_ends_at_the_deadline(
     assert deadline is not None
     assert deadline - walked <= ktw.FAMILY_DEADLINE + 1e-9  # one deadline, set before the walk
     assert len(waits) == len(read)
-    for timeout, at in waits:  # each wait gets what is left of that one deadline, no more
-        assert timeout <= max(deadline - at, 0.0) + 1e-9, (timeout, deadline - at)
+    given = [(timeout, max(deadline - at, 0.0)) for timeout, at in waits]  # (got, left)
+    # each wait gets what is left of that one deadline, no more; all shown when one is over
+    assert all(timeout <= left + 1e-9 for timeout, left in given), given
 
 
 def test_configs_past_the_deadline_are_not_read(
