@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Collection
 from typing import Any
 
-from sqlalchemy import Connection, select
+from sqlalchemy import ColumnElement, Connection, and_, exists, select
 
 from maity_hub import public_people
 from maity_hub import tables as t
@@ -57,6 +57,22 @@ class Person:
         return self.handle is not None
 
 
+def listed(m: Any) -> tuple[ColumnElement[bool], ...]:
+    """The memberships `members` reads, over the membership columns `m`: active, an isolated
+    agent not among them (§6.28)."""
+    return (m.active.is_(True), m.isolated_since.is_(None))
+
+
+def agent_shown(m: Any, agent_id: Any) -> ColumnElement[bool]:
+    """`members`' rule for an agent member the page names, in SQL: `m` among those it reads
+    (`listed`) and no hold of moderation on the profile `agent_id` (§16.8, the hold
+    `moderation.holds_of` reads there). Whether its owner's account is served
+    (`public_people.served`) is the caller's to add: one human, read once."""
+    h = t.moderation_hold.c
+    held = select(h.report_id).where(h.target_type == "profile", h.target_id == agent_id)
+    return and_(*listed(m), ~exists(held))
+
+
 def members(
     conn: Connection, project_id: str, only: Collection[int] | None = None
 ) -> dict[int, Person]:
@@ -67,9 +83,7 @@ def members(
 
     m = t.membership.c
     found: dict[int, Person] = {}
-    query = select(t.membership).where(
-        m.project_id == project_id, m.active.is_(True), m.isolated_since.is_(None)
-    )
+    query = select(t.membership).where(m.project_id == project_id, *listed(m))
     if only is not None:
         query = query.where(m.id.in_(list(only)))
     rows = conn.execute(query.order_by(m.id)).all()
@@ -96,6 +110,7 @@ def members(
     # Whether each person, agent and agent's owner is served, in one read of the holds on all
     # their profiles (`public_people.served` for each, as it was, read once per member and
     # owner on every snapshot; tsk-8bckx5n50193).
+    # Restated in SQL by `agent_shown`: a change here is a change there.
     standing = [h for h in (*humans.values(), *owners.values()) if public_people.in_standing(h)]
     held = public_people.held_profiles(conn, [*agents, *(h.id for h in standing)])
     served = {h.id for h in standing if h.id not in held}
