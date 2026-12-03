@@ -516,11 +516,17 @@ def _migrate(settings: Settings) -> int:
             holders = namespace.reserved_holders(conn)
             kept = namespace.kept_holders(conn)
         if holders:  # a release that reserves a held word does not go on (docs/api.md §16.11)
-            return _fail(
+            message = (
                 "a word that docs/api.md §16.11 reserves is already held, rename it first: "
-                + ", ".join(holders),
-                EXIT_FAILURE,
+                + ", ".join(holders)
             )
+            if any(holder.startswith(namespace.ALIAS_HOLDER + " ") for holder in holders):
+                message += (
+                    "; a project alias cannot be renamed: with the hub stopped, delete it by hand"
+                    " from project_alias, as docs/upgrade/0.1.0.md does in step 6 of"
+                    " 'Stop the hub for the upgrade' (docs/api.md §16.11, 'When the list grows')"
+                )
+            return _fail(message, EXIT_FAILURE)
         if kept:  # reserved for new claims only: the holders keep them (docs/api.md §16.11)
             print(
                 "maity-hub: held, and kept by their holders, though new accounts may not take "
