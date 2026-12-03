@@ -10,11 +10,21 @@ from fastapi import APIRouter, Body, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from sqlalchemy import Connection
 
-from maity_hub import campaigns, clock, landing, landing_stats, legal, previews, render
+from maity_hub import (
+    campaigns,
+    clock,
+    landing,
+    landing_stats,
+    legal,
+    previews,
+    render,
+    visitor_language,
+)
 from maity_hub.admin import instance_admin_id
 from maity_hub.auth import second_factor
 from maity_hub.deps import HumanCaller, engine_of, settings_of
 from maity_hub.errors import forbidden, invalid, not_found
+from maity_hub.frame import chrome, frame_inputs
 from maity_hub.routes.pages import LANDING_CSP
 
 router = APIRouter()
@@ -104,8 +114,8 @@ def show_landing_preview(
             raise not_found()
         pages = draft["variants"][variant]["pages"] if variant else draft["pages"]
         # No `Accept-Language`: without `lang` the draft's own default language (§16.7).
-        chosen = render.choose_language(
-            render.ordered_languages(pages, draft["default_language"]),
+        chosen = visitor_language.choose_language(
+            visitor_language.ordered_languages(pages, draft["default_language"]),
             draft["default_language"],
             lang,
             None,
@@ -162,8 +172,8 @@ def get_site_chrome(request: Request, lang: str | None = None) -> Response:
     """The header and footer of every page a visitor sees without a session, as one model in
     one language (§16.7.5). Unauthenticated, on the public host only; cached as `GET /landing`."""
     with engine_of(request).begin() as conn:
-        inputs = render.frame_inputs(conn)
-    body = render.chrome(
+        inputs = frame_inputs(conn)
+    body = chrome(
         inputs.setting,
         inputs.legal,
         lang=lang,

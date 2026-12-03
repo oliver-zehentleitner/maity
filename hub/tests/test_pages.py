@@ -10,8 +10,9 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, select, update
 
-from maity_hub import clock, landing_stats, render
+from maity_hub import clock, landing_stats, visitor_language
 from maity_hub import tables as t
+from maity_hub.markdown import markdown
 from tests import factory, flow
 from tests.conftest import ClientFactory
 
@@ -453,12 +454,12 @@ def test_the_join_host_serves_neither_the_root_nor_a_legal_page(
     ],
 )
 def test_the_markdown_renderer(source: str, html: str) -> None:
-    assert render.markdown(source) == html
+    assert markdown(source) == html
 
 
 def test_a_link_that_the_validator_would_refuse_is_text() -> None:
-    assert "<a " not in render.markdown("[x](javascript:alert(1))")
-    assert "<a " not in render.markdown("[x](//evil.example)")
+    assert "<a " not in markdown("[x](javascript:alert(1))")
+    assert "<a " not in markdown("[x](//evil.example)")
 
 
 @pytest.mark.parametrize(
@@ -477,7 +478,7 @@ def test_a_link_that_the_validator_would_refuse_is_text() -> None:
 def test_the_language_negotiation(
     offered: list[str], default: str, query: str | None, header: str | None, expected: str
 ) -> None:
-    assert render.choose_language(offered, default, query, header) == expected
+    assert visitor_language.choose_language(offered, default, query, header) == expected
 
 
 def test_the_links_to_sign_in_and_registration_carry_the_language_served(

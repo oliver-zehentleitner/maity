@@ -794,7 +794,7 @@ the session themselves. A catalog per language keeps nine languages off every pa
 **Status:** superseded
 **Superseded by:** fc89488b-2c14-4e1c-8dc1-4e1b5f6a8f17
 **Evidence:** confirmed
-**Source:** card tsk-a9n9p6952wwb (landing in English, sign-in and visitor views in German for the same visitor, 2026-11-06), reproduced on maity.team 2026-11-07; the lead's go on the plan (Maity message, 2026-11-07); `web/js/i18n.js`, `hub/src/maity_hub/render.py` `choose_language`
+**Source:** card tsk-a9n9p6952wwb (landing in English, sign-in and visitor views in German for the same visitor, 2026-11-06), reproduced on maity.team 2026-11-07; the lead's go on the plan (Maity message, 2026-11-07); `web/js/i18n.js`, `hub/src/maity_hub/visitor_language.py` `choose_language`
 **See:** rendering.md#english-is-always-loaded-the-readers-language-comes-as-its-own-script-chosen-by-one-rule-in-one-place — 7e1c4f02-6a3b-4d55-9b1e-2f0c8d7a41b6 — as of 2026-11-07
 **Revisit when:** the maintainer wants a visitor's choice kept across visits, the hub's public pages start reading a language cookie, or the dashboard takes the visitor's language from `GET /site/chrome` (which closes the gap below)
 
@@ -802,7 +802,7 @@ Without an account's `interface_language` the dashboard takes the landing page's
 then the browser's languages, then `en`. The landing page itself offers only the languages it has a
 page in, takes `?lang=` only as an exact offered tag where the dashboard reads the closest catalog
 (`de-AT` reads `de`), and falls back to its `default_language`, not to `en`
-(`render.choose_language`, `render.best_language`, §16.7). A choice made on a page (`M.i18n.choose`) holds
+(`visitor_language.choose_language`, `visitor_language.best_language`, §16.7). A choice made on a page (`M.i18n.choose`) holds
 for the page while it lives and writes `?lang=` into the address, also one that had none; the
 frame's and the landing page's links carry `?lang=` from page to page. Nothing goes into
 `localStorage`: the key an older version wrote, `maity.language`, is removed once when the
@@ -837,7 +837,7 @@ but the public pages set no language or tracking cookie (context/scope.md, hub/c
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-jh94ax9pphxs, the follow-up 323db387 named, and the gaps the reviews of #1463 found (2026-11-07); the lead's go on the plan and on the revised hook, with the redraw accepted and a short timeout required (Maity messages, 2026-11-07); `web/js/i18n.js`, `web/js/site-chrome.js`, `hub/src/maity_hub/render.py` `choose_language`
+**Source:** card tsk-jh94ax9pphxs, the follow-up 323db387 named, and the gaps the reviews of #1463 found (2026-11-07); the lead's go on the plan and on the revised hook, with the redraw accepted and a short timeout required (Maity messages, 2026-11-07); `web/js/i18n.js`, `web/js/site-chrome.js`, `hub/src/maity_hub/visitor_language.py` `choose_language`
 **See:** rendering.md#before-sign-in-the-dashboard-takes-the-landing-pages-order-for-the-language-and-keeps-nothing-in-the-browser — 323db387-6c53-4a63-86bd-13a464b114e7 — as of 2026-11-07
 **Revisit when:** `GET /site/chrome` stops choosing its language as the landing page does, the maintainer wants a visitor's choice kept across visits (that is a language cookie, 323db387), or the read's cost or delay shows on signed-out pages
 
