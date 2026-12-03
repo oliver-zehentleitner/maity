@@ -18,6 +18,8 @@ LOCALES = {
     "de": {"LANGUAGE": "de", "LANG": "de_DE.UTF-8", "LC_ALL": "de_DE.UTF-8"},
     "en": {"LANGUAGE": "en", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"},
 }
+# Laid over "en" for a run in the C locale, where bash reads a name beyond ASCII byte by byte.
+C_LOCALE = {"LANG": "C", "LC_ALL": "C"}
 
 
 def installed(name: str) -> bool:
@@ -632,7 +634,8 @@ class OverlapTest(unittest.TestCase):
             "".join(
                 f"{pr['number']} {pr['head']} {str('head_repo' in pr).lower()} {pr['name']}\n"
                 for pr in prs
-            )
+            ),
+            encoding="utf-8",
         )
         return str(path)
 
@@ -777,6 +780,80 @@ class OverlapTest(unittest.TestCase):
                 self.assertEqual(got.returncode, 2, got.stdout)
                 self.assertEqual(got.stdout, "")
                 self.assertRegex(got.stderr, "unexpected line|is listed twice")
+
+    def test_a_branch_name_beyond_ascii_reads_the_same_in_the_c_locale(self) -> None:
+        """tsk-enwdjj893ebj: Git for Windows' bash in the C locale refused the row of
+        `日本/ブランチ` by `[^[:space:][:cntrl:]]` (exit 2) and took `feat/café`. The name is now
+        tested only for the ASCII bytes it may not hold. In the C locale and in UTF-8, through gh
+        and through a saved list, a name beyond ASCII (`feat/Åà` holds the UTF-8 bytes 0x85 and
+        0xa0, which a class may count as a control and a space) is checked like any other, and
+        the branch's own row is still left out by such a name."""
+        prs = self.scenario()
+        seven = prs[0]
+        locales = (("C", C_LOCALE), ("C.UTF-8", {}))
+        for label, locale in locales:
+            for name in ("feat/café", "日本/ブランチ", "feat/Åà"):
+                row = {**seven, "name": name}
+                for path, args in (("gh", ()), ("file", ("--prs-file", self.list_file([row])))):
+                    with self.subTest(locale=label, name=name, path=path):
+                        got = self.run_check([row], "en", extra=locale, args=args)
+                        self.assertEqual(got.returncode, 1, got.stderr)
+                        self.assertEqual(got.stdout.splitlines(), ["#7 [a.txt]: CONFLICT in a.txt"])
+        own = "日本/ブランチ"
+        self.git("branch", own, "mine")
+        row = {**seven, "name": own}
+        for label, locale in locales:
+            for path, args in (("gh", ()), ("file", ("--prs-file", self.list_file([row])))):
+                with self.subTest(locale=label, own=own, path=path):
+                    got = self.run_check([row], "en", branch=own, extra=locale, args=args)
+                    self.assertEqual(got.returncode, 0, got.stderr)
+                    self.assertEqual(
+                        got.stdout.strip(), f"overlap: no open pull request changes a file of {own}"
+                    )
+
+    def test_a_space_or_control_byte_in_a_row_stops_the_check_in_every_locale(self) -> None:
+        """A space or an ASCII control byte in the branch name, and a row whose fields are not
+        joined by exactly one space each, stop the check with exit 2 in the C locale and in UTF-8;
+        the cases of the name through gh as well."""
+        prs = self.scenario()
+        seven = prs[0]
+        head = seven["head"]
+        names = {
+            "tab": "pr\t7",
+            "carriage return": "pr\r7",
+            "carriage return at the end": "pr-7\r",
+            "escape": "pr\x1b[2J",
+            "DEL": "pr\x7f7",
+            "start of heading": "\x01pr-7",
+            "unit separator": "pr-7\x1f",
+            "vertical tab": "pr\x0b7",
+            "form feed": "pr\x0c7",
+            "an extra field": "pr-7 extra",
+            "no branch": "",
+        }
+        rows = {
+            **{case: f"7 {head} false {name}" for case, name in names.items()},
+            "no branch field": f"7 {head} false",
+            "a doubled space": f"7  {head} false pr-7",
+            "a leading space": f" 7 {head} false pr-7",
+            "a trailing space": f"7 {head} false pr-7 ",
+            "a fork flag beyond ASCII": f"7 {head} falsé pr-7",
+        }
+        listing = self.tmp / "odd.txt"
+        for label, locale in (("C", C_LOCALE), ("C.UTF-8", {})):
+            for case, row in rows.items():
+                with self.subTest(locale=label, case=case, path="file"):
+                    listing.write_bytes(f"{row}\n".encode())
+                    got = self.run_check([], "en", extra=locale, args=("--prs-file", str(listing)))
+                    self.assertEqual(got.returncode, 2, got.stdout)
+                    self.assertEqual(got.stdout, "")
+                    self.assertIn("unexpected line in the list of open pull requests", got.stderr)
+            for case, name in names.items():
+                with self.subTest(locale=label, case=case, path="gh"):
+                    got = self.run_check([{**seven, "name": name}], "en", extra=locale)
+                    self.assertEqual(got.returncode, 2, got.stdout)
+                    self.assertEqual(got.stdout, "")
+                    self.assertIn("unexpected line in the list of open pull requests", got.stderr)
 
     def test_a_saved_list_of_another_repository_stops_the_check(self) -> None:
         """A head origin serves other than the file names (another clone's list, a push since):

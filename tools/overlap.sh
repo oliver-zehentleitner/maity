@@ -98,10 +98,17 @@ changed() {
 # assigned or declared fresh before it is read; this makes the start explicit.
 unset -v prs pr_count first listed_by snap tmp own base mine found conflicts merge_status \
   merge_files fetched ref theirs shared files already added number head fork name PAGE \
-  all specs numbers listed own_row
+  all specs numbers listed own_row NOT_IN_NAME
 USAGE="usage: tools/overlap.sh [--prs-file <file>] [<branch>]"
 # Where gh does not run, the way to the same check.
 NO_GH="where gh does not run, save what \`maity gh pr list\` prints to a file and pass --prs-file <file>"
+# The bytes a branch name in the list may not hold, each named: the ASCII space and every ASCII
+# control character (a NUL never reaches a bash variable; a saved list with one is refused below).
+# Named, not `[:space:]` or `[:cntrl:]`: which bytes beyond ASCII those classes take is the
+# platform's and the locale's to say. Git for Windows' bash in the C locale refused the row of
+# `日本/ブランチ` with them and took `feat/café`; glibc's bash takes both. A byte named here is the
+# same byte in every locale, and a byte beyond ASCII never equals one (tsk-enwdjj893ebj).
+NOT_IN_NAME=$'\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x20\x7f'
 prs_file=""
 prs_file_given=0
 branch=""
@@ -172,21 +179,30 @@ fi
 
 # Every line of `prs` (one a pull request: number, head, fork flag, branch) as the list writes
 # it, checked in bash: an answer of another shape (an error object instead of a list, a field
-# GitHub renamed, a file of something else, a carriage return or another control character a
-# line, which no git branch name holds) would otherwise read as fewer pull requests. Sets
-# `pr_count`.
+# GitHub renamed, a file of something else, a space, a carriage return or another control
+# character in a branch name, which no git branch name holds) would otherwise read as fewer pull
+# requests. Sets `pr_count`.
 check_prs() {
-  local line
+  local line number="" head="" fork="" name=""
   local -A seen=()
   pr_count=0
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    [[ $line =~ ^[0-9]+\ ([0-9a-f]{40}|[0-9a-f]{64})\ (true|false)\ [^[:space:][:cntrl:]]+$ ]] \
+    # The four fields split at spaces, and the line must be exactly them joined by one space each:
+    # no space before, after or doubled, no fifth field (it would end up in the name, which holds
+    # no space). number, head and fork are matched by regexes of ASCII alone; the name is only
+    # tested for the bytes it may not hold, so no class is asked about a byte beyond ASCII.
+    IFS=' ' read -r number head fork name <<<"$line" \
       || die "unexpected line in the list of open pull requests: $line"
+    if ! { [ "$line" = "$number $head $fork $name" ] && [[ $number =~ ^[0-9]+$ ]] \
+      && [[ $head =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] && [[ $fork =~ ^(true|false)$ ]] \
+      && [ -n "$name" ] && [[ $name != *["$NOT_IN_NAME"]* ]]; }; then
+      die "unexpected line in the list of open pull requests: $line"
+    fi
     # A pull request on two pages: one opened while the pages were read moved the others along.
-    [ -z "${seen[${line%% *}]+x}" ] \
-      || die "pull request ${line%% *} is listed twice; the list changed while it was read; run again"
-    seen[${line%% *}]=1
+    [ -z "${seen[$number]+x}" ] \
+      || die "pull request $number is listed twice; the list changed while it was read; run again"
+    seen[$number]=1
     pr_count=$((pr_count + 1))
   done <<<"$prs"
 }
