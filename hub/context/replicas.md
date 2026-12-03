@@ -106,7 +106,12 @@ design:
    nobody. The bounds while listening: what sends a notice wakes at once; what sends none (a
    membership in a project the bell did not watch when it opened, a credential revoked or a
    session ended on another replica) shows at most 20 s late; during an outage of the listener,
-   at most about 3 s after the drop is noticed and then 2 s. A held wait of a revoked
+   at most about 3 s after the drop is noticed and then 2 s. A held bell reads its opening
+   answer before its ring is registered: a change committed after that answer's snapshot whose
+   notice is delivered before the registration wakes nobody (one delivered after it wakes the
+   wait as usual); it therefore looks once right after registering, from the opening stamp
+   (card tsk-qwvz5t1ghkh1;
+   the event wait registers before its first read and has no such gap). A held wait of a revoked
    credential or an ended session delivers nothing meanwhile: every pass that could deliver
    checks them first, in the read's own transaction (`routes/events.read`'s `gone`, the bell's
    `_require_live`). The device-code waits and the runner's stream keep the 2 s. The flag is
