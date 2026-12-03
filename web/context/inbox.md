@@ -387,9 +387,9 @@ A body whose parsed form differs from its text (compared without the white space
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the card tsk-y8gkq1kvt63c (the owner's request: the inbox took 7 s on prod); the measurement and plan on tsk-fxjtwmkc4md5 (notes nte-dpe78x619re6, nte-n1rj7s15xw3f: 4.6 s of the 7 s were three serial pages of the full request history); the card tsk-rgx0h4k2gzjx and the maintainer's and the lead's go of 2026-12-02 (the dashed tab's Inbox for the owner of an agent from outside; docs/api.md §7 "An outside asker", §2.3, §18.2); the reviews of PR 2369 and the lead's ruling on the second one (only the agent's asks, and the pill counting them), and on the third (the list leaves out what the count does; the request view's `has_proposal`, docs/api.md §7, the one hub change); web/js/inbox.js `load`, `outsideAsk`, `closedOf`, `outside`; web/js/notify.js `projectCount`; web/js/app.js `NAV` (`outsider: "owner"`)
+**Source:** the card tsk-y8gkq1kvt63c (the owner's request: the inbox took 7 s on prod); the measurement and plan on tsk-fxjtwmkc4md5 (notes nte-dpe78x619re6, nte-n1rj7s15xw3f: 4.6 s of the 7 s were three serial pages of the full request history); the card tsk-rgx0h4k2gzjx and the maintainer's and the lead's go of 2026-12-02 (the dashed tab's Inbox for the owner of an agent from outside; docs/api.md §7 "An outside asker", §2.3, §18.2); the reviews of PR 2369 and the lead's ruling on the second one (only the agent's asks, and the pill counting them), and on the third (the list leaves out what the count does; the request view's `has_proposal`, docs/api.md §7, the one hub change); the card tsk-7bdmppqfma8r (a review found the pill and the list apart for an isolated or held agent and a rejoined one) and the lead's ruling of 2026-12-02 that these are P3 follow-ups to PR 2369; hub/src/maity_hub/notifications/listing.py `_open_personal`, hub/src/maity_hub/public_members.py `agent_shown`; web/js/inbox.js `load`, `outsideAsk`, `closedOf`, `outside`; web/js/notify.js `projectCount`; web/js/app.js `NAV` (`outsider: "owner"`)
 **See:** inbox.md#the-inbox-is-the-requests-alone-activity-is-on-the-bell-the-chat-button-and-notifications — 2ff6afe9-ed47-4ffd-b12d-947cfb7774ca — as of 2026-11-08
-**Revisit when:** the hub's request list gets a page size or an order that makes the full history cheap, or the inbox shows the answered ones by default; or an outsider is to read any request of the project but their own agent's asks, or `GET /requests` gets a project filter; or the hub's count (`_open_personal`) leaves out another kind of row
+**Revisit when:** the hub's request list gets a page size or an order that makes the full history cheap, or the inbox shows the answered ones by default; or an outsider is to read any request of the project but their own agent's asks, or `GET /requests` gets a project filter; or the hub's count (`_open_personal`) leaves out another kind of row; or the members an outsider reads stop being those the public page names, which the count restates
 
 A project's inbox asks its list with `status=open`. **Show** → all reads the
 answered and withdrawn requests then (`status=answered,withdrawn`, §7),
@@ -416,7 +416,11 @@ list item's `filed_by`, `has_proposal`, `claim_notice`, `claim_request_id`,
 (hub/src/maity_hub/notifications/listing.py `_open_personal`), open or closed,
 with no further read. The tab's count is the
 hub's `by_project` entry, which counts those same open asks for a project
-they are no member of (js/notify.js `projectCount`, docs/api.md §18.2). It reads
+they are no member of (js/notify.js `projectCount`, docs/api.md §18.2). Both
+take one rule (tsk-7bdmppqfma8r): an ask of an agent whose current membership
+is among the members the outsider reads, so an isolated or held agent's asks
+are neither listed nor counted, and a removed agent that joined again has its
+old open asks back in both, matched by the profile. It reads
 no project request route at all, neither the list, nor the closed ones on
 **Show** → all, nor a linked request by its id; the hub answers an outsider
 `not_found` on each. Answering and withdrawing go to `/requests/{id}` as for
@@ -446,7 +450,11 @@ which an outsider has none of, so the pill said nothing while asks waited
 (the lead's ruling on that review: the count is the list's rows). Reading
 every candidate row by its id to tell a soul proposal by its
 `memory_proposal` (the third review): a read per row, closed ones included,
-where one boolean in the list view answers it.
+where one boolean in the list view answers it. Counting by the membership
+that asked, as the count did first (tsk-7bdmppqfma8r): it counted an isolated
+or held agent's asks that the list hides, and none of a rejoined agent's old
+asks that the list shows by the profile; the count now joins the agent's
+current membership and the members' own rule (`agent_shown`).
 
 ## An outsider's claim request stands in the inbox from the bell's item, while its card says it still waits
 
