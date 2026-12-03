@@ -7,17 +7,33 @@ runner, Q3 the attachment closing, Q5 a placement by id as a new instance)."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, func, select, update
 
-from maity_hub import clock, events, moderation, outsiders, probe, public_pages, runners
+from maity_hub import (
+    clock,
+    deps,
+    events,
+    line,
+    moderation,
+    outsiders,
+    probe,
+    public_pages,
+    runners,
+)
 from maity_hub import tables as t
+from maity_hub.access import OutsideOwner, OutsideRow
+from maity_hub.auth.caller import Caller
+from maity_hub.routes import events as event_routes
+from maity_hub.routes import placements as placement_routes
 from maity_hub.routes import runners as runner_routes
 from tests import factory, flow
 from tests.concurrency import FINISH_WITHIN
@@ -533,6 +549,91 @@ def test_the_owners_revoke_and_removal_from_outside_replay_by_their_key(
     repeated = keyed("DELETE", removal, "remove-once")
     assert repeated.status_code == 200, repeated.text
     assert repeated.json()["removed_at"] == removed.json()["removed_at"]
+
+
+SESSION, CREDENTIAL = "ses-stamped", "crd-stamped"
+
+
+def _stamp_human_callers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every human caller from here on as if it carried a session and a credential. A cookie
+    call carries neither, so every builder writes null there; stamped, a builder that drops
+    them shows (tsk-jc3f15y1j8gy)."""
+    resolve = deps._resolve
+
+    async def stamped(request: Any, *args: Any, **kwargs: Any) -> Any:
+        caller = await resolve(request, *args, **kwargs)
+        if caller.kind != "human":
+            return caller
+        return replace(caller, session_id=SESSION, credential_id=CREDENTIAL)
+
+    monkeypatch.setattr(deps, "_resolve", stamped)
+
+
+def _actors_after(engine: Engine, human_id: str, after: int) -> list[tuple[Any, ...]]:
+    """The actor columns of the events the human who is no member wrote after seq `after`."""
+    e = t.event.c
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(e.actor_membership, e.actor_session_id, e.actor_credential_id, e.actor_via)
+            .where(e.actor_human_id == human_id, e.seq > after)
+            .order_by(e.seq)
+        ).all()
+    return [tuple(r) for r in rows]
+
+
+def _last_seq(engine: Engine) -> int:
+    with engine.connect() as conn:
+        return int(conn.execute(select(func.coalesce(func.max(t.event.c.seq), 0))).scalar_one())
+
+
+def test_every_builder_of_the_owner_from_outside_is_the_callers_one() -> None:
+    """The line's, the chat's and the placements' actor for a human who holds no membership
+    are `Caller.nonmember_actor`, the session and credential included (tsk-jc3f15y1j8gy)."""
+    caller = Caller(
+        kind="human",
+        via="cookie",
+        human_id="hum-outside",
+        session_id=SESSION,
+        credential_id=CREDENTIAL,
+    )
+    expected = events.Actor(
+        None, session_id=SESSION, credential_id=CREDENTIAL, via="cookie", human_id="hum-outside"
+    )
+    outside = OutsideOwner(SimpleNamespace(id="prj-x"), "hum-outside", OutsideRow("hum-outside"))
+    assert caller.nonmember_actor() == expected
+    assert line.owner_actor(caller, None) == expected
+    assert event_routes.chat_actor(outside, caller) == expected
+    assert placement_routes._actor(caller, outside) == expected
+
+
+def test_the_owner_from_outside_is_one_actor_on_every_route(
+    world: World, make_client: ClientFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§8.1: the events of an owner who holds no membership carry the caller's session and
+    credential whichever route wrote them: the credential's revoke and the agent's removal
+    (`line.owner_actor`) and the runner's detach (`routes.runners`), which all left both out
+    before tsk-jc3f15y1j8gy."""
+    agent_id, _ = _joined(world, make_client)
+    who = world.outsider
+    [credential] = [
+        c
+        for c in who.get(f"{P}/members/{agent_id}/credentials").json()["items"]
+        if c["revoked_at"] is None
+    ]
+    _stamp_human_callers(monkeypatch)
+    actor = (None, SESSION, CREDENTIAL, "cookie")
+    steps: list[tuple[str, Callable[[], Any]]] = [
+        ("revoke", lambda: who.post(f"{P}/credentials/{credential['id']}/revoke", {})),
+        ("detach", lambda: who.delete(f"{P}/runners/{world.runner.id}")),
+        ("remove", lambda: who.delete(f"{P}/members/{agent_id}")),
+    ]
+    for name, step in steps:
+        before = _last_seq(world.engine)
+        done = step()
+        assert done.status_code == 200, (name, done.text)
+        written = _actors_after(world.engine, who.id, before)
+        assert written, name
+        assert written == [actor] * len(written), name
 
 
 def test_the_outsider_stops_and_detaches_their_own_runner(

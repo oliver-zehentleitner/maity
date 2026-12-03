@@ -179,6 +179,19 @@ class Caller:
             runner_id=self.runner_id,
         )
 
+    def nonmember_actor(self) -> Actor:
+        """The caller as the actor of an event in a project it holds no membership in, such
+        as an agent's owner from outside (§8.1): `actor_human_id`, with the session and the
+        credential carried as `actor` carries them for a member, so the audit columns do not
+        depend on the route. The one builder for that actor (tsk-jc3f15y1j8gy)."""
+        return Actor(
+            membership_id=None,
+            session_id=self.session_id,
+            credential_id=self.credential_id,
+            via=self.via,
+            human_id=self.human_id,
+        )
+
     def actor(self, membership_id: int) -> Actor:
         return Actor(
             membership_id=membership_id,

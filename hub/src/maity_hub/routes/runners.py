@@ -938,12 +938,8 @@ def detach_runner(slug: str, runner_id: str, request: Request, caller: HumanCall
             mine = OutsideOwner(project, caller.principal_id, OutsideRow(caller.principal_id))
         if owner != caller.principal_id:
             mine.require("members:admin")
-        actor = (
-            caller.actor(mine.id)
-            if mine.id != -1
-            else events.Actor(membership_id=None, human_id=caller.human_id, via=caller.via)
-        )
-        row = detach(conn, mine.project.id, runner_id, caller.principal_id)
+        actor = caller.actor(mine.id) if mine.id != -1 else caller.nonmember_actor()
+        row = detach(conn, mine.project.id, runner_id, caller.principal_id, actor)
         if row is not None:  # its placements here close the uniform way (§15.5)
             placements.detached(conn, mine.project.id, runner_id, actor, caller.principal_id)
         if row is None:  # detached already: answered as it is

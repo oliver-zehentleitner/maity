@@ -498,9 +498,13 @@ def attach(conn: Connection, project_id: str, runner_id: str, by: str) -> tuple[
     return row, True
 
 
-def detach(conn: Connection, project_id: str, runner_id: str, by: str | None) -> Any:
+def detach(
+    conn: Connection, project_id: str, runner_id: str, by: str | None, actor: Actor | None = None
+) -> Any:
     """Detach under the project lock; returns the closed attachment, or None if there
-    was no active one. `by` None: the hub's own detach (§15.4), naming no actor."""
+    was no active one. `by` None: the hub's own detach (§15.4), naming no actor. `actor` is
+    the calling route's, with its session and credential; without it, `by` as `human_actor`
+    gives it."""
     events.lock_project(conn, project_id)
     existing = active_attachment(conn, project_id, runner_id)
     if existing is None:
@@ -510,7 +514,7 @@ def detach(conn: Connection, project_id: str, runner_id: str, by: str | None) ->
         .where(t.runner_attachment.c.id == existing.id)
         .values(detached_at=clock.now(), detached_by=by, active=None)
     )
-    _announce(conn, project_id, runner_id, existing.id, "runner_detached", by)
+    _announce(conn, project_id, runner_id, existing.id, "runner_detached", by, actor)
     return conn.execute(
         select(t.runner_attachment).where(t.runner_attachment.c.id == existing.id)
     ).one()
@@ -523,6 +527,7 @@ def _announce(
     attachment_id: str,
     kind: str,
     by: str | None,
+    actor: Actor | None = None,
 ) -> None:
     slug = namespace.name_of(conn, project_id)
     events.emit(
@@ -531,6 +536,6 @@ def _announce(
         kind,
         [audience(runner_id), "trust:owner"],
         {"runner_id": runner_id, "attachment_id": attachment_id, "project": slug},
-        actor=human_actor(conn, project_id, by),
+        actor=actor if actor is not None else human_actor(conn, project_id, by),
         subject=("runner", runner_id),
     )
