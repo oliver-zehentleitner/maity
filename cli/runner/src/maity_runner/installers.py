@@ -35,12 +35,25 @@ _TIMEOUT = 60
 _CHUNK = 1 << 20
 _META_LIMIT = 4 << 20  # manifests, signatures, release metadata
 _DOWNLOAD_LIMIT = 2 << 30  # no package is taken larger than this, whatever its vendor states
-_VERSION = re.compile(r"^\d+\.\d+\.\d+$")
+_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+", re.ASCII)  # fullmatch; no Unicode digits
 
 
 def _allowed(url: str, hosts: frozenset[str] | None) -> bool:
+    """https to a named host on the default port, with no user or password in the URL; and
+    with `hosts`, one of them."""
     parts = urllib.parse.urlsplit(url)
-    return parts.scheme == "https" and (hosts is None or parts.hostname in hosts)
+    try:
+        port = parts.port
+    except ValueError:  # a port that is no number
+        return False
+    return (
+        parts.scheme == "https"
+        and bool(parts.hostname)
+        and parts.username is None
+        and parts.password is None
+        and port in (None, 443)
+        and (hosts is None or parts.hostname in hosts)
+    )
 
 
 class _Redirects(urllib.request.HTTPRedirectHandler):
@@ -102,6 +115,9 @@ def _size(value: object) -> int:
 
 _TAR_MEMBERS = 4096  # Codex's package holds a handful of files, OpenCode's npm package fewer
 _UNPACKED_LIMIT = 2 << 30  # the declared sizes of all members of Codex's package together
+# What reading a damaged .tar.gz can raise: tarfile's own errors, EOFError for a gzip stream
+# cut short, zlib.error for a corrupt one, OSError (BadGzipFile among them).
+_ARCHIVE_ERRORS = (tarfile.TarError, EOFError, zlib.error, OSError)
 
 
 def _members(
@@ -363,7 +379,7 @@ class Codex:
                 for _ in _members(bundle, name, _TAR_MEMBERS, _UNPACKED_LIMIT):
                     pass  # read to the end within the bounds before anything is written
                 bundle.extractall(into / "codex", filter="data")
-        except (tarfile.TarError, OSError) as error:
+        except _ARCHIVE_ERRORS as error:  # a truncated gzip raises EOFError, not a TarError
             raise tools.InstallError("installer_failed", f"{name}: {error}") from error
         finally:
             archive.unlink(missing_ok=True)
@@ -505,7 +521,8 @@ class OpenCode:
         meta = _json_object(self.get(f"{NPM_REGISTRY}/{quoted}/{version}"), "npm metadata")
         if meta.get("name") != package or meta.get("version") != version:
             raise tools.InstallError("installer_failed", "npm metadata names another package")
-        if meta.get("deprecated") not in (None, False):
+        deprecated = meta.get("deprecated")  # absent, None or exactly False; 0 and "" refuse
+        if not (deprecated is None or deprecated is False):
             raise tools.InstallError("installer_failed", f"{package}@{version} is deprecated")
         if not isinstance(meta.get("dist"), dict):
             raise tools.InstallError("installer_failed", "npm metadata has no dist")
@@ -549,7 +566,8 @@ def _untar_one(archive: Path, member: str, into: Path, limit: int) -> None:
     file), at most `limit` bytes; refused when it is missing, named twice, or anything but a
     regular file (a link, a hard link, a directory, a device). The archive is read to its
     end first, member by member, within `_TAR_MEMBERS` members and `limit` declared bytes in
-    all. Nothing else is written."""
+    all. Nothing else is written, and a refusal removes `into` only when this call made it."""
+    created = False
     try:
         with tarfile.open(archive, "r:gz") as bundle:
             info: tarfile.TarInfo | None = None
@@ -571,17 +589,22 @@ def _untar_one(archive: Path, member: str, into: Path, limit: int) -> None:
             into.parent.mkdir(parents=True, exist_ok=True)
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
             written = 0
-            with source, os.fdopen(os.open(into, flags, 0o700), "wb") as out:
-                while chunk := source.read(_CHUNK):
-                    written += len(chunk)
-                    if written > limit:
-                        raise tools.InstallError("installer_failed", f"{member}: too large")
-                    out.write(chunk)
+            with source:
+                descriptor = os.open(into, flags, 0o700)  # fails on anything already there
+                created = True
+                with os.fdopen(descriptor, "wb") as out:
+                    while chunk := source.read(_CHUNK):
+                        written += len(chunk)
+                        if written > limit:
+                            raise tools.InstallError("installer_failed", f"{member}: too large")
+                        out.write(chunk)
     except tools.InstallError:
-        into.unlink(missing_ok=True)
+        if created:
+            into.unlink(missing_ok=True)
         raise
-    except (tarfile.TarError, EOFError, OSError, zlib.error) as error:
-        into.unlink(missing_ok=True)
+    except _ARCHIVE_ERRORS as error:
+        if created:
+            into.unlink(missing_ok=True)
         raise tools.InstallError("installer_failed", f"{archive.name}: {error}") from error
 
 

@@ -1279,9 +1279,9 @@ def _opencode(ctx: Context, env: dict[str, str]) -> Launch:
     if managed(ctx):  # the runner swaps versions (§15.16); the tool never updates itself
         # OpenCode 2's documentation names the setting `update: disable`; the legacy key
         # `autoupdate: false` and OPENCODE_DISABLE_AUTOUPDATE=true each resolved to it on a real
-        # 2.3.0 (a reviewer's run, with an empty configuration as the control that did not).
-        # The legacy key stays, as the verified form; 2.4.4 and the unattended updater itself
-        # are not verified (tsk-9hs09m3y4cm1).
+        # 2.3.0 (a reviewer's run, with an empty configuration as the control that did not), and
+        # `autoupdate: false` did on a real 2.4.0. The legacy key stays, as the verified form;
+        # 2.4.4 and the unattended updater itself are not verified (tsk-9hs09m3y4cm1).
         written["autoupdate"] = False
         env = {**env, "OPENCODE_DISABLE_AUTOUPDATE": "true"}
     path = _write(ctx, ctx.agent_dir / "opencode.json", written)

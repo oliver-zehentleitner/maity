@@ -198,6 +198,31 @@ def follow(handler: installers._Redirects, to: str) -> Any:
     return handler.redirect_request(request, None, 302, "Found", {}, to)
 
 
+@pytest.mark.parametrize(
+    "url, allowed",
+    [
+        ("https://registry.npmjs.org/x", True),
+        ("https://registry.npmjs.org:443/x", True),
+        ("https://registry.npmjs.org:8443/x", False),
+        ("https://registry.npmjs.org:abc/x", False),
+        ("https:///x", False),
+        ("https://user@registry.npmjs.org/x", False),
+        ("https://user:secret@registry.npmjs.org/x", False),
+        ("https://:secret@registry.npmjs.org/x", False),
+        ("http://registry.npmjs.org/x", False),
+    ],
+)
+def test_only_a_plain_https_host_on_the_default_port_is_allowed(url: str, allowed: bool) -> None:
+    """Also with no host list: no empty host, no user or password, port 443 or none."""
+    assert installers._allowed(url, None) is allowed
+    redirects = installers._Redirects(None)
+    if allowed:
+        follow(redirects, url)
+    else:
+        with pytest.raises(tools.InstallError, match="redirect refused"):
+            follow(redirects, url)
+
+
 def test_a_redirect_down_to_http_or_off_the_named_hosts_is_refused() -> None:
     anywhere = installers._Redirects(None)
     with pytest.raises(tools.InstallError, match="redirect refused"):
@@ -703,6 +728,10 @@ def test_opencode_refuses_a_tarball_url_other_than_the_registrys_own(
         ({"top_name": "@opencode-ai/cli-linux-x64"}, "another package"),
         ({"top_version": "2.4.3"}, "another package"),
         ({"top_deprecated": "use 2.4.5"}, "deprecated"),
+        ({"top_deprecated": True}, "deprecated"),
+        ({"top_deprecated": 0}, "deprecated"),  # == False, but not False
+        ({"top_deprecated": ""}, "deprecated"),
+        ({"top_deprecated": []}, "deprecated"),
         ({"top_dist": None}, "no dist"),
     ],
 )
@@ -713,6 +742,66 @@ def test_opencode_refuses_metadata_of_another_package_or_a_deprecated_one(
     archive = oc_package()
     with pytest.raises(tools.InstallError, match=why):
         plain(monkeypatch, archive, **change).install(V, tmp_path)
+
+
+@pytest.mark.parametrize("deprecated", [None, False])
+def test_opencode_takes_metadata_marked_not_deprecated(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch, deprecated: Any
+) -> None:
+    archive = oc_package()
+    found = plain(monkeypatch, archive, top_deprecated=deprecated).install(V, into)
+    assert found == into / "bin" / "opencode"
+
+
+@pytest.mark.parametrize("version", ["٢.٤.٤", "２.4.4", "2.٤.4"])
+def test_opencode_refuses_a_version_in_other_digits(version: str) -> None:
+    """Unicode digits are no version, though `\\d` would take them."""
+    with pytest.raises(tools.InstallError, match="not a version"):
+        installers.OpenCode(serve({})).install(version, Path("/nonexistent"))
+    answer = serve({installers.OPENCODE_LATEST: latest_answer(version)})
+    with pytest.raises(tools.InstallError, match="unexpected version"):
+        installers.OpenCode(answer).latest()
+
+
+def truncated(archive: bytes) -> bytes:
+    """A .tar.gz cut short, as a download that ended early but whose stated digest is of the
+    cut bytes would be."""
+    return archive[: len(archive) // 2]
+
+
+def test_a_truncated_codex_tarball_is_refused(
+    tmp_path: Path, linux_x64: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive = truncated(codex_tarball({**GOOD, "codex-path/big": bytes(range(256)) * 512}))
+    codex = codex_with(monkeypatch, archive, codex_release(archive))
+    with pytest.raises(tools.InstallError) as refused:
+        codex.install("0.169.0", tmp_path)
+    assert refused.value.reason == "installer_failed"
+    assert not (tmp_path / NAME).exists()
+
+
+def test_a_truncated_opencode_tarball_is_refused(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive = truncated(oc_tarball({
+        "package/bin/opencode": oc_binary(V),
+        "package/big": bytes(range(256)) * 512,
+    }))  # fmt: skip
+    with pytest.raises(tools.InstallError) as refused:
+        plain(monkeypatch, archive).install(V, into)
+    assert refused.value.reason == "installer_failed"
+    assert list(into.iterdir()) == []
+
+
+def test_untar_one_leaves_a_file_it_did_not_make(tmp_path: Path) -> None:
+    archive = tmp_path / "p.tgz"
+    archive.write_bytes(oc_package())
+    into = tmp_path / "bin" / "opencode"
+    into.parent.mkdir()
+    into.write_bytes(b"already here")
+    with pytest.raises(tools.InstallError):
+        installers._untar_one(archive, installers.OPENCODE_MEMBER, into, 1 << 20)
+    assert into.read_bytes() == b"already here"
 
 
 @pytest.mark.parametrize(
