@@ -856,9 +856,9 @@ class OverlapTest(unittest.TestCase):
         return got
 
     def test_a_read_error_after_a_valid_first_part_stops_the_check(self) -> None:
-        """Closing review of #2389 at f83555ee: bash's `read` reports a read error like the end
-        of the file, so a valid first row with the rest unread passed (#9 clean, exit 0) while #7,
-        unread, conflicts. `cat` reports it: exit 2, nothing on stdout."""
+        """Closing review of #2389 at f83555ee: a read error must not let a valid first row pass
+        (#9 clean, exit 0) while #7, unread, conflicts. `cat` reports it by its exit status:
+        exit 2, nothing on stdout."""
         prs = self.scenario()
         seven, nine = prs[0], prs[2]
         listing = self.list_file([nine, seven])
@@ -881,6 +881,94 @@ class OverlapTest(unittest.TestCase):
         self.assertEqual(Path(listing).read_text(), replaced, "the stub replaced the file")
         self.assertEqual(got.returncode, 0, got.stderr)
         self.assertEqual(got.stdout.splitlines(), ["#9 [a.txt]: clean"])
+
+    @staticmethod
+    def mem_fails() -> bool:
+        """Whether /proc/self/mem is a regular file whose first byte cannot be read (EIO)."""
+        mem = "/proc/self/mem"
+        if not os.path.isfile(mem):
+            return False
+        try:
+            with open(mem, "rb") as stream:
+                stream.read(1)
+        except OSError:
+            return True
+        return False
+
+    def test_a_file_that_fails_to_read_stops_the_check_whatever_the_environment(self) -> None:
+        """Google's second closing review of #2389: `--prs-file /proc/self/mem` is a regular file
+        that fails at its first byte. With `prs` unset, and with `prs` exported as a clean #9
+        while #7 conflicts on origin: exit 2 and nothing on stdout, never a crash's exit 1 or the
+        inherited list's exit 0."""
+        if not self.mem_fails():
+            self.skipTest("/proc/self/mem is not a regular file that fails to read here")
+        prs = self.scenario()
+        nine = prs[2]
+        for case, extra in {
+            "prs unset": {},
+            "prs exported": {"prs": f"9 {nine['head']} false pr-9"},
+        }.items():
+            with self.subTest(case=case):
+                got = self.run_check([], "en", extra=extra, args=("--prs-file", "/proc/self/mem"))
+                self.assertEqual(got.returncode, 2, got.stdout)
+                self.assertEqual(got.stdout, "")
+
+    def test_a_read_error_on_the_snapshot_stops_the_check(self) -> None:
+        """bash's `read` returns 1 on a read error as at the end, but leaves its variable
+        unassigned: the snapshot's read is checked for that. A `mktemp` that names
+        /proc/self/mem and a `cat` that copies nothing make the snapshot read fail: exit 2,
+        with `prs` unset (no unbound-variable crash, exit 1) and exported (no exit 0)."""
+        if not self.mem_fails():
+            self.skipTest("/proc/self/mem is not a regular file that fails to read here")
+        prs = self.scenario()
+        nine = prs[2]
+        listing = self.list_file([nine])
+        mktemp = self.bin / "mktemp"
+        mktemp.write_text("#!/usr/bin/env bash\necho /proc/self/mem\n")
+        mktemp.chmod(0o755)
+        self.stub_cat("exit 0")
+        for case, extra in {
+            "prs unset": {},
+            "prs exported": {"prs": f"9 {nine['head']} false pr-9"},
+        }.items():
+            with self.subTest(case=case):
+                got = self.run_check([], "en", extra=extra, args=("--prs-file", listing))
+                if "reading the list of open pull requests" in got.stderr:
+                    self.skipTest("/proc/self/mem cannot be opened for writing here")
+                self.assertEqual(got.returncode, 2, got.stdout)
+                self.assertIn(f"reading the private copy of {listing} failed", got.stderr)
+                self.assertEqual(got.stdout, "")
+
+    def test_no_working_variable_comes_from_the_environment(self) -> None:
+        """The caller's environment holds every working name with a harmful value: a list, a
+        snapshot path to a file of the caller's, `refs/heads` as the run's refs, counters and
+        arrays. The run is the clean one, and the caller's file and branches are left alone."""
+        prs = self.scenario()
+        seven, nine = prs[0], prs[2]
+        listing = self.list_file([seven, nine])
+        clean = self.run_check([], "en", args=("--prs-file", listing))
+        sentinel = self.tmp / "keep.txt"
+        sentinel.write_text("mine")
+        hostile = {
+            "prs": f"9 {nine['head']} false pr-9",
+            "snap": str(sentinel),
+            "tmp": "refs/heads",
+            "listed": "x",
+            "own_row": "7",
+            "numbers": "9",
+            "all": "9",
+            "specs": "x",
+            "found": "1",
+            "conflicts": "0",
+            "pr_count": "1",
+            "listed_by": "x",
+            "first": "x",
+        }
+        got = self.run_check([], "en", extra=hostile, args=("--prs-file", listing))
+        self.assertEqual((got.returncode, got.stdout), (clean.returncode, clean.stdout))
+        self.assertEqual(clean.returncode, 1, clean.stderr)
+        self.assertTrue(sentinel.exists())
+        self.assertIn("refs/heads/main", self.git("for-each-ref", "--format=%(refname)"))
 
     def test_a_pipe_as_the_saved_list_stops_the_check_unread(self) -> None:
         """A FIFO (or a device) could block the read forever or answer each open differently:

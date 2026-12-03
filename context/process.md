@@ -2476,7 +2476,7 @@ own parts change (open: whether the paths filter should name the script for them
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-kpbatay0r79a, from the jour fixe of 2026-11-07 (proposal t5.s1, adopted by the maintainer as req-pcxh3qdmser4); the REST list from card tsk-epkk0yd19wxs, reported by a cloud coder; the not-counting rule is the author's and the review of #1462 agreed with it; the shared origin parser from the clean-up card tsk-hq56zjtmx55j; the saved list for placed sessions from card tsk-9gky71wychvj, its shape (the agent saves `maity gh pr list` and passes `--prs-file`, no file write in maity) from the lead's approved plan on card tsk-m7vpf3b3zfss, 2026-12-02, the empty-file rule the author's, confirmed by the lead's ruling on the go request, 2026-12-03 (fail closed, the message naming the case it costs); verifying every listed head before leaving out the branch's own, the NUL refusal and the limits of a saved list from review A3176 of #2389, the snapshot read from the closing reviews of those fixes (a second open, then a read error read as the end) and the lead's ruling on it, 2026-12-03; `tools/overlap.sh`, `tools/lib/origin.sh`, `tools/test_overlap.py`, `CONTRIBUTING.md` ("The overlap check before a push")
+**Source:** card tsk-kpbatay0r79a, from the jour fixe of 2026-11-07 (proposal t5.s1, adopted by the maintainer as req-pcxh3qdmser4); the REST list from card tsk-epkk0yd19wxs, reported by a cloud coder; the not-counting rule is the author's and the review of #1462 agreed with it; the shared origin parser from the clean-up card tsk-hq56zjtmx55j; the saved list for placed sessions from card tsk-9gky71wychvj, its shape (the agent saves `maity gh pr list` and passes `--prs-file`, no file write in maity) from the lead's approved plan on card tsk-m7vpf3b3zfss, 2026-12-02, the empty-file rule the author's, confirmed by the lead's ruling on the go request, 2026-12-03 (fail closed, the message naming the case it costs); verifying every listed head before leaving out the branch's own, the NUL refusal and the limits of a saved list from review A3176 of #2389, the snapshot read from the closing reviews of those fixes (a second open, then a read error read as the end) and the lead's ruling on it, 2026-12-03; the unassigned variable after a read error and the cleared environment from Google's second closing review, 2026-12-03; `tools/overlap.sh`, `tools/lib/origin.sh`, `tools/test_overlap.py`, `CONTRIBUTING.md` ("The overlap check before a push")
 **Revisit when:** git's `merge-tree --write-tree` changes its exit codes, the team wants a branch to stop for conflicts it does not cause, GitHub's REST list of pull requests changes its fields or paging, or `maity gh pr list` changes its line, prints something on an empty success, or can be run from inside a placed session's sandbox (the script could then list for itself and the saved list, with its freshness limit, could go)
 **See:** process.md#the-shell-tools-read-origin-with-one-parser-on-prshs-strict-rules — aeb11112-e42f-4eec-b03a-60a1b41c83c4 — as of 2026-11-29
 **See:** https://github.com/oliver-zehentleitner/maity — 9f43804d-cfdc-4496-b07b-b01e65fc6410 — as of 2026-12-03
@@ -2616,12 +2616,19 @@ server, count as minor (the coordinator's scope for #1475).
 - The saved list is read in one snapshot: `cat` copies the file once into a private temporary file
   of the run (`mktemp`, removed on exit by the trap that also removes the run's refs), and only the
   snapshot is read and parsed after that, with bash's `read -d ''`, which stops at a NUL or takes
-  every byte to the end. Three closing reviews of #2389 shaped it, and the lead ruled the snapshot:
+  every byte to the end. The closing reviews of #2389 shaped it, and the lead ruled the snapshot:
   a first fix checked for a NUL in one open and parsed a second, so a file replaced in between was
-  parsed unchecked; the next read the file once with `read -d ''` alone, but bash reports a read
-  error like the end of the file, so a valid first part could pass with a conflicting rest unread,
-  exit 0. `cat` reports the read error by its exit status (exit 2). Only a regular file is read: a
-  pipe or a device could block the read forever or answer each open differently.
+  parsed unchecked; the next read the file once with `read -d ''` alone, which returns 1 on a read
+  error as at the end, so the error went unseen. `cat` reports a read error of the file by its exit
+  status (exit 2). bash's `read` drops what it read on a read error and leaves its variable
+  unassigned (shown with bash 5.2 by Google's second closing review), so `prs` is unset before the
+  snapshot's read and must be set after it, or the check stops with exit 2; an unset `prs` would
+  otherwise crash the run with exit 1, read as a conflict. Only a regular file is read: a pipe or a
+  device could block the read forever or answer each open differently.
+- Every working variable is cleared at the start (`unset -v`), and the arrays are declared fresh:
+  a `prs` exported by the caller was parsed as the list, exit 0 while a pull request conflicted
+  (the same review, with `--prs-file /proc/self/mem`), and a caller's `snap` or `tmp` would name
+  what the exit trap removes.
 
 **Rejected alternatives:**
 - `LC_ALL=C` for the whole script: it would also make git speak English and hide what the exit code
@@ -2651,8 +2658,8 @@ server, count as minor (the coordinator's scope for #1475).
   but a stale row sharing the branch's commit ended in 0 (above).
 - Calling a saved list as safe as gh's live read: it is a snapshot the agent took, and nothing in the
   file can show a pull request opened after it.
-- Reading the saved list with bash's `read -d ''` alone, without the snapshot: it cannot tell a read
-  error from the end of the file (above).
+- Reading the saved list with bash's `read -d ''` alone, without the snapshot: its status cannot
+  tell a read error from the end of the file (above).
 - `cat <file> | tr '\000' '\001'` into a variable, without a temporary file: it reports a read error
   through pipefail too, but changes the bytes it checks, so a `\001` in the file reads as a NUL; the
   lead chose the private snapshot.

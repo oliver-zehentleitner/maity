@@ -6,8 +6,10 @@
   for the same list the output is the same as through gh. Save it right
   before the run: a pull request opened since is not in it and not
   checked. The file is copied once into a private temporary file, removed
-  on exit, and only that copy is parsed; a read error, a file that is not
-  a regular file, or a NUL byte stops the check (exit 2). An empty file
+  on exit, and only that copy is parsed; a read error of the file or of
+  the copy, a file that is not a regular file, or a NUL byte stops the
+  check (exit 2). No working variable is taken from the caller's
+  environment. An empty file
   stops it too, since `maity gh pr list` prints nothing when it fails as
   well as when none is open; the message names both. Without gh and without
   the file, or when gh is refused, the check names that route

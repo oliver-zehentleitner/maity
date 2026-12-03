@@ -91,6 +91,13 @@ changed() {
 
 # `pick` keeps a set in an associative array; bash 3 (macOS's own) has none.
 [ "${BASH_VERSINFO[0]}" -ge 4 ] || die "needs bash 4 or newer"
+# Every working variable of this run starts here, never from the caller's environment: an
+# exported `prs` read as the list, a `snap` or `tmp` the exit trap removes, a `listed` that no
+# longer converts to an associative array (Google's second closing review of #2389). Each is
+# assigned or declared fresh before it is read; this makes the start explicit.
+unset -v prs pr_count first listed_by snap tmp own base mine found conflicts merge_status \
+  merge_files fetched ref theirs shared files already added number head fork name PAGE \
+  all specs numbers listed own_row
 USAGE="usage: tools/overlap.sh [--prs-file <file>] [<branch>]"
 # Where gh does not run, the way to the same check.
 NO_GH="where gh does not run, save what \`maity gh pr list\` prints to a file and pass --prs-file <file>"
@@ -204,24 +211,27 @@ if [ -n "$prs_file" ]; then
   # differently. Anything else stops the check.
   [ -f "$prs_file" ] && [ -r "$prs_file" ] || die "cannot read the list of open pull requests $prs_file"
   # One snapshot: `cat` copies the file once into a private file of this run, and its exit status
-  # reports a read error (exit 2), which bash's own `read` reports like the end of the file, so a
-  # valid first part of a list could pass with the rest unread. Everything after reads the
-  # snapshot alone, never the file again: a file replaced in the meantime changes nothing (reviews
-  # of #2389). The snapshot is removed on exit with the run's refs (`cleanup`).
+  # reports a read error (exit 2) before any row is read. Everything after reads the snapshot
+  # alone, never the file again: a file replaced in the meantime changes nothing (reviews of
+  # #2389). The snapshot is removed on exit with the run's refs (`cleanup`).
   snap=$(mktemp) || die "cannot make a private copy of $prs_file"
   cat -- "$prs_file" >"$snap" || die "reading the list of open pull requests $prs_file failed"
   # The snapshot in one read: `read -d ''` stops at a NUL (status 0; `$(<file)` would drop it with
   # a warning, so `fal\0se` read as `false`) or at the end (status 1, `prs` holding every byte,
-  # newlines included). Returning 0 and 3 for those leaves status 1 to the redirection alone: the
-  # snapshot did not open. The snapshot is this run's own file, just written in full.
+  # newlines included, and assigned even when empty). On a read error it also returns 1, but
+  # drops what it read and leaves `prs` unassigned: so `prs` is unset first and must be set after
+  # (4). Returning 0, 3 and 4 leaves status 1 to the redirection alone: the snapshot did not open.
   load_list() {
+    unset -v prs
     IFS= read -r -d '' prs && return 3
+    [ "${prs+x}" = x ] || return 4
     return 0
   }
   load_list <"$snap"
   case $? in
     0) ;;
     3) die "$prs_file holds a NUL byte; it is not a list \`maity gh pr list\` printed" ;;
+    4) die "reading the private copy of $prs_file failed" ;;
     *) die "cannot read the private copy of $prs_file" ;;
   esac
   [ -n "${prs//[[:space:]]/}" ] \
