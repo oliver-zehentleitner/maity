@@ -176,26 +176,50 @@ def test_a_read_mark_between_the_opening_answer_and_the_hold_answers_at_once(
     derives: list[int],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A mark that commits after the opening answer's snapshot and before the wait's ring is
-    registered rings nobody (`wakeups.rung` finds no waiter). The wait still answers at once,
-    not at the safety re-check or its deadline: its first pause ends at once and looks from the
-    opening stamp (main CI on caf79e0c, tsk-pekzwky49pa8). On PostgreSQL only: elsewhere the
-    held bell polls, and `held_projects`, read in exactly that gap, is not called."""
+    """A mark that commits after the opening answer's snapshot and whose ring is delivered
+    before the wait's ring is registered wakes nobody (`wakeups.rung` finds no waiter). The
+    wait still answers at once, not at the safety re-check or its deadline: its first pause
+    ends at once and looks from the opening stamp (main CI on caf79e0c, tsk-pekzwky49pa8).
+
+    The gap is held open until the listener has delivered the mark's ring: a ring delivered
+    only after the registration would wake the wait by itself and pass without the fix. On
+    PostgreSQL only: elsewhere the held bell polls, and `held_projects`, read in exactly that
+    gap, is not called."""
     if not _shared(owner):
         pytest.skip("the ring and its registration are PostgreSQL's")
     from maity_hub.routes import notifications as route
 
+    until = time.monotonic() + 10  # the app's listener has `LISTEN` in effect
+    while not wakeups._listening.is_set() and time.monotonic() < until:
+        time.sleep(0.02)
+    assert wakeups._listening.is_set(), "the app's listener never listened"
     one = flow.agent(make_client, owner)
     one.post(f"{PROJECT}/conversations/{one.id}/messages", {"body": "older"})
     head = bell(owner, limit=0)
     seen = head["next_after"]
     assert head["counts"]["chat"] == 1
+    digest = wakeups._digest("bell", owner.id)
+    armed, delivered = threading.Event(), threading.Event()
+    unheard: list[bool] = []  # per delivery of the human's ring: whether no waiter was there
+    real_rung = wakeups.rung
+
+    def watched(payload: str) -> None:
+        if payload == digest and armed.is_set():  # a ring from the mark on, not from the setup
+            with wakeups._held_lock:
+                unheard.append(digest not in wakeups._rings)
+            delivered.set()
+        real_rung(payload)
+
+    monkeypatch.setattr(wakeups, "rung", watched)
     marked: list[float] = []
     real = route.held_projects
 
     def marking_in_the_gap(engine: Engine, human_id: str) -> Any:
         if not marked:  # the held call's own read, after its opening snapshot
+            armed.set()
             assert owner.post("/me/notifications/read", {"up_to": seen}).status_code == 200
+            # The registration comes only after the listener has delivered the ring.
+            assert delivered.wait(10), "the mark's ring was never delivered"
             marked.append(time.monotonic())
         return real(engine, human_id)
 
@@ -203,9 +227,10 @@ def test_a_read_mark_between_the_opening_answer_and_the_hold_answers_at_once(
     answer = bell(owner, after=bell(owner, limit=0)["next_after"], wait=8)
     answered = time.monotonic()
     assert marked, "the held call read no projects"
+    assert unheard[:1] == [True], unheard  # delivered while no waiter was registered
     assert answer["items"] == [] and answer["counts"]["chat"] == 0, answer
-    # Without the look after the hold: the 2 s fallback, or with a listener the 20 s safety
-    # re-check cut at the 8 s deadline.
+    # Without the look after the hold the lost ring wakes nothing: the 20 s safety re-check
+    # (the listener listens), cut at the 8 s deadline.
     assert answered - marked[0] < 1.5, answered - marked[0]
 
 
