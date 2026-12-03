@@ -38,11 +38,7 @@ def _fresh() -> Iterator[None]:
     for limiter in (
         joins.EXCHANGE_BY_ADDRESS,
         invitations.PER_PROJECT,
-        registration_routes.BY_SOURCE,
-        registration_routes.BY_PAIR_SHORT,
-        registration_routes.BY_PAIR_DAY,
-        registration_routes.BY_ADDRESS_HOUR,
-        registration_routes.BY_ADDRESS_DAY,
+        *vars(registration_routes.LIMITS).values(),
     ):
         limiter.reset()
     registration.BREAKER._at.clear()

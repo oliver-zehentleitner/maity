@@ -316,15 +316,24 @@ window.Maity = window.Maity || {};
     // An agent of another owner than a side in the chat waits for its owner's yes (§9.6, "Waiting"):
     // `waiting_for` names the human of each side it waits for, [] or missing once admitted.
     const waitsFor = (p) => (p.kind === "agent" && Array.isArray(p.waiting_for) ? p.waiting_for : []);
+    const agentWaiting = (p) => M.tn("group.people.agent_waiting", { member: M.dom.memberRef(ctx, p.member_id),
+      sides: listed(waitsFor(p).map((id) => M.dom.memberRef(ctx, id))) });
     const people = () => h("p", { class: "muted group-people-line" }, M.tn("group.people.in", {
       people: listed(view.participants.map((p) => (p.kind !== "agent" ? M.dom.memberRef(ctx, p.member_id)
-        : waitsFor(p).length ? M.tn("group.people.agent_waiting", { member: M.dom.memberRef(ctx, p.member_id),
-          sides: listed(waitsFor(p).map((id) => M.dom.memberRef(ctx, id))) })
+        : waitsFor(p).length ? agentWaiting(p)
           : M.tn("group.people.agent", { member: M.dom.memberRef(ctx, p.member_id) })))) }));
-    // One's own waiting agents: the yes is one's own, in the inbox (§9.6, "The request").
+    // A phone hides the In it: line (tsk-fnch2yxp2kk1), so there the waiting agents alone stand in a
+    // warning of their own; the stylesheet shows it at phone width only (tsk-v8z45qae5627).
+    const waitingOnly = () => {
+      const waiting = view.participants.filter((p) => waitsFor(p).length);
+      return waiting.length ? h("p", { class: "flag group-waiting-only", role: "note" }, M.tn("group.people.waiting_only", {
+        agents: listed(waiting.map(agentWaiting)) })) : null;
+    };
+    // One's own waiting agents: the yes is one's own, in the inbox (§9.6, "The request"). A warning, not a
+    // hint: until the yes they read nothing of the chat (the maintainer, tsk-v8z45qae5627).
     const ownWaiting = () => {
       const mine = view.participants.filter((p) => p.owner_id === ctx.me.id && waitsFor(p).length);
-      return mine.length ? h("p", { class: "hint group-waiting", role: "note" }, M.tn("group.people.your_waiting", {
+      return mine.length ? h("p", { class: "flag group-waiting", role: "note" }, M.tn("group.people.your_waiting", {
         agents: listed(mine.map((p) => M.dom.memberRef(ctx, p.member_id))),
         inbox: h("a", { href: "/all" }, M.t("group.people.your_waiting_inbox")) })) : null;
     };
@@ -486,7 +495,7 @@ window.Maity = window.Maity || {};
       const had = document.activeElement && head.contains(document.activeElement) ? document.activeElement.id : null;
       heading.textContent = titleOf();
       pane.setAttribute("aria-label", M.t("group.pane", { title: titleOf() }));
-      append(clear(head), people(), ownWaiting(), observers(), manage());
+      append(clear(head), people(), waitingOnly(), ownWaiting(), observers(), manage());
       const again = had && Array.from(head.querySelectorAll("input, select, button")).find((e) => e.id === had);
       if (again) again.focus();
       hintMention();

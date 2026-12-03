@@ -16,6 +16,7 @@ from sqlalchemy import Engine, insert, select
 
 from maity_hub import clock, registration, registration_mail
 from maity_hub import tables as t
+from maity_hub.auth import passwords
 from maity_hub.config import ConfigError, Settings
 from maity_hub.mail import address as addresses
 from maity_hub.routes import registration as routes
@@ -59,13 +60,7 @@ def _capture(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _fresh() -> Iterator[None]:
-    for limiter in (
-        routes.BY_SOURCE,
-        routes.BY_PAIR_SHORT,
-        routes.BY_PAIR_DAY,
-        routes.BY_ADDRESS_HOUR,
-        routes.BY_ADDRESS_DAY,
-    ):
+    for limiter in vars(routes.LIMITS).values():
         limiter.reset()
     registration.BREAKER._at.clear()
     registration.BREAKER._open_until = 0.0
@@ -425,7 +420,7 @@ def test_a_new_request_voids_the_same_sources_earlier_one_and_five_is_the_cap(
         other = make_client(
             peer=f"198.51.100.{n + 1}", mail=settings.mail, registration=settings.registration
         )
-        routes.BY_ADDRESS_HOUR.reset()  # each in an hour of its own: the address's hour aside
+        routes.LIMITS.recipient_hour.reset()  # each in an hour of its own: the address's aside
         assert register(other).status_code == 202
     live = [r for r in pending(migrated) if r.voided_at is None]
     assert len(live) == registration.PENDING_PER_ADDRESS
@@ -451,16 +446,7 @@ def test_the_registration_s_counts_keep_the_address_only_as_its_keyed_fingerprin
     make_client: ClientFactory, migrated: Engine
 ) -> None:
     client = open_hub(make_client, migrated)
-    counted = (
-        routes.BY_PAIR_SHORT,
-        routes.BY_PAIR_DAY,
-        routes.BY_ADDRESS_HOUR,
-        routes.BY_ADDRESS_DAY,
-        routes.BY_ADDRESS_HOUR_NETWORKS,
-        routes.BY_ADDRESS_DAY_NETWORKS,
-        routes.BY_ADDRESS_MAILS_HOUR,
-        routes.BY_ADDRESS_MAILS_DAY,
-    )
+    counted = (routes.LIMITS.pair_quarter, routes.LIMITS.pair_day, *routes.LIMITS.recipient())
     for limiter in counted:
         limiter.reset()
     assert register(client, "  ADA@example.com  ").status_code == 202
@@ -508,11 +494,36 @@ def test_the_per_source_limit_answers_429_and_the_pair_limit_stays_silent(
     for n in range(10):
         assert register(client, f"p{n}@example.com").status_code == 202
     assert register(client, "p10@example.com").status_code == 429
-    routes.BY_SOURCE.reset()  # the source's hour is over
+    routes.LIMITS.by_source.reset()  # the source's hour is over
     SENT.clear()
     for _ in range(4):
         assert register(client, "same@example.com").status_code == 202
     assert len(SENT) == 3  # the fourth within 15 minutes sends nothing
+
+
+def test_a_source_over_its_limit_costs_no_password_hash(
+    make_client: ClientFactory, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§2.7.1 step 2, §2.7.3: the source's limit (`LIMITS.take_source`) is counted before the
+    scrypt, so a refused source spends no hash, and an accepted request spends exactly one."""
+    client = open_hub(make_client, migrated)
+    settings = client.app.state.settings
+    hashed: list[str] = []
+    real = passwords.hash_password
+
+    def counting(password: str) -> str:
+        hashed.append(password)
+        return real(password)
+
+    monkeypatch.setattr(passwords, "hash_password", counting)
+    for n in range(10):
+        assert register(client, f"h{n}@example.com").status_code == 202
+    assert len(hashed) == 10
+    assert register(client, "h10@example.com").status_code == 429
+    assert len(hashed) == 10  # the refusal came before the hash
+    fresh = make_client(peer="203.0.113.9", mail=settings.mail, registration=settings.registration)
+    assert register(fresh, "h11@example.com").status_code == 202
+    assert len(hashed) == 11  # a fresh source: one hash
 
 
 def test_the_breaker_stops_every_request_for_a_minute(

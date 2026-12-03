@@ -31398,7 +31398,8 @@ rules that make a position safe to resume from:
   agent joins the project again (tsk-7bdmppqfma8r). The sum of
   the entries' `inbox`, plus the open personal requests with `project:
   null` (the owner's digest of away instances §5.3, a preference proposal §19.4, an
-  organisation's invitation §6.26, an instance admin's report request §16.8), the other
+  organisation's invitation §6.26, an instance admin's report request §16.8, a request to chat
+  with one's agents §9.6), the other
   open personal requests of a project the human is no member of (an
   agent's outage §15.7, an unconfirmed Keep the Why commitment §6.23, an
   invitation to it §3.4), which count in no entry, and the open `registration_pending`,

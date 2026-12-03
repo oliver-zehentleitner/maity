@@ -14,7 +14,7 @@ from sqlalchemy import Engine, select, update
 
 from maity_hub import clock, moderation
 from maity_hub import tables as t
-from maity_hub.auth import email_links
+from maity_hub.auth import email_links, single_use
 from maity_hub.config import Settings
 from maity_hub.mail import address as addresses
 from maity_hub.notifications.address import claim_verified
@@ -332,7 +332,7 @@ def test_many_sources_get_an_address_few_sign_in_mails_and_every_answer_alike(
         sent = conn.execute(
             select(t.mail_outbox.c.id).where(t.mail_outbox.c.kind == "sign_in")
         ).all()
-    assert len(sent) == email_links.RECIPIENT_PER_HOUR
+    assert len(sent) == single_use.RECIPIENT_PER_HOUR
 
 
 def test_the_link_s_counts_keep_the_address_only_as_its_keyed_fingerprint(

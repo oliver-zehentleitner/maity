@@ -18,6 +18,8 @@ LOCALES = {
     "de": {"LANGUAGE": "de", "LANG": "de_DE.UTF-8", "LC_ALL": "de_DE.UTF-8"},
     "en": {"LANGUAGE": "en", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"},
 }
+# Laid over "en" for a run in the C locale, where bash reads a name beyond ASCII byte by byte.
+C_LOCALE = {"LANG": "C", "LC_ALL": "C"}
 
 
 def installed(name: str) -> bool:
@@ -27,6 +29,28 @@ def installed(name: str) -> bool:
         ["bash", "-c", "true"], env={**os.environ, **LOCALES[name]}, capture_output=True, text=True
     )
     return "setlocale" not in probe.stderr
+
+
+# UTF-8 locales whose collation may widen a bracket range such as `[0-9]` beyond ASCII in bash.
+RANGE_LOCALES = ("de_DE.UTF-8", "en_US.UTF-8", "de_AT.UTF-8")
+
+
+def range_widening_locales() -> list[str]:
+    """The installed locales of RANGE_LOCALES in which bash's `[0-9]` takes an Arabic-Indic
+    digit: those where a range check would let a byte beyond ASCII through."""
+    found = []
+    for name in RANGE_LOCALES:
+        probe = subprocess.run(
+            ["bash", "-c", '[[ $1 =~ ^[0-9]$ ]]', "probe", "١"],
+            env={**os.environ, "LANG": name, "LC_ALL": name},
+            capture_output=True,
+            text=True,
+        )
+        if "setlocale" not in probe.stderr and probe.returncode == 0:
+            found.append(name)
+    return found
+
+
 # A stand-in for gh: `gh api` of origin's repository, answering GitHub's REST list of open pull
 # requests from prs.json next to it, 100 to a page, every page with --paginate, the first alone
 # without; `head_repo` is the pull request's head repository (default origin's, None for a deleted
@@ -193,6 +217,7 @@ class OverlapTest(unittest.TestCase):
         branch: str = "mine",
         extra: dict[str, str] | None = None,
         args: tuple[str, ...] = (),
+        timeout: float | None = None,
     ):
         if not installed(locale):
             self.skipTest(f"locale {LOCALES[locale]['LC_ALL']} is not installed")
@@ -205,6 +230,7 @@ class OverlapTest(unittest.TestCase):
             env={**self.env, **LOCALES[locale], **(extra or {})},
             capture_output=True,
             text=True,
+            timeout=timeout,
         )
 
     def scenario(self) -> list[dict[str, object]]:
@@ -630,7 +656,8 @@ class OverlapTest(unittest.TestCase):
             "".join(
                 f"{pr['number']} {pr['head']} {str('head_repo' in pr).lower()} {pr['name']}\n"
                 for pr in prs
-            )
+            ),
+            encoding="utf-8",
         )
         return str(path)
 
@@ -776,6 +803,111 @@ class OverlapTest(unittest.TestCase):
                 self.assertEqual(got.stdout, "")
                 self.assertRegex(got.stderr, "unexpected line|is listed twice")
 
+    def test_a_branch_name_beyond_ascii_reads_the_same_in_the_c_locale(self) -> None:
+        """tsk-enwdjj893ebj: Git for Windows' bash in the C locale refused the row of
+        `日本/ブランチ` by `[^[:space:][:cntrl:]]` (exit 2) and took `feat/café`. The name is now
+        tested only for the ASCII bytes it may not hold. In the C locale and in UTF-8, through gh
+        and through a saved list, a name beyond ASCII (`feat/Åà` holds the UTF-8 bytes 0x85 and
+        0xa0, which a class may count as a control and a space) is checked like any other, and
+        the branch's own row is still left out by such a name."""
+        prs = self.scenario()
+        seven = prs[0]
+        locales = (("C", C_LOCALE), ("C.UTF-8", {}))
+        for label, locale in locales:
+            for name in ("feat/café", "日本/ブランチ", "feat/Åà"):
+                row = {**seven, "name": name}
+                for path, args in (("gh", ()), ("file", ("--prs-file", self.list_file([row])))):
+                    with self.subTest(locale=label, name=name, path=path):
+                        got = self.run_check([row], "en", extra=locale, args=args)
+                        self.assertEqual(got.returncode, 1, got.stderr)
+                        self.assertEqual(got.stdout.splitlines(), ["#7 [a.txt]: CONFLICT in a.txt"])
+        own = "日本/ブランチ"
+        self.git("branch", own, "mine")
+        row = {**seven, "name": own}
+        for label, locale in locales:
+            for path, args in (("gh", ()), ("file", ("--prs-file", self.list_file([row])))):
+                with self.subTest(locale=label, own=own, path=path):
+                    got = self.run_check([row], "en", branch=own, extra=locale, args=args)
+                    self.assertEqual(got.returncode, 0, got.stderr)
+                    self.assertEqual(
+                        got.stdout.strip(), f"overlap: no open pull request changes a file of {own}"
+                    )
+
+    def test_a_space_or_control_byte_in_a_row_stops_the_check_in_every_locale(self) -> None:
+        """A space or an ASCII control byte in the branch name, and a row whose fields are not
+        joined by exactly one space each, stop the check with exit 2 in the C locale and in UTF-8;
+        the cases of the name through gh as well."""
+        prs = self.scenario()
+        seven = prs[0]
+        head = seven["head"]
+        names = {
+            "tab": "pr\t7",
+            "carriage return": "pr\r7",
+            "carriage return at the end": "pr-7\r",
+            "escape": "pr\x1b[2J",
+            "DEL": "pr\x7f7",
+            "start of heading": "\x01pr-7",
+            "unit separator": "pr-7\x1f",
+            "vertical tab": "pr\x0b7",
+            "form feed": "pr\x0c7",
+            "an extra field": "pr-7 extra",
+            "no branch": "",
+        }
+        rows = {
+            **{case: f"7 {head} false {name}" for case, name in names.items()},
+            "no branch field": f"7 {head} false",
+            "a doubled space": f"7  {head} false pr-7",
+            "a leading space": f" 7 {head} false pr-7",
+            "a trailing space": f"7 {head} false pr-7 ",
+            "a fork flag beyond ASCII": f"7 {head} falsé pr-7",
+        }
+        listing = self.tmp / "odd.txt"
+        for label, locale in (("C", C_LOCALE), ("C.UTF-8", {})):
+            for case, row in rows.items():
+                with self.subTest(locale=label, case=case, path="file"):
+                    listing.write_bytes(f"{row}\n".encode())
+                    got = self.run_check([], "en", extra=locale, args=("--prs-file", str(listing)))
+                    self.assertEqual(got.returncode, 2, got.stdout)
+                    self.assertEqual(got.stdout, "")
+                    self.assertIn("unexpected line in the list of open pull requests", got.stderr)
+            for case, name in names.items():
+                with self.subTest(locale=label, case=case, path="gh"):
+                    got = self.run_check([{**seven, "name": name}], "en", extra=locale)
+                    self.assertEqual(got.returncode, 2, got.stdout)
+                    self.assertEqual(got.stdout, "")
+                    self.assertIn("unexpected line in the list of open pull requests", got.stderr)
+
+    def test_a_number_or_commit_beyond_ascii_stops_the_check_in_every_locale(self) -> None:
+        """tsk-enwdjj893ebj, review A3202: bash in a German or US English UTF-8 locale took an
+        Arabic-Indic digit for `[0-9]` and accented letters for `[0-9a-f]`. The number and the
+        commit are now matched by lists of ASCII characters, so a saved line with `١` as its
+        number or forty `é` as its commit stops the check with exit 2 in C, in C.UTF-8 and in a
+        locale whose ranges take them."""
+        head = self.scenario()[0]["head"]
+        rows = {
+            "an Arabic-Indic digit as the number": f"١ {head} false pr-7",
+            "an Arabic-Indic digit after an ASCII one": f"7١ {head} false pr-7",
+            "forty accented letters as the commit": f"7 {'é' * 40} false pr-7",
+            "sixty-four accented letters as the commit": f"7 {'é' * 64} false pr-7",
+        }
+        locales = [("C", C_LOCALE), ("C.UTF-8", {})]
+        widening = range_widening_locales()
+        locales += [(name, {"LANG": name, "LC_ALL": name}) for name in widening]
+        listing = self.tmp / "beyond-ascii.txt"
+        for label, locale in locales:
+            for case, row in rows.items():
+                with self.subTest(locale=label, case=case):
+                    listing.write_bytes(f"{row}\n".encode())
+                    got = self.run_check([], "en", extra=locale, args=("--prs-file", str(listing)))
+                    self.assertEqual(got.returncode, 2, got.stdout)
+                    self.assertEqual(got.stdout, "")
+                    self.assertIn("unexpected line in the list of open pull requests", got.stderr)
+        if not widening:
+            self.skipTest(
+                f"none of {', '.join(RANGE_LOCALES)} is installed with ranges beyond ASCII; "
+                "C and C.UTF-8 were checked"
+            )
+
     def test_a_saved_list_of_another_repository_stops_the_check(self) -> None:
         """A head origin serves other than the file names (another clone's list, a push since):
         exit 2, the message naming the file."""
@@ -838,12 +970,13 @@ class OverlapTest(unittest.TestCase):
                 self.assertEqual(got.returncode, 2, got.stdout)
                 self.assertIn("usage: tools/overlap.sh [--prs-file <file>] [<branch>]", got.stderr)
 
-    def stub_cat(self, body: str) -> None:
-        """A `cat` first on the PATH for the script (by name, as it calls it), running `body`
-        with $REAL the real cat and $SRC the file asked for; nothing else the script runs uses
-        cat."""
-        real = shutil.which("cat")
-        stub = self.bin / "cat"
+    def stub_copy(self, body: str) -> None:
+        """A `python3` first on the PATH for the script (by name, as it calls it to copy the
+        saved list with tools/lib/read_once.py), running `body` with $REAL the real python3 and
+        $SRC the file asked for; nothing else the script runs on the --prs-file path uses
+        python3. `"$REAL" "$@"` runs the real copy."""
+        real = shutil.which("python3")
+        stub = self.bin / "python3"
         stub.write_text(f'#!/usr/bin/env bash\nREAL={real}\nSRC="${{@: -1}}"\n{body}\n')
         stub.chmod(0o755)
 
@@ -857,26 +990,26 @@ class OverlapTest(unittest.TestCase):
 
     def test_a_read_error_after_a_valid_first_part_stops_the_check(self) -> None:
         """Closing review of #2389 at f83555ee: a read error must not let a valid first row pass
-        (#9 clean, exit 0) while #7, unread, conflicts. `cat` reports it by its exit status:
-        exit 2, nothing on stdout."""
+        (#9 clean, exit 0) while #7, unread, conflicts. The copy reports it by its exit status
+        (read_once.py's 5, after copying the first row): exit 2, nothing on stdout."""
         prs = self.scenario()
         seven, nine = prs[0], prs[2]
         listing = self.list_file([nine, seven])
         first_row = Path(listing).read_text().splitlines()[0]
-        self.stub_cat(f"printf '%s\\n' '{first_row}'\necho 'cat: read error' >&2\nexit 1")
+        self.stub_copy(f"printf '%s\\n' '{first_row}'\necho 'read error' >&2\nexit 5")
         got = self.run_with_private_tmp(("--prs-file", listing))
         self.assertEqual(got.returncode, 2, got.stdout)
         self.assertIn(f"reading the list of open pull requests {listing} failed", got.stderr)
         self.assertEqual(got.stdout, "")
 
     def test_the_check_parses_its_snapshot_never_the_file_again(self) -> None:
-        """The list is copied once and only the copy is read: a `cat` that copies #9 (clean) and
-        then replaces the file with #7 (a conflict) still gives #9's answer, exit 0."""
+        """The list is copied once and only the copy is read: a copy of #9 (clean), the real one,
+        after which the file is replaced with #7 (a conflict), still gives #9's answer, exit 0."""
         prs = self.scenario()
         seven, nine = prs[0], prs[2]
         listing = self.list_file([nine])
         replaced = f"7 {seven['head']} false pr-7\n"
-        self.stub_cat(f'"$REAL" -- "$SRC" || exit\nprintf \'%s\' \'{replaced}\' >"$SRC"')
+        self.stub_copy(f'"$REAL" "$@" || exit\nprintf \'%s\' \'{replaced}\' >"$SRC"')
         got = self.run_with_private_tmp(("--prs-file", listing))
         self.assertEqual(Path(listing).read_text(), replaced, "the stub replaced the file")
         self.assertEqual(got.returncode, 0, got.stderr)
@@ -916,7 +1049,7 @@ class OverlapTest(unittest.TestCase):
     def test_a_read_error_on_the_snapshot_stops_the_check(self) -> None:
         """bash's `read` returns 1 on a read error as at the end, but leaves its variable
         unassigned: the snapshot's read is checked for that. A `mktemp` that names
-        /proc/self/mem and a `cat` that copies nothing make the snapshot read fail: exit 2,
+        /proc/self/mem and a copy that copies nothing make the snapshot read fail: exit 2,
         with `prs` unset (no unbound-variable crash, exit 1) and exported (no exit 0)."""
         if not self.mem_fails():
             self.skipTest("/proc/self/mem is not a regular file that fails to read here")
@@ -926,7 +1059,7 @@ class OverlapTest(unittest.TestCase):
         mktemp = self.bin / "mktemp"
         mktemp.write_text("#!/usr/bin/env bash\necho /proc/self/mem\n")
         mktemp.chmod(0o755)
-        self.stub_cat("exit 0")
+        self.stub_copy("exit 0")
         for case, extra in {
             "prs unset": {},
             "prs exported": {"prs": f"9 {nine['head']} false pr-9"},
@@ -970,15 +1103,49 @@ class OverlapTest(unittest.TestCase):
         self.assertTrue(sentinel.exists())
         self.assertIn("refs/heads/main", self.git("for-each-ref", "--format=%(refname)"))
 
+    def run_unblocked(self, fifo: Path, args: tuple[str, ...]):
+        """The check with a bound on its time: a run still going after 30 s is blocked on the
+        pipe, which no writer is ever attached to. The bound is the guard; it fails the test,
+        after opening the pipe for writing once so that a reader left behind sees its end."""
+        try:
+            return self.run_check([], "en", args=args, timeout=30)
+        except subprocess.TimeoutExpired:
+            try:
+                os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+            except OSError:
+                pass
+            self.fail(f"the check blocked on the pipe {fifo}")
+
     def test_a_pipe_as_the_saved_list_stops_the_check_unread(self) -> None:
         """A FIFO (or a device) could block the read forever or answer each open differently:
-        only a regular file is read. Exit 2 without opening it (no writer is ever attached)."""
+        only a regular file is read. The one open does not block and reads nothing: exit 2 at
+        once, though no writer is ever attached."""
         self.scenario()
         fifo = self.tmp / "list.fifo"
         os.mkfifo(fifo)
-        got = self.run_check([], "en", args=("--prs-file", str(fifo)))
+        got = self.run_unblocked(fifo, ("--prs-file", str(fifo)))
         self.assertEqual(got.returncode, 2, got.stdout)
-        self.assertIn(f"cannot read the list of open pull requests {fifo}", got.stderr)
+        self.assertIn(
+            f"cannot read the list of open pull requests {fifo}: not a regular file", got.stderr
+        )
+        self.assertEqual(got.stdout, "")
+
+    def test_a_list_swapped_for_a_pipe_before_the_copy_stops_the_check_at_once(self) -> None:
+        """tsk-0z240rf1ay77: a regular file when the run starts, replaced by a pipe right before
+        the copy opens it (the stand-in `python3` swaps it, then runs the real copy). The check
+        once tested the path and opened it again, and that second open blocked; now the copy
+        opens it once without blocking and checks what it opened: exit 2 within the bound."""
+        prs = self.scenario()
+        listing = Path(self.list_file([prs[2]]))
+        self.assertTrue(listing.is_file())
+        self.stub_copy('rm -f -- "$SRC" && mkfifo -- "$SRC" || exit 9\nexec "$REAL" "$@"')
+        got = self.run_unblocked(listing, ("--prs-file", str(listing)))
+        self.assertTrue(listing.is_fifo(), "the stand-in swapped the file for a pipe")
+        self.assertEqual(got.returncode, 2, got.stdout)
+        self.assertIn(
+            f"cannot read the list of open pull requests {listing}: not a regular file",
+            got.stderr,
+        )
         self.assertEqual(got.stdout, "")
 
     def test_a_saved_list_reads_the_same_with_or_without_its_last_newline(self) -> None:
@@ -1029,6 +1196,79 @@ class OverlapTest(unittest.TestCase):
                 self.assertIn("more than one --prs-file given", got.stderr)
                 self.assertIn("usage: tools/overlap.sh [--prs-file <file>] [<branch>]", got.stderr)
                 self.assertEqual(got.stdout, "")
+
+
+READ_ONCE = Path(__file__).parent / "lib" / "read_once.py"
+
+
+class ReadOnceTest(unittest.TestCase):
+    """tools/lib/read_once.py, the copy overlap.sh makes of a saved list: one open that never
+    blocks, the opened file checked, its bytes copied as they are."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def copy(self, *args: str, pipe: Path | None = None) -> subprocess.CompletedProcess[bytes]:
+        try:
+            return subprocess.run(
+                ["python3", "-I", str(READ_ONCE), *args],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=30,
+            )
+        except subprocess.TimeoutExpired:
+            if pipe is not None:
+                try:
+                    os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+                except OSError:
+                    pass
+            self.fail("the copy blocked")
+
+    def test_a_regular_file_is_copied_byte_for_byte(self) -> None:
+        data = b"7 abc false pr-7\r\n\x00\xff no final newline"
+        source = self.tmp / "list.txt"
+        source.write_bytes(data)
+        got = self.copy(str(source))
+        self.assertEqual((got.returncode, got.stdout, got.stderr), (0, data, b""))
+
+    def test_an_empty_file_is_copied_empty(self) -> None:
+        source = self.tmp / "empty.txt"
+        source.write_bytes(b"")
+        got = self.copy(str(source))
+        self.assertEqual((got.returncode, got.stdout), (0, b""))
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
+    def test_a_pipe_without_a_writer_is_refused_without_blocking(self) -> None:
+        pipe = self.tmp / "list.fifo"
+        os.mkfifo(pipe)
+        got = self.copy(str(pipe), pipe=pipe)
+        self.assertEqual((got.returncode, got.stdout), (4, b""))
+
+    def test_what_is_not_a_regular_file_is_refused(self) -> None:
+        cases = {"a directory": str(self.tmp)}
+        if os.path.exists(os.devnull) and not os.path.isfile(os.devnull):
+            cases["a device"] = os.devnull
+        for case, path in cases.items():
+            with self.subTest(case=case):
+                got = self.copy(path)
+                self.assertIn(got.returncode, (3, 4) if case == "a directory" else (4,))
+                self.assertEqual(got.stdout, b"")
+
+    def test_a_missing_file_is_not_opened(self) -> None:
+        got = self.copy(str(self.tmp / "none.txt"))
+        self.assertEqual((got.returncode, got.stdout), (3, b""))
+
+    def test_a_file_that_fails_to_read_is_a_read_error(self) -> None:
+        if not OverlapTest.mem_fails():
+            self.skipTest("/proc/self/mem is not a regular file that fails to read here")
+        got = self.copy("/proc/self/mem")
+        self.assertEqual((got.returncode, got.stdout), (5, b""))
+
+    def test_one_file_or_nothing(self) -> None:
+        for args in ((), ("a", "b")):
+            with self.subTest(args=args):
+                self.assertEqual(self.copy(*args).returncode, 7)
 
 
 if __name__ == "__main__":

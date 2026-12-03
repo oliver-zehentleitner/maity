@@ -88,7 +88,9 @@ whole: every head in it is checked against origin, but a pull request opened
 after you saved it is not in it and is not checked. The merge check before every
 merge stays the gate. An empty file stops the check (exit 2), because `maity gh
 pr list` prints nothing when it fails, too; if no pull request is open, there is
-nothing to check.
+nothing to check. The file must be a regular file; the check copies it with
+`python3` (`tools/lib/read_once.py`), which opens it once without blocking, so a
+pipe or a device in its place stops the check at once (exit 2).
 
 ## The coverage check before a MERGE-READY
 
