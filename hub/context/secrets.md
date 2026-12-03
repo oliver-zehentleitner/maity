@@ -52,7 +52,7 @@ stored SMTP password. A value the new key opens is skipped, so a second run rese
 
 **Reason:** rotating the key was a normal operator need with no path: a changed key made
 every sealed value unreadable and every agent join again (credentials.md 0ce47fbe, "Key
-changed or lost"). Reading with both keys lets the rollout and the run happen while the hub
+changed or lost", before this entry). Reading with both keys lets the rollout and the run happen while the hub
 serves. Sealing in batches with a compare-and-set lets the command stop and run again, as
 `seal-verifiers` does.
 

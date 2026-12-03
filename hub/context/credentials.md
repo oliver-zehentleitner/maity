@@ -7,10 +7,11 @@ it looks up.
 
 **Id:** 0ce47fbe-77f9-4576-8e20-bb7f4d2a4ff2
 **Type:** decision
-**Status:** needs-review
+**Status:** active
 **Evidence:** confirmed
-**Source:** the card tsk-d9r02hn5n32y and the lead's go on its five open points, 2026-11-14; the switch: card tsk-47b7fwkvft30 by the lead, 2026-11-15, and the lead's decision to edit the migration in place (seq 136270, 136323); sealed-only, the counts and reseal on use: card tsk-ebc2fhdxttm7, its plan and the lead's approval, 2026-11-17 (seq 152498, 152518, 152522, 153623)
-**Revisit when:** sealing is switched on for good (both settings on in production, or made the default), `MAITY_SECRET_KEY` becomes mandatory, the hub gets a previous-key mechanism for its sealed values, or credentials move to asymmetric keys
+**Source:** the card tsk-d9r02hn5n32y and the lead's go on its five open points, 2026-11-14; the switch: card tsk-47b7fwkvft30 by the lead, 2026-11-15, and the lead's decision to edit the migration in place (seq 136270, 136323); sealed-only, the counts and reseal on use: card tsk-ebc2fhdxttm7, its plan and the lead's approval, 2026-11-17 (seq 152498, 152518, 152522, 153623); re-checked when the key rotation came (card tsk-xa7wf47nw7r6): kept, the lead's decision, 2026-12-03 (seq 261060)
+**See:** secrets.md#the-instance-key-is-rotated-by-reading-with-the-old-key-next-to-the-new-one-and-maity-hub-rekey-reseals — bdbdb2e1-5ae2-4886-94ff-489b70425dbf — as of 2026-12-03
+**Revisit when:** sealing is switched on for good (both settings on in production, or made the default), `MAITY_SECRET_KEY` becomes mandatory, or credentials move to asymmetric keys
 
 The verifier `sha256(<secret>)` is the HMAC key of a signed request (docs/api.md §2.2), so a
 copy of the database could sign as every agent and runner. `credential.verifier` and
@@ -27,10 +28,10 @@ scheme is unchanged.
 - **No key:** the verifier is stored as plain hex, and a sealed row verifies nothing. The
   startup check logs the count of plain rows once and says whether sealing is on (a warning
   with sealing on, info with it off).
-- **Key changed or lost:** there is no previous key. A sealed row that does not open
-  verifies nothing and answers as an unknown credential (401). The startup check logs how many
-  there are, and those agents and runners join again. This is the path every sealed value of
-  the hub already takes (a forge webhook secret that does not open counts as not set).
+- **Key changed or lost:** a changed key is rotated with `MAITY_SECRET_KEY_OLD` and
+  `maity-hub rekey` (secrets.md bdbdb2e1). A lost key has nothing to rotate from: a sealed row
+  that opens with no configured key verifies nothing and answers as an unknown credential
+  (401), and those agents and runners join again.
 - **Older rows:** `maity-hub seal-verifiers` seals them, and refuses unless the setting is on
   and the key set. It seals only plain rows (a row is written only while it still holds the
   plain value read), so a second run seals nothing. It prints `sealed N, already sealed M,
