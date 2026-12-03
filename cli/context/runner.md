@@ -6157,7 +6157,17 @@ passes, before anything is unpacked or run:
 
 Every request and every redirect is https (urllib alone would follow an
 https answer down to http); a download is capped at 2 GiB whatever size
-a vendor states.
+a vendor states. A tarball is also capped on its decompressed bytes
+(the members' cap plus 64 MiB for headers and padding), read once in
+stream mode: tarfile parses pax and GNU extension headers before it
+yields a member, so bounding the members and their declared sizes alone
+leaves a small gzip free to expand without limit (a reviewer's point,
+2026-12-03). Stream mode suits that one pass: Codex's members go through
+extractall with the data filter as they are read, and OpenCode's binary
+is written when it is reached and removed again if a refusal follows.
+tarfile reads a pax global header by calling itself once per header, so
+a few hundred chained ones raise RecursionError; it counts among the
+archive errors and ends as `installer_failed` like a damaged archive.
 
 The versions live in `~/.local/share/maity-runner/tools`, not in the
 state directory: the state directory is hidden from every sandboxed
@@ -6225,12 +6235,15 @@ What stands behind these facts, as of 2026-12-03:
 - Run on real binaries by reviewers: OpenCode 2.3.0 and 2.4.0 accept
   `--standalone` (2.4.0 also `--prompt`, `run --model` and `--continue`),
   and the configuration the runner writes resolves to `update: disable`.
-- Not yet checked against the live registry (its answers were refused to
-  both reviewers): that the packages are published under those names,
-  the form of `dist.integrity` (one `sha512-` value), `dist.tarball`
-  exactly in the expected form, whether the registry redirects off its
-  host, and the member path inside a tarball actually fetched from it.
-  The tests stand on fixtures built to that description.
+- Read live in the registry by the review lead, for all nine targets at
+  2.4.4: the exact package names, `deprecated` absent (null), a single
+  `sha512-` integrity of 64 bytes, `dist.tarball` exactly the registry's
+  own URL, and no redirect on the metadata requests.
+- Not yet checked live: the tarball download itself and whether it is
+  redirected off the registry's host; the member layout of a fetched
+  2.4.4 tarball; running a downloaded 2.4.4 binary, and how it behaves
+  unattended with its updater switched off. The tests stand on fixtures
+  built to that description.
 
 agy stays refused (`install` and `update` under `[harness.antigravity]`).
 Its checksum comes from the same server as its binary, so it proves the

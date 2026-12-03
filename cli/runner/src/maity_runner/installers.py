@@ -12,12 +12,14 @@ A tool not listed in INSTALLERS cannot be configured with `install` or `update`.
 from __future__ import annotations
 
 import base64
+import gzip
 import hashlib
 import http.client
 import json
 import os
 import platform
 import re
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -27,7 +29,7 @@ import urllib.request
 import zlib
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import IO, Any, cast
 
 from maity_runner import tools
 
@@ -116,8 +118,59 @@ def _size(value: object) -> int:
 _TAR_MEMBERS = 4096  # Codex's package holds a handful of files, OpenCode's npm package fewer
 _UNPACKED_LIMIT = 2 << 30  # the declared sizes of all members of Codex's package together
 # What reading a damaged .tar.gz can raise: tarfile's own errors, EOFError for a gzip stream
-# cut short, zlib.error for a corrupt one, OSError (BadGzipFile among them).
-_ARCHIVE_ERRORS = (tarfile.TarError, EOFError, zlib.error, OSError)
+# cut short, zlib.error for a corrupt one, OSError (BadGzipFile among them), RecursionError
+# for chained pax global headers, which tarfile reads by calling itself once per header.
+_ARCHIVE_ERRORS = (tarfile.TarError, EOFError, zlib.error, OSError, RecursionError)
+# What a tar stream may hold beyond its members' declared sizes: headers, pax and GNU
+# extension records, padding to 512-byte blocks and the closing record. The decompressed
+# stream is capped at the members' cap plus this.
+_TAR_HEADROOM = 64 << 20
+
+
+class _Capped:
+    """A binary reader over `raw` that refuses (InstallError) once more than `cap` bytes
+    have been read through it: tarfile parses headers, pax and GNU records and padding
+    before it yields a member, so only a cap on the decompressed bytes bounds that. Each
+    request is clamped to what is left under the cap plus one byte, so no single read
+    decompresses past the cap before the count trips."""
+
+    def __init__(self, raw: Any, cap: int, name: str) -> None:
+        self.raw, self.cap, self.name, self.count = raw, cap, name, 0
+
+    def _left(self, size: int) -> int:
+        left = self.cap - self.count + 1  # one byte more than allowed, so going over shows
+        return left if size < 0 or size > left else size
+
+    def _counted(self, n: int) -> int:
+        self.count += n
+        if self.count > self.cap:
+            raise tools.InstallError(
+                "installer_failed", f"{self.name}: decompresses past {self.cap} bytes"
+            )
+        return n
+
+    def read(self, size: int = -1) -> bytes:
+        data: bytes = self.raw.read(self._left(size))
+        self._counted(len(data))
+        return data
+
+    def readinto(self, buffer: Any) -> int:
+        view = memoryview(buffer).cast("B")
+        return self._counted(self.raw.readinto(view[: self._left(len(view))]))
+
+    def close(self) -> None:
+        self.raw.close()
+
+    def __enter__(self) -> _Capped:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+
+def _tar_stream(archive: Path, cap: int) -> _Capped:
+    """The gzip tarball's decompressed bytes, capped; open it with tarfile mode "r|"."""
+    return _Capped(gzip.GzipFile(archive, "rb"), cap, archive.name)
 
 
 def _members(
@@ -374,12 +427,24 @@ class Codex:
         download(url, archive, digest[7:], size)
         if not hasattr(tarfile, "data_filter"):
             raise tools.InstallError("installer_failed", "this Python cannot unpack safely")
+        # One pass in stream mode, every member bounded as it is read and extracted; the
+        # decompressed bytes themselves capped, headers and padding included. A refusal
+        # removes what was extracted before it, when this call made the folder.
+        fresh = not (into / "codex").exists()
         try:
-            with tarfile.open(archive, "r:gz") as bundle:
-                for _ in _members(bundle, name, _TAR_MEMBERS, _UNPACKED_LIMIT):
-                    pass  # read to the end within the bounds before anything is written
-                bundle.extractall(into / "codex", filter="data")
+            with (
+                _tar_stream(archive, _UNPACKED_LIMIT + _TAR_HEADROOM) as stream,
+                tarfile.open(fileobj=cast(IO[bytes], stream), mode="r|") as bundle,
+            ):
+                members = _members(bundle, name, _TAR_MEMBERS, _UNPACKED_LIMIT)
+                bundle.extractall(into / "codex", members=members, filter="data")
+        except tools.InstallError:
+            if fresh:
+                shutil.rmtree(into / "codex", ignore_errors=True)
+            raise
         except _ARCHIVE_ERRORS as error:  # a truncated gzip raises EOFError, not a TarError
+            if fresh:
+                shutil.rmtree(into / "codex", ignore_errors=True)
             raise tools.InstallError("installer_failed", f"{name}: {error}") from error
         finally:
             archive.unlink(missing_ok=True)
@@ -564,47 +629,63 @@ class OpenCode:
 def _untar_one(archive: Path, member: str, into: Path, limit: int) -> None:
     """Write the one regular file `member` of the gzip tarball `archive` to `into` (a new
     file), at most `limit` bytes; refused when it is missing, named twice, or anything but a
-    regular file (a link, a hard link, a directory, a device). The archive is read to its
-    end first, member by member, within `_TAR_MEMBERS` members and `limit` declared bytes in
-    all. Nothing else is written, and a refusal removes `into` only when this call made it."""
+    regular file (a link, a hard link, a directory, a device). The archive is read once, in
+    stream mode, to its end: its decompressed bytes capped at `limit` plus `_TAR_HEADROOM`,
+    its members within `_TAR_MEMBERS` and `limit` declared bytes in all. The member is
+    written when it is reached and removed again if a second one or any later refusal
+    follows. Nothing else is written, and a refusal removes `into` and its folders only
+    when this call made them."""
     created = False
-    try:
-        with tarfile.open(archive, "r:gz") as bundle:
-            info: tarfile.TarInfo | None = None
-            for candidate in _members(bundle, archive.name, _TAR_MEMBERS, limit):
-                if candidate.name != member:
-                    continue
-                if info is not None:
-                    raise tools.InstallError("installer_failed", f"{member}: named twice")
-                info = candidate
-            if info is None:
-                raise tools.InstallError("installer_failed", f"no {member} inside")
-            if not info.isreg():
-                raise tools.InstallError("installer_failed", f"{member}: not a regular file")
-            if info.size > limit:
-                raise tools.InstallError("installer_failed", f"{member}: larger than {limit}")
-            source = bundle.extractfile(info)
-            if source is None:
-                raise tools.InstallError("installer_failed", f"{member}: unreadable")
-            into.parent.mkdir(parents=True, exist_ok=True)
-            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-            written = 0
-            with source:
-                descriptor = os.open(into, flags, 0o700)  # fails on anything already there
-                created = True
-                with os.fdopen(descriptor, "wb") as out:
-                    while chunk := source.read(_CHUNK):
-                        written += len(chunk)
-                        if written > limit:
-                            raise tools.InstallError("installer_failed", f"{member}: too large")
-                        out.write(chunk)
-    except tools.InstallError:
+    folders: list[Path] = []  # the folders above `into` this call made, deepest first
+
+    def undo() -> None:
         if created:
             into.unlink(missing_ok=True)
+        for folder in folders:
+            try:
+                folder.rmdir()
+            except OSError:
+                break
+
+    try:
+        with (
+            _tar_stream(archive, limit + _TAR_HEADROOM) as stream,
+            tarfile.open(fileobj=cast(IO[bytes], stream), mode="r|") as bundle,
+        ):
+            found = False
+            for info in _members(bundle, archive.name, _TAR_MEMBERS, limit):
+                if info.name != member:
+                    continue
+                if found:
+                    raise tools.InstallError("installer_failed", f"{member}: named twice")
+                found = True
+                if not info.isreg():
+                    raise tools.InstallError("installer_failed", f"{member}: not a regular file")
+                if info.size > limit:
+                    raise tools.InstallError("installer_failed", f"{member}: larger than {limit}")
+                source = bundle.extractfile(info)  # the current member: stream mode allows it
+                if source is None:
+                    raise tools.InstallError("installer_failed", f"{member}: unreadable")
+                folders = [f for f in (into.parent, *into.parent.parents) if not f.exists()]
+                into.parent.mkdir(parents=True, exist_ok=True)
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+                written = 0
+                with source:
+                    descriptor = os.open(into, flags, 0o700)  # fails on anything already there
+                    created = True
+                    with os.fdopen(descriptor, "wb") as out:
+                        while chunk := source.read(_CHUNK):
+                            written += len(chunk)
+                            if written > limit:
+                                raise tools.InstallError("installer_failed", f"{member}: too large")
+                            out.write(chunk)
+            if not found:
+                raise tools.InstallError("installer_failed", f"no {member} inside")
+    except tools.InstallError:
+        undo()
         raise
     except _ARCHIVE_ERRORS as error:
-        if created:
-            into.unlink(missing_ok=True)
+        undo()
         raise tools.InstallError("installer_failed", f"{archive.name}: {error}") from error
 
 

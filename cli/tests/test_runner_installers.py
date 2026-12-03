@@ -5,14 +5,18 @@ rather than fallen back. No network: vendor answers are recorded or built here."
 from __future__ import annotations
 
 import base64
+import gzip
 import hashlib
+import inspect
 import io
 import json
 import platform
 import shutil
 import subprocess
+import sys
 import tarfile
 import urllib.request
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -791,6 +795,190 @@ def test_a_truncated_opencode_tarball_is_refused(
         plain(monkeypatch, archive).install(V, into)
     assert refused.value.reason == "installer_failed"
     assert list(into.iterdir()) == []
+
+
+def raw_member(name: str, data: bytes, pax: dict[str, str] | None = None) -> bytes:
+    """One regular member's blocks: a pax extended header first when `pax` is given, a GNU
+    long-name header first when the name does not fit a plain header."""
+    info = tarfile.TarInfo(name)
+    info.size, info.mode = len(data), 0o755
+    if pax is not None:
+        info.pax_headers = pax
+        head = info.tobuf(tarfile.PAX_FORMAT, "utf-8", "surrogateescape")
+    else:
+        head = info.tobuf(tarfile.GNU_FORMAT, "utf-8", "surrogateescape")
+    return head + data + b"\0" * (-len(data) % 512)
+
+
+def raw_global(records: dict[str, str]) -> bytes:
+    """A pax global header (type g) with `records`, as tarfile writes one."""
+    make = getattr(tarfile.TarInfo, "_create_pax_generic_header")  # noqa: B009
+    return bytes(make(records, tarfile.XGLTYPE, "utf-8"))
+
+
+BULK = 1 << 20  # the reviewers' 16 MiB, scaled to the patched caps below
+
+
+def raw_tarball(files: dict[str, bytes], shape: str) -> bytes:
+    """A .tar.gz built block by block: `files` as regular members, with what tarfile reads
+    beyond their declared sizes as `shape` says:
+    "plain"     nothing;
+    "pax-x"     a pax extended header of BULK bytes before the first member;
+    "gnu-long"  a member before the others whose GNU long name is BULK bytes;
+    "pax-g-end" a pax global header of BULK bytes after the last member;
+    "pax-g-100" 100 chained pax global headers before the first member;
+    "small"     4000 one-byte members first, their headers and padding 1024 times their
+                declared total."""
+    blocks = []
+    if shape == "pax-g-100":
+        blocks += [raw_global({"comment": str(i)}) for i in range(100)]
+    if shape == "gnu-long":
+        blocks.append(raw_member("n" * BULK, b""))
+    if shape == "small":
+        blocks += [raw_member(f"s/{i}", b"s") for i in range(4000)]
+    for index, (name, data) in enumerate(files.items()):
+        pax = {"comment": "x" * BULK} if shape == "pax-x" and index == 0 else None
+        blocks.append(raw_member(name, data, pax))
+    if shape == "pax-g-end":
+        blocks.append(raw_global({"comment": "x" * BULK}))
+    blocks.append(b"\0" * 1024)
+    return gzip.compress(b"".join(blocks))
+
+
+SHAPES = ["pax-x", "gnu-long", "pax-g-end", "pax-g-100", "small"]
+OC_FILES = {"package/package.json": b"{}", "package/bin/opencode": oc_binary(V)}
+
+
+def small_caps(monkeypatch: pytest.MonkeyPatch, files: dict[str, bytes], shape: str) -> None:
+    """Caps small enough for a test archive: the files' sizes plus 4 KiB for the members'
+    declared sizes (so "small"'s 4000 one-byte members pass it) and 16 KiB of headroom. The
+    member count passes "small" too, and is 5 for the chained headers, which count as no
+    member: only the cap on the decompressed bytes stops them."""
+    total = sum(map(len, files.values())) + 4096
+    monkeypatch.setattr(installers, "_OPENCODE_BINARY_LIMIT", total)
+    monkeypatch.setattr(installers, "_UNPACKED_LIMIT", total)
+    monkeypatch.setattr(installers, "_TAR_HEADROOM", 16384)
+    monkeypatch.setattr(installers, "_TAR_MEMBERS", 5 if shape == "pax-g-100" else 4005)
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_opencode_refuses_a_stream_that_decompresses_past_its_cap(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch, shape: str
+) -> None:
+    small_caps(monkeypatch, OC_FILES, shape)
+    # The same package without the extra bytes passes under the same caps.
+    assert plain(monkeypatch, raw_tarball(OC_FILES, "plain")).install(V, into).is_file()
+    (into / "bin" / "opencode").unlink()
+    (into / "bin").rmdir()
+    never_listed(monkeypatch)
+    with pytest.raises(tools.InstallError, match="decompresses past") as refused:
+        plain(monkeypatch, raw_tarball(OC_FILES, shape)).install(V, into)
+    assert refused.value.reason == "installer_failed"
+    assert list(into.iterdir()) == []  # a binary written before the refusal is gone
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_codex_refuses_a_stream_that_decompresses_past_its_cap(
+    tmp_path: Path, linux_x64: None, monkeypatch: pytest.MonkeyPatch, shape: str
+) -> None:
+    small_caps(monkeypatch, GOOD, shape)
+    ok = raw_tarball(GOOD, "plain")
+    (tmp_path / "a").mkdir()
+    assert codex_with(monkeypatch, ok, codex_release(ok)).install("0.169.0", tmp_path / "a")
+    bulky = raw_tarball(GOOD, shape)
+    codex = codex_with(monkeypatch, bulky, codex_release(bulky))
+    never_listed(monkeypatch)
+    (tmp_path / "b").mkdir()
+    with pytest.raises(tools.InstallError, match="decompresses past") as refused:
+        codex.install("0.169.0", tmp_path / "b")
+    assert refused.value.reason == "installer_failed"
+    assert list((tmp_path / "b").iterdir()) == []  # what was unpacked before is gone
+
+
+def chained_globals(files: dict[str, bytes], count: int) -> bytes:
+    """`count` chained pax global headers, then `files`: tarfile reads each global header
+    by calling itself again, so enough of them exhaust Python's recursion limit."""
+    blocks = [raw_global({"comment": str(i)}) for i in range(count)]
+    blocks += [raw_member(name, data) for name, data in files.items()]
+    return gzip.compress(b"".join(blocks) + b"\0" * 1024)
+
+
+@pytest.fixture
+def shallow_recursion() -> Iterator[None]:
+    """A recursion limit low enough for 500 chained headers to exhaust it whatever the
+    interpreter's default; restored afterwards."""
+    before = sys.getrecursionlimit()
+    sys.setrecursionlimit(len(inspect.stack()) + 400)
+    try:
+        yield
+    finally:
+        sys.setrecursionlimit(before)
+
+
+def test_opencode_turns_a_recursion_in_tarfile_into_a_failed_install(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch,
+    shallow_recursion: None,
+) -> None:  # fmt: skip
+    archive = chained_globals(OC_FILES, 500)
+    with pytest.raises(tools.InstallError) as refused:
+        plain(monkeypatch, archive).install(V, into)
+    assert refused.value.reason == "installer_failed"
+    assert isinstance(refused.value.__cause__, RecursionError)
+    assert list(into.iterdir()) == []
+
+
+def test_codex_turns_a_recursion_in_tarfile_into_a_failed_install(
+    tmp_path: Path, linux_x64: None, monkeypatch: pytest.MonkeyPatch, shallow_recursion: None
+) -> None:
+    archive = chained_globals(GOOD, 500)
+    codex = codex_with(monkeypatch, archive, codex_release(archive))
+    with pytest.raises(tools.InstallError) as refused:
+        codex.install("0.169.0", tmp_path)
+    assert refused.value.reason == "installer_failed"
+    assert isinstance(refused.value.__cause__, RecursionError)
+    assert not (tmp_path / "codex").exists()
+
+
+def test_the_capped_reader_counts_readinto_too() -> None:
+    reader = installers._Capped(io.BytesIO(b"x" * 10), 8, "t")
+    buffer = bytearray(6)
+    assert reader.readinto(buffer) == 6
+    with pytest.raises(tools.InstallError, match="decompresses past 8 bytes"):
+        reader.readinto(buffer)
+
+
+class Asked(io.BytesIO):
+    """A reader that remembers how much each request asked for."""
+
+    def __init__(self, data: bytes) -> None:
+        super().__init__(data)
+        self.asked: list[int] = []
+
+    def read(self, size: int | None = -1) -> bytes:
+        self.asked.append(-1 if size is None else size)
+        return super().read(size)
+
+    def readinto(self, buffer: Any) -> int:
+        self.asked.append(len(memoryview(buffer)))
+        return super().readinto(buffer)
+
+
+def test_the_capped_reader_asks_for_no_more_than_the_cap_plus_one() -> None:
+    raw = Asked(b"x" * 100)
+    reader = installers._Capped(raw, 8, "t")
+    assert reader.read(5) == b"xxxxx"
+    with pytest.raises(tools.InstallError, match="decompresses past 8 bytes"):
+        reader.read(1 << 40)  # a huge request reaches the source as the 4 bytes left
+    assert raw.asked == [5, 4]
+    raw = Asked(b"x" * 100)
+    reader = installers._Capped(raw, 8, "t")
+    with pytest.raises(tools.InstallError, match="decompresses past 8 bytes"):
+        reader.read()  # read everything, too
+    raw = Asked(b"x" * 100)
+    reader = installers._Capped(raw, 8, "t")
+    with pytest.raises(tools.InstallError):
+        reader.readinto(bytearray(64))
+    assert raw.asked == [9]
 
 
 def test_untar_one_leaves_a_file_it_did_not_make(tmp_path: Path) -> None:
