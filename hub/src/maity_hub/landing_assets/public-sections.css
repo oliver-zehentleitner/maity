@@ -5,7 +5,7 @@
    Team, Organisation and Why tabs'). One set of rules for the project, person and agent pages.
 
    One of the frame's stylesheets under /assets/landing/ (docs/api.md §16.7.5), linked after
-   landing.css and public-pages.css by the hub's frame (frame.public_frame) and by the dashboard
+   landing.css and public-pages.css by the hub's frame (render.public_frame) and by the dashboard
    while the frame stands (web/js/site-chrome.js): the tokens (--bg, --surface, --text, --muted, --border, --accent, --chip, --live
    ...) and the classes .wrap, .hero, .dz, .btn, .stat, .eyebrow are landing.css's, and .sec and .pmark
    are public-pages.css's, shared with the hub's /explore. Names that the dashboard's app.css also

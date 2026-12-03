@@ -1424,6 +1424,32 @@ obvious home, imports `render`, which imports `landing`, so `landing` cannot imp
 - Keeping the copies (the registration page's `Frame`, `maintenance.frame_of`'s dict, the reads inline in each
   route): the drift the audit named; a page added later copies the reads once more.
 
+## Three shipped assets still name `render` for what is now `frame`'s, so that no page's bytes change
+
+**Id:** f16e5fbb-b865-408a-bde5-99b7dbf0b467
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** the split of card tsk-chrdtzp67af0 (PR #2310), whose bar is byte parity of the public HTML; Codex review A3178 of #2310 at bdc77b33 (2026-12-03), which measured the framed HTML, the door and the shell differing from base after comment edits in these files, and identical once the asset versions were put back; `frame._frame_sheet_urls`, `shell.versioned`
+**See:** landing.md#the-landing-pages-look-is-the-hubs-own-files-served-from-the-package-under-their-digest-the-page-reads-without-them — 7c22ec9b-0c71-4079-998e-a0900d395ac1 — as of 2026-12-03
+**See:** serving.md#the-shell-names-the-dashboards-files-by-version-and-that-request-is-cached-for-good — d427747e-e7f1-4226-a624-5284f8d61103 — as of 2026-12-03
+**Revisit when:** a change has to touch one of these files for another reason; it fixes the comment in the same change
+
+Since render.py was split, three comments in shipped files still name `render` for code that is now in
+`frame.py`: `hub/src/maity_hub/landing_assets/public-sections.css` says `render.public_frame` (now
+`frame.public_frame`), `web/js/api.js` says `hub/src/maity_hub/render.py _frame` (now `frame.py`'s `_frame`),
+and `web/js/site-chrome.js` says the frame's model is in `hub/src/maity_hub/render.py` (now `frame.py`). They are
+left as they are.
+
+**Reason:** each file's URL carries a version of its content: the frame's stylesheets by `?v=<digest>`
+(`frame._frame_sheet_urls`), embedded in a framed stored page and the mail door, and the dashboard's scripts by
+`shell.versioned`, embedded with the dashboard's version in the shell. A comment edit changes those pages' bytes,
+and the split was to change none.
+
+**Rejected alternatives:**
+- Fixing the comments in the split (bdc77b33): the framed pages, the door and the shell no longer matched base
+  byte for byte (review A3178); reverted.
+
 ## A stored public page gets its frame when it is served, not when it is rendered
 
 **Id:** c0868c32-a98a-46d9-ab65-f6ad9583848a
