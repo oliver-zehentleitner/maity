@@ -26,8 +26,8 @@ stored SMTP password. A value the new key opens is skipped, so a second run rese
   with neither key refuses the run with nothing written, naming the kind and the count. That
   also catches an altered row: the operator looks at it instead of the run skipping it. A
   value that opens with neither key in the scan after the run (a pod on a third key wrote
-  meanwhile) is named in the output and exits 1; it is not in `left with old key`, so that
-  line alone is never the all-clear.
+  meanwhile) stops the run before it deletes anything, is named in the output and exits 1;
+  it is not in `left with old key`, so that line alone is never the all-clear.
 - **What cannot be resealed:** a recovery code's HMAC and a known source's fingerprint, since
   neither input is stored. Recovery codes are counted per human and never changed; such a
   code works under either key during the rotation and then gets the answer of any wrong code.

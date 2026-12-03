@@ -181,12 +181,14 @@ class Report:
     def left(self) -> int:
         """`left with old key`: sealed values and fingerprints not under the new key. The
         lock rows are not in it: they are taken under both keys while both are set."""
-        return sum(c.old for c in self.sealed.values()) + self.deleted["known sources"].old
+        sources = self.deleted.get("known sources")
+        return sum(c.old for c in self.sealed.values()) + (sources.old if sources else 0)
 
     @property
     def unopenable(self) -> int:
         """Sealed values the scan after a run opened with neither key: written meanwhile by a
-        pod on another key. Not in `left`, and never an all-clear."""
+        pod on another key. The run then stops before its deletions; not in `left`, and
+        never an all-clear."""
         return sum(c.neither for c in self.sealed.values())
 
 
@@ -348,6 +350,10 @@ def run(engine: Engine, new: bytes, old: bytes | None, *, dry_run: bool = False)
                 after = _count(_scan(conn, kind, new, old))
                 line = report.sealed[kind.name]
                 line.old, line.neither = after.old, after.neither
+        if report.unopenable:
+            # A pod on another key wrote while this ran: stop before deleting anything, so
+            # the operator sees the partial run before its cleanup (review A3156).
+            return report
     report.deleted = _locks(engine, new, old, dry_run)
     report.deleted["known sources"] = _known_sources(engine, new_id, dry_run)
     with engine.connect() as conn:
@@ -388,7 +394,8 @@ def lines(report: Report, dry_run: bool) -> list[str]:
         bad = ", ".join(f"{name} {c.neither}" for name, c in report.sealed.items() if c.neither)
         out.append(
             f"found after resealing, opening with neither key: {bad}; written meanwhile by a "
-            "pod on another key. Check every pod's keys and keep MAITY_SECRET_KEY_OLD"
+            "pod on another key, so nothing was deleted. Check every pod's keys and keep "
+            "MAITY_SECRET_KEY_OLD"
         )
     out.append(f"left with old key {report.left}")
     if dry_run:

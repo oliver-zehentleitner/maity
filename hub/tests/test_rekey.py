@@ -436,6 +436,29 @@ def test_a_value_under_neither_key_after_the_run_is_reported_and_never_all_clear
     assert out[-1] == "left with old key 0"
 
 
+def test_a_value_written_under_a_third_key_during_the_run_stops_it_before_any_deletion(
+    make_client: ClientFactory, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed(make_client, migrated)
+    reseal = rekey._reseal
+
+    def reseal_then_a_third_key_writes(engine: Engine, kind: Any, new: bytes, rows: Any) -> int:
+        done = reseal(engine, kind, new, rows)
+        if kind.name == "stored SMTP password":
+            with engine.begin() as conn:
+                stranger = secretbox.seal(WRONG, mail_settings.PASSWORD_SECRET, PASSWORD)
+                store.put_sealed(conn, mail_settings.PASSWORD_SECRET, stranger, None)
+        return done
+
+    monkeypatch.setattr(rekey, "_reseal", reseal_then_a_third_key_writes)
+    locks_before = _snapshot(migrated)["address_lock"]
+    report = rekey.run(migrated, NEW, OLD)
+    assert not report.refused and report.unopenable == 1 and report.left == 0
+    assert report.deleted == {}
+    assert _snapshot(migrated)["address_lock"] == locks_before
+    assert "so nothing was deleted" in rekey.lines(report, dry_run=False)[-2]
+
+
 def test_the_key_id_is_short_stable_and_no_part_of_the_key() -> None:
     assert secretbox.key_id(OLD) == secretbox.key_id(OLD)
     assert secretbox.key_id(OLD) != secretbox.key_id(NEW)
