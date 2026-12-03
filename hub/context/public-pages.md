@@ -1094,6 +1094,25 @@ reloads to see more, and the hub's cost is one render per project per interval, 
 `data.online.as_of` changes with every render and is stored with it, while the HTML, its ETag and the sitemap's date
 change only with what the page shows.
 
+Because that render repeats for every public project on the timer, its reads are per page, not per item (card
+tsk-8bckx5n50193, audit round 6; the prod load test of 2026-12-03 found the nodes' CPU the limit). The holds on all
+the members' and agent owners' profiles are one read (`public_people.held_profiles`, `in_standing` for the account
+columns); the agents' public projects one read and `served_of` once (`public_agents.memberships_of`); their latest
+sessions one read (`latest_sessions`); the cards of every ticker event scanned one read plus one of their holds
+(`public_snapshot._Cards`), the decision's current title taken from those rows; and who is online is judged on the
+membership rows `members` read (`Person.row`), not read again. The person page's agents use the same helpers. On
+SQLite, one project page with 3 members, agents and ticker items of each kind took 59 statements and with 12 took 136;
+batched, 41 for both. A person page with 3 and with 12 agents took 37 and 118; batched, 15. The pages are byte for
+byte what the per-item reads rendered: `tests/test_public_render_cost.py` pins their digests, taken at 046a4d3b,
+and fails on the per-item form for the counts. `latest_sessions` is the hub's first window function
+(`row_number() OVER (PARTITION BY agent …)`, on SQLite 3.25+, PostgreSQL and MariaDB 10.2+): reading every
+session of every agent and keeping the newest in Python grows with the agents' history, and a query per agent was
+the cost being removed. Across `chunks.CHUNK` batches of memberships the newer of two firsts wins in Python, by
+(`started_at`, id), which only differs from the database's order on equal start times. `public_people.served` and
+`latest_session` for one stay as single reads: the people route and several tests fake `moderation.hold`, and
+`served_of` is `served` for many by the same columns. Reusing the membership rows means who is online is as of the
+members read, a moment earlier in the same render, which the shared read already decides for who is named.
+
 **Rejected:**
 - A live connection for visitors (a stream or polling the ticker): its load grows with every open tab, and it waits
   for a load test.
@@ -1774,8 +1793,9 @@ isolated agent is in neither. `render_project` reads the members once and hands 
 counts and whose pictures and presence are looked up cannot come from two membership reads.
 The shared read is a shared membership selection, not a snapshot of the page: the roles
 (`team_details`), the profile order, the pictures, the online state and the statistics are
-later reads, each as the database has it when it runs (`public_snapshot.online` reads the
-memberships again by the shared ids).
+later reads, each as the database has it when it runs. `public_snapshot.online` read the
+memberships again by the shared ids until tsk-8bckx5n50193; it judges the rows of the shared
+read since (the snapshot entry, 65c0167c).
 
 The order read does not filter the memberships again. Under READ COMMITTED (and on MariaDB,
 where the render's `xact_lock` is no lock) a member can leave, or an agent be isolated,
@@ -1870,7 +1890,7 @@ be cached publicly and stays a plain public read; what differs per reader is alr
 
 **Id:** 6f980a4a-0765-447a-8e8f-9fc911126903
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** card tsk-mtyyaqj39c22 (point 12 of its remainder: the rule of which cards are public spelled in several places); the lead's go of 2026-11-27 for the smallest part of it, with snapshot batching kept out; `public_cards.shown`, `shown_clause`, `public_project_views.board_rows`, `tests/test_public_board_rule.py`
 **See:** public-pages.md#who-a-public-page-names-lives-in-one-module-team-is-the-shown-members-of-that-read — cc4685d4-6489-4858-bd5e-cb0f490e853f — as of 2026-11-27
