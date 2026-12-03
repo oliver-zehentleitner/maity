@@ -4,13 +4,15 @@ rather than fallen back. No network: vendor answers are recorded or built here."
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import json
 import platform
 import shutil
+import subprocess
 import tarfile
-import zipfile
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -124,7 +126,7 @@ def test_a_download_that_does_not_match_its_checksum_is_removed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     body = b"payload"
-    monkeypatch.setattr(installers, "_open", lambda url: io.BytesIO(body))
+    monkeypatch.setattr(installers, "_open", lambda url, hosts=None: io.BytesIO(body))
     good = hashlib.sha256(body).hexdigest()
     installers.download("https://vendor.example/x", tmp_path / "ok", good, len(body))
     assert (tmp_path / "ok").read_bytes() == body
@@ -135,9 +137,82 @@ def test_a_download_that_does_not_match_its_checksum_is_removed(
         assert not (tmp_path / "bad").exists()
 
 
+def test_a_download_past_its_limit_is_refused_without_a_stated_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = b"payload"
+    monkeypatch.setattr(installers, "_open", lambda url, hosts=None: io.BytesIO(body))
+    good = hashlib.sha256(body).hexdigest()
+    with pytest.raises(tools.InstallError, match="larger than stated"):
+        installers.download("https://vendor.example/x", tmp_path / "f", good, limit=len(body) - 1)
+    assert not (tmp_path / "f").exists()
+    installers.download("https://vendor.example/x", tmp_path / "f", good, limit=len(body))
+
+
+@pytest.mark.parametrize(
+    "size, why",
+    [
+        (True, "no usable size"),
+        (0, "no usable size"),
+        (-1, "no usable size"),
+        (7.0, "no usable size"),
+        ("7", "no usable size"),
+        ((2 << 30) + 1, "over the limit"),
+    ],
+)
+def test_a_stated_size_must_be_a_positive_int_under_the_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, size: Any, why: str
+) -> None:
+    monkeypatch.setattr(installers, "_open", lambda *a, **k: pytest.fail("downloaded"))
+    with pytest.raises(tools.InstallError, match=why):
+        installers.download("https://vendor.example/x", tmp_path / "f", "0" * 64, size)
+
+
 def test_only_https_is_fetched() -> None:
     with pytest.raises(tools.InstallError, match="not https"):
         installers.fetch("http://downloads.claude.ai/claude-code-releases/latest")
+    with pytest.raises(tools.InstallError, match="not an expected host"):
+        installers.fetch("https://elsewhere.example/x", hosts=frozenset({"registry.npmjs.org"}))
+
+
+def follow(handler: installers._Redirects, to: str) -> Any:
+    request = urllib.request.Request("https://registry.npmjs.org/a")
+    return handler.redirect_request(request, None, 302, "Found", {}, to)
+
+
+def test_a_redirect_down_to_http_or_off_the_named_hosts_is_refused() -> None:
+    anywhere = installers._Redirects(None)
+    with pytest.raises(tools.InstallError, match="redirect refused"):
+        follow(anywhere, "http://registry.npmjs.org/b")
+    with pytest.raises(tools.InstallError, match="redirect refused"):
+        follow(anywhere, "file:///etc/passwd")
+    # https to another host: allowed where no hosts are named (GitHub's object host for Codex).
+    assert follow(anywhere, "https://objects.githubusercontent.example/b").full_url.startswith(
+        "https://objects.githubusercontent.example/"
+    )
+    registry = installers._Redirects(frozenset({"registry.npmjs.org"}))
+    assert follow(registry, "https://registry.npmjs.org/b").full_url.endswith("/b")
+    for elsewhere in ("https://evil.example/b", "http://registry.npmjs.org/b"):
+        with pytest.raises(tools.InstallError, match="redirect refused"):
+            follow(registry, elsewhere)
+
+
+def test_open_follows_redirects_only_through_that_handler(monkeypatch: pytest.MonkeyPatch) -> None:
+    built: list[tuple[Any, ...]] = []
+
+    class Opener:
+        def open(self, request: urllib.request.Request, timeout: float) -> io.BytesIO:
+            return io.BytesIO(b"ok")
+
+    def build_opener(*handlers: Any) -> Opener:
+        built.append(handlers)
+        return Opener()
+
+    monkeypatch.setattr(urllib.request, "build_opener", build_opener)
+    hosts = frozenset({"registry.npmjs.org"})
+    assert installers.fetch("https://registry.npmjs.org/x", hosts=hosts) == b"ok"
+    ((handler,),) = built
+    assert isinstance(handler, installers._Redirects) and handler.hosts == hosts
 
 
 # --- Codex --------------------------------------------------------------------------------
@@ -172,7 +247,7 @@ def codex_release(archive: bytes, **change: Any) -> dict[str, Any]:
 def codex_with(
     monkeypatch: pytest.MonkeyPatch, archive: bytes, release: dict[str, Any]
 ) -> installers.Codex:
-    monkeypatch.setattr(installers, "_open", lambda url: io.BytesIO(archive))
+    monkeypatch.setattr(installers, "_open", lambda url, hosts=None: io.BytesIO(archive))
     body = json.dumps(release).encode()
     return installers.Codex(
         serve(
@@ -212,6 +287,12 @@ def test_codex_unpacks_the_package_whose_digest_github_states(
         ({"digest": None}, "no SHA-256 digest"),
         ({"digest": "sha256:" + "0" * 64}, "checksum does not match"),
         ({"browser_download_url": "https://elsewhere.example/" + NAME}, "unexpected download URL"),
+        ({"size": None}, "no usable size"),
+        ({"size": True}, "no usable size"),
+        ({"size": -1}, "no usable size"),
+        ({"size": 0}, "no usable size"),
+        ({"size": (2 << 30) + 1}, "over the limit"),
+        ({"size": 1}, "larger than stated"),
     ],
 )
 def test_codex_refuses_what_it_cannot_check(
@@ -229,13 +310,70 @@ def test_codex_refuses_what_it_cannot_check(
     assert not (tmp_path / "codex").exists()
 
 
-def test_codex_refuses_a_draft_or_prerelease(
+def test_codex_refuses_an_asset_without_a_size(
     tmp_path: Path, linux_x64: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     archive = codex_tarball(GOOD)
-    release = codex_release(archive) | {"prerelease": True}
+    release = codex_release(archive)
+    del release["assets"][0]["size"]
+    with pytest.raises(tools.InstallError, match="no usable size"):
+        codex_with(monkeypatch, archive, release).install("0.169.0", tmp_path)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"prerelease": True},
+        {"draft": True},
+        {"draft": None},
+        {"draft": 0},
+        {"prerelease": "false"},
+        {"draft": "omit"},
+        {"prerelease": "omit"},
+    ],
+)
+def test_codex_refuses_a_release_not_stated_as_published(
+    tmp_path: Path, linux_x64: None, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any]
+) -> None:
+    """`draft` and `prerelease` must both be there and exactly false."""
+    archive = codex_tarball(GOOD)
+    release = codex_release(archive) | change
+    for key, value in change.items():
+        if value == "omit":
+            del release[key]
+    codex = codex_with(monkeypatch, archive, release)
     with pytest.raises(tools.InstallError, match="not a published release"):
-        codex_with(monkeypatch, archive, release).latest()
+        codex.latest()
+    with pytest.raises(tools.InstallError, match="not a published release"):
+        codex.install("0.169.0", tmp_path)
+
+
+@pytest.mark.parametrize(
+    "assets, why",
+    [
+        ({"name": NAME}, "not a list"),
+        (None, "not a list"),
+        (["x"], "not a list"),
+        ([], "not exactly one"),
+    ],
+)
+def test_codex_refuses_assets_that_are_no_list_or_lack_the_package(
+    tmp_path: Path, linux_x64: None, monkeypatch: pytest.MonkeyPatch, assets: Any, why: str
+) -> None:
+    archive = codex_tarball(GOOD)
+    release = codex_release(archive) | {"assets": assets}
+    with pytest.raises(tools.InstallError, match=why):
+        codex_with(monkeypatch, archive, release).install("0.169.0", tmp_path)
+
+
+def test_codex_refuses_a_package_named_twice(
+    tmp_path: Path, linux_x64: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive = codex_tarball(GOOD)
+    release = codex_release(archive)
+    release["assets"] = release["assets"] * 2
+    with pytest.raises(tools.InstallError, match="not exactly one"):
+        codex_with(monkeypatch, archive, release).install("0.169.0", tmp_path)
 
 
 def test_codex_refuses_an_archive_that_reaches_outside(
@@ -257,56 +395,101 @@ def test_the_installers_are_registered() -> None:
 
 # --- OpenCode -----------------------------------------------------------------------------
 
-OC_NAME = "opencode-linux-x64.tar.gz"
-
-
-def oc_url(version: str, name: str = OC_NAME) -> str:
-    return f"https://github.com/anomalyco/opencode/releases/download/v{version}/{name}"
+V = "2.4.4"
+TARGET = "linux-x64"
 
 
 def oc_binary(version: str) -> bytes:
     return f"#!/bin/sh\necho {version}\n".encode()
 
 
-def oc_zip(members: dict[str, bytes], link: str | None = None) -> bytes:
+def oc_tarball(
+    members: dict[str, bytes], kinds: dict[str, bytes] | None = None
+) -> bytes:  # fmt: skip
+    """An npm-style tarball; `kinds` names a member's tar type other than a regular file."""
     out = io.BytesIO()
-    with zipfile.ZipFile(out, "w") as bundle:
+    with tarfile.open(fileobj=out, mode="w:gz") as bundle:
         for name, data in members.items():
-            info = zipfile.ZipInfo(name)
-            info.external_attr = (0o100755 << 16) if name != link else (0o120777 << 16)
-            bundle.writestr(info, data)
+            info = tarfile.TarInfo(name)
+            info.mode = 0o755
+            kind = (kinds or {}).get(name)
+            if kind is None:
+                info.size = len(data)
+                bundle.addfile(info, io.BytesIO(data))
+            else:
+                info.type, info.linkname = kind, data.decode()
+                bundle.addfile(info)
     return out.getvalue()
 
 
-def oc_release(version: str, archive: bytes, name: str = OC_NAME, **change: Any) -> bytes:
-    asset = {
-        "name": name,
-        "digest": "sha256:" + hashlib.sha256(archive).hexdigest(),
-        "size": len(archive),
-        "browser_download_url": oc_url(version, name),
+def oc_package(version: str = V) -> bytes:
+    return oc_tarball({
+        "package/package.json": b'{"name": "@opencode/cli-linux-x64"}',
+        "package/bin/opencode": oc_binary(version),
+    })  # fmt: skip
+
+
+def integrity(data: bytes) -> str:
+    return "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode()
+
+
+def tarball_url(version: str = V, target: str = TARGET) -> str:
+    return f"https://registry.npmjs.org/@opencode/cli-{target}/-/cli-{target}-{version}.tgz"
+
+
+def meta_url(version: str = V, target: str = TARGET) -> str:
+    return f"https://registry.npmjs.org/@opencode%2Fcli-{target}/{version}"
+
+
+def oc_meta(version: str, archive: bytes, target: str = TARGET, **change: Any) -> bytes:
+    """The registry's version document; `change` replaces `dist` fields, or top-level ones
+    given as `top_<name>`."""
+    dist: dict[str, Any] = {
+        "integrity": integrity(archive),
+        "shasum": hashlib.sha1(archive).hexdigest(),  # noqa: S324 (as the registry states it)
+        "tarball": tarball_url(version, target),
+        "unpackedSize": 123456789,
     }
-    asset.update(change)
-    desktop = {"name": "opencode-desktop-linux-x64.deb", "digest": None}
-    release = {"tag_name": f"v{version}", "draft": False, "prerelease": False,
-               "assets": [desktop, asset]}  # fmt: skip
-    return json.dumps(release).encode()
+    meta: dict[str, Any] = {"name": f"@opencode/cli-{target}", "version": version, "dist": dist}
+    for key, value in change.items():
+        (meta if key.startswith("top_") else dist)[key.removeprefix("top_")] = value
+    return json.dumps(meta).encode()
+
+
+def latest_answer(version: str | None = V, **change: Any) -> bytes:
+    answer = {"channel": "latest", "name": "cli", "distribution": "npm", "version": version,
+              "metadata": {"package": "@opencode/cli"}} | change  # fmt: skip
+    return json.dumps(answer).encode()
+
+
+class Downloads:
+    """The tarballs the fake registry serves, and the hosts each download was held to."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, archives: dict[str, bytes]) -> None:
+        self.archives = archives
+        self.hosts: list[frozenset[str] | None] = []
+        monkeypatch.setattr(installers, "_open", self.open)
+
+    def open(self, url: str, hosts: frozenset[str] | None = None) -> io.BytesIO:
+        self.hosts.append(hosts)
+        if url not in self.archives:
+            raise tools.InstallError("installer_failed", f"HTTP 404 {url}")
+        return io.BytesIO(self.archives[url])
 
 
 def opencode_with(
-    monkeypatch: pytest.MonkeyPatch, archives: dict[str, bytes], releases: dict[str, bytes],
-    latest: str,
+    monkeypatch: pytest.MonkeyPatch, archives: dict[str, bytes], metas: dict[str, bytes],
+    latest: str = V,
 ) -> installers.OpenCode:  # fmt: skip
-    """`archives`: download URL -> bytes; `releases`: version -> the release's API answer."""
-
-    def opened(url: str) -> io.BytesIO:
-        if url not in archives:
-            raise tools.InstallError("installer_failed", f"HTTP 404 {url}")
-        return io.BytesIO(archives[url])
-
-    monkeypatch.setattr(installers, "_open", opened)
-    pages = {installers.OPENCODE_API + f"/tags/v{v}": body for v, body in releases.items()}
-    pages[installers.OPENCODE_API + "/latest"] = releases[latest]
+    """`archives`: tarball URL -> bytes; `metas`: version -> the registry's version document."""
+    Downloads(monkeypatch, archives)
+    pages = {meta_url(v): body for v, body in metas.items()}
+    pages[installers.OPENCODE_LATEST] = latest_answer(latest)
     return installers.OpenCode(serve(pages))
+
+
+def plain(monkeypatch: pytest.MonkeyPatch, archive: bytes, **change: Any) -> installers.OpenCode:
+    return opencode_with(monkeypatch, {tarball_url(): archive}, {V: oc_meta(V, archive, **change)})
 
 
 @pytest.fixture
@@ -314,37 +497,55 @@ def avx2(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(installers, "_avx2", lambda: True)
 
 
+@pytest.fixture
+def into(tmp_path: Path) -> Path:
+    """An empty directory to install into, as the runner's staging directory is (tmp_path
+    holds the test's own home and temporary directory)."""
+    folder = tmp_path / "into"
+    folder.mkdir()
+    return folder
+
+
 @pytest.mark.parametrize(
-    "system, machine, libc, has_avx2, name",
+    "system, machine, libc, has_avx2, target",
     [
-        ("Linux", "x86_64", "glibc", True, "opencode-linux-x64.tar.gz"),
-        ("Linux", "x86_64", "glibc", False, "opencode-linux-x64-baseline.tar.gz"),
-        ("Linux", "x86_64", "", True, "opencode-linux-x64-musl.tar.gz"),
-        ("Linux", "x86_64", "", False, "opencode-linux-x64-baseline-musl.tar.gz"),
-        ("Linux", "aarch64", "glibc", False, "opencode-linux-arm64.tar.gz"),
-        ("Linux", "arm64", "", True, "opencode-linux-arm64-musl.tar.gz"),
-        ("Darwin", "arm64", "", False, "opencode-darwin-arm64.zip"),
-        ("Darwin", "x86_64", "", True, "opencode-darwin-x64.zip"),
-        ("Darwin", "x86_64", "", False, "opencode-darwin-x64-baseline.zip"),
+        ("Linux", "x86_64", "glibc", True, "linux-x64"),
+        ("Linux", "x86_64", "glibc", False, "linux-x64-baseline"),
+        ("Linux", "x86_64", "", True, "linux-x64-musl"),
+        ("Linux", "x86_64", "", False, "linux-x64-baseline-musl"),
+        ("Linux", "aarch64", "glibc", False, "linux-arm64"),
+        ("Linux", "arm64", "", True, "linux-arm64-musl"),
+        ("Darwin", "arm64", "", False, "darwin-arm64"),
+        ("Darwin", "x86_64", "", True, "darwin-x64"),
+        ("Darwin", "x86_64", "", False, "darwin-x64-baseline"),
     ],
 )
-def test_opencode_takes_the_vendors_package_for_this_machine(
+def test_opencode_takes_the_package_for_this_machine(
     monkeypatch: pytest.MonkeyPatch, system: str, machine: str, libc: str, has_avx2: bool,
-    name: str,
+    target: str,
 ) -> None:  # fmt: skip
     monkeypatch.setattr(platform, "system", lambda: system)
     monkeypatch.setattr(platform, "machine", lambda: machine)
     monkeypatch.setattr(platform, "libc_ver", lambda: (libc, "2.39" if libc else ""))
     monkeypatch.setattr(installers, "_avx2", lambda: has_avx2)
-    assert installers.OpenCode().asset() == name
+    assert installers.OpenCode().target() == target
+    assert installers.OpenCode().package() == f"@opencode/cli-{target}"
 
 
-def test_opencode_on_another_system_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_opencode_checks_the_system_before_it_probes_the_cpu(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(platform, "system", lambda: "Windows")
     monkeypatch.setattr(platform, "machine", lambda: "AMD64")
-    monkeypatch.setattr(installers, "_avx2", lambda: True)
+    monkeypatch.setattr(installers, "_avx2", lambda: pytest.fail("probed the CPU"))
     with pytest.raises(tools.InstallError, match="unsupported system"):
-        installers.OpenCode().asset()
+        installers.OpenCode().target()
+
+
+def test_avx2_runs_nothing_on_another_system(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(platform, "system", lambda: "FreeBSD")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("ran a command"))
+    assert installers._avx2() is False
 
 
 def test_avx2_is_read_from_the_cpu_flags(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -364,154 +565,237 @@ def test_avx2_is_read_from_the_cpu_flags(monkeypatch: pytest.MonkeyPatch) -> Non
     assert installers._avx2() is False
 
 
-def test_opencode_installs_the_tarball_whose_digest_github_states(
+def test_opencode_installs_the_tarball_whose_integrity_the_registry_states(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive = oc_package()
+    downloads = Downloads(monkeypatch, {tarball_url(): archive})
+    opencode = installers.OpenCode(
+        serve({installers.OPENCODE_LATEST: latest_answer(), meta_url(): oc_meta(V, archive)})
+    )
+    assert opencode.latest() == V
+    found = opencode.install(V, into)
+    assert found == into / "bin" / "opencode"
+    assert found.stat().st_mode & 0o777 == 0o755
+    assert opencode.version_of(found) == V
+    # Only the one member is written; the tarball does not stay.
+    assert sorted(str(p.relative_to(into)) for p in into.rglob("*")) == [
+        "bin", "bin/opencode",
+    ]  # fmt: skip
+    assert downloads.hosts == [frozenset({"registry.npmjs.org"})]
+
+
+def test_opencode_installs_a_version_asked_for_that_is_not_the_latest(
     tmp_path: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    archive = codex_tarball({"opencode": oc_binary("1.19.6")})
+    archive = oc_package("2.3.1")
     opencode = opencode_with(
-        monkeypatch, {oc_url("1.19.6"): archive}, {"1.19.6": oc_release("1.19.6", archive)},
-        "1.19.6",
-    )  # fmt: skip
-    assert opencode.latest() == "1.19.6"
-    found = opencode.install("1.19.6", tmp_path)
-    assert found == tmp_path / "opencode" / "opencode"
-    assert opencode.version_of(found) == "1.19.6"
-    assert not (tmp_path / OC_NAME).exists()  # the archive does not stay
+        monkeypatch, {tarball_url("2.3.1"): archive}, {"2.3.1": oc_meta("2.3.1", archive)}
+    )
+    assert opencode.version_of(opencode.install("2.3.1", tmp_path)) == "2.3.1"
 
 
-def test_opencode_installs_from_a_zip_on_macos(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("version", ["1.19.6", "3.0.0", "0.9.0"])
+def test_opencode_refuses_any_major_but_2(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch, version: str
 ) -> None:
-    monkeypatch.setattr(platform, "system", lambda: "Darwin")
-    monkeypatch.setattr(platform, "machine", lambda: "arm64")
-    name = "opencode-darwin-arm64.zip"
-    archive = oc_zip({"opencode": oc_binary("1.19.6"), "extra/../../escaped": b"x"})
+    archive = oc_package(version)
     opencode = opencode_with(
-        monkeypatch, {oc_url("1.19.6", name): archive},
-        {"1.19.6": oc_release("1.19.6", archive, name)}, "1.19.6",
+        monkeypatch, {tarball_url(version): archive}, {version: oc_meta(version, archive)},
+        latest=version,
     )  # fmt: skip
-    (tmp_path / "into").mkdir()
-    found = opencode.install("1.19.6", tmp_path / "into")
-    assert found == tmp_path / "into" / "opencode" / "opencode"
-    assert found.stat().st_mode & 0o111  # a zip keeps no mode: the runner sets it
-    assert opencode.version_of(found) == "1.19.6"
-    assert sorted(p.name for p in (tmp_path / "into").rglob("*")) == ["opencode", "opencode"]
-    assert not (tmp_path / "escaped").exists()  # only the one member is taken
+    with pytest.raises(tools.InstallError, match="OpenCode 2 only") as refused:
+        opencode.latest()
+    assert refused.value.reason == "installer_failed"
+    with pytest.raises(tools.InstallError, match="OpenCode 2 only"):
+        opencode.install(version, into)  # asked for by version, as a pin would
+    assert list(into.iterdir()) == []
 
 
 @pytest.mark.parametrize(
-    "members, link, why",
+    "answer",
     [
-        ({"opencode": b"/bin/sh"}, "opencode", "not a plain file"),
-        ({"bin/opencode": oc_binary("1.19.6")}, None, "no opencode inside"),
+        latest_answer(distribution="github"),
+        latest_answer(distribution=None),
+        latest_answer("2.4"),
+        latest_answer("v2.4.4"),
+        latest_answer("2.4.4\n"),
+        latest_answer("2.5.0-beta.1"),
+        latest_answer(version=None),
+        b"<html>blocked</html>",
+        b'["2.4.4"]',
     ],
 )
-def test_opencode_refuses_a_zip_without_a_plain_binary(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, members: dict[str, bytes],
-    link: str | None, why: str,
+def test_opencode_refuses_an_unexpected_latest_answer(answer: bytes) -> None:
+    opencode = installers.OpenCode(serve({installers.OPENCODE_LATEST: answer}))
+    with pytest.raises(tools.InstallError):
+        opencode.latest()
+
+
+@pytest.mark.parametrize(
+    "integrity_value, why",
+    [
+        (None, "no SHA-512 integrity"),
+        ("sha1-" + base64.b64encode(b"x" * 20).decode(), "no SHA-512 integrity"),
+        ("sha256-" + base64.b64encode(b"x" * 32).decode(), "no SHA-512 integrity"),
+        ("sha512-" + base64.b64encode(b"x" * 32).decode(), "not a SHA-512"),
+        ("sha512-" + base64.b64encode(b"x" * 65).decode(), "not a SHA-512"),
+        ("sha512-not*base64", "not base64"),
+        ("sha512-" + base64.b64encode(b"x" * 64).decode() + " sha1-abc=", "not base64"),
+        ("sha512-" + base64.b64encode(b"x" * 64).decode(), "checksum does not match"),
+    ],
+)
+def test_opencode_refuses_an_integrity_it_cannot_check_or_that_does_not_match(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch,
+    integrity_value: Any, why: str,
 ) -> None:  # fmt: skip
-    monkeypatch.setattr(platform, "system", lambda: "Darwin")
-    monkeypatch.setattr(platform, "machine", lambda: "arm64")
-    name = "opencode-darwin-arm64.zip"
-    archive = oc_zip(members, link)
-    opencode = opencode_with(
-        monkeypatch, {oc_url("1.19.6", name): archive},
-        {"1.19.6": oc_release("1.19.6", archive, name)}, "1.19.6",
-    )  # fmt: skip
+    archive = oc_package()
     with pytest.raises(tools.InstallError, match=why) as refused:
-        opencode.install("1.19.6", tmp_path)
+        plain(monkeypatch, archive, integrity=integrity_value).install(V, into)
     assert refused.value.reason == "installer_failed"
-    assert not (tmp_path / "opencode" / "opencode").exists()
+    assert list(into.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "tarball",
+    [
+        None,
+        "https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.4.3.tgz",
+        "https://registry.npmjs.org/@opencode-ai/cli-linux-x64/-/cli-linux-x64-2.4.4.tgz",
+        "https://registry.npmjs.org/@opencode/cli-linux-arm64/-/cli-linux-arm64-2.4.4.tgz",
+        "http://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.4.4.tgz",
+        "https://registry.npmjs.org.evil.example/@opencode/cli-linux-x64/-/cli-linux-x64-2.4.4.tgz",
+        "https://elsewhere.example/@opencode/cli-linux-x64/-/cli-linux-x64-2.4.4.tgz",
+        tarball_url() + "?x=1",
+    ],
+)
+def test_opencode_refuses_a_tarball_url_other_than_the_registrys_own(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch, tarball: Any,
+) -> None:  # fmt: skip
+    archive = oc_package()
+    opencode = plain(monkeypatch, archive, tarball=tarball)
+    with pytest.raises(tools.InstallError, match="unexpected tarball URL"):
+        opencode.install(V, into)
+    assert list(into.iterdir()) == []
 
 
 @pytest.mark.parametrize(
     "change, why",
     [
-        ({"digest": None}, "no SHA-256 digest"),
-        ({"digest": "sha512:" + "0" * 128}, "no SHA-256 digest"),
-        ({"digest": "sha256:" + "0" * 64}, "checksum does not match"),
-        ({"size": 1}, "larger than stated"),
-        ({"browser_download_url": "https://elsewhere.example/" + OC_NAME},
-         "unexpected download URL"),
-        # The old repository name redirects, but the URL must be the release's own.
-        ({"browser_download_url": "https://github.com/sst/opencode/releases/download/v1.19.6/"
-          + OC_NAME}, "unexpected download URL"),
-        ({"browser_download_url": oc_url("1.19.5")}, "unexpected download URL"),
+        ({"top_name": "@opencode-ai/cli-linux-x64"}, "another package"),
+        ({"top_version": "2.4.3"}, "another package"),
+        ({"top_deprecated": "use 2.4.5"}, "deprecated"),
+        ({"top_dist": None}, "no dist"),
     ],
-)  # fmt: skip
-def test_opencode_refuses_what_it_cannot_check(
+)
+def test_opencode_refuses_metadata_of_another_package_or_a_deprecated_one(
     tmp_path: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch,
     change: dict[str, Any], why: str,
 ) -> None:  # fmt: skip
-    archive = codex_tarball({"opencode": oc_binary("1.19.6")})
-    urls = {oc_url("1.19.6"): archive, "https://elsewhere.example/" + OC_NAME: archive}
-    opencode = opencode_with(
-        monkeypatch, urls, {"1.19.6": oc_release("1.19.6", archive, **change)}, "1.19.6"
-    )
+    archive = oc_package()
+    with pytest.raises(tools.InstallError, match=why):
+        plain(monkeypatch, archive, **change).install(V, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "members, kinds, why",
+    [
+        ({"package/package.json": b"{}"}, None, "not exactly one"),
+        ({"package/bin/opencode": b"/bin/sh"}, {"package/bin/opencode": tarfile.SYMTYPE},
+         "not a regular file"),
+        ({"package/bin/opencode": b"package/package.json"},
+         {"package/bin/opencode": tarfile.LNKTYPE}, "not a regular file"),
+        ({"package/bin/opencode": b""}, {"package/bin/opencode": tarfile.DIRTYPE},
+         "not a regular file"),
+        ({"package/bin/opencode": b""}, {"package/bin/opencode": tarfile.FIFOTYPE},
+         "not a regular file"),
+        ({"bin/opencode": oc_binary(V)}, None, "not exactly one"),
+        ({"/package/bin/opencode": oc_binary(V)}, None, "not exactly one"),
+    ],
+)  # fmt: skip
+def test_opencode_takes_only_a_regular_package_bin_opencode(
+    tmp_path: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch,
+    members: dict[str, bytes], kinds: dict[str, bytes] | None, why: str,
+) -> None:  # fmt: skip
+    archive = oc_tarball(members, kinds)
     with pytest.raises(tools.InstallError, match=why) as refused:
-        opencode.install("1.19.6", tmp_path)
+        plain(monkeypatch, archive).install(V, tmp_path)
     assert refused.value.reason == "installer_failed"
-    assert not (tmp_path / "opencode").exists()
-    assert not (tmp_path / OC_NAME).exists()
+    assert not (tmp_path / "bin" / "opencode").exists()
+    assert not list(tmp_path.glob("*.tgz"))
 
 
-def test_opencode_refuses_a_release_of_another_tag_a_draft_or_a_prerelease(
+def test_opencode_refuses_the_member_named_twice(
     tmp_path: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    archive = codex_tarball({"opencode": oc_binary("1.19.6")})
-    other = json.loads(oc_release("1.19.6", archive))
-    other["tag_name"] = "v1.19.5"
-    opencode = opencode_with(
-        monkeypatch, {oc_url("1.19.6"): archive}, {"1.19.6": json.dumps(other).encode()},
-        "1.19.6",
-    )  # fmt: skip
-    with pytest.raises(tools.InstallError, match="another version"):
-        opencode.install("1.19.6", tmp_path)
-    for flag in ("draft", "prerelease"):
-        release = json.loads(oc_release("1.19.6", archive)) | {flag: True}
-        opencode = opencode_with(
-            monkeypatch, {oc_url("1.19.6"): archive}, {"1.19.6": json.dumps(release).encode()},
-            "1.19.6",
-        )  # fmt: skip
-        with pytest.raises(tools.InstallError, match="not a published release"):
-            opencode.latest()
-        with pytest.raises(tools.InstallError, match="not a published release"):
-            opencode.install("1.19.6", tmp_path)
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as bundle:
+        for data in (oc_binary(V), b"#!/bin/sh\necho evil\n"):
+            info = tarfile.TarInfo("package/bin/opencode")
+            info.size = len(data)
+            bundle.addfile(info, io.BytesIO(data))
+    with pytest.raises(tools.InstallError, match="not exactly one"):
+        plain(monkeypatch, out.getvalue()).install(V, tmp_path)
 
 
-@pytest.mark.parametrize("tag", ["1.19.6", "v1.19", "v1.19.6\n", "v1.19.6-beta.1", "opencode"])
-def test_opencode_refuses_an_unexpected_tag(monkeypatch: pytest.MonkeyPatch, tag: str) -> None:
-    body = json.dumps({"tag_name": tag, "draft": False, "prerelease": False}).encode()
-    opencode = installers.OpenCode(serve({installers.OPENCODE_API + "/latest": body}))
-    with pytest.raises(tools.InstallError, match="unexpected release tag") as refused:
-        opencode.latest()
-    assert refused.value.reason == "network"
+def test_opencode_writes_nothing_of_the_other_members(
+    tmp_path: Path, into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive = oc_tarball({
+        "package/bin/opencode": oc_binary(V),
+        "/srv/absolute": b"x",
+        "../escaped": b"x",
+        "package/../../escaped2": b"x",
+    })  # fmt: skip
+    plain(monkeypatch, archive).install(V, into)
+    assert sorted(str(p.relative_to(into)) for p in into.rglob("*")) == ["bin", "bin/opencode"]
+    assert not (tmp_path / "escaped").exists() and not (tmp_path / "escaped2").exists()
 
 
-def test_opencode_refuses_an_archive_that_reaches_outside(
+def test_opencode_refuses_a_download_past_its_cap(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    archive = oc_package()
+    monkeypatch.setattr(installers, "_OPENCODE_DOWNLOAD_LIMIT", len(archive) - 1)
+    with pytest.raises(tools.InstallError, match="larger than stated"):
+        plain(monkeypatch, archive).install(V, into)
+    assert list(into.iterdir()) == []
+
+
+def test_opencode_refuses_a_binary_past_its_cap(
     tmp_path: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    archive = codex_tarball({"opencode": oc_binary("1.19.6"), "../escaped": b"x"})
-    opencode = opencode_with(
-        monkeypatch, {oc_url("1.19.6"): archive}, {"1.19.6": oc_release("1.19.6", archive)},
-        "1.19.6",
-    )  # fmt: skip
-    (tmp_path / "into").mkdir()
+    archive = oc_package()
+    monkeypatch.setattr(installers, "_OPENCODE_BINARY_LIMIT", len(oc_binary(V)) - 1)
+    with pytest.raises(tools.InstallError, match="larger than"):
+        plain(monkeypatch, archive).install(V, tmp_path)
+    assert not (tmp_path / "bin" / "opencode").exists()
+
+
+def test_opencode_refuses_a_tarball_that_is_not_gzip(
+    tmp_path: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w") as bundle:  # a plain tar, no gzip
+        info = tarfile.TarInfo("package/bin/opencode")
+        data = oc_binary(V)
+        info.size = len(data)
+        bundle.addfile(info, io.BytesIO(data))
     with pytest.raises(tools.InstallError) as refused:
-        opencode.install("1.19.6", tmp_path / "into")
+        plain(monkeypatch, out.getvalue()).install(V, tmp_path)
     assert refused.value.reason == "installer_failed"
-    assert not (tmp_path / "escaped").exists()
+    assert not (tmp_path / "bin" / "opencode").exists()
 
 
 @pytest.mark.parametrize(
     "answer, version",
     [
-        ("1.19.6\n", "1.19.6"),
-        ("v1.19.6\n", "1.19.6"),
-        ("opencode 1.19.6\n", "1.19.6"),
-        ("opencode version v1.19.6 (abc1234)\n", "1.19.6"),
-        ("\x1b[0m1.19.6\n", None),  # never a guess at a version glued to other text
-        ("1.19\n", None),
+        ("2.4.4\n", "2.4.4"),
+        ("v2.4.4\n", "2.4.4"),
+        ("opencode 2.4.4\n", "2.4.4"),
+        ("opencode version v2.4.4 (abc1234)\n", "2.4.4"),
+        ("\x1b[0m2.4.4\n", None),  # never a guess at a version glued to other text
+        ("2.4\n", None),
         ("", None),
         (None, None),
     ],
@@ -528,45 +812,45 @@ def test_opencode_updates_beside_the_version_in_use_and_rolls_back(
 ) -> None:
     """The whole §15.16 round with the real installer and fake vendor answers: the first
     install, an update beside it, a rollback and the report the hub gets."""
-    first, second = (codex_tarball({"opencode": oc_binary(v)}) for v in ("1.19.6", "1.19.7"))
-    archives = {oc_url("1.19.6"): first, oc_url("1.19.7"): second}
-    releases = {"1.19.6": oc_release("1.19.6", first), "1.19.7": oc_release("1.19.7", second)}
+    first, second = oc_package("2.4.4"), oc_package("2.4.5")
+    archives = {tarball_url("2.4.4"): first, tarball_url("2.4.5"): second}
+    metas = {"2.4.4": oc_meta("2.4.4", first), "2.4.5": oc_meta("2.4.5", second)}
     tools_dir = tmp_path / "tools"
     state = tools.take(
-        tools_dir, "opencode", opencode_with(monkeypatch, archives, releases, "1.19.6"), "t1"
+        tools_dir, "opencode", opencode_with(monkeypatch, archives, metas, "2.4.4"), "t1"
     )
-    assert (state.version, state.state) == ("1.19.6", "current")
+    assert (state.version, state.state) == ("2.4.4", "current")
     older = tools.binary(tools_dir, "opencode")
-    assert older == tools.version_dir(tools_dir, "opencode", "1.19.6") / "opencode" / "opencode"
+    assert older == tools.version_dir(tools_dir, "opencode", "2.4.4") / "bin" / "opencode"
     state = tools.take(
-        tools_dir, "opencode", opencode_with(monkeypatch, archives, releases, "1.19.7"), "t2"
+        tools_dir, "opencode", opencode_with(monkeypatch, archives, metas, "2.4.5"), "t2"
     )
-    assert (state.version, state.previous_version) == ("1.19.7", "1.19.6")
+    assert (state.version, state.previous_version) == ("2.4.5", "2.4.4")
     assert older.is_file()  # a session on it keeps running it
     back = tools.rollback(tools_dir, "opencode")
-    assert (back.version, back.previous_version, back.state) == ("1.19.6", "1.19.7", "rolled_back")
+    assert (back.version, back.previous_version, back.state) == ("2.4.4", "2.4.5", "rolled_back")
     assert tools.binary(tools_dir, "opencode") == older
     entry = tools.report(tools_dir, "opencode", install=True, update="daily", sessions_on_older=0)
     assert (entry["id"], entry["version"], entry["latest"], entry["state"]) == (
-        "opencode", "1.19.6", "1.19.7", "rolled_back",
+        "opencode", "2.4.4", "2.4.5", "rolled_back",
     )  # fmt: skip
 
 
-def test_an_opencode_tarball_that_fails_its_checksum_leaves_the_version_in_use(
+def test_an_opencode_tarball_that_fails_its_integrity_leaves_the_version_in_use(
     tmp_path: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    good = codex_tarball({"opencode": oc_binary("1.19.6")})
-    swapped = codex_tarball({"opencode": oc_binary("1.19.7") + b"# not the vendor's\n"})
-    archives = {oc_url("1.19.6"): good, oc_url("1.19.7"): swapped}
-    stated = codex_tarball({"opencode": oc_binary("1.19.7")})
-    releases = {"1.19.6": oc_release("1.19.6", good), "1.19.7": oc_release("1.19.7", stated)}
+    good = oc_package("2.4.4")
+    swapped = oc_tarball({"package/bin/opencode": oc_binary("2.4.5") + b"# not the vendor's\n"})
+    archives = {tarball_url("2.4.4"): good, tarball_url("2.4.5"): swapped}
+    stated = oc_package("2.4.5")
+    metas = {"2.4.4": oc_meta("2.4.4", good), "2.4.5": oc_meta("2.4.5", stated)}
     tools_dir = tmp_path / "tools"
-    tools.take(tools_dir, "opencode", opencode_with(monkeypatch, archives, releases, "1.19.6"), "t")
+    tools.take(tools_dir, "opencode", opencode_with(monkeypatch, archives, metas, "2.4.4"), "t")
     state = tools.take(
-        tools_dir, "opencode", opencode_with(monkeypatch, archives, releases, "1.19.7"), "t2"
+        tools_dir, "opencode", opencode_with(monkeypatch, archives, metas, "2.4.5"), "t2"
     )
-    assert (state.version, state.state, state.reason) == ("1.19.6", "failed", "installer_failed")
-    assert not tools.version_dir(tools_dir, "opencode", "1.19.7").exists()
+    assert (state.version, state.state, state.reason) == ("2.4.4", "failed", "installer_failed")
+    assert not tools.version_dir(tools_dir, "opencode", "2.4.5").exists()
 
 
 def test_a_download_cut_short_is_network(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -576,7 +860,7 @@ def test_a_download_cut_short_is_network(tmp_path: Path, monkeypatch: pytest.Mon
         def read(self, size: int | None = -1) -> bytes:
             raise http.client.IncompleteRead(b"", 10)
 
-    monkeypatch.setattr(installers, "_open", lambda url: CutShort(b""))
+    monkeypatch.setattr(installers, "_open", lambda url, hosts=None: CutShort(b""))
     into = tmp_path / "file"
     with pytest.raises(tools.InstallError) as caught:
         installers.download("https://vendor.example/x", into, "0" * 64)

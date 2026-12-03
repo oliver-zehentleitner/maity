@@ -194,7 +194,8 @@ def test_a_managed_tool_never_updates_itself(tmp_path: Path) -> None:
         launched = adapters.launch(opencode)
         written = json.loads((opencode.agent_dir / "opencode.json").read_text(encoding="utf-8"))
         assert written.get("autoupdate") is autoupdate
-        assert ("OPENCODE_DISABLE_AUTOUPDATE" in launched.env) is bool(managed)
+        expected = "true" if managed else None  # the value OpenCode's own examples use
+        assert launched.env.get("OPENCODE_DISABLE_AUTOUPDATE") == expected
 
 
 def test_sessions_on_an_older_binary_are_counted(tmp_path: Path) -> None:

@@ -3,8 +3,8 @@
 Rules (lotse 131248): the runner never runs a script it has just downloaded; it fetches one
 exact version's package straight from the vendor, checks it against the vendor's checksum
 before it is unpacked or run, and refuses (InstallError) rather than fall back to anything it
-cannot check. What each installer verifies, and what it does not, is written beside it and in
-docs/runners.md.
+cannot check. Every request and every redirect is https; a download is capped in size. What
+each installer verifies, and what it does not, is written beside it and in docs/runners.md.
 
 A tool not listed in INSTALLERS cannot be configured with `install` or `update`.
 """
@@ -18,13 +18,13 @@ import json
 import os
 import platform
 import re
-import shutil
 import subprocess
 import tarfile
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
-import zipfile
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -34,26 +34,53 @@ from maity_runner import tools
 _TIMEOUT = 60
 _CHUNK = 1 << 20
 _META_LIMIT = 4 << 20  # manifests, signatures, release metadata
+_DOWNLOAD_LIMIT = 2 << 30  # no package is taken larger than this, whatever its vendor states
 _VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 
 
-def _open(url: str) -> Any:
+def _allowed(url: str, hosts: frozenset[str] | None) -> bool:
+    parts = urllib.parse.urlsplit(url)
+    return parts.scheme == "https" and (hosts is None or parts.hostname in hosts)
+
+
+class _Redirects(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only to https, and only to `hosts` when the caller names them:
+    urllib's own handler would follow an https answer down to http or to any host."""
+
+    def __init__(self, hosts: frozenset[str] | None) -> None:
+        self.hosts = hosts
+
+    def redirect_request(
+        self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:  # fmt: skip
+        if not _allowed(newurl, self.hosts):
+            raise tools.InstallError("installer_failed", f"redirect refused: {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _open(url: str, hosts: frozenset[str] | None = None) -> Any:
+    """`url` over https, every redirect https as well; with `hosts`, the URL and every
+    redirect on one of them."""
     if not url.startswith("https://"):
         raise tools.InstallError("installer_failed", f"not https: {url}")
+    if not _allowed(url, hosts):
+        raise tools.InstallError("installer_failed", f"not an expected host: {url}")
     request = urllib.request.Request(  # noqa: S310 (https only, checked above)
         url, headers={"User-Agent": "maity-runner"}
     )
+    opener = urllib.request.build_opener(_Redirects(hosts))
     try:
-        return urllib.request.urlopen(request, timeout=_TIMEOUT)  # noqa: S310 (https only)
+        return opener.open(request, timeout=_TIMEOUT)
     except urllib.error.HTTPError as error:
         raise tools.InstallError("installer_failed", f"{url}: HTTP {error.code}") from error
     except (urllib.error.URLError, OSError) as error:
         raise tools.InstallError("network", f"{url}: {error}") from error
 
 
-def fetch(url: str, limit: int = _META_LIMIT) -> bytes:
+def fetch(url: str, limit: int = _META_LIMIT, hosts: frozenset[str] | None = None) -> bytes:
     """A small document, refused when larger than `limit`."""
-    with _open(url) as response:
+    with _open(url, hosts) as response:
         try:
             data = response.read(limit + 1)
         except (OSError, http.client.HTTPException) as error:  # a truncated answer, too
@@ -63,14 +90,29 @@ def fetch(url: str, limit: int = _META_LIMIT) -> bytes:
     return bytes(data)
 
 
-def download(url: str, into: Path, sha256: str, size: int | None = None) -> None:
-    """Stream `url` to `into` and refuse it unless its SHA-256 is `sha256` (and its size
-    `size`, when the vendor states one). A refused file is removed."""
-    digest = hashlib.sha256()
+def _size(value: object) -> int:
+    """A vendor's stated size: a positive int (never a bool) no larger than the download
+    limit, else refused."""
+    if type(value) is not int or value <= 0:
+        raise tools.InstallError("installer_failed", f"no usable size stated: {value!r}")
+    if value > _DOWNLOAD_LIMIT:
+        raise tools.InstallError("installer_failed", f"stated size {value} over the limit")
+    return value
+
+
+def download(
+    url: str, into: Path, digest_hex: str, size: int | None = None, *,
+    algorithm: str = "sha256", limit: int = _DOWNLOAD_LIMIT,
+    hosts: frozenset[str] | None = None,
+) -> None:  # fmt: skip
+    """Stream `url` to `into` and refuse it unless its `algorithm` digest is `digest_hex`
+    (and its size `size`, when the vendor states one). Never more than `limit` bytes, or
+    `size` when that is smaller. A refused file is removed."""
+    digest = hashlib.new(algorithm)
     written = 0
-    cap = size if size is not None else 2 << 30
+    cap = min(_size(size), limit) if size is not None else limit
     try:
-        with _open(url) as response, open(into, "wb") as out:
+        with _open(url, hosts) as response, open(into, "wb") as out:
             while chunk := response.read(_CHUNK):
                 written += len(chunk)
                 if written > cap:
@@ -85,7 +127,7 @@ def download(url: str, into: Path, sha256: str, size: int | None = None) -> None
         # a reset, a timeout, or a body cut short (IncompleteRead); a full disk stays OSError
         into.unlink(missing_ok=True)
         raise tools.InstallError("network", f"{url}: {error}") from error
-    if (size is not None and written != size) or digest.hexdigest() != sha256:
+    if (size is not None and written != size) or digest.hexdigest() != digest_hex:
         into.unlink(missing_ok=True)
         raise tools.InstallError("installer_failed", f"{url}: checksum does not match")
 
@@ -214,9 +256,10 @@ class ClaudeCode:
 
 # --- Codex ------------------------------------------------------------------------------
 #
-# Verified: the package tarball's SHA-256 against the `digest` GitHub's release API states
-# for that asset (the release tagged rust-v<version>, not a draft or prerelease); unpacked
-# only with the tarfile "data" filter (no links or paths out of its directory).
+# Verified: the package tarball's SHA-256 and size against the `digest` and `size` GitHub's
+# release API states for that asset (the release tagged rust-v<version>, `draft` and
+# `prerelease` both exactly false); unpacked only with the tarfile "data" filter (no links or
+# paths out of its directory), its members together no larger than the download limit.
 # Not verified: the asset's sigstore bundle (the runner carries no sigstore verifier), so the
 # trust is GitHub's and the vendor's release account, over HTTPS.
 
@@ -224,14 +267,31 @@ CODEX_API = "https://api.github.com/repos/openai/codex/releases"
 
 
 def published_release(get: Callable[[str], bytes], url: str) -> dict[str, Any]:
-    """A GitHub release's metadata, refused unless it is published (no draft, no prerelease)."""
+    """A GitHub release's metadata, refused unless it says it is published: `draft` and
+    `prerelease` both present and exactly false (a missing flag or another value refuses)."""
     try:
         release = json.loads(get(url))
     except ValueError as error:
         raise tools.InstallError("network", "release metadata is not JSON") from error
-    if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
+    if (
+        not isinstance(release, dict)
+        or release.get("draft") is not False
+        or release.get("prerelease") is not False
+    ):
         raise tools.InstallError("installer_failed", "not a published release")
     return release
+
+
+def release_asset(release: dict[str, Any], name: str) -> dict[str, Any]:
+    """The one asset of the release named `name`; refused when the assets are no list of
+    objects, or when it is missing or named twice."""
+    assets = release.get("assets")
+    if not isinstance(assets, list) or not all(isinstance(a, dict) for a in assets):
+        raise tools.InstallError("installer_failed", "release assets are not a list")
+    found: list[dict[str, Any]] = [a for a in assets if a.get("name") == name]
+    if len(found) != 1:
+        raise tools.InstallError("installer_failed", f"{name}: not exactly one such asset")
+    return found[0]
 
 
 class Codex:
@@ -262,21 +322,24 @@ class Codex:
             raise tools.InstallError("installer_failed", f"not a version: {version!r}")
         release = self._release(f"{CODEX_API}/tags/rust-v{version}")
         name = f"codex-package-{self.target()}.tar.gz"
-        asset = next((a for a in release.get("assets", []) if a.get("name") == name), None)
-        digest = str((asset or {}).get("digest") or "")
-        url = str((asset or {}).get("browser_download_url") or "")
+        asset = release_asset(release, name)
+        digest = str(asset.get("digest") or "")
+        url = str(asset.get("browser_download_url") or "")
         if not digest.startswith("sha256:") or not re.fullmatch(r"[0-9a-f]{64}", digest[7:]):
             raise tools.InstallError("installer_failed", f"{name}: no SHA-256 digest")
         prefix = f"https://github.com/openai/codex/releases/download/rust-v{version}/"
         if url != prefix + name:
             raise tools.InstallError("installer_failed", f"{name}: unexpected download URL")
+        size = _size(asset.get("size"))  # stated, positive and under the limit, or refused
         archive = into / name
-        size = (asset or {}).get("size")
-        download(url, archive, digest[7:], size if isinstance(size, int) else None)
+        # https on every hop; GitHub answers from its own object host, so no host list here.
+        download(url, archive, digest[7:], size)
         if not hasattr(tarfile, "data_filter"):
             raise tools.InstallError("installer_failed", "this Python cannot unpack safely")
         try:
-            with tarfile.open(archive) as bundle:
+            with tarfile.open(archive, "r:gz") as bundle:
+                if sum(m.size for m in bundle.getmembers()) > _DOWNLOAD_LIMIT:
+                    raise tools.InstallError("installer_failed", f"{name}: unpacks too large")
                 bundle.extractall(into / "codex", filter="data")
         except (tarfile.TarError, OSError) as error:
             raise tools.InstallError("installer_failed", f"{name}: {error}") from error
@@ -294,23 +357,34 @@ class Codex:
 
 # --- OpenCode ---------------------------------------------------------------------------
 #
-# Verified as Codex is: the package's SHA-256 against the `digest` GitHub's release API states
-# for that asset (the release tagged v<version>, not a draft or prerelease), and its size; the
-# download URL must be that release's asset in anomalyco/opencode (sst/opencode, the old name,
-# redirects there). The vendor publishes no checksum file and no signature. A tarball is
-# unpacked with the tarfile "data" filter; from a zip (macOS) only the one member `opencode`
-# is taken, never a link. Not verified: GitHub's build-provenance attestation of the asset (the
-# runner carries no sigstore verifier), so the trust is GitHub's and the vendor's release
-# account, over HTTPS (context: cli/context/runner.md, the OpenCode installer).
+# OpenCode 2 from the npm registry, the owner's decision (context: cli/context/runner.md, the
+# OpenCode installer). The version is the one opencode.ai's update endpoint names for the npm
+# distribution, or the one asked for; any major but 2 is refused, since the runner's starts
+# need OpenCode 2 (`--standalone`). Verified: the registry's metadata for exactly
+# `@opencode/cli-<target>@<version>` (name and version as asked, not deprecated), the tarball
+# only from the registry URL that metadata must name, and its SHA-512 against the metadata's
+# `dist.integrity`. The registry states no tarball size (`dist.unpackedSize` is the unpacked
+# one), so the download is capped instead. Of the tarball only the regular file
+# `package/bin/opencode` is taken, its bytes capped as well. Not verified: the package's
+# provenance attestation (a later card), so the trust is the registry's and the vendor's
+# publishing account, over HTTPS.
 
-OPENCODE_REPO = "anomalyco/opencode"
-OPENCODE_API = f"https://api.github.com/repos/{OPENCODE_REPO}/releases"
+OPENCODE_LATEST = "https://opencode.ai/update/api/latest/cli/npm"
+NPM_HOST = "registry.npmjs.org"
+NPM_REGISTRY = f"https://{NPM_HOST}"
+OPENCODE_SCOPE = "@opencode"
+OPENCODE_MAJOR = 2
+OPENCODE_MEMBER = "package/bin/opencode"
+_OPENCODE_DOWNLOAD_LIMIT = 512 << 20  # the tarball, which the registry states no size for
+_OPENCODE_BINARY_LIMIT = 1 << 30  # the one member taken from it
 
 
 def _avx2() -> bool:
     """Whether this x86-64 CPU has AVX2, which OpenCode's plain x64 build needs; False when
-    it cannot be read, so the `baseline` build (any x86-64) is taken then."""
-    if platform.system() == "Linux":
+    it cannot be read, so the `baseline` build (any x86-64) is taken then. Read on Linux and
+    macOS only; any other system answers False without running anything."""
+    system = platform.system()
+    if system == "Linux":
         try:
             info = Path("/proc/cpuinfo").read_text(encoding="ascii", errors="replace")
         except OSError:
@@ -319,6 +393,8 @@ def _avx2() -> bool:
             line.startswith("flags") and "avx2" in line.split(":", 1)[-1].split()
             for line in info.splitlines()
         )
+    if system != "Darwin":
+        return False
     try:
         done = subprocess.run(  # noqa: S603 (the system's own sysctl, by its path)
             ["/usr/sbin/sysctl", "-n", "machdep.cpu.leaf7_features"],
@@ -329,75 +405,116 @@ def _avx2() -> bool:
     return done.returncode == 0 and "AVX2" in done.stdout.upper().split()
 
 
+def _npm_fetch(url: str) -> bytes:
+    """The default fetch for OpenCode: the registry's answers stay on the registry's host,
+    redirects included; anything else is https on every hop."""
+    on_registry = urllib.parse.urlsplit(url).hostname == NPM_HOST
+    return fetch(url, hosts=frozenset({NPM_HOST}) if on_registry else None)
+
+
+def _json_object(data: bytes, what: str) -> dict[str, Any]:
+    try:
+        found = json.loads(data)
+    except ValueError as error:
+        raise tools.InstallError("network", f"{what} is not JSON") from error
+    if not isinstance(found, dict):
+        raise tools.InstallError("installer_failed", f"{what} is not an object")
+    return found
+
+
+def _opencode_version(version: str) -> str:
+    """`version` when it is a plain X.Y.Z of major 2; a prerelease (`2.5.0-beta.1`) is no
+    plain version and refused as well, since the runner cannot order it."""
+    if not _VERSION.fullmatch(version):
+        raise tools.InstallError("installer_failed", f"not a version: {version!r}")
+    if int(version.split(".", 1)[0]) != OPENCODE_MAJOR:
+        raise tools.InstallError(
+            "installer_failed", f"OpenCode {version}: the runner takes OpenCode 2 only"
+        )
+    return version
+
+
+def _sha512_hex(integrity: object) -> str:
+    """The hex SHA-512 of an npm `dist.integrity` (`sha512-<base64 of 64 bytes>`); refused
+    for any other algorithm, several values, or a value that is not exactly 64 bytes."""
+    if not isinstance(integrity, str) or not integrity.startswith("sha512-"):
+        raise tools.InstallError("installer_failed", "no SHA-512 integrity")
+    try:
+        raw = base64.b64decode(integrity.removeprefix("sha512-"), validate=True)
+    except ValueError as error:
+        raise tools.InstallError("installer_failed", "integrity is not base64") from error
+    if len(raw) != hashlib.sha512().digest_size:
+        raise tools.InstallError("installer_failed", "integrity is not a SHA-512")
+    return raw.hex()
+
+
 class OpenCode:
-    def __init__(self, get: Callable[[str], bytes] = fetch) -> None:
+    def __init__(self, get: Callable[[str], bytes] = _npm_fetch) -> None:
         self.get = get
 
-    def asset(self) -> str:
-        """This machine's package, as the vendor names them: `opencode-<os>-<arch>`, with
-        `-baseline` on an x86-64 without AVX2 and `-musl` on a Linux without glibc."""
-        system, arch = platform.system(), _arch()
+    def target(self) -> str:
+        """This machine's package suffix: `<os>-<arch>`, then `-baseline` on an x86-64
+        without AVX2, then `-musl` on a Linux without glibc. The system is checked first, so
+        nothing is probed on one OpenCode is not built for."""
+        system = platform.system()
+        if system not in ("Linux", "Darwin"):
+            raise tools.InstallError("installer_failed", f"unsupported system {system}")
+        arch = _arch()
         baseline = "-baseline" if arch == "x64" and not _avx2() else ""
         if system == "Linux":
-            musl = "-musl" if _musl() else ""
-            return f"opencode-linux-{arch}{baseline}{musl}.tar.gz"
-        if system == "Darwin":
-            if arch == "arm64":
-                return "opencode-darwin-arm64.zip"
-            return f"opencode-darwin-x64{baseline}.zip"
-        raise tools.InstallError("installer_failed", f"unsupported system {system}")
+            return f"linux-{arch}{baseline}" + ("-musl" if _musl() else "")
+        return f"darwin-{arch}{baseline}"
 
-    def _release(self, url: str) -> dict[str, Any]:
-        return published_release(self.get, url)
+    def package(self) -> str:
+        return f"{OPENCODE_SCOPE}/cli-{self.target()}"
 
     def latest(self) -> str:
-        tag = str(self._release(f"{OPENCODE_API}/latest").get("tag_name", ""))
-        version = tag.removeprefix("v")
-        if not tag.startswith("v") or not _VERSION.fullmatch(version):
-            raise tools.InstallError("network", f"unexpected release tag {tag!r}")
-        return version
+        answer = _json_object(self.get(OPENCODE_LATEST), "the latest-version answer")
+        version = answer.get("version")
+        if answer.get("distribution") != "npm" or not isinstance(version, str):
+            raise tools.InstallError("network", "the vendor did not answer with an npm version")
+        if not _VERSION.fullmatch(version):
+            raise tools.InstallError("network", f"unexpected version {version!r}")
+        return _opencode_version(version)
+
+    def metadata(self, package: str, version: str) -> dict[str, Any]:
+        """The registry's metadata of exactly this package and version, not deprecated."""
+        quoted = urllib.parse.quote(package, safe="@")  # @opencode%2Fcli-<target>
+        meta = _json_object(self.get(f"{NPM_REGISTRY}/{quoted}/{version}"), "npm metadata")
+        if meta.get("name") != package or meta.get("version") != version:
+            raise tools.InstallError("installer_failed", "npm metadata names another package")
+        if meta.get("deprecated") not in (None, False):
+            raise tools.InstallError("installer_failed", f"{package}@{version} is deprecated")
+        if not isinstance(meta.get("dist"), dict):
+            raise tools.InstallError("installer_failed", "npm metadata has no dist")
+        return meta
 
     def install(self, version: str, into: Path) -> Path:
-        if not _VERSION.fullmatch(version):
-            raise tools.InstallError("installer_failed", f"not a version: {version!r}")
-        release = self._release(f"{OPENCODE_API}/tags/v{version}")
-        if release.get("tag_name") != f"v{version}":
-            raise tools.InstallError("installer_failed", "the release names another version")
-        name = self.asset()
-        asset = next((a for a in release.get("assets", []) if a.get("name") == name), None)
-        digest = str((asset or {}).get("digest") or "")
-        url = str((asset or {}).get("browser_download_url") or "")
-        if not digest.startswith("sha256:") or not re.fullmatch(r"[0-9a-f]{64}", digest[7:]):
-            raise tools.InstallError("installer_failed", f"{name}: no SHA-256 digest")
-        prefix = f"https://github.com/{OPENCODE_REPO}/releases/download/v{version}/"
-        if url != prefix + name:
-            raise tools.InstallError("installer_failed", f"{name}: unexpected download URL")
-        archive = into / name
-        size = (asset or {}).get("size")
-        download(url, archive, digest[7:], size if isinstance(size, int) else None)
-        folder = into / "opencode"
+        version = _opencode_version(version)
+        package = self.package()
+        dist = self.metadata(package, version)["dist"]
+        sha512 = _sha512_hex(dist.get("integrity"))
+        name = package.split("/", 1)[1]  # cli-<target>
+        expected = f"{NPM_REGISTRY}/{package}/-/{name}-{version}.tgz"
+        if dist.get("tarball") != expected:
+            raise tools.InstallError("installer_failed", f"{package}: unexpected tarball URL")
+        archive = into / f"{name}-{version}.tgz"
+        download(
+            expected, archive, sha512, algorithm="sha512", limit=_OPENCODE_DOWNLOAD_LIMIT,
+            hosts=frozenset({NPM_HOST}),
+        )  # fmt: skip
+        found = into / "bin" / "opencode"
         try:
-            if name.endswith(".zip"):
-                _unzip_one(archive, "opencode", folder)
-            else:
-                if not hasattr(tarfile, "data_filter"):
-                    raise tools.InstallError("installer_failed", "this Python cannot unpack safely")
-                with tarfile.open(archive) as bundle:
-                    bundle.extractall(folder, filter="data")
-        except (tarfile.TarError, zipfile.BadZipFile, OSError) as error:
-            raise tools.InstallError("installer_failed", f"{name}: {error}") from error
+            _untar_one(archive, OPENCODE_MEMBER, found, _OPENCODE_BINARY_LIMIT)
         finally:
             archive.unlink(missing_ok=True)
-        found = folder / "opencode"
-        if found.is_symlink() or not found.is_file():
-            raise tools.InstallError("installer_failed", f"{name}: no opencode inside")
         found.chmod(0o755)
         return found
 
     def version_of(self, binary: Path) -> str | None:
         """The version in the tool's answer: its first word of the form 1.2.3 (a leading `v`
-        dropped), wherever it stands, so "1.19.6", "v1.19.6" and "opencode 1.19.6" all
-        answer 1.19.6; None when it names none."""
+        dropped), wherever it stands, so "2.4.4", "v2.4.4" and "opencode 2.4.4" all
+        answer 2.4.4; None when it names none."""
         out = _answer(binary, "--version")
         for word in (out or "").split():
             if _VERSION.fullmatch(word.removeprefix("v")):
@@ -405,20 +522,38 @@ class OpenCode:
         return None
 
 
-def _unzip_one(archive: Path, member: str, folder: Path) -> None:
-    """Take the one regular file `member` from the zip's top level into `folder`; refused
-    when it is missing, a link or a directory. Nothing else of the archive is written."""
-    with zipfile.ZipFile(archive) as bundle:
-        try:
-            info = bundle.getinfo(member)
-        except KeyError:
-            raise tools.InstallError("installer_failed", f"no {member} inside") from None
-        kind = (info.external_attr >> 16) & 0o170000
-        if info.is_dir() or kind not in (0, 0o100000):  # 0: no Unix mode recorded
-            raise tools.InstallError("installer_failed", f"{member}: not a plain file")
-        folder.mkdir()
-        with bundle.open(info) as source, open(folder / member, "wb") as out:
-            shutil.copyfileobj(source, out, _CHUNK)
+def _untar_one(archive: Path, member: str, into: Path, limit: int) -> None:
+    """Write the one regular file `member` of the gzip tarball `archive` to `into` (a new
+    file), at most `limit` bytes; refused when it is missing, named twice, or anything but a
+    regular file (a link, a hard link, a directory, a device). Nothing else is written."""
+    try:
+        with tarfile.open(archive, "r:gz") as bundle:
+            found = [m for m in bundle.getmembers() if m.name == member]
+            if len(found) != 1:
+                raise tools.InstallError("installer_failed", f"not exactly one {member} inside")
+            info = found[0]
+            if not info.isreg():
+                raise tools.InstallError("installer_failed", f"{member}: not a regular file")
+            if info.size > limit:
+                raise tools.InstallError("installer_failed", f"{member}: larger than {limit}")
+            source = bundle.extractfile(info)
+            if source is None:
+                raise tools.InstallError("installer_failed", f"{member}: unreadable")
+            into.parent.mkdir(parents=True, exist_ok=True)
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            written = 0
+            with source, os.fdopen(os.open(into, flags, 0o700), "wb") as out:
+                while chunk := source.read(_CHUNK):
+                    written += len(chunk)
+                    if written > limit:
+                        raise tools.InstallError("installer_failed", f"{member}: too large")
+                    out.write(chunk)
+    except tools.InstallError:
+        into.unlink(missing_ok=True)
+        raise
+    except (tarfile.TarError, EOFError, OSError, zlib.error) as error:
+        into.unlink(missing_ok=True)
+        raise tools.InstallError("installer_failed", f"{archive.name}: {error}") from error
 
 
 tools.INSTALLERS.update({"claude-code": ClaudeCode, "codex": Codex, "opencode": OpenCode})

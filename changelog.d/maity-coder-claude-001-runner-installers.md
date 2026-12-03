@@ -1,14 +1,22 @@
 ### Added
 
 - cli: the runner installs and updates OpenCode like Claude Code and Codex
-  (`install = true`, `update = "daily"` under `[harness.opencode]`): the exact
-  release from GitHub, checked against the SHA-256 GitHub's release API states
-  for its package, beside the version in use, with rollback, in
-  `maity-runner tools` and in the tools the runner reports. A managed OpenCode
-  does not update itself. agy is still installed by hand.
+  (`install = true`, `update = "daily"` under `[harness.opencode]`): OpenCode 2
+  from the npm registry, the exact `@opencode/cli-<target>` package checked
+  against the SHA-512 integrity the registry states for it, beside the version
+  in use, with rollback, in `maity-runner tools` and in the tools the runner
+  reports. Any major other than 2 is refused. A managed OpenCode does not
+  update itself. agy is still installed by hand.
 
 ### Changed
 
 - cli: `maity-runner check` warns when opencode shares a `single`-layout
   runner with other tools the runner manages, since its agents could replace
-  their binaries.
+  their binaries, and names opencode's missing sandbox also before the runner
+  has installed it.
+
+### Security
+
+- cli: the runner's tool downloads follow redirects only over https (the npm
+  registry's only within the registry), are capped in size, and Codex's is
+  taken only from a release stated as published and with a stated size.

@@ -619,6 +619,8 @@ def _check_harness(
     found = capabilities.probe(harness, agent_path, as_user, tools_dir)
     if found.reason == "binary_not_found" and tools_dir is not None and harness.install:
         report.ok(f"harness {harness.id}: not installed yet; `serve` installs it (§15.16)")
+        if harness.id == "opencode":  # unsandboxed whether installed yet or not
+            _check_opencode(report, harness, layout)
         return
     if found.reason == "binary_not_found" and tools_dir is not None and harness.update != "never":
         report.error(
@@ -683,7 +685,8 @@ def _check_opencode(
     antigravity call `capabilities.sandbox_refused` when their sandbox is off; without it the
     residual risk is a warning as before. Both fire on either backend (local through
     `_check_harness`, each ssh host through `_check_host`) whenever the opencode check reaches
-    it — a missing binary or a failed `--version` errors out before this. Unlike agy's `sandbox
+    it — a missing binary or a failed `--version` errors out before this, while one the runner
+    is still to install is checked here all the same. Unlike agy's `sandbox
     reported off`, this is not a diagnostic the runner might later clear: opencode never has a
     runner-switched OS sandbox to report. An ssh host has no local layout, so it takes the
     generic wording (docs/runners.md#opencode-grok, tsk-nynpvag9zvhh)."""

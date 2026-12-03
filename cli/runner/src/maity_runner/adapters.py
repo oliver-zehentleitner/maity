@@ -1277,10 +1277,11 @@ def _opencode(ctx: Context, env: dict[str, str]) -> Launch:
     # still takes `--model`, so a supervised run carries it twice, the same value.
     written = {**opencode_config(ctx), "model": model}
     if managed(ctx):  # the runner swaps versions (§15.16); the tool never updates itself
-        # Not verified against OpenCode's documentation or a live session yet (tsk-9hs09m3y4cm1):
-        # the configuration key and the variable are the names OpenCode was known to read.
+        # Both switches, as OpenCode's documentation is reported to name them (`autoupdate` in
+        # opencode.json, OPENCODE_DISABLE_AUTOUPDATE=true in its examples); not yet read in a
+        # live OpenCode 2 session (tsk-9hs09m3y4cm1).
         written["autoupdate"] = False
-        env = {**env, "OPENCODE_DISABLE_AUTOUPDATE": "1"}
+        env = {**env, "OPENCODE_DISABLE_AUTOUPDATE": "true"}
     path = _write(ctx, ctx.agent_dir / "opencode.json", written)
     # Without the switch the repository's opencode.json wins over OPENCODE_CONFIG, and its
     # .opencode/ directories bring agents, commands and plugins.

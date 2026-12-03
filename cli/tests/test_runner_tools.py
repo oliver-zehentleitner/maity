@@ -108,6 +108,24 @@ def test_check_says_opencode_can_replace_the_other_managed_tools() -> None:
     assert warnings("\n[harness.codex]\ninstall = true\n") == []
 
 
+def test_check_names_an_opencode_still_to_be_installed_as_unsandboxed(tmp_path: Path) -> None:
+    """A managed opencode the runner has not installed yet is no reason to skip what `check`
+    says about opencode's missing sandbox."""
+    from maity_runner import commands
+
+    cfg = parse(BASE + '\n[harness.opencode]\ninstall = true\nmodels = ["xai/grok-4"]\n')
+    report = commands.Report()
+    commands._check_harness(
+        report, cfg.harnesses["opencode"], str(tmp_path / "empty"),
+        tools_dir=tmp_path / "tools", layout="single",
+    )  # fmt: skip
+    texts = [(level, text) for level, text in report.lines]
+    assert any("not installed yet" in text for _, text in texts), texts
+    assert any(
+        level == "warn" and "harness opencode: no OS sandbox" in text for level, text in texts
+    ), texts
+
+
 def test_a_managed_tool_takes_no_binary_of_the_operators(fake: FakeInstaller) -> None:
     found = problems(BASE + '\n[harness.codex]\nupdate = "daily"\nbinary = "/opt/codex"\n')
     assert any("binary" in p for p in found), found
