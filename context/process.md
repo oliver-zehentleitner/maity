@@ -2644,8 +2644,9 @@ server, count as minor (the coordinator's scope for #1475).
   where C and C.UTF-8 refused both (review A3202). Such a row did not pass the check unnoticed, the
   fetch or the head comparison stopped it later, but with a message that blamed origin or the
   fetch, not the line. A listed character is the same byte in every locale. The tests run such rows
-  in C, in C.UTF-8 and in every installed UTF-8 locale whose `[0-9]` takes `١`, and skip that last
-  part with its reason where none is installed.
+  in C, in C.UTF-8 and in the UTF-8 locales whose `[0-9]` takes `١` among three named ones
+  (`de_DE`, `en_US`, `de_AT`), else in the first such locale that `locale -a` lists, and skip that
+  last part with its reason where none is installed.
 - The saved list is read in one snapshot: the file is copied once into a private temporary file
   of the run (`mktemp`, removed on exit by the trap that also removes the run's refs), and only the
   snapshot is read and parsed after that, with bash's `read -d ''`, which stops at a NUL or takes

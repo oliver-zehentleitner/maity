@@ -6,12 +6,15 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 import textwrap
 import unittest
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
+from unittest import mock
 
 SCRIPT = Path(__file__).parent / "overlap.sh"
 LOCALES = {
@@ -31,30 +34,60 @@ def installed(name: str) -> bool:
     return "setlocale" not in probe.stderr
 
 
-# UTF-8 locales whose collation may widen a bracket range such as `[0-9]` beyond ASCII in bash.
+# UTF-8 locales whose collation may widen a bracket range such as `[0-9]` beyond ASCII in bash:
+# the names tried first. Another machine may have none of them and still a locale that widens
+# (de_CH.UTF-8 does), which is what the listing of installed locales is for.
 RANGE_LOCALES = ("de_DE.UTF-8", "en_US.UTF-8", "de_AT.UTF-8")
+UTF8_NAME = re.compile(r"\.utf-?8(@.*)?$", re.IGNORECASE)
 
 
-def range_widening_locales() -> list[str]:
-    """The installed locales of RANGE_LOCALES in which bash's `[0-9]` takes an Arabic-Indic
-    digit: those where a range check would let a byte beyond ASCII through."""
-    found = []
-    for name in RANGE_LOCALES:
-        probe = subprocess.run(
-            ["bash", "-c", '[[ $1 =~ ^[0-9]$ ]]', "probe", "١"],
-            env={**os.environ, "LANG": name, "LC_ALL": name},
-            capture_output=True,
-            text=True,
-        )
-        if "setlocale" not in probe.stderr and probe.returncode == 0:
-            found.append(name)
-    return found
+def widens_ranges(name: str) -> bool:
+    """Whether the locale is installed and bash's `[0-9]` takes an Arabic-Indic digit in it: a
+    range check would let a byte beyond ASCII through there."""
+    probe = subprocess.run(
+        ["bash", "-c", '[[ $1 =~ ^[0-9]$ ]]', "probe", "١"],
+        env={**os.environ, "LANG": name, "LC_ALL": name},
+        capture_output=True,
+        text=True,
+    )
+    return "setlocale" not in probe.stderr and probe.returncode == 0
+
+
+def installed_utf8_locales() -> list[str]:
+    """The UTF-8 locales `locale -a` lists, as it spells them (`de_AT.utf8`, `de_CH.UTF-8`), in
+    its order, whatever its exit code (every name is probed before use); none where the command
+    is missing or prints nothing of the kind."""
+    try:
+        listing = subprocess.run(["locale", "-a"], capture_output=True)
+    except OSError:
+        return []
+    names = listing.stdout.decode("utf-8", errors="replace").split()
+    return [name for name in names if UTF8_NAME.search(name)]
+
+
+def range_widening_locales(
+    named: Sequence[str] = RANGE_LOCALES,
+    installed_names: Callable[[], Iterable[str]] = installed_utf8_locales,
+    widens: Callable[[str], bool] = widens_ranges,
+) -> list[str]:
+    """The locales to run a range-widening check in: the named ones that qualify (`widens`), else
+    the first installed UTF-8 locale that does, else none. The installed ones are listed and
+    probed only when no named one qualifies, and one is enough: the tests do not run in every
+    locale a machine has."""
+    found = [name for name in named if widens(name)]
+    if found:
+        return found
+    for name in installed_names():
+        if name not in named and widens(name):
+            return [name]
+    return []
 
 
 def row_locales() -> tuple[list[tuple[str, dict[str, str]]], list[str]]:
     """The locales a row check runs in, each a label and the variables laid over "en": C, C.UTF-8
-    and every installed range-widening locale; those last ones by name as well, so a test can say
-    that none was there."""
+    and the range-widening locales chosen by `range_widening_locales()` (the named ones that
+    qualify, else the first installed UTF-8 locale that does); those last ones by name as well,
+    so a test can say that none was there."""
     widening = range_widening_locales()
     locales: list[tuple[str, dict[str, str]]] = [("C", C_LOCALE), ("C.UTF-8", {})]
     locales += [(name, {"LANG": name, "LC_ALL": name}) for name in widening]
@@ -894,8 +927,8 @@ class OverlapTest(unittest.TestCase):
         """Called last: the test ran in C and C.UTF-8, and says that no third locale was there."""
         if not widening:
             self.skipTest(
-                f"none of {', '.join(RANGE_LOCALES)} is installed with ranges beyond ASCII; "
-                "C and C.UTF-8 were checked"
+                f"none of {', '.join(RANGE_LOCALES)} and no other UTF-8 locale that `locale -a` "
+                "lists is installed with ranges beyond ASCII; C and C.UTF-8 were checked"
             )
 
     def test_a_backslash_in_a_branch_name_is_read_as_it_is(self) -> None:
@@ -971,11 +1004,7 @@ class OverlapTest(unittest.TestCase):
                     self.assertEqual(got.returncode, 2, got.stdout)
                     self.assertEqual(got.stdout, "")
                     self.assertIn("unexpected line in the list of open pull requests", got.stderr)
-        if not widening:
-            self.skipTest(
-                f"none of {', '.join(RANGE_LOCALES)} is installed with ranges beyond ASCII; "
-                "C and C.UTF-8 were checked"
-            )
+        self.skip_without_a_widening_locale(widening)
 
     def test_a_saved_list_of_another_repository_stops_the_check(self) -> None:
         """A head origin serves other than the file names (another clone's list, a push since):
@@ -1349,6 +1378,63 @@ class ReadOnceTest(unittest.TestCase):
         for args in ((), ("a", "b")):
             with self.subTest(args=args):
                 self.assertEqual(self.copy(*args).returncode, 7)
+
+
+class RangeWideningLocalesTest(unittest.TestCase):
+    """Which locales the row tests take for their range-widening leg, with the probe and the
+    listing stood in for, so the answer does not hang on what this machine has installed."""
+
+    def choose(self, named: tuple[str, ...], listed: list[str], widening: set[str]) -> list[str]:
+        self.probed: list[str] = []
+        self.listings = 0
+
+        def widens(name: str) -> bool:
+            self.probed.append(name)
+            return name in widening
+
+        def installed_names() -> list[str]:
+            self.listings += 1
+            return listed
+
+        return range_widening_locales(named, installed_names, widens)
+
+    def test_the_named_ones_that_qualify_and_no_listing(self) -> None:
+        got = self.choose(
+            ("de_DE.UTF-8", "en_US.UTF-8", "de_AT.UTF-8"),
+            ["de_CH.utf8"],
+            {"de_DE.UTF-8", "de_AT.UTF-8", "de_CH.utf8"},
+        )
+        self.assertEqual(got, ["de_DE.UTF-8", "de_AT.UTF-8"])
+        self.assertEqual(self.listings, 0)
+        self.assertNotIn("de_CH.utf8", self.probed)
+
+    def test_without_a_named_one_the_first_installed_one_that_qualifies(self) -> None:
+        """The machine of the review: de_CH alone widens and is not among the names. The search
+        stops at it, the named name the listing repeats is not probed twice."""
+        got = self.choose(
+            ("de_DE.UTF-8", "en_US.UTF-8"),
+            ["C.utf8", "en_US.UTF-8", "de_CH.utf8", "fr_CH.utf8"],
+            {"de_CH.utf8", "fr_CH.utf8"},
+        )
+        self.assertEqual(got, ["de_CH.utf8"])
+        self.assertEqual(self.probed, ["de_DE.UTF-8", "en_US.UTF-8", "C.utf8", "de_CH.utf8"])
+
+    def test_none_where_nothing_qualifies(self) -> None:
+        self.assertEqual(self.choose(("de_DE.UTF-8",), ["C.utf8"], set()), [])
+        self.assertEqual(self.choose(("de_DE.UTF-8",), [], set()), [])
+
+    def test_the_listing_keeps_the_utf8_names_however_spelled(self) -> None:
+        printed = b"C\nC.utf8\nPOSIX\nde_AT.utf8\nde_CH.UTF-8\nde_DE\nde_DE@euro\nfran\xe7ais\n"
+        printed += b"sr_RS.utf8@latin\nde_DE.iso88591\n"
+        done = subprocess.CompletedProcess(["locale", "-a"], 1, printed, b"")
+        with mock.patch.object(subprocess, "run", return_value=done) as run:
+            got = installed_utf8_locales()
+        self.assertEqual(run.call_args.args[0], ["locale", "-a"])
+        self.assertEqual(got, ["C.utf8", "de_AT.utf8", "de_CH.UTF-8", "sr_RS.utf8@latin"])
+
+    def test_no_listing_without_the_locale_command(self) -> None:
+        with mock.patch.object(subprocess, "run", side_effect=FileNotFoundError("locale")):
+            self.assertEqual(installed_utf8_locales(), [])
 
 
 if __name__ == "__main__":
