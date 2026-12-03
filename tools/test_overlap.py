@@ -192,18 +192,21 @@ class OverlapTest(unittest.TestCase):
         locale: str,
         branch: str = "mine",
         extra: dict[str, str] | None = None,
+        args: tuple[str, ...] = (),
+        timeout: float | None = None,
     ):
         if not installed(locale):
             self.skipTest(f"locale {LOCALES[locale]['LC_ALL']} is not installed")
         (self.bin / "prs.json").write_text(json.dumps(prs))
         (self.bin / "calls.txt").unlink(missing_ok=True)
         return subprocess.run(
-            ["bash", str(SCRIPT), branch],
+            ["bash", str(SCRIPT), *args, *([branch] if branch else [])],
             cwd=self.clone,
             stdin=subprocess.DEVNULL,
             env={**self.env, **LOCALES[locale], **(extra or {})},
             capture_output=True,
             text=True,
+            timeout=timeout,
         )
 
     def scenario(self) -> list[dict[str, object]]:
@@ -266,6 +269,8 @@ class OverlapTest(unittest.TestCase):
         }
         for case, own in cases.items():
             with self.subTest(case=case):
+                # Origin serves the head listed: every listed head is verified, the own included.
+                self.git("push", "-q", "origin", f"+{own['head']}:refs/pull/11/head")
                 got = self.run_check([own], "en")
                 self.assertEqual(got.returncode, 0, got.stderr)
                 self.assertEqual(
@@ -615,6 +620,525 @@ class OverlapTest(unittest.TestCase):
                         " Web.txt,Zeta.txt,web-a.txt,web_b.txt"
                     ],
                 )
+
+    # Where gh does not run (a runner's placed session), the list comes from a file the agent
+    # saved from `maity gh pr list` (tsk-9gky71wychvj), whose text output is one line a pull
+    # request: `<number> <head> <true|false> <branch>`, `true` for a head on a fork.
+
+    def list_file(self, prs: list[dict[str, object]], name: str = "prs.txt") -> str:
+        """The list as `maity gh pr list` prints it, saved where the agent would save it."""
+        path = self.tmp / name
+        path.write_text(
+            "".join(
+                f"{pr['number']} {pr['head']} {str('head_repo' in pr).lower()} {pr['name']}\n"
+                for pr in prs
+            )
+        )
+        return str(path)
+
+    def path_without_gh(self) -> str:
+        """A PATH with every program of the caller's but gh (which sits beside git in
+        /usr/bin on many machines, so dropping a directory would drop git too)."""
+        bare = self.tmp / "no-gh"
+        if bare.is_dir():
+            return str(bare)
+        bare.mkdir()
+        for folder in os.environ["PATH"].split(os.pathsep):
+            try:
+                names = os.listdir(folder)
+            except OSError:
+                continue
+            for name in names:
+                link = bare / name
+                target = os.path.join(folder, name)
+                if name == "gh" or os.path.lexists(link):
+                    continue
+                if os.path.isfile(target) and os.access(target, os.X_OK):
+                    link.symlink_to(target)
+        self.assertIsNone(shutil.which("gh", path=str(bare)))
+        return str(bare)
+
+    def test_a_saved_list_gives_gh_s_lines_and_exit_without_gh(self) -> None:
+        """The same scenario through gh and through --prs-file without gh on the PATH: the same
+        lines and exit code, in German and English, and gh is not run."""
+        prs = self.scenario()
+        for locale in LOCALES:
+            for listed in (prs, [pr for pr in prs if pr["number"] != 7]):
+                with self.subTest(locale=locale, count=len(listed)):
+                    listing = self.list_file(listed)
+                    by_gh = self.run_check(listed, locale)
+                    (self.bin / "argv.txt").unlink()
+                    by_file = self.run_check(
+                        listed,
+                        locale,
+                        extra={"PATH": self.path_without_gh()},
+                        args=("--prs-file", listing),
+                    )
+                    self.assertEqual(by_file.stderr, "")
+                    self.assertEqual(
+                        (by_file.returncode, by_file.stdout), (by_gh.returncode, by_gh.stdout)
+                    )
+                    self.assertFalse((self.bin / "argv.txt").exists())
+        self.assertEqual(self.git("for-each-ref", "refs/maity-overlap"), "")
+
+    def test_a_saved_list_is_used_where_gh_is_on_the_path_too(self) -> None:
+        """--prs-file wins over gh: gh is not asked, and `--prs-file=<file>` reads the same."""
+        prs = self.scenario()
+        listing = self.list_file([prs[0]])
+        for args in (("--prs-file", listing), (f"--prs-file={listing}",)):
+            with self.subTest(args=args):
+                got = self.run_check(prs, "en", args=args)
+                self.assertEqual(got.returncode, 1, got.stderr)
+                self.assertEqual(got.stdout.splitlines(), ["#7 [a.txt]: CONFLICT in a.txt"])
+                self.assertFalse((self.bin / "argv.txt").exists())
+
+    def test_a_saved_list_leaves_out_the_branchs_own_pull_request_but_not_a_forks(self) -> None:
+        """By branch name from this repository; a fork's branch of the same name is checked."""
+        prs = self.scenario()
+        own = {**prs[0], "name": "mine"}
+        got = self.run_check([], "en", args=("--prs-file", self.list_file([own])))
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertEqual(got.stdout.strip(), "overlap: no open pull request changes a file of mine")
+        fork = {**own, "head_repo": "someone/widgets"}
+        got = self.run_check([], "en", args=("--prs-file", self.list_file([fork])))
+        self.assertEqual(got.returncode, 1, got.stderr)
+        self.assertEqual(got.stdout.splitlines(), ["#7 [a.txt]: CONFLICT in a.txt"])
+
+    def test_without_gh_or_a_saved_list_the_check_names_the_way_through_maity_gh(self) -> None:
+        """gh missing, or there but refused (a sandbox's denial, no login): exit 2 with the
+        command to save the list from, never a "no open pull request"."""
+        prs = self.scenario()
+        got = self.run_check(prs, "en", extra={"PATH": self.path_without_gh()})
+        self.assertEqual(got.returncode, 2, got.stdout)
+        self.assertIn("needs the gh CLI", got.stderr)
+        self.assertIn("`maity gh pr list`", got.stderr)
+        self.assertIn("--prs-file <file>", got.stderr)
+        self.assertEqual(got.stdout, "")
+        (self.bin / "gh").write_text("#!/usr/bin/env bash\necho 'gh: denied' >&2\nexit 1\n")
+        got = self.run_check(prs, "en")
+        self.assertEqual(got.returncode, 2, got.stdout)
+        self.assertIn("listing the open pull requests of acme/widgets on github.com failed", got.stderr)
+        self.assertIn("`maity gh pr list`", got.stderr)
+        self.assertEqual(got.stdout, "")
+
+    def test_a_saved_list_that_is_empty_or_unreadable_stops_the_check(self) -> None:
+        """`maity gh pr list` prints nothing when it fails, so an empty file is not "none open"
+        (that would be exit 0): exit 2, as for a file that is missing or no file."""
+        self.scenario()
+        empty = self.tmp / "empty.txt"
+        empty.write_text("")
+        blank = self.tmp / "blank.txt"
+        blank.write_text("\n \n")
+        cases = {
+            "empty": (("--prs-file", str(empty)), "lists no pull request"),
+            "blanks": (("--prs-file", str(blank)), "lists no pull request"),
+            "missing": (("--prs-file", str(self.tmp / "none.txt")), "cannot read the list"),
+            "a directory": (("--prs-file", str(self.tmp)), "cannot read the list"),
+            "no file named": (("--prs-file",), "--prs-file needs a file"),
+            "an empty name": (("--prs-file=",), "--prs-file needs a file"),
+        }
+        for case, (args, message) in cases.items():
+            with self.subTest(case=case):
+                got = self.run_check(
+                    [],
+                    "en",
+                    branch="" if case == "no file named" else "mine",
+                    extra={"PATH": self.path_without_gh()},
+                    args=args,
+                )
+                self.assertEqual(got.returncode, 2, got.stdout)
+                self.assertIn(message, got.stderr)
+                if message == "lists no pull request":
+                    # The case this costs is named: a repository with none open.
+                    self.assertIn("if none is open, there is nothing to check against", got.stderr)
+                self.assertEqual(got.stdout, "")
+
+    def test_a_saved_list_of_another_shape_stops_the_check(self) -> None:
+        """Checked line by line as gh's answer is: `--json` output, a carriage return, a short
+        head, a pull request twice: exit 2, never fewer pull requests."""
+        prs = self.scenario()
+        seven = prs[0]
+        line = f"7 {seven['head']} false pr-7"
+        cases = {
+            "json": json.dumps(
+                [{"number": 7, "headRefOid": seven["head"], "headRefName": "pr-7",
+                  "isCrossRepository": False}]
+            ),
+            "crlf": f"{line}\r\n",
+            "control byte in the branch": f"7 {seven['head']} false pr\x01-7\n",
+            "short head": f"7 {str(seven['head'])[:39]} false pr-7\n",
+            "twice": f"{line}\n{line}\n",
+        }
+        for case, text in cases.items():
+            with self.subTest(case=case):
+                listing = self.tmp / "odd.txt"
+                listing.write_text(text, newline="")
+                got = self.run_check([], "en", args=("--prs-file", str(listing)))
+                self.assertEqual(got.returncode, 2, got.stdout)
+                self.assertEqual(got.stdout, "")
+                self.assertRegex(got.stderr, "unexpected line|is listed twice")
+
+    def test_a_saved_list_of_another_repository_stops_the_check(self) -> None:
+        """A head origin serves other than the file names (another clone's list, a push since):
+        exit 2, the message naming the file."""
+        prs = self.scenario()
+        seven = prs[0]
+        self.git("checkout", "-q", "--detach", self.base)
+        other = self.commit({"b.txt": lines("other")}, "another change numbered 7")
+        self.git("push", "-q", "origin", f"+{other}:refs/pull/7/head")
+        self.git("checkout", "-q", "mine")
+        listing = self.list_file([seven])
+        got = self.run_check([], "en", args=("--prs-file", listing))
+        self.assertEqual(got.returncode, 2, got.stdout)
+        self.assertIn(
+            f"pull request 7 is at {seven['head']} in the list in {listing} but at {other}",
+            got.stderr,
+        )
+        self.assertEqual(got.stdout, "")
+
+    def test_a_stale_row_with_the_branchs_own_head_is_verified_before_it_is_left_out(self) -> None:
+        """Review A3176: #7 shared mine's commit when it was listed and has moved on to a head
+        that conflicts. The row's head is mine's, but it is fetched and compared before it is left
+        out as mine: exit 2 with the head-mismatch message (the rule for any listed head origin
+        no longer serves), never 0. Through gh and through a saved list alike."""
+        self.scenario()
+        mine = self.git("rev-parse", "mine")
+        # Moved on by a force push, to a head that conflicts with mine in a.txt.
+        self.git("checkout", "-q", "--detach", self.base)
+        moved = self.commit(self.edit("a.txt", 1, "seven, moved on"), "pr 7 moves on")
+        self.git("push", "-q", "origin", f"+{moved}:refs/pull/7/head")
+        self.git("checkout", "-q", "mine")
+        stale = {"number": 7, "head": mine, "name": "pr-7"}
+        live = self.run_check([{**stale, "head": moved}], "en")
+        self.assertEqual(live.returncode, 1, live.stderr)
+        for path, args in (("gh", ()), ("file", ("--prs-file", self.list_file([stale])))):
+            with self.subTest(path=path):
+                got = self.run_check([stale], "en", args=args)
+                self.assertEqual(got.returncode, 2, got.stdout)
+                self.assertIn(f"pull request 7 is at {mine} in ", got.stderr)
+                self.assertIn(f" but at {moved} on origin", got.stderr)
+                self.assertEqual(got.stdout, "")
+
+    def test_a_saved_list_with_a_nul_byte_stops_the_check(self) -> None:
+        """Review A3176: `$(<file)` drops a NUL, so `fal\\0se` read as `false` and a clean pull
+        request ended in 0 with only a warning. The byte itself is refused: exit 2."""
+        prs = self.scenario()
+        nine = prs[2]
+        listing = self.tmp / "nul.txt"
+        listing.write_bytes(f"9 {nine['head']} fal\0se pr-9\n".encode())
+        got = self.run_check([], "en", args=("--prs-file", str(listing)))
+        self.assertEqual(got.returncode, 2, got.stdout)
+        self.assertIn("holds a NUL byte", got.stderr)
+        self.assertNotIn("ignored null byte", got.stderr)
+        self.assertEqual(got.stdout, "")
+
+    def test_an_unknown_option_or_a_second_branch_stops_the_check(self) -> None:
+        self.scenario()
+        for args in (("--prs", "x"), ("mine", "other")):
+            with self.subTest(args=args):
+                got = self.run_check([], "en", branch="", args=args)
+                self.assertEqual(got.returncode, 2, got.stdout)
+                self.assertIn("usage: tools/overlap.sh [--prs-file <file>] [<branch>]", got.stderr)
+
+    def stub_copy(self, body: str) -> None:
+        """A `python3` first on the PATH for the script (by name, as it calls it to copy the
+        saved list with tools/lib/read_once.py), running `body` with $REAL the real python3 and
+        $SRC the file asked for; nothing else the script runs on the --prs-file path uses
+        python3. `"$REAL" "$@"` runs the real copy."""
+        real = shutil.which("python3")
+        stub = self.bin / "python3"
+        stub.write_text(f'#!/usr/bin/env bash\nREAL={real}\nSRC="${{@: -1}}"\n{body}\n')
+        stub.chmod(0o755)
+
+    def run_with_private_tmp(self, args: tuple[str, ...]):
+        """The check with a TMPDIR of its own, so a snapshot left behind would show."""
+        private = self.tmp / "private-tmp"
+        private.mkdir(exist_ok=True)
+        got = self.run_check([], "en", extra={"TMPDIR": str(private)}, args=args)
+        self.assertEqual(list(private.iterdir()), [], "the snapshot is removed on exit")
+        return got
+
+    def test_a_read_error_after_a_valid_first_part_stops_the_check(self) -> None:
+        """Closing review of #2389 at f83555ee: a read error must not let a valid first row pass
+        (#9 clean, exit 0) while #7, unread, conflicts. The copy reports it by its exit status
+        (read_once.py's 5, after copying the first row): exit 2, nothing on stdout."""
+        prs = self.scenario()
+        seven, nine = prs[0], prs[2]
+        listing = self.list_file([nine, seven])
+        first_row = Path(listing).read_text().splitlines()[0]
+        self.stub_copy(f"printf '%s\\n' '{first_row}'\necho 'read error' >&2\nexit 5")
+        got = self.run_with_private_tmp(("--prs-file", listing))
+        self.assertEqual(got.returncode, 2, got.stdout)
+        self.assertIn(f"reading the list of open pull requests {listing} failed", got.stderr)
+        self.assertEqual(got.stdout, "")
+
+    def test_the_check_parses_its_snapshot_never_the_file_again(self) -> None:
+        """The list is copied once and only the copy is read: a copy of #9 (clean), the real one,
+        after which the file is replaced with #7 (a conflict), still gives #9's answer, exit 0."""
+        prs = self.scenario()
+        seven, nine = prs[0], prs[2]
+        listing = self.list_file([nine])
+        replaced = f"7 {seven['head']} false pr-7\n"
+        self.stub_copy(f'"$REAL" "$@" || exit\nprintf \'%s\' \'{replaced}\' >"$SRC"')
+        got = self.run_with_private_tmp(("--prs-file", listing))
+        self.assertEqual(Path(listing).read_text(), replaced, "the stub replaced the file")
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertEqual(got.stdout.splitlines(), ["#9 [a.txt]: clean"])
+
+    @staticmethod
+    def mem_fails() -> bool:
+        """Whether /proc/self/mem is a regular file whose first byte cannot be read (EIO)."""
+        mem = "/proc/self/mem"
+        if not os.path.isfile(mem):
+            return False
+        try:
+            with open(mem, "rb") as stream:
+                stream.read(1)
+        except OSError:
+            return True
+        return False
+
+    def test_a_file_that_fails_to_read_stops_the_check_whatever_the_environment(self) -> None:
+        """Google's second closing review of #2389: `--prs-file /proc/self/mem` is a regular file
+        that fails at its first byte. With `prs` unset, and with `prs` exported as a clean #9
+        while #7 conflicts on origin: exit 2 and nothing on stdout, never a crash's exit 1 or the
+        inherited list's exit 0."""
+        if not self.mem_fails():
+            self.skipTest("/proc/self/mem is not a regular file that fails to read here")
+        prs = self.scenario()
+        nine = prs[2]
+        for case, extra in {
+            "prs unset": {},
+            "prs exported": {"prs": f"9 {nine['head']} false pr-9"},
+        }.items():
+            with self.subTest(case=case):
+                got = self.run_check([], "en", extra=extra, args=("--prs-file", "/proc/self/mem"))
+                self.assertEqual(got.returncode, 2, got.stdout)
+                self.assertEqual(got.stdout, "")
+
+    def test_a_read_error_on_the_snapshot_stops_the_check(self) -> None:
+        """bash's `read` returns 1 on a read error as at the end, but leaves its variable
+        unassigned: the snapshot's read is checked for that. A `mktemp` that names
+        /proc/self/mem and a copy that copies nothing make the snapshot read fail: exit 2,
+        with `prs` unset (no unbound-variable crash, exit 1) and exported (no exit 0)."""
+        if not self.mem_fails():
+            self.skipTest("/proc/self/mem is not a regular file that fails to read here")
+        prs = self.scenario()
+        nine = prs[2]
+        listing = self.list_file([nine])
+        mktemp = self.bin / "mktemp"
+        mktemp.write_text("#!/usr/bin/env bash\necho /proc/self/mem\n")
+        mktemp.chmod(0o755)
+        self.stub_copy("exit 0")
+        for case, extra in {
+            "prs unset": {},
+            "prs exported": {"prs": f"9 {nine['head']} false pr-9"},
+        }.items():
+            with self.subTest(case=case):
+                got = self.run_check([], "en", extra=extra, args=("--prs-file", listing))
+                if "reading the list of open pull requests" in got.stderr:
+                    self.skipTest("/proc/self/mem cannot be opened for writing here")
+                self.assertEqual(got.returncode, 2, got.stdout)
+                self.assertIn(f"reading the private copy of {listing} failed", got.stderr)
+                self.assertEqual(got.stdout, "")
+
+    def test_no_working_variable_comes_from_the_environment(self) -> None:
+        """The caller's environment holds every working name with a harmful value: a list, a
+        snapshot path to a file of the caller's, `refs/heads` as the run's refs, counters and
+        arrays. The run is the clean one, and the caller's file and branches are left alone."""
+        prs = self.scenario()
+        seven, nine = prs[0], prs[2]
+        listing = self.list_file([seven, nine])
+        clean = self.run_check([], "en", args=("--prs-file", listing))
+        sentinel = self.tmp / "keep.txt"
+        sentinel.write_text("mine")
+        hostile = {
+            "prs": f"9 {nine['head']} false pr-9",
+            "snap": str(sentinel),
+            "tmp": "refs/heads",
+            "listed": "x",
+            "own_row": "7",
+            "numbers": "9",
+            "all": "9",
+            "specs": "x",
+            "found": "1",
+            "conflicts": "0",
+            "pr_count": "1",
+            "listed_by": "x",
+            "first": "x",
+        }
+        got = self.run_check([], "en", extra=hostile, args=("--prs-file", listing))
+        self.assertEqual((got.returncode, got.stdout), (clean.returncode, clean.stdout))
+        self.assertEqual(clean.returncode, 1, clean.stderr)
+        self.assertTrue(sentinel.exists())
+        self.assertIn("refs/heads/main", self.git("for-each-ref", "--format=%(refname)"))
+
+    def run_unblocked(self, fifo: Path, args: tuple[str, ...]):
+        """The check with a bound on its time: a run still going after 30 s is blocked on the
+        pipe, which no writer is ever attached to. The bound is the guard; it fails the test,
+        after opening the pipe for writing once so that a reader left behind sees its end."""
+        try:
+            return self.run_check([], "en", args=args, timeout=30)
+        except subprocess.TimeoutExpired:
+            try:
+                os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+            except OSError:
+                pass
+            self.fail(f"the check blocked on the pipe {fifo}")
+
+    def test_a_pipe_as_the_saved_list_stops_the_check_unread(self) -> None:
+        """A FIFO (or a device) could block the read forever or answer each open differently:
+        only a regular file is read. The one open does not block and reads nothing: exit 2 at
+        once, though no writer is ever attached."""
+        self.scenario()
+        fifo = self.tmp / "list.fifo"
+        os.mkfifo(fifo)
+        got = self.run_unblocked(fifo, ("--prs-file", str(fifo)))
+        self.assertEqual(got.returncode, 2, got.stdout)
+        self.assertIn(
+            f"cannot read the list of open pull requests {fifo}: not a regular file", got.stderr
+        )
+        self.assertEqual(got.stdout, "")
+
+    def test_a_list_swapped_for_a_pipe_before_the_copy_stops_the_check_at_once(self) -> None:
+        """tsk-0z240rf1ay77: a regular file when the run starts, replaced by a pipe right before
+        the copy opens it (the stand-in `python3` swaps it, then runs the real copy). The check
+        once tested the path and opened it again, and that second open blocked; now the copy
+        opens it once without blocking and checks what it opened: exit 2 within the bound."""
+        prs = self.scenario()
+        listing = Path(self.list_file([prs[2]]))
+        self.assertTrue(listing.is_file())
+        self.stub_copy('rm -f -- "$SRC" && mkfifo -- "$SRC" || exit 9\nexec "$REAL" "$@"')
+        got = self.run_unblocked(listing, ("--prs-file", str(listing)))
+        self.assertTrue(listing.is_fifo(), "the stand-in swapped the file for a pipe")
+        self.assertEqual(got.returncode, 2, got.stdout)
+        self.assertIn(
+            f"cannot read the list of open pull requests {listing}: not a regular file",
+            got.stderr,
+        )
+        self.assertEqual(got.stdout, "")
+
+    def test_a_saved_list_reads_the_same_with_or_without_its_last_newline(self) -> None:
+        """The whole file in one read keeps its newlines: a last line without one, or blank lines
+        after it, give the same lines and exit as the list as printed."""
+        prs = self.scenario()
+        printed = Path(self.list_file(prs)).read_text()
+        expected = self.run_check(prs, "en")
+        for case, text in {
+            "no final newline": printed.rstrip("\n"),
+            "blank lines after": printed + "\n\n",
+            "a blank line between": printed.replace("\n", "\n\n", 1),
+        }.items():
+            with self.subTest(case=case):
+                listing = self.tmp / "variant.txt"
+                listing.write_text(text)
+                got = self.run_check([], "en", args=("--prs-file", str(listing)))
+                self.assertEqual(
+                    (got.returncode, got.stdout, got.stderr),
+                    (expected.returncode, expected.stdout, ""),
+                )
+
+    def test_a_long_saved_list_is_read_whole(self) -> None:
+        """251 rows, #7 the last: the one read takes every row, as gh's paged list does."""
+        prs = self.scenario()
+        listed = self.many([prs[0]])
+        got = self.run_check([], "en", args=("--prs-file", self.list_file(listed)))
+        self.assertEqual(got.returncode, 1, got.stderr)
+        self.assertEqual(got.stdout.splitlines(), ["#7 [a.txt]: CONFLICT in a.txt"])
+
+    def test_a_second_prs_file_stops_the_check(self) -> None:
+        """Review A3177: a repeated --prs-file took the last one. Now, in either form and in any
+        order, it stops with exit 2 and the usage, like a second branch; both files are good
+        lists, so only the repetition is refused."""
+        prs = self.scenario()
+        first = self.list_file([prs[0]], "first.txt")
+        second = self.list_file([prs[2]], "second.txt")
+        for args in (
+            ("--prs-file", first, "--prs-file", second),
+            (f"--prs-file={first}", f"--prs-file={second}"),
+            ("--prs-file", first, f"--prs-file={second}"),
+            (f"--prs-file={first}", "--prs-file", second),
+            ("--prs-file", first, "--prs-file", first),
+        ):
+            with self.subTest(args=args):
+                got = self.run_check([], "en", args=args)
+                self.assertEqual(got.returncode, 2, got.stdout)
+                self.assertIn("more than one --prs-file given", got.stderr)
+                self.assertIn("usage: tools/overlap.sh [--prs-file <file>] [<branch>]", got.stderr)
+                self.assertEqual(got.stdout, "")
+
+
+READ_ONCE = Path(__file__).parent / "lib" / "read_once.py"
+
+
+class ReadOnceTest(unittest.TestCase):
+    """tools/lib/read_once.py, the copy overlap.sh makes of a saved list: one open that never
+    blocks, the opened file checked, its bytes copied as they are."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def copy(self, *args: str, pipe: Path | None = None) -> subprocess.CompletedProcess[bytes]:
+        try:
+            return subprocess.run(
+                ["python3", "-I", str(READ_ONCE), *args],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=30,
+            )
+        except subprocess.TimeoutExpired:
+            if pipe is not None:
+                try:
+                    os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+                except OSError:
+                    pass
+            self.fail("the copy blocked")
+
+    def test_a_regular_file_is_copied_byte_for_byte(self) -> None:
+        data = b"7 abc false pr-7\r\n\x00\xff no final newline"
+        source = self.tmp / "list.txt"
+        source.write_bytes(data)
+        got = self.copy(str(source))
+        self.assertEqual((got.returncode, got.stdout, got.stderr), (0, data, b""))
+
+    def test_an_empty_file_is_copied_empty(self) -> None:
+        source = self.tmp / "empty.txt"
+        source.write_bytes(b"")
+        got = self.copy(str(source))
+        self.assertEqual((got.returncode, got.stdout), (0, b""))
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
+    def test_a_pipe_without_a_writer_is_refused_without_blocking(self) -> None:
+        pipe = self.tmp / "list.fifo"
+        os.mkfifo(pipe)
+        got = self.copy(str(pipe), pipe=pipe)
+        self.assertEqual((got.returncode, got.stdout), (4, b""))
+
+    def test_what_is_not_a_regular_file_is_refused(self) -> None:
+        cases = {"a directory": str(self.tmp)}
+        if os.path.exists(os.devnull) and not os.path.isfile(os.devnull):
+            cases["a device"] = os.devnull
+        for case, path in cases.items():
+            with self.subTest(case=case):
+                got = self.copy(path)
+                self.assertIn(got.returncode, (3, 4) if case == "a directory" else (4,))
+                self.assertEqual(got.stdout, b"")
+
+    def test_a_missing_file_is_not_opened(self) -> None:
+        got = self.copy(str(self.tmp / "none.txt"))
+        self.assertEqual((got.returncode, got.stdout), (3, b""))
+
+    def test_a_file_that_fails_to_read_is_a_read_error(self) -> None:
+        if not OverlapTest.mem_fails():
+            self.skipTest("/proc/self/mem is not a regular file that fails to read here")
+        got = self.copy("/proc/self/mem")
+        self.assertEqual((got.returncode, got.stdout), (5, b""))
+
+    def test_one_file_or_nothing(self) -> None:
+        for args in ((), ("a", "b")):
+            with self.subTest(args=args):
+                self.assertEqual(self.copy(*args).returncode, 7)
 
 
 if __name__ == "__main__":

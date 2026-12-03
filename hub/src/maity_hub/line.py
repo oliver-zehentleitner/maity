@@ -411,4 +411,4 @@ def owner_actor(caller: Caller, membership_id: int | None) -> Actor:
     """The actor of an agent's owner, a member of the project or not (§8.1)."""
     if membership_id is not None:
         return caller.actor(membership_id)
-    return Actor(membership_id=None, human_id=caller.human_id, via=caller.via)
+    return caller.nonmember_actor()

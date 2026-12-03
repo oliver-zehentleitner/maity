@@ -28,7 +28,7 @@ from maity_hub.ids import new_id
 if TYPE_CHECKING:
     from starlette.responses import HTMLResponse
 
-    from maity_hub.render import FrameInputs
+    from maity_hub.frame import FrameInputs
 
 log = logging.getLogger(__name__)
 
@@ -209,10 +209,10 @@ def forget_frame() -> None:
 def frame_of(engine: Engine) -> FrameInputs:
     """What the frame of the pages without a session is drawn from (§16.7.5), read in a
     transaction of its own (off any request: `refresh_frame`)."""
-    from maity_hub import render
+    from maity_hub.frame import frame_inputs
 
     with engine.begin() as conn:
-        return render.frame_inputs(conn)
+        return frame_inputs(conn)
 
 
 def refusal_page(

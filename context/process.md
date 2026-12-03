@@ -2476,9 +2476,10 @@ own parts change (open: whether the paths filter should name the script for them
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-kpbatay0r79a, from the jour fixe of 2026-11-07 (proposal t5.s1, adopted by the maintainer as req-pcxh3qdmser4); the REST list from card tsk-epkk0yd19wxs, reported by a cloud coder; the not-counting rule is the author's and the review of #1462 agreed with it; the shared origin parser from the clean-up card tsk-hq56zjtmx55j; `tools/overlap.sh`, `tools/lib/origin.sh`, `tools/test_overlap.py`, `CONTRIBUTING.md` ("The overlap check before a push")
-**Revisit when:** git's `merge-tree --write-tree` changes its exit codes, the team wants a branch to stop for conflicts it does not cause, or GitHub's REST list of pull requests changes its fields or paging
+**Source:** card tsk-kpbatay0r79a, from the jour fixe of 2026-11-07 (proposal t5.s1, adopted by the maintainer as req-pcxh3qdmser4); the REST list from card tsk-epkk0yd19wxs, reported by a cloud coder; the not-counting rule is the author's and the review of #1462 agreed with it; the shared origin parser from the clean-up card tsk-hq56zjtmx55j; the saved list for placed sessions from card tsk-9gky71wychvj, its shape (the agent saves `maity gh pr list` and passes `--prs-file`, no file write in maity) from the lead's approved plan on card tsk-m7vpf3b3zfss, 2026-12-02, the empty-file rule the author's, confirmed by the lead's ruling on the go request, 2026-12-03 (fail closed, the message naming the case it costs); verifying every listed head before leaving out the branch's own, the NUL refusal and the limits of a saved list from review A3176 of #2389, the snapshot read from the closing reviews of those fixes (a second open, then a read error read as the end) and the lead's ruling on it, 2026-12-03; the unassigned variable after a read error and the cleared environment from Google's second closing review, 2026-12-03; the one open that never blocks from card tsk-0z240rf1ay77, a follow-up the review of #2389 left, which named the options, the choice among them the author's, 2026-12-03; `tools/overlap.sh`, `tools/lib/origin.sh`, `tools/lib/read_once.py`, `tools/test_overlap.py`, `CONTRIBUTING.md` ("The overlap check before a push")
+**Revisit when:** git's `merge-tree --write-tree` changes its exit codes, the team wants a branch to stop for conflicts it does not cause, GitHub's REST list of pull requests changes its fields or paging, `maity gh pr list` changes its line, prints something on an empty success, or can be run from inside a placed session's sandbox (the script could then list for itself and the saved list, with its freshness limit, could go), or a machine that runs the check with a saved list has no `python3` (the copy needs it), or bash gains an open that does not block on a pipe
 **See:** process.md#the-shell-tools-read-origin-with-one-parser-on-prshs-strict-rules — aeb11112-e42f-4eec-b03a-60a1b41c83c4 — as of 2026-11-29
+**See:** https://github.com/oliver-zehentleitner/maity — 9f43804d-cfdc-4496-b07b-b01e65fc6410 — as of 2026-12-03
 
 `tools/overlap.sh` checks a branch against every open pull request that changes one of its files. It
 fetches every open pull request's head and takes each one's files from git (`git diff --no-renames
@@ -2497,6 +2498,19 @@ host (`--hostname`; a proxy on the loopback stands for github.com). Each line of
 in a fork, the branch name); a pull request whose fork was deleted has no head repository and counts
 as a fork.
 
+Where gh does not run, in a runner's placed session, the list comes from a file instead
+(`--prs-file <file>`): what `maity gh pr list` printed, saved by the agent with its editor tool. That
+command prints the same line for each open pull request of the repository the runner pinned for the
+clone, all or none, so the file is read once and checked line by line as gh's answer is, and the
+output is the same as through gh. gh is then not needed; `python3` is, for the copy below. A file
+with no line, or with a NUL byte, stops the check, and so does a path that is not a regular file
+when it is opened (a pipe, a device, a directory), and a missing gh, or a gh that fails, without the
+file; the message names this route. The file is opened once, without blocking, by
+`tools/lib/read_once.py`, which checks that the file it opened is a regular file and copies that
+same open file into a private snapshot of the run; only the snapshot is parsed. The file is only as good as it is fresh and whole: every head it lists is verified
+against origin, but a pull request opened after it was saved is not in it and is not checked, so it
+is saved right before the run. The coordinating agent's check before every merge stays the gate.
+
 Exit 0 says "this branch adds no conflict", which is weaker than "this branch merges cleanly with every
 open pull request": a file that already conflicts between `main` and a pull request is not counted,
 even when the branch changes how it conflicts there. That pull request's line names the file.
@@ -2505,10 +2519,11 @@ A check that did not run never ends in 0. Every command whose answer the check n
 exit 2 when it fails: the branch's files or a pull request's (no common history with `main` included,
 which would otherwise read as "changes no file"), the list of open pull requests (also when a page
 fails, when a line has another shape, when a list of a full page or more reads differently a second
-time, or when origin's URL names no host, owner and repository), the fetch of their heads (also when a fetched head is not the
-head `gh` listed), a merge, and each step that turns
-git's answer into a list. A pull request is left out as the branch's own by its head, or by its branch
-name only when it comes from the same repository, not from a fork.
+time, when origin's URL names no host, owner and repository, or when a saved list is missing,
+empty, not a regular file or fails to read, or holds a NUL byte), the fetch of their heads (also when a fetched head is not the head
+listed), a merge, and each step that turns git's answer into a list. A pull request is left out as
+the branch's own by its head, or by its branch name only when it comes from the same repository, not
+from a fork, and only after its listed head is fetched and verified like every other row.
 
 The check is a convenience before a push, not the gate: the coordinating agent's merge-base and
 merge-tree check before every merge is. Two matching reads of a list that GitHub pages by offset are
@@ -2577,6 +2592,63 @@ server, count as minor (the coordinator's scope for #1475).
   without a host (a local path, `file://` with or without `localhost`, the scheme in any case) names
   no server to ask and stops the check, as does any URL outside the forms the shared parser reads
   (process.md, the entry on the one origin parser).
+- A placed session's sandbox refuses gh, so the check ended in 2 there and coders on a runner could
+  not check before a push, which this section of CONTRIBUTING.md asks for (tsk-9gky71wychvj). `maity
+  gh` runs gh outside the sandbox, but a `maity` call runs there only as a command of its own in the
+  agent's tool call, not from inside a script (the CLI context's entry on `maity gh`), so the script
+  cannot ask it and reads what the agent saved.
+- An empty file stops the check: `maity gh pr list` prints nothing both when no pull request is open
+  and when it fails or refuses, so an empty file saved after a failure would otherwise read as "no
+  open pull request" and end in 0. The cost is that a repository with no open pull request cannot
+  be checked this way, and there is nothing to check then.
+- The file is not checked against origin's URL, as gh's host and repository are: `maity gh` lists the
+  repository the runner pinned for the clone, never one a caller names. Each listed head must still
+  be the head origin serves, so a row saved in another clone or before a push to that pull request
+  stops the check. That covers the rows listed only: a pull request missing from the file (opened
+  after it was saved, or cut from it) is not seen, which is why the list is saved fresh and whole
+  right before the run and the merge check stays the gate. The review of #2389 (A3176) found the
+  overstatement in an earlier wording of this point.
+- Every listed head is verified before a row is left out as the branch's own, on both paths: a row
+  whose listed head is the branch's commit may be another pull request that shared that commit and
+  has moved on since. Leaving it out first, as the check did on the gh path too, passed such a row
+  with exit 0 while its live head conflicted (review A3176, with a real git fixture). Now it stops
+  with the head-mismatch exit 2.
+- A NUL byte in the file stops the check: `$(<file)` drops it with only a warning, so a damaged
+  `fal\0se` read as `false` and a pull request could pass (review A3176). A control character in a
+  branch name stops it too; no git branch name holds one.
+- The saved list is read in one snapshot: the file is copied once into a private temporary file
+  of the run (`mktemp`, removed on exit by the trap that also removes the run's refs), and only the
+  snapshot is read and parsed after that, with bash's `read -d ''`, which stops at a NUL or takes
+  every byte to the end. The closing reviews of #2389 shaped it, and the lead ruled the snapshot:
+  a first fix checked for a NUL in one open and parsed a second, so a file replaced in between was
+  parsed unchecked; the next read the file once with `read -d ''` alone, which returns 1 on a read
+  error as at the end, so the error went unseen. The copy reports a read error of the file by its
+  exit status (exit 2). bash's `read` drops what it read on a read error and leaves its variable
+  unassigned (shown with bash 5.2 by Google's second closing review), so `prs` is unset before the
+  snapshot's read and must be set after it, or the check stops with exit 2; an unset `prs` would
+  otherwise crash the run with exit 1, read as a conflict.
+- Only a regular file is read, and the check is made on the file the copy opened, from that one
+  open: a pipe or a device could block the read forever or answer each open differently. #2389
+  tested the path (`[ -f ]`) and then opened it again with `cat`, so a path replaced by a pipe
+  between the two made `cat` block instead of the check stopping with exit 2 (tsk-0z240rf1ay77).
+  That needs a concurrent change on the developer's own machine and costs only the local check's
+  availability, never its answer, but a check that hangs is one nobody trusts to finish. Bash cannot
+  open a path without blocking on a pipe that has no writer, so a small Python helper,
+  `tools/lib/read_once.py`, opens it with `O_NONBLOCK` (and `O_NOCTTY`, `O_CLOEXEC`), checks the
+  opened file with `fstat`, clears `O_NONBLOCK` and copies from that file to the snapshot. A path
+  replaced after the open changes nothing; a pipe in its place before the open is refused at once.
+  Its exit codes (3 not opened, 4 not a regular file, 5 a read error, 6 a write error) are none of
+  Python's own 1 and 2, so a crash or a missing helper is never read as one of them, and a missing
+  `python3` (127) is named. `python3` is already needed by the sibling `tools/pr.sh` and by every
+  test of these tools, and a placed session has it; only the saved-list path needs it, the gh path
+  does not. The flags it lacks on a platform (Windows has no `O_NONBLOCK`, and no pipe at a path to
+  block on) are left out there. A test swaps the list for a pipe right before the copy opens it and
+  gets exit 2 within a bound, and the helper is tested on its own with a pipe, a device, a
+  directory, a missing file and bytes that must come through unchanged.
+- Every working variable is cleared at the start (`unset -v`), and the arrays are declared fresh:
+  a `prs` exported by the caller was parsed as the list, exit 0 while a pull request conflicted
+  (the same review, with `--prs-file /proc/self/mem`), and a caller's `snap` or `tmp` would name
+  what the exit trap removes.
 
 **Rejected alternatives:**
 - `LC_ALL=C` for the whole script: it would also make git speak English and hide what the exit code
@@ -2597,6 +2669,35 @@ server, count as minor (the coordinator's scope for #1475).
   there, with the limit above: a best effort, not a snapshot.
 - `gh api`'s `{owner}/{repo}` placeholders: `gh` fills them from its own default repository, the same
   choice `--repo` was there to override.
+- The script calling `maity gh pr list` itself when gh is missing: run from inside the script it
+  would run in the sandbox, where gh does not run (above).
+- A file `maity` writes (`maity gh pr list --out <file>`): the lead refused a new write path in a
+  granted command; saving the output is one manual step.
+- An empty file as "no open pull request": a failed listing would end in 0 (above).
+- Leaving out the branch's own row by its listed head before fetching it, as before: fewer fetches,
+  but a stale row sharing the branch's commit ended in 0 (above).
+- Calling a saved list as safe as gh's live read: it is a snapshot the agent took, and nothing in the
+  file can show a pull request opened after it.
+- Reading the saved list with bash's `read -d ''` alone, without the snapshot: its status cannot
+  tell a read error from the end of the file (above).
+- `cat <file> | tr '\000' '\001'` into a variable, without a temporary file: it reports a read error
+  through pipefail too, but changes the bytes it checks, so a `\001` in the file reads as a NUL; the
+  lead chose the private snapshot.
+- Accepting a pipe as the saved list (it made the single read testable with a FIFO): a writer that
+  never closes blocks the check forever.
+- Testing the path (`[ -f ] && [ -r ]`) and then opening it with `cat`, as #2389 did: a path
+  replaced by a pipe between the test and the open blocks the copy (above).
+- Opening in bash (`exec {fd}<"$file"`) and testing the open descriptor (`[ -f /dev/fd/N ]`, or
+  `/proc/self/fd`): the open itself blocks on a pipe without a writer, before any test runs.
+- Opening in bash for reading and writing (`<>`), which does not block on a pipe on Linux: POSIX
+  leaves it undefined for a pipe, and it needs write permission on a list the check only reads.
+- A bounded wait (`timeout` around the copy): coreutils' `timeout` is not on macOS by default, a
+  bound turns "blocked" into a slow exit 2 rather than none, and a pipe with a writer still answers
+  differently on each open; one open that never blocks needs no bound.
+- The helper inline as `python3 -I -c` in the script, as `tools/pr.sh` does: it works, but a file of
+  its own is read and tested on its own, with a pipe passed to it directly.
+- Reading `maity gh pr list --json`: it needs a JSON parser the script does not have (no jq), and
+  the text line is the one gh's answer is already checked in.
 - `comm` with each list in a temporary file whose writing is checked: it works, but adds files to clean
   up and a program whose exit status still has to be read at every call; bash alone has neither.
 

@@ -16,6 +16,7 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy import Connection
 
 from maity_hub import render
+from maity_hub.frame import FrameInputs, frame_inputs
 
 HEADERS = {
     "Content-Security-Policy": render.DOOR_CSP,
@@ -33,11 +34,11 @@ def page(
     status: int = 200,
 ) -> HTMLResponse:
     """A link page in the frame, its inputs read in `conn` (`framed`)."""
-    return framed(render.frame_inputs(conn), request, language, title, content, status)
+    return framed(frame_inputs(conn), request, language, title, content, status)
 
 
 def framed(
-    inputs: render.FrameInputs,
+    inputs: FrameInputs,
     request: Request,
     language: str,
     title: str,

@@ -18,9 +18,10 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, event, select, update
+from fastapi.testclient import TestClient
+from sqlalchemy import Engine, event, func, select, update
 
-from maity_hub import clock, events
+from maity_hub import clock, events, wakeups
 from maity_hub import tables as t
 from maity_hub.notifications import items, listing, records
 from tests import flow
@@ -68,7 +69,34 @@ def _held(owner: flow.Human, after: str, wait: int) -> tuple[threading.Thread, l
     waiter = threading.Thread(target=lambda: answers.append(bell(owner, after=after, wait=wait)))
     waiter.start()
     time.sleep(0.6)  # the first pass is done and the wait holds
+    if _shared(owner):
+        # On PostgreSQL the wait holds once its ring is registered: a slow runner can take
+        # longer than the sleep for the opening answer, and a change written before that
+        # answer's snapshot is in it, so the wait would rightly hold to its deadline.
+        digest = wakeups._digest("bell", owner.id)
+        until = time.monotonic() + 10
+        while not _registered(digest) and waiter.is_alive() and time.monotonic() < until:
+            time.sleep(0.02)
     return waiter, answers
+
+
+def _registered(digest: str) -> bool:
+    """Whether a held bell's ring is registered, read under the lock `wakeups` keeps it by."""
+    with wakeups._held_lock:
+        return digest in wakeups._rings
+
+
+def _shared(owner: flow.Human) -> bool:
+    engine: Engine = owner.client.app.state.engine  # type: ignore[attr-defined]
+    return engine.dialect.name == "postgresql"
+
+
+def _sharing_app(owner: flow.Human) -> TestClient:
+    """A client of its own (no cookies) on the owner's running app, entered without a lifespan:
+    no second app, so no second wake-up listener in the process. Each request runs as a
+    TestClient outside `with` runs it, in a portal of its own."""
+    peer = ("203.0.113.7", 50000)
+    return TestClient(owner.client.app, base_url="https://hub.example", client=peer)
 
 
 def _while_held(
@@ -155,6 +183,112 @@ def test_a_read_mark_moving_still_derives(
     assert derived >= 1, derived  # the pass after the mark
     assert answers and answers[0]["items"] == [] and answers[0]["counts"]["chat"] == 0, answers
     assert took < 2.8, took  # answered on the mark's pass, not at the deadline
+
+
+def test_a_read_mark_between_the_opening_answer_and_the_hold_answers_at_once(
+    make_client: ClientFactory,
+    owner: flow.Human,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A mark that commits after the opening answer's snapshot and whose ring is delivered
+    before the wait's ring is registered wakes nobody (`wakeups.rung` finds no waiter). The
+    wait still answers at once, not at the safety re-check or its deadline: its first pause
+    ends at once and looks from the opening stamp (main CI on caf79e0c, tsk-pekzwky49pa8).
+
+    The test plays the notice delivered before the registration, as a fixed schedule. From the
+    gap on until the held call has answered, every dispatch of the human's bell ring is
+    swallowed: delivered while no waiter is registered, it reaches nobody, which is what such
+    a delivery amounts to. Ordering alone was not enough (review on PR 2392): a dispatch seen
+    before the registration still looks up its callbacks afterwards and, landing after it,
+    woke the wait by itself without the fix.
+
+    The ring's payload is only the human's digest, so a setup notice of that digest still
+    queued cannot be told from the mark's own. The test therefore brackets the mark with two
+    flush notices of its own on the same channel: PostgreSQL delivers the notices of
+    different transactions in the order they committed, and the one listener connection
+    dispatches them in that order. When the first flush arrives, every setup notice has been
+    dispatched; when the second arrives, the mark's own ring, committed between the two, has
+    been, so a ring of the human counted between them is the mark's. Only then may the wait
+    register. A quiet period instead would only make a late setup notice unlikely.
+
+    That order holds for one listener: every app a test client starts runs a listener of its
+    own (`app.py`), and all of them dispatch into this process's `wakeups.rung`, so a second
+    one would deliver each notice again, interleaved with the first's (review on PR 2392). The
+    agent's client therefore talks to the owner's app without a lifespan of its own, and the
+    test asserts that every dispatch it saw came from one thread.
+
+    On PostgreSQL only: elsewhere the held bell polls, and `held_projects`, read in exactly
+    that gap, is not called."""
+    if not _shared(owner):
+        pytest.skip("the ring and its registration are PostgreSQL's")
+    from maity_hub.routes import notifications as route
+
+    until = time.monotonic() + 10  # the app's listener has `LISTEN` in effect
+    while not wakeups._listening.is_set() and time.monotonic() < until:
+        time.sleep(0.02)
+    assert wakeups._listening.is_set(), "the app's listener never listened"
+    one = flow.agent(lambda **_: _sharing_app(owner), owner)  # no second listener
+    one.post(f"{PROJECT}/conversations/{one.id}/messages", {"body": "older"})
+    head = bell(owner, limit=0)
+    seen = head["next_after"]
+    assert head["counts"]["chat"] == 1
+    digest = wakeups._digest("bell", owner.id)
+    swallowing = threading.Event()
+    rings: list[str] = []  # the human's rings and the flushes, in dispatch order
+    dispatchers: set[int] = set()  # the threads that dispatched them
+    flushed: dict[str, threading.Event] = {}
+    real_rung = wakeups.rung
+
+    def delivered_before_the_hold(payload: str) -> None:
+        if payload in flushed or (payload == digest and swallowing.is_set()):
+            dispatchers.add(threading.get_ident())
+            rings.append(payload)
+            if payload in flushed:
+                flushed[payload].set()
+            # A ring of the human from the gap until the answer is delivered while no waiter
+            # was registered: it reaches nobody.
+            return
+        real_rung(payload)
+
+    def flush(name: str) -> None:
+        """A notice of the test's own on the bell channel, committed now; returns once the
+        listener dispatched it, so every notice committed before it has been dispatched."""
+        flushed[name] = threading.Event()
+        engine: Engine = owner.client.app.state.engine  # type: ignore[attr-defined]
+        with engine.begin() as conn:
+            conn.execute(select(func.pg_notify(wakeups.RINGS["bell"], name)))
+        assert flushed[name].wait(10), f"the flush {name} was never dispatched"
+
+    monkeypatch.setattr(wakeups, "rung", delivered_before_the_hold)
+    marked: list[float] = []
+    real = route.held_projects
+
+    def marking_in_the_gap(engine: Engine, human_id: str) -> Any:
+        if not marked:  # the held call's own read, after its opening snapshot
+            swallowing.set()
+            flush("test-flush-before-the-mark")  # every setup notice is dispatched
+            assert owner.post("/me/notifications/read", {"up_to": seen}).status_code == 200
+            flush("test-flush-after-the-mark")  # the mark's own ring is dispatched
+            assert len(dispatchers) == 1, dispatchers  # one listener: one commit order
+            first = rings.index("test-flush-before-the-mark")
+            last = rings.index("test-flush-after-the-mark")
+            # The mark's ring arrived before the registration.
+            assert digest in rings[first + 1 : last], rings
+            marked.append(time.monotonic())
+        return real(engine, human_id)
+
+    monkeypatch.setattr(route, "held_projects", marking_in_the_gap)
+    try:
+        answer = bell(owner, after=bell(owner, limit=0)["next_after"], wait=8)
+        answered = time.monotonic()
+    finally:
+        swallowing.clear()
+    assert marked, "the held call read no projects"
+    assert len(dispatchers) == 1, dispatchers  # every dispatch seen, to the answer
+    assert answer["items"] == [] and answer["counts"]["chat"] == 0, answer
+    # Without the look after the hold the lost ring wakes nothing: the 20 s safety re-check
+    # (the listener listens), cut at the 8 s deadline.
+    assert answered - marked[0] < 1.5, answered - marked[0]
 
 
 def _at_once(answers: list[Any], took: float, kind: str) -> None:

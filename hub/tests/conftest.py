@@ -542,6 +542,11 @@ def _fresh_process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     finally:
         clock.reset()
         longpoll.stopping.clear()
+        from maity_hub import wakeups
+
+        # A listener a test left running would keep the next test's waits on the slow safety
+        # re-check; a stopped one has cleared it already (tsk-pekzwky49pa8).
+        wakeups._listening.clear()
 
 
 @pytest.fixture

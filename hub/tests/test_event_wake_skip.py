@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, event, insert, update
 
-from maity_hub import clock, events, longpoll
+from maity_hub import clock, events, longpoll, wakeups
 from maity_hub import tables as t
 from maity_hub.auth import credentials
 from maity_hub.ids import new_id
@@ -45,6 +45,7 @@ def owner(make_client: ClientFactory, migrated: Engine) -> flow.Human:
 @pytest.fixture
 def fast(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(events_route, "FALLBACK_SECONDS", FAST)
+    monkeypatch.setattr(wakeups, "SAFETY_SECONDS", FAST)  # with a listener (PostgreSQL) too
 
 
 @pytest.fixture
@@ -1109,7 +1110,7 @@ def test_unrelated_events_during_a_held_wait_cost_no_read_each(
     owner: flow.Human,
     make_client: ClientFactory,
     migrated: Engine,
-    fast: None,
+    monkeypatch: pytest.MonkeyPatch,
     pool: ThreadPoolExecutor,
     reads: list[int],
     capsys: pytest.CaptureFixture[str],
@@ -1117,7 +1118,15 @@ def test_unrelated_events_during_a_held_wait_cost_no_read_each(
     """Counting every statement the wait sends (not the writer's, not SQLite's `BEGIN IMMEDIATE`,
     not the `long_poll` row): its first read, its looks, and one read at the deadline; no read
     per event, and none forced, as 30 stay below the bound. On main each event costs a read.
-    Uses nothing new of the hub, so it runs on main as it is (red there)."""
+    Uses nothing new of the hub, so it runs on main as it is (red there).
+
+    Each event gets one pass of its own, after it is committed and announced: the fallback is
+    set past the wait, and the test wakes the waiter itself once the event is in, then waits
+    for that pass's look to have run. With a timed fallback a pass could look between an
+    event's commit and its announcement, see it committed and not yet skipped, and read in
+    full, correctly (a pass that cannot tell reads): PostgreSQL's wider gap there made a third
+    read on main (tsk-pekzwky49pa8, `AssertionError: (3, 54, 104)`)."""
+    monkeypatch.setattr(events_route, "FALLBACK_SECONDS", 60)
     project_id = _project(migrated)
     reader = factory.agent(migrated, project_id, owner.id, "coder", instance="qt01")
     other = factory.agent(migrated, project_id, owner.id, "coder", instance="ot01")
@@ -1125,6 +1134,7 @@ def test_unrelated_events_during_a_held_wait_cost_no_read_each(
     after = _get(client, reader, f"{PROJECT}/events?after=latest").json()["cursor"]
     writer = threading.get_ident()
     seen: list[str] = []
+    looked: list[int] = []  # one entry per look that has run (`after_cursor_execute`)
 
     def heard(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
         if threading.get_ident() == writer:
@@ -1132,19 +1142,34 @@ def test_unrelated_events_during_a_held_wait_cost_no_read_each(
         if statement != "BEGIN IMMEDIATE" and "long_poll" not in statement:
             seen.append(statement)
 
+    def ran(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        if threading.get_ident() != writer and _is_look(statement):
+            looked.append(1)
+
+    def until(done: Callable[[], bool], what: str) -> None:
+        deadline = time.monotonic() + 10
+        while not done():
+            assert time.monotonic() < deadline, what
+            time.sleep(0.005)
+
     event.listen(migrated, "before_cursor_execute", heard)
+    event.listen(migrated, "after_cursor_execute", ran)
     try:
-        held = pool.submit(_get, make_client(), reader, f"{PROJECT}/events?after={after}&wait=3")
-        _until_waiting(reader.credential_id)
+        held = pool.submit(_get, make_client(), reader, f"{PROJECT}/events?after={after}&wait=5")
+        waiter = _until_waiting(reader.credential_id)
+        until(lambda: bool(reads), "the wait's first read never came")
         reads.clear()
         for _ in range(N_UNRELATED):
             with events.transaction(migrated) as conn:
                 last = events.emit(
                     conn, project_id, "state_changed", [f"member:{other.agent_id}"], {}
                 )
-            time.sleep(0.03)  # a pass has time to run between two events
+            wanted = len(looked) + 1
+            waiter.wake()  # the pass a fallback would make, now that the event is announced
+            until(lambda: len(looked) >= wanted, "the woken pass never looked")  # noqa: B023
         got = held.result(timeout=30)
     finally:
+        event.remove(migrated, "after_cursor_execute", ran)
         event.remove(migrated, "before_cursor_execute", heard)
     assert got.status_code == 200, got.text
     assert (got.json()["items"], got.json()["cursor"]) == ([], last)
@@ -1154,8 +1179,8 @@ def test_unrelated_events_during_a_held_wait_cost_no_read_each(
             f"\n[wake-skip] N={N_UNRELATED}: statements={len(seen)} looks={looks} "
             f"reads={len(reads)}"
         )
-    # The first read may come before or after `reads.clear()`; then the deadline's one.
-    assert len(reads) <= 2 + N_UNRELATED // 64, (len(reads), looks, len(seen))
+    # No read per event: only the deadline's, as the last pass's look left skipped events out.
+    assert len(reads) == 1 + N_UNRELATED // 64, (len(reads), looks, len(seen))
 
 
 # --- (f) what stays as it was ----------------------------------------------------------------

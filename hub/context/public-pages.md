@@ -927,7 +927,7 @@ trigger fired for the person and agent pages and was narrowed to the organisatio
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the lead's agreement to the plan of card tsk-zhyqdtt5v59c (PR 3 of 4, 2026-11-15); contract `docs/api.md` §16.9 ("the frame's stylesheets (§16.7.5) linked there too") and §16.7.5; `shell.page_in_shell`, `render.frame_sheets`, `render.designed`, `web/js/site-chrome.js` (`sheets`); `hub/tests/test_public_pages.py`, `web/tools/e2e.py` (`public_first_paint_round`), `web/tools/smoke.js` (the skeleton comparison)
+**Source:** the lead's agreement to the plan of card tsk-zhyqdtt5v59c (PR 3 of 4, 2026-11-15); contract `docs/api.md` §16.9 ("the frame's stylesheets (§16.7.5) linked there too") and §16.7.5; `shell.page_in_shell`, `frame.frame_sheets`, `render.designed`, `web/js/site-chrome.js` (`sheets`); `hub/tests/test_public_pages.py`, `web/tools/e2e.py` (`public_first_paint_round`), `web/tools/smoke.js` (the skeleton comparison)
 **See:** public-pages.md#the-hub-renders-the-public-project-pages-in-the-dashboards-design-as-a-pure-function-of-their-data-one-stylesheet-home-a-format-guard — 5262b6b7-c4bf-472e-9a05-06f1a139a177 — as of 2026-11-15
 **See:** public-pages.md#inside-the-shell-the-stored-page-waits-invisible-for-the-dashboards-page-at-most-3-s — 6fae1f6f-c1c2-46b2-9d72-03efbfea5417 — as of 2026-11-16
 
@@ -1093,6 +1093,25 @@ The load grows with the page cache, not with connections: a visitor reads a stor
 reloads to see more, and the hub's cost is one render per project per interval, whatever the number of visitors.
 `data.online.as_of` changes with every render and is stored with it, while the HTML, its ETag and the sitemap's date
 change only with what the page shows.
+
+Because that render repeats for every public project on the timer, its reads are per page, not per item (card
+tsk-8bckx5n50193, audit round 6; the prod load test of 2026-12-03 found the nodes' CPU the limit). The holds on all
+the members' and agent owners' profiles are one read (`public_people.held_profiles`, `in_standing` for the account
+columns); the agents' public projects one read and `served_of` once (`public_agents.memberships_of`); their latest
+sessions one read (`latest_sessions`); the cards of every ticker event scanned one read plus one of their holds
+(`public_snapshot._Cards`), the decision's current title taken from those rows; and who is online is judged on the
+membership rows `members` read (`Person.row`), not read again. The person page's agents use the same helpers. On
+SQLite, one project page with 3 members, agents and ticker items of each kind took 59 statements and with 12 took 136;
+batched, 41 for both. A person page with 3 and with 12 agents took 37 and 118; batched, 15. The pages are byte for
+byte what the per-item reads rendered: `tests/test_public_render_cost.py` pins their digests, taken at 046a4d3b,
+and fails on the per-item form for the counts. `latest_sessions` is the hub's first window function
+(`row_number() OVER (PARTITION BY agent …)`, on SQLite 3.25+, PostgreSQL and MariaDB 10.2+): reading every
+session of every agent and keeping the newest in Python grows with the agents' history, and a query per agent was
+the cost being removed. Across `chunks.CHUNK` batches of memberships the newer of two firsts wins in Python, by
+(`started_at`, id), which only differs from the database's order on equal start times. `public_people.served` and
+`latest_session` for one stay as single reads: the people route and several tests fake `moderation.hold`, and
+`served_of` is `served` for many by the same columns. Reusing the membership rows means who is online is as of the
+members read, a moment earlier in the same render, which the shared read already decides for who is named.
 
 **Rejected:**
 - A live connection for visitors (a stream or polling the ticker): its load grows with every open tab, and it waits
@@ -1347,7 +1366,7 @@ page's number still counts you, without your name (card tsk-en9mm6x2v3s0).
 **Source:** card tsk-tp97v64vpy5z (step 2 of tsk-zp0vqj9wm37x), the lead's build order of 2026-11-12 ("one shared signed-out frame … from the shared parts in render.py, not copied per page") and the lead's go on the plan for its first pull request; the started branch agent-d/kg22-explore-layout, taken over; contract `docs/api.md` §16.7.5, §16.9
 **See:** https://github.com/oliver-zehentleitner/maity — 41837936-d085-4592-88d7-b1708a8b4b3a — as of 2026-11-12
 
-`render.public_frame(model, lang)` builds the header, the footer, the stylesheet links and the inline fallback of
+`frame.public_frame(model, lang)` builds the header, the footer, the stylesheet links and the inline fallback of
 a page the hub renders itself, from the model of `chrome`. The legal pages, the mail link pages and `/explore` use
 it; `render.framed_document` puts a page's content in it. The following pull requests put the stored public pages
 on the same frame. `/explore` takes its words from the catalogue's `explore` section in the model's language,
@@ -1368,18 +1387,18 @@ language.
   German reader then left a German landing page for an English frame. With the words in the catalogue there was
   no reason left to keep it.
 
-## The frame's inputs are read by one function in render.py, and `public, max-age=60` is one constant in landing.py
+## The frame's inputs are read by one function in frame.py, and `public, max-age=60` is one constant in landing.py
 
 **Id:** f166b81e-19a2-4f8c-be2e-9388781b1d9e
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-tnetc5fgr7pm (the clean-up audit tsk-hgnbapyw7hnh, area 11, items 1, 2 and 4), 2026-11-30; `render.frame_inputs`, `render.FrameInputs`, `link_frame.framed`, `landing.PUBLIC_CACHE`; `hub/tests/test_frame_headers.py`
+**Source:** card tsk-tnetc5fgr7pm (the clean-up audit tsk-hgnbapyw7hnh, area 11, items 1, 2 and 4), 2026-11-30; the function moved from render.py to frame.py with the split of card tsk-chrdtzp67af0 (audit item 16), 2026-11-30; `frame.frame_inputs`, `frame.FrameInputs`, `link_frame.framed`, `landing.PUBLIC_CACHE`; `hub/tests/test_frame_headers.py`
 **See:** public-pages.md#the-hubs-own-signed-out-pages-take-their-frame-from-one-function-and-explore-is-in-the-frames-language — cb025c0e-ce40-4638-bd81-e8034e3e66e7 — as of 2026-11-30
 **See:** public-pages.md#a-stored-public-page-gets-its-frame-when-it-is-served-not-when-it-is-rendered — c0868c32-a98a-46d9-ab65-f6ad9583848a — as of 2026-11-30
 
 What a page in the frame is drawn from (the landing setting, the legal pages served, the counters its sections
-name) is read by `render.frame_inputs(conn)` into one `render.FrameInputs`; every framed page reads it there (the
+name) is read by `frame.frame_inputs(conn)` into one `frame.FrameInputs`; every framed page reads it there (the
 mail and registration link pages, the join page, `/explore`, the legal pages and their preview, a stored page in
 and outside the shell, `GET /site/chrome`, the maintenance page's kept frame), and the documents of `render` take
 `inputs` instead of three arguments. The function imports `landing`, `landing_stats` and `legal` inside its body.
@@ -1389,19 +1408,47 @@ through `link_frame.framed` with the link pages' headers (`no-store` among them)
 `public, max-age=60` that a route may choose for a visitor is `landing.PUBLIC_CACHE`.
 
 **Reason:** the same three reads stood in eight places, with a NamedTuple of their own in the registration page
-and a dict in the maintenance module, and each new framed page would have copied them again. `render` is where
-the documents that take the inputs are, and every caller imports it already; the imports are local because
-`landing_stats` imports `public_projects`, which imports `render`, so an import at the top would be a cycle.
+and a dict in the maintenance module, and each new framed page would have copied them again. `render` was where
+the documents that take the inputs are, and every caller imported it already; since render.py was split, the
+function sits in `frame` beside the model it feeds (`chrome`, `_model`), which `render` imports. The imports are
+local because `landing_stats` imports `public_projects`, which imports `render`, which imports `frame`, so an
+import at the top would be a cycle.
 `landing.py` is the lowest module that every user of the cache value already imports; `public_pages`, the more
 obvious home, imports `render`, which imports `landing`, so `landing` cannot import it.
 
 **Rejected alternatives:**
 - `frame_inputs` in `landing.py`: `legal` imports `landing`, so the same local import would be needed, and
   `landing` is the module of the landing setting, not of the frame drawn from it.
-- A module of its own for the frame's inputs: `public_pages` imports `render` at the top and would need the same
-  local import there; nothing gained over `render`.
+- A module of its own for the frame's inputs alone: `public_pages` imports `render` at the top and would need the
+  same local import there; nothing gained over the module of the frame's model (`render` then, `frame` now).
 - Keeping the copies (the registration page's `Frame`, `maintenance.frame_of`'s dict, the reads inline in each
   route): the drift the audit named; a page added later copies the reads once more.
+
+## Three shipped assets still name `render` for what is now `frame`'s, so that no page's bytes change
+
+**Id:** f16e5fbb-b865-408a-bde5-99b7dbf0b467
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** the split of card tsk-chrdtzp67af0 (PR #2310), whose bar is byte parity of the public HTML; Codex review A3178 of #2310 at bdc77b33 (2026-12-03), which measured the framed HTML, the door and the shell differing from base after comment edits in these files, and identical once the asset versions were put back; `frame._frame_sheet_urls`, `shell.versioned`
+**See:** landing.md#the-landing-pages-look-is-the-hubs-own-files-served-from-the-package-under-their-digest-the-page-reads-without-them — 7c22ec9b-0c71-4079-998e-a0900d395ac1 — as of 2026-12-03
+**See:** serving.md#the-shell-names-the-dashboards-files-by-version-and-that-request-is-cached-for-good — d427747e-e7f1-4226-a624-5284f8d61103 — as of 2026-12-03
+**Revisit when:** a change has to touch one of these files for another reason; it fixes the comment in the same change
+
+Since render.py was split, three comments in shipped files still name `render` for code that is now in
+`frame.py`: `hub/src/maity_hub/landing_assets/public-sections.css` says `render.public_frame` (now
+`frame.public_frame`), `web/js/api.js` says `hub/src/maity_hub/render.py _frame` (now `frame.py`'s `_frame`),
+and `web/js/site-chrome.js` says the frame's model is in `hub/src/maity_hub/render.py` (now `frame.py`). They are
+left as they are.
+
+**Reason:** each file's URL carries a version of its content: the frame's stylesheets by `?v=<digest>`
+(`frame._frame_sheet_urls`), embedded in a framed stored page and the mail door, and the dashboard's scripts by
+`shell.versioned`, embedded with the dashboard's version in the shell. A comment edit changes those pages' bytes,
+and the split was to change none.
+
+**Rejected alternatives:**
+- Fixing the comments in the split (bdc77b33): the framed pages, the door and the shell no longer matched base
+  byte for byte (review A3178); reverted.
 
 ## A stored public page gets its frame when it is served, not when it is rendered
 
@@ -1414,7 +1461,7 @@ conditions (the stored page stays untrusted data inside the frame, the cache tag
 the frame is applied when the page is served); contract `docs/api.md` §16.7.5, §16.9
 **See:** https://github.com/oliver-zehentleitner/maity — cb025c0e-ce40-4638-bd81-e8034e3e66e7 — as of 2026-11-12
 
-`public_pages.answer` puts `render.public_frame` around a stored page when it answers `?as=public`
+`public_pages.answer` puts `frame.public_frame` around a stored page when it answers `?as=public`
 (`render.stored_in_frame`). The row of `public_page` keeps the page as `page_document` wrote it. The frame takes
 the title, the description, the canonical link and the content out of it by the pattern the app shell already uses
 (`render.STORED_PAGE`), and inserts the content unparsed. The answer's `ETag` is the digest of the bytes served,
@@ -1449,7 +1496,7 @@ pages' own policy, which allows inline style. The shell answers under the dashbo
 refuses it. So the "Cards done per day" bars (`public_projects._per_day_html`, a `<span style>` per day) and the
 placeholder of a person without a picture (`public_people.picture_html`) were not drawn there. The bars are now
 one `<svg>` whose `<rect>`s take their height, place and colour from attributes, each day's text in its `<title>`.
-The placeholder is `pic none size-<side>`, with the sizes in `render.STYLE` and `public-pages.css`
+The placeholder is `pic none size-<side>`, with the sizes in `frame.STYLE` and `public-pages.css`
 (`public_people.PICTURE_SIDES`). `test_no_stored_page_carries_an_inline_style` reads every row of `public_page`.
 The end-to-end round `stored_pages_policy_round` opens every page the sitemap lists, plus a person's agents
 pages, at both addresses, and fails on any refusal.
@@ -1560,7 +1607,7 @@ structure `web/js/visitor.js` draws for a visitor without a session: the same el
 `public_design.page(kind, data, path)`, which reads nothing else; `inputs` stays the digest of the rendered
 content. These pages carry no `<style>` (`page_document(styled=False)`): their look is the frame's stylesheets
 only. `public-sections.css` moved from the dashboard to `landing_assets/` and is the frame's third stylesheet
-under `/assets/landing/`, linked by `render.public_frame` and by `web/js/site-chrome.js`. In the frame
+under `/assets/landing/`, linked by `frame.public_frame` and by `web/js/site-chrome.js`. In the frame
 (`?as=public`) such a page stands in `<main>` as it is, where the dashboard puts its view, not in the stored
 pages' column. What the old pages showed beyond the design (the per-day bars, the medians, the per-agent table)
 stays in `data` only. Each row's `inputs` is written `f<FORMAT>:<digest>` (`FORMAT = 3` since PR 4 of the
@@ -1774,8 +1821,9 @@ isolated agent is in neither. `render_project` reads the members once and hands 
 counts and whose pictures and presence are looked up cannot come from two membership reads.
 The shared read is a shared membership selection, not a snapshot of the page: the roles
 (`team_details`), the profile order, the pictures, the online state and the statistics are
-later reads, each as the database has it when it runs (`public_snapshot.online` reads the
-memberships again by the shared ids).
+later reads, each as the database has it when it runs. `public_snapshot.online` read the
+memberships again by the shared ids until tsk-8bckx5n50193; it judges the rows of the shared
+read since (the snapshot entry, 65c0167c).
 
 The order read does not filter the memberships again. Under READ COMMITTED (and on MariaDB,
 where the render's `xact_lock` is no lock) a member can leave, or an agent be isolated,
@@ -1870,7 +1918,7 @@ be cached publicly and stays a plain public read; what differs per reader is alr
 
 **Id:** 6f980a4a-0765-447a-8e8f-9fc911126903
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** card tsk-mtyyaqj39c22 (point 12 of its remainder: the rule of which cards are public spelled in several places); the lead's go of 2026-11-27 for the smallest part of it, with snapshot batching kept out; `public_cards.shown`, `shown_clause`, `public_project_views.board_rows`, `tests/test_public_board_rule.py`
 **See:** public-pages.md#who-a-public-page-names-lives-in-one-module-team-is-the-shown-members-of-that-read — cc4685d4-6489-4858-bd5e-cb0f490e853f — as of 2026-11-27
@@ -1995,7 +2043,7 @@ with either form.)
 A visitor without a session gets a stored page inside the app shell (the decision above), and the shell's
 header and footer were drawn by `js/site-chrome.js` alone: without script the page had the app's bare bar (the
 mark only), no frame links and no footer. `public_pages.answer` now asks `_shell_frame` for the same
-`render.public_frame` that `?as=public` uses, from the inputs as they are now (landing setting, legal pages,
+`frame.public_frame` that `?as=public` uses, from the inputs as they are now (landing setting, legal pages,
 counters, `?lang` or `Accept-Language`), and `shell.page_in_shell` puts it into the document: the header after
 the app's bar (which is `hidden`), the footer after `<main>`, the frame's stylesheets in the head and the root
 marked `public-frame`, for every kind of page, the organisation page (not in the dashboard's design) included.
