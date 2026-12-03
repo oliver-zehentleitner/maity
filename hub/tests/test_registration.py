@@ -16,6 +16,7 @@ from sqlalchemy import Engine, insert, select
 
 from maity_hub import clock, registration, registration_mail
 from maity_hub import tables as t
+from maity_hub.auth import passwords
 from maity_hub.config import ConfigError, Settings
 from maity_hub.mail import address as addresses
 from maity_hub.routes import registration as routes
@@ -498,6 +499,31 @@ def test_the_per_source_limit_answers_429_and_the_pair_limit_stays_silent(
     for _ in range(4):
         assert register(client, "same@example.com").status_code == 202
     assert len(SENT) == 3  # the fourth within 15 minutes sends nothing
+
+
+def test_a_source_over_its_limit_costs_no_password_hash(
+    make_client: ClientFactory, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§2.7.1 step 2, §2.7.3: the source's limit (`LIMITS.take_source`) is counted before the
+    scrypt, so a refused source spends no hash, and an accepted request spends exactly one."""
+    client = open_hub(make_client, migrated)
+    settings = client.app.state.settings
+    hashed: list[str] = []
+    real = passwords.hash_password
+
+    def counting(password: str) -> str:
+        hashed.append(password)
+        return real(password)
+
+    monkeypatch.setattr(passwords, "hash_password", counting)
+    for n in range(10):
+        assert register(client, f"h{n}@example.com").status_code == 202
+    assert len(hashed) == 10
+    assert register(client, "h10@example.com").status_code == 429
+    assert len(hashed) == 10  # the refusal came before the hash
+    fresh = make_client(peer="203.0.113.9", mail=settings.mail, registration=settings.registration)
+    assert register(fresh, "h11@example.com").status_code == 202
+    assert len(hashed) == 11  # a fresh source: one hash
 
 
 def test_the_breaker_stops_every_request_for_a_minute(
