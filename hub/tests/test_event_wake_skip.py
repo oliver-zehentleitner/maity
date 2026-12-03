@@ -602,12 +602,13 @@ def test_an_event_racing_the_final_read_is_delivered_as_the_oracle_delivers_it(
     comes just before that read (committed when it starts), during it (on SQLite its commit
     waits for the read's lock), or from a thread nobody waits for. The oracle reads no final
     time: there the event comes with the deadline, and the next poll gets it."""
-    finals: dict[str, int] = {}
+    finals: dict[str, tuple[int, int, list[str]]] = {}
 
     def scenario(mode: str) -> Outcome:
         world = _world(migrated, owner)
         skipped = _once(lambda: _emit(world, "skipped", [f"member:{world.other.agent_id}"]))
-        fired: list[bool] = []
+        fired: list[str] = []  # where the race fired: inside the held wait or after it
+        ended: list[bool] = []  # the held wait has answered: a read now is a poll's
         unwaited: list[threading.Thread] = []
 
         def raced() -> None:
@@ -616,30 +617,39 @@ def test_an_event_racing_the_final_read_is_delivered_as_the_oracle_delivers_it(
         def race() -> None:
             if fired:
                 return
-            fired.append(True)
+            fired.append("after the wait" if ended else "in the wait")
             if when == "just before it":
                 _once(raced)()
             else:
                 unwaited.append(threading.Thread(target=raced))
                 unwaited[0].start()
 
+        def after_held() -> None:
+            ended.append(True)
+            race()
+
         with monkeypatch.context() as patched:
             _hook(patched, longpoll.Waiter, "read_up_to", after=_nth(1, skipped))
             if when != "during it":
                 _hook(patched, longpoll.Waiter, "skipped_past", before=lambda _n: race())
             armed = _final_reads(patched)
+            entered: list[bool] = []  # full reads of the held wait after a true predicate
 
-            def during_the_final_read(_n: int) -> None:
-                if armed:
-                    race()
+            def in_the_final_read(_n: int) -> None:
+                # The final read itself (`read(True, since)` in `final_read`), not only the
+                # predicate before it: a route that answered there without the read would
+                # still deliver the event, in the drain (review seq 266648).
+                if armed and not ended:
+                    entered.append(True)
+                    if when == "during it":
+                        race()
 
-            if when == "during it":
-                _hook(patched, events, "read_waking", before=during_the_final_read)
+            _hook(patched, events, "read_waking", before=in_the_final_read)
             # Where no final read comes (the oracle's), the event comes with the deadline. It
             # counts from before the first read: with `wait=1` a first read 1.1 s late ended the
             # wait before the skip, and the test passed without a final read (tsk-3rx20zxajqg7).
-            outcome = _run(world, make_client, pool, lambda: None, wait=3, after_held=race)
-        finals[mode] = len(armed)
+            outcome = _run(world, make_client, pool, lambda: None, wait=3, after_held=after_held)
+        finals[mode] = (len(armed), len(entered), fired)
         for thread in unwaited:  # the wait did not wait for it; the check here does
             thread.join(timeout=10)
             assert not thread.is_alive(), "the racing event was never committed"
@@ -652,8 +662,11 @@ def test_an_event_racing_the_final_read_is_delivered_as_the_oracle_delivers_it(
     assert oracle.delivered == filtered.delivered == (["raced"], "raced")
     assert filtered.skips == 1
     # What the test is about: the filtered wait's deadline found the skip and read once more,
-    # the oracle's did not; a wait that ended before the skip would pass the rest unraced.
-    assert finals == {ORACLE: 0, FILTERED: 1}, finals
+    # with the event raced in the wait, before that read or during it; the oracle's did not
+    # read again. A wait that ended before the skip would pass the rest unraced, and one that
+    # skipped the read would race only after it, its event delivered by the drain.
+    assert finals[FILTERED] == (1, 1, ["in the wait"]), finals
+    assert finals[ORACLE][:2] == (0, 0), finals
 
 
 # --- every empty answer after a skip: the shutdown, the deadline after a wake of all --------
