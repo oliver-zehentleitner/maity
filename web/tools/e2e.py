@@ -2659,8 +2659,13 @@ def images_step(run: Run, page: Page, alpha: Path) -> None:
         "() => Array.from(document.head.querySelectorAll('link[rel~=icon]'),"
         " (l) => l.getAttribute('href'))"
     )
-    maity_icons = ["brand/favicon.svg", "brand/favicon-32.png"]
-    assert page.evaluate(tab_icons) == maity_icons, page.evaluate(tab_icons)
+    # The hub serves index.html with content-versioned hrefs (`?v=…`): read them here, judge
+    # their paths, then hold every later reading to the same full strings.
+    maity_icons = page.evaluate(tab_icons)
+    assert [href.split("?")[0] for href in maity_icons] == [
+        "brand/favicon.svg",
+        "brand/favicon-32.png",
+    ], maity_icons
     page.locator("nav.switcher a", has_text="E2E Beta").click()
     expect(page.locator("header .bar .project-mark.monogram")).to_have_text("EB")
     assert page.evaluate(tab_icons) == maity_icons, page.evaluate(tab_icons)
