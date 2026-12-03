@@ -894,6 +894,33 @@ def test_a_held_read_returns_when_the_substitute_starts_to_stand_in(
     assert _held_through(reader, change) == ((0, 0), (1, 1))
 
 
+def test_a_held_bell_of_a_named_substitute_keeps_the_short_fallback(
+    owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """What a held bell reads when it is admitted on PostgreSQL (`held_projects`), run on every
+    engine: the member projects it wakes on, and whether one names the human its coordinator
+    substitute, whose seat stands in by the clock, so that bell keeps the 2-second fallback
+    (`slow=False`) instead of the safety re-check (tsk-pekzwky49pa8)."""
+    from maity_hub.routes.notifications import held_projects
+
+    reader = _human(make_client, migrated, "deputy", "member")
+    project_id = _project_id(migrated)
+    assert held_projects(migrated, reader.id) == (frozenset({project_id}), False)
+    with migrated.begin() as conn:
+        conn.execute(
+            update(t.project)
+            .where(t.project.c.id == project_id)
+            .values(coordinator_substitute=reader.id)
+        )
+    assert held_projects(migrated, reader.id) == (frozenset({project_id}), True)
+    assert held_projects(migrated, owner.id) == (frozenset({project_id}), False)  # not named
+    with migrated.begin() as conn:  # a membership that ended counts for neither
+        conn.execute(
+            update(t.membership).where(t.membership.c.human_id == reader.id).values(active=None)
+        )
+    assert held_projects(migrated, reader.id) == (frozenset(), False)
+
+
 def test_a_held_read_whose_substitute_starts_between_its_counts_and_its_stamp_answers_early(
     agent: flow.Agent,
     owner: flow.Human,

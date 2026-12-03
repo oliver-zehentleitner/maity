@@ -49,7 +49,9 @@ SAFETY_SECONDS = 20.0
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 # Set while a `Listener` of this process has `LISTEN` in effect: only then does a notice reach
-# its waits, so only then may they sleep past the short fallback.
+# its waits, so only then may they sleep past the short fallback. One listener per process
+# (`app.py`, each worker its own); a second one in the same process, as only tests make, clears
+# it when either stops, which errs toward the short fallback.
 _listening = threading.Event()
 
 

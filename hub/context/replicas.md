@@ -109,7 +109,10 @@ design:
    at most about 3 s after the drop is noticed and then 2 s. A held wait of a revoked
    credential or an ended session delivers nothing meanwhile: every pass that could deliver
    checks them first, in the read's own transaction (`routes/events.read`'s `gone`, the bell's
-   `_require_live`). The device-code waits and the runner's stream keep the 2 s.
+   `_require_live`). The device-code waits and the runner's stream keep the 2 s. The flag is
+   one per process, as production runs one listener per process (each worker its own); two
+   listeners in one process, which only tests make, share it, and the one that stops first
+   clears it, which errs toward the 2 s.
 3. **Superseding across pods:** a new long-poll of a key (`credential_id`, `session:<id_hash>`,
    runner key) announces itself when it opens, in a short transaction of its own:
    `pg_notify('maity_supersede', '<sha256 of kind:key>:<start>')`, the start read from the
