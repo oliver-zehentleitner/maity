@@ -16,9 +16,10 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, func, select, update
+from sqlalchemy import Engine, func, insert, select, update
 
 from maity_hub import (
+    access,
     clock,
     deps,
     events,
@@ -32,6 +33,7 @@ from maity_hub import (
 from maity_hub import tables as t
 from maity_hub.access import OutsideOwner, OutsideRow
 from maity_hub.auth.caller import Caller
+from maity_hub.errors import ApiError
 from maity_hub.routes import events as event_routes
 from maity_hub.routes import placements as placement_routes
 from maity_hub.routes import runners as runner_routes
@@ -681,6 +683,91 @@ def test_the_owner_from_outside_attaches_and_detaches_as_the_caller(
     assert [(r[0], tuple(r[1:])) for r in rows] == [
         ("runner_attached", actor),
         ("runner_detached", actor),
+    ]
+
+
+def _joins_as_admin(conn: Any, project_id: str, human_id: str) -> int:
+    """The human made an admin member of the project inside the route's own transaction, as an
+    invitation's accept would between the route's read and the project's lock."""
+    trust, role = factory.trust_and_role("admin")
+    key = conn.execute(
+        insert(t.membership).values(
+            project_id=project_id,
+            human_id=human_id,
+            areas=["/"],
+            capabilities=[],
+            joined_at=clock.now(),
+            joined_seq=events.newest_seq(conn, project_id),
+            trust=trust,
+            role=role,
+            role_base=role,
+        )
+    ).inserted_primary_key
+    assert key is not None
+    return int(key[0])
+
+
+def _runner_actor(engine: Engine, kind: str) -> list[tuple[Any, ...]]:
+    e = t.event.c
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(e.actor_membership, e.actor_session_id, e.actor_credential_id, e.actor_via)
+            .where(e.kind == kind)
+            .order_by(e.seq)
+        ).all()
+    return [tuple(r) for r in rows]
+
+
+def test_an_outsider_who_becomes_a_member_before_the_lock_attaches_as_the_member(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§8.1: the direct attach names the membership read under the project's lock with the
+    decision to attach, not the one the route read before it. Eligible as an outsider at the
+    route's read and as an admin member at the lock, the owner's `runner_attached` names the
+    membership, with the call's session and credential (tsk-jc3f15y1j8gy)."""
+    _stamp_human_callers(monkeypatch)
+    right = runner_routes._attach_right
+    joined: list[int] = []
+
+    def then_joins(conn: Any, caller: Caller, slug: str) -> Any:
+        mine = right(conn, caller, slug)
+        if not joined:
+            assert isinstance(mine, outsiders.Outsider)
+            joined.append(_joins_as_admin(conn, mine.project.id, mine.principal_id))
+        return mine
+
+    monkeypatch.setattr(runner_routes, "_attach_right", then_joins)
+    _attached(world)
+    assert _runner_actor(world.engine, "runner_attached") == [
+        (joined[0], SESSION, CREDENTIAL, "cookie")
+    ]
+
+
+def test_an_outsider_who_becomes_a_member_before_the_lock_detaches_as_the_member(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same for the detach: read as the runner's owner from outside, a member at the
+    project's lock, the `runner_detached` names the membership (tsk-jc3f15y1j8gy)."""
+    _attached(world)
+    _stamp_human_callers(monkeypatch)
+    member_of = access.membership  # what `routes.runners` imported as `membership`
+    joined: list[int] = []
+
+    def then_joins(conn: Any, caller: Caller, slug: str) -> Any:
+        try:
+            return member_of(conn, caller, slug)
+        except ApiError:
+            if not joined:
+                project = conn.execute(select(t.project).where(t.project.c.slug == "maity")).one()
+                joined.append(_joins_as_admin(conn, project.id, caller.principal_id))
+            raise
+
+    monkeypatch.setattr(runner_routes, "membership", then_joins)
+    detached = world.outsider.delete(f"{P}/runners/{world.runner.id}")
+    assert detached.status_code == 200, detached.text
+    assert joined
+    assert _runner_actor(world.engine, "runner_detached") == [
+        (joined[0], SESSION, CREDENTIAL, "cookie")
     ]
 
 

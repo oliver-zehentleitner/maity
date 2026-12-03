@@ -41,14 +41,17 @@ from maity_hub.codes import code_matches, digest, new_code, new_token, normalise
 from maity_hub.db import retrying
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, origin_of, settings_of
 from maity_hub.errors import ApiError, forbidden, invalid, not_found, rate_limited
+from maity_hub.events import Actor
 from maity_hub.ids import new_id
 from maity_hub.models import HANDLE_PATTERN, Strict, markdown
 from maity_hub.namespace import ProjectRoute
 from maity_hub.ratelimit import Limiter
 from maity_hub.runners import (
+    ActorOf,
     attach,
     attached_project_ids,
     attachment_view,
+    caller_actor,
     detach,
     enrollment_view,
     live_credential_id,
@@ -258,6 +261,19 @@ def _attach_right(conn: Connection, caller: Caller, slug: str) -> Any:
     if not mine.may("members:admin"):
         joins.require_member_rule(mine)
     return mine
+
+
+def _actor_of(caller: Caller) -> ActorOf:
+    """The caller's actor given their membership as read under the project's lock: the
+    member's (`Caller.actor`), or the human who is no member (`Caller.nonmember_actor`), each
+    with the call's session and credential (§8.1)."""
+
+    def of(membership_id: int | None) -> Actor:
+        if membership_id is None:
+            return caller.nonmember_actor()
+        return caller.actor(membership_id)
+
+    return of
 
 
 def _name_taken(conn: Connection, owner_id: str, name: str, but: str | None = None) -> bool:
@@ -906,9 +922,11 @@ def attach_runner(slug: str, body: AttachIn, request: Request, caller: HumanCall
         ).first()
         if owned is None:
             raise invalid({"runner_id": "not_yours"}, "attach one of your own runners")
-        # The calling actor, with its session and credential, as the detach below names it.
-        actor = caller.actor(mine.id) if mine.id != -1 else caller.nonmember_actor()
-        row, created = attach(conn, project.id, body.runner_id, caller.principal_id, actor)
+        # The calling actor, with its session and credential, from the membership `attach` reads
+        # under the project's lock with its decision, not from `mine` read before it.
+        row, created = attach(
+            conn, project.id, body.runner_id, caller.principal_id, _actor_of(caller)
+        )
         if row is None:
             # The right was lost between the check above and the project's lock (an opt-out,
             # the project no longer public, a member's right withdrawn): asked again under
@@ -942,7 +960,11 @@ def detach_runner(slug: str, runner_id: str, request: Request, caller: HumanCall
             mine = OutsideOwner(project, caller.principal_id, OutsideRow(caller.principal_id))
         if owner != caller.principal_id:
             mine.require("members:admin")
-        actor = caller.actor(mine.id) if mine.id != -1 else caller.nonmember_actor()
+        # The calling actor from the membership read under the project's lock, the one `detach`
+        # takes (again, harmlessly), not from `mine` read before it: one who became a member,
+        # or stopped being one, meanwhile is named as they are at the detach.
+        events.lock_project(conn, mine.project.id)
+        actor = caller_actor(conn, mine.project.id, caller.principal_id, _actor_of(caller))
         row = detach(conn, mine.project.id, runner_id, caller.principal_id, actor)
         if row is not None:  # its placements here close the uniform way (§15.5)
             placements.detached(conn, mine.project.id, runner_id, actor, caller.principal_id)

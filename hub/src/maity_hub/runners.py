@@ -11,6 +11,7 @@ a runner comes to read anything of the project. The routes are in
 from __future__ import annotations
 
 import fnmatch
+from collections.abc import Callable
 from typing import Any
 
 from sqlalchemy import Connection, func, insert, or_, select, update
@@ -70,6 +71,19 @@ def human_actor(conn: Connection, project_id: str, human_id: str | None) -> Acto
     if membership_id is None:
         return Actor(membership_id=None, via="cookie", human_id=human_id)
     return Actor(membership_id=membership_id, via="cookie")
+
+
+# The calling human's actor given their active membership in the project, or None for none:
+# the route's `Caller` with its session and credential. A callable, so the membership is read
+# here, under the project's lock, and this module needs nothing of `auth.caller`.
+ActorOf = Callable[[int | None], Actor]
+
+
+def caller_actor(conn: Connection, project_id: str, human_id: str, actor_of: ActorOf) -> Actor:
+    """The calling human's actor in the project, their membership read now. Called under the
+    project's lock, so it names the membership the locked decision saw: an outsider who
+    became a member just before the lock is named as the member (§8.1)."""
+    return actor_of(_membership_id(conn, project_id, human_id))
 
 
 def _membership_id(conn: Connection, project_id: str, human_id: str) -> int | None:
@@ -469,21 +483,24 @@ def active_attachment(conn: Connection, project_id: str, runner_id: str) -> Any:
 
 
 def attach(
-    conn: Connection, project_id: str, runner_id: str, by: str, actor: Actor | None = None
+    conn: Connection, project_id: str, runner_id: str, by: str, actor_of: ActorOf | None = None
 ) -> tuple[Any | None, bool]:
     """Attach under the project lock: (the active attachment, whether it is new), or
     (None, False) when `by` may not attach a runner of their own there now (`may_attach`),
     decided from the project row read under that same lock. So an attach and the sweep that
     closes outsiders' attachments (`close_outsiders`, under the lock too) never pass each other:
     either the attach sees the project closed, or the sweep sees the new attachment (§15.4).
-    `actor` is the calling route's, with its session and credential, as for `detach`; without
-    it (a pairing's exchange attaching for the runner's owner), `by` as `human_actor` gives it."""
+    `actor_of` gives the calling route's actor, with its session and credential, from `by`'s
+    membership read under the same lock as `may_attach` (`caller_actor`), so the event names
+    the membership the decision saw; without it (a pairing's exchange attaching for the
+    runner's owner), `by` as `human_actor` gives it, read under the lock too."""
     project = events.lock_project(conn, project_id)
     if not may_attach(conn, project, by):
         return None, False
     existing = active_attachment(conn, project_id, runner_id)
     if existing is not None:
         return existing, False
+    actor = None if actor_of is None else caller_actor(conn, project_id, by, actor_of)
     attachment_id = new_id("runner_attachment")
     conn.execute(
         insert(t.runner_attachment).values(
@@ -507,8 +524,9 @@ def detach(
 ) -> Any:
     """Detach under the project lock; returns the closed attachment, or None if there
     was no active one. `by` None: the hub's own detach (§15.4), naming no actor. `actor` is
-    the calling route's, with its session and credential; without it, `by` as `human_actor`
-    gives it."""
+    the calling route's, with its session and credential, its membership read under this
+    project's lock (`caller_actor`, the route taking the lock first); without it, `by` as
+    `human_actor` gives it, read under the lock too."""
     events.lock_project(conn, project_id)
     existing = active_attachment(conn, project_id, runner_id)
     if existing is None:
