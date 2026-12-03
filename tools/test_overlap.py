@@ -267,6 +267,8 @@ class OverlapTest(unittest.TestCase):
         }
         for case, own in cases.items():
             with self.subTest(case=case):
+                # Origin serves the head listed: every listed head is verified, the own included.
+                self.git("push", "-q", "origin", f"+{own['head']}:refs/pull/11/head")
                 got = self.run_check([own], "en")
                 self.assertEqual(got.returncode, 0, got.stderr)
                 self.assertEqual(
@@ -789,6 +791,42 @@ class OverlapTest(unittest.TestCase):
             f"pull request 7 is at {seven['head']} in the list in {listing} but at {other}",
             got.stderr,
         )
+        self.assertEqual(got.stdout, "")
+
+    def test_a_stale_row_with_the_branchs_own_head_is_verified_before_it_is_left_out(self) -> None:
+        """Review A3176: #7 shared mine's commit when it was listed and has moved on to a head
+        that conflicts. The row's head is mine's, but it is fetched and compared before it is left
+        out as mine: exit 2 with the head-mismatch message (the rule for any listed head origin
+        no longer serves), never 0. Through gh and through a saved list alike."""
+        self.scenario()
+        mine = self.git("rev-parse", "mine")
+        # Moved on by a force push, to a head that conflicts with mine in a.txt.
+        self.git("checkout", "-q", "--detach", self.base)
+        moved = self.commit(self.edit("a.txt", 1, "seven, moved on"), "pr 7 moves on")
+        self.git("push", "-q", "origin", f"+{moved}:refs/pull/7/head")
+        self.git("checkout", "-q", "mine")
+        stale = {"number": 7, "head": mine, "name": "pr-7"}
+        live = self.run_check([{**stale, "head": moved}], "en")
+        self.assertEqual(live.returncode, 1, live.stderr)
+        for path, args in (("gh", ()), ("file", ("--prs-file", self.list_file([stale])))):
+            with self.subTest(path=path):
+                got = self.run_check([stale], "en", args=args)
+                self.assertEqual(got.returncode, 2, got.stdout)
+                self.assertIn(f"pull request 7 is at {mine} in ", got.stderr)
+                self.assertIn(f" but at {moved} on origin", got.stderr)
+                self.assertEqual(got.stdout, "")
+
+    def test_a_saved_list_with_a_nul_byte_stops_the_check(self) -> None:
+        """Review A3176: `$(<file)` drops a NUL, so `fal\\0se` read as `false` and a clean pull
+        request ended in 0 with only a warning. The byte itself is refused: exit 2."""
+        prs = self.scenario()
+        nine = prs[2]
+        listing = self.tmp / "nul.txt"
+        listing.write_bytes(f"9 {nine['head']} fal\0se pr-9\n".encode())
+        got = self.run_check([], "en", args=("--prs-file", str(listing)))
+        self.assertEqual(got.returncode, 2, got.stdout)
+        self.assertIn("holds a NUL byte", got.stderr)
+        self.assertNotIn("ignored null byte", got.stderr)
         self.assertEqual(got.stdout, "")
 
     def test_an_unknown_option_or_a_second_branch_stops_the_check(self) -> None:

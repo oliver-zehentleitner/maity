@@ -82,9 +82,13 @@ fork: the pull requests open in the repository it was forked from are not checke
 
 In a runner's placed session gh does not run. Save what `maity gh pr list` prints
 to a file in your clone with your editor tool, then run
-`tools/overlap.sh --prs-file <file>`; the lines and exit codes are the same. An
-empty file stops the check (exit 2), because `maity gh pr list` prints nothing
-when it fails, too; if no pull request is open, there is nothing to check.
+`tools/overlap.sh --prs-file <file>`. For the same list, the lines and exit
+codes are the same as through gh. Save the list right before the run and keep it
+whole: every head in it is checked against origin, but a pull request opened
+after you saved it is not in it and is not checked. The merge check before every
+merge stays the gate. An empty file stops the check (exit 2), because `maity gh
+pr list` prints nothing when it fails, too; if no pull request is open, there is
+nothing to check.
 
 ## The coverage check before a MERGE-READY
 

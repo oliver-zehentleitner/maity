@@ -32,7 +32,9 @@
 # from a file instead: what `maity gh pr list` printed, saved by the agent, passed with
 # --prs-file. That command prints the line this script builds from gh's answer, and the file is
 # checked line by line as gh's answer is, so the output is the same. gh is then not needed. An
-# empty file stops the check: `maity gh pr list` prints nothing when it fails, too.
+# empty file stops the check: `maity gh pr list` prints nothing when it fails, too. Save it fresh
+# and whole right before the run: every listed head is verified against origin, but a pull
+# request opened after the list was saved is not in it and not checked.
 #
 # MAITY_OVERLAP_NO_FETCH=1 skips `git fetch origin main` (the tests set it).
 set -uo pipefail
@@ -181,6 +183,11 @@ if [ -n "$prs_file" ]; then
   # from "not listed", and "no open pull request" would end in 0.
   listed_by="the list in $prs_file"
   [ -f "$prs_file" ] && [ -r "$prs_file" ] || die "cannot read the list of open pull requests $prs_file"
+  # A NUL byte: `$(<file)` drops it with a warning, and a damaged line would read as a good one.
+  # `read -d ''` succeeds only when it meets one; bash alone, no helper whose failure gets lost.
+  if IFS= read -r -d '' _ <"$prs_file"; then
+    die "$prs_file holds a NUL byte; it is not a list \`maity gh pr list\` printed"
+  fi
   prs=$(<"$prs_file") || die "reading the list of open pull requests $prs_file failed"
   [ -n "${prs//[[:space:]]/}" ] \
     || die "$prs_file lists no pull request; \`maity gh pr list\` prints nothing both when it fails and when no pull request is open, so an empty list stops the check; if none is open, there is nothing to check against"
@@ -222,33 +229,39 @@ else
   fi
 fi
 
-# Every other pull request's head in one fetch, under refs of this run only.
+# Every listed pull request's head in one fetch, under refs of this run only, the branch's own
+# included: a row is left out only after its head is verified (below).
 tmp="refs/maity-overlap/$$"
 trap 'git for-each-ref --format="%(refname)" "$tmp" | xargs -r -n1 git update-ref -d' EXIT
-numbers=()
+all=()
 specs=()
-declare -A listed=()
+declare -A listed=() own_row=()
 while read -r number head fork name; do
   [ -n "${number:-}" ] || continue
-  # The branch's own pull request, also while its pushed head is older than the branch: by its
-  # head, or by its branch name in this repository. A fork's branch of the same name is another's.
-  [ "$head" = "$own" ] && continue
-  [ "$fork" = false ] && [ "$name" = "$branch" ] && continue
-  numbers+=("$number")
+  all+=("$number")
   listed[$number]=$head
   specs+=("+refs/pull/$number/head:$tmp/$number")
+  # The branch's own pull request, also while its pushed head is older than the branch: by its
+  # head, or by its branch name in this repository. A fork's branch of the same name is another's.
+  if [ "$head" = "$own" ] || { [ "$fork" = false ] && [ "$name" = "$branch" ]; }; then
+    own_row[$number]=1
+  fi
 done <<<"$prs"
 if [ "${#specs[@]}" -gt 0 ]; then
-  git fetch --quiet --no-tags origin "${specs[@]}" || die "fetching the heads of pull requests ${numbers[*]} failed"
+  git fetch --quiet --no-tags origin "${specs[@]}" || die "fetching the heads of pull requests ${all[*]} failed"
 fi
 # The head checked must be the head listed, or the check reads another change than the one
 # listed: a push between the list and the fetch moves it (running again settles that), and this
 # still holds should the list and origin ever name different repositories (another host, a
-# renamed repository, a file saved in another clone).
-for number in ${numbers[@]+"${numbers[@]}"}; do
+# renamed repository, a file saved in another clone). Every row is checked before any is left
+# out as the branch's own: a row whose listed head is the branch's commit may be another pull
+# request that shared that commit and has moved on since (review A3176).
+numbers=()
+for number in ${all[@]+"${all[@]}"}; do
   fetched=$(git rev-parse --verify --quiet "$tmp/$number^{commit}") || die "no fetched head of pull request $number"
   [ "$fetched" = "${listed[$number]}" ] \
     || die "pull request $number is at ${listed[$number]} in $listed_by but at $fetched on origin"
+  [ -n "${own_row[$number]+x}" ] || numbers+=("$number")
 done
 
 found=0
