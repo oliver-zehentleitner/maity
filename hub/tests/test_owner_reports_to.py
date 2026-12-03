@@ -7,11 +7,12 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, func, select, update
 
 from maity_hub import tables as t
 from tests import factory, flow
 from tests.conftest import ClientFactory
+from tests.test_outsider_runners import CREDENTIAL, SESSION, _stamp_human_callers
 
 PROJECT = "/projects/maintainer/maity"
 
@@ -154,6 +155,39 @@ def test_another_owners_member_is_a_cross_owner_edge_that_asks_the_boss_side(
     assert _boss_of(migrated, lent) is None
     assert asked.json()["to"] == f"human:{owner.id}"
     assert move(friend, lent, reports_to="agt-nobody").status_code == 400  # not a member
+
+
+def test_the_cross_owner_ask_from_outside_is_one_actor_on_all_its_events(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """§8.1: an owner from outside who asks another owner's member as their agent's boss, then
+    asks again, writes the new `request_created` and the superseded request's end with one
+    actor, `Caller.nonmember_actor`, the call's session and credential in both
+    (tsk-jc3f15y1j8gy, review A3175)."""
+    friend = flow.human(make_client, migrated, "friend")
+    [lent] = _agents(migrated, friend.id, 1)
+    theirs, other = flow.agent(make_client, owner), flow.agent(make_client, owner)
+    _stamp_human_callers(monkeypatch)
+    with migrated.connect() as conn:
+        before = conn.execute(select(func.coalesce(func.max(t.event.c.seq), 0))).scalar_one()
+    assert move(friend, lent, reports_to=theirs.id).status_code == 202
+    assert move(friend, lent, reports_to=other.id).status_code == 202
+    e = t.event.c
+    with migrated.connect() as conn:
+        written = conn.execute(
+            select(
+                e.kind, e.actor_membership, e.actor_session_id, e.actor_credential_id, e.actor_via
+            )
+            .where(e.actor_human_id == friend.id, e.seq > before)
+            .order_by(e.seq)
+        ).all()
+    kinds = [r[0] for r in written]
+    assert kinds.count("request_created") == 2, kinds
+    assert len(set(kinds)) > 1, kinds  # the superseded request's end too
+    assert {tuple(r[1:]) for r in written} == {(None, SESSION, CREDENTIAL, "cookie")}, written
 
 
 def test_it_opens_nothing_else_of_the_membership(

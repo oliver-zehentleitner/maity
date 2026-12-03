@@ -238,7 +238,8 @@ idempotency.register("runner_attachment", load_attachment, _sees_attachment)
 
 
 def _attach_right(conn: Connection, caller: Caller, slug: str) -> Any:
-    """The project `slug` names, when the caller may attach a runner of their own to it now
+    """The caller's membership of the project `slug` names, or their `Outsider` there (its
+    `project` the project), when the caller may attach a runner of their own to it now
     (§15.4, "The runner's owner chooses its projects"): `members:admin`, or a member's right
     to bring an agent of their own (`joins.require_member_rule`, `forbidden` with
     `details.scope: members:admin` otherwise), or for a human who is no member an outsider of a
@@ -253,10 +254,10 @@ def _attach_right(conn: Connection, caller: Caller, slug: str) -> Any:
         outsider = outsiders.outsider(conn, caller, slug)
         # A person the project's admins blocked attaches nothing (§3.1).
         outsiders.refuse_blocked(conn, outsider.project.id, outsider.principal_id)
-        return outsider.project
+        return outsider
     if not mine.may("members:admin"):
         joins.require_member_rule(mine)
-    return mine.project
+    return mine
 
 
 def _name_taken(conn: Connection, owner_id: str, name: str, but: str | None = None) -> bool:
@@ -306,7 +307,7 @@ def create_enrollment(
         for slug in dict.fromkeys(body.attach):
             # The right to attach a runner of one's own (§15.4), checked now and again at
             # the exchange (§15.2).
-            attach_ids.append(_attach_right(conn, caller, slug).id)
+            attach_ids.append(_attach_right(conn, caller, slug).project.id)
         token, code = new_token(), new_code()
         now = clock.now()
         expires_at = now + timedelta(seconds=body.ttl_seconds)
@@ -891,7 +892,8 @@ def attach_runner(slug: str, body: AttachIn, request: Request, caller: HumanCall
     def action(conn: Connection) -> idempotency.Outcome:
         # The runner's owner attaches it with the right to place an agent of their own here
         # (§15.4, "The runner's owner chooses its projects"), a member or an outsider.
-        project = _attach_right(conn, caller, slug)
+        mine = _attach_right(conn, caller, slug)
+        project = mine.project
         # Locked like removal, so a runner removed meanwhile is not attached again.
         owned = conn.execute(
             select(t.runner.c.id)
@@ -904,7 +906,9 @@ def attach_runner(slug: str, body: AttachIn, request: Request, caller: HumanCall
         ).first()
         if owned is None:
             raise invalid({"runner_id": "not_yours"}, "attach one of your own runners")
-        row, created = attach(conn, project.id, body.runner_id, caller.principal_id)
+        # The calling actor, with its session and credential, as the detach below names it.
+        actor = caller.actor(mine.id) if mine.id != -1 else caller.nonmember_actor()
+        row, created = attach(conn, project.id, body.runner_id, caller.principal_id, actor)
         if row is None:
             # The right was lost between the check above and the project's lock (an opt-out,
             # the project no longer public, a member's right withdrawn): asked again under

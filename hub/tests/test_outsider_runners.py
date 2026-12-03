@@ -606,6 +606,21 @@ def test_every_builder_of_the_owner_from_outside_is_the_callers_one() -> None:
     assert placement_routes._actor(caller, outside) == expected
 
 
+@pytest.mark.parametrize(
+    "caller",
+    [
+        Caller(kind="agent", via="token", agent_id="agt-x", human_id="hum-outside"),
+        Caller(kind="runner", via="token", runner_id="run-x"),
+        Caller(kind="human", via="cookie", human_id=None),
+    ],
+)
+def test_only_a_human_is_an_actor_without_a_membership(caller: Caller) -> None:
+    """`Caller.nonmember_actor` refuses a caller that is no human, as `principal_id` refuses
+    one without a principal, rather than write an actor that names nobody (review A3175)."""
+    with pytest.raises(RuntimeError):
+        caller.nonmember_actor()
+
+
 def test_the_owner_from_outside_is_one_actor_on_every_route(
     world: World, make_client: ClientFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -634,6 +649,39 @@ def test_the_owner_from_outside_is_one_actor_on_every_route(
         written = _actors_after(world.engine, who.id, before)
         assert written, name
         assert written == [actor] * len(written), name
+
+
+def test_the_owner_from_outside_attaches_and_detaches_as_the_caller(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§8.1: a direct attach by a runner's owner who holds no membership names the caller's
+    session and credential in `runner_attached`, as the detach does in `runner_detached`;
+    the attach once rebuilt a cookie actor from the owner's id (tsk-jc3f15y1j8gy, review
+    A3174)."""
+    _stamp_human_callers(monkeypatch)
+    before = _last_seq(world.engine)
+    _attached(world)
+    detached = world.outsider.delete(f"{P}/runners/{world.runner.id}")
+    assert detached.status_code == 200, detached.text
+    e = t.event.c
+    with world.engine.connect() as conn:
+        rows = conn.execute(
+            select(
+                e.kind,
+                e.actor_human_id,
+                e.actor_membership,
+                e.actor_session_id,
+                e.actor_credential_id,
+                e.actor_via,
+            )
+            .where(e.kind.in_(["runner_attached", "runner_detached"]), e.seq > before)
+            .order_by(e.seq)
+        ).all()
+    actor = (world.outsider.id, None, SESSION, CREDENTIAL, "cookie")
+    assert [(r[0], tuple(r[1:])) for r in rows] == [
+        ("runner_attached", actor),
+        ("runner_detached", actor),
+    ]
 
 
 def test_the_outsider_stops_and_detaches_their_own_runner(

@@ -468,12 +468,16 @@ def active_attachment(conn: Connection, project_id: str, runner_id: str) -> Any:
     ).first()
 
 
-def attach(conn: Connection, project_id: str, runner_id: str, by: str) -> tuple[Any | None, bool]:
+def attach(
+    conn: Connection, project_id: str, runner_id: str, by: str, actor: Actor | None = None
+) -> tuple[Any | None, bool]:
     """Attach under the project lock: (the active attachment, whether it is new), or
     (None, False) when `by` may not attach a runner of their own there now (`may_attach`),
     decided from the project row read under that same lock. So an attach and the sweep that
     closes outsiders' attachments (`close_outsiders`, under the lock too) never pass each other:
-    either the attach sees the project closed, or the sweep sees the new attachment (§15.4)."""
+    either the attach sees the project closed, or the sweep sees the new attachment (§15.4).
+    `actor` is the calling route's, with its session and credential, as for `detach`; without
+    it (a pairing's exchange attaching for the runner's owner), `by` as `human_actor` gives it."""
     project = events.lock_project(conn, project_id)
     if not may_attach(conn, project, by):
         return None, False
@@ -491,7 +495,7 @@ def attach(conn: Connection, project_id: str, runner_id: str, by: str) -> tuple[
             active=True,
         )
     )
-    _announce(conn, project_id, runner_id, attachment_id, "runner_attached", by)
+    _announce(conn, project_id, runner_id, attachment_id, "runner_attached", by, actor)
     row = conn.execute(
         select(t.runner_attachment).where(t.runner_attachment.c.id == attachment_id)
     ).one()

@@ -3236,7 +3236,7 @@ def file_to_human_outside(
         "request_created",
         [],
         _payload(row, request_view(conn, row)),
-        actor=Actor(membership_id=None, human_id=caller.human_id, via=caller.via),
+        actor=caller.nonmember_actor(),  # as the line's change it files with (§8.1)
         subject=("request", request_id),
     )
     return request_id
