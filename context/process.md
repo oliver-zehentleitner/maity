@@ -2476,9 +2476,10 @@ own parts change (open: whether the paths filter should name the script for them
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-kpbatay0r79a, from the jour fixe of 2026-11-07 (proposal t5.s1, adopted by the maintainer as req-pcxh3qdmser4); the REST list from card tsk-epkk0yd19wxs, reported by a cloud coder; the not-counting rule is the author's and the review of #1462 agreed with it; the shared origin parser from the clean-up card tsk-hq56zjtmx55j; `tools/overlap.sh`, `tools/lib/origin.sh`, `tools/test_overlap.py`, `CONTRIBUTING.md` ("The overlap check before a push")
-**Revisit when:** git's `merge-tree --write-tree` changes its exit codes, the team wants a branch to stop for conflicts it does not cause, or GitHub's REST list of pull requests changes its fields or paging
+**Source:** card tsk-kpbatay0r79a, from the jour fixe of 2026-11-07 (proposal t5.s1, adopted by the maintainer as req-pcxh3qdmser4); the REST list from card tsk-epkk0yd19wxs, reported by a cloud coder; the not-counting rule is the author's and the review of #1462 agreed with it; the shared origin parser from the clean-up card tsk-hq56zjtmx55j; the saved list for placed sessions from card tsk-9gky71wychvj, its shape (the agent saves `maity gh pr list` and passes `--prs-file`, no file write in maity) from the lead's approved plan on card tsk-m7vpf3b3zfss, 2026-12-02, the empty-file rule the author's, not yet reviewed; `tools/overlap.sh`, `tools/lib/origin.sh`, `tools/test_overlap.py`, `CONTRIBUTING.md` ("The overlap check before a push")
+**Revisit when:** git's `merge-tree --write-tree` changes its exit codes, the team wants a branch to stop for conflicts it does not cause, GitHub's REST list of pull requests changes its fields or paging, or `maity gh pr list` changes its line, prints something on an empty success, or can be run from inside a placed session's sandbox
 **See:** process.md#the-shell-tools-read-origin-with-one-parser-on-prshs-strict-rules — aeb11112-e42f-4eec-b03a-60a1b41c83c4 — as of 2026-11-29
+**See:** https://github.com/oliver-zehentleitner/maity — 9f43804d-cfdc-4496-b07b-b01e65fc6410 — as of 2026-12-03
 
 `tools/overlap.sh` checks a branch against every open pull request that changes one of its files. It
 fetches every open pull request's head and takes each one's files from git (`git diff --no-renames
@@ -2497,6 +2498,13 @@ host (`--hostname`; a proxy on the loopback stands for github.com). Each line of
 in a fork, the branch name); a pull request whose fork was deleted has no head repository and counts
 as a fork.
 
+Where gh does not run, in a runner's placed session, the list comes from a file instead
+(`--prs-file <file>`): what `maity gh pr list` printed, saved by the agent with its editor tool. That
+command prints the same line for each open pull request of the repository the runner pinned for the
+clone, all or none, so the file is read once and checked line by line as gh's answer is, and the
+output is the same as through gh. gh is then not needed. A file with no line stops the check, and so
+does a missing gh, or a gh that fails, without the file; the message names this route.
+
 Exit 0 says "this branch adds no conflict", which is weaker than "this branch merges cleanly with every
 open pull request": a file that already conflicts between `main` and a pull request is not counted,
 even when the branch changes how it conflicts there. That pull request's line names the file.
@@ -2505,8 +2513,8 @@ A check that did not run never ends in 0. Every command whose answer the check n
 exit 2 when it fails: the branch's files or a pull request's (no common history with `main` included,
 which would otherwise read as "changes no file"), the list of open pull requests (also when a page
 fails, when a line has another shape, when a list of a full page or more reads differently a second
-time, or when origin's URL names no host, owner and repository), the fetch of their heads (also when a fetched head is not the
-head `gh` listed), a merge, and each step that turns
+time, when origin's URL names no host, owner and repository, or when a saved list is missing or
+empty), the fetch of their heads (also when a fetched head is not the head listed), a merge, and each step that turns
 git's answer into a list. A pull request is left out as the branch's own by its head, or by its branch
 name only when it comes from the same repository, not from a fork.
 
@@ -2577,6 +2585,18 @@ server, count as minor (the coordinator's scope for #1475).
   without a host (a local path, `file://` with or without `localhost`, the scheme in any case) names
   no server to ask and stops the check, as does any URL outside the forms the shared parser reads
   (process.md, the entry on the one origin parser).
+- A placed session's sandbox refuses gh, so the check ended in 2 there and coders on a runner could
+  not check before a push, which this section of CONTRIBUTING.md asks for (tsk-9gky71wychvj). `maity
+  gh` runs gh outside the sandbox, but a `maity` call runs there only as a command of its own in the
+  agent's tool call, not from inside a script (the CLI context's entry on `maity gh`), so the script
+  cannot ask it and reads what the agent saved.
+- An empty file stops the check: `maity gh pr list` prints nothing both when no pull request is open
+  and when it fails or refuses, so an empty file saved after a failure would otherwise read as "no
+  open pull request" and end in 0. The cost is that a repository with no open pull request cannot
+  be checked this way, and there is nothing to check then.
+- The file is not checked against origin's URL, as gh's host and repository are: `maity gh` lists the
+  repository the runner pinned for the clone, never one a caller names. Each fetched head must still
+  be the head the file lists, so a list saved in another clone or before a push stops the check.
 
 **Rejected alternatives:**
 - `LC_ALL=C` for the whole script: it would also make git speak English and hide what the exit code
@@ -2597,6 +2617,13 @@ server, count as minor (the coordinator's scope for #1475).
   there, with the limit above: a best effort, not a snapshot.
 - `gh api`'s `{owner}/{repo}` placeholders: `gh` fills them from its own default repository, the same
   choice `--repo` was there to override.
+- The script calling `maity gh pr list` itself when gh is missing: run from inside the script it
+  would run in the sandbox, where gh does not run (above).
+- A file `maity` writes (`maity gh pr list --out <file>`): the lead refused a new write path in a
+  granted command; saving the output is one manual step.
+- An empty file as "no open pull request": a failed listing would end in 0 (above).
+- Reading `maity gh pr list --json`: it needs a JSON parser the script does not have (no jq), and
+  the text line is the one gh's answer is already checked in.
 - `comm` with each list in a temporary file whose writing is checked: it works, but adds files to clean
   up and a program whose exit status still has to be read at every call; bash alone has neither.
 

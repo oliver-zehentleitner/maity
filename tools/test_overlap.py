@@ -192,13 +192,14 @@ class OverlapTest(unittest.TestCase):
         locale: str,
         branch: str = "mine",
         extra: dict[str, str] | None = None,
+        args: tuple[str, ...] = (),
     ):
         if not installed(locale):
             self.skipTest(f"locale {LOCALES[locale]['LC_ALL']} is not installed")
         (self.bin / "prs.json").write_text(json.dumps(prs))
         (self.bin / "calls.txt").unlink(missing_ok=True)
         return subprocess.run(
-            ["bash", str(SCRIPT), branch],
+            ["bash", str(SCRIPT), *args, *([branch] if branch else [])],
             cwd=self.clone,
             stdin=subprocess.DEVNULL,
             env={**self.env, **LOCALES[locale], **(extra or {})},
@@ -615,6 +616,185 @@ class OverlapTest(unittest.TestCase):
                         " Web.txt,Zeta.txt,web-a.txt,web_b.txt"
                     ],
                 )
+
+    # Where gh does not run (a runner's placed session), the list comes from a file the agent
+    # saved from `maity gh pr list` (tsk-9gky71wychvj), whose text output is one line a pull
+    # request: `<number> <head> <true|false> <branch>`, `true` for a head on a fork.
+
+    def list_file(self, prs: list[dict[str, object]], name: str = "prs.txt") -> str:
+        """The list as `maity gh pr list` prints it, saved where the agent would save it."""
+        path = self.tmp / name
+        path.write_text(
+            "".join(
+                f"{pr['number']} {pr['head']} {str('head_repo' in pr).lower()} {pr['name']}\n"
+                for pr in prs
+            )
+        )
+        return str(path)
+
+    def path_without_gh(self) -> str:
+        """A PATH with every program of the caller's but gh (which sits beside git in
+        /usr/bin on many machines, so dropping a directory would drop git too)."""
+        bare = self.tmp / "no-gh"
+        if bare.is_dir():
+            return str(bare)
+        bare.mkdir()
+        for folder in os.environ["PATH"].split(os.pathsep):
+            try:
+                names = os.listdir(folder)
+            except OSError:
+                continue
+            for name in names:
+                link = bare / name
+                target = os.path.join(folder, name)
+                if name == "gh" or os.path.lexists(link):
+                    continue
+                if os.path.isfile(target) and os.access(target, os.X_OK):
+                    link.symlink_to(target)
+        self.assertIsNone(shutil.which("gh", path=str(bare)))
+        return str(bare)
+
+    def test_a_saved_list_gives_gh_s_lines_and_exit_without_gh(self) -> None:
+        """The same scenario through gh and through --prs-file without gh on the PATH: the same
+        lines and exit code, in German and English, and gh is not run."""
+        prs = self.scenario()
+        for locale in LOCALES:
+            for listed in (prs, [pr for pr in prs if pr["number"] != 7]):
+                with self.subTest(locale=locale, count=len(listed)):
+                    listing = self.list_file(listed)
+                    by_gh = self.run_check(listed, locale)
+                    (self.bin / "argv.txt").unlink()
+                    by_file = self.run_check(
+                        listed,
+                        locale,
+                        extra={"PATH": self.path_without_gh()},
+                        args=("--prs-file", listing),
+                    )
+                    self.assertEqual(by_file.stderr, "")
+                    self.assertEqual(
+                        (by_file.returncode, by_file.stdout), (by_gh.returncode, by_gh.stdout)
+                    )
+                    self.assertFalse((self.bin / "argv.txt").exists())
+        self.assertEqual(self.git("for-each-ref", "refs/maity-overlap"), "")
+
+    def test_a_saved_list_is_used_where_gh_is_on_the_path_too(self) -> None:
+        """--prs-file wins over gh: gh is not asked, and `--prs-file=<file>` reads the same."""
+        prs = self.scenario()
+        listing = self.list_file([prs[0]])
+        for args in (("--prs-file", listing), (f"--prs-file={listing}",)):
+            with self.subTest(args=args):
+                got = self.run_check(prs, "en", args=args)
+                self.assertEqual(got.returncode, 1, got.stderr)
+                self.assertEqual(got.stdout.splitlines(), ["#7 [a.txt]: CONFLICT in a.txt"])
+                self.assertFalse((self.bin / "argv.txt").exists())
+
+    def test_a_saved_list_leaves_out_the_branchs_own_pull_request_but_not_a_forks(self) -> None:
+        """By branch name from this repository; a fork's branch of the same name is checked."""
+        prs = self.scenario()
+        own = {**prs[0], "name": "mine"}
+        got = self.run_check([], "en", args=("--prs-file", self.list_file([own])))
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertEqual(got.stdout.strip(), "overlap: no open pull request changes a file of mine")
+        fork = {**own, "head_repo": "someone/widgets"}
+        got = self.run_check([], "en", args=("--prs-file", self.list_file([fork])))
+        self.assertEqual(got.returncode, 1, got.stderr)
+        self.assertEqual(got.stdout.splitlines(), ["#7 [a.txt]: CONFLICT in a.txt"])
+
+    def test_without_gh_or_a_saved_list_the_check_names_the_way_through_maity_gh(self) -> None:
+        """gh missing, or there but refused (a sandbox's denial, no login): exit 2 with the
+        command to save the list from, never a "no open pull request"."""
+        prs = self.scenario()
+        got = self.run_check(prs, "en", extra={"PATH": self.path_without_gh()})
+        self.assertEqual(got.returncode, 2, got.stdout)
+        self.assertIn("needs the gh CLI", got.stderr)
+        self.assertIn("`maity gh pr list`", got.stderr)
+        self.assertIn("--prs-file <file>", got.stderr)
+        self.assertEqual(got.stdout, "")
+        (self.bin / "gh").write_text("#!/usr/bin/env bash\necho 'gh: denied' >&2\nexit 1\n")
+        got = self.run_check(prs, "en")
+        self.assertEqual(got.returncode, 2, got.stdout)
+        self.assertIn("listing the open pull requests of acme/widgets on github.com failed", got.stderr)
+        self.assertIn("`maity gh pr list`", got.stderr)
+        self.assertEqual(got.stdout, "")
+
+    def test_a_saved_list_that_is_empty_or_unreadable_stops_the_check(self) -> None:
+        """`maity gh pr list` prints nothing when it fails, so an empty file is not "none open"
+        (that would be exit 0): exit 2, as for a file that is missing or no file."""
+        self.scenario()
+        empty = self.tmp / "empty.txt"
+        empty.write_text("")
+        blank = self.tmp / "blank.txt"
+        blank.write_text("\n \n")
+        cases = {
+            "empty": (("--prs-file", str(empty)), "lists no pull request"),
+            "blanks": (("--prs-file", str(blank)), "lists no pull request"),
+            "missing": (("--prs-file", str(self.tmp / "none.txt")), "cannot read the list"),
+            "a directory": (("--prs-file", str(self.tmp)), "cannot read the list"),
+            "no file named": (("--prs-file",), "--prs-file needs a file"),
+            "an empty name": (("--prs-file=",), "--prs-file needs a file"),
+        }
+        for case, (args, message) in cases.items():
+            with self.subTest(case=case):
+                got = self.run_check(
+                    [],
+                    "en",
+                    branch="" if case == "no file named" else "mine",
+                    extra={"PATH": self.path_without_gh()},
+                    args=args,
+                )
+                self.assertEqual(got.returncode, 2, got.stdout)
+                self.assertIn(message, got.stderr)
+                self.assertEqual(got.stdout, "")
+
+    def test_a_saved_list_of_another_shape_stops_the_check(self) -> None:
+        """Checked line by line as gh's answer is: `--json` output, a carriage return, a short
+        head, a pull request twice: exit 2, never fewer pull requests."""
+        prs = self.scenario()
+        seven = prs[0]
+        line = f"7 {seven['head']} false pr-7"
+        cases = {
+            "json": json.dumps(
+                [{"number": 7, "headRefOid": seven["head"], "headRefName": "pr-7",
+                  "isCrossRepository": False}]
+            ),
+            "crlf": f"{line}\r\n",
+            "short head": f"7 {str(seven['head'])[:39]} false pr-7\n",
+            "twice": f"{line}\n{line}\n",
+        }
+        for case, text in cases.items():
+            with self.subTest(case=case):
+                listing = self.tmp / "odd.txt"
+                listing.write_text(text, newline="")
+                got = self.run_check([], "en", args=("--prs-file", str(listing)))
+                self.assertEqual(got.returncode, 2, got.stdout)
+                self.assertEqual(got.stdout, "")
+                self.assertRegex(got.stderr, "unexpected line|is listed twice")
+
+    def test_a_saved_list_of_another_repository_stops_the_check(self) -> None:
+        """A head origin serves other than the file names (another clone's list, a push since):
+        exit 2, the message naming the file."""
+        prs = self.scenario()
+        seven = prs[0]
+        self.git("checkout", "-q", "--detach", self.base)
+        other = self.commit({"b.txt": lines("other")}, "another change numbered 7")
+        self.git("push", "-q", "origin", f"+{other}:refs/pull/7/head")
+        self.git("checkout", "-q", "mine")
+        listing = self.list_file([seven])
+        got = self.run_check([], "en", args=("--prs-file", listing))
+        self.assertEqual(got.returncode, 2, got.stdout)
+        self.assertIn(
+            f"pull request 7 is at {seven['head']} in the list in {listing} but at {other}",
+            got.stderr,
+        )
+        self.assertEqual(got.stdout, "")
+
+    def test_an_unknown_option_or_a_second_branch_stops_the_check(self) -> None:
+        self.scenario()
+        for args in (("--prs", "x"), ("mine", "other")):
+            with self.subTest(args=args):
+                got = self.run_check([], "en", branch="", args=args)
+                self.assertEqual(got.returncode, 2, got.stdout)
+                self.assertIn("usage: tools/overlap.sh [--prs-file <file>] [<branch>]", got.stderr)
 
 
 if __name__ == "__main__":

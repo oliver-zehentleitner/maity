@@ -3,6 +3,7 @@
 # and whether the branch merges with each of them.
 #
 #   tools/overlap.sh [<branch>]       # default: the checked-out branch
+#   tools/overlap.sh --prs-file <file> [<branch>]
 #
 # It fetches the head of every open pull request of origin's repository (listed over GitHub's
 # REST API, `gh api .../pulls`), checks that it is the head gh listed, and keeps those that change a file the branch changes, each
@@ -25,6 +26,13 @@
 # A convenience before a push, not the gate: the coordinator's merge-base and merge-tree check
 # before every merge is. Two matching reads of a list GitHub pages by offset are a best effort,
 # not a snapshot, and the caller's GH_HOST, gh login and clone configuration are trusted.
+#
+# Where gh does not run (a runner's placed session: its sandbox refuses gh, and a `maity` call
+# runs outside it only as a command of its own, never from inside this script), the list comes
+# from a file instead: what `maity gh pr list` printed, saved by the agent, passed with
+# --prs-file. That command prints the line this script builds from gh's answer, and the file is
+# checked line by line as gh's answer is, so the output is the same. gh is then not needed. An
+# empty file stops the check: `maity gh pr list` prints nothing when it fails, too.
 #
 # MAITY_OVERLAP_NO_FETCH=1 skips `git fetch origin main` (the tests set it).
 set -uo pipefail
@@ -81,8 +89,36 @@ changed() {
 
 # `pick` keeps a set in an associative array; bash 3 (macOS's own) has none.
 [ "${BASH_VERSINFO[0]}" -ge 4 ] || die "needs bash 4 or newer"
-command -v gh >/dev/null || die "needs the gh CLI"
-branch="${1:-$(git branch --show-current)}"
+USAGE="usage: tools/overlap.sh [--prs-file <file>] [<branch>]"
+# Where gh does not run, the way to the same check.
+NO_GH="where gh does not run, save what \`maity gh pr list\` prints to a file and pass --prs-file <file>"
+prs_file=""
+prs_file_given=0
+branch=""
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    --prs-file)
+      [ "$#" -ge 2 ] || die "--prs-file needs a file; $USAGE"
+      prs_file=$2
+      prs_file_given=1
+      shift 2
+      ;;
+    --prs-file=*)
+      prs_file=${1#--prs-file=}
+      prs_file_given=1
+      shift
+      ;;
+    -*) die "unknown option $1; $USAGE" ;;
+    *)
+      [ -z "$branch" ] || die "more than one branch given; $USAGE"
+      branch=$1
+      shift
+      ;;
+  esac
+done
+[ "$prs_file_given" = 0 ] || [ -n "$prs_file" ] || die "--prs-file needs a file; $USAGE"
+[ -n "$prs_file" ] || command -v gh >/dev/null || die "needs the gh CLI; $NO_GH"
+[ -n "$branch" ] || branch=$(git branch --show-current)
 [ -n "$branch" ] || die "no branch given and none checked out"
 own=$(git rev-parse --verify --quiet "$branch^{commit}") || die "no branch $branch"
 
@@ -117,30 +153,17 @@ if [ -z "$mine" ]; then
   exit 0
 fi
 
-# The open pull requests of origin's repository, over REST: `gh pr list` asks GitHub's GraphQL
-# API, which some sessions cannot reach (HTTP 403 in Claude Code's cloud sessions). Owner, name
-# and host are origin's (tools/lib/origin.sh), given to gh with --hostname, never gh's own choice:
-# another repository's pull requests are other changes or none, and another server's empty list
-# of a repository of the same name would read as "no open pull request" with nothing to compare.
-# shellcheck source=tools/lib/origin.sh
-source "$(dirname -- "${BASH_SOURCE[0]}")/lib/origin.sh" || die "cannot read tools/lib/origin.sh"
-origin_read || die "$origin_error"
-# Every page: --paginate follows GitHub's links to the last one, and a page that fails ends gh
-# with an error. A deleted fork has no head repository (null), which counts as a fork.
-# Sets `prs` (one line a pull request) and `pr_count`.
-PAGE=100
-list_prs() {
+# Every line of `prs` (one a pull request: number, head, fork flag, branch) as the list writes
+# it, checked in bash: an answer of another shape (an error object instead of a list, a field
+# GitHub renamed, a file of something else, a carriage return a line) would otherwise read as
+# fewer pull requests. Sets `pr_count`.
+check_prs() {
   local line
   local -A seen=()
-  prs=$(gh api --hostname "$repo_host" --paginate "repos/$repo_owner/$repo_name/pulls?state=open&per_page=$PAGE" \
-    --jq '.[] | "\(.number) \(.head.sha) \(.head.repo.full_name != .base.repo.full_name) \(.head.ref)"') \
-    || die "listing the open pull requests of $repo_owner/$repo_name on $repo_host failed (gh api)"
-  # Every line as the list writes it, checked in bash: an answer of another shape (an error
-  # object instead of a list, a field GitHub renamed) would otherwise read as fewer pull requests.
   pr_count=0
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    [[ $line =~ ^[0-9]+\ ([0-9a-f]{40}|[0-9a-f]{64})\ (true|false)\ [^\ ]+$ ]] \
+    [[ $line =~ ^[0-9]+\ ([0-9a-f]{40}|[0-9a-f]{64})\ (true|false)\ [^[:space:]]+$ ]] \
       || die "unexpected line in the list of open pull requests: $line"
     # A pull request on two pages: one opened while the pages were read moved the others along.
     [ -z "${seen[${line%% *}]+x}" ] \
@@ -149,19 +172,54 @@ list_prs() {
     pr_count=$((pr_count + 1))
   done <<<"$prs"
 }
-list_prs
-# GitHub pages this list by offset: a pull request that closes on a page already read moves the
-# first one of the next page onto it, and no page returns that one. A list of a full page or more
-# may have taken more than one request (a skip can leave exactly $PAGE lines) and is read again;
-# the second read must be the first line for line, so a duplicate a set would merge still counts.
-# Fewer lines than a page were one request, which cannot shift. A skip leaves the closed pull
-# request in the first read and out of the second, so the two differ, unless the same churn
-# repeats in step with the second read: two reads are a best effort, not a snapshot. Any other
-# change between them stops the check too, and running again settles it.
-if [ "$pr_count" -ge "$PAGE" ]; then
-  first=$prs
+
+if [ -n "$prs_file" ]; then
+  # What `maity gh pr list` printed: every open pull request of the repository the runner pinned
+  # for this clone, in one answer or none, so the file is read once. That it is origin's is
+  # checked by the heads fetched below. Nothing in the file (or blanks only) is no answer:
+  # `maity gh pr list` prints nothing when it fails, so an empty file cannot tell "none open"
+  # from "not listed", and "no open pull request" would end in 0.
+  listed_by="the list in $prs_file"
+  [ -f "$prs_file" ] && [ -r "$prs_file" ] || die "cannot read the list of open pull requests $prs_file"
+  prs=$(<"$prs_file") || die "reading the list of open pull requests $prs_file failed"
+  [ -n "${prs//[[:space:]]/}" ] \
+    || die "$prs_file lists no pull request; \`maity gh pr list\` prints nothing when it fails, so an empty list is not read as none open"
+  check_prs
+else
+  # The open pull requests of origin's repository, over REST: `gh pr list` asks GitHub's GraphQL
+  # API, which some sessions cannot reach (HTTP 403 in Claude Code's cloud sessions). Owner, name
+  # and host are origin's (tools/lib/origin.sh), given to gh with --hostname, never gh's own
+  # choice: another repository's pull requests are other changes or none, and another server's
+  # empty list of a repository of the same name would read as "no open pull request" with
+  # nothing to compare.
+  listed_by="gh's list"
+  # shellcheck source=tools/lib/origin.sh
+  source "$(dirname -- "${BASH_SOURCE[0]}")/lib/origin.sh" || die "cannot read tools/lib/origin.sh"
+  origin_read || die "$origin_error"
+  # Every page: --paginate follows GitHub's links to the last one, and a page that fails ends gh
+  # with an error. A deleted fork has no head repository (null), which counts as a fork.
+  # Sets `prs` and `pr_count`.
+  PAGE=100
+  list_prs() {
+    prs=$(gh api --hostname "$repo_host" --paginate "repos/$repo_owner/$repo_name/pulls?state=open&per_page=$PAGE" \
+      --jq '.[] | "\(.number) \(.head.sha) \(.head.repo.full_name != .base.repo.full_name) \(.head.ref)"') \
+      || die "listing the open pull requests of $repo_owner/$repo_name on $repo_host failed (gh api); $NO_GH"
+    check_prs
+  }
   list_prs
-  [ "$prs" = "$first" ] || die "the list of open pull requests changed while it was read; run again"
+  # GitHub pages this list by offset: a pull request that closes on a page already read moves the
+  # first one of the next page onto it, and no page returns that one. A list of a full page or
+  # more may have taken more than one request (a skip can leave exactly $PAGE lines) and is read
+  # again; the second read must be the first line for line, so a duplicate a set would merge
+  # still counts. Fewer lines than a page were one request, which cannot shift. A skip leaves the
+  # closed pull request in the first read and out of the second, so the two differ, unless the
+  # same churn repeats in step with the second read: two reads are a best effort, not a snapshot.
+  # Any other change between them stops the check too, and running again settles it.
+  if [ "$pr_count" -ge "$PAGE" ]; then
+    first=$prs
+    list_prs
+    [ "$prs" = "$first" ] || die "the list of open pull requests changed while it was read; run again"
+  fi
 fi
 
 # Every other pull request's head in one fetch, under refs of this run only.
@@ -183,14 +241,14 @@ done <<<"$prs"
 if [ "${#specs[@]}" -gt 0 ]; then
   git fetch --quiet --no-tags origin "${specs[@]}" || die "fetching the heads of pull requests ${numbers[*]} failed"
 fi
-# The head checked must be the head gh listed, or the check reads another change than the one
+# The head checked must be the head listed, or the check reads another change than the one
 # listed: a push between the list and the fetch moves it (running again settles that), and this
-# still holds should gh and origin ever name different repositories (another host, a renamed
-# repository).
+# still holds should the list and origin ever name different repositories (another host, a
+# renamed repository, a file saved in another clone).
 for number in ${numbers[@]+"${numbers[@]}"}; do
   fetched=$(git rev-parse --verify --quiet "$tmp/$number^{commit}") || die "no fetched head of pull request $number"
   [ "$fetched" = "${listed[$number]}" ] \
-    || die "pull request $number is at ${listed[$number]} in gh's list but at $fetched on origin"
+    || die "pull request $number is at ${listed[$number]} in $listed_by but at $fetched on origin"
 done
 
 found=0
