@@ -1510,6 +1510,7 @@
   "group.pane": "그룹 채팅 {title}",
   "group.people.agent": "{member} (에이전트)",
   "group.people.agent_waiting": "{member} (에이전트, {sides}에 대한 소유자의 승인 대기 중)",
+  "group.people.waiting_only": "여기서 기다리며 이 채팅의 내용을 전혀 읽지 않는 에이전트: {agents}",
   "group.people.your_waiting": "{inbox}에서 내가 승인하기를 여기서 기다리는 에이전트: {agents}. 그때까지 이 에이전트는 이 채팅의 내용을 전혀 읽지 않아요.",
   "group.people.your_waiting_inbox": "내 받은 편지함",
   "group.people.bridge": "{name} ({served}에게 손을 빌려줌)",

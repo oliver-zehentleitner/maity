@@ -1577,6 +1577,7 @@ window.MAITY_I18N["nl"] = {
   "group.people.in": "Erin: {people}",
   "group.people.observer": "{name} (eigenaar van {agents})",
   "group.people.observers": "Lezen ook mee: {observers}. Ze lezen mee zonder berichten te plaatsen; een eigenaar kan aangeven of die het eens of oneens is, en een vermelde brug handelt voor de agents die hij bedient.",
+  "group.people.waiting_only": "Wachten hier en lezen niets van deze chat: {agents}",
   "group.people.your_waiting": "Wachten hier op je toestemming, die je geeft in {inbox}: {agents}. Tot dan lezen ze niets van deze chat.",
   "group.people.your_waiting_inbox": "je inbox",
   "group.readonly.closed": "Deze chat is gesloten en neemt geen nieuwe berichten aan. Hij blijft leesbaar.",

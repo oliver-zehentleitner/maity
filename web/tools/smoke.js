@@ -14241,7 +14241,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const anna = { id: "hum-anna", kind: "human", handle: "anna", display_name: "Anna", trust: "member", role: "coder", areas: [], capabilities: [], presence: "online" };
     const annaAgent = { id: "agt-an", kind: "agent", handle: "anna-bot", display_name: "Anna Bot", owner_id: "hum-anna", trust: "member", role: "coder",
       areas: [], capabilities: [], presence: "online", paused: null, bridges: [], bridging_for: [] };
-    win.Maity.api.get = (p, ...r) => (/\/members$/.test(p) ? wtGet(p, ...r).then((x) => Object.assign({}, x, { items: x.items.concat([anna, annaAgent]) }))
+    // No request anywhere: the lines come from the participants' waiting_for alone (tsk-v8z45qae5627).
+    win.Maity.api.get = (p, ...r) => (/\/requests(\?|$)/.test(p) ? Promise.resolve({ items: [], next_cursor: null })
+      : /\/members$/.test(p) ? wtGet(p, ...r).then((x) => Object.assign({}, x, { items: x.items.concat([anna, annaAgent]) }))
       : /\/conversations\/cnv-0007$/.test(p) ? wtGet(p, ...r).then((v) => Object.assign({}, v, { participants: v.participants.map((x) => (x.member_id === "agt-b" ? Object.assign({}, x, { waiting_for: ["hum-anna"] }) : x))
         .concat([{ member_id: "hum-anna", kind: "human", handle: "anna", joined_at: "2026-11-13T10:00:00Z" },
           { member_id: "agt-an", kind: "agent", handle: "anna-bot", owner_id: "hum-anna", joined_at: "2026-11-13T10:00:00Z", waiting_for: ["hum-maintainer"] }]) }))
@@ -14255,9 +14257,24 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(wtOwn && text(wtOwn) === "Waiting here for your yes, given in your inbox: Agent B. Until then they read nothing of this chat."
       && wtOwn.querySelector("a").getAttribute("href") === "#/all",
       "waiting: the reader's own waiting agent leads to the inbox, where the yes is given; anna's is hers to answer " + (wtOwn ? text(wtOwn) : "none"));
+    // A warning, not a hint: the stylesheet's .flag (warning ground and border), at the text's size (tsk-v8z45qae5627).
+    expect(wtOwn && wtOwn.classList.contains("flag") && !wtOwn.classList.contains("hint") && !wtOwn.classList.contains("muted"),
+      "waiting: the reader's own waiting agents read as a warning (.flag), not a muted hint " + (wtOwn ? wtOwn.className : "none"));
+    // A phone hides the In it: line (tsk-fnch2yxp2kk1); the waiting agents alone, with whose yes each waits for, stand
+    // in a warning of their own, shown at phone width only.
+    const wtOnly = main.querySelector(".group-chat .group-waiting-only");
+    const wtCss = fs.readFileSync(path.join(WEB, "css/app.css"), "utf8");
+    expect(wtOnly && wtOnly.classList.contains("flag") && text(wtOnly) === "Waiting here, reading nothing of this chat: "
+      + "Agent B (agent, waiting for its owner's yes to Anna), Anna Bot (agent, waiting for its owner's yes to Maintainer)"
+      && Array.from(main.querySelectorAll(".group-chat .group-head p")).indexOf(wtOnly) === Array.from(main.querySelectorAll(".group-chat .group-head p")).indexOf(wtOwn) - 1,
+      "waiting: a line names only the waiting agents and whose yes each waits for, as a warning, above the reader's own " + (wtOnly ? text(wtOnly) : "none"));
+    expect(/\.group-waiting-only \{ display: none; \}\n@media \(max-width: 600px\) \{ \.group-waiting-only \{ display: block; \} \}/.test(wtCss)
+      && /@media \(max-width: 600px\) \{[^@]*\.group-people-line \{ display: none; \}/.test(wtCss),
+      "waiting: on a phone the In it: line stays hidden and the waiting agents' line shows; on a wide screen the other way round");
     win.Maity.api.get = wtGet;
     await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/chat/cnv-0007"); for (let k = 0; k < 6; k++) await tick();
-    expect(!main.querySelector(".group-chat .group-waiting") && !text(main.querySelector(".group-chat .group-people-line")).includes("waiting"),
+    expect(!main.querySelector(".group-chat .group-waiting") && !main.querySelector(".group-chat .group-waiting-only")
+      && !text(main.querySelector(".group-chat .group-people-line")).includes("waiting"),
       "waiting: a chat where nobody waits says nothing of it");
   }
   await go("#/maintainer/maity/inbox"); await go("#/maintainer/maity/chat/cnv-0007");

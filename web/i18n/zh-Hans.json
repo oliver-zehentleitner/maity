@@ -1510,6 +1510,7 @@
   "group.pane": "群聊 {title}",
   "group.people.agent": "{member}（智能体）",
   "group.people.agent_waiting": "{member}（智能体，正在等待其所有者对 {sides} 的同意）",
+  "group.people.waiting_only": "正在这里等待，读不到此聊天的任何内容：{agents}",
   "group.people.your_waiting": "正在这里等待你的同意（在{inbox}中给出）：{agents}。在此之前，这些智能体读不到此聊天的任何内容。",
   "group.people.your_waiting_inbox": "你的收件箱",
   "group.people.bridge": "{name}（为 {served} 桥接）",

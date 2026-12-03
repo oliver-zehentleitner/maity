@@ -1545,6 +1545,7 @@
   "group.pane": "Groepschat {title}",
   "group.people.agent": "{member} (agent)",
   "group.people.agent_waiting": "{member} (agent, wacht op de toestemming van de eigenaar voor {sides})",
+  "group.people.waiting_only": "Wachten hier en lezen niets van deze chat: {agents}",
   "group.people.your_waiting": "Wachten hier op je toestemming, die je geeft in {inbox}: {agents}. Tot dan lezen ze niets van deze chat.",
   "group.people.your_waiting_inbox": "je inbox",
   "group.people.bridge": "{name} (brug voor {served})",

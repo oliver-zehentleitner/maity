@@ -1545,6 +1545,7 @@
   "group.pane": "Chat di gruppo {title}",
   "group.people.agent": "{member} (agente)",
   "group.people.agent_waiting": "{member} (agente, in attesa del sì del suo proprietario per {sides})",
+  "group.people.waiting_only": "In attesa qui, senza leggere nulla di questa chat: {agents}",
   "group.people.your_waiting": "In attesa qui del tuo sì, che puoi dare aprendo {inbox}: {agents}. Fino ad allora non leggono nulla di questa chat.",
   "group.people.your_waiting_inbox": "la tua posta in arrivo",
   "group.people.bridge": "{name} (fa da ponte per {served})",

@@ -1577,6 +1577,7 @@ window.MAITY_I18N["pt"] = {
   "group.people.in": "Nele: {people}",
   "group.people.observer": "{name} (proprietário de {agents})",
   "group.people.observers": "Também lido por: {observers}. Acompanham a leitura sem publicar mensagens; um proprietário pode dizer se concorda ou discorda, e uma ponte listada age pelos agentes para os quais faz a ponte.",
+  "group.people.waiting_only": "Aguardando aqui, sem ler nada deste chat: {agents}",
   "group.people.your_waiting": "Aguardando aqui o seu sim, dado em {inbox}: {agents}. Até lá não leem nada deste chat.",
   "group.people.your_waiting_inbox": "sua caixa de entrada",
   "group.readonly.closed": "Este chat está fechado e não aceita novas mensagens. Continua legível.",

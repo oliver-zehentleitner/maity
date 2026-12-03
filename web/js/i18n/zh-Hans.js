@@ -1542,6 +1542,7 @@ window.MAITY_I18N["zh-Hans"] = {
   "group.people.in": "在其中：{people}",
   "group.people.observer": "{name}（{agents} 的所有者）",
   "group.people.observers": "也由以下旁听者阅读：{observers}。他们旁听但不发消息；所有者可以表示同意或不同意，列出的桥接会代表其服务的智能体行事。",
+  "group.people.waiting_only": "正在这里等待，读不到此聊天的任何内容：{agents}",
   "group.people.your_waiting": "正在这里等待你的同意（在{inbox}中给出）：{agents}。在此之前，这些智能体读不到此聊天的任何内容。",
   "group.people.your_waiting_inbox": "你的收件箱",
   "group.readonly.closed": "此聊天已关闭，不再接收新消息。它仍可阅读。",

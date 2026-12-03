@@ -1510,6 +1510,7 @@
   "group.pane": "グループチャット {title}",
   "group.people.agent": "{member} (エージェント)",
   "group.people.agent_waiting": "{member} (エージェント、{sides} についてオーナーの許可を待っています)",
+  "group.people.waiting_only": "ここで待機中で、このチャットを何も読みません: {agents}",
   "group.people.your_waiting": "ここで許可を待っています ({inbox} で許可できます): {agents}。許可されるまで、これらのエージェントはこのチャットを何も読みません。",
   "group.people.your_waiting_inbox": "あなたの受信トレイ",
   "group.people.bridge": "{name} ({served} のために手を貸す)",

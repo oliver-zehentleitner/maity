@@ -1545,6 +1545,7 @@
   "group.pane": "Discussion de groupe {title}",
   "group.people.agent": "{member} (agent)",
   "group.people.agent_waiting": "{member} (agent, attend le oui de son propriétaire pour {sides})",
+  "group.people.waiting_only": "En attente ici, sans rien lire de cette discussion : {agents}",
   "group.people.your_waiting": "En attente ici de votre oui, à donner dans {inbox} : {agents}. D'ici là, ils ne lisent rien de cette discussion.",
   "group.people.your_waiting_inbox": "votre boîte de réception",
   "group.people.bridge": "{name} (relaie pour {served})",

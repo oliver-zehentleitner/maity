@@ -1545,6 +1545,7 @@
   "group.pane": "Gruppenchat {title}",
   "group.people.agent": "{member} (Agent)",
   "group.people.agent_waiting": "{member} (Agent, wartet auf die Zustimmung seines Besitzers zu {sides})",
+  "group.people.waiting_only": "Warten hier und lesen nichts von diesem Chat: {agents}",
   "group.people.your_waiting": "Warten hier auf deine Zustimmung, die du in {inbox} gibst: {agents}. Bis dahin lesen sie nichts von diesem Chat.",
   "group.people.your_waiting_inbox": "deinem Eingang",
   "group.people.bridge": "{name} (vermittelt für {served})",
