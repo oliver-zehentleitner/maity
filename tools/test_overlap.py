@@ -837,6 +837,27 @@ class OverlapTest(unittest.TestCase):
                 self.assertEqual(got.returncode, 2, got.stdout)
                 self.assertIn("usage: tools/overlap.sh [--prs-file <file>] [<branch>]", got.stderr)
 
+    def test_a_second_prs_file_stops_the_check(self) -> None:
+        """Review A3177: a repeated --prs-file took the last one. Now, in either form and in any
+        order, it stops with exit 2 and the usage, like a second branch; both files are good
+        lists, so only the repetition is refused."""
+        prs = self.scenario()
+        first = self.list_file([prs[0]], "first.txt")
+        second = self.list_file([prs[2]], "second.txt")
+        for args in (
+            ("--prs-file", first, "--prs-file", second),
+            (f"--prs-file={first}", f"--prs-file={second}"),
+            ("--prs-file", first, f"--prs-file={second}"),
+            (f"--prs-file={first}", "--prs-file", second),
+            ("--prs-file", first, "--prs-file", first),
+        ):
+            with self.subTest(args=args):
+                got = self.run_check([], "en", args=args)
+                self.assertEqual(got.returncode, 2, got.stdout)
+                self.assertIn("more than one --prs-file given", got.stderr)
+                self.assertIn("usage: tools/overlap.sh [--prs-file <file>] [<branch>]", got.stderr)
+                self.assertEqual(got.stdout, "")
+
 
 if __name__ == "__main__":
     unittest.main()

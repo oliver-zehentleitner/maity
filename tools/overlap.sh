@@ -98,6 +98,13 @@ prs_file=""
 prs_file_given=0
 branch=""
 while [ "$#" -gt 0 ]; do
+  # A second --prs-file, in either form, is refused like a second branch: which list was meant
+  # is not for the script to guess.
+  case $1 in
+    --prs-file | --prs-file=*)
+      [ "$prs_file_given" = 0 ] || die "more than one --prs-file given; $USAGE"
+      ;;
+  esac
   case $1 in
     --prs-file)
       [ "$#" -ge 2 ] || die "--prs-file needs a file; $USAGE"
