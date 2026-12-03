@@ -51,6 +51,16 @@ def range_widening_locales() -> list[str]:
     return found
 
 
+def row_locales() -> tuple[list[tuple[str, dict[str, str]]], list[str]]:
+    """The locales a row check runs in, each a label and the variables laid over "en": C, C.UTF-8
+    and every installed range-widening locale; those last ones by name as well, so a test can say
+    that none was there."""
+    widening = range_widening_locales()
+    locales: list[tuple[str, dict[str, str]]] = [("C", C_LOCALE), ("C.UTF-8", {})]
+    locales += [(name, {"LANG": name, "LC_ALL": name}) for name in widening]
+    return locales, widening
+
+
 # A stand-in for gh: `gh api` of origin's repository, answering GitHub's REST list of open pull
 # requests from prs.json next to it, 100 to a page, every page with --paginate, the first alone
 # without; `head_repo` is the pull request's head repository (default origin's, None for a deleted
@@ -835,8 +845,9 @@ class OverlapTest(unittest.TestCase):
 
     def test_a_space_or_control_byte_in_a_row_stops_the_check_in_every_locale(self) -> None:
         """A space or an ASCII control byte in the branch name, and a row whose fields are not
-        joined by exactly one space each, stop the check with exit 2 in the C locale and in UTF-8;
-        the cases of the name through gh as well."""
+        joined by exactly one space each, stop the check with exit 2 in the C locale, in C.UTF-8
+        and in a UTF-8 locale whose collation widens a bracket range (de_DE.UTF-8 and the like,
+        where installed); the cases of the name through gh as well."""
         prs = self.scenario()
         seven = prs[0]
         head = seven["head"]
@@ -862,7 +873,8 @@ class OverlapTest(unittest.TestCase):
             "a fork flag beyond ASCII": f"7 {head} falsé pr-7",
         }
         listing = self.tmp / "odd.txt"
-        for label, locale in (("C", C_LOCALE), ("C.UTF-8", {})):
+        locales, widening = row_locales()
+        for label, locale in locales:
             for case, row in rows.items():
                 with self.subTest(locale=label, case=case, path="file"):
                     listing.write_bytes(f"{row}\n".encode())
@@ -876,6 +888,63 @@ class OverlapTest(unittest.TestCase):
                     self.assertEqual(got.returncode, 2, got.stdout)
                     self.assertEqual(got.stdout, "")
                     self.assertIn("unexpected line in the list of open pull requests", got.stderr)
+        self.skip_without_a_widening_locale(widening)
+
+    def skip_without_a_widening_locale(self, widening: list[str]) -> None:
+        """Called last: the test ran in C and C.UTF-8, and says that no third locale was there."""
+        if not widening:
+            self.skipTest(
+                f"none of {', '.join(RANGE_LOCALES)} is installed with ranges beyond ASCII; "
+                "C and C.UTF-8 were checked"
+            )
+
+    def test_a_backslash_in_a_branch_name_is_read_as_it_is(self) -> None:
+        """Every `read` of a row is `read -r`: without it bash takes a backslash as an escape and
+        one before the line's end as a continuation. A row of this repository named `mi\\ne` is
+        not the branch `mine`'s own and is checked (read as `mine` it would be left out, exit 0),
+        and a row whose name ends in a backslash does not swallow the row after it. No git branch
+        name holds a backslash, so such a row is another's to explain, but it is one row with one
+        name, as listed. Through gh and through a saved list, in every locale of the row check."""
+        prs = self.scenario()
+        seven, nine = prs[0], prs[2]
+        conflict = "#7 [a.txt]: CONFLICT in a.txt"
+        cases = {
+            "inside, an escape away from the branch's own name": (
+                [{**seven, "name": "mi\\ne"}],
+                [conflict],
+            ),
+            "at the end, before another row": (
+                [{**seven, "name": "pr-7\\"}, nine],
+                [conflict, "#9 [a.txt]: clean"],
+            ),
+        }
+        locales, widening = row_locales()
+        for label, locale in locales:
+            for case, (listed, expected) in cases.items():
+                for path, args in (("gh", ()), ("file", ("--prs-file", self.list_file(listed)))):
+                    with self.subTest(locale=label, case=case, path=path):
+                        got = self.run_check(listed, "en", extra=locale, args=args)
+                        self.assertEqual(got.returncode, 1, got.stderr)
+                        self.assertEqual(got.stdout.splitlines(), expected)
+        self.skip_without_a_widening_locale(widening)
+
+    def test_a_forks_branch_of_the_same_name_beyond_ascii_is_checked(self) -> None:
+        """The branch's own row is left out by a name beyond ASCII (the test of the C locale
+        above); a fork's row, or a deleted fork's, that shares that name is another's and is
+        checked, in every locale of the row check, through gh and through a saved list."""
+        prs = self.scenario()
+        own = "日本/ブランチ"
+        self.git("branch", own, "mine")
+        locales, widening = row_locales()
+        for label, locale in locales:
+            for head_repo in ("someone/widgets", None):
+                row = {**prs[0], "name": own, "head_repo": head_repo}
+                for path, args in (("gh", ()), ("file", ("--prs-file", self.list_file([row])))):
+                    with self.subTest(locale=label, head_repo=head_repo, path=path):
+                        got = self.run_check([row], "en", branch=own, extra=locale, args=args)
+                        self.assertEqual(got.returncode, 1, got.stderr)
+                        self.assertEqual(got.stdout.splitlines(), ["#7 [a.txt]: CONFLICT in a.txt"])
+        self.skip_without_a_widening_locale(widening)
 
     def test_a_number_or_commit_beyond_ascii_stops_the_check_in_every_locale(self) -> None:
         """tsk-enwdjj893ebj, review A3202: bash in a German or US English UTF-8 locale took an
@@ -1075,7 +1144,9 @@ class OverlapTest(unittest.TestCase):
     def test_no_working_variable_comes_from_the_environment(self) -> None:
         """The caller's environment holds every working name with a harmful value: a list, a
         snapshot path to a file of the caller's, `refs/heads` as the run's refs, counters and
-        arrays. The run is the clean one, and the caller's file and branches are left alone."""
+        arrays, and a NOT_IN_NAME of its own. The run is the clean one, and the caller's file and
+        branches are left alone. The bytes a branch name may not hold are the script's, never the
+        caller's: a NOT_IN_NAME of `p` refuses no `pr-7`, and one of `x` lets no tab through."""
         prs = self.scenario()
         seven, nine = prs[0], prs[2]
         listing = self.list_file([seven, nine])
@@ -1096,12 +1167,21 @@ class OverlapTest(unittest.TestCase):
             "pr_count": "1",
             "listed_by": "x",
             "first": "x",
+            "NOT_IN_NAME": "p",
         }
         got = self.run_check([], "en", extra=hostile, args=("--prs-file", listing))
         self.assertEqual((got.returncode, got.stdout), (clean.returncode, clean.stdout))
         self.assertEqual(clean.returncode, 1, clean.stderr)
         self.assertTrue(sentinel.exists())
         self.assertIn("refs/heads/main", self.git("for-each-ref", "--format=%(refname)"))
+        tabbed = self.tmp / "tabbed.txt"
+        tabbed.write_bytes(f"7 {seven['head']} false pr\t7\n".encode())
+        got = self.run_check(
+            [], "en", extra={**hostile, "NOT_IN_NAME": "x"}, args=("--prs-file", str(tabbed))
+        )
+        self.assertEqual(got.returncode, 2, got.stdout)
+        self.assertEqual(got.stdout, "")
+        self.assertIn("unexpected line in the list of open pull requests", got.stderr)
 
     def run_unblocked(self, fifo: Path, args: tuple[str, ...]):
         """The check with a bound on its time: a run still going after 30 s is blocked on the

@@ -2625,7 +2625,7 @@ server, count as minor (the coordinator's scope for #1475).
   refused the row of `日本/ブランチ` (exit 2) and took `feat/café` in the same run, where glibc's
   bash takes both (the CI of the pull request for tsk-m7vpf3b3zfss). Exit 2 is fail closed, but
   the check could not run on a valid list. Why Git for Windows refused it is inferred, not run
-  there: every byte of `café` lies outside 0x80 to 0x9f and `日本/ブランチ` holds three inside,
+  there: every byte of `café` lies outside 0x80 to 0x9f and `日本/ブランチ` holds eight inside,
   which fits a C library that reads a high byte as the code point of the same value and counts
   U+0080 to U+009F as controls. A named ASCII byte is the same byte in every locale, and a byte
   beyond ASCII never equals one. The fields are split with `read` at spaces and the line must be
