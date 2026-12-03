@@ -130,7 +130,8 @@ def test_a_lost_connection_wakes_every_waiter_and_listens_again(
             .all()
         )
     assert ended == [True]
-    assert _until(lambda: spreads == [wakeups.RESPREAD_SECONDS] and listener.listening.is_set())
+    # Woken once at the drop (`wakeups.lost`) and once by the catch-up of the new `LISTEN`.
+    assert _until(lambda: spreads == [wakeups.RESPREAD_SECONDS] * 2 and listener.listening.is_set())
     _notify(postgres, "prj-after:7")
     _notify(postgres, "prj-marker-after:1")  # after it: a duplicate would come before
     assert _until(lambda: ("prj-marker-after", 1) in heard)
@@ -336,6 +337,161 @@ def test_without_postgresql_a_held_wait_polls(migrated: Engine) -> None:
         return time.monotonic() - began
 
     assert asyncio.run(hold_and_wait()) < 0.5
+
+
+# --- the slow safety re-check while listening (tsk-pekzwky49pa8) ----------------------------
+
+
+@pytest.fixture
+def not_listening() -> Iterator[None]:
+    """Whatever an earlier test's listener left, each case sets the flag itself."""
+    wakeups._listening.clear()
+    yield
+    wakeups._listening.clear()
+
+
+def test_the_fallback_is_the_safety_only_while_listening(
+    not_listening: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(wakeups, "SAFETY_SECONDS", 20.0)
+    assert wakeups.fallback(2.0) == 2.0  # SQLite, MariaDB, a listener down or not yet up
+    wakeups._listening.set()
+    assert wakeups.fallback(2.0) == 20.0
+    assert wakeups.fallback(30.0) == 30.0  # never shorter than the short one
+    wakeups._listening.clear()
+    assert wakeups.fallback(2.0) == 2.0
+
+
+def _paused(*, slow: bool, listening: bool) -> float:
+    """How long a held wait with a registry waiter (the PostgreSQL shape, built here on any
+    engine) sleeps with nothing woken."""
+
+    async def hold_and_wait() -> float:
+        waiter = longpoll.Waiter(
+            key="bell:slow-test",
+            project_id=None,
+            session_id=None,
+            loop=asyncio.get_running_loop(),
+        )
+        hold = wakeups.Held(0.01, waiter, "", waiter.wake, slow)
+        if listening:
+            wakeups._listening.set()
+        began = time.monotonic()
+        await hold.pause(5)
+        return time.monotonic() - began
+
+    return asyncio.run(hold_and_wait())
+
+
+def test_a_slow_held_wait_sleeps_the_safety_only_while_listening(
+    not_listening: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(wakeups, "FALLBACK_SECONDS", 0.05)
+    monkeypatch.setattr(wakeups, "SAFETY_SECONDS", 0.6)
+    assert _paused(slow=True, listening=True) >= 0.55
+    wakeups._listening.clear()
+    assert _paused(slow=True, listening=False) < 0.4
+    assert _paused(slow=False, listening=True) < 0.4  # the device codes keep the short one
+
+
+def test_a_listener_listens_and_stops_listening(
+    postgres: Engine, monkeypatch: pytest.MonkeyPatch, not_listening: None
+) -> None:
+    monkeypatch.setattr(wakeups, "BACKOFF_FIRST", 0.05)
+    running = wakeups.Listener(_url(postgres))
+    running.start()
+    try:
+        assert _until(wakeups._listening.is_set)
+    finally:
+        running.stop()
+    assert not wakeups._listening.is_set()
+
+
+def _paused_through_a_drop(drop: Callable[[], None], after: float = 0.2) -> tuple[float, float]:
+    """A slow held wait registered as a bell is (`longpoll.registry`), its pause begun while
+    listening; `drop` runs `after` seconds into it. Returns how long that pause and the next
+    one took, with nothing else waking it."""
+
+    async def hold_and_wait() -> tuple[float, float]:
+        waiter = longpoll.Waiter(
+            key="bell:drop-test",
+            project_id=None,
+            session_id=None,
+            loop=asyncio.get_running_loop(),
+        )
+        longpoll.registry.enter(waiter)
+        try:
+            hold = wakeups.Held(0.01, waiter, "", waiter.wake, True)
+            wakeups._listening.set()
+            threading.Timer(after, drop).start()
+            began = time.monotonic()
+            await hold.pause(30)
+            first = time.monotonic() - began
+            began = time.monotonic()
+            await hold.pause(30)
+            return first, time.monotonic() - began
+        finally:
+            longpoll.registry.leave(waiter)
+
+    return asyncio.run(hold_and_wait())
+
+
+def test_a_drop_wakes_a_pause_begun_while_listening(
+    not_listening: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The drop comes after the pause began and no `LISTEN` follows: the pause ends within the
+    spread, not at the safety, and the next one is the short fallback (review A3164)."""
+    monkeypatch.setattr(wakeups, "FALLBACK_SECONDS", 0.3)
+    monkeypatch.setattr(wakeups, "SAFETY_SECONDS", 20.0)
+    monkeypatch.setattr(wakeups, "RESPREAD_SECONDS", 0.2)
+    first, second = _paused_through_a_drop(wakeups.lost)
+    assert first < 1.5, first  # 0.2 s in, woken within the 0.2 s spread
+    assert 0.25 <= second < 1.5, second  # the short fallback, not 20 s
+    assert not wakeups._listening.is_set()
+
+
+def test_a_stopping_listener_wakes_nobody(
+    not_listening: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    woken: list[float] = []
+    monkeypatch.setattr(longpoll.registry, "wake_all", lambda spread=0.0: woken.append(spread))
+    wakeups._listening.set()
+    wakeups.lost(stopping=True)
+    assert woken == [] and not wakeups._listening.is_set()
+
+
+def test_a_dropped_listener_wakes_a_held_wait_before_any_reconnect(
+    postgres: Engine, monkeypatch: pytest.MonkeyPatch, not_listening: None
+) -> None:
+    """A real drop on PostgreSQL, with the reconnect held off past the test: a pause begun
+    while listening ends within the spread, and the next pause is the short fallback."""
+    monkeypatch.setattr(wakeups, "BACKOFF_FIRST", 30.0)  # no new `LISTEN` during the test
+    monkeypatch.setattr(wakeups, "FALLBACK_SECONDS", 0.5)
+    monkeypatch.setattr(wakeups, "SAFETY_SECONDS", 20.0)
+    monkeypatch.setattr(wakeups, "RESPREAD_SECONDS", 0.2)
+    running = wakeups.Listener(_url(postgres))
+    running.start()
+    try:
+        assert _until(wakeups._listening.is_set)
+
+        def terminate() -> None:
+            with postgres.begin() as conn:
+                conn.execute(
+                    text(
+                        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity"
+                        " WHERE application_name = :name AND datname = current_database()"
+                    ),
+                    {"name": APPLICATION_LISTENER},
+                )
+
+        # The pause began while listening (`_paused_through_a_drop` sets the flag again, as
+        # the listener has); the drop is noticed at the listener's next poll (`POLL_SECONDS`).
+        first, second = _paused_through_a_drop(terminate)
+        assert first < 5.0, first  # the drop, within a poll and the spread: not 20 s
+        assert second < 2.0, second  # the short fallback until a `LISTEN` is back
+        assert _until(lambda: not running.listening.is_set())
+    finally:
+        running.stop()
 
 
 def test_two_waits_arriving_in_the_opposite_order_of_their_starts_leave_the_newer(

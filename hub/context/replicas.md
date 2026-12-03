@@ -93,7 +93,26 @@ design:
    every waiter and reconnects with backoff, so a missed notification costs one re-read, not an
    event. The waiters re-read spread over a random 0–2 s, not all at once: a pod holding 10 000
    waits must not send 10 000 reads in the same instant. The 2-second fallback stays as the safety net and
-   can be raised to about 10 s once the load test shows the listener reliable.
+   can be raised to about 10 s once the load test shows the listener reliable. Raised on
+   2026-12-03 (card tsk-pekzwky49pa8), after the load test's `idle` run measured the fallback
+   as the whole cost of an idle wait (a bell wait 378 statements per 56 s, an event wait 51):
+   while the process's listener has `LISTEN` in effect, a held event or bell wait looks again
+   with nothing woken every `wakeups.SAFETY_SECONDS` (20 s, `wakeups.fallback`). When a
+   connection that listened drops, `wakeups.lost` clears the flag and wakes every wait of the
+   process once, spread over `RESPREAD_SECONDS` (2 s), so a wait sleeping a safety pause looks
+   within the poll that notices the drop (`POLL_SECONDS`, 1 s) and that spread, and from then on
+   every 2 s until a `LISTEN` is in effect again, whose catch-up wakes them all once more. Failed
+   reconnects wake nobody (only a connection that listened calls `lost`), and a stop wakes
+   nobody. The bounds while listening: what sends a notice wakes at once; what sends none (a
+   membership in a project the bell did not watch when it opened, a credential revoked or a
+   session ended on another replica) shows at most 20 s late; during an outage of the listener,
+   at most about 3 s after the drop is noticed and then 2 s. A held wait of a revoked
+   credential or an ended session delivers nothing meanwhile: every pass that could deliver
+   checks them first, in the read's own transaction (`routes/events.read`'s `gone`, the bell's
+   `_require_live`). The device-code waits and the runner's stream keep the 2 s. The flag is
+   one per process, as production runs one listener per process (each worker its own); two
+   listeners in one process, which only tests make, share it, and the one that stops first
+   clears it, which errs toward the 2 s.
 3. **Superseding across pods:** a new long-poll of a key (`credential_id`, `session:<id_hash>`,
    runner key) announces itself when it opens, in a short transaction of its own:
    `pg_notify('maity_supersede', '<sha256 of kind:key>:<start>')`, the start read from the
@@ -181,6 +200,14 @@ design:
      ended), and expiry, which nothing writes, are left to the fallback.
    - What wakes nothing, such as a membership that changes the bell's projects (written in many
      places), shows at the fallback, at most 2 s late. SQLite and MariaDB keep the polls.
+     Since tsk-pekzwky49pa8 the bell's fallback is the safety re-check of point 2 (20 s) while
+     the listener listens, except for a human whom one of their projects names its coordinator
+     substitute: that seat stands in when the coordinator's grace runs out, by the clock, with
+     no row and no notice, so such a bell keeps the 2 s (`routes/notifications.projects`).
+     That qualification is decided once, when the wait is admitted: a human named substitute,
+     or taking up a membership in a project that names them, during a wait gets the 2 s from
+     the next wait on, so within the current one such a change shows at most at the safety
+     re-check (20 s) or at the wait's deadline, whichever comes first.
    - Built in card tsk-az67x29mc2yg, 2026-10-31.
 
 **Constraint:** PostgreSQL keeps notices in one queue (8 GB by default) until every listening
@@ -976,7 +1003,8 @@ only about processes.
 - **What stays per process** is what stays per pod (the "Weaker" list at the top): caches,
   `registration.DROPPED`, the forge budget's in-flight count, the stats. An isolation ends the
   isolated agent's waits at once in the process that ran it; a wait held by another process
-  ends at its next read, within the two-second fallback.
+  ends at its next read: the isolation's event wakes it, else the fallback (2 s, or the 20 s
+  safety re-check while that process listens, 387c2409 point 2).
 - A worker that dies leaves its `hub_pod` row until it goes stale, as a dead pod does; the
   supervisor starts a new one. uvicorn's SIGTTIN adds a process past `MAITY_WORKERS` and past
   the pool's split: not a way to scale the hub.
