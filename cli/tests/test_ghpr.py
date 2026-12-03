@@ -594,7 +594,7 @@ def entry(**fields: Any) -> dict[str, Any]:
         [entry(headRefName="agent\x1b[2J")],  # a control character
         [entry(headRefName="line\nbreak")],
         [entry(headRefName="")],
-        [entry(headRefName="-R")],
+        [entry(headRefName="-R")],  # git --branch refuses a leading `-`, and it reads as an option
         [entry(headRefName=None)],
         [entry(number=0)],
         [entry(number=-3)],
@@ -674,6 +674,175 @@ def test_open_prs_checks_every_entry() -> None:
         ghpr.open_prs(b'{"number": 1}')
     with pytest.raises(ghpr.Refused, match="not JSON"):
         ghpr.open_prs(b"[" * 100000)
+
+
+# Head branches `pr list` prints (review A3182 of #2364): what `git check-ref-format --branch`
+# takes and tools/overlap.sh's row check takes, not the CLI's SELECTOR grammar.
+BRANCHES_KEPT = [
+    "release+notes",  # git takes it; SELECTOR refused it and with it the whole list
+    "feat/x_y-1.2",
+    "a.b",
+    "a",
+    "agent-g/one",
+    "x.lock.y",
+    "a/b.locked",
+    "a@b",
+    "dependabot/npm_and_yarn/@scope/pkg-1.2.3",  # review A3183 of #2364
+    "renovate/@types-node-20.x",
+    "a=b",
+    "a-",
+    "a{b}",
+    "a,b=c%d!e&f'g\"h#i$j;k<l>m|n`o",
+    "100%",
+    "123",
+    "feat/café",  # a non-ASCII letter: git takes it, overlap.sh too in a UTF-8 locale
+    "日本/ブランチ",
+    "x" * ghpr.HEAD_BRANCH_MAX,
+]
+BRANCHES_REFUSED = [
+    "version.",  # SELECTOR passed these two
+    "a..b",
+    "x.lock",
+    "a/x.lock",
+    ".hidden",
+    "a/.b",
+    "-x",
+    "a b",
+    "a\tb",
+    "a\nb",
+    "a\x1b[2J",
+    "a\x7f",
+    "a\x00b",
+    "a~1",
+    "a^",
+    "a:b",
+    "a?",
+    "a*",
+    "a[b",
+    "a\\b",
+    "a@{b",
+    "@{-1}",
+    "a//b",
+    "a/",
+    "/a",
+    "a/.",
+    ".",
+    "..",
+    "",
+]
+# Names git takes and maity refuses on purpose (`head_branch`): longer than HEAD_BRANCH_MAX
+# bytes, a Unicode space or separator, which overlap.sh's `[:space:]` may count as space, and
+# format, private-use or unassigned characters, which print as something other than they are.
+BRANCHES_NARROWER = [
+    "@",  # git reads `@` as HEAD; check-ref-format --branch takes it, as refs/heads/@
+    "x" * (ghpr.HEAD_BRANCH_MAX + 1),
+    "é" * 513,  # 513 characters, 1026 bytes
+    "a b",  # no-break space
+    "a　b",  # ideographic space
+    "a b",  # line separator
+    "a​b",  # zero-width space
+    "a‮b",  # right-to-left override
+    "ab",  # private use
+    "a\U000e0001b",  # language tag (format)
+    "a\u0085b",  # next line, a C1 control
+]
+
+
+@pytest.mark.parametrize("name", BRANCHES_KEPT)
+def test_head_branch_takes_what_git_takes(name: str) -> None:
+    assert ghpr.head_branch(name)
+    assert ghpr.open_prs(json.dumps([entry(headRefName=name)]).encode()) == [
+        entry(headRefName=name)
+    ]
+
+
+@pytest.mark.parametrize("name", [*BRANCHES_REFUSED, *BRANCHES_NARROWER, None, 7, ["a"]])
+def test_head_branch_refuses_the_list_for_a_name_git_or_overlap_refuses(name: Any) -> None:
+    """One such name refuses the whole list (fail closed), never only its row."""
+    assert not ghpr.head_branch(name)
+    with pytest.raises(ghpr.Refused, match="not a branch name; nothing listed"):
+        ghpr.open_prs(json.dumps([LISTED[0], entry(number=1, headRefName=name)]).encode())
+
+
+def test_head_branch_refuses_a_lone_surrogate() -> None:
+    """JSON can carry a lone surrogate (`\\ud800`), which no branch name holds and stdout
+    cannot encode."""
+    answer = b'[{"number": 1, "headRefOid": "' + b"a" * 40 + b'", "headRefName": "a\\ud800",'
+    answer += b' "isCrossRepository": false}]'
+    with pytest.raises(ghpr.Refused, match="not a branch name"):
+        ghpr.open_prs(answer)
+
+
+def test_the_selector_grammar_is_unchanged() -> None:
+    """The CLI's own grammar for what an agent types stays as it was: `head_branch` is only
+    for what gh answers."""
+    assert not ghpr.SELECTOR.fullmatch("release+notes")
+    assert ghpr.SELECTOR.fullmatch("version.")
+
+
+def _git_env(where: Path) -> dict[str, str]:
+    """No GIT_ variable of the session's, and no repository found above `where`: `@{-1}` would
+    otherwise name a previous branch of one."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["GIT_CEILING_DIRECTORIES"] = str(where.parent)
+    env["LC_ALL"] = "C.UTF-8"
+    return env
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+@pytest.mark.parametrize(
+    ("name", "git_takes"),
+    [
+        *((n, True) for n in BRANCHES_KEPT),
+        *((n, False) for n in BRANCHES_REFUSED if "\x00" not in n and n),  # argv holds no NUL
+        *((n, True) for n in BRANCHES_NARROWER),
+    ],
+)
+def test_head_branch_against_git_check_ref_format(
+    name: str, git_takes: bool, tmp_path: Path
+) -> None:
+    """The tables above are git's verdicts: `git check-ref-format --branch` exits 0 for every
+    kept name and for the ones maity refuses on purpose, and 128 for the refused ones."""
+    done = subprocess.run(  # noqa: S603 - the test's own git, a name from the table
+        [str(shutil.which("git")), "check-ref-format", "--branch", name],
+        cwd=tmp_path, env=_git_env(tmp_path), capture_output=True, check=False,
+    )  # fmt: skip
+    assert (done.returncode == 0) is git_takes, (name, done.returncode, done.stderr)
+    assert ghpr.head_branch(name) is (git_takes and name not in BRANCHES_NARROWER)
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash is not installed")
+@pytest.mark.parametrize("name", BRANCHES_KEPT)
+def test_every_kept_name_passes_overlap_s_row_check(name: str, tmp_path: Path) -> None:
+    """The line maity prints for a kept name is one tools/overlap.sh's row check takes, in a
+    UTF-8 locale and in the C locale."""
+    line = f"2359 {'a' * 40} false {name}"
+    check = (
+        r"[[ $1 =~ ^[0-9]+\ ([0-9a-f]{40}|[0-9a-f]{64})\ (true|false)\ "
+        r"[^[:space:][:cntrl:]]+$ ]]"
+    )
+    for locale in ("C.UTF-8", "C"):
+        done = subprocess.run(  # noqa: S603 - the test's own bash and check
+            [str(shutil.which("bash")), "-c", check, "check", line],
+            cwd=tmp_path, env={**_git_env(tmp_path), "LC_ALL": locale}, check=False,
+        )  # fmt: skip
+        assert done.returncode == 0, (name, locale)
+
+
+@runs_gh
+def test_list_prints_a_valid_branch_selector_refused_and_refuses_one_git_refuses(
+    placed: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review A3182 of #2364, both directions through the command: `release+notes` is listed,
+    `version.` and `a..b` list nothing."""
+    list_gh(placed, [entry(headRefName="release+notes")])
+    assert cli.main(["gh", "pr", "list"]) == 0
+    assert capsys.readouterr().out == f"2359 {'a' * 40} false release+notes\n"
+    for bad in ("version.", "a..b"):
+        list_gh(placed, [LISTED[1], entry(headRefName=bad)])
+        assert cli.main(["gh", "pr", "list"]) == cli.EXIT_REFUSED
+        seen = capsys.readouterr()
+        assert seen.out == "" and "not a branch name; nothing listed" in seen.err
 
 
 def test_a_detached_head_without_head_is_refused(

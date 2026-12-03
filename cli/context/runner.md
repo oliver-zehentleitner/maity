@@ -5257,8 +5257,8 @@ configured `agent_path` is the one `check` reported.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's decision on req-mvywh1gykvpg (option o1), 2026-11-11, recorded on card tsk-3qb19f0r56zf: placed agents open their pull requests themselves, scoped to the project's repository; the shape (a maity command instead of gh rules) by the lead on #1663, messages 113208 and 113224; `pr list` and its fixed four fields by card tsk-m7vpf3b3zfss and the lead's approval of its scope, 2026-12-02
-**Revisit when:** the runner gets a forge credential per placement or per repository (tsk-anek9pkb5r82), a harness's sandbox can deny reading a file to one command and allow it to another, or a placed agent's tool needs more than the open pull requests' four fields from `pr list` (closed or merged history, files, the base)
+**Source:** the maintainer's decision on req-mvywh1gykvpg (option o1), 2026-11-11, recorded on card tsk-3qb19f0r56zf: placed agents open their pull requests themselves, scoped to the project's repository; the shape (a maity command instead of gh rules) by the lead on #1663, messages 113208 and 113224; `pr list` and its fixed four fields by card tsk-m7vpf3b3zfss and the lead's approval of its scope, 2026-12-02; its head branch check by reviews A3182 and A3183 of #2364 and the lead's brief and go on them (git's rules, fail closed on a name refused, non-ASCII letters taken, Unicode spaces and format characters refused, a 1024-byte bound), 2026-12-03
+**Revisit when:** the runner gets a forge credential per placement or per repository (tsk-anek9pkb5r82), a harness's sandbox can deny reading a file to one command and allow it to another, a placed agent's tool needs more than the open pull requests' four fields from `pr list` (closed or merged history, files, the base), or git changes its rules for a branch name or `tools/overlap.sh` its row check
 
 Every placed session denies `gh` and `gh *` (`adapters.GH_DENIED`);
 under the harness's sandbox, which the rules rely on, no placed session
@@ -5290,8 +5290,21 @@ be walked; the list returns four fields of the open ones in one call. So its gra
 `pr create` and `pr view`, not a lead command's. It is all or nothing: maity asks gh for one more
 than `--limit` (200 by default, at most 1000) and lists none when more come back, and it checks
 every entry (a pull request's number, none twice, a 40- or 64-character lowercase hex head, a
-real bool, a head branch `ghpr.SELECTOR` takes, exactly the four keys) and lists none on any
-other answer, since a list cut short would read as all the open pull requests. An `allow` entry naming gh is not applied:
+real bool, a head branch `ghpr.head_branch` takes, exactly the four keys) and lists none on any
+other answer, since a list cut short would read as all the open pull requests. The head branch
+check is git's own rules for a branch name (`git check-ref-format --branch`), written out in
+Python, plus not `@` alone (git reads it as HEAD), every character printable
+(`str.isprintable`) and at most 1024 bytes (`ghpr.HEAD_BRANCH_MAX`; git sets no limit, and
+SELECTOR's 255 could refuse a real branch): so a name git takes prints (`release+notes`, a
+Dependabot `dependabot/npm_and_yarn/@scope/pkg-1.2.3`, `a=b`), one git refuses never does
+(`version.`, `a..b`, `a@{b}`, a leading `-`, which would also read as an option on a command
+line), and each printed name is one token of no space and no control character, the field
+`tools/overlap.sh`'s row check takes (reviews A3182 and A3183 of #2364). A non-ASCII letter or
+symbol passes, as git and overlap.sh in a UTF-8 locale take it; a Unicode space or separator, a
+control or format character (a direction override, a zero-width space), a private-use or
+unassigned code point or a longer name refuses the list, though git takes them: overlap.sh's
+`[:space:]` counts some of them as space, and the others print as something other than what
+they are. One refused name refuses the whole list, not only its row. An `allow` entry naming gh is not applied:
 `maity runner check` warns about it and names `pull_requests`, and the
 runner still starts. Codex gets neither `allow` nor `pull_requests`
 (79837674-493a-43dd-8670-e8b163309bca): it cannot honour a command
@@ -5337,6 +5350,19 @@ the repository. A glob rule cannot.
   manual step.
 - Printing the first `--limit` pull requests when more are open: a cut
   list reads as all of them, so maity lists none and says so.
+- Checking the listed head branch with `ghpr.SELECTOR`, the grammar for
+  what an agent types (the first version): it refused the whole list for
+  a branch git takes (`release+notes`) and printed names git refuses
+  (`version.`, `a..b`; review A3182 of #2364), and also refused real
+  names with `@`, `=`, non-ASCII letters or over 255 bytes (review A3183).
+  SELECTOR stays for the command line.
+- Leaving out only the row of a branch name maity refuses, and listing
+  the rest: the list would then read as all the open pull requests, the
+  same reason a list over `--limit` lists none.
+- Only ASCII in a listed branch: a branch named with a non-ASCII letter,
+  which git takes, would refuse the whole list.
+- Asking git itself (`git check-ref-format`) for each name: one process
+  per pull request, and a `pr list` that needs no git of its own.
 
 maity reads a body file through descriptors only. It works out on the
 text alone which names lead from the clone's root to the file, refusing a

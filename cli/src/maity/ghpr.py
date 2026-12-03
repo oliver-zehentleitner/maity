@@ -111,6 +111,11 @@ LIST_DEFAULT = 200
 LIST_MAX = 1000
 LIMIT = re.compile(r"[1-9][0-9]{0,3}")
 HEAD_OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")  # a SHA-1 or a SHA-256 repository's commit
+# A head branch `pr list` prints (`head_branch`), in UTF-8 bytes. git sets no length of its own;
+# a bound well above any real branch (review A3183 of #2364: SELECTOR's 255 could refuse a real
+# one), and a longer name refuses the list.
+HEAD_BRANCH_MAX = 1024
+HEAD_BRANCH_BANNED = frozenset(" ~^:?*[\\")  # check-ref-format's characters (`refs.c`), and space
 # Whole lines a lead's merge or edit body loses: the attribution trailers and the generated-with
 # footer a harness appends. Only a line that is wholly one of these; text inside a line stays.
 FOOTER = (
@@ -814,12 +819,46 @@ def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return obj
 
 
+def head_branch(name: object) -> bool:
+    """Whether `name` is a head branch `pr list` prints (review A3182 of #2364): a name
+    `git check-ref-format --branch` takes, and one token tools/overlap.sh's row check takes
+    (`[^[:space:][:cntrl:]]+`). Not SELECTOR, the grammar for what an agent types: that one
+    refused `release+notes`, which git takes, and passed `version.` and `a..b`, which it does
+    not. git's rules, from `refs.c`: no `..`, no `@{`, none of HEAD_BRANCH_BANNED
+    and no ASCII control character, no empty component (so no leading or trailing `/` and no
+    `//`), no component that starts with `.` or ends in `.lock`, no trailing `.`, and, for a
+    branch, no leading `-`, which `--branch` refuses and which would read as an option where a
+    tool passes the name on a command line. So `@` inside a name (`dependabot/npm_and_yarn/
+    @scope/pkg-1.2.3`), `+` and `=` pass. On top, not `@` alone, which git reads as HEAD
+    (check-ref-format takes it as `refs/heads/@`), at most HEAD_BRANCH_MAX bytes, and every
+    character printable (`str.isprintable`): a
+    non-ASCII letter, mark, digit, symbol or punctuation passes, as git and overlap.sh in a
+    UTF-8 locale take them; a Unicode space, line or paragraph separator, format character
+    (a direction override, a zero-width space), surrogate, private-use or unassigned code point
+    does not, though git takes them: overlap.sh's `[:space:]` counts some of them as space in a
+    UTF-8 locale, and the others print as something other than what they are. Such a name, like
+    any other this refuses, refuses the whole list, never only its row: a list with a row left
+    out would read as all the open pull requests. The forge keeps branches as git refs, so a
+    name git refuses is not a real branch's, and refusing it costs no list of real ones."""
+    if not isinstance(name, str) or not name or name == "@" or not name.isprintable():
+        return False
+    if len(name.encode("utf-8")) > HEAD_BRANCH_MAX or name.startswith("-"):
+        return False
+    if any(c in HEAD_BRANCH_BANNED for c in name) or ".." in name or "@{" in name:
+        return False
+    if name.endswith("."):
+        return False
+    return all(
+        part and not part.startswith(".") and not part.endswith(".lock") for part in name.split("/")
+    )
+
+
 def open_prs(answer: bytes) -> list[dict[str, Any]]:
     """gh's `pr list --json=<LIST_FIELDS>` answer, checked whole: a JSON list of objects with
     exactly LIST_FIELDS, the number a pull request's (NUMBER) and none twice, the head commit
     40 or 64 lowercase hex characters, the fork flag a real bool and the head branch a branch
-    name (SELECTOR: no space, no control character). Refused otherwise (fail closed); the
-    objects come back in gh's order, their fields in LIST_FIELDS'."""
+    name git takes (`head_branch`). Refused otherwise (fail closed); the objects come back in
+    gh's order, their fields in LIST_FIELDS'."""
 
     def refuse(why: str) -> Refused:
         return Refused(f"gh's list of open pull requests {why}; nothing listed")
@@ -842,7 +881,7 @@ def open_prs(answer: bytes) -> list[dict[str, Any]]:
             raise refuse(f"holds a head commit of pull request {number} that is not a full sha")
         if type(fork) is not bool:
             raise refuse(f"holds a fork flag of pull request {number} that is not true or false")
-        if not isinstance(name, str) or not SELECTOR.fullmatch(name):
+        if not head_branch(name):
             raise refuse(f"holds a head branch of pull request {number} that is not a branch name")
         if number in seen:
             raise refuse(f"names pull request {number} twice")
