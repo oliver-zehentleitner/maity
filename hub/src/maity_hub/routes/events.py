@@ -495,8 +495,12 @@ async def read_events(slug: str, request: Request, caller: EventsCaller) -> JSON
                     # gives (§8.3), at the deadline as at the shutdown.
                     return await final_read(since)
                 return answer([], cursor, superseded=False)
-            with contextlib.suppress(TimeoutError):  # the fallback re-read
-                await asyncio.wait_for(waiter.event.wait(), min(remaining, FALLBACK_SECONDS))
+            # The fallback re-read: the slow safety re-check while this process listens for
+            # the notices that wake the wait, else every `FALLBACK_SECONDS` (tsk-pekzwky49pa8).
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(
+                    waiter.event.wait(), min(remaining, wakeups.fallback(FALLBACK_SECONDS))
+                )
     finally:
         closed()
         longpoll.registry.leave(waiter)
@@ -682,13 +686,7 @@ def chat_actor(mine: Any, caller: Caller) -> events.Actor:
     project, who holds none, the human itself (`actor_human_id`, §8.1)."""
     if isinstance(mine, Membership):
         return caller.actor(mine.id)
-    return events.Actor(
-        None,
-        session_id=caller.session_id,
-        credential_id=caller.credential_id,
-        via=caller.via,
-        human_id=caller.human_id,
-    )
+    return caller.nonmember_actor()
 
 
 def post_message(

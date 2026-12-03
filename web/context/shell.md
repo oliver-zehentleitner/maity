@@ -688,7 +688,8 @@ gets it back. The keep-current rules of the views (`keepCurrent`, #2371, #2378) 
 tabs' line too: a line nobody moved shows its current tab again when a counts round draws the
 tabs anew wider (`renderSwitcher` hands the old row's record to the new one) or the line narrows in
 the same form; one the reader scrolled stays where they left it; a focused tab is brought back
-instead.
+instead. `renderSwitcher` sets the new line's fade after that fit, as `renderTabCounts` does: a fit in
+the same form scrolls the line, and the scroll event that would set the fade comes a turn later (A3167).
 
 The Explore tab's × stands inside the tab's pill, at its right edge: `.explore-tab-box` draws the
 pill around the link and the ×, as `.outsider-tab` does around a star, and the link inside draws
@@ -1016,7 +1017,7 @@ without `?v`, so the hub answers the current file with an ETag; and `html` carri
 the frame turns the sheets off, the shell's too where the frame was never entered (a failed page, a session
 found after all). The frame's header and footer
 are elements of their own beside `#header` and `#main`, built from the model as the hub's
-`render.py` builds them; the app's bar is hidden meanwhile and comes back where the read fails.
+`frame.py` builds them; the app's bar is hidden meanwhile and comes back where the read fails.
 The sign-in stands in the frame wherever it is drawn without a session: `/login`, the root after a
 sign-out, an address of the app opened without a session and without a stored public page, and
 the sign-in drawn when a session ends. While no session is known, `render()` keeps a frame that

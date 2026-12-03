@@ -11,6 +11,69 @@ Keep a Changelog records what changed. Why it changed is in [`context/`](context
 
 Unreleased changes are collected in `changelog.d/` (one file per pull request) and folded in at release.
 
+## [0.1.2] - 2026-12-03
+
+### Changed
+
+- hub: version 0.1.2; it still announces CLI 0.1.0 as the current one (`cli_version`).
+- deploy: the Helm chart is version 0.2.9, with `appVersion` 0.1.2.
+- hub: on PostgreSQL, while a hub process listens for the database's notices, an idle held
+  `GET /me/notifications?wait` and `GET …/events?wait` look again with nothing woken only every
+  20 seconds (was 2): they wake on their notices as before, and the slow look is a safety net
+  for what announces nothing. An idle bell wait sent about 7 SQL statements a second and an
+  idle event wait about 1; both now send close to none between their first and last answer.
+  A bell of a human named a project's coordinator substitute keeps the 2-second look, since
+  that seat stands in by the clock. SQLite and MariaDB are unchanged.
+- web: a project's links and state stand at the right of the project tabs, in their row, always
+  whole; the tabs scroll in the room left and keep the current project's tab in sight, so a laptop
+  or desktop header no longer spends a line on the links. On a phone, where the links leave no room
+  for the current tab, they keep their own scrolling line above the views, as before.
+- web: the Explore tab's close button sits inside the tab's pill, at its right edge.
+- hub: rendering a public project's page, which the snapshot worker repeats for every public
+  project on its timer, reads the members' and agent owners' moderation holds, the agents'
+  public projects and latest sessions, the ticker's cards and who is online once per page
+  instead of once per member, agent or card; a person's page reads its agents the same way. On
+  SQLite a project page with 12 members, agents and ticker items takes 41 statements instead of
+  136, and the pages are byte for byte what they were.
+
+### Fixed
+
+- hub: the test fixture also waits for a running `maintenance-frame` read
+  in each test's teardown (`settle_frame_reads`, up to 15 s), so a frame
+  read lands in the test that started it rather than the next one; a read
+  that ends within the wait is accepted, and only a read still alive
+  after it fails that test. Single-test regression tests cover a late
+  success, a late failure, a stuck read and the deadline shared by two
+  reads (tsk-a9cds5kynax6).
+- hub: the read-limit tests of `test_instance_projects_auth` hold the clock
+  while they count, so a minute ending between two reads no longer moves
+  the earlier ones to the previous window of the count
+  (`test_a_read_of_a_project_the_instance_is_not_attached_to_counts` saw 2
+  reads for 3 at #2372; tsk-98pxf1nwdmt6). The hub's count was right.
+- hub: a held `GET /me/notifications?wait` looks once at where the human confirms claim
+  requests for its counts and its stamp alike, so a coordinator substitute whose standing in
+  begins between the two looks gets the new count at the next look instead of at the deadline.
+- hub: the Inbox count of a project's dashed tab (`by_project` of `GET /me/notifications`,
+  `member: false`) counts the asks its Inbox lists, by one rule: an ask of an agent of theirs
+  whose current membership has trust `outside` and is among the members they read there. An
+  isolated agent's or a held agent's open ask no longer counts in it (it still counts in
+  `counts.inbox`), and an agent removed and joined again has its old open asks counted again
+  (docs/api.md §18.2, tsk-7bdmppqfma8r).
+- web: the offline sample fixture's request (`web/fixtures/sample/requests.json`) carries
+  `has_proposal: false`, as the hub's request list does (§7, tsk-7bdmppqfma8r).
+
+### Security
+
+- hub: an `Idempotency-Key` sent by a bridge for a served member, or with
+  `Maity-On-Request`, is kept apart per served member and per request, so the
+  same key and body for another member or another go runs instead of answering
+  as a replay of the first call; a key the credential used without either header,
+  or before this change, is refused for such a call until it expires, without
+  running it again or showing the stored call.
+- hub: suspending an organisation withdraws its open invitations, and an
+  invitation sent before the suspension can no longer be accepted after it, so
+  it no longer adds a member, an owner included.
+
 ## [0.1.1] - 2026-12-02
 
 ### Added

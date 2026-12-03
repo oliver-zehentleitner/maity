@@ -803,9 +803,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       const nav = header.querySelector("nav.switcher");
       const cur = nav.querySelector('[aria-current="page"]');
       const b = cur.getBoundingClientRect();
+      // The fade as drawn, and as the line's scroll now asks for it (updateCue's rule): no scroll event
+      // fires in the shim, so a fade that lags the redraw's own scroll stays wrong (review A3167).
+      const more = nav.scrollWidth - nav.clientWidth;
+      const at = Math.abs(nav.scrollLeft);
+      const cue = ["more-before", "more-after"].filter((c) => nav.classList.contains(c)).join();
+      const cueDue = [more > 1 && at > 1 ? "more-before" : "", more > 1 && at < more - 1 ? "more-after" : ""].filter(Boolean).join();
       return { nav, label: text(cur), box: [b.left, b.right], line: [LEFT, LEFT + room], inSight: b.left >= LEFT - 1 && b.right <= LEFT + room + 1,
         scrollLeft: nav.scrollLeft, all: chipCount("All projects"), stacked: header.querySelector(".switcher-row").classList.contains("stacked"),
-        block: header.querySelector(".project-state").parentNode === header.querySelector(".switcher-row") };
+        block: header.querySelector(".project-state").parentNode === header.querySelector(".switcher-row"), cue, cueDue };
     };
     const seen = {};
     try {
@@ -828,15 +834,39 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       header.querySelector("nav.switcher").scrollLeft = 0;
       await fireMovedCounts(); for (let k = 0; k < 4; k++) await tick();
       seen.byHand = tabsNow();
+      // The fade after such a redraw (review A3167): a line where Maity stands clear of the fade
+      // unscrolled, then All projects' count a digit wider pushes it under the fade; the redraw's fit
+      // scrolls the new line, and its fade must follow in that turn, with no scroll event (the shim
+      // fires none).
+      room = 4000;
+      await go("#/maintainer/maity/board"); for (let k = 0; k < 4; k++) await tick();
+      room = Math.round(tabsNow().box[1] - LEFT) + 32 + 2;
+      await go("#/maintainer/maity/inbox"); for (let k = 0; k < 4; k++) await tick();
+      seen.unscrolled = tabsNow();
+      const read = win.Maity.notify.read;
+      win.Maity.notify.read = () => read().then((answer) => {
+        const st = win.Maity.notify.state;
+        st.counts = Object.assign({}, st.counts, { inbox: ((st.counts || {}).inbox || 0) + 10000 });
+        return answer;
+      });
+      try { await fireIntervals(); } finally { win.Maity.notify.read = read; }
+      for (let k = 0; k < 4; k++) await tick();
+      seen.faded = tabsNow();
     } finally {
       Object.keys(layout).forEach((k) => { if (kept[k]) Object.defineProperty(El.prototype, k, kept[k]); else delete El.prototype[k]; });
       win.Maity.notify.state.counts = countsBefore;
     }
-    const brief = (s) => (s ? { label: s.label, box: s.box, line: s.line, inSight: s.inSight, scrollLeft: s.scrollLeft, all: s.all, stacked: s.stacked, block: s.block } : null);
+    const brief = (s) => (s ? { label: s.label, box: s.box, line: s.line, inSight: s.inSight, scrollLeft: s.scrollLeft, all: s.all, stacked: s.stacked, block: s.block, cue: s.cue, cueDue: s.cueDue } : null);
     expect(seen.drawn && seen.drawn.label.includes("Maity") && seen.drawn.inSight && seen.drawn.scrollLeft > 0 && !seen.drawn.stacked && seen.drawn.block
       && seen.counted.nav !== seen.drawn.nav && seen.counted.all.length > seen.drawn.all.length && seen.counted.inSight
       && seen.counted.scrollLeft === seen.drawn.scrollLeft + 40 * (seen.counted.all.length - seen.drawn.all.length),
       "header: the current project tab stays in sight when a counts round draws the tabs anew wider before it " + JSON.stringify({ drawn: brief(seen.drawn), counted: brief(seen.counted) }));
+    // The redraw's fit scrolled the new line in the same form; its fade follows in that turn, not on a
+    // scroll event a turn later (renderSwitcher, review A3167).
+    expect(seen.unscrolled && seen.unscrolled.scrollLeft === 0 && seen.unscrolled.inSight && !seen.unscrolled.cue.includes("more-before")
+      && seen.faded && seen.faded.nav !== seen.unscrolled.nav && seen.faded.all.length > seen.unscrolled.all.length
+      && seen.faded.scrollLeft > 0 && seen.faded.inSight && seen.faded.cue === seen.faded.cueDue && seen.faded.cue.includes("more-before"),
+      "header: the tabs' fade follows the scroll a counts redraw's fit gave the line, in the same turn " + JSON.stringify({ unscrolled: brief(seen.unscrolled), faded: brief(seen.faded) }));
     expect(seen.narrower && seen.narrower.inSight && !seen.narrower.stacked && seen.byHand && seen.byHand.scrollLeft === 0 && seen.byHand.all.length >= seen.counted.all.length,
       "header: the tabs' line narrowed in the same form shows the current tab again; a line scrolled by hand stays put through a counts round " + JSON.stringify({ narrower: brief(seen.narrower), byHand: brief(seen.byHand) }));
   }

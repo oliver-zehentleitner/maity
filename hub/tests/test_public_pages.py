@@ -15,6 +15,7 @@ from maity_hub import clock, landing_files, middleware, public_pages, render
 from maity_hub import shell as shell_module
 from maity_hub import tables as t
 from maity_hub.config import ConfigError, Settings
+from maity_hub.markdown import markdown
 from tests import flow
 from tests.conftest import ClientFactory
 from tests.test_pages import hero, publish
@@ -345,12 +346,10 @@ def test_only_get_and_head_reach_a_page(make_client: ClientFactory, migrated: En
 
 
 def test_the_links_of_a_page_are_nofollow_ugc() -> None:
-    html = render.markdown(
-        "see [the docs](https://example.com/docs) and https://example.org/x", ugc=True
-    )
+    html = markdown("see [the docs](https://example.com/docs) and https://example.org/x", ugc=True)
     assert html.count('rel="nofollow ugc"') == 2
     assert 'rel="noopener"' not in html
-    assert 'rel="noopener"' in render.markdown("[a](https://example.com/a)")
+    assert 'rel="noopener"' in markdown("[a](https://example.com/a)")
 
 
 def test_the_switches_are_read_from_the_environment() -> None:

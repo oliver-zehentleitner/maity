@@ -33,6 +33,7 @@ from maity_hub import tables as t
 from maity_hub.chunks import chunks
 from maity_hub.config import Settings
 from maity_hub.errors import invalid
+from maity_hub.frame import FrameInputs
 
 KIND = "project"
 VIEWS = "project_views"  # the kind of its Board, Team, Organisation and Why pages
@@ -253,10 +254,17 @@ def team_details(
         roles[human_id or agent_id] = role
         if role in ROLES and base != role:
             custom.add(human_id or agent_id)
-    harnesses: dict[str, str | None] = {}
-    for a in agents:
-        found = public_agents.memberships(conn, a.principal)
-        harnesses[a.principal] = public_agents.latest_session(conn, found)[1] if found else None
+    # Each agent's own page's harness, for all of them at once: their public projects in one
+    # read and their latest sessions in one more, not six statements per agent on every
+    # snapshot (tsk-8bckx5n50193).
+    pages = public_agents.memberships_of(conn, [a.principal for a in agents])
+    latest = public_agents.latest_sessions(
+        conn, [membership_id for found in pages.values() for _, membership_id in found]
+    )
+    harnesses: dict[str, str | None] = {
+        a.principal: latest.get(a.principal, (None, None))[1] if pages.get(a.principal) else None
+        for a in agents
+    }
     return roles, harnesses, custom
 
 
@@ -584,7 +592,7 @@ def explore_html(
     conn: Connection,
     hub: Settings,
     *,
-    inputs: render.FrameInputs,
+    inputs: FrameInputs,
     lang: str | None,
     accept_language: str | None,
 ) -> str:

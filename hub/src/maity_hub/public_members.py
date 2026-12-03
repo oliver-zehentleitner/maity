@@ -14,7 +14,7 @@ from typing import Any
 
 from sqlalchemy import ColumnElement, Connection, and_, exists, select
 
-from maity_hub import moderation, public_people
+from maity_hub import public_people
 from maity_hub import tables as t
 from maity_hub.scopes import ROLES
 
@@ -33,6 +33,8 @@ class Person:
         profile_on: bool = True,
     ) -> None:
         self.address = address  # the member's own page: a person's, or the agent's under its owner
+        # The membership row `members` read: who is online is judged on it, not read again.
+        self.row = row
         self.id = row.id
         self.role = row.role
         # A project's own role that kept the name of a built-in role (§2.3 "Marketing"): the one
@@ -105,12 +107,17 @@ def members(
             select(t.human).where(t.human.c.id.in_({a.owner_id for a in agents.values()}))
         )
     }
+    # Whether each person, agent and agent's owner is served, in one read of the holds on all
+    # their profiles (`public_people.served` for each, as it was, read once per member and
+    # owner on every snapshot; tsk-8bckx5n50193).
     # Restated in SQL by `agent_shown`: a change here is a change there.
-    held = moderation.holds_of(conn, "profile", [r.agent_id for r in rows if r.agent_id])
+    standing = [h for h in (*humans.values(), *owners.values()) if public_people.in_standing(h)]
+    held = public_people.held_profiles(conn, [*agents, *(h.id for h in standing)])
+    served = {h.id for h in standing if h.id not in held}
     for row in rows:
         if row.human_id:
             human = humans[row.human_id]
-            ok = public_people.served(conn, human)
+            ok = human.id in served
             found[row.id] = Person(
                 row,
                 human.handle if ok else None,
@@ -122,7 +129,7 @@ def members(
             )
         else:
             agent = agents[row.agent_id]
-            ok = agent.id not in held and public_people.served(conn, owners[agent.owner_id])
+            ok = agent.id not in held and agent.owner_id in served
             owner = owners[agent.owner_id]
             found[row.id] = Person(
                 row,

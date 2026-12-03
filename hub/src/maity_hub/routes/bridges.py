@@ -17,7 +17,7 @@ from maity_hub.access import Membership, member_row, membership
 from maity_hub.cross_owner import owner_of
 from maity_hub.deps import AnyCaller, engine_of
 from maity_hub.errors import ApiError, forbidden, humans_only, not_found
-from maity_hub.events import Actor, lock_project
+from maity_hub.events import lock_project
 from maity_hub.models import Strict
 from maity_hub.namespace import ProjectRoute
 from maity_hub.tables import BRIDGE_PURPOSE
@@ -150,7 +150,7 @@ def disconnect(
             # The bridge's owner may be no member and still ends its agent's connection,
             # seeing that one connection and nothing else of the project (§2.3, §1.3).
             row = _for_outside_owner(conn, caller, slug, member_id, bridge_id)
-            ended = bridges.end(conn, row, _outside_actor(caller), by=caller.principal_id)
+            ended = bridges.end(conn, row, caller.nonmember_actor(), by=caller.principal_id)
             return idempotency.Outcome(200, "bridge", row.id, bridges.view(conn, ended))
         project = lock_project(conn, mine.project.id)
         served = member_row(conn, project.id, member_id)
@@ -189,11 +189,6 @@ def _for_outside_owner(
     if owner_of(conn, bridge) != caller.human_id:
         raise not_found()
     return row
-
-
-def _outside_actor(caller: Any) -> Actor:
-    """A human who is no member as the actor (§8.1)."""
-    return Actor(membership_id=None, human_id=caller.human_id, via=caller.via)
 
 
 def _load(conn: Connection, bridge_id: str) -> dict[str, Any]:

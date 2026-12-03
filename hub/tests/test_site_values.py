@@ -14,7 +14,7 @@ from sqlalchemy import Engine
 
 from maity_hub import catalog
 from maity_hub.landing import LANGUAGES
-from maity_hub.render import choose_language
+from maity_hub.visitor_language import choose_language
 from tests import flow
 from tests.conftest import ClientFactory
 from tests.test_pages import ADMIN, hero
