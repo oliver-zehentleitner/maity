@@ -18,7 +18,7 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from sqlalchemy import Engine, event, select, update
+from sqlalchemy import Engine, event, func, select, update
 
 from maity_hub import clock, events, wakeups
 from maity_hub import tables as t
@@ -186,10 +186,24 @@ def test_a_read_mark_between_the_opening_answer_and_the_hold_answers_at_once(
     wait still answers at once, not at the safety re-check or its deadline: its first pause
     ends at once and looks from the opening stamp (main CI on caf79e0c, tsk-pekzwky49pa8).
 
-    The gap is held open until the listener has delivered the mark's ring: a ring delivered
-    only after the registration would wake the wait by itself and pass without the fix. On
-    PostgreSQL only: elsewhere the held bell polls, and `held_projects`, read in exactly that
-    gap, is not called."""
+    The test plays the notice delivered before the registration, as a fixed schedule. From the
+    gap on until the held call has answered, every dispatch of the human's bell ring is
+    swallowed: delivered while no waiter is registered, it reaches nobody, which is what such
+    a delivery amounts to. Ordering alone was not enough (review on PR 2392): a dispatch seen
+    before the registration still looks up its callbacks afterwards and, landing after it,
+    woke the wait by itself without the fix.
+
+    The ring's payload is only the human's digest, so a setup notice of that digest still
+    queued cannot be told from the mark's own. The test therefore brackets the mark with two
+    flush notices of its own on the same channel: PostgreSQL delivers the notices of
+    different transactions in the order they committed, and the one listener connection
+    dispatches them in that order. When the first flush arrives, every setup notice has been
+    dispatched; when the second arrives, the mark's own ring, committed between the two, has
+    been, so a ring of the human counted between them is the mark's. Only then may the wait
+    register. A quiet period instead would only make a late setup notice unlikely.
+
+    On PostgreSQL only: elsewhere the held bell polls, and `held_projects`, read in exactly
+    that gap, is not called."""
     if not _shared(owner):
         pytest.skip("the ring and its registration are PostgreSQL's")
     from maity_hub.routes import notifications as route
@@ -204,34 +218,52 @@ def test_a_read_mark_between_the_opening_answer_and_the_hold_answers_at_once(
     seen = head["next_after"]
     assert head["counts"]["chat"] == 1
     digest = wakeups._digest("bell", owner.id)
-    armed, delivered = threading.Event(), threading.Event()
-    unheard: list[bool] = []  # per delivery of the human's ring: whether no waiter was there
+    swallowing = threading.Event()
+    rings: list[str] = []  # the human's rings and the flushes, in dispatch order
+    flushed: dict[str, threading.Event] = {}
     real_rung = wakeups.rung
 
-    def watched(payload: str) -> None:
-        if payload == digest and armed.is_set():  # a ring from the mark on, not from the setup
-            unheard.append(not _registered(digest))
-            delivered.set()
+    def delivered_before_the_hold(payload: str) -> None:
+        if payload in flushed:
+            rings.append(payload)
+            flushed[payload].set()
+            return
+        if payload == digest and swallowing.is_set():  # from the gap until the answer
+            rings.append(payload)
+            return  # delivered while no waiter was registered: it reaches nobody
         real_rung(payload)
 
-    monkeypatch.setattr(wakeups, "rung", watched)
+    def flush(name: str) -> None:
+        """A notice of the test's own on the bell channel, committed now; returns once the
+        listener dispatched it, so every notice committed before it has been dispatched."""
+        flushed[name] = threading.Event()
+        engine: Engine = owner.client.app.state.engine  # type: ignore[attr-defined]
+        with engine.begin() as conn:
+            conn.execute(select(func.pg_notify(wakeups.RINGS["bell"], name)))
+        assert flushed[name].wait(10), f"the flush {name} was never dispatched"
+
+    monkeypatch.setattr(wakeups, "rung", delivered_before_the_hold)
     marked: list[float] = []
     real = route.held_projects
 
     def marking_in_the_gap(engine: Engine, human_id: str) -> Any:
         if not marked:  # the held call's own read, after its opening snapshot
-            armed.set()
+            swallowing.set()
+            flush("test-flush-before-the-mark")  # every setup notice is dispatched
             assert owner.post("/me/notifications/read", {"up_to": seen}).status_code == 200
-            # The registration comes only after the listener has delivered the ring.
-            assert delivered.wait(10), "the mark's ring was never delivered"
+            flush("test-flush-after-the-mark")  # the mark's own ring is dispatched
+            between = rings[rings.index("test-flush-before-the-mark") + 1 : -1]
+            assert digest in between, rings  # the mark's ring arrived before the registration
             marked.append(time.monotonic())
         return real(engine, human_id)
 
     monkeypatch.setattr(route, "held_projects", marking_in_the_gap)
-    answer = bell(owner, after=bell(owner, limit=0)["next_after"], wait=8)
-    answered = time.monotonic()
+    try:
+        answer = bell(owner, after=bell(owner, limit=0)["next_after"], wait=8)
+        answered = time.monotonic()
+    finally:
+        swallowing.clear()
     assert marked, "the held call read no projects"
-    assert unheard[:1] == [True], unheard  # delivered while no waiter was registered
     assert answer["items"] == [] and answer["counts"]["chat"] == 0, answer
     # Without the look after the hold the lost ring wakes nothing: the 20 s safety re-check
     # (the listener listens), cut at the 8 s deadline.
