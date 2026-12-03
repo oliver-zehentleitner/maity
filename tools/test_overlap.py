@@ -10,8 +10,6 @@ import shutil
 import subprocess
 import tempfile
 import textwrap
-import threading
-import time
 import unittest
 from pathlib import Path
 
@@ -765,6 +763,7 @@ class OverlapTest(unittest.TestCase):
                   "isCrossRepository": False}]
             ),
             "crlf": f"{line}\r\n",
+            "control byte in the branch": f"7 {seven['head']} false pr\x01-7\n",
             "short head": f"7 {str(seven['head'])[:39]} false pr-7\n",
             "twice": f"{line}\n{line}\n",
         }
@@ -839,56 +838,60 @@ class OverlapTest(unittest.TestCase):
                 self.assertEqual(got.returncode, 2, got.stdout)
                 self.assertIn("usage: tools/overlap.sh [--prs-file <file>] [<branch>]", got.stderr)
 
-    def test_the_saved_list_is_opened_and_read_once_and_that_read_is_parsed(self) -> None:
-        """Review of #2389 at 942d927c: the NUL check and the parse opened the file twice, so a
-        file replaced in between was parsed unchecked. A FIFO hands out one answer per open:
-        the first open gets #9 alone (clean, exit 0), a second open would get #7 (a conflict,
-        exit 1). The check must end with the first answer: one open, and the bytes checked are
-        the bytes parsed."""
+    def stub_cat(self, body: str) -> None:
+        """A `cat` first on the PATH for the script (by name, as it calls it), running `body`
+        with $REAL the real cat and $SRC the file asked for; nothing else the script runs uses
+        cat."""
+        real = shutil.which("cat")
+        stub = self.bin / "cat"
+        stub.write_text(f'#!/usr/bin/env bash\nREAL={real}\nSRC="${{@: -1}}"\n{body}\n')
+        stub.chmod(0o755)
+
+    def run_with_private_tmp(self, args: tuple[str, ...]):
+        """The check with a TMPDIR of its own, so a snapshot left behind would show."""
+        private = self.tmp / "private-tmp"
+        private.mkdir(exist_ok=True)
+        got = self.run_check([], "en", extra={"TMPDIR": str(private)}, args=args)
+        self.assertEqual(list(private.iterdir()), [], "the snapshot is removed on exit")
+        return got
+
+    def test_a_read_error_after_a_valid_first_part_stops_the_check(self) -> None:
+        """Closing review of #2389 at f83555ee: bash's `read` reports a read error like the end
+        of the file, so a valid first row with the rest unread passed (#9 clean, exit 0) while #7,
+        unread, conflicts. `cat` reports it: exit 2, nothing on stdout."""
         prs = self.scenario()
         seven, nine = prs[0], prs[2]
-        fifo = self.tmp / "list.fifo"
-        os.mkfifo(fifo)
-        answers = [
-            f"9 {nine['head']} false pr-9\n".encode(),
-            f"7 {seven['head']} false pr-7\n".encode(),
-        ]
-        served = []
+        listing = self.list_file([nine, seven])
+        first_row = Path(listing).read_text().splitlines()[0]
+        self.stub_cat(f"printf '%s\\n' '{first_row}'\necho 'cat: read error' >&2\nexit 1")
+        got = self.run_with_private_tmp(("--prs-file", listing))
+        self.assertEqual(got.returncode, 2, got.stdout)
+        self.assertIn(f"reading the list of open pull requests {listing} failed", got.stderr)
+        self.assertEqual(got.stdout, "")
 
-        def reader_open() -> bool:
-            """Whether a reader holds the FIFO open (a writer's non-blocking open succeeds)."""
-            try:
-                os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
-            except OSError:
-                return False
-            return True
-
-        def serve() -> None:
-            for answer in answers:
-                try:
-                    # Blocks until the FIFO is opened for reading.
-                    with open(fifo, "wb") as pipe:
-                        served.append(answer)
-                        pipe.write(answer)
-                except OSError:
-                    return
-                # The next answer only for a new open: wait until this reader has closed, or
-                # the next answer would join this one's stream.
-                while reader_open():
-                    time.sleep(0.01)
-
-        writer = threading.Thread(target=serve, daemon=True)
-        writer.start()
-        try:
-            got = self.run_check([], "en", args=("--prs-file", str(fifo)))
-        finally:
-            # Release a writer still waiting for a second open: open the FIFO and drain it.
-            reader = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
-            writer.join(5)
-            os.close(reader)
+    def test_the_check_parses_its_snapshot_never_the_file_again(self) -> None:
+        """The list is copied once and only the copy is read: a `cat` that copies #9 (clean) and
+        then replaces the file with #7 (a conflict) still gives #9's answer, exit 0."""
+        prs = self.scenario()
+        seven, nine = prs[0], prs[2]
+        listing = self.list_file([nine])
+        replaced = f"7 {seven['head']} false pr-7\n"
+        self.stub_cat(f'"$REAL" -- "$SRC" || exit\nprintf \'%s\' \'{replaced}\' >"$SRC"')
+        got = self.run_with_private_tmp(("--prs-file", listing))
+        self.assertEqual(Path(listing).read_text(), replaced, "the stub replaced the file")
         self.assertEqual(got.returncode, 0, got.stderr)
         self.assertEqual(got.stdout.splitlines(), ["#9 [a.txt]: clean"])
-        self.assertEqual(served[:1], answers[:1])
+
+    def test_a_pipe_as_the_saved_list_stops_the_check_unread(self) -> None:
+        """A FIFO (or a device) could block the read forever or answer each open differently:
+        only a regular file is read. Exit 2 without opening it (no writer is ever attached)."""
+        self.scenario()
+        fifo = self.tmp / "list.fifo"
+        os.mkfifo(fifo)
+        got = self.run_check([], "en", args=("--prs-file", str(fifo)))
+        self.assertEqual(got.returncode, 2, got.stdout)
+        self.assertIn(f"cannot read the list of open pull requests {fifo}", got.stderr)
+        self.assertEqual(got.stdout, "")
 
     def test_a_saved_list_reads_the_same_with_or_without_its_last_newline(self) -> None:
         """The whole file in one read keeps its newlines: a last line without one, or blank lines

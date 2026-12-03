@@ -164,15 +164,16 @@ fi
 
 # Every line of `prs` (one a pull request: number, head, fork flag, branch) as the list writes
 # it, checked in bash: an answer of another shape (an error object instead of a list, a field
-# GitHub renamed, a file of something else, a carriage return a line) would otherwise read as
-# fewer pull requests. Sets `pr_count`.
+# GitHub renamed, a file of something else, a carriage return or another control character a
+# line, which no git branch name holds) would otherwise read as fewer pull requests. Sets
+# `pr_count`.
 check_prs() {
   local line
   local -A seen=()
   pr_count=0
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    [[ $line =~ ^[0-9]+\ ([0-9a-f]{40}|[0-9a-f]{64})\ (true|false)\ [^[:space:]]+$ ]] \
+    [[ $line =~ ^[0-9]+\ ([0-9a-f]{40}|[0-9a-f]{64})\ (true|false)\ [^[:space:][:cntrl:]]+$ ]] \
       || die "unexpected line in the list of open pull requests: $line"
     # A pull request on two pages: one opened while the pages were read moved the others along.
     [ -z "${seen[${line%% *}]+x}" ] \
@@ -182,6 +183,16 @@ check_prs() {
   done <<<"$prs"
 }
 
+# On exit, whatever stopped the run: the private copy of a saved list and the refs this run
+# fetched into. One trap for both, set before either exists.
+snap=""
+tmp=""
+cleanup() {
+  [ -z "$snap" ] || rm -f -- "$snap"
+  [ -z "$tmp" ] || git for-each-ref --format="%(refname)" "$tmp" | xargs -r -n1 git update-ref -d
+}
+trap cleanup EXIT
+
 if [ -n "$prs_file" ]; then
   # What `maity gh pr list` printed: every open pull request of the repository the runner pinned
   # for this clone, in one answer or none, so the file is read once. That it is origin's is
@@ -189,24 +200,29 @@ if [ -n "$prs_file" ]; then
   # `maity gh pr list` prints nothing when it fails, so an empty file cannot tell "none open"
   # from "not listed", and "no open pull request" would end in 0.
   listed_by="the list in $prs_file"
-  # A directory opens, and reading it fails like an empty file; anything else readable is read
-  # (a pipe too: it is opened and read exactly once).
-  [ ! -d "$prs_file" ] && [ -r "$prs_file" ] || die "cannot read the list of open pull requests $prs_file"
-  # One open, one read: the bytes checked for a NUL are the bytes parsed, never a second read of a
-  # file that may have been replaced in between (review of #2389). `read -d ''` stops at a NUL
-  # (status 0: a NUL, which `$(<file)` would drop with a warning, so `fal\0se` read as `false`)
-  # or at the end (status 1, `prs` holding every byte, newlines included). Returning 0 and 3 for
-  # those leaves status 1 to the redirection alone: the file did not open. bash reports a read
-  # error as the end, with its own "read error" on stderr; what was read is then checked as usual.
+  # A regular file only: a pipe or a device could block the read forever, or answer each open
+  # differently. Anything else stops the check.
+  [ -f "$prs_file" ] && [ -r "$prs_file" ] || die "cannot read the list of open pull requests $prs_file"
+  # One snapshot: `cat` copies the file once into a private file of this run, and its exit status
+  # reports a read error (exit 2), which bash's own `read` reports like the end of the file, so a
+  # valid first part of a list could pass with the rest unread. Everything after reads the
+  # snapshot alone, never the file again: a file replaced in the meantime changes nothing (reviews
+  # of #2389). The snapshot is removed on exit with the run's refs (`cleanup`).
+  snap=$(mktemp) || die "cannot make a private copy of $prs_file"
+  cat -- "$prs_file" >"$snap" || die "reading the list of open pull requests $prs_file failed"
+  # The snapshot in one read: `read -d ''` stops at a NUL (status 0; `$(<file)` would drop it with
+  # a warning, so `fal\0se` read as `false`) or at the end (status 1, `prs` holding every byte,
+  # newlines included). Returning 0 and 3 for those leaves status 1 to the redirection alone: the
+  # snapshot did not open. The snapshot is this run's own file, just written in full.
   load_list() {
     IFS= read -r -d '' prs && return 3
     return 0
   }
-  load_list <"$prs_file"
+  load_list <"$snap"
   case $? in
     0) ;;
     3) die "$prs_file holds a NUL byte; it is not a list \`maity gh pr list\` printed" ;;
-    *) die "cannot read the list of open pull requests $prs_file" ;;
+    *) die "cannot read the private copy of $prs_file" ;;
   esac
   [ -n "${prs//[[:space:]]/}" ] \
     || die "$prs_file lists no pull request; \`maity gh pr list\` prints nothing both when it fails and when no pull request is open, so an empty list stops the check; if none is open, there is nothing to check against"
@@ -251,7 +267,6 @@ fi
 # Every listed pull request's head in one fetch, under refs of this run only, the branch's own
 # included: a row is left out only after its head is verified (below).
 tmp="refs/maity-overlap/$$"
-trap 'git for-each-ref --format="%(refname)" "$tmp" | xargs -r -n1 git update-ref -d' EXIT
 all=()
 specs=()
 declare -A listed=() own_row=()
