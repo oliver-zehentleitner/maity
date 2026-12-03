@@ -183,6 +183,12 @@ class Report:
         lock rows are not in it: they are taken under both keys while both are set."""
         return sum(c.old for c in self.sealed.values()) + self.deleted["known sources"].old
 
+    @property
+    def unopenable(self) -> int:
+        """Sealed values the scan after a run opened with neither key: written meanwhile by a
+        pod on another key. Not in `left`, and never an all-clear."""
+        return sum(c.neither for c in self.sealed.values())
+
 
 def _state(new: bytes, old: bytes | None, field_name: str, sealed: bytes) -> tuple[str, bytes]:
     for state, key in ((NEW, new), (OLD, old)):
@@ -274,11 +280,11 @@ def _locks(engine: Engine, new: bytes, old: bytes | None, dry_run: bool) -> dict
         if dry_run:
             count.done = len(gone)
         else:
-            for start in range(0, len(gone), BATCH):
+            # One row per transaction: a request locks an address's rows and then the budget's,
+            # so a delete holding two lock rows at once could close a cycle with it.
+            for digest in gone:
                 with engine.begin() as conn:
-                    result = conn.execute(
-                        delete(table).where(table.c.digest.in_(gone[start : start + BATCH]))
-                    )
+                    result = conn.execute(delete(table).where(table.c.digest == digest))
                     count.done += result.rowcount
         counted[name] = count
     return counted
@@ -377,6 +383,12 @@ def lines(report: Report, dry_run: bool) -> list[str]:
         out.append(
             f"recovery codes on another key: {report.recovery_humans} human(s); their codes stop "
             "working when MAITY_SECRET_KEY_OLD is removed, so they make new ones first"
+        )
+    if report.unopenable:
+        bad = ", ".join(f"{name} {c.neither}" for name, c in report.sealed.items() if c.neither)
+        out.append(
+            f"found after resealing, opening with neither key: {bad}; written meanwhile by a "
+            "pod on another key. Check every pod's keys and keep MAITY_SECRET_KEY_OLD"
         )
     out.append(f"left with old key {report.left}")
     if dry_run:

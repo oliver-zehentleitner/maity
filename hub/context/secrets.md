@@ -24,7 +24,10 @@ stored SMTP password. A value the new key opens is skipped, so a second run rese
 
 - **Wrong old key:** before writing, the command opens every sealed value. One that opens
   with neither key refuses the run with nothing written, naming the kind and the count. That
-  also catches an altered row: the operator looks at it instead of the run skipping it.
+  also catches an altered row: the operator looks at it instead of the run skipping it. A
+  value that opens with neither key in the scan after the run (a pod on a third key wrote
+  meanwhile) is named in the output and exits 1; it is not in `left with old key`, so that
+  line alone is never the all-clear.
 - **What cannot be resealed:** a recovery code's HMAC and a known source's fingerprint, since
   neither input is stored. Recovery codes are counted per human and never changed; such a
   code works under either key during the rotation and then gets the answer of any wrong code.
@@ -85,8 +88,10 @@ before the column holds None, which stands for the key in force when it was writ
 key at the first rotation. `rekey` counts the humans with unused recovery codes whose
 `key_id` is not the new key's, and deletes such fingerprints. The label only sorts rows: a
 code or fingerprint is accepted by digest equality, a sealed value by decryption. A label is
-48 bits, so two keys may share one; `rekey` then refuses before it reads or writes anything,
-since old rows would pass as new.
+48 bits, so two keys may share one; then the hub does not start with the pair, and `rekey`
+refuses before it reads or writes anything, since old rows would pass as new. The start
+refuses too, not only `rekey`: pods on such a pair would stamp one label under both keys,
+and no later run, forward or back, could sort those rows (review A3157).
 
 **Reason:** an HMAC does not reveal its key. Without a marker the command could neither give
 the count the lead asked for nor delete only the old fingerprints: it would reset all of
@@ -100,26 +105,31 @@ them, and a second run would reset the new ones too.
 - Backfilling the column: the key in force is not known to a migration, and None already
   says "from before".
 
-## During a rotation an address lock takes both rows, the old-key row first
+## During a rotation an address lock takes both rows, in the digests' sorted order
 
 **Id:** bab6d77c-9887-4a7c-984c-1e892a232c5a
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the card tsk-xa7wf47nw7r6; the lead's agreement (seq 258865) on deleting the old-key lock rows, taking both rows old first, and testing two pods on different key sets on one pending registration
+**Source:** the card tsk-xa7wf47nw7r6; the lead's agreement (seq 258865) on deleting the old-key lock rows, taking both rows, and testing two pods on different key sets on one pending registration; the sorted order and the cleanup's one row per transaction: review A3157 of PR #2381 (it found that old first deadlocks during an aborted rotation)
 **See:** notifications.md#a-lock-row-holds-the-addresss-hmac-never-the-address — 25f27b8d-6405-400f-b2f0-c561a4dce360 — as of 2026-12-02
 **Revisit when:** the lock rows come to hold data, or a pod can hold more than two keys
 
 A lock row's digest depends on the key (notifications.md 25f27b8d), so while pods with the
 old key alone and pods with both keys serve side by side, one address has two rows and the
 two kinds of pod would not serialise; pending-registration changes (§2.7.1) have no unique
-constraint behind them. While both keys are set, `addresses.lock_keys` returns the old-key
-row, then the new one, and `lock` and `lock_address` take both in that order. An old pod
-takes only the first, so the order cannot deadlock. `forget_locks` deletes both rows of an
+constraint behind them. While both keys are set, `addresses.lock_keys` returns both rows
+in the digests' sorted order, and `lock` and `lock_address` take them in that order. A pod
+with one key takes one row and holds nothing while it waits, so it closes no cycle; pods
+with both keys take the pair in one order whichever key they call old, so an aborted
+rotation (the keys swapped, `rekey` run back) does not deadlock the pods of its rollout
+against those still on the forward settings. `forget_locks` deletes both rows of an
 address. `rekey` deletes every lock row that is not the new key's row of an address the
-database holds, which the rows allow, since they only serialise and are made again at
-their next use; the run after the old key is removed deletes the rows taken under it during
-the rotation. The lock rows do not count in `left with old key`: pods take them under both
+database holds, one row per transaction: a request locks an address's rows and then the
+registration budget's, so a delete holding two rows at once could close a cycle with it.
+The rows allow the deletion, since they only serialise and are made again at their next
+use; the run after the old key is removed deletes the rows taken under it during the
+rotation. The lock rows do not count in `left with old key`: pods take them under both
 keys until the old key goes.
 
 **Reason:** a rotation must not open a window in which two registrations of one address both
@@ -133,6 +143,10 @@ about a guessed address.
   addresses no longer stored cannot be recomputed anyway.
 - Counting lock rows in `left with old key`: during the rotation pods take them again by
   design, so the number would not reach zero before the old key goes.
+- The old-key row first: one order while the keys keep their roles, but an aborted rotation
+  swaps them, and pods on the two settings would take the pair in opposite orders.
+- Deleting the lock rows in batches, as the sealed values are resealed: a batch holds several
+  rows at once, against requests that take two.
 
 ## The rotation's rollout has a short gap on several replicas; the docs advise one replica for it
 

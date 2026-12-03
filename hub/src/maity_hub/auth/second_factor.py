@@ -884,7 +884,9 @@ def confirm(conn: Connection, hub: Settings, caller: Caller, code: str) -> dict[
         update(t.second_factor)
         .where(t.second_factor.c.human_id == human_id)
         .values(
-            secret=factor.pending_secret,
+            # Sealed again, not copied: a pending secret from before a rotation is under the
+            # old key, and every write uses the new one (hub/context/secrets.md).
+            secret=secretbox.seal(key, SECRET_FIELD, secret),
             enrolled_at=now,
             last_step=step,
             last_used_at=now,

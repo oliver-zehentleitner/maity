@@ -94,12 +94,14 @@ def _old_lock_key(secret_key: bytes | None, value: str) -> str | None:
 
 def lock_keys(conn: Any, secret_key: bytes | None, value: str) -> list[str]:
     """The rows a lock of `value` takes, in the order it takes them. During a rotation pods
-    with the old key alone and pods with both serve side by side; one that knows both takes
-    the old-key row first, then the new one, so it serialises with either kind, and the one
-    order deadlocks no one (hub/context/secrets.md). `maity-hub rekey` deletes the old rows."""
-    keys = [lock_key(conn, secret_key, value)]
+    with one key and pods with both serve side by side; one that knows both takes both rows,
+    so it serialises with either kind. It takes them in the digests' sorted order, not old
+    first: an aborted rotation swaps which key is old, and pods on the two settings must still
+    take the pair in one order, or they deadlock (hub/context/secrets.md). `maity-hub rekey`
+    deletes the rows of a key that is gone."""
+    new = lock_key(conn, secret_key, value)
     old = _old_lock_key(secret_key, value)
-    return keys if old is None else [old, *keys]
+    return [new] if old is None else sorted((old, new))
 
 
 def forget_locks(conn: Any, secret_key: bytes | None, values: set[str]) -> None:
@@ -131,7 +133,7 @@ def forget_locks(conn: Any, secret_key: bytes | None, values: set[str]) -> None:
 def lock(conn: Any, secret_key: bytes | None, value: str) -> None:
     """The per-address lock that verifying, changing and registering an address take
     (§18.4, §2.7.1): the address's row in `address_lock`, made if absent, then locked
-    until commit. During a key rotation two rows, the old-key one first (`lock_keys`)."""
+    until commit. During a key rotation two rows, in the digests' sorted order (`lock_keys`)."""
     for key in lock_keys(conn, secret_key, value):
         take_lock(conn, t.address_lock, key)
 

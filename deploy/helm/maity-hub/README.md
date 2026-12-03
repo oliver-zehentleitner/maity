@@ -490,7 +490,9 @@ stored value: the hub and the command name each key by its key id, 12 hex charac
    with neither key: …` means nothing was written: the old Secret is not the key those values
    were sealed with, or a stored row was altered. Check `secretKey.old` before anything else.
 4. **Check.** The last line is `left with old key 0`. Another number means a pod without the
-   new key wrote meanwhile: run the command again. A line `recovery codes on another key: N
+   new key wrote meanwhile: run the command again. A line `found after resealing, opening with
+   neither key: …` (exit 1) means a pod with neither of the two keys wrote meanwhile: check
+   every pod's keys and keep the old one set. A line `recovery codes on another key: N
    human(s)` names how many humans hold recovery codes the next step ends. The hub never stored
    those codes, so nothing can reseal them. Ask those humans to make new ones (account
    settings, second factor) before you go on. After step 5 an old code gets the answer of

@@ -552,6 +552,12 @@ def parse_secret_key_old(env: dict[str, str]) -> bytes | None:
         raise ConfigError("MAITY_SECRET_KEY_OLD needs MAITY_SECRET_KEY, the key to rotate to")
     if new == old:
         raise ConfigError("MAITY_SECRET_KEY_OLD is the same key as MAITY_SECRET_KEY")
+    if secretbox.key_id(new) == secretbox.key_id(old):
+        # Recovery codes and fingerprints are told apart by key id alone: pods that stamped a
+        # shared id under both keys would leave rows no rekey run can sort (`rekey.run`).
+        raise ConfigError(
+            "MAITY_SECRET_KEY_OLD and MAITY_SECRET_KEY have the same key id: make another new key"
+        )
     return old
 
 

@@ -39,6 +39,7 @@ from maity_hub import (
     paths,
     process_guard,
     public_pages,
+    secretbox,
     serving,
     write_guard,
 )
@@ -160,6 +161,10 @@ def main(argv: list[str] | None = None) -> int:
         settings = Settings.from_env()
     except ConfigError as error:
         return _fail(str(error), EXIT_CONFIG)
+    # Every command reads with the key a rotation replaces, as an app does (`create_app`): the
+    # parent of several workers checks the stored secrets before any app exists, and `owner`,
+    # `migrate` and `seal-verifiers` read or lock without one (hub/context/secrets.md).
+    secretbox.configure(settings.secret_key_old)
 
     if args.command == "migrate":
         return _migrate(settings)
@@ -610,8 +615,9 @@ def _seal_verifiers(settings: Settings, dry_run: bool = False) -> int:
 
 def _rekey(settings: Settings, dry_run: bool = False) -> int:
     """`maity-hub rekey` (`maity_hub.rekey`): exit 1 when a value opens with neither key
-    (nothing written), or when values are left under the old key after a real run (written
-    meanwhile by a pod without the new key: run it again)."""
+    (before the run: nothing written; after it: written meanwhile by a pod on another key),
+    or when values are left under the old key after a real run (written meanwhile by a pod
+    without the new key: run it again)."""
     from maity_hub import rekey
 
     if settings.secret_key is None:
@@ -635,6 +641,11 @@ def _rekey(settings: Settings, dry_run: bool = False) -> int:
         print(line)
     if report.refused:
         return EXIT_FAILURE
+    if report.unopenable:
+        return _fail(
+            f"{report.unopenable} value(s) open with neither key after the run: not done",
+            EXIT_FAILURE,
+        )
     if not dry_run and report.left:
         return _fail(
             f"{report.left} value(s) left with the old key: written while this ran; run it again",

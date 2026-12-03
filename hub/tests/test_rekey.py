@@ -405,6 +405,37 @@ def test_keys_that_share_a_key_id_refuse_before_anything_is_read_or_written(
     )
 
 
+def test_a_value_changed_between_the_scan_and_the_reseal_is_left_as_it_is(
+    make_client: ClientFactory, migrated: Engine
+) -> None:
+    """The reseal writes a row only while it still holds the value read: a value set
+    meanwhile (here an SMTP password saved under the new key) is not overwritten."""
+    _seed(make_client, migrated)
+    kind = next(k for k in rekey.SEALED_KINDS if k.name == "stored SMTP password")
+    with migrated.connect() as conn:
+        rows = rekey._scan(conn, kind, NEW, OLD)
+    replaced = secretbox.seal(NEW, mail_settings.PASSWORD_SECRET, b"set meanwhile")
+    with migrated.begin() as conn:
+        store.put_sealed(conn, mail_settings.PASSWORD_SECRET, replaced, None)
+    assert rekey._reseal(migrated, kind, NEW, rows) == 0
+    with migrated.connect() as conn:
+        assert store.sealed(conn, mail_settings.PASSWORD_SECRET) == replaced
+
+
+def test_a_value_under_neither_key_after_the_run_is_reported_and_never_all_clear() -> None:
+    """A pod on a third key may write while the run reseals: the scan after the run counts
+    it, the output says so before `left with old key`, and it is not in `left`."""
+    report = rekey.Report(new_key_id=secretbox.key_id(NEW), old_key_id=secretbox.key_id(OLD))
+    report.sealed = {"stored SMTP password": rekey.Count(done=1, neither=1)}
+    report.deleted = {"known sources": rekey.Count()}
+    assert (report.left, report.unopenable) == (0, 1)
+    out = rekey.lines(report, dry_run=False)
+    assert out[-2].startswith(
+        "found after resealing, opening with neither key: stored SMTP password 1;"
+    )
+    assert out[-1] == "left with old key 0"
+
+
 def test_the_key_id_is_short_stable_and_no_part_of_the_key() -> None:
     assert secretbox.key_id(OLD) == secretbox.key_id(OLD)
     assert secretbox.key_id(OLD) != secretbox.key_id(NEW)
@@ -500,6 +531,46 @@ def test_the_command_needs_the_new_key(
 
 
 @pytest.mark.parametrize(
+    ("found", "message"),
+    [
+        ("old", "1 value(s) left with the old key: written while this ran; run it again"),
+        ("neither", "1 value(s) open with neither key after the run: not done"),
+    ],
+    ids=["left with the old key", "neither key after the run"],
+)
+def test_the_command_exits_1_unless_everything_is_under_the_new_key(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    found: str,
+    message: str,
+) -> None:
+    monkeypatch.setenv("MAITY_SECRET_KEY", _b64(NEW))
+    monkeypatch.setenv("MAITY_SECRET_KEY_OLD", _b64(OLD))
+    assert main(["migrate"]) == 0
+
+    def run(engine: Engine, new: bytes, old: bytes | None, *, dry_run: bool = False) -> Any:
+        report = rekey.Report(new_key_id=secretbox.key_id(new), old_key_id="0123456789ab")
+        report.sealed = {"stored SMTP password": rekey.Count(**{found: 1})}
+        report.deleted = {"known sources": rekey.Count()}
+        return report
+
+    monkeypatch.setattr(rekey, "run", run)
+    capsys.readouterr()
+    assert main(["rekey"]) == 1
+    assert message in capsys.readouterr().err
+
+
+def test_every_command_reads_with_the_old_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Not only an app: the parent of several workers checks the stored secrets before any
+    app exists, and `owner`, `migrate` and `seal-verifiers` read or lock without one."""
+    monkeypatch.setenv("MAITY_SECRET_KEY", _b64(NEW))
+    monkeypatch.setenv("MAITY_SECRET_KEY_OLD", _b64(OLD))
+    assert secretbox.previous() is None
+    assert main(["migrate"]) == 0
+    assert secretbox.previous() == OLD
+
+
+@pytest.mark.parametrize(
     ("env", "message"),
     [
         (
@@ -527,6 +598,17 @@ def test_a_bad_old_key_setting_stops_the_hub(env: dict[str, str], message: str) 
     assert str(raised.value) == message
     for value in env.values():
         assert value not in str(raised.value)
+
+
+def test_keys_that_share_a_key_id_stop_the_hub(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Refused at start, not only by `rekey`: pods on such a pair would stamp one id under
+    both keys, and no later run could tell those rows apart (synthetic collision)."""
+    monkeypatch.setattr(secretbox, "key_id", lambda key: "0123456789ab")
+    with pytest.raises(ConfigError) as raised:
+        Settings.from_env({"MAITY_SECRET_KEY": _b64(NEW), "MAITY_SECRET_KEY_OLD": _b64(OLD)})
+    assert str(raised.value) == (
+        "MAITY_SECRET_KEY_OLD and MAITY_SECRET_KEY have the same key id: make another new key"
+    )
 
 
 # --- the hub during the rotation ---------------------------------------------------------
@@ -665,6 +747,56 @@ def test_webhook_secrets_and_the_smtp_password_open_with_either_key(
     assert forge_webhook.check_secrets(migrated, NEW) == 0
 
 
+def test_a_confirmation_in_the_window_seals_the_secret_with_the_new_key(
+    make_client: ClientFactory, migrated: Engine, moment: Clock
+) -> None:
+    """An enrolment an old pod started has its pending secret under the old key; the
+    confirmation writes the secret under the new key, not a copy of that ciphertext."""
+    human = signed_in(make_client, migrated, secret_key=NEW, secret_key_old=OLD)
+    started = human.post("/auth/second-factor/totp")
+    assert started.status_code == 200, started.text
+    text = started.json()["secret"]
+    secret = base64.b32decode(text + "=" * (-len(text) % 8))
+    with migrated.begin() as conn:  # as an old pod stores it
+        conn.execute(
+            update(t.second_factor)
+            .where(t.second_factor.c.human_id == human.id)
+            .values(pending_secret=secretbox.seal(OLD, second_factor.SECRET_FIELD, secret))
+        )
+    code = code_now(secret, moment.at)
+    confirmed = human.post("/auth/second-factor/totp/confirm", {"code": code})
+    assert confirmed.status_code == 200, confirmed.text
+    with migrated.connect() as conn:
+        stored = conn.execute(
+            select(t.second_factor.c.secret).where(t.second_factor.c.human_id == human.id)
+        ).scalar_one()
+    assert secretbox.open_sealed(NEW, second_factor.SECRET_FIELD, stored) == secret
+
+
+def test_a_forge_token_from_before_reads_in_the_window_only(
+    make_client: ClientFactory, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from maity_hub import forge, forge_access
+
+    seeded = _seed(make_client, migrated)
+    owner = t.forge_token.c.human_id == seeded.human_id
+    with migrated.connect() as conn:
+        sealed = conn.execute(select(t.forge_token.c.token_sealed).where(owner)).scalar_one()
+    facts = forge_access._Facts(
+        repository_url="https://github.com/acme/widget",
+        owner_id=seeded.human_id,
+        confirmed=True,
+        links=(),
+        token=("active", clock.now(), sealed),
+        namespace="acme",
+    )
+    monkeypatch.setattr(forge.Forge, "_send", lambda self, path, *a, **k: {"id": 1})
+    access = forge_access.ForgeAccess(migrated, None, NEW)
+    assert access._by_token(facts, "acme/widget") == (None, None)
+    secretbox.configure(OLD)
+    assert access._by_token(facts, "acme/widget") == (TOKEN.decode(), None)
+
+
 def test_a_notification_position_from_before_opens_in_the_window_only(migrated: Engine) -> None:
     from tests import factory
 
@@ -682,13 +814,20 @@ def test_a_notification_position_from_before_opens_in_the_window_only(migrated: 
 # --- the locks during the rotation -------------------------------------------------------
 
 
-def test_a_lock_in_the_window_takes_the_old_key_s_row_first(migrated: Engine) -> None:
+def test_a_lock_in_the_window_takes_both_rows_in_one_order_whichever_key_is_old(
+    migrated: Engine,
+) -> None:
+    pair = sorted((_lock_digest(OLD, "ada@example.org"), _lock_digest(NEW, "ada@example.org")))
     secretbox.configure(OLD)
     with migrated.connect() as conn:
-        assert addresses.lock_keys(conn, NEW, "Ada@Example.org") == [
-            _lock_digest(OLD, "ada@example.org"),
-            _lock_digest(NEW, "ada@example.org"),
-        ]
+        assert addresses.lock_keys(conn, NEW, "Ada@Example.org") == pair
+    # An aborted rotation swaps the roles: the pods of its rollout take the pair in the same
+    # order as those still on the forward settings, so the two cannot deadlock.
+    secretbox.configure(NEW)
+    with migrated.connect() as conn:
+        assert addresses.lock_keys(conn, OLD, "Ada@Example.org") == pair
+    secretbox.configure(OLD)
+    with migrated.connect() as conn:
         # A pod with the old key alone takes its one row; so does one outside a rotation.
         assert addresses.lock_keys(conn, OLD, "ada@example.org") == [
             _lock_digest(OLD, "ada@example.org")

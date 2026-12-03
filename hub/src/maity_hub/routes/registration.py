@@ -293,7 +293,7 @@ def lock_address(conn: Connection, secret_key: bytes | None, normalized: str) ->
     address cannot both count four live ones and leave six, or both stay live from one
     source. The claim at completion takes the account address lock (§18.4) as well. The
     row holds the address's HMAC, never the address (`addresses.lock_key`); during a key
-    rotation it takes both rows, the old-key one first (`addresses.lock_keys`)."""
+    rotation it takes both rows, in the digests' sorted order (`addresses.lock_keys`)."""
     for key in address.lock_keys(conn, secret_key, normalized):
         address.take_lock(conn, t.registration_lock, key)
 
