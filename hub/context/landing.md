@@ -325,13 +325,14 @@ Since they have the landing page's header and footer, the legal pages and their 
 `/assets/landing/landing.css`, `public-pages.css` and the fonts the stylesheet names, each under its
 digest, and answer with `default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self';
 img-src 'self'; base-uri 'none'; frame-ancestors 'none'`, the last two as on the landing page. There is still no `script-src`, so `default-src 'none'` forbids every script, and the
-page holds none. `img-src 'self'` is for the browser's own favicon request (the page links no icon)
+page holds none. `img-src 'self'` is for the tab's icon (since 2026-12-03 the page links Maity's own,
+`brand/favicon.svg` under `/assets/landing/`: web/context/brand.md 3ba6991f-2252-45b5-b232-77bf5ea3e791)
 and the pictures `public-pages.css` names
 (`brand/`); the legal text itself never holds an image. If the stylesheets cannot be read, the page
 carries the old inline style. Those two pictures, `brand/door-art.svg` and `brand/door-mail.svg`, are
 the designer's files unchanged, checked before they were taken in for anything active (no script, no
 event handler, no link, no external reference); the hub serves the `*.svg` directly in `brand/` and
-nothing else from it.
+nothing else from it. The third, `brand/favicon.svg`, is the dashboard's tab icon, copied unchanged.
 
 **Reason:** the frame should look the same on every page without a session, and the files are the
 landing page's own: cached as `immutable` under their digest, the same for every instance, never read
@@ -348,8 +349,7 @@ footer come from the frame's model as escaped text and checked links.
 - The pictures in the dashboard's `web/` beside its sign-in pages: the stylesheet names them by a
   relative address, so they have to be served where it is, and a hub without a dashboard directory
   would draw its legal pages with two missing pictures.
-- Leaving out `img-src 'self'`: nothing visible on the legal pages needs it today, but browsers
-  that apply `img-src` to the favicon would refuse it, and a picture of the shared stylesheet would
+- Leaving out `img-src 'self'`: browsers that apply `img-src` to the tab's icon would refuse it, and a picture of the shared stylesheet would
   fail without a word as soon as a legal page uses its class.
 
 ## The terms of a registration come from the legal pages only when neither the environment nor the admin gave any

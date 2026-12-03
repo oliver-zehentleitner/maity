@@ -1,0 +1,77 @@
+"""The tab's icon of the pages the hub draws itself is Maity's own mark, never a project's logo
+(tsk-zm9q07tmsrc5): the dashboard's `brand/favicon.svg`, served under `/assets/landing/`."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+from sqlalchemy import Engine
+
+from maity_hub import landing_files, maintenance, render
+from tests import flow
+from tests.conftest import ClientFactory
+from tests.test_site_chrome import IMPRINT, LEGAL, publish
+
+WEB_ICON = Path(__file__).resolve().parents[2] / "web" / "brand" / "favicon.svg"
+ICON = re.compile(r'<link rel="icon" href="([^"]+)" type="image/svg\+xml">')
+
+
+@pytest.fixture
+def owner(make_client: ClientFactory, migrated: Engine) -> flow.Human:
+    return flow.human(make_client, migrated)  # the first human: the instance admin
+
+
+def icons(page: str) -> list[str]:
+    """The hrefs of every `rel="icon"` link of the page, after checking there is no other."""
+    assert len(re.findall(r'rel="[^"]*icon[^"]*"', page)) == len(ICON.findall(page)), page
+    return ICON.findall(page)
+
+
+def test_the_icon_is_the_dashboards_mark_served_by_the_hub(make_client: ClientFactory) -> None:
+    address = landing_files.url("brand/favicon.svg")
+    assert address is not None and address.startswith("/assets/landing/brand/favicon.svg?v=")
+    answer = make_client().get(address)
+    assert answer.status_code == 200
+    assert answer.headers["content-type"].startswith("image/svg+xml")
+    if WEB_ICON.is_file():  # the dashboard's copy, where the checkout has it: the same bytes
+        assert answer.content == WEB_ICON.read_bytes()
+
+
+def test_the_landing_and_the_legal_pages_link_maitys_icon(
+    owner: flow.Human, make_client: ClientFactory
+) -> None:
+    publish(owner)
+    owner.patch(LEGAL, {"imprint": IMPRINT})
+    client = make_client()
+    expected = [landing_files.url("brand/favicon.svg")]
+    for path in ("/", "/impressum"):
+        answer = client.get(path)
+        assert answer.status_code == 200, path
+        assert icons(answer.text) == expected, path
+
+
+def test_a_stored_page_holds_no_icon_and_the_frame_puts_maitys_around_it(
+    migrated: Engine,
+) -> None:
+    # The stored bytes stay as `FORMAT` has them; the icon is the frame's, put there when served.
+    stored = render.page_document(
+        lang="en", title="A project", canonical="https://hub.example/o/p", content="<p>Hi</p>"
+    )
+    assert icons(stored) == []
+    with migrated.begin() as conn:
+        inputs = render.frame_inputs(conn)
+    served = render.stored_in_frame(stored, inputs=inputs, lang=None, accept_language=None)
+    assert served is not None
+    assert icons(served) == [landing_files.url("brand/favicon.svg")]
+
+
+def test_both_maintenance_pages_link_maitys_icon(migrated: Engine) -> None:
+    found: dict[str, Any] = {"until": "2026-11-03T12:00:00Z", "text": "Upgrade"}
+    expected = [landing_files.url("brand/favicon.svg")]
+    small = maintenance.refusal_page(found)
+    framed = maintenance.refusal_page(found, maintenance.frame_of(migrated), "en")
+    for response in (small, framed):
+        assert icons(bytes(response.body).decode()) == expected

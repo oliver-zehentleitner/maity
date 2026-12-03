@@ -1871,23 +1871,6 @@ window.Maity = window.Maity || {};
   }
   M.privateMark = privateMark;
 
-  // The tab's icon: the project's logo where it has one, else the browser's default.
-  function setFavicon(slug, view) {
-    const url = slug && view && M.api.imageUrl(slug, "logo", view.logo);
-    let link = document.head && document.head.querySelectorAll
-      ? Array.from(document.head.querySelectorAll("link")).find((l) => l.getAttribute("rel") === "icon") || null
-      : null;
-    if (!url) {
-      if (link) link.remove();
-      return;
-    }
-    if (!link) {
-      link = h("link", { rel: "icon" });
-      document.head.appendChild(link);
-    }
-    link.setAttribute("href", url);
-  }
-
   // ---- header -------------------------------------------------------------
 
   // Always visible: every project of this human with what waits there, and
@@ -3901,7 +3884,8 @@ window.Maity = window.Maity || {};
     document.title = M.notify.title(baseTitle);
     // Browser notifications start once counts are known: the page's read, or an earlier one.
     countsRead.then(() => { if (seq === renderSeq && M.notify.state.counts) startBrowserNotifications(ctx); });
-    setFavicon(where.scope === "project" ? ctx.slug : null, where.scope === "project" ? ctx.project : null);
+    // The tab's icon is index.html's, Maity's own, on every view: never a project's logo
+    // (tsk-zm9q07tmsrc5), which shows in the header, the switcher and on /all instead.
   }
 
   // The loader as web/index.html has it, for a page that loads again.

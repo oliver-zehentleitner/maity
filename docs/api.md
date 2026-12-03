@@ -27870,15 +27870,18 @@ same header and footer (§16.7.5).
   font-src 'self'; connect-src 'none'; base-uri 'none'; form-action
   'none'; frame-ancestors 'none'`, so it runs only scripts from the
   hub's own origin and loads nothing from elsewhere; `img-src 'self'`
-  covers the instance's logo and favicon and the agent logos of a
+  covers the instance's logo, Maity's tab icon and the agent logos of a
   `works_with` section; the design's own pictures are inline SVG. The preview of a draft (below) answers with the same
   policy. The legal pages (§16.7.1) and their preview carry no script
   and answer with `default-src 'none'; style-src 'self' 'unsafe-inline';
   font-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors
   'none'`: they load the landing page's
   frame's stylesheets and fonts under `/assets/landing/` (§16.7.5),
-  and `img-src 'self'` covers the browser's own
-  favicon request (the page links no icon) and the pictures
+  and `img-src 'self'` covers the tab's icon (every page the hub
+  draws itself links Maity's own mark,
+  `/assets/landing/brand/favicon.svg`, never a project's or an
+  instance's logo; a stored public page's bytes hold no icon, the
+  frame or the app shell around it does) and the pictures
   `public-pages.css` names; the page's text has no image.
   Both replace §1.1's `default-src 'self'` for these documents only.
 - **Changes** are recorded on the setting itself — `updated_at`,

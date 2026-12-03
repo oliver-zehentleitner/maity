@@ -316,6 +316,17 @@ def _carry_language(body: str, lang: str) -> str:
     return _SIGN_IN_LINK.sub(carry, body)
 
 
+def icon_link() -> str:
+    """The tab's icon of every page the hub draws itself: Maity's own mark (the dashboard's
+    `brand/favicon.svg`, served under `/assets/landing/` so a hub without a dashboard directory
+    has it too), never a project's or an instance's logo (tsk-zm9q07tmsrc5). Empty for a hub
+    built without the file."""
+    address = landing_files.url("brand/favicon.svg")
+    if address is None:
+        return ""
+    return f'<link rel="icon" href="{escape(address, quote=True)}" type="image/svg+xml">'
+
+
 def _document(
     *,
     lang: str,
@@ -325,6 +336,7 @@ def _document(
     body: str,
     languages: list[str],
     style: str = STYLE,
+    icon: bool = True,
 ) -> str:
     alternates = "".join(
         f'<link rel="alternate" hreflang="{escape(tag)}" href="?lang={escape(tag)}">'
@@ -336,6 +348,7 @@ def _document(
         f'<!doctype html><html lang="{escape(lang)}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>{escape(title)}</title>{meta if description else ''}{head}{alternates}"
+        f"{icon_link() if icon else ''}"
         f"{f'<style>{style}</style>' if style else ''}</head><body>{_carry_language(body, lang)}</body></html>"
     )
 
@@ -1356,4 +1369,7 @@ def page_document(
         body=f'<main class="wrap">{content}</main>',
         languages=[],
         style=STYLE if styled else "",
+        # The stored bytes carry no tab icon: the frame (`stored_in_frame`) and the app shell
+        # put Maity's around the page when it is served, so the icon is no part of `FORMAT`.
+        icon=False,
     )

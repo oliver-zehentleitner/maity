@@ -2650,13 +2650,24 @@ def images_step(run: Run, page: Page, alpha: Path) -> None:
         page.evaluate("() => document.querySelector('header .bar img.project-mark').naturalWidth")
         == 64
     ), "the logo did not load from the hub"
-    # The tab's icon follows each header render (one may still carry the
-    # project view from before the upload): wait for it, never read it once.
-    expect(page.locator("head link[rel=icon]")).to_have_attribute(
-        "href", re.compile(r"/api/v1/projects/owner/e2e-alpha/logo\?v=")
-    )
     # The panel opened again by itself to say the logo was uploaded.
     expect(page.locator("#project-panel")).to_contain_text("Logo uploaded.")
+    # The tab's icon is Maity's own, index.html's, never the logo (tsk-zm9q07tmsrc5): the same
+    # hrefs in the project with the logo, in E2E Beta without one, and back again, moved
+    # between them in the page (no load that would put index.html's links back).
+    tab_icons = (
+        "() => Array.from(document.head.querySelectorAll('link[rel~=icon]'),"
+        " (l) => l.getAttribute('href'))"
+    )
+    maity_icons = ["brand/favicon.svg", "brand/favicon-32.png"]
+    assert page.evaluate(tab_icons) == maity_icons, page.evaluate(tab_icons)
+    page.locator("nav.switcher a", has_text="E2E Beta").click()
+    expect(page.locator("header .bar .project-mark.monogram")).to_have_text("EB")
+    assert page.evaluate(tab_icons) == maity_icons, page.evaluate(tab_icons)
+    chip.click()
+    expect(page.locator("header .bar img.project-mark")).to_be_visible()
+    assert page.evaluate(tab_icons) == maity_icons, page.evaluate(tab_icons)
+    project_settings(page)
     page.locator("#upload-banner").set_input_files(
         files=[
             {
