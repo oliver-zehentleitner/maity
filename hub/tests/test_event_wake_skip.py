@@ -542,7 +542,9 @@ def test_an_event_at_each_step_of_the_loop_is_delivered_as_the_oracle_delivers_i
                 _hook(patched, longpoll.Waiter, "skipped_now", after=_nth(1, fire))
             else:
                 _hook(patched, longpoll.registry, "enter", before=_nth(1, fire))
-            return _run(world, make_client, pool, lambda: None, wait=1)
+            # The deadline counts from before the first read: 3 s leave a loaded runner time for
+            # the raced event's pass before it, as `wait=1` did not (tsk-hb2gjcxa25x3).
+            return _run(world, make_client, pool, lambda: None, wait=3)
 
     oracle, filtered = _both(monkeypatch, scenario)
     assert filtered.held == oracle.held
@@ -653,7 +655,9 @@ def test_an_empty_answer_after_a_skipped_event_has_the_oracles_cursor(
                 make_client,
                 pool,
                 during,
-                wait=20 if exit_by == "shutdown" else 1,
+                # The deadline still ends the wait after the wake of all, but counts from before
+                # the first read: 3 s leave a loaded runner time for `during` (tsk-hb2gjcxa25x3).
+                wait=20 if exit_by == "shutdown" else 3,
                 after_held=longpoll.stopping.clear,
             )
         finally:
@@ -716,7 +720,7 @@ def test_a_final_read_that_fails(
 
     world = _world(migrated, owner)
     armed: list[bool] = []
-    first_read = threading.Event()
+    paused = threading.Event()
     waiters: list[longpoll.Waiter] = []
 
     def failing(_n: int) -> None:
@@ -725,19 +729,24 @@ def test_a_final_read_that_fails(
                 longpoll.registry.supersede(waiters[0])  # while the read is in flight
             raise RuntimeError("the pool is closing")
 
-    def done(_n: int) -> None:
-        first_read.set()
+    def pausing(_n: int) -> None:
+        paused.set()
 
     with monkeypatch.context() as patched:
         _hook(patched, longpoll.Waiter, "skipped_past", after=lambda _n: armed.append(True))
-        _hook(patched, events, "read_waking", before=failing, after=done)
+        _hook(patched, events, "read_waking", before=failing)
+        # The first pass's pause takes its length from `wakeups.fallback`, after the pass's
+        # deadline and `stopping` check. Set once its read returned, as before, a slow loop let
+        # that check see the shutdown: an empty answer with no look, so no final read
+        # (tsk-hb2gjcxa25x3). The deadline counts from before the first read, hence 3 s.
+        _hook(patched, wakeups, "fallback", after=pausing)
         try:
             client = make_client()
             after = _latest(world, client)
-            wait = 20 if stopping else 1
+            wait = 20 if stopping else 3
             held = pool.submit(world.get, make_client(), f"after={after}&wait={wait}")
             waiters.append(_until_waiting(world.reader.credential_id))
-            assert first_read.wait(timeout=10)  # past the first read
+            assert paused.wait(timeout=10)  # the first pass checked and pauses
             _emit(world, "skipped", [f"member:{world.other.agent_id}"])
             if stopping:
                 longpoll.begin_shutdown()
