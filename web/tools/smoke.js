@@ -17187,9 +17187,14 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   await go("#/maintainer/maity/inbox"); for (let k = 0; k < 6; k++) await tick();
   expect(hbRelease && !main.querySelector("section.view-inbox") && bellBtn() && !text(main).includes("Could not read your notifications"),
     "notifications: the inbox's list waits for a held counts read, its header does not, and nothing is said yet");
+  const sgFailMe = header.querySelector(".me"), sgFailChat = chatBtn();
   hbRelease(); for (let k = 0; k < 4; k++) await tick();
   expect(main.querySelector("section.view-inbox") && text(main.querySelector(".notice")).includes("Could not read your notifications: held and lost"),
     "notifications: a held counts read that fails is said in the notice of the drawn page");
+  // Its negative control (review A3198): a failed counts read draws no counts, so the Chat button
+  // reload_counted waits on is not swapped and the wait does not pass on it.
+  expect(sgFailChat && header.querySelector(".me") === sgFailMe && chatBtn() === sgFailChat,
+    "notifications: a counts read that fails leaves the Chat button the header was drawn with, so it does not count as drawn");
   // No counts read yet: the inbox's list waits for the first answer, which is where its count starts, not a change
   // (§18.2's inbox counts personal requests, /me's open_requests does not).
   const hbCounts = win.Maity.notify.state.counts;
@@ -22977,6 +22982,23 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     win.MAITY_FIXTURE_HOLD = null;
     expect(boOnce && count(A, HEAD) === 2 && !main.querySelector(".session-ended") && !!main.querySelector("section.view-board"),
       "boot order: an early head's 401 ends nothing; the drawing asks it again once the session is read " + JSON.stringify(A.filter((x) => x.includes("notifications"))));
+    // What web/tools/e2e.py reload_counted waits for, after such a 401 (review A3198): the counts are drawn,
+    // and the Chat button swapped, only when the read asked again answers, not on the 401.
+    let brTries = 0;
+    const brHeld = [];
+    await go("#/maintainer/maity/inbox"); for (let k = 0; k < 10; k++) await tick();
+    win.MAITY_FIXTURE_HOLD = (m, p) => (p !== "/me/notifications" ? null
+      : ++brTries === 1 ? Promise.reject(unauth(p)) : new Promise((res) => { brHeld.push(res); }));
+    await go("#/maintainer/maity/board"); for (let k = 0; k < 10; k++) await tick();
+    const brMe = header.querySelector(".me"), brChat = header.querySelector("a.chat-button");
+    for (let k = 0; k < 4; k++) await tick();
+    const brKept = header.querySelector(".me") === brMe && header.querySelector("a.chat-button") === brChat;
+    win.MAITY_FIXTURE_HOLD = null;
+    brHeld.forEach((res) => res());
+    for (let k = 0; k < 10; k++) await tick();
+    expect(brTries >= 2 && brHeld.length >= 1 && !!main.querySelector("section.view-board") && brChat && brKept
+      && header.querySelector(".me") === brMe && header.querySelector("a.chat-button") !== brChat,
+      "boot order: after the early head's 401, Chat is swapped only once the read asked again answers " + JSON.stringify([brTries, brHeld.length, brKept]));
     // Settings for a member without project:admin leads on to settings/mine: one head for both drawings,
     // and Mine's read asked while the head is still out, before the second drawing's event head.
     const boGet = win.Maity.api.get;
