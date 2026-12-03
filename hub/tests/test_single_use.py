@@ -203,6 +203,29 @@ def test_a_spent_sign_in_row_loses_its_code(conn: Connection) -> None:
         assert spent.used_at is not None and spent.code_mac is None
 
 
+SHARED = (
+    "digest",
+    "lock_human",
+    "recipient_over",
+    "Recipient",
+    "RECIPIENT_PER_HOUR",
+    "RECIPIENT_PER_DAY",
+    "RECIPIENT_MAILS_PER_HOUR",
+    "RECIPIENT_MAILS_PER_DAY",
+)
+
+
+def test_the_shared_names_live_in_single_use_alone() -> None:
+    """Callers import the lock, `digest` and the recipient's limits from `single_use`
+    (hub/context/auth.md de3ce123): `email_links` holds none of them, by attribute or by a
+    star import, so no caller can reach them through it again."""
+    assert all(hasattr(single_use, name) for name in SHARED)
+    assert [name for name in SHARED if hasattr(email_links, name)] == []
+    starred: dict[str, Any] = {}
+    exec("from maity_hub.auth.email_links import *", starred)  # noqa: S102 - a fixed import
+    assert [name for name in SHARED if name in starred] == []
+
+
 LIMITERS = (
     "by_source",
     "pair_quarter",

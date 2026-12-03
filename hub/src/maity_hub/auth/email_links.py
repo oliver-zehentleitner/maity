@@ -26,7 +26,6 @@ from sqlalchemy import Connection, insert, select, update
 from maity_hub import catalog, clock
 from maity_hub import tables as t
 from maity_hub.auth import single_use, totp
-from maity_hub.auth.single_use import digest, lock_human
 
 LIFETIME = timedelta(minutes=15)
 # A spent row's code dies with it.
@@ -80,7 +79,7 @@ def issue(
     if at is None:
         return None
     nonce = secrets.token_urlsafe(32)
-    hashed = digest(nonce)
+    hashed = single_use.digest(nonce)
     code = totp.new_six() if _daily(conn, human_id).wrong_codes < 20 else None
     expires = single_use.add(
         conn,
@@ -89,7 +88,7 @@ def issue(
         human_id=human_id,
         source=source,
         requested_at=at,
-        pending_hash=digest(pending),
+        pending_hash=single_use.digest(pending),
         address_epoch=address_epoch,
         next_path=next_path,
         code_mac=code_mac(signing_key, hashed, code) if code is not None else None,
@@ -105,7 +104,7 @@ def live(conn: Connection, *, nonce_hash: str | None = None, pending: str | None
     key = (
         t.email_sign_in.c.nonce_hash == nonce_hash
         if nonce_hash is not None
-        else t.email_sign_in.c.pending_hash == digest(pending or "")
+        else t.email_sign_in.c.pending_hash == single_use.digest(pending or "")
     )
     return conn.execute(
         select(t.email_sign_in).where(
@@ -121,7 +120,7 @@ def use(conn: Connection, row: Any) -> bool:
 def try_code(conn: Connection, row: Any, value: str, signing_key: bytes) -> bool:
     """Under the human lock: a wrong guess commits even though the route answers an
     error. Five guesses kill this code; twenty kill all codes, never their links."""
-    lock_human(conn, row.human_id)
+    single_use.lock_human(conn, row.human_id)
     row = live(conn, nonce_hash=row.nonce_hash)
     if row is None:
         return False
