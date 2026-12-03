@@ -26,7 +26,7 @@ from sqlalchemy.exc import IntegrityError
 from maity_hub import admin, catalog, clock
 from maity_hub import tables as t
 from maity_hub.auth import known_sources, passwords, sessions
-from maity_hub.auth.email_links import recipient_over
+from maity_hub.auth.single_use import recipient_over
 from maity_hub.errors import ApiError, invalid, rate_limited
 from maity_hub.mail import address as addresses
 from maity_hub.mail import outbox
@@ -40,7 +40,7 @@ VERIFY_FOR = timedelta(hours=24)
 # window takes one of 3 places an hour and 10 a day, its further ones none (they are held by
 # its own limit); and at most 9 mails queued in any hour and 100 in any day from all accounts,
 # counted at the request, not at delivery, which two accounts at their own limits (6 an hour,
-# 20 a day) never reach. Not queued beyond, silently (`email_links.recipient_over`).
+# 20 a day) never reach. Not queued beyond, silently (`single_use.recipient_over`).
 VERIFY_BY_HUMAN_HOUR = Limiter(3, 3600, name="notifications.verify.human_hour")
 VERIFY_BY_HUMAN_DAY = Limiter(10, 86400, name="notifications.verify.human_day")
 VERIFY_BY_RECIPIENT_HOUR = Limiter(3, 3600, name="notifications.verify.recipient_hour")
