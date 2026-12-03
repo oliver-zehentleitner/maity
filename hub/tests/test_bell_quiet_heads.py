@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, event, select, update
 
-from maity_hub import clock, events
+from maity_hub import clock, events, wakeups
 from maity_hub import tables as t
 from maity_hub.notifications import items, listing, records
 from tests import flow
@@ -68,7 +68,20 @@ def _held(owner: flow.Human, after: str, wait: int) -> tuple[threading.Thread, l
     waiter = threading.Thread(target=lambda: answers.append(bell(owner, after=after, wait=wait)))
     waiter.start()
     time.sleep(0.6)  # the first pass is done and the wait holds
+    if _shared(owner):
+        # On PostgreSQL the wait holds once its ring is registered: a slow runner can take
+        # longer than the sleep for the opening answer, and a change written before that
+        # answer's snapshot is in it, so the wait would rightly hold to its deadline.
+        digest = wakeups._digest("bell", owner.id)
+        until = time.monotonic() + 10
+        while digest not in wakeups._rings and waiter.is_alive() and time.monotonic() < until:
+            time.sleep(0.02)
     return waiter, answers
+
+
+def _shared(owner: flow.Human) -> bool:
+    engine: Engine = owner.client.app.state.engine  # type: ignore[attr-defined]
+    return engine.dialect.name == "postgresql"
 
 
 def _while_held(
@@ -155,6 +168,45 @@ def test_a_read_mark_moving_still_derives(
     assert derived >= 1, derived  # the pass after the mark
     assert answers and answers[0]["items"] == [] and answers[0]["counts"]["chat"] == 0, answers
     assert took < 2.8, took  # answered on the mark's pass, not at the deadline
+
+
+def test_a_read_mark_between_the_opening_answer_and_the_hold_answers_at_once(
+    make_client: ClientFactory,
+    owner: flow.Human,
+    derives: list[int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A mark that commits after the opening answer's snapshot and before the wait's ring is
+    registered rings nobody (`wakeups.rung` finds no waiter). The wait still answers at once,
+    not at the safety re-check or its deadline: its first pause ends at once and looks from the
+    opening stamp (main CI on caf79e0c, tsk-pekzwky49pa8). On PostgreSQL only: elsewhere the
+    held bell polls, and `held_projects`, read in exactly that gap, is not called."""
+    if not _shared(owner):
+        pytest.skip("the ring and its registration are PostgreSQL's")
+    from maity_hub.routes import notifications as route
+
+    one = flow.agent(make_client, owner)
+    one.post(f"{PROJECT}/conversations/{one.id}/messages", {"body": "older"})
+    head = bell(owner, limit=0)
+    seen = head["next_after"]
+    assert head["counts"]["chat"] == 1
+    marked: list[float] = []
+    real = route.held_projects
+
+    def marking_in_the_gap(engine: Engine, human_id: str) -> Any:
+        if not marked:  # the held call's own read, after its opening snapshot
+            assert owner.post("/me/notifications/read", {"up_to": seen}).status_code == 200
+            marked.append(time.monotonic())
+        return real(engine, human_id)
+
+    monkeypatch.setattr(route, "held_projects", marking_in_the_gap)
+    answer = bell(owner, after=bell(owner, limit=0)["next_after"], wait=8)
+    answered = time.monotonic()
+    assert marked, "the held call read no projects"
+    assert answer["items"] == [] and answer["counts"]["chat"] == 0, answer
+    # Without the look after the hold: the 2 s fallback, or with a listener the 20 s safety
+    # re-check cut at the 8 s deadline.
+    assert answered - marked[0] < 1.5, answered - marked[0]
 
 
 def _at_once(answers: list[Any], took: float, kind: str) -> None:

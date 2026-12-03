@@ -234,6 +234,13 @@ async def list_notifications(
         project_ids=project_ids,
         slow=not by_clock,
     )
+    # The opening stamp was read before the hold was in place: a ring or an event that
+    # committed in between found no waiter and wakes nothing. The first pause therefore ends at
+    # once and looks (`unchanged`, a few aggregates) from that stamp; from here on every commit
+    # rings a registered waiter. The event wait enters its waiter before its first read for the
+    # same reason (routes/events.py). Without this, such a change waited for the safety
+    # re-check or the deadline (tsk-pekzwky49pa8, main CI on caf79e0c).
+    hold.wake()
 
     def taken_over() -> None:  # a newer wait of the session on another replica (`wakeups`)
         if _holding.get(session) is token:
