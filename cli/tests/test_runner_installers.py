@@ -1540,7 +1540,7 @@ def test_a_manifest_nested_past_the_recursion_limit_is_a_failed_install(
     def too_deep(*args: Any, **kwargs: Any) -> Any:
         raise RecursionError("maximum recursion depth exceeded")
 
-    monkeypatch.setattr(installers.json, "loads", too_deep)
+    monkeypatch.setattr(json, "loads", too_deep)
     with pytest.raises(tools.InstallError, match="nested too deep") as refused:
         installers.Antigravity(serve({AGY_MANIFEST: b"[]"})).latest()
     assert refused.value.reason == "installer_failed"
