@@ -121,8 +121,8 @@ GH_DENIED = ("gh", "gh *")
 # Where a repository's grant has `pull_requests = true`.
 PULL_REQUEST_PROMPT = (
     " Open your pull request with `maity gh pr create --title <title> --body-file <file>` "
-    "(a file in this clone) and read one with `maity gh pr view [<number>]`; `gh` itself "
-    "does not run here."
+    "(a file in this clone), read one with `maity gh pr view [<number>]` and list the open "
+    "ones with `maity gh pr list`; `gh` itself does not run here."
 )
 
 # `maity runner` is the operator's and the runner's; no agent runs it from its shell. Its

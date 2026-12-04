@@ -1798,6 +1798,8 @@ def test_launch_records_the_repository_and_the_runners_path_for_a_grant_with_pul
     assert not (ctx.clone / ".git" / "maity" / "pull_requests").exists()
     assert launch.argv[-1] == adapters.START_PROMPT + SANDBOXED + adapters.PULL_REQUEST_PROMPT
     assert "maity gh pr create" in adapters.PULL_REQUEST_PROMPT
+    # tsk-m7vpf3b3zfss: the open pull requests are listed through maity too, never gh.
+    assert "`maity gh pr list`" in launch.argv[-1]
 
 
 def test_without_pull_requests_the_record_is_empty_and_the_prompt_silent(
@@ -1826,6 +1828,7 @@ def test_codex_gets_no_pull_requests_record_and_no_word_of_maity_gh(
     ctx = context(tmp_path, "codex", grant=PULLS, placement=placed)
     assert adapters.pull_requests_record(ctx) == ""
     assert "maity gh" not in adapters._sandbox_prompt(ctx)
+    assert "pr list" not in adapters._sandbox_prompt(ctx)
     assert adapters.codex_left_out(PULLS) == [
         "allow 'make test' is not applied to codex: Codex has no command allowlist, so every"
         " command runs in its sandbox, listed or not (refused without the sandbox)",
