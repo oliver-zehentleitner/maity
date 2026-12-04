@@ -1373,6 +1373,10 @@ def test_a_redirect_of_the_agy_payload_stays_on_its_bucket_path() -> None:
         f"{base}/antigravity-public/other-tool/cli.tar.gz",
         f"{base}/antigravity-public/antigravity-cli/../other/cli.tar.gz",
         f"{base}/antigravity-public/antigravity-cli/x.tar.gz?alt=1",
+        f"{base}/antigravity-public/antigravity-cli/x.tar.gz?",
+        f"{base}/antigravity-public/antigravity-cli/x.tar.gz#",
+        f"{base}/antigravity-public/antigravity-cli/x\tz.tar.gz",
+        f"{base}/antigravity-public/antigravity-cli/x z.tar.gz",
         f"{base}:8443/antigravity-public/antigravity-cli/x.tar.gz",
         "https://evil.example/antigravity-public/antigravity-cli/x.tar.gz",
         "http://storage.googleapis.com/antigravity-public/antigravity-cli/x.tar.gz",
@@ -1492,6 +1496,18 @@ def test_agy_reads_the_manifest_only_from_its_host_and_small(
         {"url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/x?a=b"},
         {"url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/x#y"},
         {"url": ["https://storage.googleapis.com/antigravity-public/antigravity-cli/x"]},
+        # The raw string: an empty query or fragment, whitespace and control characters,
+        # which urlsplit drops or keeps silently.
+        {"url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/x?"},
+        {"url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/x#"},
+        {"url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/x y"},
+        {"url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/x\ty"},
+        {"url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/x\n"},
+        {"url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/x\r"},
+        {"url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/x\x00"},
+        {"url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/x\x7f"},
+        {"url": " https://storage.googleapis.com/antigravity-public/antigravity-cli/x"},
+        {"url": "https://storage.goo\tgleapis.com/antigravity-public/antigravity-cli/x"},
     ],
 )
 def test_agy_refuses_a_manifest_it_cannot_check(
@@ -1512,6 +1528,20 @@ def test_agy_refuses_a_manifest_that_is_no_object(
 ) -> None:  # fmt: skip
     with pytest.raises(tools.InstallError):
         installers.Antigravity(serve({AGY_MANIFEST: answer})).latest()
+
+
+def test_a_manifest_nested_past_the_recursion_limit_is_a_failed_install(
+    agy_host: None,
+) -> None:
+    """json raises RecursionError, not ValueError, on deep nesting: within the manifest's cap
+    it still ends as installer_failed, never an error that escapes."""
+    deep = b"[" * 30000 + b"]" * 30000
+    assert len(deep) <= installers._AGY_MANIFEST_LIMIT
+    with pytest.raises(RecursionError):
+        json.loads(deep)  # the premise: this nesting does trip the limit
+    with pytest.raises(tools.InstallError, match="nested too deep") as refused:
+        installers.Antigravity(serve({AGY_MANIFEST: deep})).latest()
+    assert refused.value.reason == "installer_failed"
 
 
 def test_agy_refuses_a_version_the_manifest_does_not_name(

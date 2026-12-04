@@ -6367,7 +6367,8 @@ or `sha512`. The payload is taken only from `https://storage.googleapis.com`
 under `/antigravity-public/antigravity-cli/` (the lead's pin, from the live
 manifest's URL), and must match the SHA-512. Every redirect of the
 payload download must meet the whole payload rule (https, that host and
-path prefix, no port, user, query, fragment, escape or dot segment), not
+path prefix, no port, user, escape or dot segment, and no space, control
+character, `?` or `#` anywhere in the raw string), not
 only the host: `storage.googleapis.com` serves every bucket, so a
 host-only rule would let a redirect leave Google's agy path (review
 A3225). Every transfer is capped at 512 MiB, the raw binary too; of a

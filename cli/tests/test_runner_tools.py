@@ -90,9 +90,8 @@ def test_check_names_a_cpu_agy_fails_on(
     has installed it too, and says nothing where it cannot tell."""
     from maity_runner import commands
 
-    cfg = parse(BASE + "\n[harness.antigravity]\ninstall = true\n")
-
-    def lines(has: bool | None) -> list[tuple[str, str]]:
+    def lines(has: bool | None, table: str = "install = true") -> list[tuple[str, str]]:
+        cfg = parse(BASE + f"\n[harness.antigravity]\n{table}\n")
         monkeypatch.setattr(installers, "pclmul", lambda: has)
         report = commands.Report()
         commands._check_harness(
@@ -103,7 +102,12 @@ def test_check_names_a_cpu_agy_fails_on(
 
     found = lines(False)
     assert len(found) == 1 and found[0][0] == "error", found
-    assert "the runner's install refuses it here" in found[0][1]
+    assert "the runner's install and update refuse it here" in found[0][1]
+    # Managed by its update alone, as keeper.managed counts it, the same.
+    assert "refuse it here" in lines(False, 'update = "daily"')[0][1]
+    # Not managed: the error stays, without the runner's part.
+    unmanaged = lines(False, "")
+    assert unmanaged[0][0] == "error" and "refuse it here" not in unmanaged[0][1]
     assert [level for level, _ in lines(True)] == ["ok"]
     assert lines(None) == []
 

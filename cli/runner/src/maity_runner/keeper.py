@@ -225,9 +225,12 @@ class Keeper:
         )
         if result.state == "failed":
             self.log(f"tools: {harness.id}: failed ({result.reason})")
-            refusal = installers.agy_cpu_refusal() if harness.id == "antigravity" else None
-            if refusal is not None:  # the install refused it before any download
-                self.log(f"tools: {harness.id}: {refusal}")
+            # tools.take keeps only the reason code, so the CPU refusal (installers' agy gate,
+            # before any fetch) is named here: only for that failure, never for another one.
+            if harness.id == "antigravity" and result.reason == "installer_failed":
+                refusal = installers.agy_cpu_refusal()
+                if refusal is not None:
+                    self.log(f"tools: {harness.id}: {refusal}")
         elif result.version != state.version:
             self.log(f"tools: {harness.id}: {result.version} for new sessions")
         if result.held is not None and result.state != "failed":

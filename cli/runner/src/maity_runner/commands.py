@@ -619,7 +619,7 @@ def _check_harness(
         return
     found = capabilities.probe(harness, agent_path, as_user, tools_dir)
     if harness.id == "antigravity":  # before an install too: agy fails on such a CPU
-        _check_agy_cpu(report, managed=tools_dir is not None and harness.install)
+        _check_agy_cpu(report, managed=tools_dir is not None and keeper.managed(harness))
     if found.reason == "binary_not_found" and tools_dir is not None and harness.install:
         report.ok(f"harness {harness.id}: not installed yet; `serve` installs it (§15.16)")
         if harness.id == "opencode":  # unsandboxed whether installed yet or not
@@ -671,7 +671,7 @@ def _check_agy_cpu(report: Report, managed: bool) -> None:
     if found is False:
         report.error(
             f"harness antigravity: {installers.AGY_CPU}, so no agy agent can start on this host"
-            + ("; the runner's install refuses it here" if managed else "")
+            + ("; the runner's install and update refuse it here" if managed else "")
         )
     elif found:
         report.ok("harness antigravity: the CPU has PCLMULQDQ, which agy needs")
@@ -683,7 +683,7 @@ def _check_managed_version(
     """A managed binary whose own version answer is not the version the runner installed was
     changed outside the runner: agy updates itself in the background, and the runner has no
     switch for that (docs/runners.md, Keeping the harness tools current)."""
-    if tools_dir is None or not (harness.install or harness.update != "never"):
+    if tools_dir is None or not keeper.managed(harness):
         return
     installed = tools.load(tools_dir, harness.id).version
     if installed is not None and version is not None and version != installed:

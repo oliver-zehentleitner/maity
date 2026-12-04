@@ -538,6 +538,8 @@ def _json_object(data: bytes, what: str) -> dict[str, Any]:
         found = json.loads(data)
     except ValueError as error:
         raise tools.InstallError("network", f"{what} is not JSON") from error
+    except RecursionError as error:  # nesting deeper than Python's recursion limit
+        raise tools.InstallError("installer_failed", f"{what} is nested too deep") from error
     if not isinstance(found, dict):
         raise tools.InstallError("installer_failed", f"{what} is not an object")
     return found
@@ -732,16 +734,19 @@ def _agy_fetch(url: str) -> bytes:
 
 def _agy_payload(url: object) -> str:
     """The manifest's `url`, refused unless it is https to Google's bucket under the agy CLI's
-    prefix, on the default port, with no user, query, fragment, escape or dot segment."""
+    prefix, on the default port, with no user, query, fragment, escape or dot segment. The raw
+    string is checked first: printable ASCII with no space, and no `?`, `#`, `%` or `\\` at
+    all, so an empty query or fragment, or a character urlsplit strips, is refused too."""
     if not isinstance(url, str) or not url:
         raise tools.InstallError("installer_failed", "the agy manifest names no url")
+    if not re.fullmatch(r"[!-~]+", url) or any(c in url for c in "?#%\\"):
+        raise tools.InstallError("installer_failed", f"agy payload url not plain: {url!r}")
     parts = urllib.parse.urlsplit(url)
     segments = parts.path.split("/")[1:]
     if (
         not _allowed(url, frozenset({AGY_PAYLOAD_HOST}))
         or not parts.path.startswith(AGY_PAYLOAD_PREFIX)
-        or parts.query or parts.fragment or "%" in url or "\\" in url
-        or not url.isascii() or any(s in ("", ".", "..") for s in segments)
+        or any(s in ("", ".", "..") for s in segments)
     ):  # fmt: skip
         raise tools.InstallError("installer_failed", f"agy payload not on its bucket: {url!r}")
     return url
