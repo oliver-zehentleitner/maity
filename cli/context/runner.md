@@ -6260,7 +6260,7 @@ changes the version.
 
 **Id:** 34f47f6e-068d-4a45-b6fc-a59457c67763
 **Type:** decision
-**Status:** active
+**Status:** needs-review
 **Evidence:** confirmed
 **Source:** card tsk-9hs09m3y4cm1 (the owner's wish of 2026-12-03 that the runner install agy and OpenCode as it does Claude Code and Codex); the lead's look at the vendors' releases (message seq 265573, 2026-12-03: OpenCode's GitHub releases, a SHA-256 `digest` per asset, no checksum file or signature; agy's official installer reading a manifest with `version`, `url` and `sha512` from the same server as the binary, no signature); the owner's decision of 2026-12-03, relayed by the lead (message seq 266080), that the managed install takes OpenCode 2 from the npm registry, checked against the registry's `dist.integrity` for the exact `@opencode/cli-<target>@<version>`, the version from opencode.ai's update endpoint or as asked, any major but 2 refused, the binary at `package/bin/opencode`, provenance deferred to card tsk-jpffh4vavy3z; the lead's description of the endpoint, the registry's fields and the targets (message seq 265927); a reviewer's live check of 2026-12-03 (message seq 266569): the endpoint naming @opencode/cli 2.4.4, the vendor's v2 installer using the same target names, suffix order, tarball and binary member, and a real OpenCode 2.3.0 accepting `--standalone` and resolving both self-update switches to `update: disable`; a second reviewer's run of a real OpenCode 2.4.0 (message seq 266645): `--standalone`, `--prompt`, `run --model` and `--continue` present, `autoupdate: false` parsed to `update: disable`, the npm registry not reachable for either reviewer
 **Revisit when:** the owner decides how agy is verified, card tsk-jpffh4vavy3z adds the provenance check, OpenCode 3 is released, the registry or the update endpoint changes the fields used here, or a first live install from the registry shows a fact below other than described
@@ -6335,7 +6335,8 @@ and the updater itself running unattended.
 - The vendor's install script: it runs what the server sends and checks
   nothing (the runner's rule against install scripts).
 - Verifying the npm package's provenance attestation now: stronger, but
-  it is a separate card (tsk-jpffh4vavy3z), after this one.
+  it is a separate card (tsk-jpffh4vavy3z), after this one. Since
+  checked for presence and content (the next entry).
 - A size check of the tarball like Codex's: the registry states none to
   compare with; the cap and the SHA-512 stand in for it.
 - A prerelease (`2.5.0-beta.1`), even when asked for: the runner orders
@@ -6349,6 +6350,86 @@ and the updater itself running unattended.
   that, 9c6dd430-0ef5-416a-b294-b18b3233e146).
 - Always taking OpenCode's plain x64 build: it needs AVX2 and fails on
   older CPUs; the baseline build is the safe fallback.
+
+## OpenCode's npm provenance is checked for presence and content only, not cryptographically
+
+**Id:** 94699f34-6870-4843-aebe-afb5076e11b3
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-jpffh4vavy3z (verify the npm provenance of the managed OpenCode download, closing the gap of a compromised publish token); the feasibility brief on that card (2026-12-04: the runner is standard library only, which has no X.509 or ECDSA, so no Sigstore bundle and no `dist.signatures` can be verified without a new dependency or host tool); the lead's decision of 2026-12-04 to build option E now, the owner still choosing between A and E; the lead's live read of 2026-12-04 for `@opencode/cli-linux-x64@2.4.4`: the attestations endpoint and its two entries (npm publish v0.1 in a v0.2 bundle, SLSA v1 provenance in a v0.3 bundle), the build type, `externalParameters.workflow` with ref `refs/heads/dev`, repository and path, the DSSE subject `pkg:npm/%40opencode/cli-linux-x64@2.4.4` with a sha512 digest, and the packument's `dist.signatures` and `dist.attestations`; the reviews A3218 and A3219 of #2404 (messages seq 276888 and 276864, 2026-12-04: the statement's `_type` not required, the 1 MiB cap only checked after a 4 MiB read, an unhashable `mediaType` and deep nesting escaping as TypeError and RecursionError)
+**Revisit when:** the owner decides between A and E, the runner gains a Sigstore verifier, the vendor moves its release workflow or repository, the registry serves another bundle version or changes the attestation fields, or a live install shows the subject digest in another form than hex
+**See:** runner.md#opencode-2-is-installed-from-the-npm-registry-on-its-sha-512-integrity-agy-waits-for-a-decision — 34f47f6e-068d-4a45-b6fc-a59457c67763 — as of 2026-12-04
+
+Before the download, OpenCode's installer requires the npm provenance
+of exactly `@opencode/cli-<target>@<version>`. The metadata's
+`dist.attestations` must name the registry's attestations endpoint for
+it, with an SLSA v1 provenance. That endpoint, fetched from the
+registry like the metadata (host, redirects, https) and read no further
+than 1 MiB, must hold one SLSA v1 entry in a known Sigstore bundle whose
+DSSE payload is an in-toto Statement v1 (`_type`
+`https://in-toto.io/Statement/v1`) for `pkg:npm/%40opencode/cli-<target>@<version>`
+with the tarball's SHA-512 in hex, the GitHub Actions workflow build
+type, the repository `https://github.com/anomalyco/opencode` and the
+workflow `.github/workflows/release.yml`. Anything else is refused
+(`installer_failed`, `provenance: <what failed>`). The SHA-512 check of
+`dist.integrity` stays as it was.
+
+It is presence-and-content only, not cryptographic verification: no
+DSSE signature, Fulcio certificate, Rekor entry or registry signature
+is checked. It refuses a version published without provenance, or with
+provenance naming another source, workflow, package or digest; it does
+not refuse a forged attestation served by the registry itself. The
+card stays open for real verification.
+
+The workflow's ref is not pinned: the vendor releases from the branch
+`refs/heads/dev`, not from a tag, so a ref pin would either break every
+release or pin a branch that proves nothing extra. The bundle's
+`mediaType` is held to the two versions seen live, so a new layout is
+refused rather than guessed at. The location of the DSSE payload
+(`dsseEnvelope.payload`, base64, `application/vnd.in-toto+json`) and the
+SLSA v1 nesting (`predicate.buildDefinition`) follow the Sigstore and
+SLSA specifications; they were not read in the live answer.
+
+The statement's `_type` is required to be exactly in-toto Statement v1
+before any other field is read (review of #2404, 2026-12-04): the
+subject, predicate type and predicate mean what is checked here only in
+that layout, so another or a missing type is refused rather than read
+as if it were v1. The 1 MiB cap is passed to the fetch itself, which
+stops reading at 1 MiB and one byte; a check of the length after a read
+under the metadata's 4 MiB cap would first take up to 4 MiB of a hostile
+answer into memory (same review). The live answer is two bundles of a
+few KiB each, so 1 MiB leaves ample room. An answer that is nested past
+the JSON parser's recursion limit, or that holds a value of a type the
+checks do not foresee, is refused as provenance with that named
+(`provenance: ... nested too deeply`, `unreadable attestations`), not
+left to escape as a bare RecursionError or TypeError, which would lose
+the diagnostic. Python 3.14 checks recursion against the real stack and
+parses 100,000 levels of nesting without the error (CI of #2404, cli
+3.14 and 3.15); such input is then refused by the next check instead,
+so the tests raise the parser's RecursionError themselves.
+
+Open, pending the owner: A against E.
+- **A, the `sigstore` library in the runner, pinned:** full
+  verification (chain, transparency log, DSSE, certificate identity,
+  trust root from Sigstore's TUF repository); breaks the stdlib-only
+  rule and adds a native dependency to every runner host. It would also
+  cover Codex's Sigstore bundle. A builds on E's content checks.
+- **E, this entry:** standard library only, content checks, trust left
+  with the registry.
+
+**Rejected alternatives:**
+- An external verifier such as `cosign`, as Claude Code uses `gpgv`:
+  every host without it would refuse managed OpenCode, and its support
+  for npm's bundle format was not established.
+- A hand-written verifier on `cryptography`: a new dependency all the
+  same, with chain, transparency-log and DSSE code and a pinned trust
+  root to maintain here.
+- The registry's signature (`dist.signatures`) alone: it needs ECDSA as
+  well, and a stolen publish token gets a valid registry signature, so
+  it does not address the card's threat.
+- Waiting for the owner's choice before checking anything: E catches a
+  token used to publish without provenance today, and A keeps it.
 
 ## agy is installed as Google's own installer checks it
 
