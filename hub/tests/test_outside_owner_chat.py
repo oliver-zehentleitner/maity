@@ -517,13 +517,16 @@ def test_reading_the_chat_moves_the_bell_stamp(team: Team) -> None:
     """Review A2823 finding 1: a held bell's stamp sees the owner's mark on the agent's
     membership move, as it sees a member's chat mark."""
     from maity_hub.notifications import listing
+    from tests.test_bell_statements import look_matches
 
     _said(_say(team.agent, team, "one"))
     with team.engine.connect() as conn:
         before = listing.stamp(conn, team.outsider.id)
+    looked = look_matches(team.engine, team.outsider.id)  # the held bell's one statement
     assert _bodies(team.outsider.get(f"{_chat(team)}/messages")) == ["one"]
     with team.engine.connect() as conn:
         assert listing.stamp(conn, team.outsider.id) != before
+    assert look_matches(team.engine, team.outsider.id) != looked
 
 
 def test_the_owner_gives_no_verdict_on_their_own_message(team: Team) -> None:

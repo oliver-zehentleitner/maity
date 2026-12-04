@@ -270,7 +270,8 @@ kinds passed over, not the kinds that count, so a kind added later counts until 
 A row written before the wait (an agent's join) lies below the seen position and is not read
 again. A relation change with no later move of the stamp stays unseen until the deadline, as it
 was before: only a moved stamp starts a look, and the position stays where it was seen until
-then. Supersession, a session's end, the shutdown and the deadline are where they were.
+then. (Since tsk-03bdryjrp9bt a move of the positions alone starts the look too, so such a
+change is seen at the next look: notifications.md db06e7c2.) Supersession, a session's end, the shutdown and the deadline are where they were.
 
 The look is safe on the same ground as the held events wait's: within one project `seq`
 follows commit order (`events.emit` inserts under `lock_project`), so no row below a visible
@@ -300,6 +301,77 @@ reads them.
   the stamp would read every request's cover on each look, and each new relation would need
   its own part; the list of kinds passed over fails safe for a kind nobody thought of.
 - Other alternatives were not weighed in this change.
+
+## A held bell answers its deadline from its last look, looks in one statement, and looks with nothing woken only at its deadline
+
+**Id:** db06e7c2-8170-4d13-b7f0-0d2489b744fe
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-03bdryjrp9bt (items B1, B2, B4) and analysis tsk-xgtzhy14nz2b, toward the owner's goal of 2026-12-04 of about 3,000 connected clients on the current production hardware; the owner accepted the slower bell that day; statement counts from the hub's timing lines in `tests/test_bell_statements.py`, before and after (SQLite, a 1-second wait with one look: idle 108 → 44, woken by an item 115 → 93, a look 12 → 2, a `BEGIN` included in each)
+**See:** notifications.md#a-held-long-poll-looks-past-the-moved-heads-before-it-derives-again — e98b2d42-4d1d-4cbe-89a8-4793db05205a — as of 2026-12-04
+**See:** replicas.md#wake-ups-cross-pods-through-notify-sent-in-the-writing-transaction-one-listen-connection-per-pod — 387c2409-1c68-4bf8-a9a0-8a56a4002545 — as of 2026-12-04
+**Revisit when:** the bell's `wait` may exceed `wakeups.BELL_SAFETY_SECONDS` (a longer bell wait, analysis item B6), the stamp gains a part that `listing.look` does not read, something that should answer a held bell moves no part of the stamp and sends no notice, or the load test shows the bell's deadline answers or its looks no longer matter
+
+Three changes to the held bell (`GET /me/notifications?wait`), all for the database's statements
+per connected client:
+
+1. **The deadline answers from the last look.** The loop's last look runs at the deadline. When
+   it found nothing an answer reads moved (or moved only quietly, `listing.quietly_moved`), the
+   bell answers its opening answer again with the current `server_time`: no item, the same
+   counts, `by_project`, `sessions_rev` and `next_after` (a re-derivation that did not answer had
+   the same counts, `by_project` and `sessions_rev`, or it would have answered). Before, the deadline derived the whole answer again, about 40 statements per idle
+   wait, and the analysis found that full answer twice in every idle 55-second cycle. A wait woken
+   by a change still derives and answers at once; nothing that sends a notice waits longer. The
+   opening's `next_after` is safe for the next wait: it lies at or below every row the loop passed
+   over as quiet, so a row a later relation change makes an item of is still past it, and the next
+   opening answer derives it. A fresh head, and the `next_after` of a later re-derivation, were
+   rejected for that reason: either can step past such rows. What moves no part of the stamp and no notice (a pending registration decided) shows in
+   the next request's answer, where it showed in the deadline's before; the client asks again at
+   once, so the delay is that round trip (docs/api.md §18.2). A seat that stands in by the clock
+   (`held_projects`' `by_clock`) and a stopping hub still derive the deadline answer, as the
+   analysis advised: the first follows the clock, the second's last look may lie a pause back.
+   A look whose positions alone moved now reads the rows past the seen positions as well
+   (`quietly_moved`; quiet keeps holding with the new positions, not quiet derives). Before, it
+   counted as unchanged and a relation change with no head move (a cover, a role) waited for the
+   next move of a head or the deadline's full answer; with the deadline answering from the look
+   it would have been missed in that wait, and with the wake filter of tsk-g7q473gkannz no agent
+   chatter wakes the bell to a later look (the B3 coder's finding;
+   `test_a_cover_alone_makes_an_older_request_an_item_at_the_next_look`, red without it). It
+   costs one statement on such a look.
+2. **The bell's safety re-check is 60 s** (`wakeups.BELL_SAFETY_SECONDS`, `Held.safety`), longer
+   than its longest wait, so an idle bell looks at its deadline alone besides the look right after
+   it registers. The event waits keep 20 s. A change that sends no notice (a membership in a
+   project the bell did not watch when it opened, a session ended on another replica) now shows
+   at the deadline, within about 55 s instead of 20 s; the owner accepted that. A 30-second
+   period, which keeps one middle look, was in the analysis and not chosen.
+3. **A look is one statement** (`listing.look`): the session's liveness, `listing.stamp`'s parts,
+   the positions of any kind and the memberships with their projects come in one SELECT, the
+   aggregates as scalar subqueries, the memberships outer-joined to the session's one row with
+   each project's two heads as correlated subqueries. Who confirms stays the Python rule of
+   `claim_requests.confirms_in`, run over those rows, so the rule is not written twice; it costs a
+   statement only for a project that names the human its coordinator substitute. Each held answer
+   reads the look before it derives, in the snapshot the answer reads, and takes who confirms from
+   it, so the counts and the stamp agree as before (tsk-xgpebf72w2bc). A look went from about 11
+   statements to 1. An answer with items now reads the stamp too, inside that one statement that
+   replaced the session check and the two of who confirms (the review of #1623, gb8w, kept it from
+   reading a stamp it would not compare, a cost the merge removes). `listing.stamp` stays for the
+   mail pass, which stores it; `tests/test_bell_statements.py` and the stamp tests of the outside
+   chat and the claim requests compare the two field by field.
+
+By the analysis's arithmetic an idle 55-second bell on PostgreSQL goes from about 145 statements
+to about 50. The tests measure on SQLite with one look per wait; the PostgreSQL figure adds the
+looks and the admission statements from the code, and the load test after the release measures it.
+
+**Reason:** the bell was about 5 times an event wait in statements, from two full answers per
+cycle and an 11-statement look; at the measured mix it was the largest single share of the hub's
+SQL per second, and SQL per second is the expected limit on the way to about 3,000 clients.
+
+**Rejected alternatives:** a fresh `head` and `positions.issue` for the deadline's `next_after`
+(about 3 statements; it steps past rows passed over as quiet, see 1); the 30-second safety (one
+middle look, about half the saving of 2); a stamp written as one SQL rule including who confirms
+(the rule would exist twice, in Python for the lists and in SQL for the bell). Which events wake
+the bell (B3) and agent sign-in (A1) are other cards.
 
 ## A waiting claim request counts in its confirmer's inbox by the list's own rule, and its settlement answers a held call
 

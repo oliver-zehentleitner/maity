@@ -825,6 +825,27 @@ def test_a_held_read_returns_when_a_request_is_filed_or_settled(
         assert "maintainer/maity" not in got["by_project"]
 
 
+def test_the_held_bells_one_statement_reads_the_claim_requests_and_who_confirms(
+    agent: flow.Agent, owner: flow.Human, make_client: ClientFactory, migrated: Engine
+) -> None:
+    """`listing.look` reads the claim requests and who confirms them as `listing.stamp` and
+    `confirming_ids` do, through a filing, a promotion to a confirmer and a decline
+    (tsk-03bdryjrp9bt)."""
+    from tests.test_bell_statements import look_matches
+
+    reader = _human(make_client, migrated, "deputy", "member")
+    seen = [look_matches(migrated, reader.id)]
+    request = _requested(agent, card := _card(owner))
+    seen.append(look_matches(migrated, reader.id))
+    assert owner.patch(f"{P}/members/{reader.id}", {"trust": "admin"}).status_code == 200
+    seen.append(look_matches(migrated, reader.id))
+    assert seen[-1][2], "the promoted reader confirms in the project"
+    done = owner.post(f"{TASKS}/{card}/claim/decline", {"request_id": request["id"]})
+    assert done.status_code == 200, done.text
+    seen.append(look_matches(migrated, reader.id))
+    assert len({repr(state) for state in seen}) == len(seen)  # each step moved the stamp
+
+
 def _held_through(who: flow.Human, change: Any) -> tuple[tuple[int, int], tuple[int, int]]:
     """`(inbox, project inbox)` before a held read, and in its answer once `change` ran: the
     answer is the change's, with no item, well before its deadline of 10 seconds (§18.2)."""
@@ -929,8 +950,8 @@ def test_a_held_read_whose_substitute_starts_between_its_counts_and_its_stamp_an
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The seat's standing in follows the clock (§6.5, "Who confirms"): when the coordinator's
-    grace runs out after the opening answer counted and before it stamped, the stamp says what
-    the counts said, so the held read's next look sees the change and answers with the count
+    grace runs out after the opening answer stamped and before it counted, the counts say what
+    the stamp said, so the held read's next look sees the change and answers with the count
     of 1 well before its deadline (§18.2, tsk-xgpebf72w2bc). Looked at twice, the stamp held
     the new seat already and the read ran to its deadline."""
     import threading
@@ -952,13 +973,14 @@ def test_a_held_read_whose_substitute_starts_between_its_counts_and_its_stamp_an
     monkeypatch.setattr(availability, "substitute_stands_in", lambda conn, project: stands_in[0])
     start = reader.get("/me/notifications", params={"limit": 0}).json()
     assert start["counts"]["inbox"] == 0
-    stamped = listing.held_stamp
+    stamped = listing.look
 
-    def flipping(*args: Any) -> Any:  # the grace runs out right after the counts
+    def flipping(*args: Any) -> Any:  # the grace runs out right after the answer's look
+        found = stamped(*args)
         stands_in[0] = True
-        return stamped(*args)
+        return found
 
-    monkeypatch.setattr(listing, "held_stamp", flipping)
+    monkeypatch.setattr(listing, "look", flipping)
     answers: list[dict[str, Any]] = []
     waiter = threading.Thread(
         target=lambda: answers.append(

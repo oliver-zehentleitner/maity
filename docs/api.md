@@ -31180,7 +31180,7 @@ no membership.
 | `unread` | `true`: unread items only |
 | `kind`, `project` | filters; comma lists. `kind` takes `inbox`, `chat`, `mention`, `security`, `invitation`; any other value is `invalid` with `details.fields.kind: "unknown"` |
 | `after` | an opaque position (below), the `next_after` of an earlier answer passed back unchanged: only items past it, oldest first — for the browser notifications (§18.8) |
-| `wait` | 0–55 with `after`: hold the request until an item past `after` exists, a session record (`sessions_rev`, below), or the counts or `by_project` change with no item (a claim request confirmed or declined, §18.1), as §8.3. A cookie session holds one such long-poll beside its one events long-poll; a second one supersedes the first (`superseded: true`). A `wait` above 0 with `limit=0` is `invalid` with `details.fields.wait: "needs_limit"`: it would wait for an item it may not list |
+| `wait` | 0–55 with `after`: hold the request until an item past `after` exists, a session record (`sessions_rev`, below), or the counts or `by_project` change with no item (a claim request confirmed or declined, §18.1), as §8.3. A wait that runs out with nothing moved answers with what it read when it began: no item, the counts, `by_project`, `sessions_rev` and `next_after` of then, and the current `server_time`; a change the hub's checks during the wait do not see (a pending registration decided, §18.1) shows in the next request's answer. A cookie session holds one such long-poll beside its one events long-poll; a second one supersedes the first (`superseded: true`). A `wait` above 0 with `limit=0` is `invalid` with `details.fields.wait: "needs_limit"`: it would wait for an item it may not list |
 
 ```json
 {
