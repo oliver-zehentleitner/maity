@@ -821,23 +821,24 @@ def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 def head_branch(name: object) -> bool:
     """Whether `name` is a head branch `pr list` prints (review A3182 of #2364): a name
-    `git check-ref-format --branch` takes, and one token tools/overlap.sh's row check takes
-    (`[^[:space:][:cntrl:]]+`). Not SELECTOR, the grammar for what an agent types: that one
-    refused `release+notes`, which git takes, and passed `version.` and `a..b`, which it does
-    not. git's rules, from `refs.c`: no `..`, no `@{`, none of HEAD_BRANCH_BANNED
-    and no ASCII control character, no empty component (so no leading or trailing `/` and no
-    `//`), no component that starts with `.` or ends in `.lock`, no trailing `.`, and, for a
-    branch, no leading `-`, which `--branch` refuses and which would read as an option where a
-    tool passes the name on a command line, and not exactly `HEAD` (`strbuf_check_branch_ref`;
-    `head` and `x/HEAD` are branches; review of #2364 at 38fa3c07). So `@` inside a name
+    `git check-ref-format --branch` takes, and one token tools/overlap.sh's row check takes (no
+    ASCII space or control byte, its NOT_IN_NAME, in every locale since #2396). Not SELECTOR,
+    the grammar for what an agent types: that one refused `release+notes`, which git takes,
+    and passed `version.` and `a..b`, which it does not. git's rules, from `refs.c`: no `..`,
+    no `@{`, none of HEAD_BRANCH_BANNED and no ASCII control character, no empty component
+    (so no leading or trailing `/` and no `//`), no component that starts with `.` or ends in
+    `.lock`, no trailing `.`, and, for a branch, no leading `-`, which `--branch` refuses and
+    which would read as an option where a tool passes the name on a command line, and not
+    exactly `HEAD` (`strbuf_check_branch_ref`; `head` and `x/HEAD` are branches; review of
+    #2364 at 38fa3c07). So `@` inside a name
     (`dependabot/npm_and_yarn/@scope/pkg-1.2.3`), `+` and `=` pass. On top, not `@` alone,
     which git reads as HEAD (check-ref-format takes it as `refs/heads/@`), at most
     HEAD_BRANCH_MAX bytes, and every character printable (`str.isprintable`): a
-    non-ASCII letter, mark, digit, symbol or punctuation passes, as git and overlap.sh in a
-    UTF-8 locale take them; a Unicode space, line or paragraph separator, format character
-    (a direction override, a zero-width space), surrogate, private-use or unassigned code point
-    does not, though git takes them: overlap.sh's `[:space:]` counts some of them as space in a
-    UTF-8 locale, and the others print as something other than what they are. Such a name, like
+    non-ASCII letter, mark, digit, symbol or punctuation passes, as git and overlap.sh take
+    them; a Unicode space, line or paragraph separator, format character (a direction
+    override, a zero-width space), surrogate, private-use or unassigned code point does not,
+    though git and overlap.sh take them: they print as something other than what they are (a
+    space, a line break, nothing, reversed text). Such a name, like
     any other this refuses, refuses the whole list, never only its row: a list with a row left
     out would read as all the open pull requests. The forge keeps branches as git refs, so a
     name git refuses is not a real branch's, and refusing it costs no list of real ones."""

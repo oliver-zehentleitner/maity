@@ -5274,7 +5274,7 @@ configured `agent_path` is the one `check` reported.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's decision on req-mvywh1gykvpg (option o1), 2026-11-11, recorded on card tsk-3qb19f0r56zf: placed agents open their pull requests themselves, scoped to the project's repository; the shape (a maity command instead of gh rules) by the lead on #1663, messages 113208 and 113224; `pr list` and its fixed four fields by card tsk-m7vpf3b3zfss and the lead's approval of its scope, 2026-12-02; its head branch check by reviews A3182 and A3183 of #2364 and the closing review of its second round (exactly `HEAD`), and the lead's brief and go on them (git's rules, fail closed on a name refused, non-ASCII letters taken, Unicode spaces and format characters refused, a 1024-byte bound), 2026-12-03
+**Source:** the maintainer's decision on req-mvywh1gykvpg (option o1), 2026-11-11, recorded on card tsk-3qb19f0r56zf: placed agents open their pull requests themselves, scoped to the project's repository; the shape (a maity command instead of gh rules) by the lead on #1663, messages 113208 and 113224; `pr list` and its fixed four fields by card tsk-m7vpf3b3zfss and the lead's approval of its scope, 2026-12-02; its head branch check by reviews A3182 and A3183 of #2364 and the closing review of its second round (exactly `HEAD`), and the lead's brief and go on them (git's rules, fail closed on a name refused, non-ASCII letters taken, Unicode spaces and format characters refused, a 1024-byte bound), 2026-12-03; the test through overlap.sh itself by card tsk-mee02aedta3t after #2396 (PRs 2364 and 2396), 2026-12-04
 **Revisit when:** the runner gets a forge credential per placement or per repository (tsk-anek9pkb5r82), a harness's sandbox can deny reading a file to one command and allow it to another, a placed agent's tool needs more than the open pull requests' four fields from `pr list` (closed or merged history, files, the base), or git changes its rules for a branch name or `tools/overlap.sh` its row check
 
 Every placed session denies `gh` and `gh *` (`adapters.GH_DENIED`);
@@ -5317,15 +5317,17 @@ Dependabot `dependabot/npm_and_yarn/@scope/pkg-1.2.3`, `a=b`), one git refuses n
 (`version.`, `a..b`, `a@{b}`, exactly `HEAD` while `head` and `x/HEAD` pass, a leading `-`,
 which would also read as an option on a command line), and each printed name is one token of no space and no control character, the field
 `tools/overlap.sh`'s row check takes (reviews A3182 and A3183 of #2364). A non-ASCII letter or
-symbol passes, as git and overlap.sh in a UTF-8 locale take it; a Unicode space or separator, a
-control or format character (a direction override, a zero-width space), a private-use or
-unassigned code point or a longer name refuses the list, though git takes them: overlap.sh's
-`[:space:]` counts some of them as space, and the others print as something other than what
-they are. One refused name refuses the whole list, not only its row. A known gap: Git for
-Windows' bash in the C locale matches no non-ASCII byte with overlap.sh's
-`[^[:space:][:cntrl:]]`, so there overlap.sh refuses a saved list with a non-ASCII branch that
-maity printed (exit 2, failing closed, never a wrong 0; #2364's Windows CI run); a
-locale-independent branch-field check in overlap.sh is card tsk-enwdjj893ebj. An `allow` entry naming gh is not applied:
+symbol passes, as git and overlap.sh take it in every locale (overlap.sh tests the name only for
+the ASCII space and control bytes since #2396); a Unicode space or separator, a control or format
+character (a direction override, a zero-width space), a private-use or unassigned code point or a
+longer name refuses the list, though git takes them: they print as something other than what
+they are. One refused name refuses the whole list, not only its row. `cli/tests/test_ghpr.py`
+saves what `pr list` prints for every name it keeps and runs `tools/overlap.sh --prs-file` on
+it, in the C and a UTF-8 locale, on Linux and in Git Bash on Windows, so a change to either that parts them fails
+the CLI tests (a pull request that changes only `tools/` does not run them; every push to main
+does). Until #2396, Git for Windows' bash in the C locale refused there a non-ASCII
+branch maity printed (exit 2, failing closed; #2364's Windows CI run), and the test skipped that
+case and checked a copy of the old pattern; both are gone (tsk-mee02aedta3t). An `allow` entry naming gh is not applied:
 `maity runner check` warns about it and names `pull_requests`, and the
 runner still starts. Codex gets neither `allow` nor `pull_requests`
 (79837674-493a-43dd-8670-e8b163309bca): it cannot honour a command
@@ -5384,6 +5386,10 @@ the repository. A glob rule cannot.
   which git takes, would refuse the whole list.
 - Asking git itself (`git check-ref-format`) for each name: one process
   per pull request, and a `pr list` that needs no git of its own.
+- Testing the printed lines against a copy of overlap.sh's row pattern
+  (the test until tsk-mee02aedta3t): the copy kept the old pattern after
+  the script changed; running the script itself on the saved list follows
+  every change to it.
 
 maity reads a body file through descriptors only. It works out on the
 text alone which names lead from the clone's root to the file, refusing a
