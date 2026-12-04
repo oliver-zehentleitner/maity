@@ -163,6 +163,44 @@ def is_asker(request: Any, mine: Membership) -> bool:
     return mine.id in (request.asked_by, request.on_behalf_of)
 
 
+# The classes an agent with trust `outside` asks its own owner (§7, "An outside asker"): a
+# `contract` goes to the project's arbiter, never to an outsider, so it is refused.
+OUTSIDE_CLASSES = ("decision", "info", "consent")
+
+
+def outside_ask(request: Any, mine: Membership) -> bool:
+    """`mine`, a membership with trust `outside`, asked `request` of its own owner (§7, "An
+    outside asker"): the one kind of request such an agent reads or withdraws, on the project's
+    routes and in its resume packet. Decided by the row's shape `create_request` gives it alone:
+    personal, to the owner of the asking profile, not filed by the hub, asked by this membership
+    in its own name, with no proposal, placement, organisation, takeover or claim notice. A
+    membership of any other trust, and any other request, is no outside ask (fail closed).
+
+    Restated in SQL by `events._outside_requests` and `notifications.listing._open_personal`
+    (the owner's `by_project` count): a change here is a change there. The count takes the
+    shape alone and matches by the profile, not by `mine`: it counts what the owner's dashed
+    tab lists, the asks of a profile whose current membership there the outsider reads
+    (tsk-7bdmppqfma8r)."""
+    from maity_hub.scopes import OUTSIDE
+
+    return (
+        getattr(mine.row, "trust", None) == OUTSIDE
+        and bool(request.personal)
+        and getattr(request, "filed_by", None) is None
+        and request.to_kind == "profile_owner"
+        and request.to_profile is not None
+        and request.to_profile == mine.principal_id
+        and request.asked_by == mine.id
+        and request.on_behalf_of is None
+        and request.proposal is None
+        and request.placement_id is None
+        and request.org_id is None
+        and request.takeover_id is None
+        and request.claim_notice is None
+        and request.claim_request_id is None
+    )
+
+
 def owners_alone(conn: Connection, requests: Iterable[Any]) -> set[str]:
     """The ids among `requests` filed from an owner's round (§20.6, §20.7): `requests:answer`
     opens none of them, only its asker and its addressee see it. The round is judged by the

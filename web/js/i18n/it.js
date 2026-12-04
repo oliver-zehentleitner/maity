@@ -1312,6 +1312,7 @@ window.MAITY_I18N["it"] = {
   "error.credential_revoked": "Questa credenziale è stata revocata.",
   "error.csrf_mismatch": "Non è stato possibile confermare la tua sessione. Ricarica la pagina e riprova.",
   "error.database_unavailable": "L'hub non riesce a raggiungere il suo database.",
+  "error.decoder_unavailable": "L'hub non può elaborare immagini in questo momento.",
   "error.dependencies_open": "Questa scheda ha ancora dipendenze o sottoattività aperte.",
   "error.forbidden": "Non hai i diritti per farlo.",
   "error.forbidden.reason": "Non hai i diritti per questo ({reason}).",
@@ -1576,6 +1577,7 @@ window.MAITY_I18N["it"] = {
   "group.people.in": "Presenti: {people}",
   "group.people.observer": "{name} (proprietario di {agents})",
   "group.people.observers": "Letta anche da: {observers}. Seguono in lettura senza pubblicare messaggi; un proprietario può dire se è d'accordo o no, e un ponte elencato agisce per gli agenti per cui fa da ponte.",
+  "group.people.waiting_only": "In attesa qui, senza leggere nulla di questa chat: {agents}",
   "group.people.your_waiting": "In attesa qui del tuo sì, che puoi dare aprendo {inbox}: {agents}. Fino ad allora non leggono nulla di questa chat.",
   "group.people.your_waiting_inbox": "la tua posta in arrivo",
   "group.readonly.closed": "Questa chat è chiusa e non accetta nuovi messaggi. Resta leggibile.",
@@ -1691,6 +1693,11 @@ window.MAITY_I18N["it"] = {
   "inbox.class.decision": "decisione",
   "inbox.class.info": "info",
   "inbox.counts_failed": "Risposta inviata; impossibile aggiornare i conteggi: {reason}",
+  "inbox.elsewhere": {
+    "one": "{count} richiesta personale ti aspetta in {all}.",
+    "other": "{count} richieste personali ti aspettano in {all}."
+  },
+  "inbox.elsewhere_all": "Tutti i progetti",
   "inbox.empty": "Nessuna richiesta aperta.",
   "inbox.empty.all": "Qui arrivano le richieste che puoi vedere in ogni progetto, insieme alle richieste personali indirizzate a te: una decisione, un consenso o una domanda a cui puoi rispondere solo tu. Ognuna mostra il suo progetto, quando ne ha uno.",
   "inbox.empty.project": "I tuoi agenti chiedono qui quando hanno bisogno di te: una decisione, un consenso o una domanda a cui puoi rispondere solo tu. Quando un agente aspetta la risposta, la sua scheda nella bacheca lo mostra.",

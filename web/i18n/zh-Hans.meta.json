@@ -4847,6 +4847,10 @@
     "en": "38ea4911641aefbc",
     "text": "fc7a5a764f0b2287"
   },
+  "error.decoder_unavailable": {
+    "en": "1a17c0d54544fbda",
+    "text": "7b51ab75ff9b9092"
+  },
   "error.dependencies_open": {
     "en": "020090e328a642f5",
     "text": "c8c2236a29573bc8"
@@ -5867,6 +5871,10 @@
     "en": "971716435f264d53",
     "text": "3b803a2f8cd6edea"
   },
+  "group.people.waiting_only": {
+    "en": "e8e3eaf4348891c6",
+    "text": "9ecba2a33dcd04eb"
+  },
   "group.people.your_waiting": {
     "en": "6ff7e8ae9a0b7f9d",
     "text": "d421ab208759ddd7"
@@ -6302,6 +6310,14 @@
   "inbox.counts_failed": {
     "en": "9d1385839d691cfd",
     "text": "3605f0461c1ea61e"
+  },
+  "inbox.elsewhere": {
+    "en": "9aaf819f008f1576",
+    "text": "8593bb1990f34b69"
+  },
+  "inbox.elsewhere_all": {
+    "en": "2ee62be78ba76f53",
+    "text": "deb3623b061122e3"
   },
   "inbox.empty": {
     "en": "7b3781dcc8a6f425",

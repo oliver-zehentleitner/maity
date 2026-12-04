@@ -149,9 +149,25 @@ class Caller:
         return principal
 
     @property
-    def idempotency_caller(self) -> str:
-        """Idempotency keys are unique per credential, or per human for cookies."""
+    def idempotency_unscoped(self) -> str:
+        """The caller a key is stored under without a served member or a go: the credential, or
+        the human for cookies; every key before the scope below was stored under it."""
         return self.credential_id or self.principal_id
+
+    @property
+    def idempotency_caller(self) -> str:
+        """Idempotency keys are unique per credential, or per human for cookies (§1.5). A call
+        for a served member (`Maity-For`) or on a proxy's go (`Maity-On-Request`) keeps its keys
+        apart under the credential, one scope per served membership and request, so that the
+        same key and body for another member or another go runs instead of replaying the first
+        (hub/context/idempotency.md). The scope is hashed into the stored caller's length."""
+        own = self.idempotency_unscoped
+        served = self.membership_id if self.bridge is not None else None
+        go = self.on_request.request_id if self.on_request is not None else None
+        if served is None and go is None:
+            return own
+        scope = hashlib.sha256(f"for:{served}\non:{go}".encode()).hexdigest()
+        return f"{own}~{scope}"[: t.ID]
 
     def runner_actor(self) -> Actor:
         """A runner as the actor of an event: no membership (§15.10)."""
@@ -161,6 +177,26 @@ class Caller:
             credential_id=self.credential_id,
             via=self.via,
             runner_id=self.runner_id,
+        )
+
+    def nonmember_actor(self) -> Actor:
+        """The caller as the actor of an event in a project it holds no membership in, such
+        as an agent's owner from outside (§8.1): `actor_human_id`, with the session and the
+        credential carried as `actor` carries them for a member, so the audit columns do not
+        depend on the route. The builder for the line's owner routes and the cross-owner
+        consent request they file, the chat and its verdicts, placements, a runner's attach and
+        detach, a bridge's end and an agent profile's delete by an owner from outside
+        (tsk-jc3f15y1j8gy). Not yet every such actor: a cross-project chat (`cross_chats`) and
+        an invitation's accept (`invitations`) still build the human who is no member
+        directly, out of that card's scope. Only a human has one."""
+        if self.kind != "human" or self.human_id is None:
+            raise RuntimeError("a non-member actor without a human")
+        return Actor(
+            membership_id=None,
+            session_id=self.session_id,
+            credential_id=self.credential_id,
+            via=self.via,
+            human_id=self.human_id,
         )
 
     def actor(self, membership_id: int) -> Actor:

@@ -106,23 +106,24 @@ the outsider's joins as H1 (tsk-enfbkj0xqq5m) contracts them
 hub does not let them read "not a member"; the stored public page is
 never shown inside the tab. In a
 project, the project's state and the owner's absence ("Away until …")
-sit at the right of the project's tabs, behind a separator, in the same
-row: where there is room they keep their full width, and the tabs take
-what is left and scroll sideways there (the mouse wheel turns them; a
-fade marks the side with more; the current tab and one reached with the
-keyboard are brought into sight). Where that would leave the tabs less
-than about two tabs' width (12rem), the block gives way instead: its
-links scroll in a row of their own and the state goes under them, still
-beside the tabs; on a phone, upright or on its side (up to 960 px), the
-tabs keep a line of their own and the block is the line under them. To their left, where the project has them,
+sit at the right of the project tabs (All projects, the projects and the
+tabs menu), behind a separator, in the same row, at their full width;
+the tabs take what is left and scroll sideways there (a fade marks the
+side with more; the current tab and one reached with the keyboard are
+brought into sight, and the current tab stays there when counts widen
+the tabs). Where they would leave no room for the current tab (a phone),
+they take a line of their own between the tabs and the project's views,
+which is one line that scrolls. The views (Inbox to Settings) are always
+the header's bottom line, alone, scrolling sideways (the mouse wheel
+turns them). No row wraps. To their left, where the project has them,
 links in tabs of their own: its repository, with the forge's name and
 mark (GitHub and GitLab their own; Gitea and any other a branch mark),
 **Actions** on GitHub and Gitea, **Pull Requests** on GitHub, GitLab, Gitea and Bitbucket, the project's own
 links, and **Why**, the
 Keep the Why dashboard of the family's root (`keep_the_why_export`'s
 member at `path: ""`); each only when its address is plain `https`. On a
-phone the links, the state and the absence wrap as one list, each whole,
-none scrolled out of sight. At the top right, in this order, are the
+phone the links, the state and the absence are their own line that
+scrolls sideways. At the top right, in this order, are the
 **Lead** button where there is a lead to reach, **Chat**, **"+"**, the gear, the
 bell (notifications) and the profile. **"+"** (humans only) is a menu
 with, in this order, **Agent** (the agents page, `/agents`), **User** (the
@@ -1482,15 +1483,15 @@ each field it names in `details.fields` (`slug: taken`,
 said under the options.
 
 **Logo and banner** (`docs/api.md` §11.2). Each project shows its own
-logo next to its name: in its switcher chip, in the header, on its
-entries in `/all`, and as the tab's icon of its pages. The image comes
+logo next to its name: in its switcher chip, in the header and on its
+entries in `/all`. The browser tab's icon is never a project's logo: it
+is Maity's own (`brand/favicon.svg`, linked by `index.html`) on every
+view, and no script changes it (tsk-zm9q07tmsrc5). The image comes
 from the hub's own path (`/api/v1/projects/<owner>/<slug>/logo?v=<etag>`), read
 from `/me`'s projects where the hub puts `logo` there (`docs/api.md` §5.1), else from `GET /projects` alongside `/me`. Without one, a monogram stands
 there: the project's initials in white on one of twelve colours (each at
 least 5.2:1), chosen by the slug. The mark is decorative next to the
-project's visible name (`alt=""`, `aria-hidden`); a monogram cannot be the
-tab's icon (the hub's CSP allows no `data:` or `blob:` images), so that
-tab keeps the browser's default. The banner, where the project has one,
+project's visible name (`alt=""`, `aria-hidden`). The banner, where the project has one,
 heads the project's inbox at the full width, at most 960 pixels, and 2:1, the shape of a
 forge's social preview (GitHub: at least 640×320, ideally 1280×640). It
 is never cropped, so its text stays readable: an image of another shape
@@ -1748,7 +1749,7 @@ does:
 | Endpoint (below `/api/v1`) | Fixture |
 |---|---|
 | `GET /auth/session`, `POST /auth/login`, `POST /auth/logout` | `auth-session.json` |
-| `GET /site/chrome` | derived from the fixture's landing and legal settings, as the hub builds it (`hub/src/maity_hub/render.py`), in its English words only: `language` is `en` whatever is asked |
+| `GET /site/chrome` | derived from the fixture's landing and legal settings, as the hub builds it (`hub/src/maity_hub/frame.py`), in its English words only: `language` is `en` whatever is asked |
 | `GET /me` | `me.json`; `open_requests` and `server_time` are derived |
 | `GET /agents` | `agents.json` |
 | `GET /requests` (cross-project) | derived: the open requests of every project, each with `project` `{slug, full_name, name, state}` |
@@ -2039,9 +2040,10 @@ is the `maity` CLI in scratch git clones (`context/stack.md`). One run:
     optional;
 14. **Logo and banner**: the e2e project has no
     repository, so a monogram shows; a text file named as PNG is refused
-    before sending; a generated PNG becomes the logo in the header, the
-    switcher and the tab's icon (loaded from the hub at its real size); a
-    banner heads the inbox; the hub's project view says both are
+    before sending; a generated PNG becomes the logo in the header and the
+    switcher (loaded from the hub at its real size), while the tab's icons
+    stay `index.html`'s Maity icons in that project, in E2E Beta without a
+    logo and back again; a banner heads the inbox; the hub's project view says both are
     uploaded; removing the logo brings the monogram back;
 15. **Runners**: the empty view; a pairing for `e2e-runner`, the service's
     steps chosen first (the install line with the pairing's URL and code,

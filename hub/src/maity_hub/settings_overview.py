@@ -122,6 +122,7 @@ ENTRIES: tuple[Entry, ...] = (
     Entry("MAITY_REPLICAS", "processes", "1"),
     # security
     Entry("MAITY_SECRET_KEY", "security", secret=True),
+    Entry("MAITY_SECRET_KEY_OLD", "security", secret=True),  # only while a rotation runs
     Entry("MAITY_SEAL_VERIFIERS", "security", "0"),
     Entry("MAITY_SEALED_VERIFIERS_ONLY", "security", "0"),
     Entry("MAITY_SECOND_FACTOR_WRONG_PER_DAY", "security", "50"),

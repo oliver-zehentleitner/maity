@@ -26,6 +26,7 @@ from typing import Any
 from sqlalchemy import Connection, and_, select
 
 from maity_hub import tables as t
+from maity_hub.chunks import chunks
 
 BOUND = 1000
 UNLIMITED = "unlimited"
@@ -57,7 +58,9 @@ class Limit:
 
 
 def on(*, project_id: str | None = None, human_id: str | None = None) -> Any:
-    """The `limit_override` rows of one project, else of one account (§16.5.1)."""
+    """The `limit_override` rows of one project or of one account (§16.5.1): exactly one of
+    the two is named, since a clause for neither would read the rows of no owner, or of all."""
+    assert (project_id is None) != (human_id is None), "name a project or an account"
     lo = t.limit_override.c
     return lo.project_id == project_id if project_id is not None else lo.human_id == human_id
 
@@ -75,6 +78,21 @@ def overrides(
     if name is not None:
         where = and_(where, t.limit_override.c.name == name)
     return {row.name: row for row in conn.execute(select(t.limit_override).where(where))}
+
+
+def account_overrides(
+    conn: Connection, human_ids: set[str], name: str
+) -> dict[str, dict[str, Any]]:
+    """`overrides` of `name` on several accounts, by human id: an account with no row is not in
+    the answer. The query runs once per chunk of at most `chunks.CHUNK` ids, as every IN list
+    over ids does (hub/context/persistence.md 63ffb6dc), and none runs for no ids."""
+    lo = t.limit_override.c
+    found: dict[str, dict[str, Any]] = {}
+    for ids in chunks(human_ids):
+        rows = conn.execute(select(t.limit_override).where(lo.human_id.in_(ids), lo.name == name))
+        for row in rows:
+            found.setdefault(row.human_id, {})[row.name] = row
+    return found
 
 
 def _number(value: object) -> int:
@@ -121,7 +139,11 @@ def resolve(
 ) -> Limit:
     """The value in effect: `stored`, or the ceiling when that is lower (`source:
     "ceiling"`)."""
-    cap = ceiling(conn, name, project, agent_owner_id)
+    return limit_of(name, ceiling(conn, name, project, agent_owner_id), stored)
+
+
+def limit_of(name: str, cap: Ceiling, stored: int) -> Limit:
+    """`resolve` from a ceiling already known (`of_rows`)."""
     if stored > cap.value:
         return Limit(name, cap.value, "ceiling", cap, stored)
     if stored == UNSET.get(name):

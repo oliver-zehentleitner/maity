@@ -5,7 +5,8 @@ answering the agent join, the redirect of a person's invitation and nothing else
 the public routes by rewriting the path, never by a redirect, so the CLI and the
 curl recipe work without following one. A token-shaped path is always the join. An
 invitation's link, `GET /i/{token}`, is a `302` to the public `/invite/{token}` without a
-lookup: the invitation is accepted signed in, and this host has no session. Any other
+lookup: the invitation is accepted signed in, and this host has no session. Maity's tab icon
+(`ICON_PATH`), which the join page links, is answered from the package's bytes. Any other
 `GET` is a `302` to the public start page, any other method `not_found`. The
 host carries no session: cookies and an `Authorization` header are dropped before a
 route sees them.
@@ -16,10 +17,11 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 from starlette.types import Scope
 
-from maity_hub import paths
+from maity_hub import landing_files, paths
 from maity_hub.config import Settings
 from maity_hub.errors import error_response
 
@@ -33,6 +35,12 @@ _DROPPED = {b"cookie", b"authorization"}
 
 # The crawlers' two files belong to the public host: the join host does not have them.
 SEO_FILES = re.compile(r"/robots\.txt|/sitemap\.xml|/sitemap-\d+\.xml")
+
+# The one file the join host serves besides the join: Maity's tab icon, which its page links by
+# the same versioned address as every page of the hub (`render.icon_link`, tsk-zm9q07tmsrc5).
+# Answered here from the package's bytes, as the public host answers it: no route, no lookup.
+ICON_NAME = "brand/favicon.svg"
+ICON_PATH = landing_files.PREFIX + ICON_NAME
 
 
 def hostname(host: str) -> str:
@@ -77,6 +85,12 @@ def route(scope: Scope, settings: Settings) -> Response | None:
     invited = INVITE_PATH.match(scope.get("path", ""))
     if invited and method == "GET":
         return RedirectResponse(f"{settings.public_url}/invite/{invited.group(1)}", status_code=302)
+    if method in ("GET", "HEAD") and scope.get("path") == ICON_PATH:
+        # Read as the public host's route reads it (`landing_files.answer_for`): a `Request` over
+        # the scope only parses the query and the headers on access; no body is read.
+        icon = landing_files.answer_for(ICON_NAME, Request(scope))
+        if icon is not None:
+            return icon
     if method == "GET" and SEO_FILES.fullmatch(scope.get("path", "")):
         return error_response(404, "not_found", "no such resource")  # §16.7
     if method == "GET":

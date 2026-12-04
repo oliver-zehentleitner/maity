@@ -31,6 +31,7 @@
       "ktw_ref": null,
       "report": null,
       "personal": true,
+      "has_proposal": true,
       "status": "open",
       "answer": null,
       "created_at": "2026-10-23T05:40:00Z",
@@ -77,6 +78,7 @@
       "ktw_ref": null,
       "report": null,
       "personal": true,
+      "has_proposal": true,
       "status": "open",
       "answer": null,
       "created_at": "2026-10-24T07:10:00Z",
@@ -114,6 +116,7 @@
       "needs_in_session": null,
       "ktw_ref": null,
       "personal": true,
+      "has_proposal": false,
       "filed_by": "hub",
       "report": {
         "id": "rpt-0003",
@@ -145,6 +148,7 @@
       "needs_in_session": null,
       "ktw_ref": null,
       "personal": true,
+      "has_proposal": false,
       "filed_by": "hub",
       "report": {
         "id": "rpt-0002",

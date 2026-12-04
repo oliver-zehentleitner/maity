@@ -65,6 +65,7 @@ MARKDOWN = 16384  # characters, docs/api.md §1.7; enforced by the API, see MARK
 HEX_SHA256 = 64
 # A verifier sealed by `auth.verifiers`: `s1:` and the base64 of 60 bytes (83), or 64 hex.
 SEALED_VERIFIER = 128
+KEY_ID = 12  # `secretbox.key_id`: 6 bytes, hex
 # A namespace owner is a human or an organisation: one of the two foreign keys, and
 # `owner_id` the same id (docs/api.md §6.25, §6.26).
 OWNER_SHAPE = (
@@ -332,7 +333,8 @@ invitation = Table(
     _ref("request_id", "request.id"),
     Column("declined_at", UtcDateTime),  # the invitee's `no` (§3.4)
     Index("ix_invitation_project_id_created_at", "project_id", "created_at"),
-    # The cap per invitee and day, and the account's own invitations on its deletion.
+    # The count of a person's open invitations (by `invitee_id`), and the account's own
+    # invitations on its deletion.
     Index("ix_invitation_invitee_id_created_at", "invitee_id", "created_at"),
     **MYSQL_TABLE,
 )
@@ -501,6 +503,9 @@ recovery_code = Table(
     _ref("human_id", "human.id"),
     Column("code_hash", String(HEX_SHA256), nullable=False),
     Column("used_at", UtcDateTime),
+    # `secretbox.key_id` of the key the HMAC is under; None for a row older than the column,
+    # made under the key in force then. `maity-hub rekey` counts those it cannot recompute.
+    Column("key_id", String(KEY_ID)),
     PrimaryKeyConstraint("human_id", "code_hash"),
     **MYSQL_TABLE,
 )
@@ -574,6 +579,9 @@ known_source = Table(
     _ref("human_id", "human.id", nullable=False),
     Column("fingerprint", String(HEX_SHA256), nullable=False),
     Column("last_at", UtcDateTime, nullable=False),
+    # `secretbox.key_id` of the key the fingerprint is under, None for a row older than the
+    # column; a rotation rewrites a matched one and `maity-hub rekey` deletes the rest.
+    Column("key_id", String(KEY_ID)),
     PrimaryKeyConstraint("human_id", "fingerprint"),
     Index("ix_known_source_last_at", "last_at"),
     **MYSQL_TABLE,

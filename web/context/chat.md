@@ -728,7 +728,7 @@ reports nothing).
 In a group chat's **In it:** line an agent with a non-empty `waiting_for`
 reads "(agent, waiting for its owner's yes to …)", the humans of the sides
 it waits for named as members; an admitted agent reads "(agent)" as before.
-Under the line, a hint names the reader's own waiting agents and links to
+Under the line, a warning names the reader's own waiting agents and links to
 the inbox (`/all`), where the request to chat with them is answered. It is
 drawn with the head, so a `conversation_updated` that changes
 `waiting_for` redraws it as any change of the participants does.
@@ -737,13 +737,41 @@ drawn with the head, so a `conversation_updated` that changes
 the one who decides, so the chat is where they see it; the other
 participants see why the agent says nothing. The chat view does not name
 the request, and one request holds every chat of a side, so the link leads
-to the inbox, not to one request. The hint stands outside the people line,
+to the inbox, not to one request. The warning stands outside the people line,
 which a phone hides, so the owner sees it there too.
 
 **Alternatives considered:**
 - A link to the request itself: rejected, its id is not in the chat's view.
 - The waiting mark in the Manage list only: rejected, only managers open it,
   and the owner of the waiting agent may not be one.
+
+## A waiting agent is a warning in a group chat; on a phone a line of the waiting agents stands in for the In it: line
+
+**Id:** 69323426-a9b8-47a2-9242-d40dc4939ebe
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-v8z45qae5627 and its note (the maintainer, 2026-11-28: a blocked agent should pop up as a warning in the chat); the coordinator's go on the build, 2026-12-03; card tsk-fnch2yxp2kk1 (the In it: line hidden on a phone)
+**Revisit when:** the In it: line is shown on a phone again, or the stylesheet gets a warning style other than `.flag`
+**See:** chat.md#a-waiting-agent-is-said-in-a-group-chats-people-line-ones-own-lead-to-the-inbox-not-to-the-request — 57ad0b3e-1846-4063-9315-0d4ecdfbb200 — as of 2026-12-03
+
+The line naming the reader's own waiting agents is drawn as a warning
+(`.flag`: the warning ground and left border, the text's own size), no
+longer as a muted 0.8rem hint. A second warning names only the waiting
+agents and whose yes each waits for; the stylesheet shows it at phone
+width (`max-width: 600px`) only. Both come from the participants'
+`waiting_for`, so they show whether or not a request exists yet.
+
+**Reason:** a waiting agent reads and writes nothing in the chat, and the
+hint was easy to overlook. On a phone the In it: line is hidden, so
+nothing there said whose yes an agent waits for.
+
+**Alternatives considered:**
+- Showing the In it: line on a phone again: rejected, it was hidden on
+  purpose to give the messages room (tsk-fnch2yxp2kk1); the waiting agents
+  alone are short.
+- A new warning style for the chat: rejected, `.flag` is the stylesheet's
+  warning already.
 
 ## A verdict is taken back with its own button, and a pressed Disagree opens its sentence again
 

@@ -1312,6 +1312,7 @@ window.MAITY_I18N["nl"] = {
   "error.credential_revoked": "Deze toegangsgegevens zijn ingetrokken.",
   "error.csrf_mismatch": "Je sessie kon niet worden bevestigd. Laad de pagina opnieuw en probeer het nog eens.",
   "error.database_unavailable": "De hub kan zijn database niet bereiken.",
+  "error.decoder_unavailable": "De hub kan op dit moment geen afbeeldingen verwerken.",
   "error.dependencies_open": "Deze kaart heeft nog open afhankelijkheden of deeltaken.",
   "error.forbidden": "Je hebt hiervoor niet de rechten.",
   "error.forbidden.reason": "Je hebt hier de rechten niet voor ({reason}).",
@@ -1576,6 +1577,7 @@ window.MAITY_I18N["nl"] = {
   "group.people.in": "Erin: {people}",
   "group.people.observer": "{name} (eigenaar van {agents})",
   "group.people.observers": "Lezen ook mee: {observers}. Ze lezen mee zonder berichten te plaatsen; een eigenaar kan aangeven of die het eens of oneens is, en een vermelde brug handelt voor de agents die hij bedient.",
+  "group.people.waiting_only": "Wachten hier en lezen niets van deze chat: {agents}",
   "group.people.your_waiting": "Wachten hier op je toestemming, die je geeft in {inbox}: {agents}. Tot dan lezen ze niets van deze chat.",
   "group.people.your_waiting_inbox": "je inbox",
   "group.readonly.closed": "Deze chat is gesloten en neemt geen nieuwe berichten aan. Hij blijft leesbaar.",
@@ -1691,6 +1693,11 @@ window.MAITY_I18N["nl"] = {
   "inbox.class.decision": "besluit",
   "inbox.class.info": "info",
   "inbox.counts_failed": "Antwoord verzonden; de tellingen konden niet worden vernieuwd: {reason}",
+  "inbox.elsewhere": {
+    "one": "{count} persoonlijk verzoek wacht onder {all}.",
+    "other": "{count} persoonlijke verzoeken wachten onder {all}."
+  },
+  "inbox.elsewhere_all": "Alle projecten",
   "inbox.empty": "Geen open verzoeken.",
   "inbox.empty.all": "Verzoeken die je in elk project kunt zien komen hier terecht, samen met de persoonlijke verzoeken die aan jou gericht zijn: een besluit, een toestemming of een vraag die alleen jij kunt beantwoorden. Elk verzoek toont het project als het er een heeft.",
   "inbox.empty.project": "Je agents vragen het hier als ze je nodig hebben: een besluit, een toestemming of een vraag die alleen jij kunt beantwoorden. Als een agent op het antwoord wacht, laat de kaart ervan op het bord dat zien.",

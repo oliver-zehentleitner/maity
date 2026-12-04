@@ -1265,6 +1265,7 @@
   "error.credential_revoked": "此凭据已被撤销。",
   "error.csrf_mismatch": "无法确认你的会话。请重新加载页面后再试。",
   "error.database_unavailable": "hub 无法连接其数据库。",
+  "error.decoder_unavailable": "hub 当前无法处理图片。",
   "error.dependencies_open": "此卡片仍有未完成的依赖项或子任务。",
   "error.forbidden": "你没有执行此操作的权限。",
   "error.forbidden.reason": "你没有执行此操作的权限（{reason}）。",
@@ -1509,6 +1510,7 @@
   "group.pane": "群聊 {title}",
   "group.people.agent": "{member}（智能体）",
   "group.people.agent_waiting": "{member}（智能体，正在等待其所有者对 {sides} 的同意）",
+  "group.people.waiting_only": "正在这里等待，读不到此聊天的任何内容：{agents}",
   "group.people.your_waiting": "正在这里等待你的同意（在{inbox}中给出）：{agents}。在此之前，这些智能体读不到此聊天的任何内容。",
   "group.people.your_waiting_inbox": "你的收件箱",
   "group.people.bridge": "{name}（为 {served} 桥接）",
@@ -1628,6 +1630,10 @@
   "inbox.empty": "没有待处理的请求。",
   "inbox.empty.all": "你在每个项目中能看到的请求，连同发给你的个人请求，都会汇集到这里：只有你能做出的决定、同意或回答的问题。请求属于某个项目时，会显示其所属项目。",
   "inbox.empty.project": "你的智能体在需要你时会在这里提出：只有你能做出的决定、同意或回答的问题。智能体在等待回答时，看板上它的卡片会显示出来。",
+  "inbox.elsewhere": {
+    "other": "{all}中有 {count} 个个人请求在等待。"
+  },
+  "inbox.elsewhere_all": "所有项目",
   "inbox.every_project": "所有项目",
   "inbox.fact.asked": "提出时间",
   "inbox.fact.asked_by": "提出者",

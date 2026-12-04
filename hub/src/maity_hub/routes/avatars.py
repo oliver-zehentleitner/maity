@@ -82,8 +82,10 @@ def get_public_avatar(digest: str, request: Request) -> Response:
         raise not_found()
     data, tag, owner_id, source = found
     side = _side(request)
-    data, tag = avatars.at_size(engine, settings_of(request), owner_id, (data, tag, source), side)
-    return _image(request, data, tag, avatars.PUBLIC_HEADERS)
+    data, tag, exact = avatars.at_size(
+        engine, settings_of(request), owner_id, (data, tag, source), side
+    )
+    return _image(request, data, tag, avatars.PUBLIC_HEADERS if exact else avatars.STAND_IN_HEADERS)
 
 
 @router.get("/avatars/{member_id}")
@@ -98,8 +100,8 @@ def get_avatar(member_id: str, request: Request, caller: AnyCaller) -> Response:
     side = _side(request)
     # The version is the digest of the stored image these bytes come from, whatever `s`.
     headers = avatars.VERSIONED_HEADERS if _current(request, found[1]) else avatars.HEADERS
-    data, tag = avatars.at_size(engine, settings_of(request), member_id, found, side)
-    return _image(request, data, tag, headers)
+    data, tag, exact = avatars.at_size(engine, settings_of(request), member_id, found, side)
+    return _image(request, data, tag, headers if exact else avatars.STAND_IN_HEADERS)
 
 
 def _current(request: Request, stored_tag: str) -> bool:
@@ -147,7 +149,9 @@ def _change(
                 settings_of(request), data, sniffed, holder=avatars.holder_of(caller)
             )
         except ApiError as refused:
-            if refused.status == 400:  # a refused image counts as a change tried
+            # A refused image counts as a change tried; a decoder that cannot run here
+            # (503 `decoder_unavailable`) or no free slot (429) looked at nothing.
+            if refused.status == 400:
                 avatars.count_change(None, owner_id)
             raise
 

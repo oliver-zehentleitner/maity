@@ -95,3 +95,47 @@ reuses the landing page's files: no copy, but under `file://` each face is
 a failed request, and the e2e fixture views fail on those console errors.
 No brand faces at all, the system stack only: the refresh's type scale
 (titles in Space Grotesk, ids in JetBrains Mono) depends on them.
+
+## The browser tab always shows Maity's icon, never a project's logo; the hub's own pages link a copy of it
+
+**Id:** 3ba6991f-2252-45b5-b232-77bf5ea3e791
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the owner's request of 2026-12-03 16:48Z ("the Maity favicon sometimes changes, for example to a project's logo in the tab … It should always stay the same"), card tsk-zm9q07tmsrc5
+**Revisit when:** a project or an instance is to be branded in the tab after all, or the hub's pages and the dashboard share one asset folder
+
+The tab's icon is `brand/favicon.svg` (with `favicon-32.png` and the
+touch icon) as `web/index.html` links it, on every view, in every
+project, signed in or not; no script touches it. A project's logo shows
+in the header, its switcher chip and on All projects, never in the tab.
+The pages the hub draws itself (landing, legal, link and join pages, a
+stored public page in its frame, both maintenance pages) link
+`/assets/landing/brand/favicon.svg`, a byte-for-byte copy of the
+dashboard's file (`hub/tests/test_tab_icon.py` compares them), through
+`render.icon_link()`. A stored public page's bytes hold no icon: the
+frame or the app shell adds it when the page is served, so the public
+pages' `FORMAT` did not change. The join host's own small page (live and
+dead link, `routes/joins.py` `_html`) links the same address, and the join
+host answers that one path itself in `join_host.route`, from the
+package's bytes with the landing files' cache headers
+(`landing_files.answer`); every other path there keeps its redirect.
+
+**Reason:** the tab is where a person finds Maity among their other
+tabs; an icon that changes with the project open made it look like a
+different site, and a project without a logo fell back to the browser's
+blank default. The hub's pages load nothing from the dashboard's
+directory (a hub may run without one), hence the copy in its own
+`landing_assets/`.
+
+**Rejected alternative:** the project's logo as the tab's icon
+(`setFavicon`, from the project-logo change 9be634f1), with the browser's
+default where the project had none: what the owner asked to end. The
+icon in the stored page's own bytes: a new `FORMAT` and a re-render of
+every stored page for a link the frame carries anyway. On the join host
+(Codex review of #2393): an absolute link to the public host's file, which
+its policy (`default-src 'self'`) would have to name the public origin for,
+and which sends a cross-origin request, possibly with the public host's
+cookies, from a page whose address holds a token; an inline `data:` SVG,
+which needs `img-src data:` on a page that renders Markdown, the source
+the landing pages' policy keeps `data:` out for (hub/context/landing.md).

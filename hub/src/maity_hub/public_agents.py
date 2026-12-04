@@ -20,7 +20,7 @@ from collections.abc import Collection
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import Connection, select
+from sqlalchemy import Connection, func, select
 
 from maity_hub import (
     avatars,
@@ -33,6 +33,7 @@ from maity_hub import (
     swarm,
 )
 from maity_hub import tables as t
+from maity_hub.chunks import chunks
 from maity_hub.config import Settings
 
 KIND = "agent"
@@ -46,20 +47,42 @@ def path_of(owner_handle: str, agent_handle: str) -> str:
 def memberships(conn: Connection, agent_id: str) -> list[tuple[Any, int]]:
     """The public projects the agent is an active, not isolated member of, as `(project,
     membership id)`, in the order of their ids; the row carries the role as `member_role`."""
+    return memberships_of(conn, [agent_id]).get(agent_id, [])
+
+
+def memberships_of(
+    conn: Connection, agent_ids: Collection[str]
+) -> dict[str, list[tuple[Any, int]]]:
+    """`memberships` of each of these agents, by agent id, for all of them at once: one read of
+    the memberships for every `chunks.CHUNK` agents, and `served_of` once over the projects they
+    name. An agent with none is not among the keys."""
     m = t.membership.c
-    rows = conn.execute(
-        select(t.project, m.id.label("membership_id"), m.role.label("member_role"))
-        .join(t.membership, m.project_id == t.project.c.id)
-        .where(
-            t.project.c.public_page == "on",
-            m.agent_id == agent_id,
-            m.active.is_(True),
-            m.isolated_since.is_(None),
+    rows: list[Any] = []
+    for part in chunks(agent_ids):
+        rows.extend(
+            conn.execute(
+                select(
+                    t.project,
+                    m.id.label("membership_id"),
+                    m.role.label("member_role"),
+                    m.agent_id.label("member_agent_id"),
+                )
+                .join(t.membership, m.project_id == t.project.c.id)
+                .where(
+                    t.project.c.public_page == "on",
+                    m.agent_id.in_(part),
+                    m.active.is_(True),
+                    m.isolated_since.is_(None),
+                )
+                .order_by(t.project.c.id, m.id)
+            ).all()
         )
-        .order_by(t.project.c.id)
-    ).all()
     public = public_projects.served_of(conn, rows)
-    return [(row, row.membership_id) for row in rows if row.id in public]
+    found: dict[str, list[tuple[Any, int]]] = {}
+    for row in rows:  # an agent's rows all come from one chunk, in the database's order
+        if row.id in public:
+            found.setdefault(row.member_agent_id, []).append((row, row.membership_id))
+    return found
 
 
 def served(conn: Connection, agent: Any, owner: Any) -> list[tuple[Any, int]] | None:
@@ -122,17 +145,42 @@ def online(conn: Connection, found: list[tuple[Any, int]]) -> bool:
 def latest_session(conn: Connection, found: list[tuple[Any, int]]) -> tuple[str | None, str | None]:
     """The `model` and `harness` of the agent's most recent session in one of the projects of
     its page, each `None` when that session did not give it, both when there is none (§16.9)."""
-    s, p = t.agent_session.c, t.agent_session_project.c
-    row = conn.execute(
-        select(s.model, s.harness)
-        .join(t.agent_session_project, p.session_id == s.id)
-        .where(p.membership_id.in_([membership_id for _, membership_id in found]))
-        .order_by(s.started_at.desc(), s.id.desc())
-        .limit(1)
-    ).first()
-    if row is None:
-        return None, None
-    return row.model or None, row.harness or None
+    latest = latest_sessions(conn, [membership_id for _, membership_id in found])
+    return next(iter(latest.values()), (None, None))
+
+
+def latest_sessions(
+    conn: Connection, membership_ids: Collection[int]
+) -> dict[str, tuple[str | None, str | None]]:
+    """`latest_session` of every agent these memberships belong to, by agent id, in one read
+    for every `chunks.CHUNK` memberships: the database ranks each agent's sessions (newest
+    `started_at`, then the highest id, as `latest_session` orders them) and answers only the
+    first of each, so no agent's history is read. An agent without a session is not among the
+    keys. The project page asks it for all its agents at once (tsk-8bckx5n50193)."""
+    s, p, m = t.agent_session.c, t.agent_session_project.c, t.membership.c
+    best: dict[str, Any] = {}
+    for part in chunks(membership_ids):
+        rank = (
+            func.row_number()
+            .over(partition_by=m.agent_id, order_by=(s.started_at.desc(), s.id.desc()))
+            .label("rank")
+        )
+        ranked = (
+            select(m.agent_id, s.id, s.started_at, s.model, s.harness, rank)
+            .select_from(
+                t.agent_session.join(t.agent_session_project, p.session_id == s.id).join(
+                    t.membership, m.id == p.membership_id
+                )
+            )
+            .where(p.membership_id.in_(part))
+            .subquery()
+        )
+        for row in conn.execute(select(ranked).where(ranked.c.rank == 1)):
+            # An agent's memberships in two chunks: the newer of the two firsts.
+            kept = best.get(row.agent_id)
+            if kept is None or (row.started_at, row.id) > (kept.started_at, kept.id):
+                best[row.agent_id] = row
+    return {agent_id: (row.model or None, row.harness or None) for agent_id, row in best.items()}
 
 
 def render_agent(conn: Connection, hub: Settings, agent_id: str) -> list[public_pages.Page]:

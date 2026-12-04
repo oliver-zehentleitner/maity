@@ -171,7 +171,9 @@ class HubMiddleware:
         scope["state"]["on_join_host"] = on_join_host
         path = scope.get("path", "")
         public: bytes | None = None
-        if not on_join_host and scope.get("method") in ("GET", "HEAD"):
+        if on_join_host and scope.get("method") in ("GET", "HEAD") and path == join_host.ICON_PATH:
+            public = LANDING_FILES_CACHE  # the one file the join host answers (tsk-zm9q07tmsrc5)
+        elif not on_join_host and scope.get("method") in ("GET", "HEAD"):
             if PUBLIC_PATHS.fullmatch(path):
                 public = b"public, max-age=60"
             elif PUBLIC_AVATARS.fullmatch(path):

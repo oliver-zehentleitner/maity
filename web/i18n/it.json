@@ -1297,6 +1297,7 @@
   "error.credential_revoked": "Questa credenziale è stata revocata.",
   "error.csrf_mismatch": "Non è stato possibile confermare la tua sessione. Ricarica la pagina e riprova.",
   "error.database_unavailable": "L'hub non riesce a raggiungere il suo database.",
+  "error.decoder_unavailable": "L'hub non può elaborare immagini in questo momento.",
   "error.dependencies_open": "Questa scheda ha ancora dipendenze o sottoattività aperte.",
   "error.forbidden": "Non hai i diritti per farlo.",
   "error.forbidden.reason": "Non hai i diritti per questo ({reason}).",
@@ -1544,6 +1545,7 @@
   "group.pane": "Chat di gruppo {title}",
   "group.people.agent": "{member} (agente)",
   "group.people.agent_waiting": "{member} (agente, in attesa del sì del suo proprietario per {sides})",
+  "group.people.waiting_only": "In attesa qui, senza leggere nulla di questa chat: {agents}",
   "group.people.your_waiting": "In attesa qui del tuo sì, che puoi dare aprendo {inbox}: {agents}. Fino ad allora non leggono nulla di questa chat.",
   "group.people.your_waiting_inbox": "la tua posta in arrivo",
   "group.people.bridge": "{name} (fa da ponte per {served})",
@@ -1665,6 +1667,11 @@
   "inbox.empty": "Nessuna richiesta aperta.",
   "inbox.empty.all": "Qui arrivano le richieste che puoi vedere in ogni progetto, insieme alle richieste personali indirizzate a te: una decisione, un consenso o una domanda a cui puoi rispondere solo tu. Ognuna mostra il suo progetto, quando ne ha uno.",
   "inbox.empty.project": "I tuoi agenti chiedono qui quando hanno bisogno di te: una decisione, un consenso o una domanda a cui puoi rispondere solo tu. Quando un agente aspetta la risposta, la sua scheda nella bacheca lo mostra.",
+  "inbox.elsewhere": {
+    "one": "{count} richiesta personale ti aspetta in {all}.",
+    "other": "{count} richieste personali ti aspettano in {all}."
+  },
+  "inbox.elsewhere_all": "Tutti i progetti",
   "inbox.every_project": "ogni progetto",
   "inbox.fact.asked": "Richiesta",
   "inbox.fact.asked_by": "Richiesto da",

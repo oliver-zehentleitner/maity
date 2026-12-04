@@ -72,7 +72,9 @@ from maity_hub.db import retrying
 from maity_hub.deps import AnyCaller, HumanCaller, engine_of, origin_of, settings_of
 from maity_hub.errors import ApiError, forbidden, humans_only, invalid, not_found, rate_limited
 from maity_hub.events import Actor, emit, lock_project, newest_seq
+from maity_hub.frame import frame_inputs
 from maity_hub.ids import new_id
+from maity_hub.member_agents import agents_held
 from maity_hub.models import HANDLE_PATTERN, GitIdentity, Name, Strict, markdown, title
 from maity_hub.namespace import ProjectRoute
 from maity_hub.plain_text import plain_line
@@ -858,45 +860,6 @@ def _check_member_limits(conn: Connection, body: Any, mine: Any, existing: Any) 
             raise member_join_limit("takes_over")
 
 
-def agents_held(conn: Connection, project_id: str, owner_id: str) -> set[str]:
-    """The owner's distinct agent profiles with an active membership in the project or an
-    open first join to it (§3.1): a profile counts once, an instance join not at all."""
-    owned = select(t.agent_profile.c.id).where(t.agent_profile.c.owner_id == owner_id)
-    members = conn.execute(
-        select(t.membership.c.agent_id).where(
-            t.membership.c.project_id == project_id,
-            t.membership.c.active.is_(True),
-            t.membership.c.agent_id.in_(owned),
-        )
-    ).scalars()
-    j = t.join_link.c
-    open_joins = conn.execute(
-        select(j.agent_id).where(
-            j.project_id == project_id,
-            j.agent_id.in_(owned),
-            j.new_instance.is_(False),
-            j.replaces.is_(None),
-            j.placement_id.is_(None),
-            j.used_at.is_(None),
-            j.burned_at.is_(None),
-            j.revoked_at.is_(None),
-            j.expires_at > clock.now(),
-        )
-    ).scalars()
-    # An active placement that admits a profile not a member yet is its open first join
-    # (§15.6); its pickups are the placement's, counted here, not as joins.
-    p = t.placement.c
-    admitting = conn.execute(
-        select(p.agent_id).where(
-            p.project_id == project_id,
-            p.agent_id.in_(owned),
-            p.membership_id.is_(None),
-            p.active.is_(True),
-        )
-    ).scalars()
-    return set(members) | set(open_joins) | set(admitting)
-
-
 def _require_slot(conn: Connection, project: Any, owner_id: str, agent_id: str) -> None:
     """The owner's agents stay within `policy.member_agents_max`, read under the
     project's lock the caller took."""
@@ -1474,7 +1437,7 @@ def _html(markdown: str, title_text: str, dashboard: str = "/") -> str:
     return (
         '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-        f"<title>{html.escape(title_text)}</title>\n{product_line.HEAD}\n</head>\n<body>\n<main>\n{body}</main>\n"
+        f"<title>{html.escape(title_text)}</title>\n{render.icon_link()}\n{product_line.HEAD}\n</head>\n<body>\n<main>\n{body}</main>\n"
         f"<footer><p>{_note(dashboard)}</p>"
         f"</footer>\n{product_line.html('en')}\n</body>\n</html>\n"
     )
@@ -1487,7 +1450,7 @@ def _framed(engine: Any, request: Request, markdown: str, title_text: str) -> st
             title=title_text,
             content=_HTML.render(markdown),
             note=_note("/"),
-            inputs=render.frame_inputs(conn),
+            inputs=frame_inputs(conn),
             accept_language=request.headers.get("accept-language"),
         )
 

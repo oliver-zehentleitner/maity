@@ -275,6 +275,62 @@ request broke the whole list.
 **Rejected alternative:** filling in an empty project: it shows a
 project that is not there, and the links behind it lead nowhere.
 
+## A project's inbox says how many personal requests about no project wait on All projects, and links there
+
+**Id:** 4790c1a4-dc7f-419b-81d1-f126239cc61a
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-v8z45qae5627 (an owner looked for the agent firewall's request in a project's inbox and found none, 2026-11-28); docs/api.md §7, §9.6; web/js/inbox.js
+**Revisit when:** a personal request about no project is listed in a project's inbox, or the hub gives such requests a project
+**See:** inbox.md#a-personal-request-may-carry-no-project — 5857ebb6-4ecb-47cc-8bb4-278c2c406abb — as of 2026-12-03
+
+A project's inbox starts its list with a muted line, "N personal
+request(s) wait on All projects.", linked to /all, when the `GET
+/requests` it already loads holds open personal requests with `project:
+null` (the agent firewall's request to chat with one's agents, §9.6,
+among them). It lists none of them itself; All projects shows no such
+line.
+
+**Reason:** the request was filed and open, but the owner looked for it
+in the project where the agent waited and found nothing, so it read as
+never filed. The count comes from the answer the project's inbox already
+reads, so nothing new is asked of the hub.
+
+**Alternatives considered:**
+- Listing those requests in every project's inbox: rejected, a request
+  about no project would show in each project at once, and answering it in
+  one would make it vanish from the others.
+- Leaving it to the bell and All projects: rejected, that is what the
+  owner missed.
+
+## The not-listening digest is told apart by class info, not by what it lacks
+
+**Id:** db563048-4dce-45b3-8456-12f81073778e
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-v8z45qae5627; docs/api.md §5.3 (the digest, class `info`), §7 (`class`), §9.6 (the request, class `consent`); web/js/inbox.js (`digest`, `nobodyWaits`)
+**Revisit when:** the hub files another personal `info` request without project, organisation or report, or gives the digest a field of its own
+
+The inbox treats a request as the not-listening digest (its "Your
+agents" link to /agents, no Meanwhile line) only when the hub filed it,
+it is personal, without project, organisation or report, and its class
+is `info`. The Meanwhile line is left out only for the hub's own notices:
+a hub-filed request that is not a consent.
+
+**Reason:** the earlier test matched every hub-filed personal request
+without project, organisation or report, so the agent firewall's request
+(§9.6, class `consent`) read as the digest and lost its Meanwhile line.
+`while_open` cannot tell them apart: the hub sets `wait` on everything it
+files.
+
+**Alternatives considered:**
+- One more exclusion for the §9.6 request: rejected, the next hub-filed
+  request without project would read as the digest again.
+- Telling them apart by `while_open`: rejected, the column is `wait` on
+  all of them.
+
 ## A report's request in the inbox only opens the report
 
 **Id:** f50ed8ee-5948-43c8-817a-d1b008bf1f5a
@@ -325,15 +381,15 @@ A body whose parsed form differs from its text (compared without the white space
 
 **Rejected alternatives:** the raw text only: hard to read, and the contract asks for pretty-printing. A sentence only under Exactly as sent, closed by default: the owner reads the open form first. An allow-list of printable ASCII for what counts as visible: a path or a body may carry real non-ASCII text the owner must read as it is. Refusing to show a body whose parsed form differs: the hub stores it as valid JSON, and the owner can say No.
 
-## A project's inbox reads its open requests first; the answered ones only when asked for
+## A project's inbox reads its open requests first, the answered ones only when asked for; the dashed tab's reads the owner's personal list alone
 
 **Id:** 874d4952-a257-4cd1-ac51-34b410b0a9a1
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the card tsk-y8gkq1kvt63c (the owner's request: the inbox took 7 s on prod); the measurement and plan on tsk-fxjtwmkc4md5 (notes nte-dpe78x619re6, nte-n1rj7s15xw3f: 4.6 s of the 7 s were three serial pages of the full request history); web/js/inbox.js `load`, `closedOf`
+**Source:** the card tsk-y8gkq1kvt63c (the owner's request: the inbox took 7 s on prod); the measurement and plan on tsk-fxjtwmkc4md5 (notes nte-dpe78x619re6, nte-n1rj7s15xw3f: 4.6 s of the 7 s were three serial pages of the full request history); the card tsk-rgx0h4k2gzjx and the maintainer's and the lead's go of 2026-12-02 (the dashed tab's Inbox for the owner of an agent from outside; docs/api.md §7 "An outside asker", §2.3, §18.2); the reviews of PR 2369 and the lead's ruling on the second one (only the agent's asks, and the pill counting them), and on the third (the list leaves out what the count does; the request view's `has_proposal`, docs/api.md §7, the one hub change); the card tsk-7bdmppqfma8r (a review found the pill and the list apart for an isolated or held agent and a rejoined one) and the lead's ruling of 2026-12-02 that these are P3 follow-ups to PR 2369; hub/src/maity_hub/notifications/listing.py `_open_personal`, hub/src/maity_hub/public_members.py `agent_shown`; web/js/inbox.js `load`, `outsideAsk`, `closedOf`, `outside`; web/js/notify.js `projectCount`; web/js/app.js `NAV` (`outsider: "owner"`)
 **See:** inbox.md#the-inbox-is-the-requests-alone-activity-is-on-the-bell-the-chat-button-and-notifications — 2ff6afe9-ed47-4ffd-b12d-947cfb7774ca — as of 2026-11-08
-**Revisit when:** the hub's request list gets a page size or an order that makes the full history cheap, or the inbox shows the answered ones by default
+**Revisit when:** the hub's request list gets a page size or an order that makes the full history cheap, or the inbox shows the answered ones by default; or an outsider is to read any request of the project but their own agent's asks, or `GET /requests` gets a project filter; or the hub's count (`_open_personal`) leaves out another kind of row; or the members an outsider reads stop being those the public page names, which the count restates
 
 A project's inbox asks its list with `status=open`. **Show** → all reads the
 answered and withdrawn requests then (`status=answered,withdrawn`, §7),
@@ -345,16 +401,60 @@ selection to the view that stands; so does every read on the way in. A link to a
 and shows it among the answered, as before. The cross-project inbox always
 showed the open ones alone and reads as it did.
 
+The dashed tab is the one exception (2026-12-02). An outsider who owns an
+agent there with trust `outside` gets the Inbox tab, as they get Chat
+(`outsider: "owner"`), and it lists that agent's asks of them: their personal
+requests of this project from `GET /requests` with `status=all`, filtered to
+`personal`, the project's full name and an asker that is one of their agents
+with trust `outside` in the project's member list, asking its own owner
+(`to: profile_owner:<that agent>`), every status in the one read
+(`outsideAsk`). Another personal request of the project to them, an
+invitation to it among them, is not listed there. Nor are the hub's notices
+and the agent's soul proposals, the same rows the hub's count leaves out: the
+list item's `filed_by`, `has_proposal`, `claim_notice`, `claim_request_id`,
+`on_behalf_of`, `placement`, `takeover_id` and `org` are all empty on an ask
+(hub/src/maity_hub/notifications/listing.py `_open_personal`), open or closed,
+with no further read. The tab's count is the
+hub's `by_project` entry, which counts those same open asks for a project
+they are no member of (js/notify.js `projectCount`, docs/api.md §18.2). Both
+take one rule (tsk-7bdmppqfma8r): an ask of an agent whose current membership
+is among the members the outsider reads, so an isolated or held agent's asks
+are neither listed nor counted, and a removed agent that joined again has its
+old open asks back in both, matched by the profile. It reads
+no project request route at all, neither the list, nor the closed ones on
+**Show** → all, nor a linked request by its id; the hub answers an outsider
+`not_found` on each. Answering and withdrawing go to `/requests/{id}` as for
+every personal request. The claim requests box stays a member's (below).
+
 **Reason:** the inbox read `status=all`, every request the project ever had,
 page after page, before it drew anything; what it shows by default is the
 open ones. Reading those alone keeps the first drawing's cost flat as the
-history grows.
+history grows. For the outsider the project's routes are closed (§2.3), and
+the personal list is exactly what is theirs, so it is the only source; it
+holds one human's own requests, not the project's history, so reading every
+status at once costs what the open ones would.
 
 **Rejected alternatives:** a smaller page of the full history, which still
 reads closed requests nobody asked to see and needs a second read for the
 open ones it cut off; reading the answered ones in the background after the
 first drawing, which spends the same reads on every visit. Both are
-inferred, the card did not discuss them.
+inferred, the card did not discuss them. For the dashed tab: reading the
+project's routes and showing what does not fail, which asks the hub for what
+it closes to an outsider and would show anything a route opened later by
+mistake; and a hub filter or route of its own for the project's personal
+requests, which the lead's scope did not take: the account list already
+answers it. Listing every personal request of the project, which let an
+invitation to it into an Inbox that is the agent's asks (the second review
+of PR 2369); and taking the tab's count from the member's `open_requests`,
+which an outsider has none of, so the pill said nothing while asks waited
+(the lead's ruling on that review: the count is the list's rows). Reading
+every candidate row by its id to tell a soul proposal by its
+`memory_proposal` (the third review): a read per row, closed ones included,
+where one boolean in the list view answers it. Counting by the membership
+that asked, as the count did first (tsk-7bdmppqfma8r): it counted an isolated
+or held agent's asks that the list hides, and none of a rejoined agent's old
+asks that the list shows by the profile; the count now joins the agent's
+current membership and the members' own rule (`agent_shown`).
 
 ## An outsider's claim request stands in the inbox from the bell's item, while its card says it still waits
 
@@ -416,15 +516,17 @@ request waiting behind one failed read.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** the card tsk-ab61bm1fbev6 (the web half of tsk-xrn8967mbrtk, PR 2317); docs/api.md §6.4 `can_confirm`, §6.5 "What waits for a confirmer"; web/js/inbox.js `claimRequestsPage`, web/js/board-edit.js `mayConfirm`; review A3080 of PR 2344 (focus after Show more, the fixture's cursor)
+**Source:** the card tsk-ab61bm1fbev6 (the web half of tsk-xrn8967mbrtk, PR 2317); docs/api.md §6.4 `can_confirm`, §6.5 "What waits for a confirmer"; web/js/inbox.js `claimRequestsPage`, web/js/board-edit.js `mayConfirm`; review A3080 of PR 2344 (focus after Show more, the fixture's cursor); the card tsk-rgx0h4k2gzjx, 2026-12-02 (the dashed tab's Inbox, which still asks no claim requests)
 **See:** inbox.md#an-outsiders-claim-request-stands-in-the-inbox-from-the-bells-item-while-its-card-says-it-still-waits — 3c9e4560-5b0f-4589-b572-2122b51088be — as of 2026-12-01
-**Revisit when:** the hub lists claim requests with counts or a filter, or a confirmer is told by a request of §7 rather than a bell item
+**See:** inbox.md#a-projects-inbox-reads-its-open-requests-first-the-answered-ones-only-when-asked-for-the-dashed-tabs-reads-the-owners-personal-list-alone — 874d4952-a257-4cd1-ac51-34b410b0a9a1 — as of 2026-12-02
+**Revisit when:** the hub lists claim requests with counts or a filter, or a confirmer is told by a request of §7 rather than a bell item, or an outsider is to confirm a claim request
 
 The **Claim requests** box stays where 3c9e4560 put it, above the requests in
 the project's inbox and in the inbox of all projects, each row leading to its
 card, whose panel holds Confirm and Decline. Its rows now come from the hub's
 lists: `GET …/claim-requests` inside a project (asked only by a member; an
-outsider in the dashed tab asks nothing), `GET /claim-requests` across
+outsider in the dashed tab asks nothing, also where the tab shows them an
+Inbox of their own agent's asks, 874d4952), `GET /claim-requests` across
 projects (a human's). The list comes oldest first with the requesting agent,
 the card and, across projects, the project, so no card is read for it. The
 first page is 50; **Show more (N loaded)** reads the next one by its

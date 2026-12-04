@@ -1297,6 +1297,7 @@
   "error.credential_revoked": "Ces informations d'identification ont été révoquées.",
   "error.csrf_mismatch": "Votre session n'a pas pu être confirmée. Rechargez la page et réessayez.",
   "error.database_unavailable": "Le hub ne peut pas joindre sa base de données.",
+  "error.decoder_unavailable": "Le hub ne peut pas traiter d'images pour le moment.",
   "error.dependencies_open": "Cette carte a encore des dépendances ou des sous-tâches ouvertes.",
   "error.forbidden": "Vous n'avez pas les droits pour cela.",
   "error.forbidden.reason": "Vous n'avez pas les droits pour cela ({reason}).",
@@ -1544,6 +1545,7 @@
   "group.pane": "Discussion de groupe {title}",
   "group.people.agent": "{member} (agent)",
   "group.people.agent_waiting": "{member} (agent, attend le oui de son propriétaire pour {sides})",
+  "group.people.waiting_only": "En attente ici, sans rien lire de cette discussion : {agents}",
   "group.people.your_waiting": "En attente ici de votre oui, à donner dans {inbox} : {agents}. D'ici là, ils ne lisent rien de cette discussion.",
   "group.people.your_waiting_inbox": "votre boîte de réception",
   "group.people.bridge": "{name} (relaie pour {served})",
@@ -1665,6 +1667,11 @@
   "inbox.empty": "Aucune demande ouverte.",
   "inbox.empty.all": "Les demandes que vous pouvez voir dans tous les projets arrivent ici, avec les demandes personnelles qui vous sont adressées : une décision, un consentement ou une question à laquelle personne d'autre que vous ne peut répondre. Chacune indique son projet quand elle en a un.",
   "inbox.empty.project": "Vos agents posent ici leurs demandes quand ils ont besoin de vous : une décision, un consentement ou une question à laquelle personne d'autre que vous ne peut répondre. Quand un agent attend la réponse, sa carte sur le tableau l'indique.",
+  "inbox.elsewhere": {
+    "one": "{count} demande personnelle attend dans {all}.",
+    "other": "{count} demandes personnelles attendent dans {all}."
+  },
+  "inbox.elsewhere_all": "Tous les projets",
   "inbox.every_project": "tous les projets",
   "inbox.fact.asked": "Demandé",
   "inbox.fact.asked_by": "Demandé par",

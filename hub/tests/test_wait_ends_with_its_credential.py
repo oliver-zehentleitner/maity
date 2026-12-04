@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Engine, update
 
-from maity_hub import clock, events, longpoll, moderation
+from maity_hub import clock, events, longpoll, moderation, wakeups
 from maity_hub import tables as t
 from maity_hub.auth import revocation, sessions
 from maity_hub.routes import events as events_route
@@ -117,6 +117,7 @@ def test_another_replica_ends_the_wait_at_its_next_pass(
     """Written in the database without a notice, as another replica would: the next pass
     reads the row and ends the wait, never one that keeps delivering."""
     monkeypatch.setattr(events_route, "FALLBACK_SECONDS", FAST)
+    monkeypatch.setattr(wakeups, "SAFETY_SECONDS", FAST)  # with a listener (PostgreSQL) too
     began = time.monotonic()
     if change == "revoked":
         reader = _agent(migrated, owner)

@@ -1275,7 +1275,16 @@ def _opencode(ctx: Context, env: dict[str, str]) -> Launch:
     # The model is the configuration's top-level `model` for both modes: opencode 2.3's TUI
     # (no subcommand) has no `--model` and exits on it (tsk-daa6e0gfncg0). `opencode run`
     # still takes `--model`, so a supervised run carries it twice, the same value.
-    path = _write(ctx, ctx.agent_dir / "opencode.json", {**opencode_config(ctx), "model": model})
+    written = {**opencode_config(ctx), "model": model}
+    if managed(ctx):  # the runner swaps versions (§15.16); the tool never updates itself
+        # OpenCode 2's documentation names the setting `update: disable`; the legacy key
+        # `autoupdate: false` and OPENCODE_DISABLE_AUTOUPDATE=true each resolved to it on a real
+        # 2.3.0 (a reviewer's run, with an empty configuration as the control that did not), and
+        # `autoupdate: false` did on a real 2.4.0. The legacy key stays, as the verified form;
+        # 2.4.4 and the unattended updater itself are not verified (tsk-9hs09m3y4cm1).
+        written["autoupdate"] = False
+        env = {**env, "OPENCODE_DISABLE_AUTOUPDATE": "true"}
+    path = _write(ctx, ctx.agent_dir / "opencode.json", written)
     # Without the switch the repository's opencode.json wins over OPENCODE_CONFIG, and its
     # .opencode/ directories bring agents, commands and plugins.
     env = {**env, "OPENCODE_DISABLE_PROJECT_CONFIG": "1", "OPENCODE_CONFIG": str(path)}

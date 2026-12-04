@@ -118,6 +118,9 @@ the cluster.
 {{- if and .Values.secretKey.sealVerifiers (not .Values.secretKey.existingSecret) -}}
 {{- fail "secretKey.sealVerifiers needs secretKey.existingSecret: the verifiers are sealed with the instance key" -}}
 {{- end -}}
+{{- if and .Values.secretKey.old.existingSecret (not .Values.secretKey.existingSecret) -}}
+{{- fail "secretKey.old needs secretKey.existingSecret: the old key is read next to the new one, which seals" -}}
+{{- end -}}
 {{- if and .Values.secretKey.sealedVerifiersOnly (not .Values.secretKey.sealVerifiers) -}}
 {{- fail "secretKey.sealedVerifiersOnly needs secretKey.sealVerifiers: without sealing every new verifier is plain and refused" -}}
 {{- end -}}
@@ -179,6 +182,13 @@ Everything in the environment but the database URL; it begins with a newline, so
     secretKeyRef:
       name: {{ . }}
       key: {{ $.Values.secretKey.key }}
+{{- end }}
+{{- with .Values.secretKey.old.existingSecret }}
+- name: MAITY_SECRET_KEY_OLD
+  valueFrom:
+    secretKeyRef:
+      name: {{ . }}
+      key: {{ $.Values.secretKey.old.key }}
 {{- end }}
 {{- if .Values.secretKey.sealVerifiers }}
 - name: MAITY_SEAL_VERIFIERS

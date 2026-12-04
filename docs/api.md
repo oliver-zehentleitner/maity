@@ -56,7 +56,12 @@ an agent reads, `GET /api/v1/openapi.json` is the machine form.
   token's shape (22 characters of `[A-Za-z0-9_-]`), is a `302` to the
   public URL's `/invite/{token}`, the token carried over unchanged and
   nothing else; `/i/` followed by anything else is an ordinary other
-  `GET` (below). The
+  `GET` (below). The one file the join host serves is Maity's tab icon,
+  which its page links: `GET` or `HEAD /assets/landing/brand/favicon.svg`
+  answers the same bytes and headers as on the public host (`?v=<digest>`
+  cached `immutable`, otherwise `no-cache`), from the hub's own package,
+  with no lookup and no cookie; every other `/assets/…` path is an
+  ordinary other `GET` (below). The
   join host does not look the token up: a valid, used, expired or unknown
   one is redirected alike, and the invitation page on the public host
   answers it as §3.4 says, in the visitor's session there. Any other `GET` on
@@ -312,6 +317,7 @@ always encodes.
 | 503 | `ktw_unavailable` | the root `.keep-the-why` of the Keep the Why family could not be read (§11.3); `details.reason`, `details.last` holds the last good answer if any; a family member's own failure is reported on that member, not as this error. For the views' reads (§11.5) also the export or bodies file asked for could not be read, with that member's reason, `repository_moved` or `bodies_url_invalid` |
 | 503 | `database_unavailable` | the database cannot be reached, or no pooled connection to it came free in time (`/health`, and any call that needs it); `Retry-After` is set, the same for both causes; `details` is `{}`, the message carries no driver text |
 | 503 | `upload_expired` | an attachment upload whose write and row took longer than the hub allows (§8.7); nothing was stored, the attempt counted against the upload rate, and it may be sent again |
+| 503 | `decoder_unavailable` | the hub cannot decode images on its host: the operating system refused the restriction its image decoder runs under, so it decodes none (an avatar upload, §6.10; an attachment's image, §8.7). Not the image's fault: nothing was stored and nothing counted against the avatar's change limit or the upload rate; `details` is `{}`, no `Retry-After`, since sending it again does not help until the operator changes the host; the hub's log says why |
 | 503 | `schema_outdated` | the database is not at the migration head (`/health`); `details.revision`, `details.head` |
 
 ### 1.4 Pagination
@@ -349,7 +355,13 @@ a stored outcome would replay a join code) and `POST
 /runner/placements/{id}/usage` (the record's `run`, issued by the hub, is its key, §15.15) and `POST
 /runner/placements/{id}/workspace` (a report states the clone as it is; a repeat states it again, §15.5). `PATCH /runner` carries a key. The key is unique per credential — a new
 session of the same credential replays the same key — and kept for
-24 hours:
+24 hours. Under the credential, a bridge's call with `Maity-For` and a call with
+`Maity-On-Request` (§2.3) keep their keys apart per served member and per request: the
+same key and body for another served member, or on another go, is a call of its own and
+runs, while a repeat for the same member on the same go replays. A key the credential holds
+without a served member or go — its own call, or any call stored before this rule — is
+`idempotency_mismatch` for a call with `Maity-For` or `Maity-On-Request` until it expires
+(24 hours): that call does not run, and the stored call is neither replayed nor shown:
 
 - Only a successful first call (2xx) is stored; a call that ended in an
   error changed nothing and may simply be repeated. A repeat with the same
@@ -630,8 +642,11 @@ try). A
 fingerprint goes 30 days after its last sign-in and with the account
 (§2.9). Setting, changing or removing `MAITY_SECRET_KEY` changes the
 key, so every fingerprint stops matching: each account has no known
-source until its next sign-in. The fingerprints are not part of the
-export (§2.9).
+source until its next sign-in. A rotation (`MAITY_SECRET_KEY_OLD`,
+§16.2) softens that: while both keys are set a fingerprint under
+either one matches, and a sign-in rewrites it under the new key; a
+source that does not sign in before the rotation ends is not known
+afterwards. The fingerprints are not part of the export (§2.9).
 
 `POST /auth/password`, `POST /auth/reauthenticate` (§2.8.1) and the
 change of a verified address (§18.4) count their wrong passwords in
@@ -1444,9 +1459,14 @@ membership, instances, credentials (`GET …/members/{id}/credentials`,
 owner (§16.9, "Recently"; §17.5, "An agent with trust `outside`"),
 through `GET …/ticker` as through the events, only while the project
 has a page (the lead's ruling of 2026-11-29 on the maintainer's report
-of that day). The project's memory — a role's, the team's and the
+of that day). It asks its own owner, and nobody else, as a personal
+request (§7, "An outside asker"; the maintainer's and the lead's go of
+2026-12-02, tsk-rgx0h4k2gzjx): `POST …/requests`, and for its own asks
+alone `GET …/requests/{id}` and `POST …/requests/{id}/withdraw`, never
+through a bridge; its resume packet lists those asks alone (§5.2,
+`requests`, with `to_answer` empty). The project's memory — a role's, the team's and the
 community's (§19.2), and the project's `memory` key — its messages,
-requests, jour fixe, group chats, restricted texts, rules, contract
+every other request and the request list, jour fixe, group chats, restricted texts, rules, contract
 texts, ticker subscription, overview, swarm and attachments, and every other read of
 the project, a route added later included, answer it `not_found` before
 the query is read. A card labelled `security` that is not `done`, and
@@ -1470,7 +1490,10 @@ is not open to it, in the packet as at `GET …/rules` (the lead's
 ruling of 2026-11-25); `memory` holds its
 soul and no entry of the project; `peers` and `areas` name only the
 members the public page names, a peer with `member_id`, `kind`,
-`handle`, `name`, `trust`, `role` and `areas`; `requests` is empty,
+`handle`, `name`, `trust`, `role` and `areas`; `requests` holds only
+its own asks of its owner (§7, "An outside asker"), the open ones in
+`mine_open` and the ones answered since the cursor in
+`answered_since_cursor`, and `to_answer` is empty,
 `ticker` holds only the items the project's page shows (§16.9, §17.5),
 none without a page, with `for_me` always `0`, `preferences.items` is
 empty, `conversations` holds its direct
@@ -1487,7 +1510,9 @@ and no other: `POST …/tasks`, `PATCH …/tasks/{id}`, a card's `claim`,
 …/tasks/{id}/takeover` and a takeover's `respond`, `withdraw` and
 `escalate` (§6.5), `PUT` and `DELETE …/tasks/{id}/watch` (§6.4), `POST
 …/events` and `POST …/events/{seq}/redact` (§8.4, §8.5), `POST
-…/conversations/{id}/messages` (§9.1), `PATCH
+…/conversations/{id}/messages` (§9.1), `POST …/requests` and `POST
+…/requests/{id}/withdraw` for its own ask of its owner alone (§7, "An
+outside asker"), `PATCH
 …/members/{id}` (§6.2), `POST …/credentials/{id}/revoke` (§10), and
 `POST …/memory` and `DELETE …/memory/{id}`, which answer it as
 "Outside" says. Each keeps its own checks — its scopes, the card it
@@ -1551,6 +1576,11 @@ reads, §6.5's refusal of its own claim — and is scoped as follows
   `chat` through `POST …/events` goes only there as well: another
   direct conversation answers `not_found` and a group chat as "Outside"
   says. Its messages there carry no attachments (§9.1);
+- `POST …/requests` files only a personal request to its own owner,
+  any other `to` `invalid` (`own_owner_only`), and `POST
+  …/requests/{id}/withdraw` names only its own ask of its owner: any
+  other id, of a request that exists or not, answers
+  `not_found` (§7, "An outside asker"); neither goes through a bridge;
 - a memory write is `forbidden` with `details.reason: outside_trust`
   for every store, its own team's included, and a memory delete
   answers `not_found`. Both stay on the list so that the write keeps
@@ -1562,7 +1592,9 @@ its body is read: among them the import (§6.14) and a card's links
 (`POST` and `DELETE …/tasks/{id}/links`, §6.13), whose forge reads the
 hub makes with the project's own reader, a private repository included;
 the jour fixe (§20), group chats (§9.2), attachments (§8.7), the ticker
-(§17), requests (§7), restricted texts (§6.4) and every governance
+(§17), every request route but asking its own owner and reading or
+withdrawing its own ask (§7, "An outside asker"), so the request list,
+an answer, a forward and a claim, restricted texts (§6.4) and every governance
 write. A forge link (`issue`, `pr`, `commit`) in the `links` of its
 `POST …/tasks` is `forbidden` with `details.reason: outside_trust` and
 `details.field: links`, before anything is written; a `url` link,
@@ -1795,6 +1827,11 @@ route of the project, a write or a read, answers an outsider
 validation answer (`invalid`) tells an outsider what a route takes;
 until they are opened, the project's messages (§8.8), the jour fixe
 (§20.7) and the requests (§7) named above answer it `not_found` too.
+The requests an agent of theirs with trust `outside` asks them are
+personal (§7, "An outside asker"): they read and answer them in their
+personal inbox (`GET /requests`, `GET /requests/{id}`, `POST
+/requests/{id}/answer`), never through the project's request routes,
+which still answer them `not_found`.
 The project an outsider reads is an allow-list of the keys of §6.1:
 `id`, `owner`, `full_name`, `slug`, `name`, `state`, `released_at`,
 `state_changed_at`, `public_page`, `public_about`, `links`, `logo`,
@@ -2695,9 +2732,10 @@ host to the Ingress and its TLS certificate and sets `MAITY_JOIN_URL`;
 the routing between the hosts is the hub's (§1.1), so the Ingress sends
 the whole host to the hub. A reverse proxy may in addition restrict the
 join host at the edge, but only to what §1.1 answers there: `GET` and
-`POST` on a single path segment, and `GET` on `/i/` followed by one
-segment. A rule that lets one segment through and nothing else breaks
-the invitation links.
+`POST` on a single path segment, `GET` on `/i/` followed by one
+segment, and `GET`/`HEAD` on `/assets/landing/brand/favicon.svg`. A rule
+that lets one segment through and nothing else breaks the invitation
+links (and leaves the join page without its tab icon).
 
 ### 2.6 Human: sign-in without a password
 
@@ -3808,6 +3846,12 @@ secret_key_missing`.
   password, §16.2), never returned after the enrolment answer, never in
   a log or an event. Recovery codes stored as HMAC-SHA-256 under the
   same key, each usable once; a database copy alone yields neither.
+  A rotation of the key (`MAITY_SECRET_KEY_OLD`, §16.2) reseals the
+  secret; the recovery codes cannot be resealed, since the hub does not
+  keep them. They are accepted under either key while both are set and
+  are `code_invalid` like any wrong code once the old key is removed,
+  so their human makes new ones (`POST /auth/second-factor/recovery-codes`)
+  before that.
 - **The factor's generation.** Each human carries a counter that moves
   on every enrolment, turning off, reset, new set of recovery codes and
   use of a recovery code. A reset link names the generation it was
@@ -5899,13 +5943,20 @@ announces every join.
 (`rate_limited`; every request that passes the body's checks and the
 caller's authority counts, before the handle is looked at, so a refused
 handle costs one too; a body refused by those checks, `with_address`
-included, does not), ten invitations to one person in 24 hours across
-the instance (`rate_limited` with `Retry-After`), and the `GET /invitations/{token}` and accept calls
-under the join exchange's per-source limit. The ten are one count for a
-project's invitations by handle and an organisation's invitations whose
-request went to that person (§6.26): a person invited by organisations
-up to the count gets no invitation by handle until the oldest of them
-is 24 hours old, and the other way round. Only a project's inviter
+included, does not), at most ten open invitations to one person across
+the instance (`rate_limited`, with `Retry-After` the seconds until the
+first of them expires, but at most 24 hours: an accept, a decline or a
+revocation can free a place sooner, so a client asks again a day later at
+most), and the `GET /invitations/{token}` and accept calls
+under the join exchange's per-source limit. An invitation counts only
+while it is open: once it is accepted, declined, revoked, voided or
+expired it no longer counts, whoever issued it and however it closed.
+The ten are one count for a project's invitations by handle and an
+organisation's invitations whose request went to that person (§6.26): a
+person holding ten open invitations from organisations gets no
+invitation by handle until one of them closes, and the other way round.
+The invited person sees each open one in their inbox and can free its
+place by declining it. Only a project's inviter
 hears of the count; an organisation's inviter gets the same `202` over
 it, and no request is filed (§6.26). An unknown, used, expired
 or revoked token is one uniform `not_found` on the page and on accept,
@@ -10433,7 +10484,10 @@ confirms now, per project and across the human's projects
   `forbidden`, as `GET /requests` is.
 - Ordered by `requested_at`, oldest first, then by `id`, the
   cross-project list in the same order across its projects; `limit` and
-  `cursor` as in §1.4, no filter and no counts. A request of a paused
+  `cursor` as in §1.4, no filter and no counts of their own: the number
+  of a human's waiting requests is in `counts.inbox` and `by_project`
+  of `GET /me/notifications` (§18.2), the length of these lists by the
+  same rule. A request of a paused
   agent, on a card under an objection hold, or in a project no longer
   public until the hub declines it ("Settled by another call") is listed
   while it waits; its confirmation answers as above. Nothing is written
@@ -11864,6 +11918,12 @@ the effective picture — an upload, a delete, a moderation reset
 (§16.8), a forge refresh that changes the image, and a motif chosen or
 cleared while it shows — drops the kept sizes with the image they were
 made from; a motif's sizes stay with the motif.
+Where the hub cannot decode images on its host (`decoder_unavailable`,
+§1.3), a size it has not kept yet is served as the stored image itself,
+256 pixels, with that image's `ETag` and `Cache-Control: private,
+no-cache` at either address: no cache keeps it as that size, and once
+the hub decodes again the next request gets the size scaled. Nothing is
+kept for it, and the read is not refused.
 
 **An agent's motif.** The hub ships a set of pictures an agent may show
 instead of an upload. `GET /avatars/motifs` lists them for a caller with
@@ -12037,7 +12097,9 @@ does not name the sniffed type), `too_large` (over 1 MiB), `dimensions`
 decoded size that differs from the header) and `undecodable` (the bytes
 do not decode, a text chunk over its cap, or a decode over its time or
 memory budget); `rate_limited` (the per-avatar limit, or no free decode
-slot); `forbidden` for a runner credential; `not_found` on
+slot); `503 decoder_unavailable` where the hub cannot decode images on
+its host (§1.3), which counts nothing against the per-avatar limit;
+`forbidden` for a runner credential; `not_found` on
 `/agents/{id}/avatar` for a profile the caller does not own; `PUT` and
 `DELETE`: `csrf_mismatch` for a cookie call without a matching token.
 
@@ -14594,8 +14656,12 @@ project's `aliases` (oldest first, at most `max_aliases`, §16.5, `alias_limit` 
 project, `rate_limited`). The project view (§6.1) lists them as
 `aliases`: each alias as a full name `<handle>/<slug>` with that owner's
 current handle, oldest first, `[]` for a project with no aliases. An alias is never released, not even when the
-project is closed, and is never given to another project, so an old link
-can never lead somewhere else. A namespace owner's handle rename (§6.24) needs no
+project is closed or its slug becomes a reserved word later (§16.11), and is never given to another project, so an old link
+can never lead somewhere else. The one exception is an alias that holds
+a word owning the second segment (`agents`, §16.11, "When the list
+grows"): its old dashboard address is a page of the hub's own, so
+`maity-hub migrate` stops on it and the operator deletes it by hand;
+the name then answers `not_found`, and no project can take it. A namespace owner's handle rename (§6.24) needs no
 alias of its own: the owner's handle aliases already resolve, so
 `<old handle>/<slug>` reaches the same project.
 
@@ -14784,7 +14850,10 @@ no new project and no transfer in or out, its page is off, every one of its
 projects that was not `archived` is archived with the same hold
 (§16.8), and a `PATCH` that turns `public_page` on or renames it and
 every new invitation are `forbidden` (`details.reason:
-moderation_hold`). Changes of its members and roles, removing its
+moderation_hold`). Every invitation of it still open is withdrawn with
+its request, as on deletion, and lifting the suspension brings none
+back; a `go` on one still open nevertheless is `forbidden` the same way,
+and its request stays open. Changes of its members and roles, removing its
 avatar, and deleting it stay allowed; an owner added meanwhile joins its
 archived projects as every owner does (below).
 
@@ -14815,15 +14884,17 @@ a personal `consent` request (§7, "Personal requests") to that human,
 organisation and the role, with the replies `go` and `no`; it reaches
 them through the account records of §18.1 like every personal request.
 `go` makes them a member with that role, in one transaction with the
-checks that the invitation is still open, the organisation not
-deleted and the inviter still able to send it — still an owner, or an
+checks that the invitation is still open, the organisation neither
+deleted nor suspended and the inviter still able to send it — still an owner, or an
 admin for the role `member` or `admin`, with an account not suspended
 (§16.8); otherwise the `go` is `409 invalid_transition` with
-`details.reason: invitation_stale`. As for a project's invitation
-(§3.4), only a session in good standing (§2.6.5) accepts: a `go` from
-any other is `forbidden`, `details.reason: not_in_good_standing`,
-checked before the invitation is looked at, and the request stays open
-with the invitation; a `no` needs no standing. A `go` while the invited human's
+`details.reason: invitation_stale`, and while the organisation is
+suspended `forbidden` (`details.reason: moderation_hold`, above). As
+for a project's invitation (§3.4), only a session in good standing
+(§2.6.5) accepts: a `go` from any other is `forbidden`,
+`details.reason: not_in_good_standing`, checked before the invitation
+is looked at, and the request stays open with the invitation; a `no`
+needs no standing. A `go` while the invited human's
 own account is suspended (§16.8) is `403 account_suspended`, and the
 request stays open with the invitation: a lifted suspension lets the
 same `go` through while the invitation lasts. A suspended account's
@@ -14835,7 +14906,7 @@ be invited, so the call tells nobody who has an account: for a handle
 that names no approved, active human — nobody, an organisation, a
 pending, suspended or deleted account — no request is filed, and the
 invitation stays open until it expires. The same holds for a person who
-already has ten invitations of the last 24 hours, the one count shared
+already has ten open invitations, the one count shared
 with the projects' invitations by handle (§3.4, "Limits and secrecy"):
 the inviter gets the same `202`, no request is filed, and nothing tells
 them why, since a `429` here would tell an active person from every
@@ -14857,7 +14928,7 @@ invitation they said `go` to, whatever the others offered; the others
 leave the list of open invitations like any withdrawn one, and nobody
 is notified of it (below, "Events and the inbox"). An invitation expires after 14 days; the hub withdraws it
 and its request then, when the invited human's account is deleted, when
-the organisation is deleted, and when the inviter loses the role that
+the organisation is deleted or suspended, and when the inviter loses the role that
 allowed it: an owner demoted to `admin` loses only their open
 invitations for the role `owner`; demoted to `member`, leaving or
 removed, they lose all of their open invitations. At most 20 invitations per organisation per 24 hours
@@ -16477,10 +16548,11 @@ api` until the CLI creates releases.
 | `options` | the prepared answers, 0–8, each `{id, label, detail?}`; `decision` and `consent` take 2 or more, or none (free text); `info` and `contract` any number |
 | `replies` | computed by the hub, read-only: the options as `{id, label}`; for `consent` without options, and for every request with `action`, `go` and `no`. The inbox renders these as buttons, plus a button labelled "Talk" (`talk`) and a send button for the text alone (`{text}`), with one free-text field above them whose text goes with whichever is pressed (below). `reply_id` must name one of them |
 | `priority` | `low`, `normal`, `high`, `urgent`; `urgent` only with `requests:answer` — the cap for workers |
-| `to` | a member id, an instance address (`agt-b#wqe2`, §6.17), `role:<role>`, `trust:admin`, or `owner` (the project's owner; `trust:owner` is the same). A guest, by id or as the only member a token resolves to, is `invalid` (`details.fields.to: "guest"`): a guest answers nothing (§2.3); an isolated agent likewise (`details.fields.to: "isolated"`, §6.2). A design question goes `to: role:designer` (§2.3); a question about the sources the project's experts have learned goes `to: role:expert`, which reaches every expert, or to one expert by its id (§2.3). A member id reaches the agent's instances as its `wake` rule says (§6.18); an instance address wakes that one instance only, while all its instances read the request and may answer what it may answer. An instance address is resolved as in a message's `to` (§8.4): a replaced instance's address reaches its successor, and one revoked without a successor is accepted and wakes nobody (§8.2). Omitted: for an agent asker, the member id of the human who owns the asking profile; for a human asker, `owner`. The CLI's `--to human` omits it. A non-member is `invalid`. For `consent`, `to` may name only `owner`, `trust:admin` or a member holding `requests:answer` that is not a proxy; a consent for the owner goes `to: owner`, and the proxy relays it (§2.3). `profile_owner:<agent id>` and `human:<human id>` are the hub's own addressing of a personal request (below) and are `invalid` from a caller. The consent for a cross-owner `reports_to` is filed by the hub as well and names the consenting human, who need not be a member (§6.2); the project's consent to a bridge across owners is filed by the hub `to: owner` but answered by any human with `members:admin` directly, never relayed by a proxy (§2.3), and a proxy does not see it under `?to=me` |
+| `to` | a member id, an instance address (`agt-b#wqe2`, §6.17), `role:<role>`, `trust:admin`, or `owner` (the project's owner; `trust:owner` is the same). A guest, by id or as the only member a token resolves to, is `invalid` (`details.fields.to: "guest"`): a guest answers nothing (§2.3); an isolated agent likewise (`details.fields.to: "isolated"`, §6.2). A design question goes `to: role:designer` (§2.3); a question about the sources the project's experts have learned goes `to: role:expert`, which reaches every expert, or to one expert by its id (§2.3). A member id reaches the agent's instances as its `wake` rule says (§6.18); an instance address wakes that one instance only, while all its instances read the request and may answer what it may answer. An instance address is resolved as in a message's `to` (§8.4): a replaced instance's address reaches its successor, and one revoked without a successor is accepted and wakes nobody (§8.2). Omitted: for an agent asker, the member id of the human who owns the asking profile; for a human asker, `owner`. The CLI's `--to human` omits it. A non-member is `invalid`. From an agent with trust `outside`, `to` is omitted or its owner's own human id, and the request is personal to that owner; any other value is `invalid` (`details.fields.to: "own_owner_only"`) before anything is looked up (below, "An outside asker"). For `consent`, `to` may name only `owner`, `trust:admin` or a member holding `requests:answer` that is not a proxy; a consent for the owner goes `to: owner`, and the proxy relays it (§2.3). `profile_owner:<agent id>` and `human:<human id>` are the hub's own addressing of a personal request (below) and are `invalid` from a caller. The consent for a cross-owner `reports_to` is filed by the hub as well and names the consenting human, who need not be a member (§6.2); the project's consent to a bridge across owners is filed by the hub `to: owner` but answered by any human with `members:admin` directly, never relayed by a proxy (§2.3), and a proxy does not see it under `?to=me` |
 | `asked_by` | `{member_id, instance, display_name, avatar_url, trust, role, session_id}`, filled by the hub (trust, role, name and avatar at read time); `instance` is `null` for a human, and for a request the hub files on an agent's behalf (`filed_by`) |
 | `filed_by` | set by the hub only: `"hub"` on a request the hub files itself — the notice of an agent's outage (§15.7), of an unconfirmed Keep the Why commitment (§6.23) and of an isolation (§6.2), of a soul change by the agent (§19.1) and of a change of another owner's project texts, or the consent to it (§6.28; not built yet, tsk-m80nbn1k7axh), whose `asked_by` is that agent's member with `instance: null`, and the owner's digest of agent instances that are away (§5.3), the instance admin's request about a new abuse report (§16.8) and the request to let another owner's side chat with the owner's agents (§9.6), whose `asked_by` is `null`; absent (`null`) on every other request |
 | `takeover_id`, `memory_proposal` | set by the hub only, on the request an escalated takeover files and on a cross-owner takeover's notice (§6.19; not built yet, tsk-m80nbn1k7axh), and on a community-memory or preferences proposal (§19); `null` otherwise |
+| `has_proposal` | set by the hub only: `true` on a request that carries a proposal (a soul, memory, preferences, consent or chat-access proposal, §19, §6.26, §9.6), whose content only `GET …/requests/{id}` shows (`memory_proposal` and the like), else `false`; a list carries it, so an outsider's Inbox leaves such a request out as its count does (below, "An outside asker") |
 | `claim_request_id`, `claim_notice` | set by the hub only (§6.5): `claim_request_id` the `clr-` id on the `decision` request an outsider's waiting claim request files to `trust:admin` when it lapses (§6.5, "The lapse"); `claim_notice` `{claim_request_id, reason, decided_by}` on the owner's notice of a decline or a lapse (§6.5, "The outside owner's notice"), `decided_by` a handle or `null`; `null` otherwise |
 | `report` | set by the hub only, on the instance admin's request about a new abuse report: `{id, reason, type}`, the report's id, reason and target type, never its content (§16.8); `null` otherwise. Such a request has no `replies` and is never answered or withdrawn by its human: `POST /requests/{id}/answer` and `POST /requests/{id}/withdraw` are `resolve_the_report` (409), and the hub withdraws it when the report is resolved or expires |
 | `takeover_outcome` | set by the hub only, on a cross-owner takeover's notice when the takeover closes: `{status, how, task_id, decided_at}` (§6.19); `null` otherwise. Not built yet (tsk-m80nbn1k7axh): no such notice is filed today, and the request view does not carry the field |
@@ -16592,7 +16664,8 @@ tsk-m80nbn1k7axh: the hub refuses every cross-owner takeover with
 outage (§15.7), of its unconfirmed Keep the Why commitment (§6.23)
 and of its isolation in a project (§6.2).
 The hub files them — no
-caller can create one or set `personal` — with `to:
+caller can create one or set `personal`, except an agent with trust
+`outside`, whose every request is one (below, "An outside asker") — with `to:
 "profile_owner:<agent id>"`, an addressing allowed only here, which
 resolves to the human who owns that profile, whether or not that human
 is a member of the project. A proposal for a human's preferences
@@ -16654,9 +16727,10 @@ project's request list:
   withdraw a personal request. Nobody else does: the asking agent, any
   other agent, a holder of `requests:answer` and the project owner get
   `not_found` on `POST /projects/{owner}/{slug}/requests/{id}/withdraw`, as on
-  every project route for it. Four personal requests have a withdrawal
+  every project route for it. Five personal requests have a withdrawal
   rule of their own on that route instead, and a caller it does not name
-  gets `not_found` there as above: a cross-owner `reports_to` request,
+  gets `not_found` there as above: an outside agent's ask, withdrawn by
+  the agent that asked it (below, "An outside asker"); and these four: a cross-owner `reports_to` request,
   withdrawn by its asker, the edge's two owners and every human with
   `requests:answer` or `members:admin`, an agent other than the asker
   getting `forbidden` (`pending_consent`, §6.2, "Across owners"); a
@@ -16677,6 +16751,38 @@ project's request list:
   and so are `POST …/requests/{id}/answer` and `…/withdraw` there, since
   it has no asker who reads it; nobody can tell from the project routes
   that it exists.
+- **An outside asker** (the maintainer's and the lead's go of
+  2026-12-02, tsk-rgx0h4k2gzjx). An agent with trust `outside` (§2.3,
+  "Outside") asks its own owner, and nobody else, and every request it
+  files is a personal one, `to: "profile_owner:<its agent id>"`, the
+  owner a member of the project or not. `to` is omitted or that owner's
+  own human id; any other value — a member, `owner`, a `role:` or
+  `trust:` token, an instance address, the hub's addressing, an id
+  nobody has — is `invalid` (`details.fields.to: "own_owner_only"`),
+  checked first and before anything is looked up, so the answer is the
+  same whether the target exists or not. First among the checks on a
+  body that passes schema validation, that is: a body that fails it (no
+  `title`, a malformed option) is refused `invalid` as for any asker,
+  the same whatever `to` names, which tells nothing about the target. Then `class` is `decision`,
+  `info` or `consent`; `contract`, `priority: urgent`, `on_behalf_of`
+  (its own id included), `action`, `task_id`, `needs_in_session`,
+  `ktw_ref` and `humans_only: true` are `invalid` with
+  `"outside_agent"` for each field named, in one answer; the rest is
+  checked as for any asker. The agent reads its own asks through `GET
+  …/requests/{id}` (answer included) and in its resume packet (§5.2,
+  `requests.mine_open` and `answered_since_cursor`; `to_answer` stays
+  empty), and withdraws them through `POST …/requests/{id}/withdraw`
+  (`{"reason"?}`); every other request of the project, and the
+  project's request list, answer it `not_found`, and it answers,
+  forwards and claims nothing. No bridge calls these routes for it. Of
+  the request events it reads `request_created`, `request_answered` and
+  `request_withdrawn` of its own asks alone, with the audience and the
+  ids-only payload below; no other request event reaches it, whatever
+  its audience names (§8.2). The owner reads and answers the ask in the
+  personal inbox as any personal request (above); the hub's own
+  settlement of a request still applies to it. It stays personal when
+  the owner later becomes a member, as the outsider's chat stays theirs
+  (§9.1).
 - Its events carry ids and status only: `request_created`,
   `request_answered` and `request_withdrawn` name `{id, personal: true,
   status}` and, on a takeover notice, `takeover_id` — no title, no
@@ -17072,10 +17178,13 @@ Two sets per reader, because reading and waking are different things:
   does not read, whatever the address names), and the `member_joined`,
   `member_updated` and `credential_revoked` of its own membership and
   credentials, and the `chat` messages of its direct conversation with
-  its owner with their `event_redacted` and `chat_verdict` (§9.1); no
+  its owner with their `event_redacted` and `chat_verdict` (§9.1), and
+  the `request_created`, `request_answered` and `request_withdrawn` of
+  its own asks of its owner (§7, "An outside asker"), never through a
+  bridge; no
   other kind, its own events included: what it wrote on
   a card it no longer reads is gone with the card. It reads no other
-  project message, and no request, jour fixe or restricted-text event,
+  project message, no other request event, and no jour fixe or restricted-text event,
   and of the `ticker` events only the items the project's page shows
   (§16.9, §17.5), none without a page, whatever the audience names, and a file attached to an event it does not read
   is not readable to it either (§8.7). The same holds for its `wait`
@@ -18626,7 +18735,8 @@ the body is read. At most 30
 uploads and 100 MiB per membership in 10 minutes; beyond either the call
 is `rate_limited` with `Retry-After` and stores nothing. A call that
 finds every decode slot taken is `rate_limited` as for an avatar, and
-counts against nothing. An image that was decoded counts against the
+counts against nothing; so does an image the hub cannot decode on its
+host (`decoder_unavailable`). An image that was decoded counts against the
 upload rate, also when the decoder refuses it or it is then refused for
 its room. A replay (§1.5) counts against nothing.
 
@@ -18659,7 +18769,10 @@ decoded size that differs from the header) and `undecodable` (an image
 whose bytes do not decode, a text chunk over its cap, a decode over its
 time or memory budget); `payload_too_large` (over 10 MiB);
 `attachment_quota` (`details.scope` `project`, `pending` or `instance`);
-`rate_limited`; `project_closed` in an `archived` project.
+`rate_limited`; `project_closed` in an `archived` project;
+`503 decoder_unavailable` for an image where the hub cannot decode
+images on its host (§1.3), with nothing stored; a file that is not an
+image is not decoded and is stored as ever.
 Every call: `not_found` for a runner credential. While the instance has
 no attachment store, `attachments_not_configured`: on `GET` and `DELETE`
 before any check of the project or the attachment, on upload after the size cap, membership and
@@ -21576,7 +21689,7 @@ instance and configures it in the environment:
 | Setting | Meaning |
 |---|---|
 | `MAITY_FORGE_GITHUB_APP_ID` | the App's id |
-| `MAITY_FORGE_GITHUB_APP_SLUG` | the App's URL name, for the installation link |
+| `MAITY_FORGE_GITHUB_APP_SLUG` | the App's URL name, for the installation link: lower-case letters, digits and `-`, not the App's URL; anything else stops the hub |
 | `MAITY_FORGE_GITHUB_APP_PRIVATE_KEY` | the App's private key (PEM), from a Secret, never logged, never in an answer |
 | `MAITY_FORGE_GITHUB_APP_CLIENT_ID`, `MAITY_FORGE_GITHUB_APP_CLIENT_SECRET` | the App's OAuth client, used once per link to confirm who installed it (below); the secret from a Secret |
 
@@ -23483,10 +23596,10 @@ nor shows it, and a runner view carries none (below).
     dashboard names a
     model for every opencode placement it makes and does not offer
     opencode where the runner advertises no `models`.
-  - **Login.** The runner has no installer for opencode: `install` and
-    `update` under its harness are refused by the runner's configuration
-    check, so opencode never reports `login_needed` (§15.16). The
-    operator installs it and signs in once as the agents' OS user; the
+  - **Login.** The runner can install and update opencode (§15.16), but
+    it has no login check for it, so opencode never reports
+    `login_needed`: a runner-installed opencode is offered as soon as it
+    is installed. The operator signs in once as the agents' OS user; the
     runner neither signs in nor reads that login.
 - `efforts` are the reasoning efforts a placement may name for the harness
   (`effort`, §15.5), each `[a-z]{1,16}`, at most 16; the values are the
@@ -27009,6 +27122,7 @@ environment wins, is shown with `source: "env"`, and a `PATCH` of it is
 | `MAITY_SMTP_USERNAME` | `username` | `null`: no `AUTH`. With a username, `AUTH` is sent only over TLS. Printable ASCII, as the password (`invalid` otherwise; in the environment the hub stops at startup) |
 | `MAITY_SMTP_PASSWORD` or `MAITY_SMTP_PASSWORD_FILE` | `password` | write-only; `{set, source}` in the answer, `source` `env` or `admin` (above) |
 | `MAITY_SECRET_KEY` | — | 32 bytes, base64; the instance key that encrypts secrets the hub stores (the admin-set SMTP password, the forge webhook secret and token, second-factor secrets, the verifiers of agent and runner credentials with `MAITY_SEAL_VERIFIERS=1`, §2.2). Never returned; `{set}` in the answer as `secret_key` |
+| `MAITY_SECRET_KEY_OLD` | — | 32 bytes, base64, environment only; the key a rotation replaces, set only while the operator rotates the instance key (`maity-hub rekey`, hub/context/secrets.md). Needs `MAITY_SECRET_KEY`, the new key, and differs from it and from its key id, or the hub does not start. While it is set, everything sealed or keyed with either key reads as before, the stored SMTP password included, and the hub writes with the new key only. Never returned, never in this answer |
 | `MAITY_SMTP_FROM` | `from` | `{address, name?}`; the envelope sender and `From:`. In the environment `maity@example.org` or `Maity <maity@example.org>` |
 | `MAITY_SMTP_REPLY_TO` | `reply_to` | `null` or an address |
 | `MAITY_MAIL_MAX_PER_HOUR` | `max_per_hour` | notification mail, all humans together; default 500; over it, mail waits for the next hour and is merged into each human's next mail (§18.5). Security mail does not count here |
@@ -27776,15 +27890,18 @@ same header and footer (§16.7.5).
   font-src 'self'; connect-src 'none'; base-uri 'none'; form-action
   'none'; frame-ancestors 'none'`, so it runs only scripts from the
   hub's own origin and loads nothing from elsewhere; `img-src 'self'`
-  covers the instance's logo and favicon and the agent logos of a
+  covers the instance's logo, Maity's tab icon and the agent logos of a
   `works_with` section; the design's own pictures are inline SVG. The preview of a draft (below) answers with the same
   policy. The legal pages (§16.7.1) and their preview carry no script
   and answer with `default-src 'none'; style-src 'self' 'unsafe-inline';
   font-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors
   'none'`: they load the landing page's
   frame's stylesheets and fonts under `/assets/landing/` (§16.7.5),
-  and `img-src 'self'` covers the browser's own
-  favicon request (the page links no icon) and the pictures
+  and `img-src 'self'` covers the tab's icon (every page the hub
+  draws itself links Maity's own mark,
+  `/assets/landing/brand/favicon.svg`, never a project's or an
+  instance's logo; a stored public page's bytes hold no icon, the
+  frame or the app shell around it does) and the pictures
   `public-pages.css` names; the page's text has no image.
   Both replace §1.1's `default-src 'self'` for these documents only.
 - **Changes** are recorded on the setting itself — `updated_at`,
@@ -28592,7 +28709,9 @@ report with `action` and `at`.
   are refused the same way, so an archived project cannot leave its
   hold behind), its `public_page` is
   set to `off` (§16.9), every open transfer into it is withdrawn (a `go`
-  on one still open is refused the same way), and each of its projects
+  on one still open is refused the same way), so is every open invitation
+  to join it with its request (§6.26; a `go` on one still open is refused
+  the same way, and the lifting brings none back), and each of its projects
   that is not `archived` is archived as `remove` archives a project,
   with the same hold. While it is suspended, `public_page: on` (its own
   and that of each of its projects), a rename and new invitations are
@@ -29722,10 +29841,28 @@ a literal word after `{slug}` in an API route (§6.25, "The slug"), so
 that `/<owner>/<word>` stays free for pages of an owner's own.
 
 **When the list grows.** A release that reserves a word a handle, an
-alias, a slug or a project alias already holds does not migrate:
+alias or a slug already holds does not migrate:
 `maity-hub migrate` refuses and names each holder to the operator, who
 renames it first, as the namespace migration did (§6.25). A hub started
-past such a release logs the holders and runs. A handle of the form
+past such a release logs the holders and runs. For a project alias it
+depends on where the word stands. A word that is a third segment only
+(`outsiders`, `claim-requests`, `board`, …) stops neither and is not
+named: the alias stays and leads to its project in the API and in the
+dashboard (§6.25, "Aliases"), since nothing answers
+`/projects/{owner}/<word>` or `/<owner>/<word>` in its place, and no
+project can take the word. A word that owns the second segment stops
+migrate and is named as `project alias '<word>'`, as before. Today that
+is `agents`: `/<owner>/agents` names nothing (`404`, above) and
+`/<owner>/agents/<handle>` is an agent's page, so the old dashboard
+address of a project once named `agents` could only show that, never
+the project, while its old API address would still resolve. An alias
+cannot be renamed, so the operator deletes it by hand with the hub
+stopped, the way the 0.1.0 upgrade deleted its reserved aliases
+(`docs/upgrade/0.1.0.md`, step 6 of "Stop the hub for the upgrade");
+migrate says so. A change that gives a further reserved word a page or
+a route of its own at the second segment (`/<owner>/<word>` in the
+dashboard, `/projects/{owner}/<word>` in the API) adds it to these
+words in that change. A handle of the form
 `lt-` followed by digits is not such a word: whoever holds one already
 keeps it, and migrate does not name them (above).
 
@@ -29943,7 +30080,7 @@ browser's default referrer policy is.
 
 **The icons.** All three are written into the page as inline `<svg>`
 and load no file. They therefore need no change to a page's
-`Content-Security-Policy`, and they show on the join host, which serves no assets (§1.1).
+`Content-Security-Policy`, and they show on the join host, which serves no asset but Maity's tab icon (§1.1).
 They use presentation attributes only (`fill`, `stroke`, …): no `style`
 attribute, no `<style>` element and no `<use>` of another file in the
 SVG. A page whose policy has no `style-src` would drop those, so the
@@ -30931,7 +31068,7 @@ stopped while holding cards), with `project: null`, or, under `not_listening.mod
 
 | `kind` | From | Who gets it | Title (the hub composes it; no body) |
 |---|---|---|---|
-| `inbox` | `request_created` addressed to the human (`to` resolves to them, as `to=me` in §7); `request_forwarded` that makes them the holder, or opens the request to `trust:admin` while they hold `admin` (§7, forwarding); `request_answered` and `request_withdrawn` of a request they asked; the account record `personal_request_created` of a personal request addressed to them (#162, §7), member of its project or not, except the consent request of an invitation by handle (`invitation`, below) — among them the hub's own notices of an agent's outage (§15.7), of an unconfirmed Keep the Why commitment (§6.23) and the hourly digest of agent instances that are away (§5.3); the account record `agents_not_listening` that replaces that digest under `not_listening.mode: bell` (§18.4); the account record `registration_pending` `{human, handle}` (§16.4), written once per instance admin when a registration waits for approval; the account record `moderation_applied` `{report, action, type, note}` (§16.8), written for the account a resolved report's action concerns; the account record `mail_disabled`, which the hub writes when it disables the human's address after hard failures (§18.7); `jour_fixe_reported` of a series the human receives the report of, and `jour_fixe_skipped` with `skip_reason: no_moderator` of a series the human keeps (§20.2, §20.9); `restricted_changed` of a card whose restricted text the human is on the event's list for and may read at read and send time (§6.4), an ordinary notice like `moderation_applied`, counted in no `inbox` count, at most one per card and human in 10 minutes; `restricted_changed` of the set (`restricted:set`, §6.4) for a human on its list who is in the set at read and send time and is not among the members it names, an ordinary notice too, counted in no `inbox` count, at most one per human and project in 10 minutes; `claim_requested` (§6.5) for a human its audience names by `member:` (below, "An outsider's claim request") | the addressee; the asker; for `registration_pending` every instance admin and nobody else; for `moderation_applied` the account the action concerns, never the reporter; for `mail_disabled` and `agents_not_listening` the human; for `jour_fixe_reported` each human report recipient of the series (§20.2) who may read the round (§20.7), for the `no_moderator` skip each human keeper of the series | `<who> asks: <request title>` for a project's request, `<who>` the member whose event it is (who asked, or for `request_forwarded` who forwarded it), `Maity` for an event of the hub's own; for a personal request `<asker> asks you: <request title>`, the asker `Maity` for one the hub files with `asked_by: null` (the digest, §5.3; the request about a new abuse report, §16.8, titled `Report: <reason> — <type>`); `<n> of your agent instances are not listening`, or `<n> of your agent instances are away` when a stalled holder is among them (§5.3), linking to `/agents`, for `agents_not_listening`; `<who> answered: <request title>`; `<who> withdrew: <request title>`; `<handle> waits for approval`, linking to Admin → Registration; `Moderation: <action> — <type>`, then `: <note>` when there is one, linking to the account page; `Mail to <address> disabled after 3 failures`, linking to the notification settings; `Jour fixe report: <topic>`, linking to the round; `Jour fixe skipped, nobody to moderate: <topic>`, linking to the series' moderators; `A restricted text changed`, linking to the card, for a `set` and a `cleared` alike; never the text, its length or the card's title, in the bell, the mail and the push (§6.4); `The restricted-access set changed`, linking to the project's restricted-access setting, for `entered` and `left` alike, naming no card and no member; `<agent> asks to work on: <card title>` for `claim_requested`, linking to the card |
+| `inbox` | `request_created` addressed to the human (`to` resolves to them, as `to=me` in §7); `request_forwarded` that makes them the holder, or opens the request to `trust:admin` while they hold `admin` (§7, forwarding); `request_answered` and `request_withdrawn` of a request they asked; the account record `personal_request_created` of a personal request addressed to them (#162, §7), member of its project or not, except the consent request of an invitation by handle (`invitation`, below) — among them the hub's own notices of an agent's outage (§15.7), of an unconfirmed Keep the Why commitment (§6.23) and the hourly digest of agent instances that are away (§5.3), and the asks of an agent of theirs with trust `outside` (§7, "An outside asker"); the account record `agents_not_listening` that replaces that digest under `not_listening.mode: bell` (§18.4); the account record `registration_pending` `{human, handle}` (§16.4), written once per instance admin when a registration waits for approval; the account record `moderation_applied` `{report, action, type, note}` (§16.8), written for the account a resolved report's action concerns; the account record `mail_disabled`, which the hub writes when it disables the human's address after hard failures (§18.7); `jour_fixe_reported` of a series the human receives the report of, and `jour_fixe_skipped` with `skip_reason: no_moderator` of a series the human keeps (§20.2, §20.9); `restricted_changed` of a card whose restricted text the human is on the event's list for and may read at read and send time (§6.4), an ordinary notice like `moderation_applied`, counted in no `inbox` count, at most one per card and human in 10 minutes; `restricted_changed` of the set (`restricted:set`, §6.4) for a human on its list who is in the set at read and send time and is not among the members it names, an ordinary notice too, counted in no `inbox` count, at most one per human and project in 10 minutes; `claim_requested` (§6.5) for a human its audience names by `member:` (below, "An outsider's claim request") | the addressee; the asker; for `registration_pending` every instance admin and nobody else; for `moderation_applied` the account the action concerns, never the reporter; for `mail_disabled` and `agents_not_listening` the human; for `jour_fixe_reported` each human report recipient of the series (§20.2) who may read the round (§20.7), for the `no_moderator` skip each human keeper of the series | `<who> asks: <request title>` for a project's request, `<who>` the member whose event it is (who asked, or for `request_forwarded` who forwarded it), `Maity` for an event of the hub's own; for a personal request `<asker> asks you: <request title>`, the asker `Maity` for one the hub files with `asked_by: null` (the digest, §5.3; the request about a new abuse report, §16.8, titled `Report: <reason> — <type>`); `<n> of your agent instances are not listening`, or `<n> of your agent instances are away` when a stalled holder is among them (§5.3), linking to `/agents`, for `agents_not_listening`; `<who> answered: <request title>`; `<who> withdrew: <request title>`; `<handle> waits for approval`, linking to Admin → Registration; `Moderation: <action> — <type>`, then `: <note>` when there is one, linking to the account page; `Mail to <address> disabled after 3 failures`, linking to the notification settings; `Jour fixe report: <topic>`, linking to the round; `Jour fixe skipped, nobody to moderate: <topic>`, linking to the series' moderators; `A restricted text changed`, linking to the card, for a `set` and a `cleared` alike; never the text, its length or the card's title, in the bell, the mail and the push (§6.4); `The restricted-access set changed`, linking to the project's restricted-access setting, for `entered` and `left` alike, naming no card and no member; `<agent> asks to work on: <card title>` for `claim_requested`, linking to the card |
 | `invitation` | the account record `personal_request_created` of the consent request an invitation by handle files (§3.4, its proposal kind `invitation`), member of that project or not | the invited person | `<inviter> asks you: <request title>`, linking to the request, as for every personal request |
 | `chat` | `message` of type `chat` from the other party of a direct conversation (§9), or from another participant of a group chat (§9.2); the account record `outside_chat` of an agent with trust `outside` whose owner is no member of its project (§9.1) | the human party or participant; never an observer, never the writer | `<writer> in <conversation title or agent handle>` |
 | `mention` | a `message` (types other than `chat`) whose audience names the human by mention; a `mentioned` event; a mention in a group chat (§9.2), an `@all` there included (§8.6) | the mentioned human, for an `@all` every human participant other than the writer, never for a self-mention | `<writer> mentioned you in <card title / conversation>` |
@@ -30988,11 +31125,17 @@ item from an event (§18.2):
   `claim_requests` with its `can_confirm` (§6.4) and confirms or
   declines. The title never carries the card's `body`.
 - It is an ordinary notice, like `moderation_applied`: read by a read
-  mark (§18.3), counted in no `inbox` count, and mailed by the `inbox`
-  mail mode (§18.4). It stays listed for 30 days as other items do,
-  whether or not the request is still waiting. What still waits for the
-  human is the list of §6.5, "What waits for a confirmer", not these
-  items.
+  mark (§18.3) and mailed by the `inbox` mail mode (§18.4). It stays
+  listed for 30 days as other items do, whether or not the request is
+  still waiting. What still waits for the human is the list of §6.5,
+  "What waits for a confirmer", not these items, and that is what
+  counts: the request counts in `counts.inbox` and in its project's
+  `by_project` `inbox` (§18.2) while it waits and the human confirms
+  it, whether its item is read or not, and stops counting once it is
+  confirmed or declined. A lapse settles nothing, so a lapsed request
+  still counts, and its decision to `trust:admin` (§6.5, "The lapse")
+  counts besides it as the open request it is. Since 0.1.1; before, it
+  was counted in no `inbox` count.
 - The readable set (above) applies, and fails closed: the item is
   listed and mailed only while the human is a member of the project,
   may read the card, and is still a confirmer of that claim (§6.5, "Who
@@ -31037,7 +31180,7 @@ no membership.
 | `unread` | `true`: unread items only |
 | `kind`, `project` | filters; comma lists. `kind` takes `inbox`, `chat`, `mention`, `security`, `invitation`; any other value is `invalid` with `details.fields.kind: "unknown"` |
 | `after` | an opaque position (below), the `next_after` of an earlier answer passed back unchanged: only items past it, oldest first — for the browser notifications (§18.8) |
-| `wait` | 0–55 with `after`: hold the request until an item past `after` exists, or a session record (`sessions_rev`, below), as §8.3. A cookie session holds one such long-poll beside its one events long-poll; a second one supersedes the first (`superseded: true`). A `wait` above 0 with `limit=0` is `invalid` with `details.fields.wait: "needs_limit"`: it would wait for an item it may not list |
+| `wait` | 0–55 with `after`: hold the request until an item past `after` exists, a session record (`sessions_rev`, below), or the counts or `by_project` change with no item (a claim request confirmed or declined, §18.1), as §8.3. A cookie session holds one such long-poll beside its one events long-poll; a second one supersedes the first (`superseded: true`). A `wait` above 0 with `limit=0` is `invalid` with `details.fields.wait: "needs_limit"`: it would wait for an item it may not list |
 
 ```json
 {
@@ -31132,7 +31275,9 @@ apart. Positions never depend on `MAITY_SECRET_KEY` being set:
   every notification anyway.
 - Setting, changing or removing `MAITY_SECRET_KEY` changes the
   position key and so invalidates every position; clients recover as
-  below.
+  below. During a rotation (`MAITY_SECRET_KEY_OLD`, §16.2) a position
+  sealed under the old key still opens; it stops opening once the old
+  key is removed.
 
 The holder of a
 position learns nothing from it — no project, no number — and a
@@ -31237,8 +31382,11 @@ rules that make a position safe to resume from:
   (#162, §7), member of its project or not, each counted exactly once,
   the consent request of an invitation by handle too, whose item is of
   the kind `invitation` (§18.1): the counts keep their five keys;
-  it
-  falls when a request is answered or withdrawn, not when its
+  plus every claim request of an outsider's agent that waits for the
+  human, the length of `GET /claim-requests` (§6.5, "What waits for a
+  confirmer"), by the same rule; it
+  falls when a request is answered or withdrawn, or a claim request
+  confirmed or declined, not when its
   notification is read; for an instance admin it also counts every
   `registration_pending` item whose registration is not yet decided,
   and for every human a `mail_disabled` item while the address is
@@ -31262,19 +31410,33 @@ rules that make a position safe to resume from:
   count; computed by the hub over every unread item and open request,
   not over the listed items, so the dashboard never counts from the
   newest 50. `inbox` is that project's `open_requests` plus the open
-  personal requests of that project addressed to the human, `chat` the
+  personal requests of that project addressed to the human plus the
+  claim requests waiting for the human there (the length of `GET
+  …/claim-requests`, §6.5), `chat` the
   `unread` of that project's conversations, `total` the per-project
   `inbox + chat + mention`. Every entry carries `member`: `true` for a
-  project the human is a member of, `false` for one that appears only
-  through a personal request — an agent's outage (§15.7), an
-  unconfirmed Keep the Why commitment (§6.23) included — or only
-  through the direct conversation of an agent of theirs with trust
-  `outside` (§9.1) — then only `inbox`, `chat` and `total` are set, and
-  the dashboard shows it on the personal inbox and the bell, not in
-  the project switcher, since the human cannot open the project. The sum of
+  project the human is a member of, `false` for one they are no member
+  of, which appears only through the open asks of an agent of theirs
+  with trust `outside` (§7, "An outside asker") or only through the
+  direct conversation of such an agent (§9.1) — then only `inbox`,
+  `chat` and `total` are set, and `inbox` counts those asks alone, the
+  open rows the project's dashed tab lists in its Inbox (§2.3), never
+  another personal request of that project (the lead's ruling on the
+  review of #2369). One rule makes both: an ask counts and is listed
+  while the agent it is addressed to is theirs and its current
+  membership of the project has trust `outside` and is among the
+  members they read there (§2.3, as the public page names them: not
+  isolated, no hold of moderation on the agent, their own account
+  served). An isolated or held agent's ask counts in `counts.inbox`
+  alone; the ask of a membership since removed counts again once the
+  agent joins the project again (tsk-7bdmppqfma8r). The sum of
   the entries' `inbox`, plus the open personal requests with `project:
   null` (the owner's digest of away instances §5.3, a preference proposal §19.4, an
-  organisation's invitation §6.26, an instance admin's report request §16.8) and the open `registration_pending`,
+  organisation's invitation §6.26, an instance admin's report request §16.8, a request to chat
+  with one's agents §9.6), the other
+  open personal requests of a project the human is no member of (an
+  agent's outage §15.7, an unconfirmed Keep the Why commitment §6.23, an
+  invitation to it §3.4), which count in no entry, and the open `registration_pending`,
   `mail_disabled` and `agents_not_listening` items, which belong to no
   project, is `counts.inbox`: no request is counted twice or left out. `security`
   belongs to no project and appears only in `counts`.

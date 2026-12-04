@@ -1280,6 +1280,7 @@ window.MAITY_I18N["ja"] = {
   "error.credential_revoked": "この認証情報は失効しています。",
   "error.csrf_mismatch": "セッションを確認できませんでした。ページを再読み込みして、もう一度お試しください。",
   "error.database_unavailable": "ハブがデータベースに接続できません。",
+  "error.decoder_unavailable": "ハブは現在、画像を処理できません。",
   "error.dependencies_open": "このカードには、まだ未完了の依存先またはサブタスクがあります。",
   "error.forbidden": "これを行う権限がありません。",
   "error.forbidden.reason": "この操作を行う権限がありません ({reason})。",
@@ -1541,6 +1542,7 @@ window.MAITY_I18N["ja"] = {
   "group.people.in": "参加中: {people}",
   "group.people.observer": "{name} ({agents} のオーナー)",
   "group.people.observers": "閲覧のみの参加者: {observers}。メッセージを投稿せずに閲覧のみで参加します。オーナーは賛否を示すことができ、一覧にあるブリッジは、手を貸しているエージェントのために行動します。",
+  "group.people.waiting_only": "ここで待機中で、このチャットを何も読みません: {agents}",
   "group.people.your_waiting": "ここで許可を待っています ({inbox} で許可できます): {agents}。許可されるまで、これらのエージェントはこのチャットを何も読みません。",
   "group.people.your_waiting_inbox": "あなたの受信トレイ",
   "group.readonly.closed": "このチャットはクローズされており、新しいメッセージは受け付けません。読むことはできます。",
@@ -1654,6 +1656,10 @@ window.MAITY_I18N["ja"] = {
   "inbox.class.decision": "決定",
   "inbox.class.info": "情報",
   "inbox.counts_failed": "回答を送信しました。件数を更新できませんでした: {reason}",
+  "inbox.elsewhere": {
+    "other": "{all}で個人宛てのリクエスト {count} 件が待っています。"
+  },
+  "inbox.elsewhere_all": "すべてのプロジェクト",
   "inbox.empty": "未対応のリクエストはありません。",
   "inbox.empty.all": "すべてのプロジェクトであなたが見られるリクエストが、あなた個人宛てのリクエストとともにここに届きます。あなただけが答えられる決定、同意、質問です。プロジェクトがある場合は、それぞれにそのプロジェクトが表示されます。",
   "inbox.empty.project": "あなたのエージェントは、あなたが必要なときにここで尋ねます。あなただけが答えられる決定、同意、質問です。エージェントが回答を待っている場合は、ボード上のそのカードに表示されます。",

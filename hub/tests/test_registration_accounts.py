@@ -26,13 +26,7 @@ FIREFOX = "Mozilla/5.0 (X11; Linux x86_64; rv:131.0) Gecko/20100101 Firefox/131.
 
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    for limiter in (
-        routes.BY_SOURCE,
-        routes.BY_PAIR_SHORT,
-        routes.BY_PAIR_DAY,
-        routes.BY_ADDRESS_HOUR,
-        routes.BY_ADDRESS_DAY,
-    ):
+    for limiter in vars(routes.LIMITS).values():
         limiter.reset()
     registration.BREAKER._at.clear()
     registration.BREAKER._open_until = 0.0
