@@ -5,8 +5,10 @@ MAITY_SECRET_KEY_OLD is set, which reads what either key sealed or keyed."""
 from __future__ import annotations
 
 import base64
+import gc
 import hashlib
 import hmac
+import weakref
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -423,18 +425,29 @@ def _factors(engine: Engine, keys: list[bytes]) -> list[str]:
     return sorted(ids)
 
 
-def _largest_page(monkeypatch: pytest.MonkeyPatch) -> list[int]:
-    """Record how many rows each judging of a page got, the run's peak of rows in hand."""
-    seen: list[int] = []
+class _Page(list):  # type: ignore[type-arg]
+    """A judged page that a weak reference can follow."""
+
+
+def _pages_in_hand(monkeypatch: pytest.MonkeyPatch) -> tuple[list[int], list[int]]:
+    """For each page judged: its rows, and how many pages judged before it are still alive
+    while it is decrypted. One page in hand means 0 every time."""
+    sizes: list[int] = []
+    alive: list[int] = []
+    earlier: list[weakref.ref[_Page]] = []
     judge = rekey._judge
 
-    def counting(kind: Any, rows: Any, new: bytes, old: bytes | None) -> Any:
+    def tracking(kind: Any, rows: Any, new: bytes, old: bytes | None) -> Any:
         rows = list(rows)
-        seen.append(len(rows))
-        return judge(kind, rows, new, old)
+        sizes.append(len(rows))
+        gc.collect()
+        alive.append(sum(1 for ref in earlier if ref() is not None))
+        page = _Page(judge(kind, rows, new, old))
+        earlier.append(weakref.ref(page))
+        return page
 
-    monkeypatch.setattr(rekey, "_judge", counting)
-    return seen
+    monkeypatch.setattr(rekey, "_judge", tracking)
+    return sizes, alive
 
 
 def test_a_run_over_more_rows_than_a_page_reseals_them_all_one_page_at_a_time(
@@ -442,11 +455,14 @@ def test_a_run_over_more_rows_than_a_page_reseals_them_all_one_page_at_a_time(
 ) -> None:
     monkeypatch.setattr(rekey, "PAGE", 2)
     _factors(migrated, [OLD] * 5)
-    seen = _largest_page(monkeypatch)
+    sizes, alive = _pages_in_hand(monkeypatch)
     report = rekey.run(migrated, NEW, OLD)
     assert not report.refused and report.left == 0
     assert report.sealed["second-factor secrets"].done == 5
-    assert seen and max(seen) <= 2  # never more than a page in hand
+    assert sizes and max(sizes) <= 2  # no page larger than PAGE
+    # and no earlier page alive while the next is decrypted, in the check, the reseal and
+    # the scan after: one page of plaintexts in hand, not two
+    assert len(alive) >= 9 and max(alive) == 0
     assert all(_opens_with(migrated, NEW)["second-factor secrets"])
     before = _snapshot(migrated)
     again = rekey.run(migrated, NEW, OLD)

@@ -254,8 +254,8 @@ def _scan(conn: Connection, kind: _Sealed, new: bytes, old: bytes | None) -> lis
 
 def _pages(engine: Engine, kind: _Sealed, new: bytes, old: bytes | None) -> Iterator[list[Judged]]:
     """The sealed values of `kind`, `PAGE` rows at a time, by keyset on the kind's one-column
-    key, each page read in a short connection of its own. Only the page in hand is held, with
-    its plaintexts, so the run's memory does not grow with the hub's credentials."""
+    key, each page read in a short connection of its own. The generator keeps nothing of a
+    page once it has handed it on; walk it with `_walk`, which drops its page too."""
     key = kind.table.c[kind.keys[0]]
     after: Any = None
     while True:
@@ -265,9 +265,31 @@ def _pages(engine: Engine, kind: _Sealed, new: bytes, old: bytes | None) -> Iter
         if not rows:
             return
         after = rows[-1]._mapping[kind.keys[0]]  # skipped rows (plain verifiers) move it too
-        yield _judge(kind, rows, new, old)
-        if len(rows) < PAGE:
+        last = len(rows) < PAGE
+        judged = _judge(kind, rows, new, old)
+        del rows
+        yield judged
+        del judged  # gone before the next page is read and judged
+        if last:
             return
+
+
+def _walk(
+    engine: Engine,
+    kind: _Sealed,
+    new: bytes,
+    old: bytes | None,
+    take: Callable[[list[Judged]], None],
+) -> None:
+    """Hand each page of `kind` to `take`, and drop it before the next one is read: a `for`
+    loop would keep the previous page bound while the next is decrypted, two pages of
+    plaintexts at once. One page in hand is the bound hub/context/secrets.md states."""
+    pages = _pages(engine, kind, new, old)
+    page = next(pages, None)
+    while page is not None:
+        take(page)
+        page = None
+        page = next(pages, None)
 
 
 def _count(rows: list[Judged]) -> Count:
@@ -278,18 +300,27 @@ def _count(rows: list[Judged]) -> Count:
 def _count_pages(engine: Engine, kind: _Sealed, new: bytes, old: bytes | None) -> Count:
     """`_count` of every sealed value of `kind`, page by page: only the counts are kept."""
     total = Count()
-    for page in _pages(engine, kind, new, old):
+
+    def add(page: list[Judged]) -> None:
         line = _count(page)
         total.already += line.already
         total.old += line.old
         total.neither += line.neither
+
+    _walk(engine, kind, new, old, add)
     return total
 
 
 def _reseal_pages(engine: Engine, kind: _Sealed, new: bytes, old: bytes | None) -> int:
     """Reseal every value of `kind` under the old key, page by page: each page is judged
     again as it is read, so a value written since the count is judged as it now stands."""
-    return sum(_reseal(engine, kind, new, page) for page in _pages(engine, kind, new, old))
+    done = [0]
+
+    def reseal(page: list[Judged]) -> None:
+        done[0] += _reseal(engine, kind, new, page)
+
+    _walk(engine, kind, new, old, reseal)
+    return done[0]
 
 
 def _reseal(engine: Engine, kind: _Sealed, new: bytes, rows: list[Any]) -> int:
