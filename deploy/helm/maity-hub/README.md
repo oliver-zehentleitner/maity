@@ -492,11 +492,20 @@ stored value: the hub and the command name each key by its key id, 12 hex charac
 4. **Check.** The last line is `left with old key 0`. Another number means a pod without the
    new key wrote meanwhile: run the command again. A line `found after resealing, opening with
    neither key: …` (exit 1) means a pod with neither of the two keys wrote meanwhile, and the
-   run stopped before deleting anything: check every pod's keys and keep the old one set. A line `recovery codes on another key: N
-   human(s)` names how many humans hold recovery codes the next step ends. The hub never stored
-   those codes, so nothing can reseal them. Ask those humans to make new ones (account
-   settings, second factor) before you go on. After step 5 an old code gets the answer of
-   any wrong code.
+   run stopped before deleting anything: check every pod's keys and keep the old one set. A line `recovery codes on the old key: N
+   human(s), warned in the web and by mail` names how many humans hold recovery codes the next
+   step ends. The hub never stored those codes, so nothing can reseal them. Each pod start with
+   both keys and each run of the command warns those of them not warned yet, once each, and
+   again about every 90 days while they still hold such codes (a dry run warns nobody and says
+   how many it would): a notification and a security mail to a
+   verified address, and a warning on Security and in a banner on every page of the dashboard
+   until they make new codes (docs/api.md §2.8.1). A run after the rollout of step 2 has
+   finished also warns those whose codes a pod still on the old key made meanwhile. The
+   number falls as they make new codes. Keep the old
+   key until the line is gone, or accept that the rest lose their codes. After step 5 an old
+   code gets the answer of any wrong code, and Security shows that human no code that works.
+   A line `recovery codes on a removed key: N human(s)` counts codes an earlier rotation
+   already ended; keeping the old key does nothing for them.
 5. **Remove the old key.** Go on only once `rekey` ran to the end without an error and the
    checks of step 4 pass; a last line `left with old key 0` alone is not enough. Take
    `secretKey.old` out of the values and `helm upgrade` again, keeping `secretKey.existingSecret`

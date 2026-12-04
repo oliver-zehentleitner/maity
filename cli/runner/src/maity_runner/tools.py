@@ -13,6 +13,7 @@ The installers themselves (which vendor package belongs to which tool) are fixed
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -299,7 +300,11 @@ def _take(
     target = version_dir(tools_dir, tool_id, latest)
     staging = target.with_name(latest + ".partial")
     shutil.rmtree(staging, ignore_errors=True)
-    staging.mkdir(parents=True, mode=0o700)
+    try:  # a staging that cannot be made ends the attempt as failed, never left `installing`
+        staging.mkdir(parents=True, mode=0o700)
+    except OSError as error:
+        reason = "no_space" if error.errno == errno.ENOSPC else "installer_failed"
+        return _failed(tools_dir, tool_id, state, reason, now)
     try:
         found = installer.install(latest, staging)
     except InstallError as error:

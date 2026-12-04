@@ -18,7 +18,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import Connection, delete, insert, select, update
+from sqlalchemy import Connection, delete, false, func, insert, or_, select, true, update
 
 from maity_hub import admin, clock, secretbox, shared_counts, write_guard
 from maity_hub import tables as t
@@ -27,6 +27,7 @@ from maity_hub.auth.caller import Caller, session_expires_at
 from maity_hub.auth.permitted import API, Calls
 from maity_hub.auth.sign_in_settings import second_factor_policy
 from maity_hub.config import Settings
+from maity_hub.db import xact_lock
 from maity_hub.errors import ApiError, invalid, rate_limited, unauthenticated
 from maity_hub.notifications import records, tokens
 from maity_hub.ratelimit import Attempt, Limiter
@@ -388,13 +389,54 @@ def _recovery_hashes(hub: Settings, human_id: str, text: str) -> list[str]:
     return hashes
 
 
+def _working(column: Any) -> Any:
+    """The recovery codes the hub accepts now, by their key id: under the key in force, under
+    the old one while a rotation runs, and from before key ids were stored (the key in force
+    then: the start of a rotation labels them with the old key, `tell_rotation`). A code under
+    any other key gets the answer of a wrong one (§2.8.1), so it is not counted as left. Where
+    no key was configured nothing can be judged and every code counts."""
+    current = secretbox.current_id()
+    if current is None:
+        return true()
+    ids = [current]
+    old = secretbox.previous()
+    if old is not None:
+        ids.append(secretbox.key_id(old))
+    return or_(column.is_(None), column.in_(ids))
+
+
+def _expiring(column: Any) -> Any:
+    """The recovery codes that work only while the old key is set: under it, or from before
+    key ids were stored, which a rotation's start labels with it (`tell_rotation`)."""
+    old = secretbox.previous()
+    if old is None or secretbox.current_id() is None:
+        return false()
+    return or_(column.is_(None), column == secretbox.key_id(old))
+
+
 def recovery_codes_left(conn: Connection, human_id: str) -> int:
-    return len(
+    """The unused recovery codes that work now: after a rotation, a code under the removed
+    key is not one (§2.8.1)."""
+    return _count_unused(conn, human_id, _working)
+
+
+def recovery_codes_expiring(conn: Connection, human_id: str) -> int:
+    """The unused recovery codes that stop working when the old key is removed; 0 outside a
+    rotation (§2.8.1)."""
+    return _count_unused(conn, human_id, _expiring)
+
+
+def _count_unused(conn: Connection, human_id: str, which: Any) -> int:
+    return int(
         conn.execute(
-            select(t.recovery_code.c.code_hash).where(
-                t.recovery_code.c.human_id == human_id, t.recovery_code.c.used_at.is_(None)
+            select(func.count())
+            .select_from(t.recovery_code)
+            .where(
+                t.recovery_code.c.human_id == human_id,
+                t.recovery_code.c.used_at.is_(None),
+                which(t.recovery_code.c.key_id),
             )
-        ).all()
+        ).scalar_one()
     )
 
 
@@ -979,6 +1021,7 @@ def view(conn: Connection, hub: Settings, human_id: str) -> dict[str, Any]:
         "enrolled": on,
         "enrolled_at": clock.rfc3339(factor.enrolled_at) if on else None,
         "recovery_codes_left": recovery_codes_left(conn, human_id) if on else 0,
+        "recovery_codes_expiring": recovery_codes_expiring(conn, human_id) if on else 0,
         "last_used_at": (
             clock.rfc3339(factor.last_used_at) if on and factor.last_used_at else None
         ),
@@ -1042,3 +1085,84 @@ def told_instance_off(conn: Connection, by: str) -> None:
         select(t.second_factor.c.human_id).where(t.second_factor.c.secret.is_not(None))
     ).scalars():
         changed(conn, human_id, "instance_off", who)
+
+
+EXPIRING = "recovery_codes_expiring"
+# Serialises the reconciliations of a rotation's warnings: pods starting together and `rekey`
+# (hub/context/secrets.md).
+ROTATION_LOCK = "second_factor.rotation_warning"
+_IN_CHUNK = 500  # humans per IN list, below every engine's bound on parameters
+
+
+def _expiring_humans(conn: Connection, old_id: str) -> list[str]:
+    """Enrolled humans with unused recovery codes under the old key, or from before key ids
+    (the key in force then, which a rotation's start labels with the old key)."""
+    code = t.recovery_code.c
+    return list(
+        conn.execute(
+            select(code.human_id)
+            .distinct()
+            .join(t.second_factor, t.second_factor.c.human_id == code.human_id)
+            .where(
+                t.second_factor.c.secret.is_not(None),
+                code.used_at.is_(None),
+                or_(code.key_id.is_(None), code.key_id == old_id),
+            )
+            .order_by(code.human_id)
+        ).scalars()
+    )
+
+
+def _told_about(conn: Connection, humans: list[str], old_id: str) -> set[str]:
+    """Of `humans`, those already told about the rotation away from `old_id`: their warning
+    record names it (`rotation`)."""
+    record = t.account_record.c
+    told: set[str] = set()
+    for start in range(0, len(humans), _IN_CHUNK):
+        rows = conn.execute(
+            select(record.human_id, record.data).where(
+                record.type == "second_factor_changed",
+                record.human_id.in_(humans[start : start + _IN_CHUNK]),
+            )
+        ).all()
+        told |= {
+            row.human_id
+            for row in rows
+            if isinstance(row.data, dict)
+            and row.data.get("change") == EXPIRING
+            and row.data.get("rotation") == old_id
+        }
+    return told
+
+
+def untold_about_rotation(conn: Connection, old: bytes) -> int:
+    """The humans `tell_rotation` would tell now; for `rekey --dry-run`, which writes nothing."""
+    old_id = secretbox.key_id(old)
+    humans = _expiring_humans(conn, old_id)
+    return len(humans) - len(_told_about(conn, humans, old_id))
+
+
+def tell_rotation(conn: Connection, new: bytes | None, old: bytes | None) -> int:
+    """Once per human and rotation, keyed by the old key's id: label the recovery codes from
+    before key ids were stored with the old key (the key in force when they were made), then
+    tell every enrolled human with unused codes under it, not yet told about this rotation,
+    that they stop working when the old key goes: `second_factor_changed`
+    `recovery_codes_expiring` with `rotation` (the old key's id), a security notification with
+    its mail at once (§2.8.1). Run at every start with both keys and by every real `maity-hub
+    rekey`, under a lock, so pods starting together tell once, and a code a pod with the old
+    key alone made after an earlier run is told at the next one. Returns the
+    humans told."""
+    if new is None or old is None:
+        return 0
+    old_id = secretbox.key_id(old)
+    if old_id == secretbox.key_id(new):
+        return 0  # a pair the start and `rekey` refuse (secrets.md, 9f976457)
+    xact_lock(conn, ROTATION_LOCK)
+    code = t.recovery_code.c
+    conn.execute(update(t.recovery_code).where(code.key_id.is_(None)).values(key_id=old_id))
+    humans = _expiring_humans(conn, old_id)
+    told = _told_about(conn, humans, old_id)
+    todo = [human_id for human_id in humans if human_id not in told]
+    for human_id in todo:
+        changed(conn, human_id, EXPIRING, "operator", rotation=old_id)
+    return len(todo)

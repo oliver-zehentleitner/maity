@@ -25,6 +25,10 @@ TITLES = [
         {"change": "instance_off", "by": "environment"},
         "Two-factor sign-in turned off for this instance",
     ),
+    (
+        {"change": "recovery_codes_expiring", "by": "operator"},
+        "Your recovery codes stop working soon: make new ones",
+    ),
     ({"change": "something-new", "by": "x"}, "Two-factor sign-in changed"),
 ]
 FAILED = {"method": "totp", "ip": "203.0.113.9", "browser": "Firefox", "os": "Linux"}
