@@ -250,11 +250,12 @@ would read the database every 2 seconds.
 **See:** replicas.md#wake-ups-cross-pods-through-notify-sent-in-the-writing-transaction-one-listen-connection-per-pod — 387c2409-1c68-4bf8-a9a0-8a56a4002545 — as of 2026-12-04
 **See:** notifications.md#a-held-long-poll-looks-past-the-moved-heads-before-it-derives-again — e98b2d42-4d1d-4cbe-89a8-4793db05205a — as of 2026-12-04
 **See:** notifications.md#a-waiting-claim-request-counts-in-its-confirmers-inbox-by-the-lists-own-rule-and-its-settlement-answers-a-held-call — 2e119c89-d60b-43a1-b53f-f25744bb5a0c — as of 2026-12-04
-**Revisit when:** a kind on `listing.QUIET_KINDS` comes to move something a held bell answers on (then its writer passes `moves_bell_counts`, or the kind leaves the list); the derive comes to read a message by anything but its `notification_recipient` rows; every replica in service reads the mark and the payload can take a plainer form; the bell's wakes still show in a load test (then the verdict per human, below)
+**Revisit when:** the held bell's look stops reading the rows past its seen positions when only they moved; a kind on `listing.QUIET_KINDS` comes to move something a held bell answers on (then its writer passes `moves_bell_counts`, or the kind leaves the list); the derive comes to read a message by anything but its `notification_recipient` rows; every replica in service reads the mark and the payload can take a plainer form; the bell's wakes still show in a load test (then the verdict per human, below)
 
 Every event of a human's member projects woke every held bell of that human (point 5 of
-387c2409), and each wake cost a look of about 12 statements that the look then found quiet
-(e98b2d42). Now `events.emit` asks once per event whether it wakes bells
+387c2409), and each wake cost a look that then found the move quiet (e98b2d42); the analysis
+counted about 12 statements per such look on 0.1.2, before the look became one statement
+(card tsk-03bdryjrp9bt, on which this change is stacked). Now `events.emit` asks once per event whether it wakes bells
 (`notifications.bell_wake.wakes`) and a held bell stays asleep for one that does not. An event
 wakes no bell when its kind is on `listing.QUIET_KINDS`, the kinds the look itself passes over
 (an agent's work on cards, notes, sessions and probes), or when it is a message that names no
@@ -278,8 +279,14 @@ with `emit(moves_bell_counts=True)` and wakes the bells. A decline needs nothing
 `claim_declined` is on no list.
 
 What the filter leaves as it was: the human's own rows still ring `maity_bell`, a bell still
-looks once right after it registers and at the safety re-check, and SQLite and MariaDB still
-poll.
+looks once right after it registers and at its safety re-check or deadline, and SQLite and
+MariaDB still poll.
+
+The filter rests on the look reading the rows past its seen positions whenever they moved,
+not only when an item head moved (`routes/notifications.py` `unchanged`, card
+tsk-03bdryjrp9bt). A cover or a role change wakes the bell and moves no item head; before,
+the agents' chatter after it woke the bell again and that look found the change. That chatter
+wakes nothing now, so the look the change itself causes has to read it.
 
 **Reason:** the wake is where the cost starts: a look that is never made costs nothing, where
 a cheaper look still runs once per event and bell. Using the look's own list means the wake
