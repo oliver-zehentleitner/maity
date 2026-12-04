@@ -497,15 +497,29 @@ stored value: the hub and the command name each key by its key id, 12 hex charac
    those codes, so nothing can reseal them. Ask those humans to make new ones (account
    settings, second factor) before you go on. After step 5 an old code gets the answer of
    any wrong code.
-5. **Remove the old key.** Take `secretKey.old` out of the values and `helm upgrade` again,
-   keeping `secretKey.existingSecret` on the new key. Any of these works: delete the `old` block
-   from your values file, set `secretKey.old.existingSecret: ""`, or pass
-   `--set secretKey.old=null` (or `--set secretKey.old.existingSecret=`) with your values. With
-   several replicas this can be a rolling update: once `rekey` printed `left with old key 0`, the
-   new key alone opens everything. Then run `maity-hub rekey` once more: it reseals nothing and
-   deletes the address lock rows that were taken under the old key during the rotation. Delete
-   the old Secret. Keep a copy of the old key only as long as you keep a backup taken before
-   step 3: restoring one needs the old key set next to the new one, and `rekey` again.
+5. **Remove the old key.** Go on only once `rekey` ran to the end without an error and the
+   checks of step 4 pass; a last line `left with old key 0` alone is not enough. Take
+   `secretKey.old` out of the values and `helm upgrade` again, keeping `secretKey.existingSecret`
+   on the new key. Any of these works: delete the `old` block from your values file, empty its
+   `existingSecret`:
+
+   ```yaml
+   secretKey:
+     existingSecret: maity-secret-key-new
+     old:
+       existingSecret: ""
+   ```
+
+   or pass `--set secretKey.old=null` (or `--set secretKey.old.existingSecret=`) with your
+   values. With several replicas this can be a rolling update: the new key alone opens
+   everything. Wait until that rollout has finished and no pod with the old key is left
+   (`kubectl -n maity rollout status deploy/maity-maity-hub`). Only then run `maity-hub rekey`
+   once more: it reseals nothing and deletes the address lock rows that were taken under the old
+   key during the rotation. Delete the old Secret. Keep one offline copy of the old key, outside
+   the cluster, as long as you keep a backup that may hold values sealed with it: every backup
+   taken before this last `rekey`, including those taken during a partial or interrupted
+   `rekey`. Restoring one needs the old key set next to the new one, and `rekey` again. Delete
+   that copy with the last such backup.
 
 What the rotation does not carry over: a notification position a client kept from before step 5
 answers `invalid`, and the client starts again without it. A known source that did not sign
