@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -12,6 +13,7 @@ from maity_hub import clock, rekey, secretbox
 from maity_hub import tables as t
 from maity_hub.auth import second_factor
 from maity_hub.config import Settings
+from maity_hub.notifications import retention
 from tests import factory
 from tests.conftest import ClientFactory
 from tests.test_notification_address import outbox_rows
@@ -91,6 +93,36 @@ def test_a_start_with_both_keys_tells_each_human_with_old_codes_once(
     ]
     make_client(secret_key=NEW, secret_key_old=OLD)  # another pod, or a restart
     assert len(_told(migrated, human.id)) == 1
+
+
+def test_a_human_still_holding_old_codes_is_reminded_once_the_record_expires(
+    migrated: Engine,
+) -> None:
+    """The warning record is how the hub knows a human was told, and retention deletes it
+    after 90 days like every account record. While the old key stays set, a human who still
+    holds an unused code under it is therefore told again at the next start or run, as a
+    reminder (the owner's decision, 2026-12-04); one who replaced the codes is not."""
+    holding = factory.human(migrated, "still-holding")
+    renewed = factory.human(migrated, "renewed")
+    _enrolled(migrated, holding, OLD)
+    _enrolled(migrated, renewed, OLD)
+    now = clock.now()
+    clock.set_source(lambda: now - timedelta(days=92))
+    try:
+        with migrated.begin() as conn:
+            assert second_factor.tell_rotation(conn, NEW, OLD) == 2
+    finally:
+        clock.set_source(lambda: now)
+    with migrated.begin() as conn:  # within the 90 days: nobody is told twice
+        assert second_factor.tell_rotation(conn, NEW, OLD) == 0
+        second_factor._new_recovery_codes(conn, NEW, renewed)  # this one replaced the codes
+    retention.prune(migrated)  # the records of day 0 are past 90 days and a margin
+    assert _told(migrated) == []
+    with migrated.begin() as conn:  # the next start or run: a reminder for the one still holding
+        assert second_factor.tell_rotation(conn, NEW, OLD) == 1
+    assert [r.human_id for r in _told(migrated)] == [holding]
+    with migrated.begin() as conn:  # and once only, until that record expires in its turn
+        assert second_factor.tell_rotation(conn, NEW, OLD) == 0
 
 
 def test_codes_a_pod_on_the_old_key_makes_later_are_told_at_the_next_reconciliation(

@@ -190,9 +190,9 @@ safer than a setting the operator can get wrong.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the card tsk-zrq6xd39axpw (the owner's condition for adopting the rotation, 2026-12-03: a warning in the web and a mail, once per rotation, keyed by the old key's id, not per restart); the design note to the lead before building (seq 267491); reviews A3215 and A3220 of #2403, whose findings the lead ordered fixed (seq 277023)
+**Source:** the card tsk-zrq6xd39axpw (the owner's condition for adopting the rotation, 2026-12-03: a warning in the web and a mail, once per rotation, keyed by the old key's id, not per restart); the design note to the lead before building (seq 267491); reviews A3215 and A3220 of #2403, whose findings the lead ordered fixed (seq 277023); the owner's decision that the warning repeats about every 90 days as a reminder (req-8bwzmrgc0dbh, relayed by the lead, seq 278181)
 **See:** secrets.md#the-instance-key-is-rotated-by-reading-with-the-old-key-next-to-the-new-one-and-maity-hub-rekey-reseals — bdbdb2e1-5ae2-4886-94ff-489b70425dbf — as of 2026-12-04
-**Revisit when:** recovery codes come to be stored so that a rotation can reseal them, the hub keeps more than one previous key, a rotation's start gets a record of its own, or account records come to be deleted while a rotation can still run
+**Revisit when:** recovery codes come to be stored so that a rotation can reseal them, the hub keeps more than one previous key, a rotation's start gets a record of its own, or the account records' retention changes from 90 days (the reminder's interval follows it)
 
 A recovery code cannot be resealed (bdbdb2e1), so a human who does not know finds out only
 when they need the code. `second_factor.tell_rotation` runs in `start_once` when both keys
@@ -233,5 +233,9 @@ exemption and the link, as for `instance_off`.
 - Judging a code from before key ids by its age: a pod's clock and the moment the new key
   reached every pod are not one point (9f976457).
 
-The record is the only memory of who was told: a retention that deleted it while a rotation
-still runs would tell that human again, which is the safe side.
+The record is the only memory of who was told, and retention deletes it after 90 days like
+every account record. So while the old key stays set, a human still holding an unused code under
+it is told again at the first start or run after that: a reminder about every 90 days, which
+the owner wants (decision of 2026-12-04, after a review found the repeat). Keeping the record
+while its codes are held was built and dropped for that reason: one reminder per quarter is
+the point, not a defect.

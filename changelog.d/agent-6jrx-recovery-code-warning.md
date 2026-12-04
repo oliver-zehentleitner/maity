@@ -3,7 +3,9 @@
 - hub: a key rotation warns the humans whose recovery codes it ends. Every start with
   `MAITY_SECRET_KEY_OLD` set, and every `maity-hub rekey` run that is not a dry run, tells
   each enrolled human with unused codes under the old key who was not told yet, once per
-  human and rotation: `second_factor_changed` with `change: recovery_codes_expiring` and
+  human and rotation, and again about every 90 days while they still hold such codes (the
+  warning's record expires with the account records): `second_factor_changed` with
+  `change: recovery_codes_expiring` and
   `rotation` (the old key's id), a security notification with its mail at once. The mail says
   why and where to make new codes. `GET /auth/second-factor` adds `recovery_codes_expiring`,
   and `recovery_codes_left` counts only codes that work, so after the rotation a human whose

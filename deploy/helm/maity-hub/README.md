@@ -495,8 +495,9 @@ stored value: the hub and the command name each key by its key id, 12 hex charac
    run stopped before deleting anything: check every pod's keys and keep the old one set. A line `recovery codes on the old key: N
    human(s), warned in the web and by mail` names how many humans hold recovery codes the next
    step ends. The hub never stored those codes, so nothing can reseal them. Each pod start with
-   both keys and each run of the command warns those of them not warned yet, once each (a dry
-   run warns nobody and says how many it would): a notification and a security mail to a
+   both keys and each run of the command warns those of them not warned yet, once each, and
+   again about every 90 days while they still hold such codes (a dry run warns nobody and says
+   how many it would): a notification and a security mail to a
    verified address, and a warning on Security and in a banner on every page of the dashboard
    until they make new codes (docs/api.md §2.8.1). A run after the rollout of step 2 has
    finished also warns those whose codes a pod still on the old key made meanwhile. The
