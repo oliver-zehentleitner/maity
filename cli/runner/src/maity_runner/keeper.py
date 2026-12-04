@@ -20,7 +20,7 @@ from typing import Any
 from maity import __version__, hub
 from maity.stamp import parse_stamp
 from maity.stamp import stamp as stamp
-from maity_runner import capabilities, config, tools
+from maity_runner import capabilities, config, installers, tools
 from maity_runner.asuser import AsUser
 
 CHECK_EVERY = 24 * 3600.0
@@ -225,6 +225,9 @@ class Keeper:
         )
         if result.state == "failed":
             self.log(f"tools: {harness.id}: failed ({result.reason})")
+            refusal = installers.agy_cpu_refusal() if harness.id == "antigravity" else None
+            if refusal is not None:  # the install refused it before any download
+                self.log(f"tools: {harness.id}: {refusal}")
         elif result.version != state.version:
             self.log(f"tools: {harness.id}: {result.version} for new sessions")
         if result.held is not None and result.state != "failed":

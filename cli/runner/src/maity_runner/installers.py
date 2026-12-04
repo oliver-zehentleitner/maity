@@ -21,6 +21,7 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import urllib.error
@@ -619,11 +620,162 @@ class OpenCode:
         """The version in the tool's answer: its first word of the form 1.2.3 (a leading `v`
         dropped), wherever it stands, so "2.4.4", "v2.4.4" and "opencode 2.4.4" all
         answer 2.4.4; None when it names none."""
-        out = _answer(binary, "--version")
-        for word in (out or "").split():
-            if _VERSION.fullmatch(word.removeprefix("v")):
-                return word.removeprefix("v")
+        return _version_in(_answer(binary, "--version"))
+
+
+def _version_in(out: str | None) -> str | None:
+    """The first word of `out` of the form 1.2.3, a leading `v` dropped; None when none is."""
+    for word in (out or "").split():
+        if _VERSION.fullmatch(word.removeprefix("v")):
+            return word.removeprefix("v")
+    return None
+
+
+# --- Antigravity (agy) ------------------------------------------------------------------
+#
+# As Google's own installer checks it, the owner's decision (req-d0y0e1cgkk90; context:
+# cli/context/runner.md, the agy installer). That installer
+# (https://antigravity.google/cli/install.sh) reads `<base>/manifests/<platform>.json` from
+# one fixed host, takes its `version`, `url` and `sha512`, refuses a manifest without `url` or
+# `sha512`, downloads `url`, refuses it unless its SHA-512 is the manifest's, and takes the
+# member `antigravity` of a .tar.gz (else the download is the binary itself) as `agy`.
+# Verified here: the same, with the manifest only from that host and the payload only from
+# Google's bucket path the live manifest names, https on every hop; the manifest must name the
+# version asked for, a plain X.Y.Z; caps on the manifest, the download and the binary; of a
+# tarball only the regular file `antigravity`. Not verified: who made the binary. Google signs
+# nothing; the SHA-512 comes from the same vendor's servers as the binary, so it shows the
+# download is the one the manifest names, not that the manifest is Google's beyond HTTPS.
+# The manifest names only the newest version: an older one cannot be installed again (the
+# kept version stays for a rollback). The installer's own last step, `agy install` (shell
+# setup), is not run: the runner keeps its tools in its own directory.
+
+AGY_MANIFEST_HOST = "antigravity-cli-auto-updater-974169037036.us-central1.run.app"
+AGY_MANIFESTS = f"https://{AGY_MANIFEST_HOST}/manifests"
+AGY_PAYLOAD_HOST = "storage.googleapis.com"
+AGY_PAYLOAD_PREFIX = "/antigravity-public/antigravity-cli/"
+AGY_MEMBER = "antigravity"
+_AGY_MANIFEST_LIMIT = 64 << 10  # three short strings in the live manifest
+_AGY_DOWNLOAD_LIMIT = 512 << 20  # the manifest states no size
+_AGY_BINARY_LIMIT = 1 << 30
+# The vendor's installer looks for these to tell a musl Linux (besides `ldd /bin/ls`).
+_MUSL_LOADERS = ("/lib/libc.musl-x86_64.so.1", "/lib/libc.musl-aarch64.so.1")
+AGY_CPU = (
+    "agy needs a CPU with the PCLMULQDQ instruction (flag `pclmulqdq` in /proc/cpuinfo), which "
+    "this one lacks; agy fails on it"
+)
+
+
+def _linux_cpu_flags() -> set[str] | None:
+    """The `flags` of /proc/cpuinfo, None when it cannot be read or names none."""
+    try:
+        info = Path("/proc/cpuinfo").read_text(encoding="ascii", errors="replace")
+    except OSError:
         return None
+    flags = [
+        set(line.split(":", 1)[-1].split()) for line in info.splitlines()
+        if line.startswith("flags")
+    ]  # fmt: skip
+    return set.intersection(*flags) if flags else None
+
+
+def pclmul() -> bool | None:
+    """Whether this CPU has PCLMULQDQ, which agy needs (it failed on a host without it): read
+    on a Linux x86-64 only, from /proc/cpuinfo; None there when it cannot be read, and None on
+    any other system or architecture, where nothing is read."""
+    if platform.system() != "Linux" or platform.machine().lower() not in ("x86_64", "amd64"):
+        return None
+    flags = _linux_cpu_flags()
+    return None if flags is None else "pclmulqdq" in flags
+
+
+def agy_cpu_refusal() -> str | None:
+    """AGY_CPU where this CPU is known to lack PCLMULQDQ; None where it has it or is unknown."""
+    return AGY_CPU if pclmul() is False else None
+
+
+def _agy_fetch(url: str) -> bytes:
+    """The default fetch for agy: only its manifest host, redirects included, capped small."""
+    return fetch(url, _AGY_MANIFEST_LIMIT, hosts=frozenset({AGY_MANIFEST_HOST}))
+
+
+def _agy_payload(url: object) -> str:
+    """The manifest's `url`, refused unless it is https to Google's bucket under the agy CLI's
+    prefix, on the default port, with no user, query, fragment, escape or dot segment."""
+    if not isinstance(url, str) or not url:
+        raise tools.InstallError("installer_failed", "the agy manifest names no url")
+    parts = urllib.parse.urlsplit(url)
+    segments = parts.path.split("/")[1:]
+    if (
+        not _allowed(url, frozenset({AGY_PAYLOAD_HOST}))
+        or not parts.path.startswith(AGY_PAYLOAD_PREFIX)
+        or parts.query or parts.fragment or "%" in url or "\\" in url
+        or not url.isascii() or any(s in ("", ".", "..") for s in segments)
+    ):  # fmt: skip
+        raise tools.InstallError("installer_failed", f"agy payload not on its bucket: {url!r}")
+    return url
+
+
+class Antigravity:
+    def __init__(self, get: Callable[[str], bytes] = _agy_fetch) -> None:
+        self.get = get
+
+    def platform(self) -> str:
+        """The vendor installer's platform name: `linux_<arch>`, then `_musl` on a musl
+        Linux, or `darwin_<arch>`, `<arch>` `amd64` or `arm64`. Android (the installer's
+        Termux build) and any other system are refused, as the runner runs on neither."""
+        system = platform.system()
+        if system not in ("Linux", "Darwin") or hasattr(sys, "getandroidapilevel"):
+            raise tools.InstallError("installer_failed", f"unsupported system {system}")
+        arch = "amd64" if _arch() == "x64" else "arm64"
+        if system == "Darwin":
+            return f"darwin_{arch}"
+        musl = _musl() or any(Path(p).exists() for p in _MUSL_LOADERS)
+        return f"linux_{arch}" + ("_musl" if musl else "")
+
+    def manifest(self) -> tuple[str, str, str]:
+        """The manifest's `version`, payload `url` and `sha512` for this platform, each
+        checked; refused when one is missing, as the vendor's installer refuses it."""
+        data = _json_object(self.get(f"{AGY_MANIFESTS}/{self.platform()}.json"), "agy manifest")
+        version, sha512 = data.get("version"), data.get("sha512")
+        if not isinstance(version, str) or not _VERSION.fullmatch(version):
+            raise tools.InstallError("installer_failed", f"agy manifest version {version!r}")
+        if not isinstance(sha512, str) or not re.fullmatch(r"[0-9a-f]{128}", sha512):
+            raise tools.InstallError("installer_failed", "the agy manifest names no SHA-512")
+        return version, _agy_payload(data.get("url")), sha512
+
+    def latest(self) -> str:
+        return self.manifest()[0]
+
+    def install(self, version: str, into: Path) -> Path:
+        if not _VERSION.fullmatch(version):
+            raise tools.InstallError("installer_failed", f"not a version: {version!r}")
+        refusal = agy_cpu_refusal()
+        if refusal is not None:  # before any download: agy would not run here
+            raise tools.InstallError("installer_failed", refusal)
+        named, url, sha512 = self.manifest()
+        if named != version:  # the manifest names only the newest
+            raise tools.InstallError("installer_failed", f"the agy manifest names {named}")
+        found = into / "bin" / "agy"
+        hosts = frozenset({AGY_PAYLOAD_HOST})
+        if not urllib.parse.urlsplit(url).path.endswith(".tar.gz"):  # the binary itself
+            found.parent.mkdir()
+            download(url, found, sha512, algorithm="sha512", limit=_AGY_BINARY_LIMIT, hosts=hosts)
+            found.chmod(0o755)
+            return found
+        archive = into / "agy.tar.gz"
+        download(
+            url, archive, sha512, algorithm="sha512", limit=_AGY_DOWNLOAD_LIMIT, hosts=hosts
+        )  # fmt: skip
+        try:
+            _untar_one(archive, AGY_MEMBER, found, _AGY_BINARY_LIMIT)
+        finally:
+            archive.unlink(missing_ok=True)
+        found.chmod(0o755)
+        return found
+
+    def version_of(self, binary: Path) -> str | None:
+        """The first word of the form 1.2.3 in `agy --version`, a leading `v` dropped."""
+        return _version_in(_answer(binary, "--version"))
 
 
 def _untar_one(archive: Path, member: str, into: Path, limit: int) -> None:
@@ -689,5 +841,7 @@ def _untar_one(archive: Path, member: str, into: Path, limit: int) -> None:
         raise tools.InstallError("installer_failed", f"{archive.name}: {error}") from error
 
 
-tools.INSTALLERS.update({"claude-code": ClaudeCode, "codex": Codex, "opencode": OpenCode})
+tools.INSTALLERS.update({
+    "claude-code": ClaudeCode, "codex": Codex, "opencode": OpenCode, "antigravity": Antigravity,
+})  # fmt: skip
 INSTALLERS_REGISTERED = True

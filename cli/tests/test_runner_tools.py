@@ -67,12 +67,63 @@ def test_the_configuration_names_install_and_update(fake: FakeInstaller) -> None
 
 
 def test_a_harness_without_an_installer_cannot_be_managed() -> None:
-    """agy has none yet (its vendor signs nothing; the choice is open, tsk-9hs09m3y4cm1)."""
-    for table in ("antigravity", "pi"):
-        found = problems(BASE + f"\n[harness.{table}]\ninstall = true\n")
-        assert any("no installer for this harness" in p for p in found), (table, found)
-    found = problems(BASE + '\n[harness.antigravity]\nupdate = "daily"\n')
+    found = problems(BASE + "\n[harness.pi]\ninstall = true\n")
     assert any("no installer for this harness" in p for p in found), found
+    found = problems(BASE + '\n[harness.pi]\nupdate = "daily"\n')
+    assert any("no installer for this harness" in p for p in found), found
+
+
+def test_antigravity_can_be_installed_and_updated() -> None:
+    """As Google's installer checks it (req-d0y0e1cgkk90, tsk-p2hsxnhydz0w)."""
+    cfg = parse(BASE + '\n[harness.antigravity]\ninstall = true\nupdate = "daily"\n')
+    harness = cfg.harnesses["antigravity"]
+    assert (harness.install, harness.update) == (True, "daily")
+    assert tools.INSTALLERS["antigravity"] is installers.Antigravity
+    found = problems(BASE + '\n[harness.antigravity]\ninstall = true\ntrack = "newest"\n')
+    assert any("only a harness with a sandbox-checked version" in p for p in found), found
+
+
+def test_check_names_a_cpu_agy_fails_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:  # fmt: skip
+    """agy fails on a CPU without PCLMULQDQ: `check` says so as an error, before the runner
+    has installed it too, and says nothing where it cannot tell."""
+    from maity_runner import commands
+
+    cfg = parse(BASE + "\n[harness.antigravity]\ninstall = true\n")
+
+    def lines(has: bool | None) -> list[tuple[str, str]]:
+        monkeypatch.setattr(installers, "pclmul", lambda: has)
+        report = commands.Report()
+        commands._check_harness(
+            report, cfg.harnesses["antigravity"], str(tmp_path / "empty"),
+            tools_dir=tmp_path / "tools", layout="single",
+        )  # fmt: skip
+        return [(level, text) for level, text in report.lines if "PCLMULQDQ" in text]
+
+    found = lines(False)
+    assert len(found) == 1 and found[0][0] == "error", found
+    assert "the runner's install refuses it here" in found[0][1]
+    assert [level for level, _ in lines(True)] == ["ok"]
+    assert lines(None) == []
+
+
+def test_check_warns_when_a_managed_binary_answers_another_version(tmp_path: Path) -> None:
+    """agy updates itself in the background; `check` names a managed binary whose own answer
+    is not the version the runner installed."""
+    from maity_runner import commands
+
+    cfg = parse(BASE + '\n[harness.antigravity]\nupdate = "daily"\n')
+    harness = cfg.harnesses["antigravity"]
+    tools.save(tmp_path, "antigravity", tools.ToolState(version="1.5.24"))
+    report = commands.Report()
+    commands._check_managed_version(report, harness, "1.5.30", tmp_path)
+    assert [level for level, _ in report.lines] == ["warn"]
+    assert "answers 1.5.30" in report.lines[0][1] and "agy updates itself" in report.lines[0][1]
+    report = commands.Report()
+    commands._check_managed_version(report, harness, "1.5.24", tmp_path)
+    commands._check_managed_version(report, cfg.harnesses["antigravity"], None, tmp_path)
+    assert report.lines == []
 
 
 def test_opencode_can_be_installed_and_updated() -> None:
