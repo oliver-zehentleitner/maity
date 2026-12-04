@@ -8535,6 +8535,68 @@ def crowd_tabs(page: Page, count: int = 16) -> int:
       return nav.children.length; }""", count)
 
 
+# Which header the counts were last drawn into, for reload_counted: js/app.js renderCounts redraws the
+# tabs (renderSwitcher) and then always puts a new Chat button in the old one's place in the same `.me`
+# (renderChat), where renderHeader builds a new `.me` instead. A Chat button taken out of a `.me` is
+# a renderCounts done, its tabs drawn with counts already applied (js/notify.js read, knowCounts).
+COUNTS_DRAWN = """(() => {
+  window.__e2eCountsMe = null;
+  new MutationObserver((records) => records.forEach((r) => {
+    const me = r.target;
+    if (!me.classList || !me.classList.contains('me') || !me.closest('#header')) return;
+    if (Array.from(r.removedNodes).some((n) => n.nodeType === 1 && n.matches('a.chat-button'))) window.__e2eCountsMe = me;
+  })).observe(document, { childList: true, subtree: true });
+})();"""
+
+HEAD_READ = re.compile(r"/api/v1/me/notifications\?limit=0$")
+
+
+def pinned_heads(first: dict):
+    """A route handler for the notifications head (HEAD_READ, docs/api.md §18.2) that answers every head
+    with the counts the first one it fetched carried, for reload_counted. The heads of one page overlap:
+    the page's own read and, where the stream runs, the long-poll's first head (js/notify.js read,
+    ensureLoop), and a count round's later. The one that answers last with other counts than the first
+    draws the tabs anew (renderCounts, renderSwitcher) after the counts were drawn and the row crowded
+    (review A3192 closure: boot then stream, 16 copies, then 0). With one set of counts for all of them
+    the order does not matter, and a redraw with the same counts must still keep the row (drawnAs): a
+    row replaced for nothing still loses the copies and fails. A head that did not answer 200 goes on as
+    the hub sent it."""
+    def handler(route) -> None:
+        response = route.fetch()
+        if response.status != 200:
+            route.fulfill(response=response)
+            return
+        body = response.json()
+        if "counts" not in first:
+            first["counts"] = body.get("counts") or {}
+            first["by_project"] = body.get("by_project") or {}
+        body["counts"], body["by_project"] = first["counts"], first["by_project"]
+        route.fulfill(response=response, json=body)
+    return handler
+
+
+def reload_counted(page: Page) -> None:
+    """A reload that returns once the counts are drawn into the head that stands: js/app.js draws them
+    after the head (renderCounts, once the page's counts read answered, or the long-poll's head moved
+    them), and a count that changes the tabs redraws their row (renderSwitcher), which drops copies put
+    in by crowd_tabs (tsk-xqk2qq2v3dw7, the wide check on #2310's web-e2e saw 3 tabs). The page's DOM
+    says so (COUNTS_DRAWN, installed by the caller), not a response: the continuation that draws them is
+    waited for, not only the transport (review A3192). Which head answers first (the page's or the
+    long-poll's, both ?limit=0) does not matter only while they all carry the same counts: the caller
+    answers every head alike (pinned_heads), else a later head with other counts redraws the row after
+    this returned (review A3192 closure). Once drawn, a later head or round with the same counts draws
+    the tabs alike and keeps the row (renderSwitcher's drawnAs). At most 10 s."""
+    page.reload()
+    expect(page.locator("header .project-links a.header-link", has_text="Actions")).to_be_visible()
+    try:
+        page.wait_for_function(
+            "() => { const me = document.querySelector('#header .me'); return !!me && window.__e2eCountsMe === me; }",
+            timeout=10000)
+    except PlaywrightError as err:
+        raise AssertionError("the counts were not drawn into the head within 10 s of the reload,"
+                             " so a later redraw could still drop crowd_tabs' copies") from err
+
+
 def project_links_step(run: Run, page: Page) -> None:
     """The project's own links (docs/api.md §6.11): set in Project settings against the real
     hub, shown beside the state in the header, refused at the field where the hub refuses them."""
@@ -8581,6 +8643,12 @@ def project_links_step(run: Run, page: Page) -> None:
     repo_in_bundle = bundled("project", repo_on)
     page.route(project_read, with_repo)
     page.route(BOOTSTRAP, repo_in_bundle)
+    # Every load of this page from here on says when its counts are drawn (reload_counted).
+    page.add_init_script(COUNTS_DRAWN)
+    # Every head of the rows' check answers the counts the first one read (pinned_heads), so no head
+    # that answers later redraws the crowded tabs with other counts (review A3192 closure).
+    pin = pinned_heads({})
+    page.route(HEAD_READ, pin)
     try:
         # The head's rows at the card's four widths (tsk-epkwyqrryhx7), with the GitHub links: on a
         # desktop the links stand at the tabs' right, whole, and the tabs scroll in what is left; on a
@@ -8596,23 +8664,28 @@ def project_links_step(run: Run, page: Page) -> None:
             ("phone", {"width": 390, "height": 844}, True),
         ):
             page.set_viewport_size({"width": size["width"] + 40, "height": size["height"]})
-            page.reload()
-            expect(page.locator("header .project-links a.header-link", has_text="Actions")).to_be_visible()
+            # The counts answered and drawn before the copies go in: a later redraw of the tabs would
+            # drop them (reload_counted).
+            reload_counted(page)
             head_settled(page, None)
             held = crowd_tabs(page)
             page.set_viewport_size(size)
             # The picture first, of the settled head, so a failing check below still leaves it.
             head_settled(page, stacked)
             run.shot(page, f"head-rows-{name}")
+            copies = page.locator("header .switcher-row nav.switcher .e2e-extra-tab").count()
+            assert copies == 16, (f"the tabs' row was redrawn after crowd_tabs at {name} {size['width']} px: {copies} of 16"
+                                  " copies left, so the overflow is not tested")
             seen = header_rows(page, f"{name} {size['width']} px, {held} tabs", stacked, tabs_scroll=True)
             print(f"   head rows {name} {size['width']} px: stacked {seen['stacked']}, current tab and links need"
                   f" {seen['need']:.0f} px of {seen['room']}, tops of tabs/links/views {seen['tabs'][0]:.0f}"
                   f"/{seen['block'][0]:.0f}/{seen['views'][0]:.0f}, current tab {seen['current']} in"
                   f" {seen['tabs'][2]:.0f}..{seen['tabs'][3]:.0f}", flush=True)
             # The same width drawn afresh, without the copies: the real row, as a reader gets it.
-            page.reload()
-            expect(page.locator("header .project-links a.header-link", has_text="Actions")).to_be_visible()
+            reload_counted(page)
             header_rows(page, f"{name} {size['width']} px, drawn afresh", stacked)
+        # The case below answers the heads itself.
+        page.unroute(HEAD_READ, pin)
         # The counts drawn after the head (tsk-v3rn9ekkn1jm; web-e2e on #2372 saw Settings at 324..403 in
         # a views line at 16..374): on a phone, at Settings, the notifications head that fills the tabs'
         # counts is held until the head drew without counts and brought Settings into its line, then
@@ -8621,7 +8694,7 @@ def project_links_step(run: Run, page: Page) -> None:
         # counts, so a later one (the long-poll's) cannot take them away before the measure.
         held: list = []
         heads = {"hold": True}
-        head_read = re.compile(r"/api/v1/me/notifications\?limit=0$")
+        head_read = HEAD_READ
 
         def with_counts(route) -> None:
             body = route.fetch().json()
@@ -8796,6 +8869,7 @@ def project_links_step(run: Run, page: Page) -> None:
         run.shot(page, "project-links-actions-phone")
         run.a11y(page, "project links with Actions")
     finally:
+        page.unroute(HEAD_READ, pin)
         page.unroute(project_read, with_repo)
         page.unroute(BOOTSTRAP, repo_in_bundle)
         page.emulate_media(color_scheme="light")
