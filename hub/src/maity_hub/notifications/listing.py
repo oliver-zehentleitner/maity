@@ -341,28 +341,34 @@ def look(conn: Connection, session_hash: str, human_id: str) -> Look:
     project_ids = select(mine.c.project_id).where(
         mine.c.human_id == human_id, mine.c.active.is_(True)
     )
-    # The human's mark of the chat of each agent of theirs with trust `outside`, held on the
-    # agent's membership, member of the project or not (`outside_chat.owned`, §9.1).
-    owned = (
-        select(agent.c.id)
-        .join(t.agent_profile, t.agent_profile.c.id == agent.c.agent_id)
-        .where(
-            agent.c.id == r.reader,
-            r.conversation_id == agent.c.agent_id,
-            agent.c.active.is_(True),
-            agent.c.trust == OUTSIDE,
-            t.agent_profile.c.owner_id == human_id,
-        )
-        .exists()
-    )
     record_n, record_read = scalar(
         func.max(ar.n), func.count(ar.read_at), where=ar.human_id == human_id
     )
     read_count, read_max = scalar(func.count(), func.max(nr.seq), where=nr.human_id == human_id)
-    chat_count, chat_sum = scalar(
-        func.count(),
-        func.sum(r.last_seq),
-        where=or_(r.reader.in_(member_ids), owned),
+    # The chat marks in two parts, added up below: the human's own (`reader` one of their
+    # memberships), and their mark of the chat of each agent of theirs with trust `outside`,
+    # held on the agent's membership, member of the project or not (`outside_chat.owned`,
+    # §9.1), reached by a join from the human's agent profiles. The two never share a row: a
+    # membership is a human's or an agent's (`one_principal`). Each part reads
+    # `conversation_read` by its primary key; one condition with both under an OR, the second
+    # a correlated EXISTS, scanned the whole table, every tenant's chats, twice a look (review
+    # A3224).
+    member_chats, member_chat_sum = scalar(
+        func.count(), func.sum(r.last_seq), where=r.reader.in_(member_ids)
+    )
+    outside_marks = t.agent_profile.join(agent, agent.c.agent_id == t.agent_profile.c.id).join(
+        t.conversation_read, and_(r.reader == agent.c.id, r.conversation_id == agent.c.agent_id)
+    )
+    outside_chats, outside_chat_sum = (
+        select(column)
+        .select_from(outside_marks)
+        .where(
+            t.agent_profile.c.owner_id == human_id,
+            agent.c.active.is_(True),
+            agent.c.trust == OUTSIDE,
+        )
+        .scalar_subquery()
+        for column in (func.count(), func.sum(r.last_seq))
     )
     claim_count, claim_pending = scalar(
         func.count(), func.count(c.pending), where=c.project_id.in_(project_ids)
@@ -382,21 +388,23 @@ def look(conn: Connection, session_hash: str, human_id: str) -> Look:
             record_read.label("record_read"),
             read_count.label("read_count"),
             read_max.label("read_max"),
-            chat_count.label("chat_count"),
-            chat_sum.label("chat_sum"),
+            member_chats.label("member_chats"),
+            member_chat_sum.label("member_chat_sum"),
+            outside_chats.label("outside_chats"),
+            outside_chat_sum.label("outside_chat_sum"),
             claim_count.label("claim_count"),
             claim_pending.label("claim_pending"),
             head.label("head"),
             top.label("top"),
             *(column.label(f"m_{column.name}") for column in t.membership.c),
             *(column.label(f"p_{column.name}") for column in p.c),
-        )
-        .select_from(
+        ).select_from(
             t.human_session.outerjoin(
                 t.membership, and_(m.human_id == human_id, m.active.is_(True))
             ).outerjoin(p, p.c.id == m.project_id)
         )
-        .where(s.id_hash == session_hash)
+        # The human's own session alone: a hash of another human's reads nothing (review A3224).
+        .where(s.id_hash == session_hash, s.human_id == human_id)
     ).all()
     if not rows:
         return Look(None, (), ())
@@ -415,7 +423,7 @@ def look(conn: Connection, session_hash: str, human_id: str) -> Look:
         tuple(sorted({(row.m_project_id, row.head) for row in members if row.head is not None})),
         (first.record_n, first.record_read),
         (first.read_count, first.read_max),
-        (first.chat_count, first.chat_sum),
+        _chats(first),
         (first.claim_count, first.claim_pending),
         confirms,
     )
@@ -424,6 +432,13 @@ def look(conn: Connection, session_hash: str, human_id: str) -> Look:
         ended_at=first.ended_at, expires_at=first.expires_at, last_seen_at=first.last_seen_at
     )
     return Look(session, (found, tops), confirms)
+
+
+def _chats(row: Any) -> tuple[Any, Any]:
+    """`stamp`'s `(count, sum)` of the chat marks out of `look`'s two parts: the sum is None
+    when neither part has a row, as SQL's sum over no row."""
+    sums = [part for part in (row.member_chat_sum, row.outside_chat_sum) if part is not None]
+    return row.member_chats + row.outside_chats, sum(sums) if sums else None
 
 
 def _part(row: Any, prefix: str, columns: Iterable[Any]) -> SimpleNamespace:
@@ -450,9 +465,10 @@ def quietly_moved(
     the move not quiet: a change of a relation the derive reads with its state of now (a
     cover, a claim, a role) can make an item of an older row, in its own project or in another
     (a cover in one project, chatter in a second), which the next derive then finds, as it did
-    before this look. The look runs only when `stamp` moved, so a relation change with no later
-    move of a head or mark stays unseen until the deadline, as without the look; the position
-    it is seen past stays where it was until then.
+    before this look. The held loop calls it whenever the look's stamp, its positions included,
+    moved (`routes.notifications`, `unchanged`), so a relation change that moves the positions
+    alone is read when it is looked at, not left for a later move of a head or mark; a quiet
+    move counts as unchanged and the new stamp is the one seen from then on.
 
     It reads one range per project whose position moved, `(seen position, new
     position]`: within a project `seq` follows commit order (`events.emit` inserts under
