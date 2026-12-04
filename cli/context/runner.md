@@ -6395,7 +6395,10 @@ the JSON parser's recursion limit, or that holds a value of a type the
 checks do not foresee, is refused as provenance with that named
 (`provenance: ... nested too deeply`, `unreadable attestations`), not
 left to escape as a bare RecursionError or TypeError, which would lose
-the diagnostic.
+the diagnostic. Python 3.14 checks recursion against the real stack and
+parses 100,000 levels of nesting without the error (CI of #2404, cli
+3.14 and 3.15); such input is then refused by the next check instead,
+so the tests raise the parser's RecursionError themselves.
 
 Open, pending the owner: A against E.
 - **A, the `sigstore` library in the runner, pinned:** full

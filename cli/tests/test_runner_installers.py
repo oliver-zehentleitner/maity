@@ -888,7 +888,9 @@ def b64(data: bytes) -> str:
 OTHER = hashlib.sha512(b"another tarball").hexdigest()
 UNQUOTED = "pkg:npm/@opencode/cli-linux-x64@2.4.4"  # the purl writes the scope's @ as %40
 SELF = "https://example.com/self-hosted/v1"
-DEEP = 100_000  # JSON nesting past the parser's recursion limit, in well under 1 MiB
+# JSON nesting in well under 1 MiB. Python up to 3.13 raises RecursionError on it; 3.14 checks
+# the real stack and parses it, so the tests that need the error raise it themselves.
+NESTED = b"[" * 100_000 + b"]" * 100_000
 
 
 def only_publish(h: str) -> bytes:
@@ -949,7 +951,6 @@ def only_publish(h: str) -> bytes:
         # Malformed.
         (lambda h: b"<html>blocked</html>", "provenance: npm attestations is not JSON"),
         (lambda h: b"[]", "provenance: npm attestations is not an object"),
-        (lambda h: b"[" * DEEP + b"]" * DEEP, "provenance: npm attestations is nested too deeply"),
         (lambda h: answer_of({"predicateType": SLSA}), "not a known Sigstore bundle"),
         (lambda h: answer_of(oc_entry(oc_statement(V, h), media_type="application/json")),
          "not a known Sigstore bundle"),  # fmt: skip
@@ -957,8 +958,6 @@ def only_publish(h: str) -> bytes:
          "not a known Sigstore bundle"),  # fmt: skip
         (lambda h: answer_of(oc_entry(oc_statement(V, h), media_type={BUNDLE_03: 1})),
          "not a known Sigstore bundle"),  # fmt: skip
-        (lambda h: answer_of(oc_entry(None, payload=b64(b"[" * DEEP + b"]" * DEEP))),
-         "provenance: the DSSE payload is nested too deeply"),  # fmt: skip
         (lambda h: answer_of(oc_entry(oc_statement(V, h), payload_type="text/plain")),
          "no in-toto DSSE payload"),  # fmt: skip
         (lambda h: answer_of(oc_entry(None, payload="not*base64")), "not base64 JSON"),
@@ -1131,6 +1130,56 @@ def test_opencode_refuses_what_the_provenance_checks_did_not_foresee_as_provenan
     monkeypatch.setattr(installers, where, fail)
     why = f"provenance: unreadable attestations ({type(error).__name__})"
     with pytest.raises(tools.InstallError, match=re.escape(why)) as refused:
+        opencode.install(V, into)
+    assert refused.value.reason == "installer_failed"
+    assert downloads.hosts == [] and list(into.iterdir()) == []
+
+
+def nested_answer(h: str, where: str) -> bytes:
+    """The attestations answer with NESTED as the whole answer, or as the DSSE payload."""
+    return NESTED if where == "answer" else answer_of(oc_entry(None, payload=b64(NESTED)))
+
+
+@pytest.mark.parametrize(
+    "where, why",
+    [
+        ("answer", "provenance: npm attestations is nested too deeply"),
+        ("payload", "provenance: the DSSE payload is nested too deeply"),
+    ],
+)
+def test_opencode_refuses_json_the_parser_cannot_nest_that_deep(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch, where: str,
+    why: str,
+) -> None:  # fmt: skip
+    """The parser's RecursionError, raised here for NESTED whatever the Python version, is
+    a provenance refusal naming it, before the download."""
+    archive = oc_package()
+    answer = nested_answer(hashlib.sha512(archive).hexdigest(), where)
+    opencode, downloads = attested(monkeypatch, archive, answer)
+    loads = json.loads
+
+    def too_deep(data: Any, *args: Any, **kwargs: Any) -> Any:
+        if data == NESTED:
+            raise RecursionError("maximum recursion depth exceeded")
+        return loads(data, *args, **kwargs)
+
+    monkeypatch.setattr(json, "loads", too_deep)
+    with pytest.raises(tools.InstallError, match=re.escape(why)) as refused:
+        opencode.install(V, into)
+    assert refused.value.reason == "installer_failed"
+    assert downloads.hosts == [] and list(into.iterdir()) == []
+
+
+@pytest.mark.parametrize("where", ["answer", "payload"])
+def test_opencode_refuses_deeply_nested_json_on_any_python(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    """The real parser on NESTED: up to 3.13 it raises RecursionError, 3.14 parses it into a
+    list. Either way the install is refused as provenance, never crashes or goes on."""
+    archive = oc_package()
+    answer = nested_answer(hashlib.sha512(archive).hexdigest(), where)
+    opencode, downloads = attested(monkeypatch, archive, answer)
+    with pytest.raises(tools.InstallError, match="^provenance: ") as refused:
         opencode.install(V, into)
     assert refused.value.reason == "installer_failed"
     assert downloads.hosts == [] and list(into.iterdir()) == []
