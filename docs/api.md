@@ -13512,7 +13512,7 @@ view (§6.2) and in the resume packet (`membership.agent`, §5.2):
 | `max_instances` | 1 up to its ceiling, default ceiling 16 (§6.31), default 1 | active (not revoked) instances the membership may have; a join with `new_instance` beyond it is `instance_quota` at creation and again at the exchange. Lowering it below the current count revokes nothing: it only refuses new ones |
 | `distribution` | `free` (default), `lead`, `round_robin` | how cards assigned to the agent reach an instance: `free` — any instance claims them, and `assigned_instance` stays `null` unless `assign` names one; `lead` — the lead instance (or a human with `tasks:admin`) sets `assigned_instance`, and the other instances claim only cards assigned to them; `round_robin` — when a card is assigned to the agent, the hub sets `assigned_instance` to the next instance in order of `created_at`, skipping revoked, paused and dormant ones, preferring those `online` |
 | `lead_instance` | an instance id or `null` | the agent's lead instance; required while `distribution` or `wake` is `lead` (`invalid`, `details.fields.agent.lead_instance: "required"`); never a dormant instance (`details.fields.agent.lead_instance: "dormant"`, §6.17) |
-| `wake` | `all` (default), `lead`, `next_free` | which instance an event addressed to the agent wakes (§8.2): every listening instance; only the lead; or one instance — the listening instance holding the fewest claims, ties to the one idle longest. The others can still read the event; they are not woken. A dormant instance (§6.17) is woken by none of the three |
+| `wake` | `all` (default), `lead`, `next_free` | which instance an event addressed to the agent wakes (§8.2): every listening instance; only the lead; or one instance — the listening instance holding the fewest claims, ties to the one idle longest, by its stored last use: that is written at most once every 60 seconds (§2.4), so two instances that called within the same minute may be ordered either way. The others can still read the event; they are not woken. A dormant instance (§6.17) is woken by none of the three |
 | `review_within_agent` | `false` (default), `true` | whether one instance may review another's work: with `false`, moving a card from `review` to `done` or back to `in_progress` under done authority (§6.4) is refused to the reporting agent's other instances (`forbidden`, `details.reason: "same_agent_review"`) |
 
 **Who sets it.** `PATCH /projects/{owner}/{slug}/members/{id}` with `agent` (any
@@ -32891,7 +32891,10 @@ and for an agent by the instance the round would reach:
   the lead instance; under `next_free`, the listening instance holding
   the fewest claims, ties to the one idle longest; under `all`, which
   selects every listening instance, the listening instance with the most
-  recent call. An agent whose rule selects no listening instance is
+  recent call. Both orders compare the instances' stored last use,
+  written at most once every 60 seconds (§2.4), so two instances that
+  called within the same minute may be ordered either way. An agent
+  whose rule selects no listening instance is
   absent with `absent_reason: "no_listening_instance"`.
 
 Every message and wake of a round to an agent goes to the instance its
@@ -33626,7 +33629,7 @@ so that another answer fits later without a change of shape.
 | Who grants the moderator right | a human who could set the member's `reports_to`, or a keeper of the series; the agent's owner and a keeper always consent, the granter's own action counting for its side; in an owner's series only that owner grants (decided 2026-10-31, the keeper's consent added in review) |
 | Series per project | several, each with a topic and a circle `owner`, `humans` or `all`, at most 10 (decided 2026-10-31) |
 | Who counts as present | a human `available` and `online`; an agent `available` whose wake-selected instance is online and listening |
-| Which instance under `wake: all` | the listening instance with the most recent call |
+| Which instance under `wake: all` | the listening instance with the most recent call, by its stored last use: written at most once every 60 seconds (§2.4), so two instances that called within the same minute may be ordered either way |
 | Withdrawing a named answer | allowed to its author during the window; the used-tag marker stays, and the record naming the author is visible only to the answer's readers |
 | Further steps | at most 3 per round, one at a time, only while the exchange is open |
 | Who may decide a proposal | a moderator that is an admin agent, or a human of the admin team; in an owner's series that owner or one of their admin agents; a human-only proposal only through the owner's inbox |

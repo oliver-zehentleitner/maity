@@ -105,13 +105,16 @@ async def _resolve(
                 # and leases, in that order.
                 project = namespace.resolve(conn, slug)
                 attachment = None if project is None else attachment_in(conn, caller, project.id)
-                if attachment is None:
+                if project is None or attachment is None:
                     count_agent_read(conn, caller, facts)
                     raise not_found()
                 caller = settle_in_project(conn, caller, attachment, facts, renew_leases)
-                # The route reads the project this name resolved to instead of resolving the
-                # name again (`Caller.project_named`): two statements less for each use.
-                caller = replace(caller, route_project=(slug, project))
+                # The route is told which project this name resolved to, by its id alone
+                # (`Caller.project_id_named`): it reads the row itself, in its own
+                # transaction and with one statement instead of the name's two or more
+                # (`namespace.resolve_known`), so no setting it decides on is older than
+                # that transaction.
+                caller = replace(caller, route_project_id=(slug, project.id))
         if "maity-for" in facts.headers:  # a bridge calling for an agent (§2.3)
             from maity_hub import bridges
 

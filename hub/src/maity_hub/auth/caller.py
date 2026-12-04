@@ -34,7 +34,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import ColumnElement, Connection, and_, or_, select, update
+from sqlalchemy import ColumnElement, Connection, Update, and_, or_, select, update
 
 from maity_hub import availability, clock, ids, read_limits, timing
 from maity_hub import tables as t
@@ -142,18 +142,21 @@ class Caller:
     # An agent's credential row as authentication read it, for the call's last use and the
     # reseal of its verifier, written once the call's attachments are settled.
     credential_row: Any = field(default=None, compare=False, repr=False)
-    # An agent's project route: the name the route was called with and the project row it
-    # resolved to when the call's attachment was settled (`deps._resolve`), so that
-    # the route does not resolve the same name again (`project_named`).
-    route_project: tuple[str, Any] | None = field(default=None, compare=False, repr=False)
+    # An agent's project route: the name the route was called with and the id of the project
+    # it resolved to when the call's attachment was settled (`deps._resolve`). The id alone,
+    # never the row: a project's settings decide what a route admits, so the route reads the
+    # row in its own transaction (`project_id_named`, `namespace.resolve_known`).
+    route_project_id: tuple[str, str] | None = field(default=None, compare=False, repr=False)
 
-    def project_named(self, full_name: str) -> Any | None:
-        """The project row this call's authentication resolved `full_name` to, when it is the
-        very name the route was called with; None for any other name, another spelling or an
-        alias of the same project included, and for a call that resolved none (a human's, a
-        call outside a project): the caller then resolves it (`namespace.resolve`)."""
-        if self.route_project is not None and self.route_project[0] == full_name:
-            return self.route_project[1]
+    def project_id_named(self, full_name: str) -> str | None:
+        """The id of the project this call's authentication resolved `full_name` to, when it
+        is the very name the route was called with; None for any other name, another spelling
+        or an alias of the same project included, and for a call that resolved none (a
+        human's, a call outside a project). A project's id never changes, but what a name
+        means can: a reader of the project's row passes this to `namespace.resolve_known`,
+        which reads the row now and checks the name with it."""
+        if self.route_project_id is not None and self.route_project_id[0] == full_name:
+            return self.route_project_id[1]
         return None
 
     @property
@@ -946,6 +949,28 @@ def _due(stored: datetime | None, due: datetime) -> bool:
     return stored is None or stored <= due
 
 
+def _last_use(credential_id: str, via: str, due: datetime, plain: str | None) -> Update:
+    """The update of an agent credential's last use, without its values: only while the row
+    as it is stored now is still due. `_present` decides from the row the call read whether
+    to send it; two calls that overlap both read the same old row, so the test is repeated
+    here, on the stored row, as the presence updates repeat theirs: the second of them
+    matches nothing and writes nothing, and the last use stays at most one write every
+    `SEEN_EVERY`. Due is what `_present` calls due: never written, `SEEN_EVERY` old, or
+    stored with another authentication than this call's (`via`); and, for a call that
+    reseals (`plain`, the verifier it read), a row that still holds that plain value, so the
+    reseal is written by the first call that verified it and by no second one."""
+    c = t.credential.c
+    still_due = [
+        c.last_used_at.is_(None),
+        c.last_used_at <= due,
+        # NULL-safe: a row never used has no `last_used_via`, and it is due above anyway.
+        c.last_used_via.is_distinct_from(via),
+    ]
+    if plain is not None:
+        still_due.append(c.verifier == plain)
+    return update(t.credential).where(c.id == credential_id, or_(*still_due))
+
+
 def _present(conn: Connection, caller: Caller, attached: Sequence[Any], renew: bool) -> Caller:
     """The side effects of an agent's call (§2.4) in the memberships of `attached`, none of
     them isolated: the credential's last use, the presence of the memberships and the
@@ -981,12 +1006,13 @@ def _present(conn: Connection, caller: Caller, attached: Sequence[Any], renew: b
     )
     # The last use at most once every `SEEN_EVERY`, like the presence, and at once when the
     # call's authentication differs from the stored one: `last_used_via` is always the latest
-    # call's (§6.17), so an admin sees a Bearer call the moment it was made.
+    # call's (§6.17), so an admin sees a Bearer call the moment it was made. The update tests
+    # the stored row again (`_last_use`): of two calls that overlap, one writes.
     if reseal or _due(row.last_used_at, due) or row.last_used_via != caller.via:
         conn.execute(
-            update(t.credential)
-            .where(t.credential.c.id == credential_id)
-            .values(last_used_at=now, last_used_via=caller.via, **reseal)
+            _last_use(credential_id, caller.via, due, row.verifier if reseal else None).values(
+                last_used_at=now, last_used_via=caller.via, **reseal
+            )
         )
     memberships = [a.membership_id for a in attached]
     # Presence at most once every `SEEN_EVERY` (§2.4): sent only when the read says it is due,

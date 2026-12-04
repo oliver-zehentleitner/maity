@@ -753,6 +753,9 @@ def team_wakes(
         if m.wake == "lead":
             chosen[m.agent_id] = [c.instance for c in mine if c.instance == m.lead_instance]
             continue
+        # Idle longest by the stored last use, written at most once a minute (§2.4, §6.18):
+        # two instances that called within the same minute are ordered by the write each
+        # made, not by their latest calls (`jourfixe.rounds.selected_instance` likewise).
         free = min(
             mine,
             key=lambda c: (claims.get((m.id, c.instance), 0), c.last_used_at or c.created_at),

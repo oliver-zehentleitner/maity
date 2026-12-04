@@ -468,6 +468,48 @@ def test_a_set_change_before_the_project_lock_stops_the_write(
     assert after["text"] == MARKER and after["version"] == 1
 
 
+@pytest.mark.parametrize("call", ["read", "write", "clear"])
+def test_an_agent_removed_from_the_set_after_its_authentication_is_refused(
+    owner: flow.Human,
+    make_client: ClientFactory,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    call: str,
+) -> None:
+    """The set closes after the agent's call was authenticated, where its project route's
+    name was resolved, and before the route admits it: the route decides on the set as its
+    own transaction finds it, never on what the authentication read (review A3227 of #2409).
+    The change commits on a connection of its own, where the endpoint asks for its engine:
+    the caller is authenticated by then, and no transaction of the route has begun."""
+    agent = flow.agent(make_client, owner)
+    card = _card(owner)
+    _set(migrated, "nobody_except", [agent.id])
+    _write(agent, card["id"], MARKER)
+    from maity_hub import deps
+
+    real = deps.engine_of  # the one the route imported
+    closed: list[bool] = []
+
+    def closing_first(request: Any) -> Any:
+        if not closed:
+            closed.append(True)
+            _set(migrated, "nobody_except", [])
+        return real(request)
+
+    monkeypatch.setattr(routes, "engine_of", closing_first)
+    response = {
+        "read": lambda: get(agent, card["id"]),
+        "write": lambda: put(agent, card["id"], {"text": "after", "base_version": 1}),
+        "clear": lambda: delete(agent, card["id"], base=1),
+    }[call]()
+    assert closed and response.status_code == 403 and _reason(response) == "restricted"
+    assert MARKER not in response.text
+    monkeypatch.setattr(routes, "engine_of", real)
+    _set(migrated, "nobody_except", [agent.id])
+    after = get(agent, card["id"]).json()
+    assert after["text"] == MARKER and after["version"] == 1  # nothing was written
+
+
 @pytest.mark.parametrize(
     "given",
     ["\u00b2", "\u0661", "1\u00b2", "9" * 5000, "-1", " 1", "1.0"],

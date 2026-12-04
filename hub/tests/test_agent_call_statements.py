@@ -83,6 +83,53 @@ def _project_reads(sent: list[str]) -> int:
     return sum("FROM project WHERE project.owner_id" in s and "project.slug" in s for s in sent)
 
 
+def _project_rows(sent: list[str]) -> int:
+    """The statements that read the project's row by the id the authentication found and
+    check the name with it (`namespace.resolve_known`): one where a name's resolve is two."""
+    return sum("FROM project LEFT OUTER JOIN human" in s and "project.id = " in s for s in sent)
+
+
+@pytest.fixture(autouse=True)
+def _no_nonce_sweep_in_a_measurement(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Where the database keeps the nonces, every `SWEEP_EVERY`th claim of the process also
+    deletes the expired ones (`nonces.first_use`). The process's count comes from whatever
+    tests ran before, so each test here starts it at zero: no test of this file claims that
+    many, and a list of a call's writes never holds that delete by chance."""
+    from maity_hub.auth import nonces
+
+    monkeypatch.setattr(nonces, "_claims", [0])
+
+
+def test_the_last_use_s_update_compiles_on_every_engine() -> None:
+    """The update of the last use tests the stored row with a NULL-safe comparison, which
+    each engine spells its own way; a run on SQLite shows only SQLite's. Compiled here for
+    all three, so a change of it is read on each."""
+    from sqlalchemy.dialects import mysql, postgresql, sqlite
+
+    from maity_hub.auth.caller import _last_use
+
+    def where(dialect: Any, plain: str | None) -> str:
+        statement = _last_use("crd-x", "signed", clock.now(), plain).values(last_used_via="signed")
+        compiled = " ".join(str(statement.compile(dialect=dialect)).split())
+        print(f"{dialect.name}: {compiled}")  # shown with `pytest -s`, for a review
+        return compiled.split(" WHERE ")[1]
+
+    by: dict[Any, str] = {
+        postgresql.dialect: " OR credential.last_used_via IS DISTINCT FROM %(last_used_via_1)s",
+        sqlite.dialect: " OR credential.last_used_via IS NOT ?",
+        mysql.dialect: " OR NOT (credential.last_used_via <=> %s)",
+    }
+    for make, distinct in by.items():
+        dialect = make()
+        due, reseal = where(dialect, None), where(dialect, "plain")
+        for found in (due, reseal):
+            assert found.startswith("credential.id = "), found
+            # Everything after the id is one bracket: the id AND (any of the tests).
+            assert " AND (credential.last_used_at IS NULL OR credential.last_used_at <= " in found
+            assert distinct in found and found.endswith(")"), (dialect.name, found)
+        assert " OR credential.verifier = " in reseal and "credential.verifier" not in due
+
+
 def _get(make_client: ClientFactory, agent: factory.Agent, path: str, query: str = "") -> Any:
     client = make_client()
     url = f"{path}?{query}" if query else path
@@ -155,7 +202,11 @@ def test_a_signed_call_on_a_project_route_costs_five_reads_and_no_write(
         ]
     ), before_route
     assert "SELECT nonce_epoch" not in reads  # no statement of its own (§2.2)
-    assert _project_reads(everything) == 1, everything  # the route resolves it no second time
+    # The route resolves the name no second time: it reads the project's row by its id, once,
+    # in its own transaction.
+    assert _project_reads(everything) == 1, everything
+    assert _project_reads(before_route) == 1 and _project_rows(before_route) == 0, before_route
+    assert _project_rows(everything) == 1, everything
 
 
 def test_a_call_outside_a_project_costs_three_reads_and_no_write(
@@ -175,7 +226,8 @@ def test_a_notice_resolves_its_project_once(
     make_client: ClientFactory, agent: factory.Agent, migrated: Engine
 ) -> None:
     """A write names its project three times (the attachment, the idempotency key's
-    fingerprint, the membership) and resolves it once."""
+    fingerprint, the membership) and resolves the name once; the fingerprint takes the id,
+    and the membership reads the row by it."""
     client = make_client()
     notice = {"kind": "message", "type": "notice", "to": agent.owner_id, "body": "seen"}
     body = json.dumps(notice).encode()
@@ -191,24 +243,20 @@ def test_a_notice_resolves_its_project_once(
     assert _project_reads(replayed) == 1, replayed
 
 
-def test_the_project_is_reused_for_the_very_name_the_route_was_called_with() -> None:
-    project = object()
-    caller = Caller(kind="agent", via="signed", route_project=("maintainer/maity", project))
-    assert caller.project_named("maintainer/maity") is project
+def test_the_project_s_id_is_known_for_the_very_name_the_route_was_called_with() -> None:
+    caller = Caller(kind="agent", via="signed", route_project_id=("maintainer/maity", "prj-1"))
+    assert caller.project_id_named("maintainer/maity") == "prj-1"
     # Another project, an alias or another spelling of the same one: resolved, never reused.
     for other in ("maintainer/other", "Maintainer/maity", "old-name/maity", "maintainer/maity/"):
-        assert caller.project_named(other) is None
-    assert Caller(kind="human", via="cookie").project_named("maintainer/maity") is None
+        assert caller.project_id_named(other) is None
+    assert Caller(kind="human", via="cookie").project_id_named("maintainer/maity") is None
 
 
-def test_a_route_under_an_alias_answers_and_resolves_once(
-    make_client: ClientFactory, agent: factory.Agent, migrated: Engine
-) -> None:
-    """Under a project's former name the route resolves the alias once and reads the project
-    it names; a call under the current name right after resolves that name, not the alias."""
-    with migrated.begin() as conn:
-        project = conn.execute(select(t.project)).one()
-        conn.execute(update(t.project).values(slug="renamed"))
+def _rename(engine: Engine, slug: str) -> Any:
+    """The project renamed to `slug`, its name before an alias (§6.25); the row before."""
+    with engine.begin() as conn:
+        project = conn.execute(select(t.project).where(t.project.c.slug == "maity")).one()
+        conn.execute(update(t.project).where(t.project.c.id == project.id).values(slug=slug))
         conn.execute(
             t.project_alias.insert().values(
                 owner_id=project.owner_id,
@@ -218,12 +266,102 @@ def test_a_route_under_an_alias_answers_and_resolves_once(
                 created_at=clock.now(),
             )
         )
+    return project
+
+
+def test_a_known_id_never_answers_for_what_the_name_means_now(
+    agent: factory.Agent, migrated: Engine
+) -> None:
+    """`resolve_known` is `resolve`, read now: the id the authentication found saves the
+    name's statements only while the name is still that project's current one. A project
+    renamed since is found through its alias, a name that has come to mean another project
+    gives that other project, and a name that means none gives none, each exactly as
+    `resolve` answers, whatever the id says."""
+    from maity_hub import namespace
+
+    def both(name: str, known: str | None) -> tuple[Any, Any]:
+        sent: list[str] = []
+        heard = lambda _c, _cursor, statement, *_: sent.append(statement)  # noqa: E731
+        with migrated.connect() as conn:
+            resolved = namespace.resolve(conn, name)
+            with statements.listening(migrated, heard):
+                found = namespace.resolve_known(conn, name, known)
+        assert (found and found.id) == (resolved and resolved.id), (name, known)
+        return found, len(sent)
+
+    with migrated.connect() as conn:
+        first = conn.execute(select(t.project)).one()
+    other = factory.project(migrated, "other")
+    found, cost = both("maintainer/maity", first.id)
+    assert found.id == first.id and cost == 1  # the current name: the row, by one statement
+    assert found._fields == first._fields  # the project's row and nothing beside it
+    assert both("maintainer/maity", None)[0].id == first.id
+    # The name means another project than the id: that other project, never the id's.
+    assert both("maintainer/other", first.id)[0].id == other
+    assert both("maintainer/maity", other)[0].id == first.id
+    assert both("maintainer/nothing", first.id)[0] is None
+    assert both("nobody/maity", first.id)[0] is None
+    assert both("not a name", first.id)[0] is None
+    _rename(migrated, "renamed")
+    assert both("maintainer/maity", first.id)[0].id == first.id  # its alias, resolved in full
+    assert both("maintainer/renamed", first.id) == (both("maintainer/renamed", None)[0], 1)
+    # The old name given to another project (the alias gone): the name means that one now.
+    with migrated.begin() as conn:
+        conn.execute(delete(t.project_alias))
+        conn.execute(update(t.project).where(t.project.c.id == other).values(slug="maity"))
+    assert both("maintainer/maity", first.id)[0].id == other
+
+
+def test_a_route_reads_the_project_as_its_own_transaction_finds_it(
+    make_client: ClientFactory,
+    agent: factory.Agent,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A project's setting changed after the agent's call was authenticated, where the
+    route's name was resolved, and before the route reads its membership: the route answers
+    with the project as it is now, not as the authentication read it (review A3227). The
+    change commits on a connection of its own, where the endpoint asks for its engine: the
+    caller is authenticated by then, and the route's transaction has not begun."""
+    from maity_hub import deps
+    from maity_hub.routes import projects
+
+    real = deps.engine_of  # the one the route imported
+    changed: list[bool] = []
+
+    def changing_first(request: Any) -> Any:
+        if not changed:
+            changed.append(True)
+            # The authentication resolved the route's name and bound its id to it.
+            assert request.state.caller.project_id_named("maintainer/maity") is not None
+            with migrated.begin() as other:
+                other.execute(update(t.project).values(name="Renamed since", lease_seconds=901))
+        return real(request)
+
+    monkeypatch.setattr(projects, "engine_of", changing_first)
+    response = _get(make_client, agent, PROJECT)()
+    assert response.status_code == 200, response.text
+    assert changed and response.json()["name"] == "Renamed since"
+    assert response.json()["policy"]["lease_seconds"] == 901
+
+
+def test_a_route_under_an_alias_answers_and_resolves_the_alias_in_its_transaction(
+    make_client: ClientFactory, agent: factory.Agent, migrated: Engine
+) -> None:
+    """Under a project's former name the authentication resolves the alias, and the route,
+    which finds the id's project under another current name, resolves the alias again in its
+    own transaction, as it did before the id was known; a call under the current name right
+    after reads the row by its id."""
+    _rename(migrated, "renamed")
     old = _get(make_client, agent, TASKS)
     assert old().status_code == 200
-    _, everything = _sent(migrated, old)
-    assert _project_reads(everything) == 1, everything
+    before_route, everything = _sent(migrated, old)
+    assert _project_reads(before_route) == 1, before_route
+    assert (_project_reads(everything), _project_rows(everything)) == (2, 1), everything
     new = _get(make_client, agent, f"{API}/projects/maintainer/renamed/tasks")
     assert new().status_code == 200
+    _, everything = _sent(migrated, new)
+    assert (_project_reads(everything), _project_rows(everything)) == (1, 1), everything
     gone = _get(make_client, agent, f"{API}/projects/maintainer/nothing/tasks")
     assert gone().status_code == 404
 
@@ -300,6 +438,116 @@ def test_an_instance_seen_by_one_replica_is_written_by_none_within_the_minute(
     assert len(writes(other)) == 3
     now[0] = first + SEEN_EVERY + timedelta(seconds=30)
     assert writes(one) == []
+
+
+def _overlapping(
+    monkeypatch: pytest.MonkeyPatch, agent: factory.Agent, read: Any, **written: Any
+) -> None:
+    """Another call of the same credential overlaps the next one: both read the credential
+    while its stored last use was `read`, and the other one's write (`written`) commits
+    before this call sends its own. Deterministic: the other call's write is made where this
+    call has read its row and written nothing yet, right before `_present`."""
+    from maity_hub.auth import caller as caller_module
+
+    real = caller_module._present
+
+    def other_call_first(conn: Any, caller: Any, attached: Any, renew: bool) -> Any:
+        assert caller.credential_row.last_used_at == read  # the row both calls read
+        conn.execute(
+            update(t.credential).where(t.credential.c.id == agent.credential_id).values(**written)
+        )
+        return real(conn, caller, attached, renew)
+
+    monkeypatch.setattr(caller_module, "_present", other_call_first)
+
+
+def test_two_calls_that_overlap_when_the_last_use_is_due_write_it_once(
+    make_client: ClientFactory,
+    agent: factory.Agent,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """At the minute's boundary two calls both read a last use that is due. The first one's
+    write commits; the second sends its update, which tests the stored row again and writes
+    nothing, so the last use is written once in the minute (review A3227)."""
+    first = clock.now() + timedelta(hours=1)
+    now = [first]
+    clock.set_source(lambda: now[0])
+    assert _get(make_client, agent, TASKS)().status_code == 200
+    now[0] = first + SEEN_EVERY
+    other = now[0] - timedelta(milliseconds=5)  # the other call's clock, a moment earlier
+    _overlapping(monkeypatch, agent, first, last_used_at=other, last_used_via="signed")
+    before_route, _ = _sent(migrated, _get(make_client, agent, TASKS))
+    assert "UPDATE credential" in _kinds(before_route)  # sent: the row it read was due
+    assert _stored(migrated, agent)[:2] == (other, "signed")  # and matched nothing
+
+
+def test_an_overlapping_call_authenticated_another_way_is_still_written_at_once(
+    make_client: ClientFactory,
+    agent: factory.Agent,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The stored `last_used_via` is tested in the update too: after a Bearer call's write a
+    moment earlier, this signed call's is written, as it is without an overlap (§6.17)."""
+    first = clock.now() + timedelta(hours=1)
+    now = [first]
+    clock.set_source(lambda: now[0])
+    assert _get(make_client, agent, TASKS)().status_code == 200
+    now[0] = first + SEEN_EVERY
+    other = now[0] - timedelta(milliseconds=5)
+    _overlapping(monkeypatch, agent, first, last_used_at=other, last_used_via="bearer")
+    assert _get(make_client, agent, TASKS)().status_code == 200
+    assert _stored(migrated, agent)[:2] == (now[0], "signed")
+
+
+def test_a_reseal_is_written_within_the_minute_and_by_one_of_two_overlapping_calls(
+    make_client: ClientFactory,
+    agent: factory.Agent,
+    migrated: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reseal on use (§2.2) rides in the last use's update: a plain row that verified is
+    sealed by that call though its last use is a second old, and of two calls that both read
+    the plain row the second finds it sealed and writes nothing."""
+    from maity_hub.auth import verifiers
+    from tests.test_sealed_verifiers import KEY
+
+    def verifier() -> str:
+        with migrated.connect() as conn:
+            stored: str = conn.execute(select(t.credential.c.verifier)).scalar_one()
+        return stored
+
+    first = clock.now() + timedelta(hours=1)
+    now = [first]
+    clock.set_source(lambda: now[0])
+    plain = verifier()
+    assert _get(make_client, agent, TASKS)().status_code == 200  # no key: stays plain
+    assert verifier() == plain
+    sealing = make_client(secret_key=KEY, seal_verifiers=True)
+
+    def call() -> Any:
+        return sealing.get(TASKS, headers=signed(agent, "GET", TASKS))
+
+    # Two calls overlap a second later: the other one has sealed the row and written its use.
+    now[0] = first + timedelta(seconds=1)
+    other = now[0] - timedelta(milliseconds=5)
+    sealed = verifiers.resealed("credential", agent.credential_id, plain)
+    assert sealed is not None and sealed != plain
+    with monkeypatch.context() as overlap:
+        _overlapping(
+            overlap, agent, first, last_used_at=other, last_used_via="signed", verifier=sealed
+        )
+        before_route, _ = _sent(migrated, call)
+    assert "UPDATE credential" in _kinds(before_route)  # sent: the row it read was plain
+    assert (verifier(), *_stored(migrated, agent)[:2]) == (sealed, other, "signed")
+    # Without an overlap: a plain row is sealed by the call that verified it, within the minute.
+    with migrated.begin() as conn:
+        conn.execute(update(t.credential).values(verifier=plain, last_used_at=first))
+    now[0] = first + timedelta(seconds=2)
+    assert call().status_code == 200
+    assert verifier().startswith("s1:")
+    assert _stored(migrated, agent)[:2] == (now[0], "signed")
 
 
 # --- leases and the claims' session, where there is a claim -----------------------------------
