@@ -150,6 +150,13 @@ const shellSheet = new El("link");
   shellSheet.setAttribute("href", "/assets/landing/public-sections.css?v=0123456789abcdef");
   head.appendChild(shellSheet);
 }
+// The tab's icon as index.html links it: Maity's own, which no view changes (tsk-zm9q07tmsrc5).
+const tabIcon = new El("link");
+{
+  tabIcon.setAttribute("rel", "icon");
+  tabIcon.setAttribute("href", "brand/favicon.svg");
+  head.appendChild(tabIcon);
+}
 const main = new El("main"); main.id = "main";
 const productLine = new El("footer"); productLine.id = "product-line";
 // The page's body holds them as index.html does: the frame of the pages without a session
@@ -351,7 +358,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(win.location.hash === "#/all", "empty hash with two projects lands on #/all");
   // Signed in, the dashboard leaves the frame before it ever entered it: the sheet the shell linked
   // goes off too, as landing.css styles the whole document (A834 F2); none is added.
-  expect(shellSheet.disabled === true && head.childNodes.filter((x) => x.tagName === "LINK").length === 1,
+  expect(shellSheet.disabled === true && head.childNodes.filter((x) => x.tagName === "LINK" && x.getAttribute("rel") === "stylesheet").length === 1,
     "frame: a sheet the shell linked is off once the dashboard leaves the frame before entering it, none added");
   expect(!main.querySelector(".error"), "cross-project inbox renders");
   // All projects reads each project's members once per page drawn: the Lead button and the inbox
@@ -11258,16 +11265,28 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   }
   expect(text(main).includes("(signed)") && text(main).includes("(bearer token)"), "credentials: how each was last used");
   await go("#/maintainer/maity/inbox");
-  // Logo in the header, the tab's icon, the banner on the project's inbox.
+  // Logo in the header, the banner on the project's inbox; the tab's icon stays Maity's own on
+  // every view, a project with a logo or without (tsk-zm9q07tmsrc5).
   const headerMark = header.querySelector(".bar .project-mark");
-  const icon = () => head.querySelectorAll("link").find((l) => l.getAttribute("rel") === "icon");
-  expect(headerMark && headerMark.tagName === "IMG" && icon() && icon().getAttribute("href") === "fixtures/maity/logo.png",
-    "logo: in the header, and as the tab's icon");
+  const icons = () => head.querySelectorAll("link").filter((l) => /(^|\s)icon(\s|$)/.test(l.getAttribute("rel") || ""))
+    .map((l) => l.getAttribute("href"));
+  const maityIcon = JSON.stringify(["brand/favicon.svg"]);
+  expect(headerMark && headerMark.tagName === "IMG" && headerMark.getAttribute("src") === "fixtures/maity/logo.png"
+    && JSON.stringify(icons()) === maityIcon,
+    "logo: in the header, never as the tab's icon " + JSON.stringify(icons()));
   const bannerImg = main.querySelector("img.project-banner");
   expect(bannerImg && bannerImg.getAttribute("src") === "fixtures/maity/banner.png" && bannerImg.getAttribute("alt") === "", "banner: heads the project's inbox");
   await go("#/maintainer/sample/inbox");
-  expect(header.querySelector(".bar .project-mark").textContent === "SS" && !icon() && !main.querySelector("img.project-banner"),
-    "logo: a project without images has a monogram, no icon and no banner");
+  expect(header.querySelector(".bar .project-mark").textContent === "SS" && JSON.stringify(icons()) === maityIcon && !main.querySelector("img.project-banner"),
+    "logo: a project without images has a monogram and no banner, the tab keeps Maity's icon " + JSON.stringify(icons()));
+  await go("#/maintainer/maity/board");
+  const iconOnLogo = JSON.stringify(icons());
+  await go("#/all");
+  const iconOnAll = JSON.stringify(icons());
+  await go("#/maintainer/sample/board");
+  expect(iconOnLogo === maityIcon && iconOnAll === maityIcon && JSON.stringify(icons()) === maityIcon,
+    "tab icon: switching between a project with a logo, All projects and one without leaves the same icon href "
+    + [iconOnLogo, iconOnAll, JSON.stringify(icons())].join(" "));
   await go("#/maintainer/maity/inbox");
   // Upload and remove, for project:admin, with the type read from the bytes.
   const imgPuts = [];

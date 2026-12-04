@@ -1483,15 +1483,15 @@ each field it names in `details.fields` (`slug: taken`,
 said under the options.
 
 **Logo and banner** (`docs/api.md` §11.2). Each project shows its own
-logo next to its name: in its switcher chip, in the header, on its
-entries in `/all`, and as the tab's icon of its pages. The image comes
+logo next to its name: in its switcher chip, in the header and on its
+entries in `/all`. The browser tab's icon is never a project's logo: it
+is Maity's own (`brand/favicon.svg`, linked by `index.html`) on every
+view, and no script changes it (tsk-zm9q07tmsrc5). The image comes
 from the hub's own path (`/api/v1/projects/<owner>/<slug>/logo?v=<etag>`), read
 from `/me`'s projects where the hub puts `logo` there (`docs/api.md` §5.1), else from `GET /projects` alongside `/me`. Without one, a monogram stands
 there: the project's initials in white on one of twelve colours (each at
 least 5.2:1), chosen by the slug. The mark is decorative next to the
-project's visible name (`alt=""`, `aria-hidden`); a monogram cannot be the
-tab's icon (the hub's CSP allows no `data:` or `blob:` images), so that
-tab keeps the browser's default. The banner, where the project has one,
+project's visible name (`alt=""`, `aria-hidden`). The banner, where the project has one,
 heads the project's inbox at the full width, at most 960 pixels, and 2:1, the shape of a
 forge's social preview (GitHub: at least 640×320, ideally 1280×640). It
 is never cropped, so its text stays readable: an image of another shape
@@ -2040,9 +2040,10 @@ is the `maity` CLI in scratch git clones (`context/stack.md`). One run:
     optional;
 14. **Logo and banner**: the e2e project has no
     repository, so a monogram shows; a text file named as PNG is refused
-    before sending; a generated PNG becomes the logo in the header, the
-    switcher and the tab's icon (loaded from the hub at its real size); a
-    banner heads the inbox; the hub's project view says both are
+    before sending; a generated PNG becomes the logo in the header and the
+    switcher (loaded from the hub at its real size), while the tab's icons
+    stay `index.html`'s Maity icons in that project, in E2E Beta without a
+    logo and back again; a banner heads the inbox; the hub's project view says both are
     uploaded; removing the logo brings the monogram back;
 15. **Runners**: the empty view; a pairing for `e2e-runner`, the service's
     steps chosen first (the install line with the pairing's URL and code,

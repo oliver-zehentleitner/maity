@@ -1437,7 +1437,7 @@ def _html(markdown: str, title_text: str, dashboard: str = "/") -> str:
     return (
         '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-        f"<title>{html.escape(title_text)}</title>\n{product_line.HEAD}\n</head>\n<body>\n<main>\n{body}</main>\n"
+        f"<title>{html.escape(title_text)}</title>\n{render.icon_link()}\n{product_line.HEAD}\n</head>\n<body>\n<main>\n{body}</main>\n"
         f"<footer><p>{_note(dashboard)}</p>"
         f"</footer>\n{product_line.html('en')}\n</body>\n</html>\n"
     )

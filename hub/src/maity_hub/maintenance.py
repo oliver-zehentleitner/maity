@@ -134,7 +134,7 @@ def running_now(engine: Engine) -> bool:
 PAGE = (
     '<!doctype html><html lang="en"><head><meta charset="utf-8">'
     '<meta name="viewport" content="width=device-width"><meta name="robots" '
-    'content="noindex"><title>Maintenance</title>{style}</head><body><main><h1>Maintenance</h1>'
+    'content="noindex"><title>Maintenance</title>{icon}{style}</head><body><main><h1>Maintenance</h1>'
     "<p>Back at {until} UTC.</p><p>{text}</p></main>{product}</body></html>"
 )
 
@@ -249,6 +249,7 @@ def refusal_page(
     page = PAGE.format(
         until=escape(found["until"]),
         text=escape(found["text"]),
+        icon=render.icon_link(),
         style=product_line.HEAD,
         product=product_line.html("en"),
     )

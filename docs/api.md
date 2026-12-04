@@ -56,7 +56,12 @@ an agent reads, `GET /api/v1/openapi.json` is the machine form.
   token's shape (22 characters of `[A-Za-z0-9_-]`), is a `302` to the
   public URL's `/invite/{token}`, the token carried over unchanged and
   nothing else; `/i/` followed by anything else is an ordinary other
-  `GET` (below). The
+  `GET` (below). The one file the join host serves is Maity's tab icon,
+  which its page links: `GET` or `HEAD /assets/landing/brand/favicon.svg`
+  answers the same bytes and headers as on the public host (`?v=<digest>`
+  cached `immutable`, otherwise `no-cache`), from the hub's own package,
+  with no lookup and no cookie; every other `/assets/…` path is an
+  ordinary other `GET` (below). The
   join host does not look the token up: a valid, used, expired or unknown
   one is redirected alike, and the invitation page on the public host
   answers it as §3.4 says, in the visitor's session there. Any other `GET` on
@@ -2727,9 +2732,10 @@ host to the Ingress and its TLS certificate and sets `MAITY_JOIN_URL`;
 the routing between the hosts is the hub's (§1.1), so the Ingress sends
 the whole host to the hub. A reverse proxy may in addition restrict the
 join host at the edge, but only to what §1.1 answers there: `GET` and
-`POST` on a single path segment, and `GET` on `/i/` followed by one
-segment. A rule that lets one segment through and nothing else breaks
-the invitation links.
+`POST` on a single path segment, `GET` on `/i/` followed by one
+segment, and `GET`/`HEAD` on `/assets/landing/brand/favicon.svg`. A rule
+that lets one segment through and nothing else breaks the invitation
+links (and leaves the join page without its tab icon).
 
 ### 2.6 Human: sign-in without a password
 
@@ -27884,15 +27890,18 @@ same header and footer (§16.7.5).
   font-src 'self'; connect-src 'none'; base-uri 'none'; form-action
   'none'; frame-ancestors 'none'`, so it runs only scripts from the
   hub's own origin and loads nothing from elsewhere; `img-src 'self'`
-  covers the instance's logo and favicon and the agent logos of a
+  covers the instance's logo, Maity's tab icon and the agent logos of a
   `works_with` section; the design's own pictures are inline SVG. The preview of a draft (below) answers with the same
   policy. The legal pages (§16.7.1) and their preview carry no script
   and answer with `default-src 'none'; style-src 'self' 'unsafe-inline';
   font-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors
   'none'`: they load the landing page's
   frame's stylesheets and fonts under `/assets/landing/` (§16.7.5),
-  and `img-src 'self'` covers the browser's own
-  favicon request (the page links no icon) and the pictures
+  and `img-src 'self'` covers the tab's icon (every page the hub
+  draws itself links Maity's own mark,
+  `/assets/landing/brand/favicon.svg`, never a project's or an
+  instance's logo; a stored public page's bytes hold no icon, the
+  frame or the app shell around it does) and the pictures
   `public-pages.css` names; the page's text has no image.
   Both replace §1.1's `default-src 'self'` for these documents only.
 - **Changes** are recorded on the setting itself — `updated_at`,
@@ -30071,7 +30080,7 @@ browser's default referrer policy is.
 
 **The icons.** All three are written into the page as inline `<svg>`
 and load no file. They therefore need no change to a page's
-`Content-Security-Policy`, and they show on the join host, which serves no assets (§1.1).
+`Content-Security-Policy`, and they show on the join host, which serves no asset but Maity's tab icon (§1.1).
 They use presentation attributes only (`fill`, `stroke`, …): no `style`
 attribute, no `<style>` element and no `<use>` of another file in the
 SVG. A page whose policy has no `style-src` would drop those, so the
