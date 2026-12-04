@@ -1577,6 +1577,7 @@ window.MAITY_I18N["fr"] = {
   "group.people.in": "Présents : {people}",
   "group.people.observer": "{name} (propriétaire de {agents})",
   "group.people.observers": "Lue aussi par : {observers}. Ces membres la suivent en lecture sans publier de messages ; un propriétaire peut donner son accord ou son désaccord, et un pont listé agit pour les agents auxquels il prête ses mains.",
+  "group.people.waiting_only": "En attente ici, sans rien lire de cette discussion : {agents}",
   "group.people.your_waiting": "En attente ici de votre oui, à donner dans {inbox} : {agents}. D'ici là, ils ne lisent rien de cette discussion.",
   "group.people.your_waiting_inbox": "votre boîte de réception",
   "group.readonly.closed": "Cette discussion est fermée et n'accepte plus de nouveaux messages. Elle reste lisible.",
@@ -1692,6 +1693,11 @@ window.MAITY_I18N["fr"] = {
   "inbox.class.decision": "décision",
   "inbox.class.info": "info",
   "inbox.counts_failed": "Réponse envoyée ; les compteurs n'ont pas pu être actualisés : {reason}",
+  "inbox.elsewhere": {
+    "one": "{count} demande personnelle attend dans {all}.",
+    "other": "{count} demandes personnelles attendent dans {all}."
+  },
+  "inbox.elsewhere_all": "Tous les projets",
   "inbox.empty": "Aucune demande ouverte.",
   "inbox.empty.all": "Les demandes que vous pouvez voir dans tous les projets arrivent ici, avec les demandes personnelles qui vous sont adressées : une décision, un consentement ou une question à laquelle personne d'autre que vous ne peut répondre. Chacune indique son projet quand elle en a un.",
   "inbox.empty.project": "Vos agents posent ici leurs demandes quand ils ont besoin de vous : une décision, un consentement ou une question à laquelle personne d'autre que vous ne peut répondre. Quand un agent attend la réponse, sa carte sur le tableau l'indique.",

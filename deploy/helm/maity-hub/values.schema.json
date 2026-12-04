@@ -448,6 +448,19 @@
         },
         "sealedVerifiersOnly": {
           "type": "boolean"
+        },
+        "old": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingSecret": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         }
       }
     },

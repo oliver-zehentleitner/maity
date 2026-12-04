@@ -3,6 +3,7 @@ its exceptions, the broadcast and each owner's choice, and the deadlines that mo
 
 from __future__ import annotations
 
+import re
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -14,7 +15,7 @@ import pytest
 from sqlalchemy import Engine, insert, select, update
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 
-from maity_hub import clock, maintenance
+from maity_hub import clock, landing_files, maintenance
 from maity_hub import tables as t
 from maity_hub.config import Settings
 from maity_hub.frame import FrameInputs
@@ -272,6 +273,24 @@ def test_the_503_page_stands_in_the_frame_on_the_public_host_and_small_on_the_jo
     small = joined.get("/join/not-a-token", headers={"Accept": "text/html"})
     assert small.status_code == 503 and "Maintenance" in small.text
     assert "site-header" not in small.text and 'class="product-line"' in small.text
+
+
+def test_the_join_hosts_503_page_links_maitys_icon_and_the_icon_answers_there(
+    make_client: ClientFactory, admin: flow.Human, now: Clock
+) -> None:
+    # tsk-zm9q07tmsrc5: the small page links the one icon, and the join host answers it while the
+    # window runs, as the public host does: the icon's path is no page the window refuses.
+    put(admin)
+    running(now)
+    joined = make_client(base_url="https://join.example", join_url="https://join.example")
+    small = joined.get("/join/not-a-token", headers={"Accept": "text/html"})
+    assert small.status_code == 503 and small.headers["Referrer-Policy"] == "no-referrer"
+    hrefs = re.findall(r'<link rel="icon" href="([^"]+)"', small.text)
+    assert hrefs == [landing_files.url("brand/favicon.svg")]
+    assert len(re.findall(r'rel="[^"]*icon[^"]*"', small.text)) == 1
+    icon = joined.get(hrefs[0], follow_redirects=False)
+    assert icon.status_code == 200 and icon.headers["content-type"].startswith("image/svg+xml")
+    assert icon.content == make_client().get(hrefs[0]).content
 
 
 def test_the_503_page_never_waits_for_the_frames_read(

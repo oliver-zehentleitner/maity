@@ -388,7 +388,7 @@ class ForgeAccess:
         if status != "active":
             return None, "token_rejected"
         try:
-            token = secretbox.open_sealed(
+            token = secretbox.open_either(  # either key during a rotation
                 self.secret_key, f"forge_token:{facts.owner_id}", sealed
             ).decode()
         except secretbox.SealedError:

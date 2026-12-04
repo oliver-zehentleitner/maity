@@ -25,6 +25,7 @@ from maity_hub.auth import (
     second_factor,
     sessions,
     sign_in_settings,
+    single_use,
 )
 from maity_hub.auth import password_resets as resets
 from maity_hub.config import Settings
@@ -153,7 +154,7 @@ def deliver(
         # has no session to take it, and a deletion of the account takes it exclusively before
         # anything else, so the two run one after the other.
         write_guard.share(conn, human_id)
-        email_links.lock_human(conn, human_id)
+        single_use.lock_human(conn, human_id)
         found = _eligible(conn, hub, human_id)
         # The address may have changed after the lookup without a lock.
         if found is None or found[1].address_normalized != address.normalized(given):
@@ -209,7 +210,7 @@ def _live(conn: Connection, hub: Settings, token: str, *, lock: bool) -> tuple[A
         # the other waits for.
         write_guard.share(conn, payload["h"])
         second_factor.factor_of(conn, payload["h"], lock=True)
-        email_links.lock_human(conn, payload["h"])  # issue, guesses and use, one at a time
+        single_use.lock_human(conn, payload["h"])  # issue, guesses and use, one at a time
     row = resets.live(conn, payload)
     human = conn.execute(select(t.human).where(t.human.c.id == payload["h"])).first()
     epoch = conn.execute(

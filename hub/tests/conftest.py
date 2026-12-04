@@ -467,6 +467,9 @@ def _fresh_process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
     chat_gate.configure(True)  # as the `settings` above, for a test that builds no app
     verifiers.configure(None)  # a credential written outside an app is stored plain
+    from maity_hub import secretbox
+
+    secretbox.configure(None)  # no rotation running, unless a test's app sets MAITY_SECRET_KEY_OLD
     listening.stop(every=True)  # a test's apps left on PostgreSQL share nothing with the next
     listening.reset()
     # The limits are the module's, set by the last app built: back to the defaults, so a test

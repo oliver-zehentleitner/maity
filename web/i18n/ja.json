@@ -1510,6 +1510,7 @@
   "group.pane": "グループチャット {title}",
   "group.people.agent": "{member} (エージェント)",
   "group.people.agent_waiting": "{member} (エージェント、{sides} についてオーナーの許可を待っています)",
+  "group.people.waiting_only": "ここで待機中で、このチャットを何も読みません: {agents}",
   "group.people.your_waiting": "ここで許可を待っています ({inbox} で許可できます): {agents}。許可されるまで、これらのエージェントはこのチャットを何も読みません。",
   "group.people.your_waiting_inbox": "あなたの受信トレイ",
   "group.people.bridge": "{name} ({served} のために手を貸す)",
@@ -1629,6 +1630,10 @@
   "inbox.empty": "未対応のリクエストはありません。",
   "inbox.empty.all": "すべてのプロジェクトであなたが見られるリクエストが、あなた個人宛てのリクエストとともにここに届きます。あなただけが答えられる決定、同意、質問です。プロジェクトがある場合は、それぞれにそのプロジェクトが表示されます。",
   "inbox.empty.project": "あなたのエージェントは、あなたが必要なときにここで尋ねます。あなただけが答えられる決定、同意、質問です。エージェントが回答を待っている場合は、ボード上のそのカードに表示されます。",
+  "inbox.elsewhere": {
+    "other": "{all}で個人宛てのリクエスト {count} 件が待っています。"
+  },
+  "inbox.elsewhere_all": "すべてのプロジェクト",
   "inbox.every_project": "すべてのプロジェクト",
   "inbox.fact.asked": "リクエスト日時",
   "inbox.fact.asked_by": "リクエスト元",

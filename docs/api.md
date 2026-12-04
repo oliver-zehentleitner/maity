@@ -56,7 +56,12 @@ an agent reads, `GET /api/v1/openapi.json` is the machine form.
   token's shape (22 characters of `[A-Za-z0-9_-]`), is a `302` to the
   public URL's `/invite/{token}`, the token carried over unchanged and
   nothing else; `/i/` followed by anything else is an ordinary other
-  `GET` (below). The
+  `GET` (below). The one file the join host serves is Maity's tab icon,
+  which its page links: `GET` or `HEAD /assets/landing/brand/favicon.svg`
+  answers the same bytes and headers as on the public host (`?v=<digest>`
+  cached `immutable`, otherwise `no-cache`), from the hub's own package,
+  with no lookup and no cookie; every other `/assets/…` path is an
+  ordinary other `GET` (below). The
   join host does not look the token up: a valid, used, expired or unknown
   one is redirected alike, and the invitation page on the public host
   answers it as §3.4 says, in the visitor's session there. Any other `GET` on
@@ -637,8 +642,11 @@ try). A
 fingerprint goes 30 days after its last sign-in and with the account
 (§2.9). Setting, changing or removing `MAITY_SECRET_KEY` changes the
 key, so every fingerprint stops matching: each account has no known
-source until its next sign-in. The fingerprints are not part of the
-export (§2.9).
+source until its next sign-in. A rotation (`MAITY_SECRET_KEY_OLD`,
+§16.2) softens that: while both keys are set a fingerprint under
+either one matches, and a sign-in rewrites it under the new key; a
+source that does not sign in before the rotation ends is not known
+afterwards. The fingerprints are not part of the export (§2.9).
 
 `POST /auth/password`, `POST /auth/reauthenticate` (§2.8.1) and the
 change of a verified address (§18.4) count their wrong passwords in
@@ -2724,9 +2732,10 @@ host to the Ingress and its TLS certificate and sets `MAITY_JOIN_URL`;
 the routing between the hosts is the hub's (§1.1), so the Ingress sends
 the whole host to the hub. A reverse proxy may in addition restrict the
 join host at the edge, but only to what §1.1 answers there: `GET` and
-`POST` on a single path segment, and `GET` on `/i/` followed by one
-segment. A rule that lets one segment through and nothing else breaks
-the invitation links.
+`POST` on a single path segment, `GET` on `/i/` followed by one
+segment, and `GET`/`HEAD` on `/assets/landing/brand/favicon.svg`. A rule
+that lets one segment through and nothing else breaks the invitation
+links (and leaves the join page without its tab icon).
 
 ### 2.6 Human: sign-in without a password
 
@@ -3837,6 +3846,12 @@ secret_key_missing`.
   password, §16.2), never returned after the enrolment answer, never in
   a log or an event. Recovery codes stored as HMAC-SHA-256 under the
   same key, each usable once; a database copy alone yields neither.
+  A rotation of the key (`MAITY_SECRET_KEY_OLD`, §16.2) reseals the
+  secret; the recovery codes cannot be resealed, since the hub does not
+  keep them. They are accepted under either key while both are set and
+  are `code_invalid` like any wrong code once the old key is removed,
+  so their human makes new ones (`POST /auth/second-factor/recovery-codes`)
+  before that.
 - **The factor's generation.** Each human carries a counter that moves
   on every enrolment, turning off, reset, new set of recovery codes and
   use of a recovery code. A reset link names the generation it was
@@ -14641,8 +14656,12 @@ project's `aliases` (oldest first, at most `max_aliases`, §16.5, `alias_limit` 
 project, `rate_limited`). The project view (§6.1) lists them as
 `aliases`: each alias as a full name `<handle>/<slug>` with that owner's
 current handle, oldest first, `[]` for a project with no aliases. An alias is never released, not even when the
-project is closed, and is never given to another project, so an old link
-can never lead somewhere else. A namespace owner's handle rename (§6.24) needs no
+project is closed or its slug becomes a reserved word later (§16.11), and is never given to another project, so an old link
+can never lead somewhere else. The one exception is an alias that holds
+a word owning the second segment (`agents`, §16.11, "When the list
+grows"): its old dashboard address is a page of the hub's own, so
+`maity-hub migrate` stops on it and the operator deletes it by hand;
+the name then answers `not_found`, and no project can take it. A namespace owner's handle rename (§6.24) needs no
 alias of its own: the owner's handle aliases already resolve, so
 `<old handle>/<slug>` reaches the same project.
 
@@ -23577,10 +23596,10 @@ nor shows it, and a runner view carries none (below).
     dashboard names a
     model for every opencode placement it makes and does not offer
     opencode where the runner advertises no `models`.
-  - **Login.** The runner has no installer for opencode: `install` and
-    `update` under its harness are refused by the runner's configuration
-    check, so opencode never reports `login_needed` (§15.16). The
-    operator installs it and signs in once as the agents' OS user; the
+  - **Login.** The runner can install and update opencode (§15.16), but
+    it has no login check for it, so opencode never reports
+    `login_needed`: a runner-installed opencode is offered as soon as it
+    is installed. The operator signs in once as the agents' OS user; the
     runner neither signs in nor reads that login.
 - `efforts` are the reasoning efforts a placement may name for the harness
   (`effort`, §15.5), each `[a-z]{1,16}`, at most 16; the values are the
@@ -27103,6 +27122,7 @@ environment wins, is shown with `source: "env"`, and a `PATCH` of it is
 | `MAITY_SMTP_USERNAME` | `username` | `null`: no `AUTH`. With a username, `AUTH` is sent only over TLS. Printable ASCII, as the password (`invalid` otherwise; in the environment the hub stops at startup) |
 | `MAITY_SMTP_PASSWORD` or `MAITY_SMTP_PASSWORD_FILE` | `password` | write-only; `{set, source}` in the answer, `source` `env` or `admin` (above) |
 | `MAITY_SECRET_KEY` | — | 32 bytes, base64; the instance key that encrypts secrets the hub stores (the admin-set SMTP password, the forge webhook secret and token, second-factor secrets, the verifiers of agent and runner credentials with `MAITY_SEAL_VERIFIERS=1`, §2.2). Never returned; `{set}` in the answer as `secret_key` |
+| `MAITY_SECRET_KEY_OLD` | — | 32 bytes, base64, environment only; the key a rotation replaces, set only while the operator rotates the instance key (`maity-hub rekey`, hub/context/secrets.md). Needs `MAITY_SECRET_KEY`, the new key, and differs from it and from its key id, or the hub does not start. While it is set, everything sealed or keyed with either key reads as before, the stored SMTP password included, and the hub writes with the new key only. Never returned, never in this answer |
 | `MAITY_SMTP_FROM` | `from` | `{address, name?}`; the envelope sender and `From:`. In the environment `maity@example.org` or `Maity <maity@example.org>` |
 | `MAITY_SMTP_REPLY_TO` | `reply_to` | `null` or an address |
 | `MAITY_MAIL_MAX_PER_HOUR` | `max_per_hour` | notification mail, all humans together; default 500; over it, mail waits for the next hour and is merged into each human's next mail (§18.5). Security mail does not count here |
@@ -27870,15 +27890,18 @@ same header and footer (§16.7.5).
   font-src 'self'; connect-src 'none'; base-uri 'none'; form-action
   'none'; frame-ancestors 'none'`, so it runs only scripts from the
   hub's own origin and loads nothing from elsewhere; `img-src 'self'`
-  covers the instance's logo and favicon and the agent logos of a
+  covers the instance's logo, Maity's tab icon and the agent logos of a
   `works_with` section; the design's own pictures are inline SVG. The preview of a draft (below) answers with the same
   policy. The legal pages (§16.7.1) and their preview carry no script
   and answer with `default-src 'none'; style-src 'self' 'unsafe-inline';
   font-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors
   'none'`: they load the landing page's
   frame's stylesheets and fonts under `/assets/landing/` (§16.7.5),
-  and `img-src 'self'` covers the browser's own
-  favicon request (the page links no icon) and the pictures
+  and `img-src 'self'` covers the tab's icon (every page the hub
+  draws itself links Maity's own mark,
+  `/assets/landing/brand/favicon.svg`, never a project's or an
+  instance's logo; a stored public page's bytes hold no icon, the
+  frame or the app shell around it does) and the pictures
   `public-pages.css` names; the page's text has no image.
   Both replace §1.1's `default-src 'self'` for these documents only.
 - **Changes** are recorded on the setting itself — `updated_at`,
@@ -29818,10 +29841,28 @@ a literal word after `{slug}` in an API route (§6.25, "The slug"), so
 that `/<owner>/<word>` stays free for pages of an owner's own.
 
 **When the list grows.** A release that reserves a word a handle, an
-alias, a slug or a project alias already holds does not migrate:
+alias or a slug already holds does not migrate:
 `maity-hub migrate` refuses and names each holder to the operator, who
 renames it first, as the namespace migration did (§6.25). A hub started
-past such a release logs the holders and runs. A handle of the form
+past such a release logs the holders and runs. For a project alias it
+depends on where the word stands. A word that is a third segment only
+(`outsiders`, `claim-requests`, `board`, …) stops neither and is not
+named: the alias stays and leads to its project in the API and in the
+dashboard (§6.25, "Aliases"), since nothing answers
+`/projects/{owner}/<word>` or `/<owner>/<word>` in its place, and no
+project can take the word. A word that owns the second segment stops
+migrate and is named as `project alias '<word>'`, as before. Today that
+is `agents`: `/<owner>/agents` names nothing (`404`, above) and
+`/<owner>/agents/<handle>` is an agent's page, so the old dashboard
+address of a project once named `agents` could only show that, never
+the project, while its old API address would still resolve. An alias
+cannot be renamed, so the operator deletes it by hand with the hub
+stopped, the way the 0.1.0 upgrade deleted its reserved aliases
+(`docs/upgrade/0.1.0.md`, step 6 of "Stop the hub for the upgrade");
+migrate says so. A change that gives a further reserved word a page or
+a route of its own at the second segment (`/<owner>/<word>` in the
+dashboard, `/projects/{owner}/<word>` in the API) adds it to these
+words in that change. A handle of the form
 `lt-` followed by digits is not such a word: whoever holds one already
 keeps it, and migrate does not name them (above).
 
@@ -30039,7 +30080,7 @@ browser's default referrer policy is.
 
 **The icons.** All three are written into the page as inline `<svg>`
 and load no file. They therefore need no change to a page's
-`Content-Security-Policy`, and they show on the join host, which serves no assets (§1.1).
+`Content-Security-Policy`, and they show on the join host, which serves no asset but Maity's tab icon (§1.1).
 They use presentation attributes only (`fill`, `stroke`, …): no `style`
 attribute, no `<style>` element and no `<use>` of another file in the
 SVG. A page whose policy has no `style-src` would drop those, so the
@@ -31234,7 +31275,9 @@ apart. Positions never depend on `MAITY_SECRET_KEY` being set:
   every notification anyway.
 - Setting, changing or removing `MAITY_SECRET_KEY` changes the
   position key and so invalidates every position; clients recover as
-  below.
+  below. During a rotation (`MAITY_SECRET_KEY_OLD`, §16.2) a position
+  sealed under the old key still opens; it stops opening once the old
+  key is removed.
 
 The holder of a
 position learns nothing from it — no project, no number — and a
@@ -31389,7 +31432,8 @@ rules that make a position safe to resume from:
   agent joins the project again (tsk-7bdmppqfma8r). The sum of
   the entries' `inbox`, plus the open personal requests with `project:
   null` (the owner's digest of away instances §5.3, a preference proposal §19.4, an
-  organisation's invitation §6.26, an instance admin's report request §16.8), the other
+  organisation's invitation §6.26, an instance admin's report request §16.8, a request to chat
+  with one's agents §9.6), the other
   open personal requests of a project the human is no member of (an
   agent's outage §15.7, an unconfirmed Keep the Why commitment §6.23, an
   invitation to it §3.4), which count in no entry, and the open `registration_pending`,

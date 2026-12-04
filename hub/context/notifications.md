@@ -159,8 +159,9 @@ the exact test stays at read time.
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** docs/api.md §18.2 (the opaque position, #257); the implementation of tsk-32jx98jzne6z, part N1, 2026-10-23
-**Revisit when:** the contract's position rules change, or positions need to survive a change of `MAITY_SECRET_KEY`
+**Source:** docs/api.md §18.2 (the opaque position, #257); the implementation of tsk-32jx98jzne6z, part N1, 2026-10-23; re-checked when the key rotation came (card tsk-xa7wf47nw7r6): kept, the lead's decision, 2026-12-03 (seq 261060)
+**See:** secrets.md#the-instance-key-is-rotated-by-reading-with-the-old-key-next-to-the-new-one-and-maity-hub-rekey-reseals — bdbdb2e1-5ae2-4886-94ff-489b70425dbf — as of 2026-12-03
+**Revisit when:** the contract's position rules change
 
 A position is JSON `{v, p: {project id: seq}, a: record}` sealed with
 AES-256-GCM, a random nonce in front, the human's id and
@@ -172,7 +173,8 @@ an instance key is set (then it is removed, `secretbox.prepare_fallback`). That
 value is not sealed, since there is nothing to seal it with. Past 4096
 characters the vector is stored in `notification_position` and the
 position is a sealed `{v, h: handle}`, which looks like any other
-position.
+position. During a key rotation a position opens under either key
+(secrets.md bdbdb2e1).
 
 **Reason:** the contract makes positions independent of whether an
 instance key is set. A stored key protects what the seal is for, a
@@ -536,8 +538,9 @@ answered `False` and failed closed).
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the schema check of #607, which found that `address_lock` and `registration_lock` kept a row per address after the account deletion, while docs/api.md §2.9 says the addresses are deleted; the coordinator's ruling on the card (an HMAC, a stored pepper without an instance key, made as similar keys are; migration 0085)
-**Revisit when:** something has to read the address back from a lock row, or the hub runs replicas that may hold different instance keys
+**Source:** the schema check of #607, which found that `address_lock` and `registration_lock` kept a row per address after the account deletion, while docs/api.md §2.9 says the addresses are deleted; the coordinator's ruling on the card (an HMAC, a stored pepper without an instance key, made as similar keys are; migration 0085); re-checked when the key rotation came (card tsk-xa7wf47nw7r6): kept, the lead's decision, 2026-12-03 (seq 261060)
+**See:** secrets.md#the-instance-key-is-rotated-by-reading-with-the-old-key-next-to-the-new-one-and-maity-hub-rekey-reseals — bdbdb2e1-5ae2-4886-94ff-489b70425dbf — as of 2026-12-03
+**Revisit when:** something has to read the address back from a lock row, or the hub runs replicas on different instance keys outside a rotation
 
 `address_lock` and `registration_lock` are keyed by `digest`, the
 HMAC-SHA256 of the normalized address (`addresses.lock_key`). The key is
@@ -548,6 +551,8 @@ transaction of its own, as the notification positions' key is made; the
 routes that lock call it before their transaction. Every caller passes the
 instance's `secret_key`, with no default: two callers on different keys
 would give one address two rows, and the lock would serialize nothing.
+How a key rotation keeps one lock per address while pods hold different
+keys is in secrets.md bdbdb2e1.
 The instance-wide registration budget's key (`BUDGET_LOCK`) goes through
 the same function. In addition, an account deletion removes the lock rows
 of the account's addresses (`addresses.forget_locks`): the `address_lock`
@@ -1513,7 +1518,7 @@ module for it. `secretbox` already owns `MAITY_SECRET_KEY` and the
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** docs/api.md §18.4; tsk-q4zynccy5t0b and its review, counting in asking accounts decided by the maintainer on 2026-11-17, counting at request time on 2026-11-18; `hub/src/maity_hub/notifications/preferences.py` `apply_address`, `_recipient_over`; `hub/src/maity_hub/auth/email_links.py` `recipient_over`; `hub/tests/test_notification_address.py`, red when every mail counts
+**Source:** docs/api.md §18.4; tsk-q4zynccy5t0b and its review, counting in asking accounts decided by the maintainer on 2026-11-17, counting at request time on 2026-11-18; `hub/src/maity_hub/notifications/preferences.py` `apply_address`, `_recipient_over`; `hub/src/maity_hub/auth/single_use.py` `recipient_over`; `hub/tests/test_notification_address.py`, red when every mail counts
 **See:** mail.md#mails-anyone-can-send-to-an-address-have-budgets-of-their-own-and-wait-over-them-verification-and-invitation — d3113259-e9eb-4321-8a8a-70080feaf52b — as of 2026-11-14
 **See:** auth.md#anonymous-mail-requests-are-capped-per-recipient-in-source-networks-and-limits-per-source-address-count-an-ipv6-client-by-its-64 — ad4dc104-7b44-4049-a9e4-ebcf7aef9dd2 — as of 2026-11-17
 

@@ -49,6 +49,19 @@ def fast(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
+def unpaced(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No timed pass inside the wait: after its first pass it looks again only when woken, at
+    the shutdown or at its deadline. A timed pass can come between an in-process event's commit
+    and its announcement (`on_commit`, then `Waiter.skip`), find it committed and not skipped,
+    and read in full, correctly (a pass that cannot tell reads). That read takes the event's
+    seq as examined before `skip` keeps it, at the new cursor, so `skipped_past` is False at
+    the end and no final read comes (review P3-2 of #2398, tsk-3rx20zxajqg7; the cost test's
+    race, tsk-pekzwky49pa8). With a 0.2 s gap there every final-read test failed."""
+    monkeypatch.setattr(events_route, "FALLBACK_SECONDS", 60)
+    monkeypatch.setattr(wakeups, "SAFETY_SECONDS", 60)
+
+
+@pytest.fixture
 def reads(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     """One entry per full read of a held wait (`events.read_waking`)."""
     calls: list[int] = []
@@ -507,6 +520,24 @@ def _hook(
     monkeypatch.setattr(owner_of, name, hooked)
 
 
+def _final_reads(
+    monkeypatch: pytest.MonkeyPatch, paused: threading.Event | None = None
+) -> list[bool]:
+    """One entry per end of a wait that reads once more: `Waiter.skipped_past` answered True, so
+    `final_read` follows. Each entry says whether `paused` was set by then (True without one)."""
+    found: list[bool] = []
+    real = longpoll.Waiter.skipped_past
+
+    def past(self: longpoll.Waiter, since: int) -> bool:
+        kept = real(self, since)
+        if kept:
+            found.append(paused is None or paused.is_set())
+        return kept
+
+    monkeypatch.setattr(longpoll.Waiter, "skipped_past", past)
+    return found
+
+
 @pytest.mark.parametrize("what", ["unrelated", "for the reader"])
 @pytest.mark.parametrize(
     "where",
@@ -542,7 +573,9 @@ def test_an_event_at_each_step_of_the_loop_is_delivered_as_the_oracle_delivers_i
                 _hook(patched, longpoll.Waiter, "skipped_now", after=_nth(1, fire))
             else:
                 _hook(patched, longpoll.registry, "enter", before=_nth(1, fire))
-            return _run(world, make_client, pool, lambda: None, wait=1)
+            # The deadline counts from before the first read: 3 s leave a loaded runner time for
+            # the raced event's pass before it, as `wait=1` did not (tsk-hb2gjcxa25x3).
+            return _run(world, make_client, pool, lambda: None, wait=3)
 
     oracle, filtered = _both(monkeypatch, scenario)
     assert filtered.held == oracle.held
@@ -569,11 +602,13 @@ def test_an_event_racing_the_final_read_is_delivered_as_the_oracle_delivers_it(
     comes just before that read (committed when it starts), during it (on SQLite its commit
     waits for the read's lock), or from a thread nobody waits for. The oracle reads no final
     time: there the event comes with the deadline, and the next poll gets it."""
+    finals: dict[str, tuple[int, int, list[str]]] = {}
 
     def scenario(mode: str) -> Outcome:
         world = _world(migrated, owner)
         skipped = _once(lambda: _emit(world, "skipped", [f"member:{world.other.agent_id}"]))
-        fired: list[bool] = []
+        fired: list[str] = []  # where the race fired: inside the held wait or after it
+        ended: list[bool] = []  # the held wait has answered: a read now is a poll's
         unwaited: list[threading.Thread] = []
 
         def raced() -> None:
@@ -582,28 +617,39 @@ def test_an_event_racing_the_final_read_is_delivered_as_the_oracle_delivers_it(
         def race() -> None:
             if fired:
                 return
-            fired.append(True)
+            fired.append("after the wait" if ended else "in the wait")
             if when == "just before it":
                 _once(raced)()
             else:
                 unwaited.append(threading.Thread(target=raced))
                 unwaited[0].start()
 
-        armed: list[bool] = []
-
-        def during_the_final_read(_n: int) -> None:
-            if armed:
-                race()
+        def after_held() -> None:
+            ended.append(True)
+            race()
 
         with monkeypatch.context() as patched:
             _hook(patched, longpoll.Waiter, "read_up_to", after=_nth(1, skipped))
-            if when == "during it":
-                _hook(patched, longpoll.Waiter, "skipped_past", after=lambda _n: armed.append(True))
-                _hook(patched, events, "read_waking", before=during_the_final_read)
-            else:
+            if when != "during it":
                 _hook(patched, longpoll.Waiter, "skipped_past", before=lambda _n: race())
-            # Where no final read comes (the oracle's), the event comes with the deadline.
-            outcome = _run(world, make_client, pool, lambda: None, wait=1, after_held=race)
+            armed = _final_reads(patched)
+            entered: list[bool] = []  # full reads of the held wait after a true predicate
+
+            def in_the_final_read(_n: int) -> None:
+                # The final read itself (`read(True, since)` in `final_read`), not only the
+                # predicate before it: a route that answered there without the read would
+                # still deliver the event, in the drain (review seq 266648).
+                if armed and not ended:
+                    entered.append(True)
+                    if when == "during it":
+                        race()
+
+            _hook(patched, events, "read_waking", before=in_the_final_read)
+            # Where no final read comes (the oracle's), the event comes with the deadline. It
+            # counts from before the first read: with `wait=1` a first read 1.1 s late ended the
+            # wait before the skip, and the test passed without a final read (tsk-3rx20zxajqg7).
+            outcome = _run(world, make_client, pool, lambda: None, wait=3, after_held=after_held)
+        finals[mode] = (len(armed), len(entered), fired)
         for thread in unwaited:  # the wait did not wait for it; the check here does
             thread.join(timeout=10)
             assert not thread.is_alive(), "the racing event was never committed"
@@ -615,6 +661,12 @@ def test_an_event_racing_the_final_read_is_delivered_as_the_oracle_delivers_it(
     oracle, filtered = _both(monkeypatch, scenario)
     assert oracle.delivered == filtered.delivered == (["raced"], "raced")
     assert filtered.skips == 1
+    # What the test is about: the filtered wait's deadline found the skip and read once more,
+    # with the event raced in the wait, before that read or during it; the oracle's did not
+    # read again. A wait that ended before the skip would pass the rest unraced, and one that
+    # skipped the read would race only after it, its event delivered by the drain.
+    assert finals[FILTERED] == (1, 1, ["in the wait"]), finals
+    assert finals[ORACLE][:2] == (0, 0), finals
 
 
 # --- every empty answer after a skip: the shutdown, the deadline after a wake of all --------
@@ -653,7 +705,9 @@ def test_an_empty_answer_after_a_skipped_event_has_the_oracles_cursor(
                 make_client,
                 pool,
                 during,
-                wait=20 if exit_by == "shutdown" else 1,
+                # The deadline still ends the wait after the wake of all, but counts from before
+                # the first read: 3 s leave a loaded runner time for `during` (tsk-hb2gjcxa25x3).
+                wait=20 if exit_by == "shutdown" else 3,
                 after_held=longpoll.stopping.clear,
             )
         finally:
@@ -703,7 +757,7 @@ def test_a_final_read_that_fails(
     owner: flow.Human,
     make_client: ClientFactory,
     migrated: Engine,
-    fast: None,
+    unpaced: None,
     pool: ThreadPoolExecutor,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -715,36 +769,47 @@ def test_a_final_read_that_fails(
     from maity_hub.errors import ERROR_HEADER
 
     world = _world(migrated, owner)
-    armed: list[bool] = []
-    first_read = threading.Event()
+    paused = threading.Event()
     waiters: list[longpoll.Waiter] = []
+    tried: list[bool] = []  # one entry per final read, failed here
 
     def failing(_n: int) -> None:
         if armed:
+            tried.append(True)
             if superseded:
                 longpoll.registry.supersede(waiters[0])  # while the read is in flight
             raise RuntimeError("the pool is closing")
 
-    def done(_n: int) -> None:
-        first_read.set()
+    def pausing(_n: int) -> None:
+        paused.set()
 
     with monkeypatch.context() as patched:
-        _hook(patched, longpoll.Waiter, "skipped_past", after=lambda _n: armed.append(True))
-        _hook(patched, events, "read_waking", before=failing, after=done)
+        # Armed only where the end of the wait found the skip, so the final read follows; a
+        # hook after every `skipped_past` armed with no final read to come, and the stopping
+        # case, whose answer is the same cursor without one, passed (review P3-3 of #2398).
+        armed = _final_reads(patched, paused)
+        _hook(patched, events, "read_waking", before=failing)
+        # The first pass's pause takes its length from `wakeups.fallback`, after the pass's
+        # deadline and `stopping` check. Set once its read returned, as before, a slow loop let
+        # that check see the shutdown: an empty answer with no look, so no final read
+        # (tsk-hb2gjcxa25x3). The deadline counts from before the first read, hence 3 s.
+        _hook(patched, wakeups, "fallback", after=pausing)
         try:
             client = make_client()
             after = _latest(world, client)
-            wait = 20 if stopping else 1
+            wait = 20 if stopping else 3
             held = pool.submit(world.get, make_client(), f"after={after}&wait={wait}")
             waiters.append(_until_waiting(world.reader.credential_id))
-            assert first_read.wait(timeout=10)  # past the first read
+            assert paused.wait(timeout=10)  # the first pass checked and pauses
             _emit(world, "skipped", [f"member:{world.other.agent_id}"])
             if stopping:
                 longpoll.begin_shutdown()
             got = held.result(timeout=30)
         finally:
             longpoll.stopping.clear()
-    assert armed  # the final read was tried
+    # The end of the wait, after the first pass's pause, found the skip, and the one final
+    # read ran.
+    assert (armed, tried) == ([True], [True])
     if superseded:
         assert got.status_code == 200, got.text
         assert got.json()["superseded"] is True and got.json()["cursor"] == after
@@ -764,7 +829,7 @@ def test_a_final_read_that_finds_the_reader_gone_answers_as_the_loop_does(
     owner: flow.Human,
     make_client: ClientFactory,
     migrated: Engine,
-    fast: None,
+    unpaced: None,
     pool: ThreadPoolExecutor,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -772,8 +837,7 @@ def test_a_final_read_that_finds_the_reader_gone_answers_as_the_loop_does(
     as after the loop's own read, the reader gone answers first, `since` and not superseded
     (review lead, seq 257392), what a read on every wake would have answered."""
     world = _world(migrated, owner)
-    armed: list[bool] = []
-    first_read = threading.Event()
+    paused = threading.Event()
     waiters: list[longpoll.Waiter] = []
     real_isolated = events.is_isolated
 
@@ -783,18 +847,25 @@ def test_a_final_read_that_finds_the_reader_gone_answers_as_the_loop_does(
             return True
         return real_isolated(membership)
 
+    def pausing(_n: int) -> None:
+        paused.set()
+
     with monkeypatch.context() as patched:
-        _hook(patched, longpoll.Waiter, "skipped_past", after=lambda _n: armed.append(True))
-        _hook(patched, events, "read_waking", after=lambda _n: first_read.set())
+        armed = _final_reads(patched, paused)  # only where the final read follows
+        # As in `test_a_final_read_that_fails`: the event once the first pass checked its
+        # deadline and pauses, not once its read returned, and a deadline that counts from
+        # before that read of 3 s. With `wait=1` a first read 1.1 s late ended the wait before
+        # the skip, with no final read (tsk-3rx20zxajqg7).
+        _hook(patched, wakeups, "fallback", after=pausing)
         patched.setattr(events, "is_isolated", isolated)
         client = make_client()
         after = _latest(world, client)
-        held = pool.submit(world.get, make_client(), f"after={after}&wait=1")
+        held = pool.submit(world.get, make_client(), f"after={after}&wait=3")
         waiters.append(_until_waiting(world.reader.credential_id))
-        assert first_read.wait(timeout=10)  # past the first read
+        assert paused.wait(timeout=10)  # the first pass checked and pauses
         _emit(world, "skipped", [f"member:{world.other.agent_id}"])
         got = held.result(timeout=30)
-    assert armed and waiters[0].superseded
+    assert armed == [True] and waiters[0].superseded  # superseded by the final read alone
     assert got.status_code == 200, got.text
     assert (got.json()["items"], got.json()["cursor"], got.json()["superseded"]) == (
         [],
@@ -807,14 +878,15 @@ def test_a_skip_a_later_full_read_covered_costs_no_final_read(
     owner: flow.Human,
     make_client: ClientFactory,
     migrated: Engine,
-    fast: None,
+    unpaced: None,
     pool: ThreadPoolExecutor,
     monkeypatch: pytest.MonkeyPatch,
     reads: list[int],
 ) -> None:
     """A skipped event, then one of an unknown form, which wakes and reads in full past both:
     nothing is left out at the deadline, so the wait answers without another read (review
-    Google 257226), with the oracle's cursor."""
+    Google 257226), with the oracle's cursor. No timed pass: one between the skipped event's
+    commit and its skip would read in full, a read more (`unpaced`)."""
     counts: dict[str, int] = {}
 
     def scenario(mode: str) -> Outcome:
@@ -825,7 +897,9 @@ def test_a_skip_a_later_full_read_covered_costs_no_final_read(
             _emit(world, "skipped", [f"member:{world.other.agent_id}"])
             _emit(world, "unknown form", ["zzz:1"])
 
-        outcome = _run(world, make_client, pool, during, wait=1)
+        # The deadline counts from before the first read, `during` runs after it: with `wait=1`
+        # a first read 1.1 s late ended the wait before both events (tsk-3rx20zxajqg7).
+        outcome = _run(world, make_client, pool, during, wait=3)
         counts[mode] = len(reads) - 1  # the drain's own read
         return outcome
 

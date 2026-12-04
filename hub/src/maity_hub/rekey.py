@@ -1,0 +1,403 @@
+"""`maity-hub rekey`: rotate the instance key (docs/api.md §16.2, hub/context/secrets.md).
+
+The operator sets the new key as `MAITY_SECRET_KEY` and the one it replaces as
+`MAITY_SECRET_KEY_OLD`, rolls the pods out, and runs this once in a hub pod. While both are
+set the hub reads with either key and writes with the new one (`secretbox.open_either`), so
+the rollout and this run need no downtime. What each kind of value gets:
+
+- Sealed with the instance key, resealed with the new one: the verifiers of agent and
+  runner credentials (`s1:` rows; plain ones are left as they are), second-factor secrets
+  and pending ones, human forge tokens, forge webhook secrets, the SMTP password stored in
+  the database. A value the new key opens already is skipped, so a second run reseals
+  nothing.
+- Keyed with it, not recomputable because the input is not stored:
+  - known sources' fingerprints: deleted where not under the new key (`key_id`); a sign-in
+    during the rotation rewrites a known one under the new key, the rest count as new
+    sources at their next sign-in;
+  - recovery codes: counted, never changed. A code made under the old key works until the
+    old key is removed, then answers as a wrong code; its human makes new codes first;
+  - address and registration locks: rows that only serialise, made again at their next use.
+    Every row that is not the new key's row of a stored address is deleted, so nothing under
+    a retired key is left to confirm a guessed address. They are taken under both keys while
+    both are set, so a run after the old key is removed deletes the last ones.
+- Neither stored nor recomputed: notification positions (they open under either key until
+  the old key goes), counts keyed by an address (they start fresh), the read limit's log
+  tags. The mail signing key (`MAITY_MAIL_SIGNING_KEY`) is a key of its own: mail links and
+  codes are untouched.
+
+Before writing anything every sealed value is opened. One that opens with neither key (a
+wrong old key, an altered row) refuses the run, and nothing is written; the refusal names
+the kind and the count, never a value. Each batch is a short transaction of its own and
+writes a row only while it still holds the value read, so the run can be stopped and run
+again, and a value changed meanwhile keeps its change. Without `MAITY_SECRET_KEY_OLD` the run
+reseals nothing: it checks that the new key opens everything and deletes what is not under
+it. Nothing prints a key, a sealed value or an address; `secretbox.key_id` names the keys.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import hmac
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from sqlalchemy import Connection, Engine, and_, delete, func, or_, select, update
+
+from maity_hub import forge_tokens, forge_webhook, secretbox
+from maity_hub import tables as t
+from maity_hub.auth import second_factor, verifiers
+from maity_hub.mail import address as addresses
+from maity_hub.mail import settings as mail_settings
+from maity_hub.registration_accounts import BUDGET_LOCK
+
+BATCH = 500
+NEW, OLD, NEITHER = "new", "old", "neither"
+
+
+@dataclass(frozen=True)
+class _Sealed:
+    """One kind of sealed value: where it is, the associated data it is sealed under, and
+    how the column holds the sealed bytes."""
+
+    name: str
+    table: Any
+    column: str
+    keys: tuple[str, ...]  # the row's primary key
+    field: Callable[[Any], str]
+    where: Any = None  # the rows of the kind, when not every row of the table
+    decode: Callable[[Any], bytes | None] = lambda value: value  # None: not sealed, skipped
+    encode: Callable[[bytes], Any] = lambda sealed: sealed
+
+
+def _verifier_decode(value: str) -> bytes | None:
+    if not value.startswith(verifiers.SEALED):
+        return None  # plain: `seal-verifiers` seals it, rekey has nothing to do
+    try:
+        return base64.b64decode(value[len(verifiers.SEALED) :], validate=True)
+    except (binascii.Error, ValueError):
+        return b""  # opens with neither key: refused like any value that does not open
+
+
+def _verifier_encode(sealed: bytes) -> str:
+    return verifiers.SEALED + base64.b64encode(sealed).decode("ascii")
+
+
+def _text_decode(value: str) -> bytes | None:
+    try:
+        return base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError):
+        return b""
+
+
+SEALED_KINDS: tuple[_Sealed, ...] = (
+    _Sealed(
+        "credential verifiers",
+        t.credential,
+        "verifier",
+        ("id",),
+        lambda row: verifiers.field("credential", row.id),
+        decode=_verifier_decode,
+        encode=_verifier_encode,
+    ),
+    _Sealed(
+        "runner credential verifiers",
+        t.runner_credential,
+        "verifier",
+        ("id",),
+        lambda row: verifiers.field("runner_credential", row.id),
+        decode=_verifier_decode,
+        encode=_verifier_encode,
+    ),
+    _Sealed(
+        "second-factor secrets",
+        t.second_factor,
+        "secret",
+        ("human_id",),
+        lambda row: second_factor.SECRET_FIELD,
+        where=t.second_factor.c.secret.is_not(None),
+    ),
+    _Sealed(
+        "pending second-factor secrets",
+        t.second_factor,
+        "pending_secret",
+        ("human_id",),
+        lambda row: second_factor.SECRET_FIELD,
+        where=t.second_factor.c.pending_secret.is_not(None),
+    ),
+    _Sealed(
+        "forge tokens",
+        t.forge_token,
+        "token_sealed",
+        ("human_id",),
+        lambda row: forge_tokens._field(row.human_id),
+    ),
+    _Sealed(
+        "forge webhook secrets",
+        t.forge_webhook,
+        "secret_sealed",
+        ("project_id",),
+        lambda row: forge_webhook.field(row.project_id),
+    ),
+    _Sealed(
+        "stored SMTP password",
+        t.instance_secret,
+        "sealed",
+        ("name",),
+        lambda row: mail_settings.PASSWORD_SECRET,
+        where=t.instance_secret.c.name == mail_settings.PASSWORD_SECRET,
+        decode=_text_decode,
+        encode=lambda sealed: base64.b64encode(sealed).decode(),
+    ),
+)
+
+
+@dataclass
+class Count:
+    """One kind's line. Sealed kinds: `done` resealed, `already` under the new key, `old`
+    still under the old key, `neither` opened by neither. Keyed kinds: `done` deleted,
+    `already` kept, `old` still under another key. In a dry run `done` is what a run would
+    write, and nothing is."""
+
+    done: int = 0
+    already: int = 0
+    old: int = 0
+    neither: int = 0
+
+
+@dataclass
+class Report:
+    new_key_id: str
+    old_key_id: str | None
+    sealed: dict[str, Count] = field(default_factory=dict)
+    deleted: dict[str, Count] = field(default_factory=dict)
+    recovery_humans: int = 0  # humans with unused recovery codes not under the new key
+    refused: bool = False  # a value opened with neither key: nothing written
+    ids_collide: bool = False  # the two keys share a key id: nothing read or written
+
+    @property
+    def left(self) -> int:
+        """`left with old key`: sealed values and fingerprints not under the new key. The
+        lock rows are not in it: they are taken under both keys while both are set."""
+        sources = self.deleted.get("known sources")
+        return sum(c.old for c in self.sealed.values()) + (sources.old if sources else 0)
+
+    @property
+    def unopenable(self) -> int:
+        """Sealed values the scan after a run opened with neither key: written meanwhile by a
+        pod on another key. The run then stops before its deletions; not in `left`, and
+        never an all-clear."""
+        return sum(c.neither for c in self.sealed.values())
+
+
+def _state(new: bytes, old: bytes | None, field_name: str, sealed: bytes) -> tuple[str, bytes]:
+    for state, key in ((NEW, new), (OLD, old)):
+        if key is None:
+            continue
+        try:
+            return state, secretbox.open_sealed(key, field_name, sealed)
+        except secretbox.SealedError:
+            pass
+    return NEITHER, b""
+
+
+def _scan(
+    conn: Connection, kind: _Sealed, new: bytes, old: bytes | None
+) -> list[tuple[Any, Any, str, bytes]]:
+    """(row, stored value, state, plaintext) of every sealed value of `kind`."""
+    column = kind.table.c[kind.column]
+    query = select(*(kind.table.c[k] for k in kind.keys), column)
+    if kind.where is not None:
+        query = query.where(kind.where)
+    found = []
+    for row in conn.execute(query):
+        value = row._mapping[kind.column]
+        sealed = kind.decode(value)
+        if sealed is None:
+            continue
+        state, plain = _state(new, old, kind.field(row), sealed)
+        found.append((row, value, state, plain))
+    return found
+
+
+def _count(rows: list[tuple[Any, Any, str, bytes]]) -> Count:
+    states = [state for _, _, state, _ in rows]
+    return Count(already=states.count(NEW), old=states.count(OLD), neither=states.count(NEITHER))
+
+
+def _reseal(engine: Engine, kind: _Sealed, new: bytes, rows: list[Any]) -> int:
+    """Reseal the rows under the old key, each only while it still holds the value read."""
+    column = kind.table.c[kind.column]
+    todo = [(row, value, plain) for row, value, state, plain in rows if state == OLD]
+    done = 0
+    for start in range(0, len(todo), BATCH):
+        with engine.begin() as conn:
+            for row, value, plain in todo[start : start + BATCH]:
+                match = and_(*(kind.table.c[k] == row._mapping[k] for k in kind.keys))
+                sealed = kind.encode(secretbox.seal(new, kind.field(row), plain))
+                result = conn.execute(
+                    update(kind.table).where(match, column == value).values({kind.column: sealed})
+                )
+                done += result.rowcount
+    return done
+
+
+def _known_addresses(conn: Connection) -> set[str]:
+    """Every address a lock may be taken for that the database still holds, normalised."""
+    values: set[str] = {BUDGET_LOCK}
+    for column in (
+        t.notification_settings.c.address_normalized,
+        t.notification_settings.c.pending_address,
+        t.pending_registration.c.address_normalized,
+        t.account_registration.c.address_normalized,
+    ):
+        for value in conn.execute(select(column).where(column.is_not(None))).scalars():
+            values.add(addresses.normalized(value))
+    return values
+
+
+def _digests(key: bytes, values: set[str]) -> set[str]:
+    derived = secretbox.derive(key, addresses.LOCK_PURPOSE)
+    return {
+        hmac.new(derived, addresses.normalized(v).encode(), hashlib.sha256).hexdigest()
+        for v in values
+    }
+
+
+def _locks(engine: Engine, new: bytes, old: bytes | None, dry_run: bool) -> dict[str, Count]:
+    with engine.connect() as conn:
+        known = _known_addresses(conn)
+    keep, old_rows = _digests(new, known), _digests(old, known) if old is not None else set()
+    counted: dict[str, Count] = {}
+    for name, table in (
+        ("address locks", t.address_lock),
+        ("registration locks", t.registration_lock),
+    ):
+        with engine.connect() as conn:
+            rows = list(conn.execute(select(table.c.digest)).scalars())
+        gone = [d for d in rows if d not in keep]
+        count = Count(already=len(rows) - len(gone), old=sum(1 for d in gone if d in old_rows))
+        if dry_run:
+            count.done = len(gone)
+        else:
+            # One row per transaction: a request locks an address's rows and then the budget's,
+            # so a delete holding two lock rows at once could close a cycle with it.
+            for digest in gone:
+                with engine.begin() as conn:
+                    result = conn.execute(delete(table).where(table.c.digest == digest))
+                    count.done += result.rowcount
+        counted[name] = count
+    return counted
+
+
+def _not_new(column: Any, new_id: str) -> Any:
+    return or_(column.is_(None), column != new_id)
+
+
+def _known_sources(engine: Engine, new_id: str, dry_run: bool) -> Count:
+    not_new = _not_new(t.known_source.c.key_id, new_id)
+    with engine.begin() as conn:
+        total = conn.execute(select(func.count()).select_from(t.known_source)).scalar_one()
+        stale = conn.execute(
+            select(func.count()).select_from(t.known_source).where(not_new)
+        ).scalar_one()
+        done = stale if dry_run else conn.execute(delete(t.known_source).where(not_new)).rowcount
+    with engine.connect() as conn:
+        left = conn.execute(
+            select(func.count()).select_from(t.known_source).where(not_new)
+        ).scalar_one()
+    return Count(done=done, already=int(total) - int(stale), old=int(left))
+
+
+def _recovery_humans(conn: Connection, new_id: str) -> int:
+    return int(
+        conn.execute(
+            select(func.count(func.distinct(t.recovery_code.c.human_id))).where(
+                t.recovery_code.c.used_at.is_(None),
+                _not_new(t.recovery_code.c.key_id, new_id),
+            )
+        ).scalar_one()
+    )
+
+
+def run(engine: Engine, new: bytes, old: bytes | None, *, dry_run: bool = False) -> Report:
+    """Reseal, delete and count as the module says. A value that opens with neither key
+    sets `refused` and nothing is written."""
+    new_id = secretbox.key_id(new)
+    report = Report(new_key_id=new_id, old_key_id=secretbox.key_id(old) if old else None)
+    if report.old_key_id == new_id:
+        # A key id is a 48-bit label: two keys may share one. The fingerprints and recovery
+        # codes are told apart by it alone, so a shared id would count the old as new: refuse
+        # before anything is read or written. Sealed values are judged by decryption anyway.
+        report.refused = report.ids_collide = True
+        return report
+    with engine.connect() as conn:
+        scanned = {kind.name: _scan(conn, kind, new, old) for kind in SEALED_KINDS}
+    report.sealed = {name: _count(rows) for name, rows in scanned.items()}
+    if any(c.neither for c in report.sealed.values()):
+        report.refused = True
+        return report
+    if dry_run:
+        for line in report.sealed.values():
+            line.done = line.old
+    else:
+        for kind in SEALED_KINDS:
+            report.sealed[kind.name].done = _reseal(engine, kind, new, scanned[kind.name])
+        with engine.connect() as conn:  # what is left: rows written meanwhile under the old key
+            for kind in SEALED_KINDS:
+                after = _count(_scan(conn, kind, new, old))
+                line = report.sealed[kind.name]
+                line.old, line.neither = after.old, after.neither
+        if report.unopenable:
+            # A pod on another key wrote while this ran: stop before deleting anything, so
+            # the operator sees the partial run before its cleanup (review A3156).
+            return report
+    report.deleted = _locks(engine, new, old, dry_run)
+    report.deleted["known sources"] = _known_sources(engine, new_id, dry_run)
+    with engine.connect() as conn:
+        report.recovery_humans = _recovery_humans(conn, new_id)
+    return report
+
+
+def lines(report: Report, dry_run: bool) -> list[str]:
+    """The run's output: no key, no value, no address; key ids only."""
+    out = [
+        f"new key id {report.new_key_id}, old key id "
+        + (report.old_key_id or "none (MAITY_SECRET_KEY_OLD is not set: nothing to reseal)")
+    ]
+    if report.ids_collide:
+        out.append(
+            "refused: the two keys have the same key id, so rows labelled with it cannot be told "
+            "apart; nothing read or written. Make another new key"
+        )
+        return out
+    if report.refused:
+        bad = ", ".join(f"{name} {c.neither}" for name, c in report.sealed.items() if c.neither)
+        out.append(
+            f"refused: value(s) that open with neither key: {bad}; nothing written. "
+            "Check that MAITY_SECRET_KEY_OLD is the key being replaced"
+        )
+        return out
+    verb, gone = ("would reseal", "would delete") if dry_run else ("resealed", "deleted")
+    for name, c in report.sealed.items():
+        out.append(f"{name}: {verb} {c.done}, already new {c.already}")
+    for name, c in report.deleted.items():
+        out.append(f"{name}: {gone} {c.done}, kept {c.already}")
+    if report.recovery_humans:
+        out.append(
+            f"recovery codes on another key: {report.recovery_humans} human(s); their codes stop "
+            "working when MAITY_SECRET_KEY_OLD is removed, so they make new ones first"
+        )
+    if report.unopenable:
+        bad = ", ".join(f"{name} {c.neither}" for name, c in report.sealed.items() if c.neither)
+        out.append(
+            f"found after resealing, opening with neither key: {bad}; written meanwhile by a "
+            "pod on another key, so nothing was deleted. Check every pod's keys and keep "
+            "MAITY_SECRET_KEY_OLD"
+        )
+    out.append(f"left with old key {report.left}")
+    if dry_run:
+        out.append("dry run: nothing written")
+    return out

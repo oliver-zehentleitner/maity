@@ -15,6 +15,7 @@ from sqlalchemy import Connection, Engine, insert, select
 from maity_hub import clock, db, write_guard
 from maity_hub import tables as t
 from maity_hub.auth import email_links, password_resets, single_use
+from maity_hub.routes import registration as registration_routes
 
 HUMAN = "hum-single-use"
 OTHER = "hum-single-use-other"
@@ -202,14 +203,27 @@ def test_a_spent_sign_in_row_loses_its_code(conn: Connection) -> None:
         assert spent.used_at is not None and spent.code_mac is None
 
 
-def test_the_old_module_names_are_the_shared_ones() -> None:
-    assert email_links.digest is single_use.digest
-    assert email_links.lock_human is single_use.lock_human
-    assert email_links.recipient_over is single_use.recipient_over
-    assert email_links.RECIPIENT_PER_HOUR == single_use.RECIPIENT_PER_HOUR == 5
-    assert email_links.RECIPIENT_PER_DAY == single_use.RECIPIENT_PER_DAY == 20
-    assert email_links.RECIPIENT_MAILS_PER_HOUR == single_use.RECIPIENT_MAILS_PER_HOUR == 50
-    assert email_links.RECIPIENT_MAILS_PER_DAY == single_use.RECIPIENT_MAILS_PER_DAY == 200
+SHARED = (
+    "digest",
+    "lock_human",
+    "recipient_over",
+    "Recipient",
+    "RECIPIENT_PER_HOUR",
+    "RECIPIENT_PER_DAY",
+    "RECIPIENT_MAILS_PER_HOUR",
+    "RECIPIENT_MAILS_PER_DAY",
+)
+
+
+def test_the_shared_names_live_in_single_use_alone() -> None:
+    """Callers import the lock, `digest` and the recipient's limits from `single_use`
+    (hub/context/auth.md de3ce123): `email_links` holds none of them, by attribute or by a
+    star import, so no caller can reach them through it again."""
+    assert all(hasattr(single_use, name) for name in SHARED)
+    assert [name for name in SHARED if hasattr(email_links, name)] == []
+    starred: dict[str, Any] = {}
+    exec("from maity_hub.auth.email_links import *", starred)  # noqa: S102 - a fixed import
+    assert [name for name in SHARED if name in starred] == []
 
 
 LIMITERS = (
@@ -256,6 +270,20 @@ LIMITERS = (
                 "auth.password_resets.recipient_mails_day",
             ],
         ),
+        (
+            lambda: registration_routes.LIMITS,
+            [
+                "routes.registration.by_source",
+                "routes.registration.pair_quarter",
+                "routes.registration.pair_day",
+                "routes.registration.recipient_hour",
+                "routes.registration.recipient_day",
+                "routes.registration.recipient_hour_networks",
+                "routes.registration.recipient_day_networks",
+                "routes.registration.recipient_mails_hour",
+                "routes.registration.recipient_mails_day",
+            ],
+        ),
     ],
 )
 def test_request_limits_keep_their_names(limits: Any, names: list[str]) -> None:
@@ -267,7 +295,11 @@ def test_request_limits_keep_their_names(limits: Any, names: list[str]) -> None:
 
 
 def test_request_limits_keep_their_sizes() -> None:
-    for limits in (email_links.RequestLimits(), password_resets.RequestLimits()):
+    for limits in (
+        email_links.RequestLimits(),
+        password_resets.RequestLimits(),
+        registration_routes.LIMITS,
+    ):
         sizes = [
             (getattr(limits, attribute).limit, getattr(limits, attribute).window)
             for attribute in LIMITERS
@@ -283,3 +315,14 @@ def test_request_limits_keep_their_sizes() -> None:
             (50, 3600),
             (200, 86400),
         ]
+
+
+def test_a_refusal_by_the_quarter_limit_counts_toward_the_pair_s_day() -> None:
+    """One rule for sign-in, reset and registration (hub/context/auth.md): both pair limits
+    count every request, so the three a quarter of an hour lets through and the seven it
+    refuses spend the pair's 10 a day together. Registration counted the day only past the
+    quarter before (tsk-w9wy6x7s3p5a), so its day would still hold seven more here."""
+    limits = single_use.RequestLimits("tests.single_use.rule")
+    answers = [limits.take_pair_and_recipient("address-key", "198.51.100.0/24") for _ in range(10)]
+    assert answers == [True] * 3 + [False] * 7
+    assert limits.pair_day.hit("address-key 198.51.100.0/24")  # the eleventh: the day is spent

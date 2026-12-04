@@ -340,8 +340,9 @@ def _key(hub: Settings) -> bytes:
 
 
 def _open(hub: Settings, sealed: bytes) -> bytes:
+    """Either key during a rotation (`secretbox.open_either`); `maity-hub rekey` reseals."""
     try:
-        return secretbox.open_sealed(_key(hub), SECRET_FIELD, sealed)
+        return secretbox.open_either(_key(hub), SECRET_FIELD, sealed)
     except secretbox.SealedError:
         raise ApiError(
             409, "secret_key_missing", "MAITY_SECRET_KEY no longer opens the stored secrets"
@@ -364,11 +365,27 @@ def normalised_recovery(code: str) -> str | None:
 def _new_recovery_codes(conn: Connection, key: bytes, human_id: str) -> list[str]:
     conn.execute(delete(t.recovery_code).where(t.recovery_code.c.human_id == human_id))
     codes = ["".join(secrets.choice(_CROCKFORD) for _ in range(10)) for _ in range(RECOVERY_CODES)]
+    key_id = secretbox.key_id(key)  # which key: a rotation counts the codes it cannot rekey
     conn.execute(
         insert(t.recovery_code),
-        [{"human_id": human_id, "code_hash": _recovery_hash(key, human_id, c)} for c in codes],
+        [
+            {"human_id": human_id, "code_hash": _recovery_hash(key, human_id, c), "key_id": key_id}
+            for c in codes
+        ],
     )
     return [f"{c[:5]}-{c[5:]}" for c in codes]
+
+
+def _recovery_hashes(hub: Settings, human_id: str, text: str) -> list[str]:
+    """What a recovery code may be stored as: its HMAC under the instance key and, during a
+    rotation, under the previous key too. The code itself is not stored, so `maity-hub rekey`
+    cannot recompute it: a code made before the rotation works until the old key is removed,
+    then gets the answer of any wrong code (hub/context/secrets.md)."""
+    hashes = [_recovery_hash(_key(hub), human_id, text)]
+    old = secretbox.previous()
+    if old is not None:
+        hashes.append(_recovery_hash(old, human_id, text))
+    return hashes
 
 
 def recovery_codes_left(conn: Connection, human_id: str) -> int:
@@ -412,7 +429,7 @@ def _consume_recovery(conn: Connection, hub: Settings, human_id: str, code: str)
         update(t.recovery_code)
         .where(
             t.recovery_code.c.human_id == human_id,
-            t.recovery_code.c.code_hash == _recovery_hash(_key(hub), human_id, text),
+            t.recovery_code.c.code_hash.in_(_recovery_hashes(hub, human_id, text)),
             t.recovery_code.c.used_at.is_(None),
         )
         .values(used_at=clock.now())
@@ -867,7 +884,9 @@ def confirm(conn: Connection, hub: Settings, caller: Caller, code: str) -> dict[
         update(t.second_factor)
         .where(t.second_factor.c.human_id == human_id)
         .values(
-            secret=factor.pending_secret,
+            # Sealed again, not copied: a pending secret from before a rotation is under the
+            # old key, and every write uses the new one (hub/context/secrets.md).
+            secret=secretbox.seal(key, SECRET_FIELD, secret),
             enrolled_at=now,
             last_step=step,
             last_used_at=now,
