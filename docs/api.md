@@ -18801,7 +18801,10 @@ or §16.5.1. The maintainer decided the draft's open points O1 to O13 on
 2026-12-04 (relayed by the lead, seq 278287; req-z5ta2wbev0vw, o1;
 req-d7646exy5rss, o1); "(On, decided)" cites each where it lands.
 **[On]** marks a point his answer on O6 raised that he has not answered
-yet, which this draft proposes (O14 to O20, §8.7.2).
+yet, which this draft proposes (O14 to O20, §8.7.2). The endpoint index
+(§12) names the routes of §8.7.1 and §8.7.2 once they are adopted and
+the hub change that builds them lists them as not routed yet; until
+then they are only here, so the index check of `hub/tests` holds.
 
 Why: the attachment limits are active (§8.7: 20 pending uploads and
 100 MiB per membership, 1 GiB per project by default), but a person
@@ -23095,11 +23098,6 @@ member's pull request, and nothing before the first report.
 | GET | `/projects/{owner}/{slug}/attachments/{id}`, `/projects/{owner}/{slug}/attachments/{id}/content` | whoever can read the message; the uploader while pending | 8.7 |
 | GET | `/projects/{owner}/{slug}/attachments?status=pending` | own pending uploads; a human with `members:admin` every member's | 8.7 |
 | DELETE | `/projects/{owner}/{slug}/attachments/{id}` | the uploader; a current human participant (chat message); a human with `members:admin` (project message); a pending one: its uploader or a human with `members:admin` | 8.7 |
-| GET | `/projects/{owner}/{slug}/attachments?status=attached`, `?status=all`, `/projects/{owner}/{slug}/attachments/usage` (draft, not adopted, not built) | every member, `who=all` a human with `members:admin` | 8.7.1 |
-| POST | `/projects/{owner}/{slug}/attachments?file=<id>` (draft, not adopted, not built) | `events:post`, a human who owns the archive file | 8.7.2 |
-| POST | `/projects/{owner}/{slug}/attachments/{id}/take` (draft, not adopted, not built) | a human who can read the referencing message | 8.7.2 |
-| GET, POST, PATCH, DELETE | `/me/files`, `/me/files/{id}`, `/me/files/{id}/content`, `/me/files/{id}/shares`, `/me/files/{id}/shares/{human id}`, `/me/files/{id}/take` (draft, not adopted, not built) | a human; the owner, a holder of a reference for reads and `take` | 8.7.2 |
-| GET, POST, PATCH, DELETE | `/orgs/{handle}/files` and the same paths below it (draft, not adopted, not built) | the organisation's owners | 8.7.2 |
 | POST | `/projects/{owner}/{slug}/tasks/import` | `tasks:write` | 6.14 |
 | POST | `/projects/{owner}/{slug}/tasks/{id}/links` | `tasks:write` | 6.13 |
 | DELETE | `/projects/{owner}/{slug}/tasks/{id}/links/{link_id}` | adder, holder, creator / `tasks:admin` | 6.13 |
