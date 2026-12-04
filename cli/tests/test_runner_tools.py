@@ -177,6 +177,18 @@ def test_check_names_an_opencode_still_to_be_installed_as_unsandboxed(tmp_path: 
     ), texts
 
 
+def test_a_staging_that_cannot_be_made_ends_failed_not_installing(tmp_path: Path) -> None:
+    """A version directory that cannot be made (here `versions` is a file) ends the attempt
+    as `failed`, never left `installing`, and installs nothing."""
+    installer = FakeInstaller("1.2.3")
+    tools.root(tmp_path, "codex").mkdir(parents=True)
+    (tools.root(tmp_path, "codex") / "versions").write_text("not a directory\n")
+    state = tools.take(tmp_path, "codex", installer, "t")
+    assert (state.state, state.reason) == ("failed", "installer_failed")
+    assert tools.load(tmp_path, "codex").state == "failed"
+    assert installer.installed == []
+
+
 def test_a_managed_tool_takes_no_binary_of_the_operators(fake: FakeInstaller) -> None:
     found = problems(BASE + '\n[harness.codex]\nupdate = "daily"\nbinary = "/opt/codex"\n')
     assert any("binary" in p for p in found), found

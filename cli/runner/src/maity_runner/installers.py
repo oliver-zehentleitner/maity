@@ -59,12 +59,18 @@ def _allowed(url: str, hosts: frozenset[str] | None) -> bool:
     )
 
 
+# A caller's own policy for a URL, applied to the first one and to every redirect before it is
+# followed; it raises InstallError for a URL it refuses.
+URLCheck = Callable[[str], object]
+
+
 class _Redirects(urllib.request.HTTPRedirectHandler):
     """Follows a redirect only to https, and only to `hosts` when the caller names them:
-    urllib's own handler would follow an https answer down to http or to any host."""
+    urllib's own handler would follow an https answer down to http or to any host. With
+    `check`, the redirect must pass that too (agy's payload path)."""
 
-    def __init__(self, hosts: frozenset[str] | None) -> None:
-        self.hosts = hosts
+    def __init__(self, hosts: frozenset[str] | None, check: URLCheck | None = None) -> None:
+        self.hosts, self.check = hosts, check
 
     def redirect_request(
         self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any,
@@ -72,20 +78,27 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
     ) -> urllib.request.Request | None:  # fmt: skip
         if not _allowed(newurl, self.hosts):
             raise tools.InstallError("installer_failed", f"redirect refused: {newurl}")
+        if self.check is not None:
+            try:
+                self.check(newurl)
+            except tools.InstallError as error:
+                raise tools.InstallError("installer_failed", f"redirect refused: {error}") from None
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _open(url: str, hosts: frozenset[str] | None = None) -> Any:
+def _open(url: str, hosts: frozenset[str] | None = None, check: URLCheck | None = None) -> Any:
     """`url` over https, every redirect https as well; with `hosts`, the URL and every
-    redirect on one of them."""
+    redirect on one of them; with `check`, the URL and every redirect passing it."""
     if not url.startswith("https://"):
         raise tools.InstallError("installer_failed", f"not https: {url}")
     if not _allowed(url, hosts):
         raise tools.InstallError("installer_failed", f"not an expected host: {url}")
+    if check is not None:
+        check(url)
     request = urllib.request.Request(  # noqa: S310 (https only, checked above)
         url, headers={"User-Agent": "maity-runner"}
     )
-    opener = urllib.request.build_opener(_Redirects(hosts))
+    opener = urllib.request.build_opener(_Redirects(hosts, check))
     try:
         return opener.open(request, timeout=_TIMEOUT)
     except urllib.error.HTTPError as error:
@@ -194,16 +207,20 @@ def _members(
 def download(
     url: str, into: Path, digest_hex: str, size: int | None = None, *,
     algorithm: str = "sha256", limit: int = _DOWNLOAD_LIMIT,
-    hosts: frozenset[str] | None = None,
+    hosts: frozenset[str] | None = None, check: URLCheck | None = None,
 ) -> None:  # fmt: skip
     """Stream `url` to `into` and refuse it unless its `algorithm` digest is `digest_hex`
     (and its size `size`, when the vendor states one). Never more than `limit` bytes, or
-    `size` when that is smaller. A refused file is removed."""
+    `size` when that is smaller. With `check`, the URL and every redirect must pass it. A
+    refused file is removed."""
     digest = hashlib.new(algorithm)
     written = 0
     cap = min(_size(size), limit) if size is not None else limit
     try:
-        with _open(url, hosts) as response, open(into, "wb") as out:
+        # The two-argument call unless a check is given: the other installers' path unchanged.
+        with (
+            _open(url, hosts) if check is None else _open(url, hosts, check)
+        ) as response, open(into, "wb") as out:  # fmt: skip
             while chunk := response.read(_CHUNK):
                 written += len(chunk)
                 if written > cap:
@@ -693,6 +710,21 @@ def agy_cpu_refusal() -> str | None:
     return AGY_CPU if pclmul() is False else None
 
 
+# A plain X.Y.Z, each part at most 9 digits: the version names a directory (tools.take).
+_AGY_VERSION = re.compile(r"[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}", re.ASCII)
+
+
+def _agy_version(version: str) -> bool:
+    return _AGY_VERSION.fullmatch(version) is not None
+
+
+def _agy_cpu_gate() -> None:
+    """InstallError where this CPU is known to lack PCLMULQDQ: agy would not run here."""
+    refusal = agy_cpu_refusal()
+    if refusal is not None:
+        raise tools.InstallError("installer_failed", refusal)
+
+
 def _agy_fetch(url: str) -> bytes:
     """The default fetch for agy: only its manifest host, redirects included, capped small."""
     return fetch(url, _AGY_MANIFEST_LIMIT, hosts=frozenset({AGY_MANIFEST_HOST}))
@@ -737,35 +769,37 @@ class Antigravity:
         checked; refused when one is missing, as the vendor's installer refuses it."""
         data = _json_object(self.get(f"{AGY_MANIFESTS}/{self.platform()}.json"), "agy manifest")
         version, sha512 = data.get("version"), data.get("sha512")
-        if not isinstance(version, str) or not _VERSION.fullmatch(version):
+        if not isinstance(version, str) or not _agy_version(version):
             raise tools.InstallError("installer_failed", f"agy manifest version {version!r}")
         if not isinstance(sha512, str) or not re.fullmatch(r"[0-9a-f]{128}", sha512):
             raise tools.InstallError("installer_failed", "the agy manifest names no SHA-512")
         return version, _agy_payload(data.get("url")), sha512
 
     def latest(self) -> str:
+        _agy_cpu_gate()  # tools.take asks this first: no fetch on a CPU agy fails on
         return self.manifest()[0]
 
     def install(self, version: str, into: Path) -> Path:
-        if not _VERSION.fullmatch(version):
+        if not _agy_version(version):
             raise tools.InstallError("installer_failed", f"not a version: {version!r}")
-        refusal = agy_cpu_refusal()
-        if refusal is not None:  # before any download: agy would not run here
-            raise tools.InstallError("installer_failed", refusal)
+        _agy_cpu_gate()  # also for a call that did not ask `latest` first
         named, url, sha512 = self.manifest()
         if named != version:  # the manifest names only the newest
             raise tools.InstallError("installer_failed", f"the agy manifest names {named}")
         found = into / "bin" / "agy"
-        hosts = frozenset({AGY_PAYLOAD_HOST})
+        # Every transfer under the download cap, and every hop, redirects included, on the
+        # payload path (_agy_payload), not only on its host, which serves other buckets too.
+        fetched: dict[str, Any] = {
+            "algorithm": "sha512", "hosts": frozenset({AGY_PAYLOAD_HOST}), "check": _agy_payload,
+        }  # fmt: skip
         if not urllib.parse.urlsplit(url).path.endswith(".tar.gz"):  # the binary itself
             found.parent.mkdir()
-            download(url, found, sha512, algorithm="sha512", limit=_AGY_BINARY_LIMIT, hosts=hosts)
+            limit = min(_AGY_DOWNLOAD_LIMIT, _AGY_BINARY_LIMIT)  # a transfer and the binary
+            download(url, found, sha512, limit=limit, **fetched)
             found.chmod(0o755)
             return found
         archive = into / "agy.tar.gz"
-        download(
-            url, archive, sha512, algorithm="sha512", limit=_AGY_DOWNLOAD_LIMIT, hosts=hosts
-        )  # fmt: skip
+        download(url, archive, sha512, limit=_AGY_DOWNLOAD_LIMIT, **fetched)
         try:
             _untar_one(archive, AGY_MEMBER, found, _AGY_BINARY_LIMIT)
         finally:

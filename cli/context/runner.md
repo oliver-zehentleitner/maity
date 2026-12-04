@@ -6365,14 +6365,20 @@ refused, as the runner runs on no Android). The manifest must give
 `version`, `url` and `sha512`, as the installer refuses one without `url`
 or `sha512`. The payload is taken only from `https://storage.googleapis.com`
 under `/antigravity-public/antigravity-cli/` (the lead's pin, from the live
-manifest's URL), capped at 512 MiB, and must match the SHA-512. Of a
+manifest's URL), and must match the SHA-512. Every redirect of the
+payload download must meet the whole payload rule (https, that host and
+path prefix, no port, user, query, fragment, escape or dot segment), not
+only the host: `storage.googleapis.com` serves every bucket, so a
+host-only rule would let a redirect leave Google's agy path (review
+A3225). Every transfer is capped at 512 MiB, the raw binary too; of a
 `.tar.gz` only the regular file `antigravity` is taken, at most 1 GiB,
 written as `agy`; any other payload is the binary itself. The installer's
 last step, `agy install` (shell setup), is not run: the runner keeps its
 tools in its own directory.
 
-Added beyond the installer, all stricter: a plain `X.Y.Z` version that
-must be the one asked for (the manifest names only the newest, so an
+Added beyond the installer, all stricter: a plain `X.Y.Z` version, each
+part at most 9 digits since it names a directory, that must be the one
+asked for (the manifest names only the newest, so an
 older one cannot be installed again, while the kept one still serves a
 rollback), a lowercase 128-digit SHA-512, a payload URL with no query,
 escape or dot segment, and the new binary's version answer before use.
@@ -6387,7 +6393,8 @@ that check as Google's own installer makes it.
 **CPU.** agy failed on a host whose CPU lacks PCLMULQDQ. On a Linux x86-64
 the runner reads the `flags` of `/proc/cpuinfo` (a flag every CPU names):
 `check` reports such a CPU as an error, managed agy or not, and the
-install refuses it before any download, its log naming the reason, since
+runner refuses it before any fetch, the manifest included (the update
+check asks for the newest version first), its log naming the reason, since
 `tools.take` keeps only the reason code. Elsewhere, or where cpuinfo
 cannot be read, nothing is said and nothing refused.
 

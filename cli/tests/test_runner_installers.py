@@ -515,10 +515,14 @@ class Downloads:
     def __init__(self, monkeypatch: pytest.MonkeyPatch, archives: dict[str, bytes]) -> None:
         self.archives = archives
         self.hosts: list[frozenset[str] | None] = []
+        self.checks: list[Any] = []
         monkeypatch.setattr(installers, "_open", self.open)
 
-    def open(self, url: str, hosts: frozenset[str] | None = None) -> io.BytesIO:
+    def open(
+        self, url: str, hosts: frozenset[str] | None = None, check: Any = None
+    ) -> io.BytesIO:  # fmt: skip
         self.hosts.append(hosts)
+        self.checks.append(check)
         if url not in self.archives:
             raise tools.InstallError("installer_failed", f"HTTP 404 {url}")
         return io.BytesIO(self.archives[url])
@@ -1222,7 +1226,7 @@ def test_a_download_cut_short_is_network(tmp_path: Path, monkeypatch: pytest.Mon
         def read(self, size: int | None = -1) -> bytes:
             raise http.client.IncompleteRead(b"", 10)
 
-    monkeypatch.setattr(installers, "_open", lambda url, hosts=None: CutShort(b""))
+    monkeypatch.setattr(installers, "_open", lambda url, hosts=None, check=None: CutShort(b""))
     into = tmp_path / "file"
     with pytest.raises(tools.InstallError) as caught:
         installers.download("https://vendor.example/x", into, "0" * 64)
@@ -1352,6 +1356,87 @@ def test_agy_installs_the_member_of_the_tarball_whose_sha512_the_manifest_states
     # Only the one member, as `agy`; the tarball does not stay.
     assert sorted(str(p.relative_to(into)) for p in into.rglob("*")) == ["bin", "bin/agy"]
     assert downloads.hosts == [frozenset({"storage.googleapis.com"})]
+    assert downloads.checks == [installers._agy_payload]  # every hop on the payload path
+
+
+def test_a_redirect_of_the_agy_payload_stays_on_its_bucket_path() -> None:
+    """storage.googleapis.com serves every bucket: a redirect is held to the whole payload
+    rule, not only to the host (review A3225)."""
+    handler = installers._Redirects(
+        frozenset({installers.AGY_PAYLOAD_HOST}), installers._agy_payload
+    )
+    within = agy_url("1.5.25")
+    assert follow(handler, within).full_url == within
+    base = "https://storage.googleapis.com"
+    for elsewhere in (
+        f"{base}/other-bucket/antigravity-cli/1.5.24/cli.tar.gz",
+        f"{base}/antigravity-public/other-tool/cli.tar.gz",
+        f"{base}/antigravity-public/antigravity-cli/../other/cli.tar.gz",
+        f"{base}/antigravity-public/antigravity-cli/x.tar.gz?alt=1",
+        f"{base}:8443/antigravity-public/antigravity-cli/x.tar.gz",
+        "https://evil.example/antigravity-public/antigravity-cli/x.tar.gz",
+        "http://storage.googleapis.com/antigravity-public/antigravity-cli/x.tar.gz",
+    ):
+        with pytest.raises(tools.InstallError, match="redirect refused"):
+            follow(handler, elsewhere)
+    # Without a check the other installers keep the host rule alone.
+    assert follow(
+        installers._Redirects(frozenset({installers.AGY_PAYLOAD_HOST})),
+        f"{base}/other-bucket/x",
+    ).full_url.endswith("/other-bucket/x")
+
+
+def test_download_applies_its_check_before_any_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        urllib.request, "build_opener", lambda *h: pytest.fail("opened a connection")
+    )
+    into = tmp_path / "file"
+    with pytest.raises(tools.InstallError, match="not on its bucket"):
+        installers.download(
+            "https://storage.googleapis.com/other-bucket/x", into, "0" * 128,
+            algorithm="sha512", check=installers._agy_payload,
+        )  # fmt: skip
+    assert not into.exists()
+
+
+@pytest.mark.parametrize("raw", [False, True])
+def test_agy_caps_every_download_at_the_download_cap(
+    tmp_path: Path, agy_host: None, monkeypatch: pytest.MonkeyPatch, raw: bool
+) -> None:
+    """A tarball and a payload that is the binary itself alike: at the cap taken, one byte
+    over refused."""
+    payload = agy_binary(AV) if raw else agy_tarball()
+    url = agy_url(name="agy") if raw else agy_url()
+    for cap, taken in ((len(payload), True), (len(payload) - 1, False)):
+        monkeypatch.setattr(installers, "_AGY_DOWNLOAD_LIMIT", cap)
+        into = tmp_path / f"{raw}-{cap}"
+        into.mkdir()
+        agy, _ = agy_with(monkeypatch, {url: payload}, agy_manifest(AV, payload, url))
+        if taken:
+            assert agy.install(AV, into).is_file()
+        else:
+            with pytest.raises(tools.InstallError, match="larger than stated"):
+                agy.install(AV, into)
+            assert list(into.rglob("*agy*")) == []
+
+
+def test_agy_caps_the_binary_taken_from_a_tarball(
+    tmp_path: Path, agy_host: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    binary = agy_binary(AV)
+    alone = oc_tarball({"antigravity": binary})  # the members' declared sizes count too
+    for cap, taken in ((len(binary), True), (len(binary) - 1, False)):
+        monkeypatch.setattr(installers, "_AGY_BINARY_LIMIT", cap)
+        into = tmp_path / str(cap)
+        into.mkdir()
+        if taken:
+            assert agy_plain(monkeypatch, alone).install(AV, into).is_file()
+        else:
+            with pytest.raises(tools.InstallError, match="larger than"):
+                agy_plain(monkeypatch, alone).install(AV, into)
+            assert not (into / "bin" / "agy").exists()
 
 
 def test_agy_takes_a_payload_that_is_no_tarball_as_the_binary_itself(
@@ -1484,41 +1569,50 @@ def test_agy_refuses_the_member_named_twice(
     assert not (tmp_path / "bin" / "agy").exists()
 
 
-def test_agy_refuses_a_download_past_its_cap(
-    into: Path, agy_host: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    payload = agy_tarball()
-    monkeypatch.setattr(installers, "_AGY_DOWNLOAD_LIMIT", len(payload) - 1)
-    with pytest.raises(tools.InstallError, match="larger than stated"):
-        agy_plain(monkeypatch, payload).install(AV, into)
-    assert list(into.iterdir()) == []
-
-
-def test_agy_refuses_a_binary_past_its_cap(
-    tmp_path: Path, agy_host: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(installers, "_AGY_BINARY_LIMIT", len(agy_binary(AV)) - 1)
-    with pytest.raises(tools.InstallError, match="larger than"):
-        agy_plain(monkeypatch, agy_tarball()).install(AV, tmp_path)
-    assert not (tmp_path / "bin" / "agy").exists()
-    # The payload that is the binary itself is held to the same cap.
-    payload, url = agy_binary(AV), agy_url(name="agy")
-    agy, _ = agy_with(monkeypatch, {url: payload}, agy_manifest(AV, payload, url))
-    raw = tmp_path / "raw"  # an empty staging directory, as tools.take makes it
-    raw.mkdir()
-    with pytest.raises(tools.InstallError, match="larger than stated"):
-        agy.install(AV, raw)
-
-
-def test_agy_is_refused_before_any_download_on_a_cpu_without_pclmul(
+def test_agy_is_refused_before_any_fetch_on_a_cpu_without_pclmul(
     into: Path, linux_x64: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(installers, "pclmul", lambda: False)
     agy = installers.Antigravity(lambda url: pytest.fail(f"fetched {url}"))
-    with pytest.raises(tools.InstallError, match="PCLMULQDQ") as refused:
-        agy.install(AV, into)
-    assert refused.value.reason == "installer_failed"
+    for call in (agy.latest, lambda: agy.install(AV, into)):
+        with pytest.raises(tools.InstallError, match="PCLMULQDQ") as refused:
+            call()
+        assert refused.value.reason == "installer_failed"
     assert installers.agy_cpu_refusal() == installers.AGY_CPU
+
+
+def test_tools_take_refuses_agy_on_such_a_cpu_without_a_fetch(
+    tmp_path: Path, linux_x64: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The runner's own path (keeper → tools.take → latest): no manifest is asked for, and
+    the attempt ends as a failed install, not as a network error."""
+    monkeypatch.setattr(installers, "pclmul", lambda: False)
+    fetched: list[str] = []
+
+    def get(url: str) -> bytes:
+        fetched.append(url)
+        return agy_manifest(AV, b"x")
+
+    state = tools.take(tmp_path / "tools", "antigravity", installers.Antigravity(get), "t")
+    assert (state.state, state.reason, state.version) == ("failed", "installer_failed", None)
+    assert fetched == []
+
+
+@pytest.mark.parametrize(
+    "version, plain",
+    [("123456789.123456789.123456789", True), ("1234567890.0.0", False),
+     ("1.1234567890.0", False), ("1.5." + "9" * 200, False)],
+)  # fmt: skip
+def test_agy_bounds_the_version_it_takes(
+    agy_host: None, version: str, plain: bool
+) -> None:  # fmt: skip
+    """The version names a directory: each part at most 9 digits."""
+    agy = installers.Antigravity(serve({AGY_MANIFEST: agy_manifest(version, b"x")}))
+    if plain:
+        assert agy.latest() == version
+    else:
+        with pytest.raises(tools.InstallError, match="manifest version"):
+            agy.latest()
 
 
 def test_pclmul_is_read_from_the_flags_every_cpu_names(
