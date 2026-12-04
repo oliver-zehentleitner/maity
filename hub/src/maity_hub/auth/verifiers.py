@@ -233,10 +233,12 @@ def check_at_startup(engine: Engine, key: bytes | None, seal: bool = False) -> t
 
 
 def _open(key: bytes | None, table: Table, credential_id: str, value: str) -> str | None:
+    """During a rotation the previous key opens what it sealed too (`secretbox.open_either`);
+    `maity-hub rekey` reseals those rows."""
     if key is None:
         return None
     try:
         sealed = base64.b64decode(value[len(SEALED) :], validate=True)
-        return secretbox.open_sealed(key, field(table, credential_id), sealed).hex()
+        return secretbox.open_either(key, field(table, credential_id), sealed).hex()
     except (binascii.Error, ValueError, secretbox.SealedError):
         return None

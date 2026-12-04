@@ -129,6 +129,10 @@ class Settings:
     # MAITY_SECRET_KEY: the instance key for secrets stored at rest (§16.2, §17.4);
     # never logged, never in a response, never in the database.
     secret_key: bytes | None = field(default=None, repr=False)
+    # MAITY_SECRET_KEY_OLD: the instance key a rotation replaces, set only while it runs
+    # (`maity-hub rekey`, hub/context/secrets.md): read with, never written with. Needs
+    # `secret_key`, and must differ from it.
+    secret_key_old: bytes | None = field(default=None, repr=False)
     # MAITY_SEAL_VERIFIERS: 1 seals the credentials' verifiers at rest with `secret_key`
     # (§2.2, hub/context/credentials.md); opt-in, default off. Sealed rows are read either way.
     seal_verifiers: bool = False
@@ -300,6 +304,7 @@ class Settings:
                 env.get("MAITY_DB_ALLOW_PRIVILEGED", ""), "MAITY_DB_ALLOW_PRIVILEGED"
             ),
             secret_key=parse_secret_key(env.get("MAITY_SECRET_KEY", "")),
+            secret_key_old=parse_secret_key_old(env),
             seal_verifiers=parse_seal_verifiers(env),
             sealed_verifiers_only=parse_sealed_verifiers_only(env),
             mail=parse_mail(env),
@@ -530,6 +535,30 @@ def parse_secret_key(value: str) -> bytes | None:
         return secretbox.parse_key(value)
     except ValueError as error:
         raise ConfigError(str(error)) from None
+
+
+def parse_secret_key_old(env: dict[str, str]) -> bytes | None:
+    """MAITY_SECRET_KEY_OLD: unset is None. Without MAITY_SECRET_KEY there is no key to
+    rotate to, and the same key twice is a rotation that changes nothing, likely a value
+    pasted into the wrong setting: both stop the hub."""
+    try:
+        old = secretbox.parse_key(env.get("MAITY_SECRET_KEY_OLD", ""), "MAITY_SECRET_KEY_OLD")
+    except ValueError as error:
+        raise ConfigError(str(error)) from None
+    if old is None:
+        return None
+    new = parse_secret_key(env.get("MAITY_SECRET_KEY", ""))
+    if new is None:
+        raise ConfigError("MAITY_SECRET_KEY_OLD needs MAITY_SECRET_KEY, the key to rotate to")
+    if new == old:
+        raise ConfigError("MAITY_SECRET_KEY_OLD is the same key as MAITY_SECRET_KEY")
+    if secretbox.key_id(new) == secretbox.key_id(old):
+        # Recovery codes and fingerprints are told apart by key id alone: pods that stamped a
+        # shared id under both keys would leave rows no rekey run can sort (`rekey.run`).
+        raise ConfigError(
+            "MAITY_SECRET_KEY_OLD and MAITY_SECRET_KEY have the same key id: make another new key"
+        )
+    return old
 
 
 def parse_registration(env: dict[str, str]) -> Any:

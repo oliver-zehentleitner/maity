@@ -637,8 +637,11 @@ try). A
 fingerprint goes 30 days after its last sign-in and with the account
 (§2.9). Setting, changing or removing `MAITY_SECRET_KEY` changes the
 key, so every fingerprint stops matching: each account has no known
-source until its next sign-in. The fingerprints are not part of the
-export (§2.9).
+source until its next sign-in. A rotation (`MAITY_SECRET_KEY_OLD`,
+§16.2) softens that: while both keys are set a fingerprint under
+either one matches, and a sign-in rewrites it under the new key; a
+source that does not sign in before the rotation ends is not known
+afterwards. The fingerprints are not part of the export (§2.9).
 
 `POST /auth/password`, `POST /auth/reauthenticate` (§2.8.1) and the
 change of a verified address (§18.4) count their wrong passwords in
@@ -3837,6 +3840,12 @@ secret_key_missing`.
   password, §16.2), never returned after the enrolment answer, never in
   a log or an event. Recovery codes stored as HMAC-SHA-256 under the
   same key, each usable once; a database copy alone yields neither.
+  A rotation of the key (`MAITY_SECRET_KEY_OLD`, §16.2) reseals the
+  secret; the recovery codes cannot be resealed, since the hub does not
+  keep them. They are accepted under either key while both are set and
+  are `code_invalid` like any wrong code once the old key is removed,
+  so their human makes new ones (`POST /auth/second-factor/recovery-codes`)
+  before that.
 - **The factor's generation.** Each human carries a counter that moves
   on every enrolment, turning off, reset, new set of recovery codes and
   use of a recovery code. A reset link names the generation it was
@@ -27107,6 +27116,7 @@ environment wins, is shown with `source: "env"`, and a `PATCH` of it is
 | `MAITY_SMTP_USERNAME` | `username` | `null`: no `AUTH`. With a username, `AUTH` is sent only over TLS. Printable ASCII, as the password (`invalid` otherwise; in the environment the hub stops at startup) |
 | `MAITY_SMTP_PASSWORD` or `MAITY_SMTP_PASSWORD_FILE` | `password` | write-only; `{set, source}` in the answer, `source` `env` or `admin` (above) |
 | `MAITY_SECRET_KEY` | — | 32 bytes, base64; the instance key that encrypts secrets the hub stores (the admin-set SMTP password, the forge webhook secret and token, second-factor secrets, the verifiers of agent and runner credentials with `MAITY_SEAL_VERIFIERS=1`, §2.2). Never returned; `{set}` in the answer as `secret_key` |
+| `MAITY_SECRET_KEY_OLD` | — | 32 bytes, base64, environment only; the key a rotation replaces, set only while the operator rotates the instance key (`maity-hub rekey`, hub/context/secrets.md). Needs `MAITY_SECRET_KEY`, the new key, and differs from it and from its key id, or the hub does not start. While it is set, everything sealed or keyed with either key reads as before, the stored SMTP password included, and the hub writes with the new key only. Never returned, never in this answer |
 | `MAITY_SMTP_FROM` | `from` | `{address, name?}`; the envelope sender and `From:`. In the environment `maity@example.org` or `Maity <maity@example.org>` |
 | `MAITY_SMTP_REPLY_TO` | `reply_to` | `null` or an address |
 | `MAITY_MAIL_MAX_PER_HOUR` | `max_per_hour` | notification mail, all humans together; default 500; over it, mail waits for the next hour and is merged into each human's next mail (§18.5). Security mail does not count here |
@@ -31256,7 +31266,9 @@ apart. Positions never depend on `MAITY_SECRET_KEY` being set:
   every notification anyway.
 - Setting, changing or removing `MAITY_SECRET_KEY` changes the
   position key and so invalidates every position; clients recover as
-  below.
+  below. During a rotation (`MAITY_SECRET_KEY_OLD`, §16.2) a position
+  sealed under the old key still opens; it stops opening once the old
+  key is removed.
 
 The holder of a
 position learns nothing from it — no project, no number — and a

@@ -89,6 +89,7 @@ on:
       - "hub/tests/test_project_limit.py"
       - "hub/tests/test_public_pages_engine.py"
       - "hub/tests/test_public_pages_lock.py"
+      - "hub/tests/test_rekey.py"
       - "hub/tests/test_runner_revoke.py"
       - "hub/tests/test_second_factor_daily.py"
       - "hub/tests/test_settings_race.py"

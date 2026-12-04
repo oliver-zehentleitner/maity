@@ -429,10 +429,11 @@ def check_at_startup(conn: Connection, env: MailEnvironment, secret_key: bytes |
 
 def _unseal(key: bytes | None, sealed: bytes | None) -> str | None:
     """The password, or None when there is none, no key, or the key cannot open it (the
-    key was changed or lost): such a password counts as not set (§16.2)."""
+    key was changed or lost): such a password counts as not set (§16.2). During a rotation
+    the previous key opens it too."""
     if key is None or sealed is None:
         return None
     try:
-        return secretbox.open_sealed(key, PASSWORD_SECRET, sealed).decode()
+        return secretbox.open_either(key, PASSWORD_SECRET, sealed).decode()
     except (secretbox.SealedError, UnicodeError):
         return None

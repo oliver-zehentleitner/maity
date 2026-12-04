@@ -48,13 +48,17 @@ def configure(secret_key: bytes | None) -> None:
     _secret_key[0] = secret_key
 
 
-def _key(conn: Connection, purpose: str = PURPOSE) -> bytes | None:
+def _base(conn: Connection) -> bytes | None:
+    """The instance key, else the stored pepper; None while neither exists."""
     base = _secret_key[0]
     if base is None:
         base = secretbox.stored_fallback(conn, addresses.LOCK_PEPPER)
-        if base is None:
-            return None
-    return secretbox.derive(base, purpose)
+    return base
+
+
+def _key(conn: Connection, purpose: str = PURPOSE) -> bytes | None:
+    base = _base(conn)
+    return None if base is None else secretbox.derive(base, purpose)
 
 
 def fingerprint(conn: Connection, source: str) -> str | None:
@@ -62,6 +66,17 @@ def fingerprint(conn: Connection, source: str) -> str | None:
     key = _key(conn)
     if key is None:
         return None
+    return hmac.new(key, source.encode(), hashlib.sha256).hexdigest()
+
+
+def _old_fingerprint(source: str) -> str | None:
+    """The fingerprint under the previous instance key while a rotation runs, else None:
+    a source known before the rotation stays known, and its next sign-in rewrites it under
+    the new key (hub/context/secrets.md)."""
+    old = secretbox.previous()
+    if old is None or _secret_key[0] is None or old == _secret_key[0]:
+        return None
+    key = secretbox.derive(old, PURPOSE)
     return hmac.new(key, source.encode(), hashlib.sha256).hexdigest()
 
 
@@ -78,33 +93,48 @@ def address_key(conn: Connection, normalized_address: str) -> str:
 
 def remember(conn: Connection, human_id: str, source: str | None) -> None:
     """A sign-in of `human_id` completed from `source`. Every fingerprint past its 30 days
-    goes now, for every human at once."""
+    goes now, for every human at once. During a rotation the source's old-key row, if any,
+    goes too: the row is written under the new key."""
     now = clock.now()
     forget_old(conn)
+    base = _base(conn) if source else None
     found = fingerprint(conn, source) if source else None
-    if found is None:
+    if base is None or found is None or source is None:
         return
+    key_id = secretbox.key_id(base)
+    old = _old_fingerprint(source)
+    if old is not None:
+        conn.execute(
+            delete(t.known_source).where(
+                t.known_source.c.human_id == human_id, t.known_source.c.fingerprint == old
+            )
+        )
     row = (t.known_source.c.human_id == human_id) & (t.known_source.c.fingerprint == found)
-    if conn.execute(update(t.known_source).where(row).values(last_at=now)).rowcount:
+    values = {"last_at": now, "key_id": key_id}
+    if conn.execute(update(t.known_source).where(row).values(**values)).rowcount:
         return
     try:
         with conn.begin_nested():
             conn.execute(
-                insert(t.known_source).values(human_id=human_id, fingerprint=found, last_at=now)
+                insert(t.known_source).values(human_id=human_id, fingerprint=found, **values)
             )
     except IntegrityError:  # a sign-in of the same human from the same source committed first
-        conn.execute(update(t.known_source).where(row).values(last_at=now))
+        conn.execute(update(t.known_source).where(row).values(**values))
 
 
 def known(conn: Connection, human_id: str, source: str) -> bool:
+    """Whether `source` completed a sign-in of `human_id` in the last 30 days; during a
+    rotation under either key."""
     found = fingerprint(conn, source)
     if found is None:
         return False
+    old = _old_fingerprint(source)
+    prints = [found] if old is None else [found, old]
     return (
         conn.execute(
             select(t.known_source.c.human_id).where(
                 t.known_source.c.human_id == human_id,
-                t.known_source.c.fingerprint == found,
+                t.known_source.c.fingerprint.in_(prints),
                 t.known_source.c.last_at >= clock.now() - KEPT_FOR,
             )
         ).first()
