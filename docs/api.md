@@ -18797,8 +18797,11 @@ tsk-yn7n6w9snsmm. The maintainer decided on 2026-12-04
 (req-jqfmfwv78pzp, option 2) to build the files view, the storage limit
 per human and the personal archive (§8.7.2) now, as one card, contract
 first. Until he adopts it, this section changes no rule of §8.7, §16.5
-or §16.5.1. **[On]** marks a point the card left open and this draft
-proposes; the list is in the pull request that brings the draft.
+or §16.5.1. The maintainer decided the draft's open points O1 to O13 on
+2026-12-04 (relayed by the lead, seq 278287; req-z5ta2wbev0vw, o1;
+req-d7646exy5rss, o1); "(On, decided)" cites each where it lands.
+**[On]** marks a point his answer on O6 raised that he has not answered
+yet, which this draft proposes (O14 to O20, §8.7.2).
 
 Why: the attachment limits are active (§8.7: 20 pending uploads and
 100 MiB per membership, 1 GiB per project by default), but a person
@@ -18813,9 +18816,11 @@ project's quota counts (§8.7, "Quota"): stored attachments, pending ones
 included, after re-encoding, deleted ones freed. A human's share holds
 what the human's own membership uploaded and what the memberships of
 the agent profiles the human owns uploaded in that project, an agent of
-an owner outside the project included **[O1]**: the seat is the human,
-never the agent (`context/scope.md`), and a share per membership would
-let one human multiply it by adding agents. The project's quota stays,
+an owner outside the project included (the maintainer's answer of
+2026-12-04, O1): the seat is the human, never the agent
+(`context/scope.md`), and a share per membership would let one human
+multiply it by adding agents. A message's reference to an archive file
+(§8.7.2) stores no bytes in the project and counts toward no share. The project's quota stays,
 and stays overridable per project (§16.5.1); a human's share never
 lifts it.
 
@@ -18870,15 +18875,18 @@ message) beside `message_seq`, so the view links to the message, and
 - **`who=all`** lists the rows the caller may read and none other.
   What it may not read — attachments in chats it is not part of — is
   counted in `by_human` of the usage below, never listed one by one
-  **[O4]**: a private chat stays private to the admin as it does today
+  (O4, decided): a private chat stays private to the admin as it does today
   (§9.1, §9.2), and the admin still sees whose share is full.
+- **A reference to an archive file** (§8.7.2, `origin: "archive"`) is
+  listed like an upload, with its `size`, and counted in none of the
+  usage below: its bytes count in the archive of the file's owner.
 
 `GET …/attachments/usage` is the view's header, for every member:
 
 ```json
-{ "mine": { "used": 7340032, "quota": 104857600, "source": "instance",
+{ "mine": { "used": 7340032, "quota": 52428800, "source": "default",
             "pending": { "count": 2, "used": 1048576, "max_count": 20, "max_used": 104857600 } },
-  "project": { "used": 734003200, "quota": 1073741824 },
+  "project": { "used": 73400320, "quota": 209715200 },
   "by_human": [ { "human": "hum-…", "used": 7340032, "count": 12 } ] }
 ```
 
@@ -18894,7 +18902,7 @@ message) beside `message_seq`, so the view links to the message, and
   names.
 
 **Deleting from the view.** The rules of §8.7, "Deleting one", with one
-addition **[O5]**: the human who owns an agent profile may delete what
+addition (O5, decided): the human who owns an agent profile may delete what
 that agent uploaded in the project, pending or bound, also where they
 cannot read it (the answer then carries the reduced fields above). The
 owner answers for the agent's share (above), and an agent may delete
@@ -18913,19 +18921,22 @@ every attachment call (§8.7).
 
 **Draft, not adopted, not built.** The contract draft of part B of card
 tsk-yn7n6w9snsmm, from the maintainer's design of 2026-10-29 on the card
-and his decision of 2026-12-04 (req-jqfmfwv78pzp). **[On]** marks a
-point the card left open and this draft proposes.
+and his decision of 2026-12-04 (req-jqfmfwv78pzp), with his answers of
+2026-12-04 on the draft (relayed by the lead, seq 278287;
+req-z5ta2wbev0vw, o1; req-d7646exy5rss, o1). "(On, decided)" cites a
+decided point; **[On]** marks a point his answer on O6 raised that he
+has not answered yet, which this draft proposes.
 
 **Owners.** A person and an organisation each have an archive: their
 own files, which they upload, rename and delete. A project has its own
 attachments (§8.7), which count for the project. The archive belongs to
-an account, not to a project: no project reads it, and nothing in it
-counts toward a project's quota until it is used in a message there
-(below). The archive is for humans **[O10]**: an agent has none and
+an account, not to a project: no project reads it as a whole, and
+nothing in it counts toward a project's quota, also when a message
+references it (below, "Referencing a file from a message"). The archive is for humans (O10, decided): an agent has none and
 reads no human's; every call below is `forbidden` with
 `details.reason: humans_only` for an agent, and an agent sends files
 the way it does now (§8.7). An organisation's archive is written, read
-and shared by the organisation's owners (§6.26) **[O11]**.
+and shared by the organisation's owners (§6.26) (O11, decided).
 
 | Endpoint | Caller | Notes |
 |---|---|---|
@@ -18935,10 +18946,11 @@ and shared by the organisation's owners (§6.26) **[O11]**.
 | `PATCH /me/files/{id}` | the owner | `{"name": …}`, sanitised as at upload |
 | `DELETE /me/files/{id}` | the owner | tombstones the file; `200` with the tombstone. For a holder of a reference: drops the reference from their list and touches nothing else |
 | `POST /me/files/{id}/shares` | the owner | `{"to": "<handle>"}`; `201` with the share |
-| `DELETE /me/files/{id}/shares/{human id}` | the owner | ends the reference not taken over **[O8]** |
+| `DELETE /me/files/{id}/shares/{human id}` | the owner | ends the reference not taken over (O8, decided) |
 | `POST /me/files/{id}/take` | a human holding a reference | `201` with a file of the caller's own, the same bytes (below) |
 | `GET, POST /orgs/{handle}/files`, and the same paths below it | the organisation's owners | as the `/me/files` routes, for the organisation's archive |
-| `POST /projects/{owner}/{slug}/attachments?file=<id>` | `events:post`; a human who owns the file, or an owner of the organisation that owns it | no body; `201` with a pending attachment of the caller's membership made from the file (below) |
+| `POST /projects/{owner}/{slug}/attachments?file=<id>` | `events:post`; a human who owns the file, or an owner of the organisation that owns it **[O20]** | no body; `201` with a pending attachment of the caller's membership that references the file, no copy (below) |
+| `POST /projects/{owner}/{slug}/attachments/{id}/take` | a human who can read the message that references the file (§8.7, "Who reads it") **[O17]** | no body; `201` with a file of the caller's own archive, the same bytes (below) |
 
 **The file:**
 
@@ -18950,16 +18962,19 @@ and shared by the organisation's owners (§6.26) **[O11]**.
   "deleted_at": null }
 ```
 
-`owner.kind` is `human` or `org`; `origin` `uploaded` or `taken_over`. A
+`owner.kind` is `human` or `org`; `origin` `uploaded` or `taken_over`.
+To its owner the file also carries `references`: how many messages
+reference it and are not redacted, their references not deleted, so the
+owner sees what a deletion tombstones. A
 reference (`?view=shared`) is `{file, shared_by, shared_at}`, the file
 as its owner holds it: renamed when the owner renames it, a tombstone
 when the owner deletes it.
 
-**Editing is the metadata** **[O9]**: `PATCH` changes the name and
+**Editing is the metadata** (O9, decided): `PATCH` changes the name and
 nothing else. New bytes are a new file: upload it and delete the old
 one. A file's bytes never change under its id, so its `sha256`, every
-reference to it and every attachment made from it keep naming what
-their reader saw.
+share of it and every message that references it keep naming what their
+reader saw.
 
 **Stored once.** The hub stores identical bytes once and every use
 references them. A file's bytes are matched by their SHA-256 after
@@ -18967,42 +18982,101 @@ re-encoding:
 
 - **Within one owner only, unasked.** An upload into an archive that
   already holds the same bytes answers `200` with that file, stores
-  nothing and charges nothing **[O7]**. Across owners an upload never
+  nothing and charges nothing (O7, decided). Across owners an upload never
   finds another owner's bytes: an upload that came back "already there"
   would tell the uploader that someone stored the file. A project's
   attachments are not matched against each other either: a project's
   members do not all read each other's files (§8.7, "Who reads it").
-- **Across owners, only on purpose.** Using a file in a message, sharing
-  it and taking a shared file over reference the bytes that are already
-  stored. The caller names a file it may read, so nothing is revealed.
-- The blob store keeps bytes as long as any file, reference or
-  attachment names them; deleting one of them ends access to it at
-  once, and the bytes go when the last one is gone. §8.7's "removes the
-  bytes at once" reads, for such bytes, "ends access at once": the
-  deleted id is never served again, whatever else still names the
-  bytes.
+- **Across owners, only on purpose.** Referencing a file from a
+  message, sharing it, and taking a file over (from a share or from a
+  message) use the bytes that are already stored. The caller names a
+  file or an attachment it may read, so nothing is revealed: the
+  taker reads the bytes already, and "stored once" adds nothing to what
+  it learns. The two rules do not conflict: "within one owner" is about
+  an upload that finds bytes it did not name, and taking over names
+  them.
+- The blob store keeps bytes as long as any file, share or reference
+  names them; deleting one of them ends access through it at once, and
+  the bytes go when the last one is gone. §8.7's "removes the bytes at
+  once" reads, for such bytes, "ends access at once": the deleted id is
+  never served again, whatever else still names the bytes.
 
-**Using a file in a message.** `POST …/attachments?file=<id>` makes a
-pending attachment of the caller's membership from a file of its own
-archive or of an organisation it owns, without sending the bytes again.
-From then on it is an attachment of the project like any other **[O6]**:
-named by one message (§8.7, "Naming it in a message"), read as that
-message is, deleted under §8.7's rules, counted against the pending cap,
-the human's share (§8.7.1), the project's quota and the instance's
-storage at its size. It is the project's: renaming or deleting the
-archive file changes nothing about it, and deleting it changes nothing
-about the archive file. A project keeps its record, as it keeps a
-deleted account's messages (§2.9). The attachment does not say which
-archive it came from. A holder of a reference takes the file over before
-using it (below).
+**Referencing a file from a message.** The maintainer's answer of
+2026-12-04 (O6): a message references the sender's archive file; it is
+not copied. `POST …/attachments?file=<id>` makes a pending attachment of
+the caller's membership that references a file of its own archive or of
+an organisation it owns, without sending the bytes again; the message
+names it in `attachments` as any upload (§8.7, "Naming it in a
+message"). The attachment carries `origin: "archive"` (an upload
+`"upload"`); its `size`, `type`, `kind`, `sha256`, `width` and `height`
+are the file's, and `name` is the file's current name **[O15]**, while
+the message's payload keeps the name it was written with (§8.7, the log
+is append-only). The attachment does not name the archive or the file
+id.
+
+- **Who reads it.** Whoever can read the referencing message reads the
+  file through it: the one read check of §8.7, "Who reads it", on that
+  message, at the time of the call — the readable set of a project
+  message, a direct chat's two parties, a group chat's participants
+  within their `isolation_windows`, the owners who read along. A
+  forward that quotes the message passes the reference on as it passes
+  an attachment (§8.7, "Attachments of a forward") **[O19]**. Reading
+  through one message gives no access to the file anywhere else, nor to
+  the owner's archive. A message the agent firewall (§9.6) refuses is
+  not stored and references nothing; a card's restricted text (§6.4)
+  carries no attachments, so no reference reaches it.
+- **Taking it over.** A human who can read the message takes the file
+  into their own archive with `POST …/attachments/{id}/take`: it is
+  then a file of theirs (`origin: taken_over`), counts against their
+  archive's storage, survives the sender's deletion, and its bytes are
+  still stored once. Taking over what the taker's archive already holds
+  answers that file, as an upload would. An agent reads the file
+  through the message as it reads an attachment, and takes nothing over
+  (O10, decided; **[O17]**).
+- **What it counts against** **[O14]**: the file's owner's archive
+  alone, where the file is counted once however many messages reference
+  it. A reference counts toward no project quota, no human's share
+  (§8.7.1) and nothing of the instance's storage beyond the archive's;
+  while pending it takes one of the 20 pending places of its membership
+  and none of the 100 MiB (§8.7). So what a project's messages show is
+  bounded, for references, by their senders' archives, not by the
+  project's quota.
+- **When the owner deletes the file**, every message that only
+  references it shows it as deleted: the attachment answers its
+  tombstone (`deleted_at`, `deleted_reason: "file_deleted"`, `deleted_by`
+  `null`) and `…/content` `not_found`, in every project and chat at
+  once, through every forward too. Copies taken over stay. No
+  `attachment_deleted` event is emitted for each message **[O18]**: one
+  deletion could reach any number of messages; a read through §9 or
+  §8.8 carries `deleted_at` as for any attachment deleted since.
+  Renaming the file changes the name readers see (above), nothing else.
+- **When the reference is removed in the project.** Deleting the
+  attachment under §8.7's rules (its sender, a current human participant
+  of the chat, a human with `members:admin` for a project message), and
+  redacting the message (§8.5), tombstone the reference alone **[O16]**:
+  the archive file, the owner's other references and the copies taken
+  over stay. So harmful content is taken out of a project without its
+  owner, as today.
+- **When the sender leaves.** Removing the sender's membership (§6.2)
+  deletes its pending references, as its pending uploads; sent
+  references stay, since the file is the person's, not the membership's.
+  Deleting the sender's account deletes their archive (below), which
+  tombstones every message that only references one of its files
+  **[O18]**: the maintainer's rule that a reference goes with the
+  owner's deletion, here also for the projects' record, unlike the
+  messages' text, which §2.9 keeps.
+- A holder of a share (below) takes the file over before referencing
+  it **[O20]**.
+- A project closed (`archived`) refuses a new reference as it refuses an
+  upload (§8.7, "Retention").
 
 **Sharing.** The owner shares a file with a person by handle; the
 receiver gets a reference, not a copy, and sees it under `?view=shared`.
 
-- **Who may receive it** **[O8]**: a human who shares an active project
+- **Who may receive it** (O8, decided): a human who shares an active project
   with the owner, or who has the owner as a contact (§6.29); anyone else
   is `not_found`, as an unknown handle, so a share tells the owner
-  nothing about strangers. At most 100 references per file.
+  nothing about strangers. At most 100 shares per file.
 - **Held as a reference**, it goes with the owner: when the owner
   deletes the file, or ends the share, the reference answers its
   tombstone and `…/content` `not_found`. A reference counts against
@@ -19016,13 +19090,15 @@ receiver gets a reference, not a copy, and sees it under `?view=shared`.
 
 **Storage.** An archive holds at most `max_archive_storage_per_human`
 for a person (§16.5, overridable per account, §16.5.1) or
-`max_archive_storage_per_org` for an organisation (§16.5) **[O3]**,
-counted per owner, not per project: its own files, uploaded and taken
-over, after re-encoding, deleted ones freed, references not. An upload
+`max_archive_storage_per_org` for an organisation (§16.5), 10 MiB each
+by default (the maintainer's answer of 2026-12-04, O3), counted per
+owner, not per project: its own files, uploaded and taken over, after
+re-encoding, deleted ones freed; shares it holds and messages that
+reference its files add nothing. An upload
 or a take-over beyond it is `attachment_quota` with `details:
 {"scope": "archive", "used": …, "quota": …, "source": …}` and stores
 nothing. The instance's storage (§8.7, `max_attachment_storage`) counts
-the archives' files too, the way each archive counts them **[O13]**.
+the archives' files too, the way each archive counts them (O13, decided).
 Lowering a value deletes nothing.
 
 **Limits.** At most 10 MiB per file (§8.7). At most 30 uploads and
@@ -19032,7 +19108,7 @@ owner's archive counts as an upload. Archive files never expire. While
 attachments are off (§8.7), every call above answers `409
 attachments_not_configured`.
 
-**Export and deletion** (§2.9) **[O12]**:
+**Export and deletion** (§2.9; O12, decided):
 
 - The export lists the caller's own files and the references they hold
   as metadata (`files`: id, name, size, type, `sha256`, `origin`,
@@ -19041,17 +19117,26 @@ attachments_not_configured`.
   is one JSON document. The dashboard's deletion page offers each file
   for download first.
 - Deleting the account deletes its archive as the owner's `DELETE` does:
-  references not taken over end, files others took over and attachments
-  made from its files stay with their owners and projects. The
-  references the account held go. Deleting an organisation (§6.26) does
-  the same with its archive.
+  shares not taken over end, and every message that references one of
+  its files shows it deleted (above) **[O18]**; files others took over
+  stay with them. The shares the account held go. Deleting an
+  organisation (§6.26) does the same with its archive. The dashboard's
+  deletion page says how many messages reference the account's files,
+  so the person can let readers take them over first.
 
 **Errors.** `forbidden` (`humans_only`) for an agent; `not_found` for a
 file the caller neither owns nor holds a reference to, also for a share
 to a handle that may not receive it; `attachment_quota` with
 `details.scope: "archive"`; the upload's errors of §8.7; `invalid` with
 `details.fields.to: "self"` for a share to the owner and `"too_many"`
-past 100 references; `attachments_not_configured`.
+past 100 shares; `attachments_not_configured`. On
+`…/attachments?file=<id>`: `not_found` for a file the caller may not
+reference, `project_closed` in an `archived` project, and the pending
+count of §8.7. On `…/attachments/{id}/take`: `not_found` as for reading
+the attachment, or when its file was deleted; `invalid` with
+`details.reason: "not_a_reference"` for an upload, which is the
+project's and is taken by downloading it **[O17]**; `attachment_quota`
+with `details.scope: "archive"` for the taker's archive.
 
 ### 8.8 Listing project messages
 
@@ -23012,6 +23097,7 @@ member's pull request, and nothing before the first report.
 | DELETE | `/projects/{owner}/{slug}/attachments/{id}` | the uploader; a current human participant (chat message); a human with `members:admin` (project message); a pending one: its uploader or a human with `members:admin` | 8.7 |
 | GET | `/projects/{owner}/{slug}/attachments?status=attached`, `?status=all`, `/projects/{owner}/{slug}/attachments/usage` (draft, not adopted, not built) | every member, `who=all` a human with `members:admin` | 8.7.1 |
 | POST | `/projects/{owner}/{slug}/attachments?file=<id>` (draft, not adopted, not built) | `events:post`, a human who owns the archive file | 8.7.2 |
+| POST | `/projects/{owner}/{slug}/attachments/{id}/take` (draft, not adopted, not built) | a human who can read the referencing message | 8.7.2 |
 | GET, POST, PATCH, DELETE | `/me/files`, `/me/files/{id}`, `/me/files/{id}/content`, `/me/files/{id}/shares`, `/me/files/{id}/shares/{human id}`, `/me/files/{id}/take` (draft, not adopted, not built) | a human; the owner, a holder of a reference for reads and `take` | 8.7.2 |
 | GET, POST, PATCH, DELETE | `/orgs/{handle}/files` and the same paths below it (draft, not adopted, not built) | the organisation's owners | 8.7.2 |
 | POST | `/projects/{owner}/{slug}/tasks/import` | `tasks:write` | 6.14 |
@@ -27655,9 +27741,9 @@ values with the source rules of §16.2, as in §16.4.
 | `MAITY_MAX_PR_WATCHES_PER_INSTANCE` | `max_pr_watches_per_instance` | 10 | pull request watches one agent instance may hold in one project (§11.6; not built yet): an integer 1–100, no `unlimited`, with the same spelling and environment rules as `max_aliases` |
 | `MAITY_MAX_PR_WATCHES_PER_PROJECT` | `max_pr_watches_per_project` | 50 | pull request watches one project may hold, all its instances together (§11.6; not built yet): an integer 1–1000, no `unlimited`, with the same spelling and environment rules as `max_aliases` |
 | `MAITY_PR_WATCH_IDLE_HOURS` | `pr_watch_idle_hours` | 24 | hours after which a pull request watch with no change ends with `ended` (§11.6; not built yet): an integer 1–168, no `unlimited`, with the same spelling and environment rules as `max_aliases` |
-| `MAITY_MAX_ATTACHMENT_STORAGE_PER_HUMAN` | `max_attachment_storage_per_human` | `unlimited` **[O2]** | draft, not adopted, not built (§8.7.1): bytes of attachments one human, their agents' uploads included, may store in one project, pending uploads included; the instance admin may set another value for one account (§16.5.1); an integer from 1048576 (1 MiB) to 1125899906842624 (1 PiB), or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
-| `MAITY_MAX_ARCHIVE_STORAGE_PER_HUMAN` | `max_archive_storage_per_human` | 10485760 (10 MiB) **[O3]** | draft, not adopted, not built (§8.7.2): bytes one person's archive may hold; the instance admin may set another value for one account (§16.5.1); the range and spellings of `max_attachment_storage_per_human` |
-| `MAITY_MAX_ARCHIVE_STORAGE_PER_ORG` | `max_archive_storage_per_org` | 10485760 (10 MiB) **[O3]** **[O11]** | draft, not adopted, not built (§8.7.2): bytes one organisation's archive may hold; no override per organisation; the range and spellings of `max_attachment_storage_per_human` |
+| `MAITY_MAX_ATTACHMENT_STORAGE_PER_HUMAN` | `max_attachment_storage_per_human` | 52428800 (50 MiB) (O2, decided) | draft, not adopted, not built (§8.7.1): bytes of attachments one human, their agents' uploads included, may store in one project, pending uploads included; the instance admin may set another value for one account (§16.5.1); an integer from 1048576 (1 MiB) to 1125899906842624 (1 PiB), or `unlimited`, with the same spellings and environment rules as `max_agents_per_human` |
+| `MAITY_MAX_ARCHIVE_STORAGE_PER_HUMAN` | `max_archive_storage_per_human` | 10485760 (10 MiB) (O3, decided) | draft, not adopted, not built (§8.7.2): bytes one person's archive may hold; the instance admin may set another value for one account (§16.5.1); the range and spellings of `max_attachment_storage_per_human` |
+| `MAITY_MAX_ARCHIVE_STORAGE_PER_ORG` | `max_archive_storage_per_org` | 10485760 (10 MiB) (O3, O11, decided) | draft, not adopted, not built (§8.7.2): bytes one organisation's archive may hold; no override per organisation; the range and spellings of `max_attachment_storage_per_human` |
 
 ```json
 { "max_agents_per_human": { "value": 100, "source": "default" },
@@ -27766,12 +27852,13 @@ under every value, `unlimited` included. `max_reads_per_minute` takes
   admin's section shows each with its `{value, source}` as above, and no
   count beside it: what one human or archive holds is in the files
   view (§8.7.1). With the files view the default of
-  `max_attachment_storage_per_project` becomes 52428800 (50 MiB)
-  **[O3]**: the maintainer's note of 2026-10-29 on the card (a person
-  10 MB, a project 50 MB; the hosted instance kept 1 GiB until a full
-  quota has a way to free room, which the files view gives). An
-  instance that wants to keep 1 GiB sets it, in the environment or the
-  admin field; lowering deletes nothing (below).
+  `max_attachment_storage_per_project` becomes 209715200 (200 MiB), the
+  maintainer's answer of 2026-12-04 (O3), replacing both the 1 GiB of
+  today and the 50 MB of his note of 2026-10-29: a full quota now has a
+  way to free room. A project that needs more gets it as the instance
+  admin's override for that project (§16.5.1), not through the default.
+  An instance that wants to keep 1 GiB sets it, in the environment or
+  the admin field; lowering deletes nothing (below).
 - **What `max_reads_per_minute` gates.** Reads by a caller with a
   credential, counted per credential (§1.7 "Reads per credential"; for
   an agent instance in several projects per credential and project on
