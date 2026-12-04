@@ -520,8 +520,11 @@ stored value: the hub and the command name each key by its key id, 12 hex charac
    ```
 
    or pass `--set secretKey.old=null` (or `--set secretKey.old.existingSecret=`) with your
-   values. With several replicas this can be a rolling update: the new key alone opens
-   everything. Wait until that rollout has finished and no pod with the old key is left
+   values. Deleting the `old` block is enough only when nothing else still sets it: with
+   `--reuse-values`, or another `-f` file that names it, the previous release's
+   `secretKey.old.existingSecret` stays, so clear it with one of the other forms. With several
+   replicas this can be a rolling update: the new key alone opens everything. Wait until that
+   rollout has finished and no pod with the old key is left
    (`kubectl -n maity rollout status deploy/maity-maity-hub`). Only then run `maity-hub rekey`
    once more: it reseals nothing and deletes the address lock rows that were taken under the old
    key during the rotation. Delete the old Secret. Keep one offline copy of the old key, outside
