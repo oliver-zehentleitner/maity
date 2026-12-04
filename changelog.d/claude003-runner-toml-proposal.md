@@ -13,7 +13,9 @@
   `[backend]`, no command that writes the file, and what the runner reports it restricts kept
   (`require_local_approval = true`, `max_agents`, its projects and repositories, each tool's
   modes, default mode, models, efforts, install and update), with the tools it advertises
-  picked. It never has an active key that could allow more than the runner reports:
+  picked. A reported tool's `install` and `update` are written exactly as reported,
+  `install = false` and `update = "never"` too, so a merge over a file with them on does not
+  keep them on; a tool the runner does not report gets neither. It never has an active key that could allow more than the runner reports:
   `pull_requests = true` is an opt-in comment in each grant, and before the runner reports, its
   projects, repositories and each tool's modes and models are comments that suggest the hub's.
   A tool that reports no models gets none, not the `opus` and `sonnet` proposed at pairing. A report without
@@ -27,7 +29,10 @@
   only, or that agy has to be installed first; the runner installs OpenCode and agy too. A
   service proposal with agy gets `install = true` and `update = "daily"` and a comment that agy
   is an unsigned download, needs a CPU with PCLMULQDQ and updates itself; a card keeps agy's install and update as the
-  runner reports them.
+  runner reports them, with that comment where it installs agy, one that it only updates an agy
+  it installed earlier (each update an unsigned download that needs a CPU with PCLMULQDQ, and
+  agy updating itself) for `install = false` with daily
+  updates, and none where it does neither.
 - docs/runners.md: the service way shows the complete proposal and says what goes into it, and
   that a paired runner's card proposes settings to merge.
 

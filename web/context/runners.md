@@ -258,8 +258,9 @@ that the file holds only the keys without a default (108b029e, cli/context/runne
   Rejected: proposing `make *`, which would grant a command the project may not use.
 - **The file's comments stay English and outside the catalog** (rendering.md: the starter
   configuration is no text of the page), so `tools/strings-baseline.json` allows `runners.js`
-  eighteen such literals (seven, then the card's merge header and comments, then its opt-in
-  and suggestion comments, then its `# models: keep yours`). Rejected:
+  nineteen such literals (seven, then the card's merge header and comments, then its opt-in
+  and suggestion comments, then its `# models: keep yours`, then agy's update-only comment).
+  Rejected:
   translating them, which would make the file differ by the viewer's language and leave
   `starter_configs.py` checking only English.
 - **On a paired runner's card: settings to merge, never a replacement** (review A3212, 2026-12-04).
@@ -302,6 +303,17 @@ that the file holds only the keys without a default (108b029e, cli/context/runne
   one without) and updates itself (review A3213's security note). Rejected: keeping the earlier comment
   and words-only login, which told an operator on the documented managed setup to install a
   second binary.
+- **A card writes `install` and `update` exactly as reported, off too** (review A3231 closure,
+  2026-12-04). It wrote only `install = true` and `update = "daily"` and dropped a reported
+  `install = false` or `update = "never"`: merged key by key over a file with them on, a runner
+  reporting false/daily came out true/daily (an unsigned first download it had refused), and
+  true/never came out true/daily. So each tool the runner reports gets both keys as reported;
+  one it does not report gets neither, left to the file as other unreported fields are. agy's
+  comment follows the pair: install = true has the full caveat; install = false with daily
+  updates says the runner only updates an agy it installed earlier (keeper.py skips a missing
+  one) and keeps all three caveats, since an update downloads like an install behind the same
+  PCLMULQDQ gate (installers.py, review A3213) and agy still updates itself; false/never has none. Rejected:
+  writing only the keys that enable, which a merge cannot tell from "keep yours".
 - **At pairing, a way's proposal is drawn when the way is first shown**, so the terminal starts
   from what was ticked on the service way, as on the card (review A3213).
 - **On the card, the page's own origin is the hub's URL**, since the dashboard is served by its

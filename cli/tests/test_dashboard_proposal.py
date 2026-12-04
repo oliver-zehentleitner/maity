@@ -77,6 +77,8 @@ def test_a_cards_settings_keep_what_the_runner_restricts(cases: dict[str, Any]) 
     assert cfg.harnesses["claude-code"].modes == ("supervised",)
     assert cfg.harnesses["claude-code"].install and cfg.harnesses["claude-code"].update == "daily"
     codex = cfg.harnesses["codex"]
+    # Reported true/never stays never over the base's update = "daily" (review A3213).
+    assert codex.install and codex.update == "never"
     assert codex.modes == ("supervised", "interactive") and codex.default_mode == "interactive"
     assert codex.efforts == ("low", "high")
     # The base file's own [backend] and state_dir stay: the card's settings name neither.
@@ -194,6 +196,52 @@ def test_a_card_keeps_a_reported_agy_install(cases: dict[str, Any]) -> None:
         assert cfg.harnesses["antigravity"].update == "daily", name
         assert not cfg.harnesses["claude-code"].install, name
         assert cfg.harnesses["claude-code"].update == "never", name
+
+
+POLICIES = {
+    "false-daily": (False, "daily"),
+    "true-never": (True, "never"),
+    "false-never": (False, "never"),
+    "true-daily": (True, "daily"),
+}
+FULL_AGY_NOTE = "# installs agy: an unsigned download, needs a CPU with PCLMULQDQ, updates itself"
+UPDATE_AGY_NOTE = (
+    "# updates an agy the runner installed earlier, never installs a missing one: each update"
+    " is an unsigned download, needs a CPU with PCLMULQDQ, and agy updates itself"
+)
+
+
+def test_a_card_writes_install_and_update_as_reported(cases: dict[str, Any]) -> None:
+    """Review A3231 closure: a card writes each reported tool's install and update exactly as
+    reported, false and "never" too, so merged over a file with the opposite values the
+    result is the runner's; a tool it does not report gets neither key. agy's comment says
+    what the pair does: the full caveat when it installs, an update-only one, or none."""
+    for policy, (install, update) in POLICIES.items():
+        for way in ("", "-service"):
+            name = f"card-policy-{policy}{way}"
+            settings = tomllib.loads(cases[name]["config"])
+            for tool in ("codex", "antigravity"):
+                assert settings["harness"][tool]["install"] is install, name
+                assert settings["harness"][tool]["update"] == update, name
+            assert "install" not in settings["harness"]["claude-code"], name
+            assert "update" not in settings["harness"]["claude-code"], name
+            # Over a destination with the other value of each key.
+            base = tomllib.loads(cases["complete-service"]["config"])
+            for tool in ("claude-code", "codex", "antigravity"):
+                base["harness"][tool]["install"] = not install
+                base["harness"][tool]["update"] = "never" if update == "daily" else "daily"
+            cfg = config.parse(merged(base, settings), Path(f"{name}.toml"))
+            assert config.unsupported(cfg) == [], name
+            for tool in ("codex", "antigravity"):
+                assert cfg.harnesses[tool].install is install, (name, tool)
+                assert cfg.harnesses[tool].update == update, (name, tool)
+            # Claude Code, unreported, keeps the destination's.
+            assert cfg.harnesses["claude-code"].install is (not install), name
+            text = cases[name]["config"]
+            assert (FULL_AGY_NOTE in text) is install, name
+            assert (UPDATE_AGY_NOTE in text) is (not install and update == "daily"), name
+            if not install and update == "never":
+                assert "unsigned" not in text and "PCLMULQDQ" not in text, name
 
 
 def test_the_terminal_proposal_installs_nothing(cases: dict[str, Any]) -> None:

@@ -98,8 +98,21 @@ const REPORTED = {
     tools: [{ id: "antigravity", install: true, update: "daily" }],
   },
 };
+// Review A3231 closure: a runner that reports install = false or update = "never" keeps them on
+// its card, for agy and Codex alike, so a merge over a file with other values takes the
+// runner's; Claude Code, which these report nothing for, gets neither key.
+const POLICIES = { "false-daily": [false, "daily"], "true-never": [true, "never"], "false-never": [false, "never"], "true-daily": [true, "daily"] };
+for (const [policy, [install, update]] of Object.entries(POLICIES)) {
+  REPORTED["card-policy-" + policy] = {
+    backend: "local", max_agents: 2, running: 0, targets: [],
+    harnesses: ["claude-code", "codex", "antigravity"].map((id) => ({ id, modes: ["supervised"], default_mode: "supervised", models: [], efforts: [] })),
+    projects: ["maintainer/maity"], repositories: ["github.com/oliver-zehentleitner/maity"], require_local_approval: false,
+    tools: ["codex", "antigravity"].map((id) => ({ id, install, update })),
+  };
+}
 // The tools ticked on each card: Claude Code and Codex unless named here.
 const PICKED = { "card-agy": ["claude-code", "antigravity"] };
+Object.keys(POLICIES).forEach((policy) => { PICKED["card-policy-" + policy] = ["claude-code", "codex", "antigravity"]; });
 for (const [name, caps] of Object.entries(REPORTED)) {
   // The models as the card takes them (runners.js proposalOn): each advertised tool's list,
   // an empty one too.

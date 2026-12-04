@@ -271,8 +271,14 @@ window.Maity = window.Maity || {};
         efforts: ["codex", "antigravity"].includes(t.id) ? strings(t.efforts, (e) => /^[a-z]{1,16}$/.test(e)).slice(0, 16) : [] };
     });
     const tools = {};
+    // Each value as reported, false and "never" too (review A3231 closure): a card that left those
+    // out, merged over a file with install = true or update = "daily", kept them on. A value the
+    // runner does not report (or that is no value config.py takes) is null: left to the file.
     (Array.isArray(caps.tools) ? caps.tools : []).forEach((t) => {
-      if (t && INSTALLERS.includes(t.id)) tools[t.id] = { install: t.install === true, update: t.update === "daily" ? "daily" : "never" };
+      if (t && INSTALLERS.includes(t.id)) {
+        tools[t.id] = { install: typeof t.install === "boolean" ? t.install : null,
+          update: ["daily", "never"].includes(t.update) ? t.update : null };
+      }
     });
     return {
       projects: strings(caps.projects, Boolean),
@@ -292,8 +298,8 @@ window.Maity = window.Maity || {};
   // file, not the file (web/context/runners.md): the page cannot see the rest of it, such as
   // [backend] and its layout, so it names neither [hub] nor [backend], and it keeps what the
   // runner reports it restricts: require_local_approval, max_agents, the projects and
-  // repositories it allows, each tool's modes, models and efforts and whether the runner installs
-  // it. It never has an active key that could allow more than the runner reported: pull_requests,
+  // repositories it allows, each tool's modes, models and efforts and its install and update as
+  // reported, off too. It never has an active key that could allow more than the runner reported: pull_requests,
   // which it does not report, and lists, modes or models it has not reported are comments.
   function starterConfig(hubUrl, projects, way, choice) {
     const service = way === "service";
@@ -322,12 +328,29 @@ window.Maity = window.Maity || {};
     };
     const offer = (id) => (kept && kept.harnesses[id]) || null;
     const modesOf = (id) => (offer(id) && offer(id).modes.length ? offer(id).modes : MODE_NAMES);
-    // Where the runner installs a tool: on the service way at pairing; on a card as it reports.
+    // Where the runner installs a tool: on the service way at pairing; on a card both keys exactly
+    // as it reports them, install = false and update = "never" too, since a merge over a file
+    // that has them on keeps them on otherwise. A tool it does not report has neither key.
+    const installOf = (id) => {
+      if (!INSTALLERS.includes(id)) return { install: null, update: null };
+      if (!kept) return service ? { install: true, update: "daily" } : { install: null, update: null };
+      return kept.tools[id] || { install: null, update: null };
+    };
     const installs = (id) => {
-      if (!INSTALLERS.includes(id)) return [];
-      if (!kept) return service ? ["install = true", "update = \"daily\""] : [];
-      const t = kept.tools[id];
-      return t ? [...(t.install ? ["install = true"] : []), ...(t.update === "daily" ? ["update = \"daily\""] : [])] : [];
+      const t = installOf(id);
+      return [...(t.install === null ? [] : ["install = " + t.install]), ...(t.update === null ? [] : ["update = " + q(t.update)])];
+    };
+    // docs/runners.md: agy's download is checked against the vendor's own SHA-512 (no
+    // signature), its install is refused on a CPU without PCLMULQDQ, and it updates itself.
+    // With install = false the runner never installs a missing agy (keeper.py), but its daily
+    // update of one it installed earlier downloads the same way, behind the same CPU gate
+    // (installers.py latest); with neither, nothing to say.
+    const agyNote = (id) => {
+      if (id !== "antigravity") return [];
+      const t = installOf(id);
+      if (t.install === true) return ["# installs agy: an unsigned download, needs a CPU with PCLMULQDQ, updates itself (docs/runners.md, Antigravity (agy))"];
+      if (t.update === "daily") return ["# updates an agy the runner installed earlier, never installs a missing one: each update is an unsigned download, needs a CPU with PCLMULQDQ, and agy updates itself (docs/runners.md, Antigravity (agy))"];
+      return [];
     };
     // On a card a tool the runner reports no modes for keeps the file's: interactive may be
     // more than it allows (without modes it starts supervised only), so that is a comment.
@@ -337,9 +360,7 @@ window.Maity = window.Maity || {};
     const harness = (id) => [
       "[harness." + id + "]",
       ...installs(id),
-      // docs/runners.md: agy's download is checked against the vendor's own SHA-512 (no
-      // signature), its install is refused on a CPU without PCLMULQDQ, and it updates itself.
-      ...(id === "antigravity" && installs(id).length ? ["# installs agy: an unsigned download, needs a CPU with PCLMULQDQ, updates itself (docs/runners.md, Antigravity (agy))"] : []),
+      ...agyNote(id),
       modesLine(id),
       // Only with the modes it reports: beside the file's own modes it might name one they lack.
       ...(!unknownModes(id) && offer(id) && modesOf(id).includes(offer(id).default_mode) && offer(id).default_mode !== modesOf(id)[0]

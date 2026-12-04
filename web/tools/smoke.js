@@ -4209,10 +4209,10 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && merged.includes("\nrequire_local_approval = true\n") && merged.includes("\nmax_agents = 2\n")
       && merged.includes('projects = ["me/shop"]\n# the hub attaches it to these too, which this file does not allow yet: "me/new"\n')
       && merged.includes('repositories = ["github.com/me/*"]\n# these projects\' repositories, which this file does not allow yet: "github.com/other/new"\n')
-      && merged.includes('[harness.codex]\ninstall = true\nmodes = ["supervised"]\nefforts = ["low", "high"]\n')
+      && merged.includes('[harness.codex]\ninstall = true\nupdate = "never"\nmodes = ["supervised"]\nefforts = ["low", "high"]\n')
       && merged.includes('[repositories."github.com/me/shop"]\n# pull_requests = true   # opt in: lets agents open pull requests for this repository\n')
       && !/^pull_requests/m.test(merged) && !merged.includes('[repositories."github.com/other/new"]')
-      && !/^\[(hub|backend)/m.test(merged) && !/^(url|state_dir|kind|layout|workspaces) =/m.test(merged) && !merged.includes("update = "),
+      && !/^\[(hub|backend)/m.test(merged) && !/^(url|state_dir|kind|layout|workspaces) =/m.test(merged) && !merged.includes('update = "daily"'),
       "runners: a paired runner's proposal keeps local approval, max_agents, its lists, modes, efforts and installs, and names no [hub] or [backend] " + JSON.stringify(merged));
     // A runner that reports a managed agy keeps its install and update on the card (review
     // A3231); one that reports agy but no install for it gets no install key, nor a CPU comment.
@@ -4223,6 +4223,22 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(agyManaged.includes('[harness.antigravity]\ninstall = true\nupdate = "daily"\n# installs agy: an unsigned download, needs a CPU with PCLMULQDQ')
       && !/\[harness\.antigravity\][^[]*(install|update) = /.test(agyOwn) && !agyOwn.includes("PCLMULQDQ"),
       "runners: a card keeps a reported managed agy and writes no install for an agy it does not report managed " + JSON.stringify([agyManaged, agyOwn]));
+    // Review A3231 closure: install = false and update = "never" are written as reported too, for
+    // agy and any other tool, since a merge over a file with them on would keep them on; agy's
+    // comment says what the pair does: installs, only updates one installed earlier, or nothing.
+    const policyCard = (install, update) => win.Maity.runnerStarterConfig("https://h.example", [], "service", { harnesses: ["codex", "antigravity"],
+      existing: existingOf({ projects: [], repositories: [], harnesses: ["codex", "antigravity"].map((id) => ({ id, modes: ["supervised"], default_mode: "supervised", efforts: [], models: [] })),
+        tools: [{ id: "codex", install, update }, { id: "antigravity", install, update }] }) });
+    const fullNote = "# installs agy: an unsigned download, needs a CPU with PCLMULQDQ, updates itself";
+    const updateNote = "# updates an agy the runner installed earlier, never installs a missing one: each update is an unsigned download, needs a CPU with PCLMULQDQ, and agy updates itself";
+    const policies = [[false, "daily", updateNote], [true, "never", fullNote], [false, "never", null], [true, "daily", fullNote]].map(([install, update, note]) => {
+      const card = policyCard(install, update);
+      const keys = "install = " + install + "\nupdate = \"" + update + "\"\n";
+      return { card, ok: card.includes("[harness.codex]\n" + keys + "modes") && card.includes("[harness.antigravity]\n" + keys + (note ? note + " (docs/runners.md" : "modes"))
+        && (note === fullNote) === card.includes(fullNote) && (note === updateNote) === card.includes(updateNote) && (note !== null || !card.includes("unsigned")) };
+    });
+    expect(policies.every((p) => p.ok),
+      "runners: a card writes install and update exactly as reported, off too, with agy's comment per pair " + JSON.stringify(policies.map((p) => p.card)));
     // Nothing reported yet: no active key that could allow more than its file (review A3212):
     // the lists, modes and pull requests are comments, the hub's attachments suggestions.
     const unknown = win.Maity.runnerStarterConfig("https://h.example", [{ full_name: "me/shop", repository: { url: "https://github.com/me/shop" } }], "terminal",
