@@ -24,7 +24,7 @@ from maity_hub.mail import address as addresses
 from maity_hub.mail import settings as mail_settings
 from maity_hub.notifications import positions
 from maity_hub.routes.registration import lock_address
-from tests import concurrency, flow
+from tests import concurrency, factory, flow
 from tests.conftest import ClientFactory
 from tests.test_runners import call, paired
 from tests.test_sealed_verifiers import RUNNER_ROUTE, Holder, _me
@@ -403,6 +403,74 @@ def test_keys_that_share_a_key_id_refuse_before_anything_is_read_or_written(
     assert rekey.lines(report, dry_run=False)[-1].startswith(
         "refused: the two keys have the same key id"
     )
+
+
+def _factors(engine: Engine, keys: list[bytes]) -> list[str]:
+    """One enrolled factor per key, each human's secret sealed with it; the human ids in key
+    order, the order the pages walk."""
+    ids = []
+    for n, key in enumerate(keys):
+        human_id = factory.human(engine, f"paged-{n}")
+        with engine.begin() as conn:
+            conn.execute(
+                insert(t.second_factor).values(
+                    human_id=human_id,
+                    secret=secretbox.seal(key, second_factor.SECRET_FIELD, TOTP),
+                    enrolled_at=clock.now(),
+                )
+            )
+        ids.append(human_id)
+    return sorted(ids)
+
+
+def _largest_page(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Record how many rows each judging of a page got, the run's peak of rows in hand."""
+    seen: list[int] = []
+    judge = rekey._judge
+
+    def counting(kind: Any, rows: Any, new: bytes, old: bytes | None) -> Any:
+        rows = list(rows)
+        seen.append(len(rows))
+        return judge(kind, rows, new, old)
+
+    monkeypatch.setattr(rekey, "_judge", counting)
+    return seen
+
+
+def test_a_run_over_more_rows_than_a_page_reseals_them_all_one_page_at_a_time(
+    migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rekey, "PAGE", 2)
+    _factors(migrated, [OLD] * 5)
+    seen = _largest_page(monkeypatch)
+    report = rekey.run(migrated, NEW, OLD)
+    assert not report.refused and report.left == 0
+    assert report.sealed["second-factor secrets"].done == 5
+    assert seen and max(seen) <= 2  # never more than a page in hand
+    assert all(_opens_with(migrated, NEW)["second-factor secrets"])
+    before = _snapshot(migrated)
+    again = rekey.run(migrated, NEW, OLD)
+    assert again.sealed["second-factor secrets"].done == 0
+    assert _snapshot(migrated) == before
+
+
+def test_a_value_no_key_opens_on_a_later_page_refuses_with_nothing_written(
+    migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check before the first write still covers every page: a bad value on the last one
+    stops the run before the first page is resealed."""
+    monkeypatch.setattr(rekey, "PAGE", 2)
+    ids = _factors(migrated, [OLD] * 5)
+    with migrated.begin() as conn:  # the last human in key order: the third page
+        conn.execute(
+            t.second_factor.update()
+            .where(t.second_factor.c.human_id == ids[-1])
+            .values(secret=secretbox.seal(WRONG, second_factor.SECRET_FIELD, TOTP))
+        )
+    before = _snapshot(migrated)
+    report = rekey.run(migrated, NEW, OLD)
+    assert report.refused and report.sealed["second-factor secrets"].neither == 1
+    assert _snapshot(migrated) == before
 
 
 def test_a_value_changed_between_the_scan_and_the_reseal_is_left_as_it_is(
