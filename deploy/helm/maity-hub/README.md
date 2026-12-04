@@ -505,10 +505,29 @@ stored value: the hub and the command name each key by its key id, 12 hex charac
    code gets the answer of any wrong code, and Security shows that human no code that works.
    A line `recovery codes on a removed key: N human(s)` counts codes an earlier rotation
    already ended; keeping the old key does nothing for them.
-5. **Remove the old key.** Drop `secretKey.old` from the values and `helm upgrade` again. Then
-   run `maity-hub rekey` once more: it reseals nothing and deletes the address lock rows that
-   were taken under the old key during the rotation. Delete the old Secret and every copy of the
-   old key.
+5. **Remove the old key.** Go on only once `rekey` ran to the end without an error and the
+   checks of step 4 pass; a last line `left with old key 0` alone is not enough. Take
+   `secretKey.old` out of the values and `helm upgrade` again, keeping `secretKey.existingSecret`
+   on the new key. Any of these works: delete the `old` block from your values file, empty its
+   `existingSecret`:
+
+   ```yaml
+   secretKey:
+     existingSecret: maity-secret-key-new
+     old:
+       existingSecret: ""
+   ```
+
+   or pass `--set secretKey.old=null` (or `--set secretKey.old.existingSecret=`) with your
+   values. With several replicas this can be a rolling update: the new key alone opens
+   everything. Wait until that rollout has finished and no pod with the old key is left
+   (`kubectl -n maity rollout status deploy/maity-maity-hub`). Only then run `maity-hub rekey`
+   once more: it reseals nothing and deletes the address lock rows that were taken under the old
+   key during the rotation. Delete the old Secret. Keep one offline copy of the old key, outside
+   the cluster, as long as you keep a backup that may hold values sealed with it: every backup
+   taken before this last `rekey`, including those taken during a partial or interrupted
+   `rekey`. Restoring one needs the old key set next to the new one, and `rekey` again. Delete
+   that copy with the last such backup.
 
 What the rotation does not carry over: a notification position a client kept from before step 5
 answers `invalid`, and the client starts again without it. A known source that did not sign

@@ -160,6 +160,23 @@ out_old="$(render -f "$minimal" --set secretKey.existingSecret=s --set secretKey
 [ "$(grep -c 'name: MAITY_SECRET_KEY_OLD' <<<"$out_old")" = 2 ] && [ "$(grep -c '^ *name: o$' <<<"$out_old")" = 2 ] \
     && ok "the old key reaches the hub and the migrate Job, once each, from its own Secret" \
     || bad "the old key is not in both the hub and the migrate Job"
+# The end of a rotation (README, "Rotating the instance key", step 5): the old key goes, whichever way
+# the operator removes it; the new key stays in both. `old=null` removes the whole object.
+for gone in "secretKey.old=null" "secretKey.old.existingSecret="; do
+    if out_gone="$(render -f "$minimal" --set secretKey.existingSecret=s --set "$gone" 2>&1)"; then
+        if grep -q "MAITY_SECRET_KEY_OLD" <<<"$out_gone"; then
+            bad "$gone: the old key still rendered"
+        elif [ "$(grep -c 'name: MAITY_SECRET_KEY$' <<<"$out_gone")" = 2 ]; then
+            ok "$gone: renders without the old key, the new key in the hub and the migrate Job"
+        else
+            bad "$gone: the new key is not in both the hub and the migrate Job"
+        fi
+    else
+        bad "$gone: the render fails: $out_gone"
+    fi
+done
+render -f "$minimal" --set secretKey.old=null >/dev/null 2>&1 && ok "secretKey.old=null without a key renders" \
+    || bad "secretKey.old=null without a key breaks the template"
 out_seal="$(render -f "$minimal" --set secretKey.existingSecret=s --set secretKey.sealVerifiers=true)"
 [ "$(grep -c 'name: MAITY_SEAL_VERIFIERS' <<<"$out_seal")" = 2 ] && ok "sealVerifiers reaches the hub and the migrate Job, once each" \
     || bad "sealVerifiers is not in both the hub and the migrate Job"
