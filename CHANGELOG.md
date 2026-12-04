@@ -11,6 +11,203 @@ Keep a Changelog records what changed. Why it changed is in [`context/`](context
 
 Unreleased changes are collected in `changelog.d/` (one file per pull request) and folded in at release.
 
+## [0.1.3] - 2026-12-04
+
+### Added
+
+- hub: the instance key (`MAITY_SECRET_KEY`) can now be rotated. Set the new key as
+  `MAITY_SECRET_KEY` and the old one as `MAITY_SECRET_KEY_OLD` (chart:
+  `secretKey.old.existingSecret`), roll out, and run `maity-hub rekey` in a hub pod until it
+  prints `left with old key 0`; then remove the old key, roll out, and run `rekey` once more.
+  While both keys are set the hub reads what either key sealed and writes with the new one.
+  `rekey` reseals the credential verifiers, second-factor secrets, forge tokens, webhook secrets
+  and a stored SMTP password, is safe to stop and run again, and `--dry-run` only counts. If a
+  value opens with neither key, it refuses and writes nothing. Recovery codes cannot be
+  resealed: `rekey` counts the humans who have such codes, and those humans must make new
+  ones before the old key is removed. Known sources from before the rotation that did not sign
+  in during it count as new afterwards. With several replicas, run the rotation's upgrade with
+  one replica (deploy/helm/maity-hub/README.md, "Rotating the instance key"). The migration
+  `20261202130000_key_ids` adds a nullable `key_id` column to `recovery_code` and
+  `known_source`.
+- cli: the runner installs and updates OpenCode like Claude Code and Codex
+  (`install = true`, `update = "daily"` under `[harness.opencode]`): OpenCode 2
+  from the npm registry, the exact `@opencode/cli-<target>` package checked
+  against the SHA-512 integrity the registry states for it, beside the version
+  in use, with rollback, in `maity-runner tools` and in the tools the runner
+  reports. Any major other than 2 is refused. A managed OpenCode does not
+  update itself. agy is still installed by hand.
+- cli: `maity gh pr list [--limit N] [--json]` lists the open pull requests of the clone's pinned
+  repository for a placed agent, a line each as `<number> <head commit> <true|false> <head
+  branch>` (`true`: the head is on a fork), or the same four fields as a JSON array. It needs the
+  same grant as `pr view` (`pull_requests = true`), no lead record and no role. Every entry gh
+  answers is checked, the head branch by git's rules for a branch name (as `git check-ref-format
+  --branch`) with printable characters only, and an answer of another shape lists nothing; with
+  more open than `--limit` (200 by default, at most 1000) it lists nothing and exits 1. The start
+  prompt of every placed agent with pull requests (Claude Code, opencode, agy; Codex gets none),
+  `docs/runners.md`, `docs/agents.md` and the CLI README name it; the CLI README gets a
+  `maity gh` section with every command's shape (tsk-m7vpf3b3zfss).
+- tools: `tools/overlap.sh --prs-file <file>` runs the overlap check where
+  gh does not run, as in a runner's placed session: the file is what
+  `maity gh pr list` printed, checked line by line as gh's answer is, and
+  for the same list the output is the same as through gh. Save it right
+  before the run: a pull request opened since is not in it and not
+  checked. The file is copied once into a private temporary file, removed
+  on exit, and only that copy is parsed; a read error of the file or of
+  the copy, a file that is not a regular file, or a NUL byte stops the
+  check (exit 2). No working variable is taken from the caller's
+  environment. An empty file
+  stops it too, since `maity gh pr list` prints nothing when it fails as
+  well as when none is open; the message names both. Without gh and without
+  the file, or when gh is refused, the check names that route
+  (tsk-9gky71wychvj).
+
+### Changed
+
+- web: a project's inbox says at the top of its list how many open personal requests about no
+  project wait on All projects, with a link there (tsk-v8z45qae5627).
+- web: in a group chat, the line naming one's own agents that wait for one's yes (agent firewall,
+  §9.6) is a warning, no longer a small muted hint; on a phone, which hides the In it: line, a
+  warning of its own names the waiting agents and whose yes each waits for (tsk-v8z45qae5627).
+- hub: the events an owner who holds no membership in the project writes on the line's owner
+  routes and the cross-owner consent request they file, in the chat and its verdicts, on
+  placements, by a runner's direct attach and its detach (`runner_attached`,
+  `runner_detached`), by a bridge's end and by the agent profile's delete now name them
+  through one builder, which carries the call's session and credential as a member's actor
+  does; those routes no longer leave them out. Not every such event goes through it yet: a
+  message in a cross-project chat and an invitation's accept still build the human who is no
+  member directly and are out of scope here. A browser call carries neither today, so no
+  stored event reads differently.
+- hub: `render.py` keeps the page documents only; the visitor's language choice moved to
+  `visitor_language.py`, the Markdown renderer to `markdown.py`, and the frame's model, its
+  inputs and the landing page's sections to `frame.py` (`frame.frame_inputs` replaces
+  `render.frame_inputs`); no page answers differently.
+- web: the browser tab always shows Maity's own icon, on every view and in
+  every project; a project's logo stays in the header, the switcher and on
+  All projects, never in the tab (tsk-zm9q07tmsrc5).
+- hub: every page the hub draws itself (the landing page, the legal pages,
+  the sign-in link and join pages, a stored public page in its frame, both
+  maintenance pages, the join host's live and dead link pages) links
+  Maity's icon, served as `/assets/landing/brand/favicon.svg`, on the join
+  host too; a stored public page's bytes are unchanged (tsk-zm9q07tmsrc5).
+- hub: `maity-hub migrate` no longer stops on a project alias that holds a
+  reserved word that is a third segment only (`outsiders`,
+  `claim-requests`, `board`, …), and the start's log no longer names one.
+  Such an alias stays, leads to its project in the API and the dashboard,
+  and the word stays reserved for every new slug; the hand delete of an
+  `outsiders` or `claim-requests` alias from the 0.1.0 upgrade is not
+  needed again. An alias that holds a word owning the second segment,
+  today `agents` (`/<owner>/agents` names nothing, `/<owner>/agents/<handle>`
+  is an agent's page), still stops migrate; the refusal now says that an
+  alias cannot be renamed and is deleted by hand with the hub stopped
+  (docs/api.md §16.11, §6.25).
+- cli: `maity-runner check` warns when opencode shares a `single`-layout
+  runner with other tools the runner manages, since its agents could replace
+  their binaries, and names opencode's missing sandbox also before the runner
+  has installed it.
+- cli: the test that every head branch `maity gh pr list` keeps passes
+  `tools/overlap.sh`'s row check now saves what `pr list` prints and runs
+  `tools/overlap.sh --prs-file` on it, in the C and a UTF-8 locale, instead
+  of a copy of the script's old row pattern. The skip for a non-ASCII name
+  in Git Bash's C locale on Windows is gone, since #2396 made the script's
+  name check the same in every locale (tsk-mee02aedta3t).
+- hub: version 0.1.3; it still announces CLI 0.1.0 as the current one (`cli_version`).
+- deploy: the Helm chart is version 0.2.10, with `appVersion` 0.1.3.
+- tools: the tests of `tools/overlap.sh` also run the row refusals (a space
+  or an ASCII control byte in a branch name, a row of another shape) in a
+  UTF-8 locale whose collation widens a bracket range, such as
+  `de_DE.UTF-8`, where one is installed. They cover a backslash in a branch
+  name (the row is read as listed, never as an escape or a continued line),
+  a fork's row that shares a branch name beyond ASCII with the branch
+  (checked, not left out as its own), and a `NOT_IN_NAME` in the caller's
+  environment (ignored). `overlap.sh` itself is unchanged
+  (tsk-jg7kdgds28q2).
+- hub: `POST /auth/register` counts its anonymous request limits through the same
+  `single_use.RequestLimits` as the sign-in link and the password reset, with the same numbers.
+  Its pair rule is now theirs: a request the 15-minute pair limit refuses also counts toward the
+  pair's 10 a day, a little stricter than before. The limiters are renamed
+  (`routes.registration.BY_*` to `routes.registration.by_source`, `.pair_quarter`, …), so the
+  registration counts in flight start again once at the deploy.
+- hub: callers import the human lock, `digest` and the recipient's limits from
+  `auth/single_use.py`; `auth/email_links.py` no longer re-exports them.
+
+### Fixed
+
+- web: the agent firewall's request to let one's agents chat (§9.6) no longer reads as the
+  not-listening digest in the inbox (tsk-v8z45qae5627): it has no "Your agents" link, and its
+  Meanwhile line says the agents wait for the answer; the digest now needs class `info`.
+- hub: the remaining wake-skip tests with a 1-second deadline wait 3 s,
+  as the ones fixed before did, and no longer fail or pass without their
+  final read when a loaded runner makes the first read late. The tests
+  of a failing final read and of a reader gone in it prove that the read
+  ran after the wait's first pause, and run without timed passes, which
+  could read an event in full between its commit and its skip and leave
+  no final read to test. The racing-event test counts the final read
+  itself, not only the check before it, and requires its event to race
+  inside the held wait, before or during that read; its seed skip
+  commits before the loop goes on, so it keeps its timed passes
+  (tsk-3rx20zxajqg7).
+- hub: the wake-skip tests no longer fail on a loaded runner. A wait's
+  deadline counts from before its first read, so the tests whose answer
+  comes at the deadline wait 3 s instead of 1 s, and the deadline still
+  ends them; the failing final read test starts its event and its
+  shutdown only once the wait's first pass has passed its deadline and
+  shutdown check and pauses, not as soon as the first read returned
+  (tsk-hb2gjcxa25x3).
+- hub: the Keep the Why deadline test no longer fails on a loaded runner.
+  Its export reads are held on an event until the test's teardown, and
+  the test asserts that none of them had returned when the answer came
+  and that each wait for an export was given at most what was left of
+  the one family deadline, read on the hub's own clock. The whole request
+  is bounded only at `FAMILY_DEADLINE` plus 10 s, not at 1.5 s, since the
+  deadline covers the configs and exports but not the request's
+  authentication, database work and JSON (tsk-b5fwfaanaxzn).
+- deploy: the chart renders with `secretKey.old` set to null (`--set secretKey.old=null`), as the
+  end of a key rotation may leave it, instead of failing on a nil pointer; README step 5 of
+  "Rotating the instance key" names the forms that remove the old key.
+- hub: a held `GET /me/notifications?wait` on PostgreSQL looks once right after its hold is in
+  place, so a read mark or an event that commits between its opening answer and its hold is
+  answered at once instead of at the 20-second safety re-check or the deadline.
+- tools: `tools/overlap.sh` reads a pull request row whose branch name goes
+  beyond ASCII (`日本/ブランチ`) the same way in every locale. Under Git for
+  Windows' bash in the C locale, the `[:space:]`/`[:cntrl:]` class refused
+  such a row and stopped the check with exit 2. The branch name is now
+  tested only for the ASCII space and control bytes, each named. A name with
+  a Unicode space or a C1 control now passes in a UTF-8 locale as well. The
+  row's number and commit are matched against the ASCII digits and hex
+  letters listed one by one instead of the ranges `[0-9]` and `[0-9a-f]`,
+  which in a German or US English UTF-8 locale took an Arabic-Indic digit or
+  accented letters; such a line now stops the check as an unexpected line
+  (tsk-enwdjj893ebj).
+- tools: `tools/overlap.sh` fetches and verifies every listed pull
+  request's head before it leaves one out as the branch's own. A row
+  whose listed head was the branch's commit, from another pull request
+  that has moved on since, was left out unchecked and could end in 0
+  while its live head conflicted; it now stops with exit 2 like any head
+  origin no longer serves (tsk-9gky71wychvj).
+- tools: `tools/overlap.sh --prs-file <file>` opens the file once, without
+  blocking, checks that what it opened is a regular file, and copies that
+  same open file (`tools/lib/read_once.py`, so the saved-list path now needs
+  `python3`). The path was checked and then opened a second time, so a file
+  replaced by a pipe in between made the check block instead of stopping
+  with exit 2 (tsk-0z240rf1ay77).
+- docs: the context entry on the overlap check counted three bytes of
+  `日本/ブランチ` in 0x80 to 0x9f; there are eight (tsk-jg7kdgds28q2).
+- web: when the tab counts arrive and the project's tabs are drawn again, the fade at the edges
+  of the tab row is right at once, not only after the next scroll (tsk-ekdpjcqmh18z).
+
+### Security
+
+- cli: the runner's tool downloads follow redirects only over https (the npm
+  registry's only within the registry), are capped in size, and Codex's is
+  taken only from a release stated as published and with a stated size. A
+  package archive is read once, in stream mode, and refused past 4096 members,
+  past its cap on the members' declared sizes, or once its decompressed bytes,
+  headers included, pass that cap plus 64 MiB; a damaged or truncated archive,
+  or one whose chained headers exhaust Python's recursion limit,
+  is refused as a failed install, and a Claude Code manifest's size is
+  refused unless it is a whole number. A download URL or redirect with a user,
+  a password, an empty host or a port other than 443 is refused.
+
 ## [0.1.2] - 2026-12-03
 
 ### Changed
