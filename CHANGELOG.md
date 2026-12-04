@@ -29,6 +29,32 @@ Unreleased changes are collected in `changelog.d/` (one file per pull request) a
   one replica (deploy/helm/maity-hub/README.md, "Rotating the instance key"). The migration
   `20261202130000_key_ids` adds a nullable `key_id` column to `recovery_code` and
   `known_source`.
+- hub: a key rotation warns the humans whose recovery codes it ends. Every start with
+  `MAITY_SECRET_KEY_OLD` set, and every `maity-hub rekey` run that is not a dry run, tells
+  each enrolled human with unused codes under the old key who was not told yet, once per
+  human and rotation, and again about every 90 days while they still hold such codes (the
+  warning's record expires with the account records): `second_factor_changed` with
+  `change: recovery_codes_expiring` and
+  `rotation` (the old key's id), a security notification with its mail at once. The mail says
+  why and where to make new codes. `GET /auth/second-factor` adds `recovery_codes_expiring`,
+  and `recovery_codes_left` counts only codes that work, so after the rotation a human whose
+  codes were all under the old key reads 0. `rekey` names the humans with codes on the old
+  key apart from those whose codes an earlier rotation already ended, and a dry run says how
+  many it would warn.
+- web: Security warns while recovery codes stop working with a key rotation, and says so
+  when an enrolled human has no code that works; the banner on every page warns too, in
+  ten languages, until new codes are made. Neither asks while the instance has the second
+  factor off.
+- cli: the runner installs and updates Antigravity (agy) like Claude Code,
+  Codex and OpenCode (`install = true`, `update = "daily"` under
+  `[harness.antigravity]`), checked the way Google's own installer checks it:
+  the manifest for this platform from the vendor's pinned host, the payload
+  only from Google's bucket path for the agy CLI (every redirect held to
+  that path, every download capped at 512 MiB), its SHA-512 the manifest's,
+  and of a tarball only the regular file `antigravity`; beside the version in
+  use, with rollback, in `maity-runner tools` and in the tools the runner
+  reports. Google signs nothing for agy. agy still updates itself in the
+  background; the runner has no switch for that.
 - cli: the runner installs and updates OpenCode like Claude Code and Codex
   (`install = true`, `update = "daily"` under `[harness.opencode]`): OpenCode 2
   from the npm registry, the exact `@opencode/cli-<target>` package checked
@@ -63,6 +89,8 @@ Unreleased changes are collected in `changelog.d/` (one file per pull request) a
 
 ### Changed
 
+- hub: recovery codes from before the hub stored their key id are labelled with the old
+  key when a rotation starts, so they are told apart from live ones once it ends.
 - web: a project's inbox says at the top of its list how many open personal requests about no
   project wait on All projects, with a link there (tsk-v8z45qae5627).
 - web: in a group chat, the line naming one's own agents that wait for one's yes (agent firewall,
@@ -81,6 +109,12 @@ Unreleased changes are collected in `changelog.d/` (one file per pull request) a
   `visitor_language.py`, the Markdown renderer to `markdown.py`, and the frame's model, its
   inputs and the landing page's sections to `frame.py` (`frame.frame_inputs` replaces
   `render.frame_inputs`); no page answers differently.
+- cli: `maity-runner check` reports an error on a Linux x86-64 whose CPU lacks
+  PCLMULQDQ, which agy needs, and the runner's agy install refuses such a CPU
+  before fetching anything; `check` also warns when a managed tool's binary
+  answers a version other than the one the runner installed. A tool whose
+  install directory cannot be made now ends as `failed` instead of staying
+  `installing`.
 - web: the browser tab always shows Maity's own icon, on every view and in
   every project; a project's logo stays in the header, the switcher and on
   All projects, never in the tab (tsk-zm9q07tmsrc5).
@@ -197,6 +231,15 @@ Unreleased changes are collected in `changelog.d/` (one file per pull request) a
 
 ### Security
 
+- runner: the managed OpenCode install also requires the package's npm provenance before
+  the download: an in-toto Statement v1 of SLSA v1 provenance for exactly
+  `@opencode/cli-<target>@<version>` with the tarball's SHA-512, built by
+  `.github/workflows/release.yml` of `github.com/anomalyco/opencode`, read from an
+  attestations answer of at most 1 MiB. A version without it, naming another source, or
+  whose answer cannot be read, is refused with a `provenance: …` message, as
+  `installer_failed`; an attestations answer that is not JSON at all (a portal's page) is
+  reported as `network`, as for the metadata. Presence and content only: no signature,
+  certificate or transparency-log entry is verified yet. The SHA-512 check stays.
 - cli: the runner's tool downloads follow redirects only over https (the npm
   registry's only within the registry), are capped in size, and Codex's is
   taken only from a release stated as published and with a stated size. A
