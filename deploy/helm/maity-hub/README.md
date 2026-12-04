@@ -499,8 +499,10 @@ stored value: the hub and the command name each key by its key id, 12 hex charac
    any wrong code.
 5. **Remove the old key.** Drop `secretKey.old` from the values and `helm upgrade` again. Then
    run `maity-hub rekey` once more: it reseals nothing and deletes the address lock rows that
-   were taken under the old key during the rotation. Delete the old Secret and every copy of the
-   old key.
+   were taken under the old key during the rotation. Then delete the old Secret. Keep one
+   offline copy of the old key, outside the cluster, as long as you keep a dump sealed with it
+   (every dump taken before the rotation): a restore of such a dump needs it as
+   `MAITY_SECRET_KEY`. Delete that copy with the last such dump.
 
 What the rotation does not carry over: a notification position a client kept from before step 5
 answers `invalid`, and the client starts again without it. A known source that did not sign
