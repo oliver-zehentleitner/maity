@@ -21,6 +21,7 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import urllib.error
@@ -58,12 +59,18 @@ def _allowed(url: str, hosts: frozenset[str] | None) -> bool:
     )
 
 
+# A caller's own policy for a URL, applied to the first one and to every redirect before it is
+# followed; it raises InstallError for a URL it refuses.
+URLCheck = Callable[[str], object]
+
+
 class _Redirects(urllib.request.HTTPRedirectHandler):
     """Follows a redirect only to https, and only to `hosts` when the caller names them:
-    urllib's own handler would follow an https answer down to http or to any host."""
+    urllib's own handler would follow an https answer down to http or to any host. With
+    `check`, the redirect must pass that too (agy's payload path)."""
 
-    def __init__(self, hosts: frozenset[str] | None) -> None:
-        self.hosts = hosts
+    def __init__(self, hosts: frozenset[str] | None, check: URLCheck | None = None) -> None:
+        self.hosts, self.check = hosts, check
 
     def redirect_request(
         self, req: urllib.request.Request, fp: Any, code: int, msg: str, headers: Any,
@@ -71,20 +78,27 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
     ) -> urllib.request.Request | None:  # fmt: skip
         if not _allowed(newurl, self.hosts):
             raise tools.InstallError("installer_failed", f"redirect refused: {newurl}")
+        if self.check is not None:
+            try:
+                self.check(newurl)
+            except tools.InstallError as error:
+                raise tools.InstallError("installer_failed", f"redirect refused: {error}") from None
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _open(url: str, hosts: frozenset[str] | None = None) -> Any:
+def _open(url: str, hosts: frozenset[str] | None = None, check: URLCheck | None = None) -> Any:
     """`url` over https, every redirect https as well; with `hosts`, the URL and every
-    redirect on one of them."""
+    redirect on one of them; with `check`, the URL and every redirect passing it."""
     if not url.startswith("https://"):
         raise tools.InstallError("installer_failed", f"not https: {url}")
     if not _allowed(url, hosts):
         raise tools.InstallError("installer_failed", f"not an expected host: {url}")
+    if check is not None:
+        check(url)
     request = urllib.request.Request(  # noqa: S310 (https only, checked above)
         url, headers={"User-Agent": "maity-runner"}
     )
-    opener = urllib.request.build_opener(_Redirects(hosts))
+    opener = urllib.request.build_opener(_Redirects(hosts, check))
     try:
         return opener.open(request, timeout=_TIMEOUT)
     except urllib.error.HTTPError as error:
@@ -193,16 +207,20 @@ def _members(
 def download(
     url: str, into: Path, digest_hex: str, size: int | None = None, *,
     algorithm: str = "sha256", limit: int = _DOWNLOAD_LIMIT,
-    hosts: frozenset[str] | None = None,
+    hosts: frozenset[str] | None = None, check: URLCheck | None = None,
 ) -> None:  # fmt: skip
     """Stream `url` to `into` and refuse it unless its `algorithm` digest is `digest_hex`
     (and its size `size`, when the vendor states one). Never more than `limit` bytes, or
-    `size` when that is smaller. A refused file is removed."""
+    `size` when that is smaller. With `check`, the URL and every redirect must pass it. A
+    refused file is removed."""
     digest = hashlib.new(algorithm)
     written = 0
     cap = min(_size(size), limit) if size is not None else limit
     try:
-        with _open(url, hosts) as response, open(into, "wb") as out:
+        # The two-argument call unless a check is given: the other installers' path unchanged.
+        with (
+            _open(url, hosts) if check is None else _open(url, hosts, check)
+        ) as response, open(into, "wb") as out:  # fmt: skip
             while chunk := response.read(_CHUNK):
                 written += len(chunk)
                 if written > cap:
@@ -520,6 +538,8 @@ def _json_object(data: bytes, what: str) -> dict[str, Any]:
         found = json.loads(data)
     except ValueError as error:
         raise tools.InstallError("network", f"{what} is not JSON") from error
+    except RecursionError as error:  # nesting deeper than Python's recursion limit
+        raise tools.InstallError("installer_failed", f"{what} is nested too deep") from error
     if not isinstance(found, dict):
         raise tools.InstallError("installer_failed", f"{what} is not an object")
     return found
@@ -619,11 +639,182 @@ class OpenCode:
         """The version in the tool's answer: its first word of the form 1.2.3 (a leading `v`
         dropped), wherever it stands, so "2.4.4", "v2.4.4" and "opencode 2.4.4" all
         answer 2.4.4; None when it names none."""
-        out = _answer(binary, "--version")
-        for word in (out or "").split():
-            if _VERSION.fullmatch(word.removeprefix("v")):
-                return word.removeprefix("v")
+        return _version_in(_answer(binary, "--version"))
+
+
+def _version_in(out: str | None) -> str | None:
+    """The first word of `out` of the form 1.2.3, a leading `v` dropped; None when none is."""
+    for word in (out or "").split():
+        if _VERSION.fullmatch(word.removeprefix("v")):
+            return word.removeprefix("v")
+    return None
+
+
+# --- Antigravity (agy) ------------------------------------------------------------------
+#
+# As Google's own installer checks it, the owner's decision (req-d0y0e1cgkk90; context:
+# cli/context/runner.md, the agy installer). That installer
+# (https://antigravity.google/cli/install.sh) reads `<base>/manifests/<platform>.json` from
+# one fixed host, takes its `version`, `url` and `sha512`, refuses a manifest without `url` or
+# `sha512`, downloads `url`, refuses it unless its SHA-512 is the manifest's, and takes the
+# member `antigravity` of a .tar.gz (else the download is the binary itself) as `agy`.
+# Verified here: the same, with the manifest only from that host and the payload only from
+# Google's bucket path the live manifest names, https on every hop; the manifest must name the
+# version asked for, a plain X.Y.Z; caps on the manifest, the download and the binary; of a
+# tarball only the regular file `antigravity`. Not verified: who made the binary. Google signs
+# nothing; the SHA-512 comes from the same vendor's servers as the binary, so it shows the
+# download is the one the manifest names, not that the manifest is Google's beyond HTTPS.
+# The manifest names only the newest version: an older one cannot be installed again (the
+# kept version stays for a rollback). The installer's own last step, `agy install` (shell
+# setup), is not run: the runner keeps its tools in its own directory.
+
+AGY_MANIFEST_HOST = "antigravity-cli-auto-updater-974169037036.us-central1.run.app"
+AGY_MANIFESTS = f"https://{AGY_MANIFEST_HOST}/manifests"
+AGY_PAYLOAD_HOST = "storage.googleapis.com"
+AGY_PAYLOAD_PREFIX = "/antigravity-public/antigravity-cli/"
+AGY_MEMBER = "antigravity"
+_AGY_MANIFEST_LIMIT = 64 << 10  # three short strings in the live manifest
+_AGY_DOWNLOAD_LIMIT = 512 << 20  # the manifest states no size
+_AGY_BINARY_LIMIT = 1 << 30
+# The vendor's installer looks for these to tell a musl Linux (besides `ldd /bin/ls`).
+_MUSL_LOADERS = ("/lib/libc.musl-x86_64.so.1", "/lib/libc.musl-aarch64.so.1")
+AGY_CPU = (
+    "agy needs a CPU with the PCLMULQDQ instruction (flag `pclmulqdq` in /proc/cpuinfo), which "
+    "this one lacks; agy fails on it"
+)
+
+
+def _linux_cpu_flags() -> set[str] | None:
+    """The `flags` of /proc/cpuinfo, None when it cannot be read or names none."""
+    try:
+        info = Path("/proc/cpuinfo").read_text(encoding="ascii", errors="replace")
+    except OSError:
         return None
+    flags = [
+        set(line.split(":", 1)[-1].split()) for line in info.splitlines()
+        if line.startswith("flags")
+    ]  # fmt: skip
+    return set.intersection(*flags) if flags else None
+
+
+def pclmul() -> bool | None:
+    """Whether this CPU has PCLMULQDQ, which agy needs (it failed on a host without it): read
+    on a Linux x86-64 only, from /proc/cpuinfo; None there when it cannot be read, and None on
+    any other system or architecture, where nothing is read."""
+    if platform.system() != "Linux" or platform.machine().lower() not in ("x86_64", "amd64"):
+        return None
+    flags = _linux_cpu_flags()
+    return None if flags is None else "pclmulqdq" in flags
+
+
+def agy_cpu_refusal() -> str | None:
+    """AGY_CPU where this CPU is known to lack PCLMULQDQ; None where it has it or is unknown."""
+    return AGY_CPU if pclmul() is False else None
+
+
+# A plain X.Y.Z, each part at most 9 digits: the version names a directory (tools.take).
+_AGY_VERSION = re.compile(r"[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}", re.ASCII)
+
+
+def _agy_version(version: str) -> bool:
+    return _AGY_VERSION.fullmatch(version) is not None
+
+
+def _agy_cpu_gate() -> None:
+    """InstallError where this CPU is known to lack PCLMULQDQ: agy would not run here."""
+    refusal = agy_cpu_refusal()
+    if refusal is not None:
+        raise tools.InstallError("installer_failed", refusal)
+
+
+def _agy_fetch(url: str) -> bytes:
+    """The default fetch for agy: only its manifest host, redirects included, capped small."""
+    return fetch(url, _AGY_MANIFEST_LIMIT, hosts=frozenset({AGY_MANIFEST_HOST}))
+
+
+def _agy_payload(url: object) -> str:
+    """The manifest's `url`, refused unless it is https to Google's bucket under the agy CLI's
+    prefix, on the default port, with no user, query, fragment, escape or dot segment. The raw
+    string is checked first: printable ASCII with no space, and no `?`, `#`, `%` or `\\` at
+    all, so an empty query or fragment, or a character urlsplit strips, is refused too."""
+    if not isinstance(url, str) or not url:
+        raise tools.InstallError("installer_failed", "the agy manifest names no url")
+    if not re.fullmatch(r"[!-~]+", url) or any(c in url for c in "?#%\\"):
+        raise tools.InstallError("installer_failed", f"agy payload url not plain: {url!r}")
+    parts = urllib.parse.urlsplit(url)
+    segments = parts.path.split("/")[1:]
+    if (
+        not _allowed(url, frozenset({AGY_PAYLOAD_HOST}))
+        or not parts.path.startswith(AGY_PAYLOAD_PREFIX)
+        or any(s in ("", ".", "..") for s in segments)
+    ):  # fmt: skip
+        raise tools.InstallError("installer_failed", f"agy payload not on its bucket: {url!r}")
+    return url
+
+
+class Antigravity:
+    def __init__(self, get: Callable[[str], bytes] = _agy_fetch) -> None:
+        self.get = get
+
+    def platform(self) -> str:
+        """The vendor installer's platform name: `linux_<arch>`, then `_musl` on a musl
+        Linux, or `darwin_<arch>`, `<arch>` `amd64` or `arm64`. Android (the installer's
+        Termux build) and any other system are refused, as the runner runs on neither."""
+        system = platform.system()
+        if system not in ("Linux", "Darwin") or hasattr(sys, "getandroidapilevel"):
+            raise tools.InstallError("installer_failed", f"unsupported system {system}")
+        arch = "amd64" if _arch() == "x64" else "arm64"
+        if system == "Darwin":
+            return f"darwin_{arch}"
+        musl = _musl() or any(Path(p).exists() for p in _MUSL_LOADERS)
+        return f"linux_{arch}" + ("_musl" if musl else "")
+
+    def manifest(self) -> tuple[str, str, str]:
+        """The manifest's `version`, payload `url` and `sha512` for this platform, each
+        checked; refused when one is missing, as the vendor's installer refuses it."""
+        data = _json_object(self.get(f"{AGY_MANIFESTS}/{self.platform()}.json"), "agy manifest")
+        version, sha512 = data.get("version"), data.get("sha512")
+        if not isinstance(version, str) or not _agy_version(version):
+            raise tools.InstallError("installer_failed", f"agy manifest version {version!r}")
+        if not isinstance(sha512, str) or not re.fullmatch(r"[0-9a-f]{128}", sha512):
+            raise tools.InstallError("installer_failed", "the agy manifest names no SHA-512")
+        return version, _agy_payload(data.get("url")), sha512
+
+    def latest(self) -> str:
+        _agy_cpu_gate()  # tools.take asks this first: no fetch on a CPU agy fails on
+        return self.manifest()[0]
+
+    def install(self, version: str, into: Path) -> Path:
+        if not _agy_version(version):
+            raise tools.InstallError("installer_failed", f"not a version: {version!r}")
+        _agy_cpu_gate()  # also for a call that did not ask `latest` first
+        named, url, sha512 = self.manifest()
+        if named != version:  # the manifest names only the newest
+            raise tools.InstallError("installer_failed", f"the agy manifest names {named}")
+        found = into / "bin" / "agy"
+        # Every transfer under the download cap, and every hop, redirects included, on the
+        # payload path (_agy_payload), not only on its host, which serves other buckets too.
+        fetched: dict[str, Any] = {
+            "algorithm": "sha512", "hosts": frozenset({AGY_PAYLOAD_HOST}), "check": _agy_payload,
+        }  # fmt: skip
+        if not urllib.parse.urlsplit(url).path.endswith(".tar.gz"):  # the binary itself
+            found.parent.mkdir()
+            limit = min(_AGY_DOWNLOAD_LIMIT, _AGY_BINARY_LIMIT)  # a transfer and the binary
+            download(url, found, sha512, limit=limit, **fetched)
+            found.chmod(0o755)
+            return found
+        archive = into / "agy.tar.gz"
+        download(url, archive, sha512, limit=_AGY_DOWNLOAD_LIMIT, **fetched)
+        try:
+            _untar_one(archive, AGY_MEMBER, found, _AGY_BINARY_LIMIT)
+        finally:
+            archive.unlink(missing_ok=True)
+        found.chmod(0o755)
+        return found
+
+    def version_of(self, binary: Path) -> str | None:
+        """The first word of the form 1.2.3 in `agy --version`, a leading `v` dropped."""
+        return _version_in(_answer(binary, "--version"))
 
 
 def _untar_one(archive: Path, member: str, into: Path, limit: int) -> None:
@@ -689,5 +880,7 @@ def _untar_one(archive: Path, member: str, into: Path, limit: int) -> None:
         raise tools.InstallError("installer_failed", f"{archive.name}: {error}") from error
 
 
-tools.INSTALLERS.update({"claude-code": ClaudeCode, "codex": Codex, "opencode": OpenCode})
+tools.INSTALLERS.update({
+    "claude-code": ClaudeCode, "codex": Codex, "opencode": OpenCode, "antigravity": Antigravity,
+})  # fmt: skip
 INSTALLERS_REGISTERED = True

@@ -23563,6 +23563,13 @@ nor shows it, and a runner view carries none (below).
     where it cannot start. Where it is `off`, the runner starts agy only
     as far as its configuration allows a harness to run without its
     sandbox (`sandbox_unavailable`, §15.7).
+  - **Login.** The runner can install and update agy (§15.16), but it
+    has no login check for it, so agy never reports `login_needed`: a
+    runner-installed agy is offered as soon as it is installed. The
+    operator signs in once as the agents' OS user; the runner neither
+    signs in nor reads that login (its `check` only looks whether the
+    sign-in file is there). agy updates itself while it runs,
+    which the runner cannot switch off.
 - `opencode` is the OpenCode CLI, `opencode`, running Grok
   (docs/runners.md, "OpenCode (Grok)"). Its confinement is `allowlist`:
   the permission rules the runner writes for each start, in its own

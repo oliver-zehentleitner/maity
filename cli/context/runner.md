@@ -4447,7 +4447,7 @@ The commands still read only the default.
 **Evidence:** inferred
 **Source:** card tsk-2k0jcaxfd0ja, point 15 (on a fresh host gh was installed after the placements started, and `maity gh pr create` said the repository grants no pull requests; the cause inferred, not verified); the lead's decision on the card, 2026-11-23 (look up at each call, keep the checks, a test); `cli/src/maity/ghpr.py` (`find_gh`), `cli/src/maity/runner/adapters.py` (`pull_requests_record`)
 **Revisit when:** the runner hands sessions a forge credential of their own (tsk-anek9pkb5r82), or `maity gh` runs inside a harness's sandbox
-**See:** runner.md#placed-agents-open-their-pull-requests-through-maity-gh-pinned-to-the-clones-repository — 9f43804d-cfdc-4496-b07b-b01e65fc6410 — as of 2026-11-23
+**See:** runner.md#placed-agents-open-and-read-their-pull-requests-through-maity-gh-pinned-to-the-clones-repository — 9f43804d-cfdc-4496-b07b-b01e65fc6410 — as of 2026-11-23
 
 The runner's `pull_requests` record names the repository and the runner's
 own `PATH` (its absolute entries), no longer the gh it found at the start,
@@ -5268,20 +5268,20 @@ configured `agent_path` is the one `check` reported.
 - Taking the leading part of a malformed version token as the version:
   `2.1.295+` would pass the gate as `2.1.295`.
 
-## Placed agents open their pull requests through `maity gh`, pinned to the clone's repository
+## Placed agents open and read their pull requests through `maity gh`, pinned to the clone's repository
 
 **Id:** 9f43804d-cfdc-4496-b07b-b01e65fc6410
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the maintainer's decision on req-mvywh1gykvpg (option o1), 2026-11-11, recorded on card tsk-3qb19f0r56zf: placed agents open their pull requests themselves, scoped to the project's repository; the shape (a maity command instead of gh rules) by the lead on #1663, messages 113208 and 113224
-**Revisit when:** the runner gets a forge credential per placement or per repository (tsk-anek9pkb5r82), or a harness's sandbox can deny reading a file to one command and allow it to another
+**Source:** the maintainer's decision on req-mvywh1gykvpg (option o1), 2026-11-11, recorded on card tsk-3qb19f0r56zf: placed agents open their pull requests themselves, scoped to the project's repository; the shape (a maity command instead of gh rules) by the lead on #1663, messages 113208 and 113224; `pr list` and its fixed four fields by card tsk-m7vpf3b3zfss and the lead's approval of its scope, 2026-12-02; its head branch check by reviews A3182 and A3183 of #2364 and the closing review of its second round (exactly `HEAD`), and the lead's brief and go on them (git's rules, fail closed on a name refused, non-ASCII letters taken, Unicode spaces and format characters refused, a 1024-byte bound), 2026-12-03; the test through overlap.sh itself by card tsk-mee02aedta3t after #2396 (PRs 2364 and 2396), 2026-12-04
+**Revisit when:** the runner gets a forge credential per placement or per repository (tsk-anek9pkb5r82), a harness's sandbox can deny reading a file to one command and allow it to another, a placed agent's tool needs more than the open pull requests' four fields from `pr list` (closed or merged history, files, the base), or git changes its rules for a branch name or `tools/overlap.sh` its row check
 
 Every placed session denies `gh` and `gh *` (`adapters.GH_DENIED`);
 under the harness's sandbox, which the rules rely on, no placed session
 runs gh (without it, see the second known gap). A repository's grant sets `pull_requests = true`,
-and its agents then run `maity gh pr create` and `maity gh pr view`
-(`maity/ghpr.py`). Like every `maity` call, it runs outside the harness's
+and its agents then run `maity gh pr create`, `maity gh pr view` and
+`maity gh pr list` (`maity/ghpr.py`). Like every `maity` call, it runs outside the harness's
 sandbox. It takes only the options it knows, with no abbreviations, so
 bundles such as `-dR` are refused. It does not take `--repo`, a URL, or an
 option gh would read a file with. It starts gh with `--repo=` set to the
@@ -5297,7 +5297,37 @@ maity reads a `--body-file` itself and passes it to gh on standard input. `maity
 uses gh's own text view: without `--json` it asks gh for a fixed list of fields (`ghpr.VIEW_FIELDS`,
 plus `comments` with `--comments`) and prints them as text itself. gh's text view builds its query
 by gh's version, and an older gh (2.46, a distribution's package) asks for `projectCards`, which the
-forge now refuses, so every plain `gh pr view` failed on such a runner (the E2E of #1663). An `allow` entry naming gh is not applied:
+forge now refuses, so every plain `gh pr view` failed on such a runner (the E2E of #1663).
+`maity gh pr list` (tsk-m7vpf3b3zfss) lists the open pull requests of the same pinned
+repository with four fixed fields (`ghpr.LIST_FIELDS`: the number, the head commit, the head
+branch, whether the head is on a fork), a line each in the shape `tools/overlap.sh` builds and
+checks, or the same as a JSON array with `--json`. It reads no more than `pr view` already does:
+`pr view <n> --json <any field>` reads any one pull request of that repository, and numbers can
+be walked; the list returns four fields of the open ones in one call. So its grant is that of
+`pr create` and `pr view`, not a lead command's. It is all or nothing: maity asks gh for one more
+than `--limit` (200 by default, at most 1000) and lists none when more come back, and it checks
+every entry (a pull request's number, none twice, a 40- or 64-character lowercase hex head, a
+real bool, a head branch `ghpr.head_branch` takes, exactly the four keys) and lists none on any
+other answer, since a list cut short would read as all the open pull requests. The head branch
+check is git's own rules for a branch name (`git check-ref-format --branch`), written out in
+Python, plus not `@` alone (git reads it as HEAD), every character printable
+(`str.isprintable`) and at most 1024 bytes (`ghpr.HEAD_BRANCH_MAX`; git sets no limit, and
+SELECTOR's 255 could refuse a real branch): so a name git takes prints (`release+notes`, a
+Dependabot `dependabot/npm_and_yarn/@scope/pkg-1.2.3`, `a=b`), one git refuses never does
+(`version.`, `a..b`, `a@{b}`, exactly `HEAD` while `head` and `x/HEAD` pass, a leading `-`,
+which would also read as an option on a command line), and each printed name is one token of no space and no control character, the field
+`tools/overlap.sh`'s row check takes (reviews A3182 and A3183 of #2364). A non-ASCII letter or
+symbol passes, as git and overlap.sh take it in every locale (overlap.sh tests the name only for
+the ASCII space and control bytes since #2396); a Unicode space or separator, a control or format
+character (a direction override, a zero-width space), a private-use or unassigned code point or a
+longer name refuses the list, though git takes them: they print as something other than what
+they are. One refused name refuses the whole list, not only its row. `cli/tests/test_ghpr.py`
+saves what `pr list` prints for every name it keeps and runs `tools/overlap.sh --prs-file` on
+it, in the C and a UTF-8 locale, on Linux and in Git Bash on Windows, so a change to either that parts them fails
+the CLI tests (a pull request that changes only `tools/` does not run them; every push to main
+does). Until #2396, Git for Windows' bash in the C locale refused there a non-ASCII
+branch maity printed (exit 2, failing closed; #2364's Windows CI run), and the test skipped that
+case and checked a copy of the old pattern; both are gone (tsk-mee02aedta3t). An `allow` entry naming gh is not applied:
 `maity runner check` warns about it and names `pull_requests`, and the
 runner still starts. Codex gets neither `allow` nor `pull_requests`
 (79837674-493a-43dd-8670-e8b163309bca): it cannot honour a command
@@ -5331,6 +5361,35 @@ the repository. A glob rule cannot.
 - The runner or a person opening the pull request for the agent (the
   fallback offered for the test): the maintainer chose that agents do it
   themselves.
+- For `pr list`, a free `--json` field list as `pr view` takes: one call
+  would then read any field of every open pull request; the four fields
+  are what the line needs (tsk-m7vpf3b3zfss).
+- `files` and `base` in the list: gh reads them with one call per pull
+  request, and nothing uses them.
+- `--state` for closed or merged pull requests: no tool needs that
+  history; the list is of the open ones.
+- A file write in maity (`pr list --out <file>`): refused by the lead,
+  because a new write path in a granted command is more surface than one
+  manual step.
+- Printing the first `--limit` pull requests when more are open: a cut
+  list reads as all of them, so maity lists none and says so.
+- Checking the listed head branch with `ghpr.SELECTOR`, the grammar for
+  what an agent types (the first version): it refused the whole list for
+  a branch git takes (`release+notes`) and printed names git refuses
+  (`version.`, `a..b`; review A3182 of #2364), and also refused real
+  names with `@`, `=`, non-ASCII letters or over 255 bytes (review A3183).
+  SELECTOR stays for the command line.
+- Leaving out only the row of a branch name maity refuses, and listing
+  the rest: the list would then read as all the open pull requests, the
+  same reason a list over `--limit` lists none.
+- Only ASCII in a listed branch: a branch named with a non-ASCII letter,
+  which git takes, would refuse the whole list.
+- Asking git itself (`git check-ref-format`) for each name: one process
+  per pull request, and a `pr list` that needs no git of its own.
+- Testing the printed lines against a copy of overlap.sh's row pattern
+  (the test until tsk-mee02aedta3t): the copy kept the old pattern after
+  the script changed; running the script itself on the saved list follows
+  every change to it.
 
 maity reads a body file through descriptors only. It works out on the
 text alone which names lead from the clone's root to the file, refusing a
@@ -5396,7 +5455,7 @@ descriptor.
 **Status:** active
 **Evidence:** confirmed
 **Source:** the maintainer's decision on req-ynxe01x39drc (option A), 2026-11-20; card tsk-pvnj16k8d6m0 and the lead's approval of the plan with its decisions (edit lead-only, whole-line footer filter, 400-line log cut), 2026-11-20; the arbiter's go on req-mvdwmhwymgyb for the files list in docs/api.md; card tsk-bmknv06ps0c6 and the lead's approval of its plan (the edit through one REST PATCH), 2026-11-21; `cli/src/maity/ghpr.py`
-**See:** runner.md#placed-agents-open-their-pull-requests-through-maity-gh-pinned-to-the-clones-repository — 9f43804d-cfdc-4496-b07b-b01e65fc6410 — as of 2026-11-20
+**See:** runner.md#placed-agents-open-and-read-their-pull-requests-through-maity-gh-pinned-to-the-clones-repository — 9f43804d-cfdc-4496-b07b-b01e65fc6410 — as of 2026-11-20
 **Revisit when:** the runner gets a forge credential per placement (tsk-anek9pkb5r82), the hub gives roles a right that names merging, or placed authors need `pr edit` on their own pull requests
 
 A lead that runs as a runner placement cannot run gh, by the same
@@ -5539,7 +5598,7 @@ its end, and a whole log would flood the lead's context.
 **Status:** active
 **Evidence:** inferred
 **Source:** card tsk-bg81webs911m (the rule, and the lead's order for a first pull request with `files get` and the recorded git only), 2026-11-13; the shapes and the rejected alternatives below are the author's, not yet reviewed
-**See:** runner.md#placed-agents-open-their-pull-requests-through-maity-gh-pinned-to-the-clones-repository — 9f43804d-cfdc-4496-b07b-b01e65fc6410 — as of 2026-11-13
+**See:** runner.md#placed-agents-open-and-read-their-pull-requests-through-maity-gh-pinned-to-the-clones-repository — 9f43804d-cfdc-4496-b07b-b01e65fc6410 — as of 2026-11-13
 **See:** runner.md#maity-takes-the-clones-git-only-as-the-directory-the-runner-recorded — e44249f8-15d0-4104-8940-5ff48decd412 — as of 2026-11-13
 **Revisit when:** a harness runs `maity` inside its sandbox; the runner stops setting `MAITY_GIT_PRIVATE`; someone needs `--force` under a placement
 
@@ -6152,8 +6211,9 @@ passes, before anything is unpacked or run:
   HTTPS.
 - **opencode** had no installer here, since its install script checks
   no checksum; it has one now, OpenCode 2 from the npm registry checked
-  against the registry's SHA-512 (2026-12-03, the next entry). agy still
-  has none.
+  against the registry's SHA-512 (2026-12-03, the next entry). agy has
+  one since 2026-12-04, on the checks of Google's own installer
+  (9c6dd430-0ef5-416a-b294-b18b3233e146).
 
 Every request and every redirect is https (urllib alone would follow an
 https answer down to http); a download is capped at 2 GiB whatever size
@@ -6245,11 +6305,12 @@ What stands behind these facts, as of 2026-12-03:
   unattended with its updater switched off. The tests stand on fixtures
   built to that description.
 
-agy stays refused (`install` and `update` under `[harness.antigravity]`).
-Its checksum comes from the same server as its binary, so it proves the
-download arrived whole, not that it is Google's; the choice between
-pinning the checksums in maity, accepting that check, or refusing is a
-security decision that is the owner's.
+agy stayed refused here (`install` and `update` under
+`[harness.antigravity]`): its checksum comes from the same server as its
+binary, so it proves the download arrived whole, not that it is Google's,
+and the choice between pinning the checksums in maity, accepting that
+check, or refusing was the owner's. The owner has since decided; see
+runner.md#agy-is-installed-as-googles-own-installer-checks-it.
 
 `maity-runner check` warns when a managed tool shares a `single`-layout
 runner with opencode: an installed opencode still has no OS sandbox and
@@ -6284,9 +6345,85 @@ and the updater itself running unattended.
   own version before it is used; the answer is read tolerantly instead
   (the first word of the form 1.2.3, a leading `v` dropped).
 - Building agy's installer on its manifest's SHA-512 now: that would
-  decide the security question for the owner.
+  decide the security question for the owner (who later chose exactly
+  that, 9c6dd430-0ef5-416a-b294-b18b3233e146).
 - Always taking OpenCode's plain x64 build: it needs AVX2 and fails on
   older CPUs; the baseline build is the safe fallback.
+
+## agy is installed as Google's own installer checks it
+
+**Id:** 9c6dd430-0ef5-416a-b294-b18b3233e146
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-p2hsxnhydz0w; the owner's decision req-d0y0e1cgkk90 ("A, like Google's installer"); the lead's direction (message seq 276731/276733): pin the manifest host and the payload's bucket path, caps as for OpenCode, the pclmul check, no signature recorded plainly; Google's installer `https://antigravity.google/cli/install.sh` and the live manifest for `linux_amd64` (1.5.24), both read 2026-12-04 from copies the coordinator fetched
+**Verification:** uncorroborated — the tests stand on fixtures built to the installer and the live manifest; no live download, tarball layout or downloaded agy binary was seen in this change
+**Revisit when:** Google signs agy releases or changes the installer's host, manifest fields or payload location; agy gains a switch for its own updater; a first live install shows a fact below other than described
+**See:** runner.md#opencode-2-is-installed-from-the-npm-registry-on-its-sha-512-integrity-agy-waits-for-a-decision — 34f47f6e-068d-4a45-b6fc-a59457c67763 — as of 2026-12-04
+
+The runner installs agy with the checks of Google's own installer and
+nothing weaker. The manifest is
+`https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/<platform>.json`,
+fetched only from that host (redirects too) and capped at 64 KiB;
+`<platform>` is the installer's name (`linux_amd64`, `linux_arm64`, `_musl`
+on a musl Linux, `darwin_<arch>`; the installer's Termux build is
+refused, as the runner runs on no Android). The manifest must give
+`version`, `url` and `sha512`, as the installer refuses one without `url`
+or `sha512`. The payload is taken only from `https://storage.googleapis.com`
+under `/antigravity-public/antigravity-cli/` (the lead's pin, from the live
+manifest's URL), and must match the SHA-512. Every redirect of the
+payload download must meet the whole payload rule (https, that host and
+path prefix, no port, user, escape or dot segment, and no space, control
+character, `?` or `#` anywhere in the raw string), not
+only the host: `storage.googleapis.com` serves every bucket, so a
+host-only rule would let a redirect leave Google's agy path (review
+A3225). Every transfer is capped at 512 MiB, the raw binary too; of a
+`.tar.gz` only the regular file `antigravity` is taken, at most 1 GiB,
+written as `agy`; any other payload is the binary itself. The installer's
+last step, `agy install` (shell setup), is not run: the runner keeps its
+tools in its own directory.
+
+Added beyond the installer, all stricter: a plain `X.Y.Z` version, each
+part at most 9 digits since it names a directory, that must be the one
+asked for (the manifest names only the newest, so an
+older one cannot be installed again, while the kept one still serves a
+rollback), a lowercase 128-digit SHA-512, a payload URL with no query,
+escape or dot segment, and the new binary's version answer before use.
+Musl is found by the installer's two loader paths or Python's libc probe,
+not by its `ldd /bin/ls`.
+
+**There is no signature.** The SHA-512 comes from the same vendor's
+servers as the binary, so it shows the download is the one the manifest
+names, not that the manifest is Google's beyond HTTPS. The owner accepted
+that check as Google's own installer makes it.
+
+**CPU.** agy failed on a host whose CPU lacks PCLMULQDQ. On a Linux x86-64
+the runner reads the `flags` of `/proc/cpuinfo` (a flag every CPU names):
+`check` reports such a CPU as an error, managed agy or not, and the
+runner refuses it before any fetch, the manifest included (the update
+check asks for the newest version first), its log naming the reason, since
+`tools.take` keeps only the reason code. Elsewhere, or where cpuinfo
+cannot be read, nothing is said and nothing refused.
+
+**agy updates itself** in the background during runs (its installer says
+so), and no switch for that is known, so unlike the other managed tools
+it runs with its updater on. That conflicts with the runner's rules for
+managed tools: only the runner changes the version, a version is used
+only after the runner checked it, and never under a running session.
+Where agy writes the new version is not known. If it replaces the binary
+it runs from, the version directory named for one version then holds
+another, unchecked by the runner, `maity-runner tools` and the hub keep
+showing the old version, and a rollback swaps to a directory whose binary
+may have moved on as well; the runner's own update still goes beside it
+into a new directory and switches atomically, so the runner's switch
+itself is not broken. `check` warns when a managed binary answers a
+version other than the one the runner installed. Whether to accept this,
+find or ask Google for a switch, or keep agy unmanaged is open and not
+decided here.
+
+Alternatives: unknown beyond what the earlier entry records (pinning the
+checksums in maity, accepting the vendor's check, refusing); the owner
+chose accepting the vendor's check.
 
 ## Placed sessions commit as the runner's `[git]` identity, set through the environment
 

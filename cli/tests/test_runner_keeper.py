@@ -85,6 +85,40 @@ def test_a_missing_tool_is_installed_at_start_and_offered(
     assert client.reads == 0  # nothing updates daily: Update now is never read
 
 
+@pytest.mark.parametrize(
+    "lacks, failure, named",
+    [(True, None, True), (True, "network", False), (False, "installer_failed", False)],
+)
+def test_the_keeper_names_the_agy_cpu_refusal_only_for_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lacks: bool, failure: str | None,
+    named: bool,
+) -> None:  # fmt: skip
+    """tools.take keeps only the reason code: the log names the CPU refusal when agy's
+    install failed on it (installer_failed on such a CPU), never for another failure."""
+    from maity_runner import installers
+
+    monkeypatch.setattr(installers, "pclmul", lambda: not lacks)
+
+    class Failing:
+        def latest(self) -> str:
+            raise tools.InstallError(failure or "installer_failed")
+
+        def install(self, version: str, into: Path) -> Path:
+            raise AssertionError("not reached")
+
+        def version_of(self, binary: Path) -> str | None:
+            return None
+
+    real = installers.Antigravity(lambda url: pytest.fail(f"fetched {url}"))
+    monkeypatch.setitem(
+        tools.INSTALLERS, "antigravity", (lambda: real) if failure is None else Failing
+    )
+    keep, _, published = make(tmp_path, "\n[harness.antigravity]\ninstall = true\n")
+    keep.take(keep.cfg.harnesses["antigravity"])
+    assert f"tools: antigravity: failed ({failure or 'installer_failed'})" in published
+    assert (f"tools: antigravity: {installers.AGY_CPU}" in published) is named
+
+
 def test_the_daily_check_runs_once_a_day(tmp_path: Path, fake: FakeInstaller) -> None:
     clock = [T0]
     keep, _, _ = make(tmp_path, '\n[harness.codex]\ninstall = true\nupdate = "daily"\n', clock)
