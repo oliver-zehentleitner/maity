@@ -6127,7 +6127,7 @@ Rejected:
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-29nmydbzrg5z, the lead's rules for the installers (2026-11-14: no script fetched and run unless its version is pinned, the vendor's package at an exact version, the vendor's checksum checked, refuse rather than fall back, what each tool verifies written down for the security team) and the lead's approval of the agent_user scope (2026-11-14); the vendors' install scripts and documentation read 2026-11-14 (Claude Code's signed `manifest.json`, release key fingerprint 31DD DE24 DDFA B679 F42D 7BD2 BAA9 29FF 1A7E CACE; Codex's GitHub releases with a SHA-256 `digest` per asset and a sigstore bundle); `cli/src/maity/runner/installers.py`, `tools.py`, `keeper.py`; updated 2026-11-17 when opencode was offered (req-g4d2cskx6zxv): it still has no installer, and the "not offered to placements yet" wording was dropped
+**Source:** card tsk-29nmydbzrg5z, the lead's rules for the installers (2026-11-14: no script fetched and run unless its version is pinned, the vendor's package at an exact version, the vendor's checksum checked, refuse rather than fall back, what each tool verifies written down for the security team) and the lead's approval of the agent_user scope (2026-11-14); the vendors' install scripts and documentation read 2026-11-14 (Claude Code's signed `manifest.json`, release key fingerprint 31DD DE24 DDFA B679 F42D 7BD2 BAA9 29FF 1A7E CACE; Codex's GitHub releases with a SHA-256 `digest` per asset and a sigstore bundle); `cli/src/maity/runner/installers.py`, `tools.py`, `keeper.py`; updated 2026-11-17 when opencode was offered (req-g4d2cskx6zxv): it still has no installer, and the "not offered to placements yet" wording was dropped; updated 2026-12-03 when opencode got an installer (card tsk-9hs09m3y4cm1)
 **Revisit when:** a vendor stops publishing the checksum or signature used here, the runner gains a sigstore verifier, or an operator of the agent_user layout needs managed tools
 **See:** runner.md#the-runner-installs-and-updates-the-harness-tools-and-maity-only-where-its-owner-allows-it-per-tool — 4c984f97-09b8-479b-bd1a-f56bb41057fd — as of 2026-11-14
 
@@ -6143,14 +6143,31 @@ passes, before anything is unpacked or run:
   the version asked for, so an older signed manifest cannot be replayed,
   and the binary must match its SHA-256 and size. A host without `gpgv`
   is refused.
-- **Codex:** the release tagged `rust-v<version>`, neither draft nor
-  prerelease, its package tarball matched against the SHA-256 that
-  GitHub's release API states, from the one expected URL, unpacked with
-  tarfile's `data` filter. Not checked: the sigstore bundle, since the
-  runner has no verifier for it; that trust is GitHub's and the vendor's
-  account over HTTPS.
-- **opencode** has no installer: its install route offers no checksum,
-  so the runner installs and updates no opencode (the operator installs it).
+- **Codex:** the release tagged `rust-v<version>`, its `draft` and
+  `prerelease` both stated and false, its package tarball matched against
+  the SHA-256 and size that GitHub's release API states (no stated size,
+  no install), from the one expected URL, unpacked with tarfile's `data`
+  filter. Not checked: the sigstore bundle, since the runner has no
+  verifier for it; that trust is GitHub's and the vendor's account over
+  HTTPS.
+- **opencode** had no installer here, since its install script checks
+  no checksum; it has one now, OpenCode 2 from the npm registry checked
+  against the registry's SHA-512 (2026-12-03, the next entry). agy still
+  has none.
+
+Every request and every redirect is https (urllib alone would follow an
+https answer down to http); a download is capped at 2 GiB whatever size
+a vendor states. A tarball is also capped on its decompressed bytes
+(the members' cap plus 64 MiB for headers and padding), read once in
+stream mode: tarfile parses pax and GNU extension headers before it
+yields a member, so bounding the members and their declared sizes alone
+leaves a small gzip free to expand without limit (a reviewer's point,
+2026-12-03). Stream mode suits that one pass: Codex's members go through
+extractall with the data filter as they are read, and OpenCode's binary
+is written when it is reached and removed again if a refusal follows.
+tarfile reads a pax global header by calling itself once per header, so
+a few hundred chained ones raise RecursionError; it counts among the
+archive errors and ends as `installer_failed` like a damaged archive.
 
 The versions live in `~/.local/share/maity-runner/tools`, not in the
 state directory: the state directory is hidden from every sandboxed
@@ -6178,6 +6195,98 @@ changes the version.
   could not run them.
 - A world-readable tools directory for the agent_user layout now: only
   built when someone needs it (the lead's decision).
+
+## OpenCode 2 is installed from the npm registry on its SHA-512 integrity; agy waits for a decision
+
+**Id:** 34f47f6e-068d-4a45-b6fc-a59457c67763
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-9hs09m3y4cm1 (the owner's wish of 2026-12-03 that the runner install agy and OpenCode as it does Claude Code and Codex); the lead's look at the vendors' releases (message seq 265573, 2026-12-03: OpenCode's GitHub releases, a SHA-256 `digest` per asset, no checksum file or signature; agy's official installer reading a manifest with `version`, `url` and `sha512` from the same server as the binary, no signature); the owner's decision of 2026-12-03, relayed by the lead (message seq 266080), that the managed install takes OpenCode 2 from the npm registry, checked against the registry's `dist.integrity` for the exact `@opencode/cli-<target>@<version>`, the version from opencode.ai's update endpoint or as asked, any major but 2 refused, the binary at `package/bin/opencode`, provenance deferred to card tsk-jpffh4vavy3z; the lead's description of the endpoint, the registry's fields and the targets (message seq 265927); a reviewer's live check of 2026-12-03 (message seq 266569): the endpoint naming @opencode/cli 2.4.4, the vendor's v2 installer using the same target names, suffix order, tarball and binary member, and a real OpenCode 2.3.0 accepting `--standalone` and resolving both self-update switches to `update: disable`; a second reviewer's run of a real OpenCode 2.4.0 (message seq 266645): `--standalone`, `--prompt`, `run --model` and `--continue` present, `autoupdate: false` parsed to `update: disable`, the npm registry not reachable for either reviewer
+**Revisit when:** the owner decides how agy is verified, card tsk-jpffh4vavy3z adds the provenance check, OpenCode 3 is released, the registry or the update endpoint changes the fields used here, or a first live install from the registry shows a fact below other than described
+**See:** runner.md#the-runner-takes-a-tool-only-as-an-exact-vendor-release-it-can-check-and-keeps-it-beside-its-state-directory — 841ed5f8-10e3-4682-8d8e-76adf97edf15 — as of 2026-12-03
+
+OpenCode's installer takes OpenCode 2 from the npm registry. The version
+is the one `https://opencode.ai/update/api/latest/cli/npm` names for the
+npm distribution, or the one asked for; a version that is not a plain
+`2.x.y` is refused either way, since every interactive start passes
+`--standalone` and `check` requires it, and only OpenCode 2 has it. The
+registry's metadata for exactly `@opencode/cli-<target>@<version>` must
+name that package and version and must not be deprecated; its
+`dist.tarball` must be the registry's own URL for it, and the tarball,
+fetched only there, must match the SHA-512 of `dist.integrity`. The
+registry states no tarball size (`dist.unpackedSize` is the unpacked
+one), so the download is capped at 512 MiB and the one member taken,
+the regular file `package/bin/opencode`, at 1 GiB; nothing else of the
+tarball is written. The trust is the registry's and the vendor's
+publishing account over HTTPS, as GitHub's is for Codex. Only the
+`@opencode` scope is used, not the older `@opencode-ai` one.
+The target follows the machine: `<os>-<arch>`, then `-baseline` on an
+x86-64 without AVX2, or where that cannot be read, since the baseline
+build runs on every x86-64 and the plain one does not, then `-musl` on a
+Linux without glibc (`linux-x64-baseline-musl`).
+
+What stands behind these facts, as of 2026-12-03:
+- Read live by a reviewer: the update endpoint's answer, naming
+  `@opencode/cli` 2.4.4.
+- Read in the vendor's official v2 installer by a reviewer: the target
+  names and the suffix order, the tarball's URL form and the binary at
+  `package/bin/opencode`.
+- Run on real binaries by reviewers: OpenCode 2.3.0 and 2.4.0 accept
+  `--standalone` (2.4.0 also `--prompt`, `run --model` and `--continue`),
+  and the configuration the runner writes resolves to `update: disable`.
+- Read live in the registry by the review lead, for all nine targets at
+  2.4.4: the exact package names, `deprecated` absent (null), a single
+  `sha512-` integrity of 64 bytes, `dist.tarball` exactly the registry's
+  own URL, and no redirect on the metadata requests.
+- Not yet checked live: the tarball download itself and whether it is
+  redirected off the registry's host; the member layout of a fetched
+  2.4.4 tarball; running a downloaded 2.4.4 binary, and how it behaves
+  unattended with its updater switched off. The tests stand on fixtures
+  built to that description.
+
+agy stays refused (`install` and `update` under `[harness.antigravity]`).
+Its checksum comes from the same server as its binary, so it proves the
+download arrived whole, not that it is Google's; the choice between
+pinning the checksums in maity, accepting that check, or refusing is a
+security decision that is the owner's.
+
+`maity-runner check` warns when a managed tool shares a `single`-layout
+runner with opencode: an installed opencode still has no OS sandbox and
+can replace the other tools' binaries, which are checked on download
+only.
+
+Known gap: neither agy nor opencode has a login question the runner
+asks (`keeper.LOGIN_STATUS`), so a runner-installed opencode is offered
+before anyone signed in. The two self-update switches the runner sets
+(`autoupdate: false` in its configuration, `OPENCODE_DISABLE_AUTOUPDATE=true`)
+each resolved to `update: disable`, the setting OpenCode 2's documentation
+names, on a real OpenCode 2.3.0 in a reviewer's run, with an empty
+configuration as the control that did not, and `autoupdate: false` did
+on a real 2.4.0 in another reviewer's run; the older key stays because it
+is the form that was checked, not the documented one. Not verified: 2.4.4
+and the updater itself running unattended.
+
+**Rejected alternatives:**
+- OpenCode's GitHub releases (the first build of this installer): they
+  carry only OpenCode 1, which lacks `--standalone`, so every interactive
+  start would fail.
+- The vendor's install script: it runs what the server sends and checks
+  nothing (the runner's rule against install scripts).
+- Verifying the npm package's provenance attestation now: stronger, but
+  it is a separate card (tsk-jpffh4vavy3z), after this one.
+- A size check of the tarball like Codex's: the registry states none to
+  compare with; the cap and the SHA-512 stand in for it.
+- A prerelease (`2.5.0-beta.1`), even when asked for: the runner orders
+  plain versions only, so it could neither compare nor roll back one.
+- Taking the version from the release tag instead of the binary's
+  answer: the runner's rule is that a new version runs and answers its
+  own version before it is used; the answer is read tolerantly instead
+  (the first word of the form 1.2.3, a leading `v` dropped).
+- Building agy's installer on its manifest's SHA-512 now: that would
+  decide the security question for the owner.
+- Always taking OpenCode's plain x64 build: it needs AVX2 and fails on
+  older CPUs; the baseline build is the safe fallback.
 
 ## Placed sessions commit as the runner's `[git]` identity, set through the environment
 

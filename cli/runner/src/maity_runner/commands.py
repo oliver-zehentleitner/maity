@@ -619,6 +619,8 @@ def _check_harness(
     found = capabilities.probe(harness, agent_path, as_user, tools_dir)
     if found.reason == "binary_not_found" and tools_dir is not None and harness.install:
         report.ok(f"harness {harness.id}: not installed yet; `serve` installs it (§15.16)")
+        if harness.id == "opencode":  # unsandboxed whether installed yet or not
+            _check_opencode(report, harness, layout)
         return
     if found.reason == "binary_not_found" and tools_dir is not None and harness.update != "never":
         report.error(
@@ -683,7 +685,8 @@ def _check_opencode(
     antigravity call `capabilities.sandbox_refused` when their sandbox is off; without it the
     residual risk is a warning as before. Both fire on either backend (local through
     `_check_harness`, each ssh host through `_check_host`) whenever the opencode check reaches
-    it — a missing binary or a failed `--version` errors out before this. Unlike agy's `sandbox
+    it — a missing binary or a failed `--version` errors out before this, while one the runner
+    is still to install is checked here all the same. Unlike agy's `sandbox
     reported off`, this is not a diagnostic the runner might later clear: opencode never has a
     runner-switched OS sandbox to report. An ssh host has no local layout, so it takes the
     generic wording (docs/runners.md#opencode-grok, tsk-nynpvag9zvhh)."""
@@ -699,6 +702,28 @@ def _check_opencode(
         report.error(line + ", and require_sandbox = true refuses them" + cite)
     else:
         report.warn(line + cite)
+
+
+def _check_managed_beside_unsandboxed(report: Report, cfg: config.Config) -> None:
+    """In the `single` layout the runner's tools directory belongs to the agents' own user, and
+    the runner checks a managed tool on its download only, not at each start. opencode runs
+    without an OS sandbox, so its agents can replace the binary another tool's later sessions
+    start (docs/runners.md, Keeping the harness tools current). That opencode is itself
+    managed changes nothing; its own binary is left out of the list, as its agents can already
+    run anything as that user."""
+    if cfg.local is None or cfg.local.layout != "single" or "opencode" not in cfg.harnesses:
+        return
+    others = [
+        h.id for h in cfg.harnesses.values()
+        if h.id != "opencode" and (h.install or h.update != "never")
+    ]  # fmt: skip
+    if others:
+        report.warn(
+            f"harness opencode: no OS sandbox, so under layout single its agents can replace "
+            f"the binaries of the tools the runner manages ({', '.join(others)}), which later "
+            "sessions start; keep opencode on a runner of its own"
+            " (docs/runners.md#keeping-the-harness-tools-current)"
+        )
 
 
 def _check_opencode_flags(
@@ -1385,6 +1410,7 @@ def cmd_check(args: argparse.Namespace) -> int:
                 report, harness, agent_path, supervisor.agents_user(cfg), cfg.tools_dir,
                 cfg.local.layout, cfg.state_dir,
             )  # fmt: skip
+        _check_managed_beside_unsandboxed(report, cfg)
         if "antigravity" in cfg.harnesses:
             _check_agy_workspaces(report, cfg.local.workspaces, supervisor.agents_user(cfg))
         if "codex" in cfg.harnesses:
