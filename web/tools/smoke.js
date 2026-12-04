@@ -11777,6 +11777,11 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.get = secState(8, 0);
   await go("#/account/security"); await secPass();
   expect(!text(secBox()).includes("stop working soon") && !text(secBox()).includes("no recovery codes that work"), "security: working codes, no warning");
+  // With the factor off for the instance, new codes are refused: no warning asks for them.
+  win.Maity.api.get = (p) => (p === "/auth/second-factor" ? Promise.resolve({ instance_off: true, enrolled: true, enrolled_at: "2026-10-20T09:00:00Z",
+    recovery_codes_left: 10, recovery_codes_expiring: 10, last_used_at: null, required: false, via: null }) : secGet(p));
+  await go("#/account/security"); await secPass();
+  expect(!text(secBox()).includes("stop working soon"), "security: no codes warning while the instance has the factor off");
   win.Maity.api.get = secGet;
   await win.Maity.api.post("/auth/second-factor/totp/confirm", { code: "123456" });
   // A view left open when the hub moves the session into enrolment (§2.8.5): a real refusal, through the

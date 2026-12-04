@@ -59,6 +59,7 @@
   "mail.sign_in_body": "Une nouvelle session s'est connectée à votre compte sur {url}.\n\nHeure : {time}\nMéthode : {method}\nNavigateur : {browser}\nSystème : {os}\nAdresse : {ip}\n\nSi ce n'était pas vous, mettez-y fin ici : {sessions}\n",
   "mail.stop": "Arrêter ces e-mails ({kind}) : {url}",
   "mail.two_factor_body": "{title}.\n\nHeure : {time}\n\nSi ce n'était pas vous, connectez-vous et vérifiez votre compte ici : {security}\n",
+  "mail.two_factor_codes_expiring": "{title}.\n\nL'opérateur de ce hub change sa clé. Les codes de récupération créés avant le changement cessent de fonctionner une fois celui-ci terminé : le hub ne peut pas les reprendre. Votre compte n'a aucun problème. Créez de nouveaux codes de récupération ici : {security}\n\nHeure : {time}\n",
   "mail.two_factor_unlock": "Votre second facteur est refusé jusqu'à la fin de la journée (UTC). Si les codes erronés étaient les vôtres, ce lien vous permet de réessayer aujourd'hui : {link}\nSinon, n'ouvrez pas le lien, et changez votre mot de passe.\n",
   "mail.unknown_ip": "une adresse inconnue",
   "mail.updates": "{n} mises à jour",

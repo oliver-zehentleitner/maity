@@ -59,6 +59,7 @@
   "mail.sign_in_body": "有一个新会话登录了你在 {url} 的账户。\n\n时间：{time}\n方式：{method}\n浏览器：{browser}\n系统：{os}\n地址：{ip}\n\n如果这不是你本人操作，请在此结束该会话：{sessions}\n",
   "mail.stop": "停止接收这些邮件（{kind}）：{url}",
   "mail.two_factor_body": "{title}。\n\n时间：{time}\n\n如果这不是你本人操作，请登录并在此检查你的账户：{security}\n",
+  "mail.two_factor_codes_expiring": "{title}。\n\n此 hub 的运营者正在更换它的密钥。更换前生成的恢复码将在更换完成后失效：hub 无法保留它们。你的账户没有问题。请在此生成新的恢复码：{security}\n\n时间：{time}\n",
   "mail.two_factor_unlock": "你的第二因素在今天结束前（UTC）都会被拒绝。如果那些错误的验证码是你输入的，可以通过此链接今天再试一次：{link}\n如果不是你输入的，请不要打开此链接，并修改你的密码。\n",
   "mail.unknown_ip": "未知地址",
   "mail.updates": "{n} 条更新",

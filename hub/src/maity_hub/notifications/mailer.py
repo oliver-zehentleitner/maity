@@ -549,7 +549,13 @@ def _two_factor_mail(
     it off, so it carries no unsubscribe link (§18.4)."""
     words = catalog.section("mail", prefs["language"])
     time, data = _record(conn, item, local)
-    body = words["two_factor_body"].format(
+    # A key rotation's warning is no alarm: it says why and where to act, never "if this was
+    # not you" (docs/api.md §2.8.1).
+    expiring = (
+        item.record_type == "second_factor_changed"
+        and data.get("change") == "recovery_codes_expiring"
+    )
+    body = words["two_factor_codes_expiring" if expiring else "two_factor_body"].format(
         title=item.title, time=time, security=f"{public_url}/account/security"
     )
     if (

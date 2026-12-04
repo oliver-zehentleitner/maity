@@ -101,7 +101,8 @@ window.Maity = window.Maity || {};
   // key rotation, codes it ends stop working with it; after it, or once all are used, there
   // are none that work. Either way, "New recovery codes" below is the answer.
   function codesWarning(state) {
-    if (!state.enrolled) return null;
+    // With the factor off for the instance, new codes are refused (§2.8.5): nothing to ask for.
+    if (!state.enrolled || state.instance_off) return null;
     if (state.recovery_codes_expiring > 0) return h("p", { class: "flag", role: "status" }, M.t("security.codes_expiring"));
     if (state.recovery_codes_left === 0) return h("p", { class: "flag", role: "status" }, M.t("security.codes_none"));
     return null;

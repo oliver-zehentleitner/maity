@@ -67,7 +67,8 @@ window.Maity = window.Maity || {};
       readAt = M.api.now();
       reading = (async () => {
         const factor = await M.api.get("/auth/second-factor");
-        if (factor && factor.enrolled && factor.recovery_codes_expiring > 0) return { codes: true };
+        // Not while the instance has the factor off: new codes would be refused (§2.8.5).
+        if (factor && factor.enrolled && !factor.instance_off && factor.recovery_codes_expiring > 0) return { codes: true };
         if (!factor || factor.via !== "email") return null;
         // Either read failing says nothing of the reset: the milder sentence, never a claim.
         const [methods, settings] = await Promise.all([

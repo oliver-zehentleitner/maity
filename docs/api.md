@@ -3860,9 +3860,13 @@ secret_key_missing`.
   `maity-hub rekey` if it runs before any such start), every enrolled
   human with unused codes under the old key is told once: `second_factor_changed`
   with `change: recovery_codes_expiring` (below, "Told"), so a mail
-  reaches each one with a verified address. Once per rotation means once
-  per old key: a restart tells nobody again, and an aborted rotation (the
-  keys swapped back) tells those whose newer codes it ends. After the old
+  reaches each one with a verified address. Once means once per human and
+  old key: every start with both keys and every `maity-hub rekey` run that
+  is not `--dry-run` tells the humans with such codes not told about this
+  rotation yet, so a restart tells nobody again, a human whose codes a pod
+  with the old key alone made after an earlier run is told at the next
+  one, and an aborted rotation (the keys swapped back) tells those whose
+  newer codes it ends. After the old
   key is removed a code under it is not counted in `recovery_codes_left`,
   so a human whose codes were all under it reads 0 and Security says no
   code works.
@@ -3895,7 +3899,12 @@ secret_key_missing`.
   human's own handle for the first four, the admin's handle for a reset
   through the API, `operator` for `maity-hub second-factor reset` and
   for `recovery_codes_expiring` (a key rotation, above, "Storage"), and
-  for `instance_off` the admin who switched it or `environment`. Turning
+  for `instance_off` the admin who switched it or `environment`.
+  `recovery_codes_expiring` also carries `rotation`, the old key's id
+  (`secretbox.key_id`, 12 hex characters, no part of the key, §16.2), by
+  which the hub tells each human once per rotation. Its mail says that
+  the operator is changing the hub's key and where to make new codes; it
+  is no alarm. Turning
   the factor off also ends every other session of the human
   (`ended_by: second_factor_disabled`, §2.6.5).
 
@@ -27137,7 +27146,7 @@ environment wins, is shown with `source: "env"`, and a `PATCH` of it is
 | `MAITY_SMTP_USERNAME` | `username` | `null`: no `AUTH`. With a username, `AUTH` is sent only over TLS. Printable ASCII, as the password (`invalid` otherwise; in the environment the hub stops at startup) |
 | `MAITY_SMTP_PASSWORD` or `MAITY_SMTP_PASSWORD_FILE` | `password` | write-only; `{set, source}` in the answer, `source` `env` or `admin` (above) |
 | `MAITY_SECRET_KEY` | — | 32 bytes, base64; the instance key that encrypts secrets the hub stores (the admin-set SMTP password, the forge webhook secret and token, second-factor secrets, the verifiers of agent and runner credentials with `MAITY_SEAL_VERIFIERS=1`, §2.2). Never returned; `{set}` in the answer as `secret_key` |
-| `MAITY_SECRET_KEY_OLD` | — | 32 bytes, base64, environment only; the key a rotation replaces, set only while the operator rotates the instance key (`maity-hub rekey`, hub/context/secrets.md). Needs `MAITY_SECRET_KEY`, the new key, and differs from it and from its key id, or the hub does not start. While it is set, everything sealed or keyed with either key reads as before, the stored SMTP password included, and the hub writes with the new key only. Recovery codes cannot be resealed: the first start with it set tells each human whose unused codes are under the old key, once, in the web and by mail (§2.8.1, "Storage"); keep it until `maity-hub rekey` no longer names such humans, or accept that their codes stop working when it goes. Never returned, never in this answer |
+| `MAITY_SECRET_KEY_OLD` | — | 32 bytes, base64, environment only; the key a rotation replaces, set only while the operator rotates the instance key (`maity-hub rekey`, hub/context/secrets.md). Needs `MAITY_SECRET_KEY`, the new key, and differs from it and from its key id, or the hub does not start. While it is set, everything sealed or keyed with either key reads as before, the stored SMTP password included, and the hub writes with the new key only. Recovery codes cannot be resealed: every start with it set, and every `maity-hub rekey` run, tells each human whose unused codes are under the old key and who was not told yet, once, in the web and by mail (§2.8.1, "Storage"); keep it until `maity-hub rekey` no longer names humans with codes on the old key, or accept that their codes stop working when it goes. Codes under a key an earlier rotation removed already do not work, and `rekey` names them apart. Never returned, never in this answer |
 | `MAITY_SMTP_FROM` | `from` | `{address, name?}`; the envelope sender and `From:`. In the environment `maity@example.org` or `Maity <maity@example.org>` |
 | `MAITY_SMTP_REPLY_TO` | `reply_to` | `null` or an address |
 | `MAITY_MAIL_MAX_PER_HOUR` | `max_per_hour` | notification mail, all humans together; default 500; over it, mail waits for the next hour and is merged into each human's next mail (§18.5). Security mail does not count here |

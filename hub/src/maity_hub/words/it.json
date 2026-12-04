@@ -59,6 +59,7 @@
   "mail.sign_in_body": "Una nuova sessione ha effettuato l'accesso al tuo account su {url}.\n\nOra: {time}\nMetodo: {method}\nBrowser: {browser}\nSistema: {os}\nIndirizzo: {ip}\n\nSe non eri tu, termina la sessione qui: {sessions}\n",
   "mail.stop": "Interrompi queste email ({kind}): {url}",
   "mail.two_factor_body": "{title}.\n\nOra: {time}\n\nSe non eri tu, accedi e controlla qui il tuo account: {security}\n",
+  "mail.two_factor_codes_expiring": "{title}.\n\nIl gestore di questo hub sta cambiando la sua chiave. I codici di recupero creati prima del cambio smettono di funzionare quando sarà concluso: l'hub non può conservarli. Il tuo account non ha problemi. Crea nuovi codici di recupero qui: {security}\n\nOra: {time}\n",
   "mail.two_factor_unlock": "Il tuo secondo fattore viene rifiutato fino alla fine della giornata (UTC). Se i codici errati erano tuoi, questo link ti permette di riprovare oggi: {link}\nSe non lo erano, non aprire il link e cambia la password.\n",
   "mail.unknown_ip": "un indirizzo sconosciuto",
   "mail.updates": "{n} aggiornamenti",

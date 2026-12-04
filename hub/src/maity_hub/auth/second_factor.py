@@ -21,7 +21,6 @@ from typing import Any
 from sqlalchemy import Connection, delete, false, func, insert, or_, select, true, update
 
 from maity_hub import admin, clock, secretbox, shared_counts, write_guard
-from maity_hub import instance_settings as store
 from maity_hub import tables as t
 from maity_hub.auth import mail_factor, passwords, sessions, totp
 from maity_hub.auth.caller import Caller, session_expires_at
@@ -1088,42 +1087,18 @@ def told_instance_off(conn: Connection, by: str) -> None:
         changed(conn, human_id, "instance_off", who)
 
 
-# The old key's id once the hub has told the humans its rotation affects; a rotation away from
-# another key is told again (hub/context/secrets.md). No row before the first rotation.
-ROTATION_TOLD = "secret_key.rotation_told"
-store.register(
-    store.Setting(
-        ROTATION_TOLD,
-        lambda v: (
-            v
-            if isinstance(v, str)
-            and len(v) == 2 * secretbox.KEY_ID_BYTES
-            and all(c in "0123456789abcdef" for c in v)
-            else None
-        ),
-        None,
-    )
-)
+EXPIRING = "recovery_codes_expiring"
+# Serialises the reconciliations of a rotation's warnings: pods starting together and `rekey`
+# (hub/context/secrets.md).
+ROTATION_LOCK = "second_factor.rotation_warning"
+_IN_CHUNK = 500  # humans per IN list, below every engine's bound on parameters
 
 
-def tell_rotation(conn: Connection, new: bytes | None, old: bytes | None) -> int:
-    """Once per rotation, keyed by the old key's id: label the recovery codes from before key
-    ids were stored with the old key (the key in force when they were made), then tell every
-    enrolled human with unused codes under it that they stop working when the old key goes:
-    `second_factor_changed` `recovery_codes_expiring`, a security notification with its mail
-    at once (§2.8.1). Run at a start with the old key set and by `maity-hub rekey`, under a
-    lock, so pods starting together and the command tell once. Returns the humans told."""
-    if new is None or old is None:
-        return 0
-    old_id = secretbox.key_id(old)
-    if old_id == secretbox.key_id(new):
-        return 0  # a pair the start and `rekey` refuse (secrets.md, 9f976457)
-    xact_lock(conn, ROTATION_TOLD)
-    if store.stored(conn, "secret_key").get(ROTATION_TOLD) == old_id:
-        return 0
+def _expiring_humans(conn: Connection, old_id: str) -> list[str]:
+    """Enrolled humans with unused recovery codes under the old key, or from before key ids
+    (the key in force then, which a rotation's start labels with the old key)."""
     code = t.recovery_code.c
-    conn.execute(update(t.recovery_code).where(code.key_id.is_(None)).values(key_id=old_id))
-    humans = (
+    return list(
         conn.execute(
             select(code.human_id)
             .distinct()
@@ -1131,14 +1106,63 @@ def tell_rotation(conn: Connection, new: bytes | None, old: bytes | None) -> int
             .where(
                 t.second_factor.c.secret.is_not(None),
                 code.used_at.is_(None),
-                code.key_id == old_id,
+                or_(code.key_id.is_(None), code.key_id == old_id),
             )
             .order_by(code.human_id)
-        )
-        .scalars()
-        .all()
+        ).scalars()
     )
-    for human_id in humans:
-        changed(conn, human_id, "recovery_codes_expiring", "operator")
-    store.put(conn, ROTATION_TOLD, old_id, None)
-    return len(humans)
+
+
+def _told_about(conn: Connection, humans: list[str], old_id: str) -> set[str]:
+    """Of `humans`, those already told about the rotation away from `old_id`: their warning
+    record names it (`rotation`)."""
+    record = t.account_record.c
+    told: set[str] = set()
+    for start in range(0, len(humans), _IN_CHUNK):
+        rows = conn.execute(
+            select(record.human_id, record.data).where(
+                record.type == "second_factor_changed",
+                record.human_id.in_(humans[start : start + _IN_CHUNK]),
+            )
+        ).all()
+        told |= {
+            row.human_id
+            for row in rows
+            if isinstance(row.data, dict)
+            and row.data.get("change") == EXPIRING
+            and row.data.get("rotation") == old_id
+        }
+    return told
+
+
+def untold_about_rotation(conn: Connection, old: bytes) -> int:
+    """The humans `tell_rotation` would tell now; for `rekey --dry-run`, which writes nothing."""
+    old_id = secretbox.key_id(old)
+    humans = _expiring_humans(conn, old_id)
+    return len(humans) - len(_told_about(conn, humans, old_id))
+
+
+def tell_rotation(conn: Connection, new: bytes | None, old: bytes | None) -> int:
+    """Once per human and rotation, keyed by the old key's id: label the recovery codes from
+    before key ids were stored with the old key (the key in force when they were made), then
+    tell every enrolled human with unused codes under it, not yet told about this rotation,
+    that they stop working when the old key goes: `second_factor_changed`
+    `recovery_codes_expiring` with `rotation` (the old key's id), a security notification with
+    its mail at once (§2.8.1). Run at every start with both keys and by every real `maity-hub
+    rekey`, under a lock, so pods starting together tell once, and a code a pod with the old
+    key alone made after an earlier run is told at the next one. Returns the
+    humans told."""
+    if new is None or old is None:
+        return 0
+    old_id = secretbox.key_id(old)
+    if old_id == secretbox.key_id(new):
+        return 0  # a pair the start and `rekey` refuse (secrets.md, 9f976457)
+    xact_lock(conn, ROTATION_LOCK)
+    code = t.recovery_code.c
+    conn.execute(update(t.recovery_code).where(code.key_id.is_(None)).values(key_id=old_id))
+    humans = _expiring_humans(conn, old_id)
+    told = _told_about(conn, humans, old_id)
+    todo = [human_id for human_id in humans if human_id not in told]
+    for human_id in todo:
+        changed(conn, human_id, EXPIRING, "operator", rotation=old_id)
+    return len(todo)

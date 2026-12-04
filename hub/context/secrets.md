@@ -184,45 +184,54 @@ safer than a setting the operator can get wrong.
   gap, but a second setting and an order of steps the operator must get right (the lead's
   choice, seq 258889).
 
-## A rotation's start tells the humans whose recovery codes it ends, once per old key
+## A rotation tells each human whose recovery codes it ends, once per human and old key
 
 **Id:** 6ce83df5-d051-45a6-bf92-e97257c9955a
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** the card tsk-zrq6xd39axpw (the owner's condition for adopting the rotation, 2026-12-03: a warning in the web and a mail, once per rotation, keyed by the old key's id, not per restart); the design note to the lead before building (seq 267491)
+**Source:** the card tsk-zrq6xd39axpw (the owner's condition for adopting the rotation, 2026-12-03: a warning in the web and a mail, once per rotation, keyed by the old key's id, not per restart); the design note to the lead before building (seq 267491); reviews A3215 and A3220 of #2403, whose findings the lead ordered fixed (seq 277023)
 **See:** secrets.md#the-instance-key-is-rotated-by-reading-with-the-old-key-next-to-the-new-one-and-maity-hub-rekey-reseals — bdbdb2e1-5ae2-4886-94ff-489b70425dbf — as of 2026-12-04
-**Revisit when:** recovery codes come to be stored so that a rotation can reseal them, the hub keeps more than one previous key, or a rotation's start gets a record of its own
+**Revisit when:** recovery codes come to be stored so that a rotation can reseal them, the hub keeps more than one previous key, a rotation's start gets a record of its own, or account records come to be deleted while a rotation can still run
 
 A recovery code cannot be resealed (bdbdb2e1), so a human who does not know finds out only
 when they need the code. `second_factor.tell_rotation` runs in `start_once` when both keys
-are set, and in a real `rekey` run, so a run before any pod with both keys started tells too.
-Under an advisory lock it compares the old key's id with the instance setting
-`secret_key.rotation_told`; when they differ, it labels the recovery codes from before key
-ids with the old key (9f976457), writes `second_factor_changed` with `change:
-recovery_codes_expiring` (by `operator`) for every enrolled human with unused codes under the
-old key, and stores the id. The record is a security notification whose mail goes at once,
-in the human's language, to a verified address, linking to Security. `GET
+are set, and in every `rekey` run that is not a dry run. Under an advisory lock it labels the
+recovery codes from before key ids with the old key (9f976457), then writes
+`second_factor_changed` with `change: recovery_codes_expiring`, by `operator` and with
+`rotation` set to the old key's id, for every enrolled human with unused codes under the old
+key who has no such record for that id yet. The record is a security notification whose mail
+goes at once, in the human's language, to a verified address, with its own text (why, and
+where to make new codes, no takeover wording) and a link to Security. `GET
 /auth/second-factor` gives `recovery_codes_expiring`; the dashboard warns on Security and in
-the banner of `factor-banner.js` until new codes are made. After the rotation
-`recovery_codes_left` counts only codes under the key in force (or from before any rotation),
-which is how Security can say that none works. An aborted rotation swaps the keys, so its old
-key's id is new to the mark and the humans whose newer codes it ends are told.
+the banner of `factor-banner.js` until new codes are made, not while the instance has the
+factor off. After the rotation `recovery_codes_left` counts only codes under the key in force
+(or from before any rotation), which is how Security can say that none works. An aborted
+rotation swaps the keys, so its old key's id is another one, and the humans whose newer codes
+it ends are told. `rekey` counts the humans with codes on the old key apart from those with
+codes under a key an earlier rotation removed, and a dry run says how many it would tell.
 
 **Reason:** the owner adopted the rotation on the condition that this loss is told loudly
 and early. Telling at the rotation's start gives the humans the whole window to make new
-codes; keying the mark by the old key's id makes it once per rotation, whatever the number of
-pods or restarts. The existing record and its at-once mail already carry the language, the
-verified address, the quiet-hours exemption and the link, as for `instance_off`.
+codes. Keying the record by human and old key's id makes it once per human and rotation,
+whatever the number of pods, restarts or runs, and lets every later start and run catch a
+human whose codes a pod with the old key alone made after an earlier run. The existing record
+and its at-once mail already carry the language, the verified address, the quiet-hours
+exemption and the link, as for `instance_off`.
 
 **Rejected alternatives:**
-- A table of rotations with a migration: one value is all the hub needs to remember, and
-  `sign_in.second_factor_seen` already remembers a told switch the same way.
+- One mark per rotation in the instance settings (`secret_key.rotation_told`), as
+  `sign_in.second_factor_seen` remembers a told switch: the first version of this entry.
+  During the rollout a pod with the old key alone can still make codes after the first pod
+  with both keys set the mark, and every later run then skipped those humans (review A3220).
+- A table of rotations, or of the humans told, with a migration: the warning record itself
+  already names the human and, with `rotation`, the old key.
 - Telling only in `rekey`: the operator may run it late, or more than once; the start is when
   the window opens.
-- Telling at every start with both keys: a mail per restart and per pod, which the card rules
-  out.
 - A mail of its own outside the notification records: it would repeat the language, the
   address check and the budget the security mail has, and leave no notice in the bell.
 - Judging a code from before key ids by its age: a pod's clock and the moment the new key
   reached every pod are not one point (9f976457).
+
+The record is the only memory of who was told: a retention that deleted it while a rotation
+still runs would tell that human again, which is the safe side.

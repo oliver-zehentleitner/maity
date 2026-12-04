@@ -385,7 +385,7 @@ def test_the_output_names_keys_by_id_and_holds_no_secret(
         assert secret.hex() not in text and base64.b64encode(secret).decode() not in text
         assert secret.decode("latin-1") not in text
     assert seeded.address not in text and "@" not in text
-    assert "recovery codes on another key: 1 human(s)" in text
+    assert "recovery codes on the old key: 1 human(s)" in text
     assert text.endswith("left with old key 0")
 
 
@@ -470,11 +470,13 @@ def test_recovery_codes_made_under_the_new_key_are_not_counted(
     make_client: ClientFactory, migrated: Engine
 ) -> None:
     seeded = _seed(make_client, migrated)
+    old, new = secretbox.key_id(OLD), secretbox.key_id(NEW)
     with migrated.begin() as conn:
-        assert rekey._recovery_humans(conn, secretbox.key_id(NEW)) == 1
+        assert rekey._recovery_humans(conn, old) == 1  # from before key ids: the old key's
         second_factor._new_recovery_codes(conn, NEW, seeded.human_id)
-        assert rekey._recovery_humans(conn, secretbox.key_id(NEW)) == 0
-        assert rekey._recovery_humans(conn, secretbox.key_id(OLD)) == 1  # under another key
+        assert rekey._recovery_humans(conn, old) == 0
+        assert rekey._recovery_dead(conn, new, old) == 0
+        assert rekey._recovery_dead(conn, old, None) == 1  # under a key no longer held
 
 
 # --- the command -------------------------------------------------------------------------
