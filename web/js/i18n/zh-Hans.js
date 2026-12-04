@@ -4699,7 +4699,7 @@ window.MAITY_I18N["zh-Hans"] = {
   "runners.pair.service.repair_stop": "停止服务，并把它的凭据移到一边：只要凭据还在，pair 就会拒绝，而且这次配对无论如何都会吊销它。",
   "runners.pair.service.save": "用此配置替换 {path}；该命令会把 install 写的文件保留在旁边，名为 runner.toml.install。它允许你所选的项目及其仓库（智能体在其中打开拉取请求）、你选择的工具（运行器尽可能为 maity-runner 安装并保持最新），并指定智能体提交时使用的身份；其中不含任何机密。",
   "runners.pair.service.save_hint": "运行器会自行安装 Claude Code、Codex 和 OpenCode（install = true）；agy 需先为 maity-runner 安装。列出但缺失的工具在 maity-runner check 中是错误，运行器也不会把它提供给任何智能体。请保持 state_dir 和 workspaces 为 install 写入的值。",
-  "runners.pair.service.start": "启动服务；若 install = true，运行器会在启动时安装 Claude Code：",
+  "runners.pair.service.start": "启动服务；若 install = true，运行器会在启动时安装你选择的、它能安装的工具：",
   "runners.pair.start": "启动：{command}。",
   "runners.pair.step_up": "配对运行器",
   "runners.pair.submit": "创建配对行",

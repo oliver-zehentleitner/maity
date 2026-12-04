@@ -4699,7 +4699,7 @@ window.MAITY_I18N["ja"] = {
   "runners.pair.service.repair_stop": "サービスを停止し、その認証情報を脇へ移します。認証情報がある間 pair は拒否し、このペアリングはいずれにせよそれを失効させます。",
   "runners.pair.service.save": "{path} をこの設定で置き換えます。コマンドは install のファイルを runner.toml.install として横に残します。選んだプロジェクトとそのリポジトリ (エージェントはそこでプルリクエストを開きます)、選んだツール (ランナーができる限り maity-runner 用にインストールし最新に保ちます)、エージェントがコミットするときの名義を許可・指定します。秘密情報は含みません。",
   "runners.pair.service.save_hint": "Claude Code、Codex、OpenCode はランナーが自分でインストールします (install = true)。agy は先に maity-runner 用にインストールしておく必要があります。挙げたのに存在しないツールは maity-runner check でエラーになり、ランナーはどのエージェントにも提供しません。state_dir と workspaces は install が書いたままにしてください。",
-  "runners.pair.service.start": "サービスを起動します。install = true なら、ランナーは起動時に Claude Code をインストールします:",
+  "runners.pair.service.start": "サービスを起動します。install = true なら、ランナーは起動時に、選んだツールのうちインストールできるものをインストールします:",
   "runners.pair.start": "起動します: {command}。",
   "runners.pair.step_up": "ランナーのペアリング",
   "runners.pair.submit": "ペアリング用の行を作成",

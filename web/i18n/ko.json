@@ -4638,7 +4638,7 @@
   "runners.pair.service.save_hint": "Claude Code, Codex, OpenCode는 러너가 직접 설치해요(install = true). agy는 먼저 maity-runner용으로 설치해야 해요. 적었지만 없는 도구는 maity-runner check에서 오류이고, 러너는 그것을 어떤 에이전트에도 제공하지 않아요. state_dir와 workspaces는 install이 쓴 그대로 두세요.",
   "runners.pair.service.forge": "포지에 maity-runner로 로그인하세요. GitHub라면 gh로 해요 (sudo apt install gh). 에이전트의 git push는 이 로그인을 쓰고, 그 풀 리퀘스트(maity gh)에도 필요해요.",
   "runners.pair.service.forge_hint": "로그인이 없으면 첫 push가 \"could not read Username\"으로 실패해요. 에이전트에게 맡길 수 있는 로그인을 쓰세요. 허용된 명령이 실행하는 코드는 그 로그인이 허용하는 곳이면 어디든 push할 수 있어요.",
-  "runners.pair.service.start": "서비스를 시작하세요. install = true이면 러너가 시작하면서 Claude Code를 설치해요:",
+  "runners.pair.service.start": "서비스를 시작하세요. install = true이면 러너가 시작하면서 고른 도구 중 설치할 수 있는 것을 설치해요:",
   "runners.pair.service.check": "도구와 포지에 로그인했으면, 그 사용자로 검사하세요. 아직 빠진 것을 알려줘요:",
   "runners.pair.service.repair_stop": "서비스를 멈추고 그 자격 증명을 옆으로 옮기세요. 자격 증명이 있는 동안 pair는 거부하고, 이 페어링은 어차피 그것을 취소해요.",
   "runners.pair.service.repair_line": "maity-runner로, install의 설정으로 다시 페어링하세요. 이 줄은 한 번만 표시되며 {time}에 만료돼요:",

@@ -71,6 +71,12 @@ const REPORTED = {
     projects: ["maintainer/maity"], repositories: ["github.com/oliver-zehentleitner/*"], require_local_approval: true,
     tools: [{ id: "claude-code", install: true, update: "daily" }, { id: "codex", install: true, update: "never" }],
   },
+  // A report without require_local_approval (review A3213): it says nothing of it.
+  "card-no-approval-key": {
+    backend: "local", max_agents: 3, running: 0, targets: [],
+    harnesses: [{ id: "claude-code", modes: ["supervised"], default_mode: "supervised", models: ["opus"], efforts: [] }],
+    projects: ["maintainer/maity"], repositories: ["github.com/oliver-zehentleitner/maity"], tools: [],
+  },
   // A runner that has not reported yet.
   "card-unreported": null,
 };

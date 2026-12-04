@@ -4812,7 +4812,7 @@ window.MAITY_I18N["de"] = {
   "runners.pair.service.repair_stop": "Stoppe den Dienst und lege seine Zugangsdaten beiseite: pair verweigert, solange welche da sind, und diese Kopplung widerruft sie ohnehin.",
   "runners.pair.service.save": "Ersetze {path} durch diese Konfiguration; der Befehl behält die Datei von install daneben als runner.toml.install. Sie erlaubt die Projekte, die du gewählt hast, mit ihren Repositories, in denen Agents ihre Pull Requests öffnen, die Werkzeuge, die du wählst und die der Runner für maity-runner installiert und aktuell hält, wo er kann, und unter wem die Agents committen; sie enthält kein Geheimnis.",
   "runners.pair.service.save_hint": "Claude Code, Codex und OpenCode installiert der Runner selbst (install = true); agy muss zuerst für maity-runner installiert werden. Ein genanntes, aber fehlendes Werkzeug ist ein Fehler in maity-runner check, und der Runner bietet es keinem Agent an. Lass state_dir und workspaces so, wie install sie geschrieben hat.",
-  "runners.pair.service.start": "Starte den Dienst; mit install = true installiert der Runner dabei Claude Code:",
+  "runners.pair.service.start": "Starte den Dienst; mit install = true installiert der Runner dabei die gewählten Tools, die er installieren kann:",
   "runners.pair.start": "Starte ihn: {command}.",
   "runners.pair.step_up": "Einen Runner koppeln",
   "runners.pair.submit": "Kopplungszeile erstellen",

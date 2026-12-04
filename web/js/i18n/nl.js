@@ -4812,7 +4812,7 @@ window.MAITY_I18N["nl"] = {
   "runners.pair.service.repair_stop": "Stop de service en zet zijn toegangsgegevens opzij: pair weigert zolang die er zijn, en deze koppeling trekt ze toch in.",
   "runners.pair.service.save": "Vervang {path} door deze configuratie; de opdracht bewaart het bestand van install ernaast als runner.toml.install. Ze staat de projecten die je koos toe met hun repositories, waar agents hun pull requests openen, de tools die je kiest, die de runner waar hij kan voor maity-runner installeert en bijwerkt, en onder wie de agents committen; ze bevat geen geheim.",
   "runners.pair.service.save_hint": "Claude Code, Codex en OpenCode installeert de runner zelf (install = true); agy moet eerst voor maity-runner geïnstalleerd worden. Een genoemd maar ontbrekend hulpmiddel is een fout in maity-runner check, en de runner biedt het aan geen agent aan. Laat state_dir en workspaces zoals install ze schreef.",
-  "runners.pair.service.start": "Start de service; met install = true installeert de runner Claude Code bij het starten:",
+  "runners.pair.service.start": "Start de service; met install = true installeert de runner bij het starten de gekozen tools die hij kan installeren:",
   "runners.pair.start": "Start hem: {command}.",
   "runners.pair.step_up": "Een runner koppelen",
   "runners.pair.submit": "De koppelregel aanmaken",

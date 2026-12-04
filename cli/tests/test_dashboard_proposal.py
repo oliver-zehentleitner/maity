@@ -87,6 +87,48 @@ def test_a_cards_settings_keep_what_the_runner_restricts(cases: dict[str, Any]) 
     unreported = tomllib.loads(cases["card-unreported"]["config"])
     assert "require_local_approval" not in unreported["limits"]
     assert "max_agents" not in unreported["limits"]
+    # A report without require_local_approval leaves it to the file too (review A3213): merged
+    # into a file that requires local approval, it stays required.
+    no_key = tomllib.loads(cases["card-no-approval-key-service"]["config"])
+    assert "require_local_approval" not in no_key["limits"]
+    base = tomllib.loads(cases["complete-service"]["config"])
+    base["limits"]["require_local_approval"] = True
+    cfg = config.parse(merged(base, no_key), Path("card-no-approval-key-service.toml"))
+    assert cfg.limits.require_local_approval
+
+
+def restrictive(cases: dict[str, Any], way: str) -> dict[str, Any]:
+    """The complete proposal of `way` as a file that allows less: no project, no repository,
+    no pull request, every tool supervised only."""
+    base = tomllib.loads(cases["complete-service" if way == "service" else "complete"]["config"])
+    base["limits"]["projects"] = []
+    base["limits"]["repositories"] = []
+    for grant in base["repositories"].values():
+        grant["pull_requests"] = False
+    for harness in base["harness"].values():
+        harness["modes"] = ["supervised"]
+    return base
+
+
+def test_a_card_never_widens_what_the_runner_allows(cases: dict[str, Any]) -> None:
+    """Review A3212: merged into a file that keeps pull requests off, or (before the runner
+    reports its lists) allows no project or repository, a card's settings turn nothing on."""
+    for name in ("card-approval", "card-unreported"):
+        for way in ("", "-service"):
+            case = cases[name + way]
+            raw = merged(restrictive(cases, case["way"]), tomllib.loads(case["config"]))
+            cfg = config.parse(raw, Path(f"{name}{way}.toml"))
+            assert cfg.repositories, name + way
+            assert not any(g.pull_requests for g in cfg.repositories.values()), name + way
+            if name == "card-unreported":
+                assert cfg.limits.projects == () and cfg.limits.repositories == (), name + way
+                assert all(h.modes == ("supervised",) for h in cfg.harnesses.values()), name + way
+    # A runner that reported its lists keeps them as reported.
+    card = tomllib.loads(cases["card-approval-service"]["config"])
+    reported = merged(restrictive(cases, "service"), card)
+    cfg = config.parse(reported, Path("card-approval-service.toml"))
+    assert cfg.limits.projects == ("maintainer/maity",)
+    assert cfg.limits.repositories == ("github.com/oliver-zehentleitner/*",)
 
 
 def test_the_complete_proposal_holds_what_a_working_runner_needs(cases: dict[str, Any]) -> None:

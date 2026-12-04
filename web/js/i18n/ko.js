@@ -4699,7 +4699,7 @@ window.MAITY_I18N["ko"] = {
   "runners.pair.service.repair_stop": "서비스를 멈추고 그 자격 증명을 옆으로 옮기세요. 자격 증명이 있는 동안 pair는 거부하고, 이 페어링은 어차피 그것을 취소해요.",
   "runners.pair.service.save": "{path}를 이 설정으로 바꾸세요. 명령은 install의 파일을 옆에 runner.toml.install로 남겨요. 선택한 프로젝트와 그 저장소(에이전트가 풀 리퀘스트를 여는 곳), 선택한 도구(러너가 가능한 경우 maity-runner를 위해 설치하고 최신으로 유지해요), 에이전트가 커밋할 때 쓰는 이름을 담아요. 비밀 정보는 들어 있지 않아요.",
   "runners.pair.service.save_hint": "Claude Code, Codex, OpenCode는 러너가 직접 설치해요(install = true). agy는 먼저 maity-runner용으로 설치해야 해요. 적었지만 없는 도구는 maity-runner check에서 오류이고, 러너는 그것을 어떤 에이전트에도 제공하지 않아요. state_dir와 workspaces는 install이 쓴 그대로 두세요.",
-  "runners.pair.service.start": "서비스를 시작하세요. install = true이면 러너가 시작하면서 Claude Code를 설치해요:",
+  "runners.pair.service.start": "서비스를 시작하세요. install = true이면 러너가 시작하면서 고른 도구 중 설치할 수 있는 것을 설치해요:",
   "runners.pair.start": "시작하세요: {command}.",
   "runners.pair.step_up": "러너 연결",
   "runners.pair.submit": "페어링 줄 만들기",

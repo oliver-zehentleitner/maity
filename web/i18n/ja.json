@@ -4638,7 +4638,7 @@
   "runners.pair.service.save_hint": "Claude Code、Codex、OpenCode はランナーが自分でインストールします (install = true)。agy は先に maity-runner 用にインストールしておく必要があります。挙げたのに存在しないツールは maity-runner check でエラーになり、ランナーはどのエージェントにも提供しません。state_dir と workspaces は install が書いたままにしてください。",
   "runners.pair.service.forge": "フォージに maity-runner としてログインします。GitHub なら gh で (sudo apt install gh)。エージェントの git push はこのログインを使い、そのプルリクエスト (maity gh) にも必要です。",
   "runners.pair.service.forge_hint": "ログインがないと、最初の push が \"could not read Username\" で失敗します。エージェントに任せてよいログインを使ってください。許可されたコマンドが実行するコードは、そのログインが許す先ならどこへでも push できます。",
-  "runners.pair.service.start": "サービスを起動します。install = true なら、ランナーは起動時に Claude Code をインストールします:",
+  "runners.pair.service.start": "サービスを起動します。install = true なら、ランナーは起動時に、選んだツールのうちインストールできるものをインストールします:",
   "runners.pair.service.check": "ツールとフォージにログインしたら、そのユーザーとしてチェックします。まだ足りないものを表示します:",
   "runners.pair.service.repair_stop": "サービスを停止し、その認証情報を脇へ移します。認証情報がある間 pair は拒否し、このペアリングはいずれにせよそれを失効させます。",
   "runners.pair.service.repair_line": "maity-runner として、install の設定で再ペアリングします。この行は一度だけ表示され、{time} に期限切れになります:",

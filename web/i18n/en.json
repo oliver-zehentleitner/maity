@@ -4751,7 +4751,7 @@
   "runners.pair.service.save_hint": "The runner installs Claude Code, Codex and OpenCode itself (install = true); agy has to be installed for maity-runner first. A tool that is listed but missing is an error in maity-runner check, and the runner offers it to no agent. Keep state_dir and workspaces as install wrote them.",
   "runners.pair.service.forge": "Log the forge in as maity-runner, for GitHub with gh (sudo apt install gh): an agent's git push uses this login, and its pull requests (maity gh) need it.",
   "runners.pair.service.forge_hint": "Without it the first push fails with \"could not read Username\". Give it a login you would hand to the agents: code an allowed command runs can push wherever that login may.",
-  "runners.pair.service.start": "Start the service; with install = true the runner installs Claude Code as it starts:",
+  "runners.pair.service.start": "Start the service; with install = true the runner installs the tools you picked that it can install as it starts:",
   "runners.pair.service.check": "Once the tools and the forge are logged in, check it as its user; it says what is still missing:",
   "runners.pair.service.repair_stop": "Stop the service and move its credential aside: pair refuses while one is there, and this pairing revokes it anyway.",
   "runners.pair.service.repair_line": "Pair it again as maity-runner, with install's configuration. This line is shown once and expires {time}:",

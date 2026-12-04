@@ -4812,7 +4812,7 @@ window.MAITY_I18N["pt"] = {
   "runners.pair.service.repair_stop": "Pare o serviço e mova a credencial dele para o lado: pair recusa enquanto houver uma, e este emparelhamento a revoga de qualquer forma.",
   "runners.pair.service.save": "Substitua {path} por esta configuração; o comando guarda o arquivo do install ao lado como runner.toml.install. Ela permite os projetos que você escolheu com os repositórios deles, onde os agentes abrem seus pull requests, as ferramentas que você escolher, que o runner instala e mantém atualizadas para maity-runner quando pode, e com que identidade os agentes fazem commit; não contém nenhum segredo.",
   "runners.pair.service.save_hint": "O runner instala por conta própria o Claude Code, o Codex e o OpenCode (install = true); o agy precisa ser instalado antes para maity-runner. Uma ferramenta listada mas ausente é um erro no maity-runner check, e o runner não a oferece a nenhum agente. Mantenha state_dir e workspaces como o install os gravou.",
-  "runners.pair.service.start": "Inicie o serviço; com install = true o runner instala o Claude Code ao iniciar:",
+  "runners.pair.service.start": "Inicie o serviço; com install = true o runner instala ao iniciar as ferramentas escolhidas que sabe instalar:",
   "runners.pair.start": "Inicie-o: {command}.",
   "runners.pair.step_up": "Emparelhar um runner",
   "runners.pair.submit": "Criar a linha de emparelhamento",

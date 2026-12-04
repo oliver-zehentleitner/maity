@@ -4751,7 +4751,7 @@
   "runners.pair.service.save_hint": "Claude Code, Codex en OpenCode installeert de runner zelf (install = true); agy moet eerst voor maity-runner geïnstalleerd worden. Een genoemd maar ontbrekend hulpmiddel is een fout in maity-runner check, en de runner biedt het aan geen agent aan. Laat state_dir en workspaces zoals install ze schreef.",
   "runners.pair.service.forge": "Log de forge in als maity-runner, voor GitHub met gh (sudo apt install gh): de git push van een agent gebruikt deze login, en zijn pull requests (maity gh) hebben hem nodig.",
   "runners.pair.service.forge_hint": "Zonder login mislukt de eerste push met \"could not read Username\". Geef het een login die je aan de agents zou toevertrouwen: code die een toegestane opdracht draait, kan pushen waar die login mag.",
-  "runners.pair.service.start": "Start de service; met install = true installeert de runner Claude Code bij het starten:",
+  "runners.pair.service.start": "Start de service; met install = true installeert de runner bij het starten de gekozen tools die hij kan installeren:",
   "runners.pair.service.check": "Zodra de tools en de forge zijn ingelogd, controleer hem als zijn gebruiker; hij zegt wat er nog ontbreekt:",
   "runners.pair.service.repair_stop": "Stop de service en zet zijn toegangsgegevens opzij: pair weigert zolang die er zijn, en deze koppeling trekt ze toch in.",
   "runners.pair.service.repair_line": "Koppel hem opnieuw als maity-runner, met de configuratie van install. Deze regel wordt één keer getoond en verloopt {time}:",

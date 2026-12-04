@@ -4812,7 +4812,7 @@ window.MAITY_I18N["en"] = {
   "runners.pair.service.repair_stop": "Stop the service and move its credential aside: pair refuses while one is there, and this pairing revokes it anyway.",
   "runners.pair.service.save": "Replace {path} with this configuration; the command keeps install's file beside it as runner.toml.install. It allows the projects you chose with their repositories, where agents open their pull requests, the tools you pick, which the runner installs and keeps current for maity-runner where it can, and who the agents commit as; it holds no secret.",
   "runners.pair.service.save_hint": "The runner installs Claude Code, Codex and OpenCode itself (install = true); agy has to be installed for maity-runner first. A tool that is listed but missing is an error in maity-runner check, and the runner offers it to no agent. Keep state_dir and workspaces as install wrote them.",
-  "runners.pair.service.start": "Start the service; with install = true the runner installs Claude Code as it starts:",
+  "runners.pair.service.start": "Start the service; with install = true the runner installs the tools you picked that it can install as it starts:",
   "runners.pair.start": "Start it: {command}.",
   "runners.pair.step_up": "Pairing a runner",
   "runners.pair.submit": "Create the pairing line",

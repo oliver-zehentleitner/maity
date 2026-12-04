@@ -276,7 +276,8 @@ window.Maity = window.Maity || {};
       projects: strings(caps.projects, Boolean),
       repositories: strings(caps.repositories, Boolean),
       maxAgents: Number.isInteger(caps.max_agents) && caps.max_agents >= 1 ? caps.max_agents : null,
-      approval: caps.require_local_approval === true,
+      // A report without the key says nothing of it: null, so the card leaves it to the file.
+      approval: typeof caps.require_local_approval === "boolean" ? caps.require_local_approval : null,
       harnesses, tools,
     };
   }
@@ -290,6 +291,8 @@ window.Maity = window.Maity || {};
   // [backend] and its layout, so it names neither [hub] nor [backend], and it keeps what the
   // runner reports it restricts: require_local_approval, max_agents, the projects and
   // repositories it allows, each tool's modes and efforts and whether the runner installs it.
+  // It never has an active key that could allow more than the runner reported: pull_requests,
+  // which it does not report, and lists or modes it has not reported are comments to opt into.
   function starterConfig(hubUrl, projects, way, choice) {
     const service = way === "service";
     const c = choice || {};
@@ -313,11 +316,16 @@ window.Maity = window.Maity || {};
       const t = kept.tools[id];
       return t ? [...(t.install ? ["install = true"] : []), ...(t.update === "daily" ? ["update = \"daily\""] : [])] : [];
     };
+    // On a card a tool the runner reports no modes for keeps the file's: interactive may be
+    // more than it allows (without modes it starts supervised only), so that is a comment.
+    const unknownModes = (id) => kept && !(offer(id) && offer(id).modes.length);
+    const modesLine = (id) => (unknownModes(id) ? "# " : "") + "modes = [" + modesOf(id).map(q).join(", ") + "]"
+      + (unknownModes(id) ? "   # keep yours; without modes it starts this tool supervised only" : "");
     const harness = (id) => [
       "[harness." + id + "]",
       ...installs(id),
       ...(id === "antigravity" && !offer(id) ? ["# agy has no installer in the runner: install it for the agents' user first (docs/runners.md, Antigravity)"] : []),
-      "modes = [" + modesOf(id).map(q).join(", ") + "]",
+      modesLine(id),
       ...(offer(id) && modesOf(id).includes(offer(id).default_mode) && offer(id).default_mode !== modesOf(id)[0]
         ? ["default_mode = " + q(offer(id).default_mode)] : []),
       ...(modelsOf(id).length ? ["models = [" + modelsOf(id).map(q).join(", ") + "]"] : []),
@@ -326,31 +334,39 @@ window.Maity = window.Maity || {};
     ];
     // A grant opens pull requests (through maity gh, which needs gh logged in as the agents'
     // user); which checks the agents may run is the project's to say, so `allow` is a comment.
+    // On a card pull_requests is an opt-in comment too: the runner does not report it, and an
+    // active key merged into a file that keeps it false would turn it on (review A3212).
     const grant = (repo) => [
       "[repositories." + q(repo) + "]",
-      "pull_requests = true",
+      kept ? "# pull_requests = true   # opt in: lets agents open pull requests for this repository" : "pull_requests = true",
       "# allow = [\"make *\"]   # the project's checks agents may run, each ending in \" *\"\n",
     ];
     const gitLines = git ? ["[git]", "name = " + q(git.name), "email = " + q(git.email)]
       : ["# Who the agents commit as; without [git] they commit as \"Maity agent <maity-agent@invalid>\".\n# [git]\n# name = \"Your agents\"\n# email = \"agents@example.org\""];
     if (kept) {
       // The runner's own lists stay as it reports them; what the hub attaches it to beyond them
-      // is named in a comment, for the person to add.
+      // is named in a comment, for the person to add. Before it reports them the lists are
+      // unknown, so no active key: the hub's attachments are suggestions in comments only, as
+      // an active list merged into a file that allows less would widen it (review A3212).
+      // Never an active key that could allow more than the runner reported.
       const names = projects.map((p) => p.full_name);
-      const allowedProjects = kept.projects || names;
-      const moreProjects = kept.projects ? names.filter((n) => !kept.projects.includes(n)) : [];
+      const moreProjects = kept.projects ? names.filter((n) => !kept.projects.includes(n)) : names;
       const allowedRepos = kept.repositories || repos;
-      const moreRepos = kept.repositories ? repos.filter((r) => !allowedBy(kept.repositories, r)) : [];
+      const moreRepos = kept.repositories ? repos.filter((r) => !allowedBy(kept.repositories, r)) : repos;
+      const list = (key, allowed, more, words) => (allowed
+        ? [key + " = [" + allowed.map(q).join(", ") + "]",
+          ...(more.length ? ["# " + words.reported + ": " + more.map(q).join(", ")] : [])]
+        : ["# " + key + ": keep yours" + (more.length ? "; " + words.unreported + ": " + more.map(q).join(", ") : "")]);
       return [
         "# Maity runner: settings to merge into " + (service ? SERVICE.config : CONFIG_PATH)
           + "\n# Proposed by the dashboard from what it shows and what the runner reports; it holds no secret."
           + "\n# Change or add only the keys below and keep every other one: [hub], [backend], [backend.local] and the rest of your file stay as they are.",
         "",
         "[limits]",
-        "projects = [" + allowedProjects.map(q).join(", ") + "]",
-        ...(moreProjects.length ? ["# the hub attaches it to these too, which this file does not allow yet: " + moreProjects.map(q).join(", ")] : []),
-        "repositories = [" + allowedRepos.map(q).join(", ") + "]",
-        ...(moreRepos.length ? ["# these projects' repositories, which this file does not allow yet: " + moreRepos.map(q).join(", ")] : []),
+        ...list("projects", kept.projects, moreProjects, { reported: "the hub attaches it to these too, which this file does not allow yet",
+          unreported: "the hub attaches it to these, which you may add" }),
+        ...list("repositories", kept.repositories, moreRepos, { reported: "these projects' repositories, which this file does not allow yet",
+          unreported: "these projects' repositories, which you may add" }),
         kept.maxAgents ? "max_agents = " + kept.maxAgents : "# max_agents: keep yours",
         ...(kept.approval === true ? ["require_local_approval = true"]
           : kept.approval === null ? ["# require_local_approval: keep yours"] : []),

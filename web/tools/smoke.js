@@ -4203,14 +4203,34 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && merged.includes('projects = ["me/shop"]\n# the hub attaches it to these too, which this file does not allow yet: "me/new"\n')
       && merged.includes('repositories = ["github.com/me/*"]\n# these projects\' repositories, which this file does not allow yet: "github.com/other/new"\n')
       && merged.includes('[harness.codex]\ninstall = true\nmodes = ["supervised"]\nefforts = ["low", "high"]\n')
-      && merged.includes('[repositories."github.com/me/shop"]\n') && !merged.includes('[repositories."github.com/other/new"]')
+      && merged.includes('[repositories."github.com/me/shop"]\n# pull_requests = true   # opt in: lets agents open pull requests for this repository\n')
+      && !/^pull_requests/m.test(merged) && !merged.includes('[repositories."github.com/other/new"]')
       && !/^\[(hub|backend)/m.test(merged) && !/^(url|state_dir|kind|layout|workspaces) =/m.test(merged) && !merged.includes("update = "),
       "runners: a paired runner's proposal keeps local approval, max_agents, its lists, modes, efforts and installs, and names no [hub] or [backend] " + JSON.stringify(merged));
+    // Nothing reported yet: no active key that could allow more than its file (review A3212):
+    // the lists, modes and pull requests are comments, the hub's attachments suggestions.
     const unknown = win.Maity.runnerStarterConfig("https://h.example", [{ full_name: "me/shop", repository: { url: "https://github.com/me/shop" } }], "terminal",
       { harnesses: ["claude-code"], existing: existingOf(null) });
     expect(unknown.includes("# require_local_approval: keep yours") && unknown.includes("# max_agents: keep yours") && !/^\[(hub|backend)/m.test(unknown)
-      && unknown.includes('projects = ["me/shop"]\nrepositories = ["github.com/me/shop"]\n'),
-      "runners: a paired runner that reported nothing yet: approval and max_agents left to its file " + JSON.stringify(unknown));
+      && unknown.includes('# projects: keep yours; the hub attaches it to these, which you may add: "me/shop"\n')
+      && unknown.includes('# repositories: keep yours; these projects\' repositories, which you may add: "github.com/me/shop"\n')
+      && !/^(projects|repositories|pull_requests|modes) =/m.test(unknown)
+      && unknown.includes('# pull_requests = true   # opt in: lets agents open pull requests for this repository\n')
+      && unknown.includes('# modes = ["interactive", "supervised"]   # keep yours'),
+      "runners: a paired runner that reported nothing yet: approval, max_agents, lists, modes and pull requests left to its file " + JSON.stringify(unknown));
+    // A report without require_local_approval leaves it to the file, as no report does (review A3213).
+    const noKey = win.Maity.runnerStarterConfig("https://h.example", [{ full_name: "me/shop", repository: { url: "https://github.com/me/shop" } }], "terminal",
+      { harnesses: ["claude-code"], existing: existingOf({ projects: ["me/shop"], repositories: ["github.com/me/shop"], max_agents: 2, harnesses: [], tools: [] }) });
+    const offKey = win.Maity.runnerStarterConfig("https://h.example", [], "terminal",
+      { harnesses: ["claude-code"], existing: existingOf({ projects: [], repositories: [], require_local_approval: false, harnesses: [], tools: [] }) });
+    expect(noKey.includes("# require_local_approval: keep yours") && !/^require_local_approval/m.test(noKey) && !offKey.includes("require_local_approval"),
+      "runners: a report without require_local_approval keeps the comment, one with false names nothing " + JSON.stringify([noKey, offKey]));
+    // Pairing a new runner still proposes the complete file, pull requests on.
+    const fresh = win.Maity.runnerStarterConfig("https://h.example", [{ full_name: "me/shop", repository: { url: "https://github.com/me/shop" } }], "terminal",
+      { harnesses: ["claude-code"] });
+    expect(fresh.includes('projects = ["me/shop"]\nrepositories = ["github.com/me/shop"]\n') && fresh.includes('[repositories."github.com/me/shop"]\npull_requests = true\n')
+      && fresh.includes('\nmodes = ["interactive", "supervised"]\n'),
+      "runners: pairing proposes the complete file, its lists, modes and pull requests active " + JSON.stringify(fresh));
   }
   // A tool the runner installs itself is not "not installed" while its install runs or after
   // it failed (review A2146): the runner's `tools` entry says which.
@@ -4254,7 +4274,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && shown().includes('projects = ["maintainer/maity", "maintainer/sample"]\nrepositories = ["github.com/oliver-zehentleitner/*"]\nmax_agents = 4\n')
       && shown().includes('\n[git]\nname = "Maity agents"\nemail = "agents@maity.example"\n')
       && shown().includes('[harness.claude-code]\nmodes = ["interactive", "supervised"]\nmodels = ["opus", "sonnet"]\n')
-      && shown().includes('[harness.codex]\nmodes = ["supervised"]\n') && shown().includes('[repositories."github.com/oliver-zehentleitner/maity"]\npull_requests = true\n')
+      && shown().includes('[harness.codex]\nmodes = ["supervised"]\n')
+      && shown().includes('[repositories."github.com/oliver-zehentleitner/maity"]\n# pull_requests = true   # opt in: lets agents open pull requests for this repository\n')
+      && !/^pull_requests/m.test(shown())
       && !shown().includes("opencode") && !shown().includes("install =") && !shown().includes("require_local_approval ="),
       "runners: the card's proposal: the runner's lists, max_agents and modes kept, the tools it advertises with their models, [git] from one's agent " + JSON.stringify(shown()));
     expect(!/^\[(hub|backend)/m.test(shown()) && !/^(url|state_dir|kind|layout|workspaces) =/m.test(shown()),

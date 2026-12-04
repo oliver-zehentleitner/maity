@@ -258,7 +258,8 @@ that the file holds only the keys without a default (108b029e, cli/context/runne
   Rejected: proposing `make *`, which would grant a command the project may not use.
 - **The file's comments stay English and outside the catalog** (rendering.md: the starter
   configuration is no text of the page), so `tools/strings-baseline.json` allows `runners.js`
-  twelve such literals (seven, then the card's merge header and comments). Rejected:
+  seventeen such literals (seven, then the card's merge header and comments, then its opt-in
+  and suggestion comments). Rejected:
   translating them, which would make the file differ by the viewer's language and leave
   `starter_configs.py` checking only English.
 - **On a paired runner's card: settings to merge, never a replacement** (review A3212, 2026-12-04).
@@ -270,8 +271,17 @@ that the file holds only the keys without a default (108b029e, cli/context/runne
   reports that has a key: `require_local_approval = true`, `max_agents`, its own `projects` and
   `repositories` (the hub's beyond them in a comment), each tool's `modes`, `default_mode` and
   `efforts`, and `install`/`update` from its `tools`. A runner that has not reported leaves
-  approval and `max_agents` to its file in a comment. Pairing, a new runner with no file but
-  install's, keeps the complete file and its command. `cli/tests/test_dashboard_proposal.py`
+  approval and `max_agents` to its file in a comment, and so does a report without
+  `require_local_approval` (review A3213: read as false, it dropped the comment). **The card never widens a local permission
+  it cannot see** (review A3212 closure, 2026-12-04): merged into a file with
+  `pull_requests = false`, the card's active `pull_requests = true` turned it on, since the
+  runner does not report that setting; and before a report, the hub's attachments put in as the
+  lists turned empty `projects` and `repositories` into two of each. So on the card each grant's
+  `pull_requests` is an opt-in comment, and an unreported list or tool's `modes` (absent means
+  supervised only) is a comment naming the hub's suggestions; when in doubt, a comment.
+  `lead` and `allow` are never active either. Rejected: an active key with the hub's values as a
+  default, which a key-by-key merge applies over the runner's stricter one. Pairing, a new
+  runner with no file but install's, keeps the complete file and its command. `cli/tests/test_dashboard_proposal.py`
   reads the card's cases merged key by key into a complete file. Rejected: the replacement with
   the reported values filled in, which still cannot know `[backend]`, ssh hosts, `agent_path`,
   `[limits.restart]` or any key the runner does not report; a diff command run on the runner's

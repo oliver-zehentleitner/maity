@@ -4638,7 +4638,7 @@
   "runners.pair.service.save_hint": "运行器会自行安装 Claude Code、Codex 和 OpenCode（install = true）；agy 需先为 maity-runner 安装。列出但缺失的工具在 maity-runner check 中是错误，运行器也不会把它提供给任何智能体。请保持 state_dir 和 workspaces 为 install 写入的值。",
   "runners.pair.service.forge": "以 maity-runner 身份登录代码托管平台，GitHub 用 gh（sudo apt install gh）：智能体的 git push 使用此登录，其拉取请求（maity gh）也需要它。",
   "runners.pair.service.forge_hint": "没有登录时，第一次 push 会因 \"could not read Username\" 而失败。请使用你愿意交给智能体的登录：允许的命令所运行的代码可以 push 到该登录允许的任何地方。",
-  "runners.pair.service.start": "启动服务；若 install = true，运行器会在启动时安装 Claude Code：",
+  "runners.pair.service.start": "启动服务；若 install = true，运行器会在启动时安装你选择的、它能安装的工具：",
   "runners.pair.service.check": "工具和代码托管平台都登录后，以它的用户身份检查；它会说明还缺什么：",
   "runners.pair.service.repair_stop": "停止服务，并把它的凭据移到一边：只要凭据还在，pair 就会拒绝，而且这次配对无论如何都会吊销它。",
   "runners.pair.service.repair_line": "以 maity-runner 身份、用 install 的配置重新配对。此行只显示一次，并于 {time} 过期：",

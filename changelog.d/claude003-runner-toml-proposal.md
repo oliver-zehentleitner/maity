@@ -12,7 +12,13 @@
   settings to merge into the runner's existing file, never a replacement: no `[hub]` or
   `[backend]`, no command that writes the file, and what the runner reports it restricts kept
   (`require_local_approval = true`, `max_agents`, its projects and repositories, each tool's
-  modes, default mode, efforts, install and update), with the tools it advertises picked.
+  modes, default mode, efforts, install and update), with the tools it advertises picked. It
+  never has an active key that could allow more than the runner reports: `pull_requests = true`
+  is an opt-in comment in each grant, and before the runner reports, its projects,
+  repositories and each tool's modes are comments that suggest the hub's. A report without
+  `require_local_approval` leaves it to the file in a comment, as no report does.
+- web: the service way's start step says the runner installs the tools picked that it can
+  install, not Claude Code alone.
 - web: the service way's login step names the tools picked there: Claude Code's and Codex's
   commands, words only for agy; at pairing the terminal way starts from the tools picked on the
   service way.
