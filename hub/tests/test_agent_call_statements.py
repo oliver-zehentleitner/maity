@@ -70,7 +70,8 @@ def _kinds(sent: list[str]) -> list[str]:
             table = _FIRST_COLUMN.match(statement)
             found.append(f"SELECT {table.group(1) if table else '?'}")
         else:
-            found.append(" ".join(words[: 3 if words[0].upper() == "INSERT" else 2]))
+            # INSERT INTO <table> and DELETE FROM <table>; UPDATE <table>.
+            found.append(" ".join(words[: 3 if words[0].upper() in ("INSERT", "DELETE") else 2]))
     return found
 
 
@@ -89,15 +90,36 @@ def _project_rows(sent: list[str]) -> int:
     return sum("FROM project LEFT OUTER JOIN human" in s and "project.id = " in s for s in sent)
 
 
-@pytest.fixture(autouse=True)
-def _no_nonce_sweep_in_a_measurement(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("run", [1, 2])
+def test_every_test_starts_the_process_s_nonce_claims_at_zero(run: int) -> None:
     """Where the database keeps the nonces, every `SWEEP_EVERY`th claim of the process also
-    deletes the expired ones (`nonces.first_use`). The process's count comes from whatever
-    tests ran before, so each test here starts it at zero: no test of this file claims that
-    many, and a list of a call's writes never holds that delete by chance."""
+    deletes the expired ones (`nonces.first_use`), and the count would come from whatever
+    tests ran before. `conftest._fresh_process_state` starts it at zero for every test of
+    every file (review A3228), so a list of a call's writes never holds that delete by
+    chance. Each run leaves the count one short of a sweep; the one after it, in the same
+    process, still finds zero."""
     from maity_hub.auth import nonces
 
-    monkeypatch.setattr(nonces, "_claims", [0])
+    assert nonces._claims == [0]
+    nonces._claims[0] = nonces.SWEEP_EVERY - 1
+
+
+def test_a_statement_that_is_no_select_is_named_with_its_table() -> None:
+    """`_kinds` names a write by its verb and its table, a delete too: an unexpected one in
+    a list of writes says what it deleted from."""
+    assert _kinds(
+        [
+            "DELETE FROM request_nonce WHERE request_nonce.expires_at < ?",
+            "INSERT INTO request_nonce (credential_id, nonce) VALUES (?, ?)",
+            "UPDATE credential SET last_used_at=?",
+            "SELECT credential.id, (SELECT nonce_epoch.since FROM nonce_epoch) FROM credential",
+        ]
+    ) == [
+        "DELETE FROM request_nonce",
+        "INSERT INTO request_nonce",
+        "UPDATE credential",
+        "SELECT credential",
+    ]
 
 
 def test_the_last_use_s_update_compiles_on_every_engine() -> None:
@@ -613,6 +635,89 @@ def test_a_claim_handed_over_moves_to_the_session_on_the_very_next_call(
     assert "UPDATE card" not in _kinds(before_route)
 
 
+# --- the claim columns, on the read that settles a call and on no other -----------------------
+
+
+def _attachment_reads(sent: list[str]) -> list[bool]:
+    """The reads of an instance's live attachments in `sent` (`caller.attachments`), each as
+    whether it asks for the instance's claims: the two EXISTS over the cards, `holds` and
+    `strays`."""
+    reads = [s for s in sent if s.startswith("SELECT instance_attachment.membership_id")]
+    for read in reads:  # both columns or neither, and no card without them
+        assert (" AS holds" in read) == (" AS strays" in read) == ("FROM card" in read), read
+    return [" AS holds" in read for read in reads]
+
+
+def test_only_the_read_that_settles_a_call_asks_for_its_claims(
+    agent: factory.Agent, migrated: Engine
+) -> None:
+    """`attachment_in` reads the attachment alone; with `claims`, for `deps._resolve`, also
+    whether the instance holds a claim there and whether one strays from its session. A call
+    cannot be settled on a row read without them: it is refused before anything is written
+    (review A3228)."""
+    from maity_hub.auth import caller as auth
+
+    with migrated.connect() as conn:
+        project_id = conn.execute(
+            select(t.membership.c.project_id).where(t.membership.c.id == agent.membership_id)
+        ).scalar_one()
+    facts = _facts(agent, int(clock.now().timestamp()), agent.credential_id)
+    sent: list[str] = []
+
+    def heard(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        sent.append(" ".join(statement.split()))
+
+    with migrated.begin() as conn, statements.listening(migrated, heard):
+        who = auth.authenticate(conn, facts)
+        plain = auth.attachment_in(conn, who, project_id)
+        settling = auth.attachment_in(conn, who, project_id, claims=True)
+        every = auth.attachments(conn, agent.credential_id)
+        assert plain is not None and settling is not None
+        assert _attachment_reads(sent) == [False, True, False]
+        del sent[:]
+        for unsettled in ([plain], every):
+            with pytest.raises(RuntimeError, match="read with their claims"):
+                auth._present(conn, who, unsettled, True)
+        with pytest.raises(RuntimeError, match="read with their claims"):
+            auth.settle_in_project(conn, who, plain, facts, renew_leases=True)
+        # Refused before the session's read and every write (the read's limit is read first).
+        assert _writes(sent) == [] and "SELECT agent_session" not in _kinds(sent), sent
+        settled = auth.settle_in_project(conn, who, settling, facts, renew_leases=True)
+    assert not hasattr(plain, "holds") and not hasattr(plain, "strays")
+    assert (settling.holds, settling.strays) == (False, False)
+    assert plain._mapping == {k: v for k, v in settling._mapping.items() if k in plain._fields}
+    assert settled.membership_id == agent.membership_id
+    assert "UPDATE credential" in _writes(sent)  # the settled call wrote what was due
+
+
+def test_a_call_reads_its_claims_once_where_it_is_settled(
+    make_client: ClientFactory, agent: factory.Agent, migrated: Engine
+) -> None:
+    """Through the whole call: a project route's attachment read carries the claim columns
+    (it settles the call), and so does the one read of a call outside a project. The parts of
+    `GET /bootstrap` find the project's attachment again, each in its own transaction, to
+    refuse another project's or an isolated one: three reads, none of them with a subquery
+    on the cards, which nobody there reads."""
+    before_route, everything = _sent(migrated, _get(make_client, agent, TASKS))
+    assert _attachment_reads(before_route) == [True] == _attachment_reads(everything)
+    before_route, everything = _sent(migrated, _get(make_client, agent, f"{API}/me"))
+    assert _attachment_reads(before_route) == [True]
+    client = make_client()
+    answered: list[Any] = []
+
+    def bundle() -> Any:
+        path = f"{API}/bootstrap?project=maintainer/maity"
+        answered.append(client.get(path, headers=bearer(agent)))
+        return answered[-1]
+
+    before_route, everything = _sent(migrated, bundle)
+    parts = answered[0].json()
+    assert [parts[part]["status"] for part in ("me", "head", "project", "members")] == [200] * 4
+    assert _attachment_reads(before_route) == [True]  # the bundle's one call, outside a project
+    in_parts = _attachment_reads(everything)
+    assert in_parts.count(True) == 1 and in_parts.count(False) >= 3, everything
+
+
 # --- the readers of the last use ---------------------------------------------------------------
 
 
@@ -666,7 +771,7 @@ def test_the_epoch_is_read_with_the_credential_and_refuses_as_it_did(
     `timestamp_skew`, for an unknown credential too (the skew comes first), and one signed
     after it goes on to its credential. Driven on every engine with `nonces.shared` set: the
     epoch's row and the read are the same SQL, only PostgreSQL uses them."""
-    from maity_hub.auth import caller, nonces
+    from maity_hub.auth import nonces
 
     monkeypatch.setattr(nonces, "shared", lambda _conn: True)
     moment = clock.now().replace(microsecond=0) + timedelta(hours=1)
@@ -676,29 +781,176 @@ def test_the_epoch_is_read_with_the_credential_and_refuses_as_it_did(
         conn.execute(delete(t.nonce_epoch))
         conn.execute(insert(t.nonce_epoch).values(id=nonces.EPOCH_ID, since=since))
     before, after = int(since.timestamp()) - 1, int(since.timestamp())
-    unknown = "crd-" + "z" * 12
+    known = agent.credential_id
 
     def check(timestamp: int, credential_id: str) -> tuple[Any, list[str]]:
-        sent: list[str] = []
-        facts = _facts(agent, timestamp, credential_id)
-        with (
-            migrated.connect() as conn,
-            statements.listening(
-                migrated, lambda _c, _cursor, statement, *_: sent.append(statement)
-            ),
-        ):
-            try:
-                found: Any = caller._signed_credential(conn, facts, credential_id)[1].id
-            except ApiError as refused:
-                found = refused.code
-        return found, _kinds([" ".join(s.split()) for s in sent if s.startswith("SELECT")])
+        return _judged(migrated, agent, timestamp, credential_id)
 
-    assert check(after, agent.credential_id) == (agent.credential_id, ["SELECT credential"])
-    assert check(before, agent.credential_id) == ("timestamp_skew", ["SELECT credential"])
-    assert check(before, unknown)[0] == "timestamp_skew"
-    assert check(after, unknown)[0] == "unauthenticated"
-    # Outside the window either way, whatever the epoch says.
-    assert check(after - 400, agent.credential_id)[0] == "timestamp_skew"
+    assert check(after, known) == (known, ["SELECT credential"])
+    assert check(before, known) == ("timestamp_skew", ["SELECT credential"])
+    # An unknown credential's epoch is read on its own; the skew is refused before it is.
+    alone = ["SELECT credential", "SELECT nonce_epoch"]
+    assert check(before, UNKNOWN) == ("timestamp_skew", alone)
+    assert check(after, UNKNOWN) == ("unauthenticated", alone)
+    # An id the hub never issued is looked up nowhere, and still refused in that order.
+    assert check(before, NEVER_ISSUED) == ("timestamp_skew", ["SELECT nonce_epoch"])
+    assert check(after, NEVER_ISSUED) == ("unauthenticated", ["SELECT nonce_epoch"])
+    assert check(before, RUNNER) == ("timestamp_skew", ["SELECT nonce_epoch"])
+
+
+UNKNOWN = "crd-" + "z" * 12  # an id of the hub's form that names no credential
+NEVER_ISSUED = "crd-!"  # no id the hub could have issued: refused without a lookup (§2.2)
+RUNNER = "rcrd-" + "z" * 12  # a runner credential's form, unknown too
+
+
+def _judged(
+    engine: Engine, agent: factory.Credentialed, timestamp: int, credential_id: str
+) -> tuple[Any, list[str]]:
+    """What a signed call's first checks (`_signed_credential`: the headers, the window, the
+    epoch, the credential) answer for `timestamp` and `credential_id`: the credential's id or
+    the refusal's code, and every statement they sent, in order. Nothing is committed, as
+    after a refusal."""
+    from maity_hub.auth import caller
+
+    sent: list[str] = []
+
+    def heard(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        text = " ".join(statement.split())
+        if text.upper().startswith(("SELECT", "INSERT", "UPDATE", "DELETE", "WITH")):
+            sent.append(text)
+
+    facts = _facts(agent, timestamp, credential_id)
+    with engine.connect() as conn, statements.listening(engine, heard):
+        try:
+            found: Any = caller._signed_credential(conn, facts, credential_id)[1].id
+        except ApiError as refused:
+            found = refused.code
+    return found, _kinds(sent)
+
+
+@pytest.mark.parametrize("shared", [True, False])
+def test_a_signed_call_outside_the_window_is_refused_before_any_statement(
+    agent: factory.Agent, migrated: Engine, monkeypatch: pytest.MonkeyPatch, shared: bool
+) -> None:
+    """§2.2: `|Maity-Timestamp - server time| <= 300 s`, else `timestamp_skew`. The test
+    needs the clock alone, so it comes before the credential and the epoch are read, where
+    the nonces are shared and where the process keeps them: a call outside the window is
+    refused as skew whoever it names (a known credential, an unknown one, an id never
+    issued, a runner's) and whatever the epoch says, and sends no statement (review A3228).
+    Inside the window the epoch and the credential decide, in that order, as before."""
+    from maity_hub.auth import caller, nonces
+
+    monkeypatch.setattr(nonces, "shared", lambda _conn: shared)
+    moment = clock.now().replace(microsecond=0) + timedelta(hours=1)
+    clock.set_source(lambda: moment)
+    now = int(moment.timestamp())
+    known = agent.credential_id
+
+    def known_since(seconds_ago: int) -> None:
+        since = moment - timedelta(seconds=seconds_ago)
+        monkeypatch.setattr(caller, "PROCESS_STARTED", int(since.timestamp()))
+        with migrated.begin() as conn:
+            conn.execute(delete(t.nonce_epoch))
+            conn.execute(insert(t.nonce_epoch).values(id=nonces.EPOCH_ID, since=since))
+
+    def check(timestamp: int, credential_id: str) -> tuple[Any, list[str]]:
+        return _judged(migrated, agent, timestamp, credential_id)
+
+    # The nonces known for an hour, and then since ten seconds ago (a request can be both
+    # outside the window and signed before they were known): outside the window, nothing.
+    for seconds_ago in (3600, 10):
+        known_since(seconds_ago)
+        for outside in (now - 301, now + 301, now - 3600, 1):
+            for credential_id in (known, UNKNOWN, NEVER_ISSUED, RUNNER):
+                assert check(outside, credential_id) == ("timestamp_skew", []), (
+                    seconds_ago,
+                    outside,
+                    credential_id,
+                )
+    # The window's two ends are inside it; the credential decides there.
+    known_since(3600)
+    for inside in (now - 300, now, now + 300):
+        assert check(inside, known)[0] == known
+        assert check(inside, UNKNOWN)[0] == "unauthenticated"
+        assert check(inside, NEVER_ISSUED)[0] == "unauthenticated"
+    # Inside the window and signed before the nonces were known: skew, before the credential.
+    known_since(10)
+    for credential_id in (known, UNKNOWN, NEVER_ISSUED, RUNNER):
+        assert check(now - 11, credential_id)[0] == "timestamp_skew"
+    assert check(now - 10, known)[0] == known
+    assert check(now - 10, UNKNOWN)[0] == "unauthenticated"
+
+
+def test_a_signed_call_outside_the_window_reaches_no_database_through_the_whole_call(
+    make_client: ClientFactory, agent: factory.Agent, migrated: Engine
+) -> None:
+    """The same through the app, on the engine the suite runs on: the answer is
+    `timestamp_skew` with the server's time, for a known and an unknown credential alike,
+    and neither the authentication nor anything after it sends a statement."""
+    client = make_client()
+    path = f"{API}/me"
+    stale = int(clock.now().timestamp()) - 301
+    for credential_id in (agent.credential_id, UNKNOWN):
+        headers = signed(agent, "GET", path, timestamp=stale)
+        headers["Authorization"] = f"Maity-HMAC {credential_id}"
+        answered: list[Any] = []
+
+        def call(headers: dict[str, str] = headers, answered: list[Any] = answered) -> Any:
+            answered.append(client.get(path, headers=headers))
+            return answered[-1]
+
+        _, everything = _sent(migrated, call, 401)
+        assert everything == [], credential_id
+        assert answered[0].headers["Maity-Error"] == "timestamp_skew"
+        assert "server_time" in answered[0].json()["error"]["details"]
+
+
+def test_a_missing_epoch_is_set_by_the_database_and_the_call_is_judged_against_it(
+    agent: factory.Agent, migrated: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No epoch row (the tables were emptied by a crash or a failover, or no signed request
+    came yet): the credential's read finds none, so the call asks `nonces.epoch`, which sets
+    it by the database's clock, and is judged against what that returns, for a known and an
+    unknown credential, before either is told apart. A call outside the window is refused
+    without asking; a stored epoch is never asked for again by a known credential's call.
+    `nonces.epoch` itself is PostgreSQL's (`test_auth_agent`, the tests after a loss): here it
+    is stood in for by one that sets the row to a moment the test chooses."""
+    from maity_hub.auth import nonces
+
+    monkeypatch.setattr(nonces, "shared", lambda _conn: True)
+    moment = clock.now().replace(microsecond=0) + timedelta(hours=1)
+    clock.set_source(lambda: moment)
+    database_now = moment - timedelta(seconds=10)  # the database's clock, behind the replica's
+    before, after = int(database_now.timestamp()) - 1, int(database_now.timestamp())
+    asked: list[Any] = []
+
+    def epoch(conn: Any) -> Any:
+        stored = select(t.nonce_epoch.c.since).where(t.nonce_epoch.c.id == nonces.EPOCH_ID)
+        asked.append(conn.execute(stored).scalar())
+        if asked[-1] is None:
+            conn.execute(insert(t.nonce_epoch).values(id=nonces.EPOCH_ID, since=database_now))
+        return conn.execute(stored).scalar_one()
+
+    monkeypatch.setattr(nonces, "epoch", epoch)
+
+    def lost(timestamp: int, credential_id: str) -> Any:
+        with migrated.begin() as conn:
+            conn.execute(delete(t.nonce_epoch))
+        del asked[:]
+        return _judged(migrated, agent, timestamp, credential_id)[0]
+
+    known = agent.credential_id
+    for credential_id, goes_on_to in ((known, known), (UNKNOWN, "unauthenticated")):
+        assert lost(after, credential_id) == goes_on_to
+        assert asked == [None]  # asked once, and it found none: set in this transaction
+        assert lost(before, credential_id) == "timestamp_skew"
+        assert asked == [None]
+    assert lost(after - 400, known) == "timestamp_skew" and asked == []  # outside the window
+    with migrated.begin() as conn:
+        conn.execute(insert(t.nonce_epoch).values(id=nonces.EPOCH_ID, since=database_now))
+    assert _judged(migrated, agent, after, known) == (known, ["SELECT credential"])
+    assert asked == []  # read with the credential
+    assert _judged(migrated, agent, before, known)[0] == "timestamp_skew" and asked == []
 
 
 def test_a_signed_call_before_the_shared_epoch_is_refused_for_an_unknown_credential_too(

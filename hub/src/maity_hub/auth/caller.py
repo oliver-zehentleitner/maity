@@ -528,24 +528,33 @@ def _signed_credential(
     shape, the time window, and the credential row the id names. Returns the headers
     (timestamp, nonce, signature) and the row.
 
+    The window itself needs the clock alone, so it is tested first, on every engine, before
+    any statement: a request outside it is `timestamp_skew` whatever the credential or the
+    epoch say, and costs the database nothing (review A3228 of #2409).
+
     A request signed before the nonces were known could be replayed now, so it is refused as
-    skew (§2.2): before the database's nonce epoch where they are shared, before the process
-    started where the process keeps them. For an agent's credential the epoch is read in the
-    credential's own statement (`_credential`), not in one before it; the refusal still comes
-    before an unknown credential's, and before the signature is looked at."""
+    skew too (§2.2): before the database's nonce epoch where they are shared, before the
+    process started where the process keeps them. For an agent's credential the epoch is read
+    in the credential's own statement (`_credential`), not in one before it; the refusal still
+    comes before an unknown credential's, and before the signature is looked at."""
     timestamp, nonce, signature = _signed_headers(facts)
     now = clock.now()
     stamp = int(timestamp)
 
+    def skew() -> ApiError:
+        return ApiError(
+            401,
+            "timestamp_skew",
+            "Maity-Timestamp is outside the window",
+            {"server_time": clock.rfc3339(now)},
+        )
+
+    if abs(stamp - now.timestamp()) > credentials.TIMESTAMP_WINDOW_SECONDS:
+        raise skew()
+
     def refuse_before(known_since: int) -> None:
-        window = credentials.TIMESTAMP_WINDOW_SECONDS
-        if abs(stamp - now.timestamp()) > window or stamp < known_since:
-            raise ApiError(
-                401,
-                "timestamp_skew",
-                "Maity-Timestamp is outside the window",
-                {"server_time": clock.rfc3339(now)},
-            )
+        if stamp < known_since:
+            raise skew()
 
     def shared_epoch() -> int:
         return int(nonces.epoch(conn).timestamp())
@@ -564,8 +573,8 @@ def _signed_credential(
         raise
     since = row.nonce_epoch
     # No epoch row: the tables were emptied, or this is the first signed request ever. It is
-    # set now, by the database's clock (`nonces.epoch`), whatever the timestamp says: every
-    # signed request sets a missing epoch before it is refused or spends a nonce.
+    # set now, by the database's clock (`nonces.epoch`): every signed request inside the
+    # window sets a missing epoch before it is refused for it or spends a nonce.
     refuse_before(shared_epoch() if since is None else int(since.timestamp()))
     return headers, row
 
@@ -855,11 +864,19 @@ def attachments(
     )
 
 
-def attachment_in(conn: Connection, caller: Caller, project_id: str) -> Any | None:
+def attachment_in(
+    conn: Connection, caller: Caller, project_id: str, *, claims: bool = False
+) -> Any | None:
     """The live attachment of the caller's credential in one project (§6.17), or None: the
     one a call on that project's routes acts in. One credential has at most one attachment
-    per membership and one membership per project, so there is never a choice to make."""
-    found = attachments(conn, caller.credential_id or "", project_id, claims_of=caller.instance)
+    per membership and one membership per project, so there is never a choice to make.
+
+    With `claims` the row also carries `holds` and `strays` (`attachments`, `claims_of`): for
+    the one reader that settles the call's side effects on it (`deps._resolve`, then
+    `settle_in_project`). Every other reader wants the attachment alone and pays for no
+    subquery on the cards."""
+    claims_of = caller.instance if claims else None
+    found = attachments(conn, caller.credential_id or "", project_id, claims_of=claims_of)
     return found[0] if found else None
 
 
@@ -881,10 +898,11 @@ def settle_in_project(
     conn: Connection, caller: Caller, attachment: Any, facts: RequestFacts, renew_leases: bool
 ) -> Caller:
     """An agent's call on a project route, once the live attachment there is resolved
-    (`attachment_in`; none is `not_found`, before this): `isolated` when the membership is,
-    before any side effect, the read's count included (§6.2; no `ISOLATED_MAY` on a project's
-    routes); then the read's count, presence and, unless `renew_leases` is off (the events
-    long-poll), the leases in that membership only (§2.4), and the caller acts in it."""
+    (`attachment_in` with `claims`; none is `not_found`, before this): `isolated` when the
+    membership is, before any side effect, the read's count included (§6.2; no `ISOLATED_MAY`
+    on a project's routes); then the read's count, presence and, unless `renew_leases` is off
+    (the events long-poll), the leases in that membership only (§2.4), and the caller acts in
+    it."""
     refuse_if_isolated(attachment)
     count_agent_read(conn, caller, facts)
     return in_attachment(_present(conn, caller, [attachment], renew_leases), attachment)
@@ -983,7 +1001,14 @@ def _present(conn: Connection, caller: Caller, attached: Sequence[Any], renew: b
     them (hub/context/auth.md, "An agent's call sends its side-effect writes only when a row
     it has read says one is due"). The last use and the presence are due once every
     `SEEN_EVERY` (§2.4); the leases and the move are exact, on every call that has a claim to
-    renew or to move."""
+    renew or to move.
+
+    `attached` are rows read with their claims (`attachments` with `claims_of`,
+    `attachment_in` with `claims`). A row read without them is refused here, before any write
+    and whatever the call would have looked at: it would otherwise renew and move nothing,
+    silently, or fail only on the calls that reach the test."""
+    if not all(hasattr(a, "holds") and hasattr(a, "strays") for a in attached):
+        raise RuntimeError("an agent's call is settled on attachments read with their claims")
     now = clock.now()
     due = now - SEEN_EVERY
     row = caller.credential_row

@@ -104,7 +104,9 @@ async def _resolve(
                 # isolation (no count), then the read's count and this membership's presence
                 # and leases, in that order.
                 project = namespace.resolve(conn, slug)
-                attachment = None if project is None else attachment_in(conn, caller, project.id)
+                attachment = None
+                if project is not None:  # with its claims: this read settles the call
+                    attachment = attachment_in(conn, caller, project.id, claims=True)
                 if project is None or attachment is None:
                     count_agent_read(conn, caller, facts)
                     raise not_found()

@@ -1383,7 +1383,11 @@ decides each of them from a row the call reads anyway:
 - **The leases and the move of the claims** from two EXISTS columns on the attachments' read:
   `holds` (the instance has an open claim in the membership) and `strays` (one of them is not at
   the credential's live session). No claim, no read of the hold and no update; a claim at the
-  live session, no move.
+  live session, no move. Only the two reads that settle a call ask for the columns
+  (`deps._resolve` through `attachment_in(..., claims=True)`, and `settle_project_less`):
+  every other reader of an attachment (a route outside a project that names one, the parts of
+  `GET /bootstrap`, a cross-project chat) reads the row alone, and `_present` refuses rows
+  read without the columns before it writes anything.
 
 The credential's `last_used_at` is thereby written at most once a minute, as `last_seen_at`
 has been. Its readers that turn it into a state read it from `seen.latest_call` now
@@ -1443,7 +1447,7 @@ session, so the update's WHERE was read as compiled for PostgreSQL and MySQL
 **Type:** decision
 **Status:** active
 **Evidence:** inferred
-**Source:** card tsk-gccb30n012ea, 2026-12-04; implementation session, 2026-12-04; `auth/caller.py` `_signed_credential`, `auth/nonces.py` `stored_epoch`; `hub/tests/test_agent_call_statements.py`
+**Source:** card tsk-gccb30n012ea, 2026-12-04; implementation session, 2026-12-04; review A3228 of #2409 and its fix session, 2026-12-04 (the window first); `auth/caller.py` `_signed_credential`, `auth/nonces.py` `stored_epoch`; `hub/tests/test_agent_call_statements.py`
 **Revisit when:** the epoch moves out of the database, or a runner's signed calls are to save the statement too
 **See:** replicas.md#nonces-in-an-unlogged-table-claimed-by-insert--on-conflict-do-nothing — 1c65bb74-d5a1-41ff-8741-dafd80ce449f — as of 2026-12-04
 
@@ -1453,10 +1457,25 @@ subquery of the credential's read. The refusals keep their order: a request sign
 epoch is `timestamp_skew` before an unknown credential is `unauthenticated` (for an unknown
 credential the epoch is read on its own, as before) and before the signature is looked at; a
 missing epoch row is set by `nonces.epoch`, with the database's clock, before the request is
-refused or spends a nonce. A runner's signed call keeps the separate read.
+refused for it or spends a nonce. A runner's signed call keeps the separate read.
+
+The window itself (`|Maity-Timestamp - server time| <= 300 s`) is tested before all of that,
+from the clock alone and on every engine: a request outside it is `timestamp_skew` without a
+statement. The first version of this change tested the window together with the epoch, behind
+the credential's read, so a request with any timestamp cost the credential's statement (and,
+for an unknown credential, the epoch's as well) before it was refused; before this change it
+cost the epoch's read. Both refusals are `timestamp_skew` with the same details, and both came
+before the credential's, so testing the window first changes no answer. One thing it does
+change is invisible: a request outside the window no longer sets a missing epoch, which it
+used to set and lose again with the rollback of its own refusal.
+
+Inside the window an unknown credential still costs two statements where a known one costs
+one (before this change both cost two). That tells nothing the answer does not: an unknown id
+is `unauthenticated` and a known one with a wrong signature is `signature_invalid` (§2.2).
 
 **Reason:** one statement less on every signed agent call, with the same check in the same
-transaction and before the nonce is spent.
+transaction and before the nonce is spent; and no statement at all for a request that the
+clock alone refuses, which anyone can send without a credential.
 
 **Rejected alternative:** reading the epoch in the nonce's insert, the card's other option:
 the insert runs only once the signature has verified, so the skew refusal would move behind
