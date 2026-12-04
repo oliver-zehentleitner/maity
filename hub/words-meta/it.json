@@ -503,6 +503,10 @@
     "en": "28a03d5b74eeee24",
     "text": "77d1be2330e99c11"
   },
+  "notify.tf_recovery_codes_expiring": {
+    "en": "27d9cfa0ee1efd54",
+    "text": "5eba633825835ffe"
+  },
   "notify.tf_reset": {
     "en": "515f3177da9bc9f0",
     "text": "e840fb1133743bbb"

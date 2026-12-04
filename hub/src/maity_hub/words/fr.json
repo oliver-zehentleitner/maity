@@ -125,6 +125,7 @@
   "notify.tf_instance_off": "Connexion à deux facteurs désactivée pour cette instance",
   "notify.tf_recovery_code_used": "Code de récupération utilisé",
   "notify.tf_recovery_codes": "Nouveaux codes de récupération",
+  "notify.tf_recovery_codes_expiring": "Vos codes de récupération cesseront bientôt de fonctionner : créez-en de nouveaux",
   "notify.tf_reset": "Connexion à deux facteurs réinitialisée par {by}",
   "notify.unknown_os": "un système inconnu",
   "notify.waits": "{handle} attend un feu vert",

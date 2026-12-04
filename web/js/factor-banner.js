@@ -3,6 +3,10 @@
 // linking to Security. Its sentence says whether a reset by mail could reach them: the
 // instance offers it (`password_reset` in GET /auth/methods) and their own switch is on
 // (`email.password_reset`). "Later" hides it until the next sign-in; enrolling TOTP ends it.
+// The same banner warns a human with an app whose recovery codes stop working when the hub's
+// key rotation ends (`recovery_codes_expiring` in GET /auth/second-factor, §2.8.1,
+// tsk-zrq6xd39axpw); new recovery codes end it. The two never hold together: recovery codes
+// exist only with an app, and with one the factor is not the mail.
 "use strict";
 
 window.Maity = window.Maity || {};
@@ -63,6 +67,7 @@ window.Maity = window.Maity || {};
       readAt = M.api.now();
       reading = (async () => {
         const factor = await M.api.get("/auth/second-factor");
+        if (factor && factor.enrolled && factor.recovery_codes_expiring > 0) return { codes: true };
         if (!factor || factor.via !== "email") return null;
         // Either read failing says nothing of the reset: the milder sentence, never a claim.
         const [methods, settings] = await Promise.all([
@@ -106,13 +111,15 @@ window.Maity = window.Maity || {};
       return null;
     }
     if (!state) return null;
-    const link = h("a", { href: "/account/security" }, M.t("factor_banner.link"));
+    const link = h("a", { href: "/account/security" }, state.codes ? M.t("factor_banner.codes_link") : M.t("factor_banner.link"));
+    const words = state.codes ? M.tn("factor_banner.codes", { link })
+      : state.reset ? M.tn("factor_banner.mailbox_alone", { link }) : M.tn("factor_banner.mailbox", { link });
     const box = h("div", { class: "factor-banner", role: "region", "aria-label": M.t("factor_banner.label") });
     append(box, h("div", { class: "flag" },
-      h("p", null, state.reset ? M.tn("factor_banner.mailbox_alone", { link }) : M.tn("factor_banner.mailbox", { link })),
+      h("p", null, words),
       h("button", { type: "button", class: "small", onclick: () => { if (sessionId) setLater(sessionId); unkeep(); box.remove(); if (onHide) onHide(); } }, M.t("factor_banner.later"))));
     // What it says for whom: a redraw that would say the same keeps the banner standing.
-    box.factorKey = [state.reset, sessionId || ""].join("|");
+    box.factorKey = [state.codes ? "codes" : state.reset, sessionId || ""].join("|");
     return box;
   }
 

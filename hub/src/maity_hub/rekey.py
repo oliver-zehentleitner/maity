@@ -15,7 +15,9 @@ the rollout and this run need no downtime. What each kind of value gets:
     during the rotation rewrites a known one under the new key, the rest count as new
     sources at their next sign-in;
   - recovery codes: counted, never changed. A code made under the old key works until the
-    old key is removed, then answers as a wrong code; its human makes new codes first;
+    old key is removed, then answers as a wrong code; its human makes new codes first. The
+    rotation's start, or this run if no pod with both keys started yet, tells each such
+    human once, in the web and by mail (`second_factor.tell_rotation`);
   - address and registration locks: rows that only serialise, made again at their next use.
     Every row that is not the new key's row of a stored address is deleted, so nothing under
     a retired key is left to confirm a guessed address. They are taken under both keys while
@@ -174,6 +176,7 @@ class Report:
     sealed: dict[str, Count] = field(default_factory=dict)
     deleted: dict[str, Count] = field(default_factory=dict)
     recovery_humans: int = 0  # humans with unused recovery codes not under the new key
+    told: int = 0  # of them, told by this run (`second_factor.tell_rotation`); 0 if told before
     refused: bool = False  # a value opened with neither key: nothing written
     ids_collide: bool = False  # the two keys share a key id: nothing read or written
 
@@ -356,6 +359,10 @@ def run(engine: Engine, new: bytes, old: bytes | None, *, dry_run: bool = False)
             return report
     report.deleted = _locks(engine, new, old, dry_run)
     report.deleted["known sources"] = _known_sources(engine, new_id, dry_run)
+    if not dry_run:
+        # Normally a pod with both keys told them at its start; a run before any did tells.
+        with engine.begin() as conn:
+            report.told = second_factor.tell_rotation(conn, new, old)
     with engine.connect() as conn:
         report.recovery_humans = _recovery_humans(conn, new_id)
     return report
@@ -385,10 +392,17 @@ def lines(report: Report, dry_run: bool) -> list[str]:
         out.append(f"{name}: {verb} {c.done}, already new {c.already}")
     for name, c in report.deleted.items():
         out.append(f"{name}: {gone} {c.done}, kept {c.already}")
-    if report.recovery_humans:
+    if report.recovery_humans and report.old_key_id is None:
         out.append(
-            f"recovery codes on another key: {report.recovery_humans} human(s); their codes stop "
-            "working when MAITY_SECRET_KEY_OLD is removed, so they make new ones first"
+            f"recovery codes on a removed key: {report.recovery_humans} human(s); those codes "
+            "no longer work, and the security page shows these humans none left"
+        )
+    elif report.recovery_humans:
+        told = f", {report.told} told by this run" if report.told else ""
+        out.append(
+            f"recovery codes on another key: {report.recovery_humans} human(s), warned in the "
+            f"web and by mail{told}; their codes stop working when MAITY_SECRET_KEY_OLD is "
+            "removed. Keep it until this line is gone, or accept that they lose them"
         )
     if report.unopenable:
         bad = ", ".join(f"{name} {c.neither}" for name, c in report.sealed.items() if c.neither)

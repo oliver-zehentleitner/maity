@@ -125,6 +125,7 @@
   "notify.tf_instance_off": "Acesso em dois fatores desativado para esta instância",
   "notify.tf_recovery_code_used": "Código de recuperação usado",
   "notify.tf_recovery_codes": "Novos códigos de recuperação",
+  "notify.tf_recovery_codes_expiring": "Seus códigos de recuperação vão parar de funcionar em breve: crie novos",
   "notify.tf_reset": "Acesso em dois fatores redefinido por {by}",
   "notify.unknown_os": "um sistema desconhecido",
   "notify.waits": "{handle} aguarda aprovação",

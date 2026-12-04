@@ -29,8 +29,9 @@ stored SMTP password. A value the new key opens is skipped, so a second run rese
   meanwhile) stops the run before it deletes anything, is named in the output and exits 1;
   it is not in `left with old key`, so that line alone is never the all-clear.
 - **What cannot be resealed:** a recovery code's HMAC and a known source's fingerprint, since
-  neither input is stored. Recovery codes are counted per human and never changed; such a
+  neither input is stored. Recovery codes are counted per human and never resealed; such a
   code works under either key during the rotation and then gets the answer of any wrong code.
+  Its human is told at the rotation's start (6ce83df5, below).
   Fingerprints not under the new key are deleted. Notification positions are not stored and
   open under either key until the old key goes. Counts keyed by an address and the read
   limit's log tags start fresh.
@@ -90,7 +91,9 @@ serves. Sealing in batches with a compare-and-set lets the command stop and run 
 `recovery_code.key_id` and `known_source.key_id` (migration `20261202130000_key_ids`) hold
 `secretbox.key_id` of the key the row's HMAC is under, written with every new row. A row from
 before the column holds None, which stands for the key in force when it was written, the old
-key at the first rotation. `rekey` counts the humans with unused recovery codes whose
+key at the first rotation. A rotation's start writes that key's id into such recovery-code
+rows (6ce83df5, below), so after the rotation None means "no rotation since", and a code
+under any other key than the one in force is not counted as left. `rekey` counts the humans with unused recovery codes whose
 `key_id` is not the new key's, and deletes such fingerprints. The label only sorts rows: a
 code or fingerprint is accepted by digest equality, a sealed value by decryption. A label is
 48 bits, so two keys may share one; then the hub does not start with the pair, and `rekey`
@@ -108,7 +111,9 @@ them, and a second run would reset the new ones too.
 - Telling old rows from new by time (`last_at`, a creation time): a pod's clock and the
   moment the new key reached every pod are not one point.
 - Backfilling the column: the key in force is not known to a migration, and None already
-  says "from before".
+  says "from before". The rotation's start knows it (the old key) and labels the recovery
+  codes then; the fingerprints need no label, since `rekey` deletes every one not under the
+  new key.
 
 ## During a rotation an address lock takes both rows, in the digests' sorted order
 
@@ -178,3 +183,46 @@ safer than a setting the operator can get wrong.
 - A third setting (`MAITY_SECRET_KEY_NEXT`, read with, not written with) and two rollouts: no
   gap, but a second setting and an order of steps the operator must get right (the lead's
   choice, seq 258889).
+
+## A rotation's start tells the humans whose recovery codes it ends, once per old key
+
+**Id:** 6ce83df5-d051-45a6-bf92-e97257c9955a
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** the card tsk-zrq6xd39axpw (the owner's condition for adopting the rotation, 2026-12-03: a warning in the web and a mail, once per rotation, keyed by the old key's id, not per restart); the design note to the lead before building (seq 267491)
+**See:** secrets.md#the-instance-key-is-rotated-by-reading-with-the-old-key-next-to-the-new-one-and-maity-hub-rekey-reseals — bdbdb2e1-5ae2-4886-94ff-489b70425dbf — as of 2026-12-04
+**Revisit when:** recovery codes come to be stored so that a rotation can reseal them, the hub keeps more than one previous key, or a rotation's start gets a record of its own
+
+A recovery code cannot be resealed (bdbdb2e1), so a human who does not know finds out only
+when they need the code. `second_factor.tell_rotation` runs in `start_once` when both keys
+are set, and in a real `rekey` run, so a run before any pod with both keys started tells too.
+Under an advisory lock it compares the old key's id with the instance setting
+`secret_key.rotation_told`; when they differ, it labels the recovery codes from before key
+ids with the old key (9f976457), writes `second_factor_changed` with `change:
+recovery_codes_expiring` (by `operator`) for every enrolled human with unused codes under the
+old key, and stores the id. The record is a security notification whose mail goes at once,
+in the human's language, to a verified address, linking to Security. `GET
+/auth/second-factor` gives `recovery_codes_expiring`; the dashboard warns on Security and in
+the banner of `factor-banner.js` until new codes are made. After the rotation
+`recovery_codes_left` counts only codes under the key in force (or from before any rotation),
+which is how Security can say that none works. An aborted rotation swaps the keys, so its old
+key's id is new to the mark and the humans whose newer codes it ends are told.
+
+**Reason:** the owner adopted the rotation on the condition that this loss is told loudly
+and early. Telling at the rotation's start gives the humans the whole window to make new
+codes; keying the mark by the old key's id makes it once per rotation, whatever the number of
+pods or restarts. The existing record and its at-once mail already carry the language, the
+verified address, the quiet-hours exemption and the link, as for `instance_off`.
+
+**Rejected alternatives:**
+- A table of rotations with a migration: one value is all the hub needs to remember, and
+  `sign_in.second_factor_seen` already remembers a told switch the same way.
+- Telling only in `rekey`: the operator may run it late, or more than once; the start is when
+  the window opens.
+- Telling at every start with both keys: a mail per restart and per pod, which the card rules
+  out.
+- A mail of its own outside the notification records: it would repeat the language, the
+  address check and the budget the security mail has, and leave no notice in the bell.
+- Judging a code from before key ids by its age: a pod's clock and the moment the new key
+  reached every pod are not one point (9f976457).

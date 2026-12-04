@@ -1449,6 +1449,15 @@ where the human is signed in, newest first, from `GET /auth/sessions?ended=true`
   next page, on Security at once; one enrolled in another tab ends it when
   this tab is shown again; one enrolled on another device, or a switch an
   admin turns, within about a minute.
+- **The same banner, for recovery codes a key rotation ends**: while
+  `GET /auth/second-factor` says `recovery_codes_expiring` above 0 for an
+  enrolled human (`docs/api.md` §2.8.1, "Storage"), it says the codes stop
+  working soon and links to Security to make new ones, with **Later** and
+  the same reads and redraws. New codes (a write to the second factor)
+  end it. The two never stand together: recovery codes exist only with an
+  app, and with one the mail is not the factor. Security warns the same
+  way, and says so when an enrolled human has no code that works (after
+  the rotation, or every code used), rather than a count alone.
 - Times are compared as instants on the hub's clock (`Maity-Server-Time`).
   A check each minute draws the section again when this session crosses
   an hour or a day of age, which changes what it may do.
@@ -2178,7 +2187,7 @@ web/
 ├── js/invitations.js           /invite: the person invitations of one's projects in one place
 ├── js/register.js              registration (/register), signed out
 ├── js/password-reset.js        a forgotten password: the request and /sign-in/reset (§2.10)
-├── js/factor-banner.js         the banner toward an authenticator app while the mail is the second factor
+├── js/factor-banner.js         the banner toward an authenticator app while the mail is the second factor, and for recovery codes a key rotation ends
 ├── js/paths.js                 the organisation's Paths face: reporting lines and where an event goes
 ├── js/org.js                   (5) the organisation tree: the Organisation tab of Team, one's own agents on Agents' tab
 ├── js/attachments.js           files on messages: attach, show, delete; the admin's pending list

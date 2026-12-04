@@ -125,6 +125,7 @@
   "notify.tf_instance_off": "Zwei-Faktor-Anmeldung für diese Instanz ausgeschaltet",
   "notify.tf_recovery_code_used": "Wiederherstellungscode benutzt",
   "notify.tf_recovery_codes": "Neue Wiederherstellungscodes",
+  "notify.tf_recovery_codes_expiring": "Deine Wiederherstellungscodes gelten bald nicht mehr: erstelle neue",
   "notify.tf_reset": "Zwei-Faktor-Anmeldung zurückgesetzt von {by}",
   "notify.unknown_os": "einem unbekannten System",
   "notify.waits": "{handle} wartet auf Freigabe",

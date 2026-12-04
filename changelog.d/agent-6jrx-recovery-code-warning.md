@@ -1,0 +1,18 @@
+### Added
+
+- hub: a key rotation warns the humans whose recovery codes it ends. The first start with
+  `MAITY_SECRET_KEY_OLD` set (or `maity-hub rekey`, if it runs before such a start) tells
+  each enrolled human with unused codes under the old key once per rotation:
+  `second_factor_changed` with `change: recovery_codes_expiring`, a security notification
+  with its mail at once. `GET /auth/second-factor` adds `recovery_codes_expiring`, and
+  `recovery_codes_left` counts only codes that work, so after the rotation a human whose
+  codes were all under the old key reads 0. `rekey` says that those humans were warned,
+  and after the old key is gone, that their codes no longer work.
+- web: Security warns while recovery codes stop working with a key rotation, and says so
+  when an enrolled human has no code that works; the banner on every page warns too, in
+  ten languages, until new codes are made.
+
+### Changed
+
+- hub: recovery codes from before the hub stored their key id are labelled with the old
+  key when a rotation starts, so they are told apart from live ones once it ends.

@@ -97,6 +97,16 @@ window.Maity = window.Maity || {};
     return state.last_used_at ? on + " " + M.t("security.state.last_used", { when: formatTime(state.last_used_at) }) : on;
   }
 
+  // What the recovery codes need from the human (§2.8.1, tsk-zrq6xd39axpw): during the hub's
+  // key rotation, codes it ends stop working with it; after it, or once all are used, there
+  // are none that work. Either way, "New recovery codes" below is the answer.
+  function codesWarning(state) {
+    if (!state.enrolled) return null;
+    if (state.recovery_codes_expiring > 0) return h("p", { class: "flag", role: "status" }, M.t("security.codes_expiring"));
+    if (state.recovery_codes_left === 0) return h("p", { class: "flag", role: "status" }, M.t("security.codes_none"));
+    return null;
+  }
+
   // The account's section; it reads the state again after each change.
   async function section() {
     const heading = h("h3", { id: "security-heading", tabindex: "-1" }, M.t("security.title"));
@@ -129,7 +139,7 @@ window.Maity = window.Maity || {};
       };
       const steps = h("div");
       const redraw = (words) => () => draw(words);
-      append(clear(body), h("p", { class: "security-state" }, stateWords(state)),
+      append(clear(body), h("p", { class: "security-state" }, stateWords(state)), codesWarning(state),
         note ? h("p", { class: "ok", role: "status" }, note) : null, steps);
       if (!state.enrolled) {
         setup(steps, redraw(M.t("security.done.on")), redraw(null));

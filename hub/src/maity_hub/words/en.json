@@ -125,6 +125,7 @@
   "notify.tf_instance_off": "Two-factor sign-in turned off for this instance",
   "notify.tf_recovery_code_used": "Recovery code used",
   "notify.tf_recovery_codes": "New recovery codes",
+  "notify.tf_recovery_codes_expiring": "Your recovery codes stop working soon: make new ones",
   "notify.tf_reset": "Two-factor sign-in reset by {by}",
   "notify.unknown_os": "an unknown system",
   "notify.waits": "{handle} waits for approval",

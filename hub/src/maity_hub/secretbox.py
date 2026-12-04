@@ -42,6 +42,10 @@ KEY_ID_BYTES = 6  # 12 hex characters
 # The instance key a rotation replaces (MAITY_SECRET_KEY_OLD), set by `configure` from
 # `create_app` while the operator has it set: read with, never written with.
 _previous: list[bytes | None] = [None]
+# The id of the instance key in force (MAITY_SECRET_KEY), set by the same `configure`: what a
+# row labelled with a key id (`recovery_code.key_id`) is judged against. None where nothing
+# configured it, as in a test that builds no app.
+_current_id: list[str | None] = [None]
 
 
 class SealedError(Exception):
@@ -63,13 +67,20 @@ def parse_key(value: str, name: str = "MAITY_SECRET_KEY") -> bytes | None:
     return key
 
 
-def configure(previous: bytes | None) -> None:
-    """The previous instance key of the app that serves, None outside a rotation."""
+def configure(previous: bytes | None, current: bytes | None = None) -> None:
+    """The previous instance key of the app that serves, None outside a rotation, and the
+    key in force, kept as its id only."""
     _previous[0] = previous
+    _current_id[0] = key_id(current) if current is not None else None
 
 
 def previous() -> bytes | None:
     return _previous[0]
+
+
+def current_id() -> str | None:
+    """The id of the key in force, None where none was configured."""
+    return _current_id[0]
 
 
 def key_id(key: bytes) -> str:
