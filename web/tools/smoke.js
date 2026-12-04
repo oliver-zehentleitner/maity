@@ -4194,7 +4194,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const existingOf = win.Maity.runnerExistingOf || (() => null);
     const merged = win.Maity.runnerStarterConfig("https://h.example", [
       { full_name: "me/shop", repository: { url: "https://github.com/me/shop" } },
-      { full_name: "me/new", repository: { url: "https://github.com/other/new" } }], "service", { harnesses: ["codex"], git: team,
+      { full_name: "me/new", repository: { url: "https://github.com/other/new" } }], "service", { harnesses: ["codex"], git: team, models: { codex: [] },
       existing: existingOf({ projects: ["me/shop"], repositories: ["github.com/me/*"], max_agents: 2, require_local_approval: true,
         harnesses: [{ id: "codex", modes: ["supervised"], default_mode: "supervised", efforts: ["low", "high"], models: [] }],
         tools: [{ id: "codex", install: true, update: "never" }] }) });
@@ -4214,7 +4214,8 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     expect(unknown.includes("# require_local_approval: keep yours") && unknown.includes("# max_agents: keep yours") && !/^\[(hub|backend)/m.test(unknown)
       && unknown.includes('# projects: keep yours; the hub attaches it to these, which you may add: "me/shop"\n')
       && unknown.includes('# repositories: keep yours; these projects\' repositories, which you may add: "github.com/me/shop"\n')
-      && !/^(projects|repositories|pull_requests|modes) =/m.test(unknown)
+      && !/^(projects|repositories|pull_requests|modes|models|default_model) =/m.test(unknown)
+      && unknown.includes('# models: keep yours; for example ["opus", "sonnet"]\n')
       && unknown.includes('# pull_requests = true   # opt in: lets agents open pull requests for this repository\n')
       && unknown.includes('# modes = ["interactive", "supervised"]   # keep yours'),
       "runners: a paired runner that reported nothing yet: approval, max_agents, lists, modes and pull requests left to its file " + JSON.stringify(unknown));
@@ -4225,6 +4226,18 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       { harnesses: ["claude-code"], existing: existingOf({ projects: [], repositories: [], require_local_approval: false, harnesses: [], tools: [] }) });
     expect(noKey.includes("# require_local_approval: keep yours") && !/^require_local_approval/m.test(noKey) && !offKey.includes("require_local_approval"),
       "runners: a report without require_local_approval keeps the comment, one with false names nothing " + JSON.stringify([noKey, offKey]));
+    // Models on a card are the runner's as reported (review A3213): an empty report names none
+    // (no default that would widen it), a reported list is written as it is, and a report
+    // whose modes are unknown writes no default_mode its file's modes might lack.
+    const cardOf = (harnesses, models) => win.Maity.runnerStarterConfig("https://h.example", [], "terminal",
+      { harnesses: ["claude-code"], models, existing: existingOf({ projects: [], repositories: [], harnesses, tools: [] }) });
+    const noModels = cardOf([{ id: "claude-code", modes: ["supervised"], default_mode: "supervised", models: [] }], { "claude-code": [] });
+    const oneModel = cardOf([{ id: "claude-code", modes: ["supervised"], default_mode: "supervised", models: ["haiku"] }], { "claude-code": ["haiku"] });
+    const noModes = cardOf([{ id: "claude-code", modes: [], default_mode: "supervised", models: ["haiku"] }], { "claude-code": ["haiku"] });
+    expect(!/models/.test(noModels) && noModels.includes('[harness.claude-code]\nmodes = ["supervised"]')
+      && oneModel.includes('[harness.claude-code]\nmodes = ["supervised"]\nmodels = ["haiku"]\n') && !/^models = \["opus"/m.test(oneModel)
+      && !/default_(mode|model)/.test(noModes) && noModes.includes('\nmodels = ["haiku"]\n'),
+      "runners: a card's models are the runner's as reported, none when it reports none, never the defaults " + JSON.stringify([noModels, oneModel, noModes]));
     // Pairing a new runner still proposes the complete file, pull requests on.
     const fresh = win.Maity.runnerStarterConfig("https://h.example", [{ full_name: "me/shop", repository: { url: "https://github.com/me/shop" } }], "terminal",
       { harnesses: ["claude-code"] });

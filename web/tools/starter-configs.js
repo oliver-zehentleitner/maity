@@ -77,14 +77,23 @@ const REPORTED = {
     harnesses: [{ id: "claude-code", modes: ["supervised"], default_mode: "supervised", models: ["opus"], efforts: [] }],
     projects: ["maintainer/maity"], repositories: ["github.com/oliver-zehentleitner/maity"], tools: [],
   },
+  // A runner whose file names no models for Claude Code (one from before models were
+  // proposed): it takes none, and the card leaves that so (review A3213).
+  "card-empty-models": {
+    backend: "local", max_agents: 2, running: 0, targets: [],
+    harnesses: [{ id: "claude-code", modes: ["supervised"], default_mode: "supervised", models: [], efforts: [] }],
+    projects: ["maintainer/maity"], repositories: ["github.com/oliver-zehentleitner/maity"], require_local_approval: false, tools: [],
+  },
   // A runner that has not reported yet.
   "card-unreported": null,
 };
 for (const [name, caps] of Object.entries(REPORTED)) {
+  // The models as the card takes them (runners.js proposalOn): each advertised tool's list,
+  // an empty one too.
+  const models = Object.fromEntries((caps ? caps.harnesses : []).filter((t) => Array.isArray(t.models)).map((t) => [t.id, t.models]));
   for (const way of ["terminal", "service"]) {
     const config = generate("https://hub.example", CASES["two-projects"], way, {
-      harnesses: ["claude-code", "codex"], git: CHOICES.complete.git, existing: existingOf(caps),
-      models: { codex: ["gpt-5.1-codex"] },
+      harnesses: ["claude-code", "codex"], git: CHOICES.complete.git, existing: existingOf(caps), models,
     });
     out[name + (way === "service" ? "-service" : "")] = { config, merge: true, way };
   }

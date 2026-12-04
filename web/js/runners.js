@@ -290,9 +290,9 @@ window.Maity = window.Maity || {};
   // file, not the file (web/context/runners.md): the page cannot see the rest of it, such as
   // [backend] and its layout, so it names neither [hub] nor [backend], and it keeps what the
   // runner reports it restricts: require_local_approval, max_agents, the projects and
-  // repositories it allows, each tool's modes and efforts and whether the runner installs it.
-  // It never has an active key that could allow more than the runner reported: pull_requests,
-  // which it does not report, and lists or modes it has not reported are comments to opt into.
+  // repositories it allows, each tool's modes, models and efforts and whether the runner installs
+  // it. It never has an active key that could allow more than the runner reported: pull_requests,
+  // which it does not report, and lists, modes or models it has not reported are comments.
   function starterConfig(hubUrl, projects, way, choice) {
     const service = way === "service";
     const c = choice || {};
@@ -302,10 +302,21 @@ window.Maity = window.Maity || {};
     const urls = projects.map((p) => p.repository && p.repository.url).filter(Boolean);
     const repos = [...new Set(urls.map(repositoryOf).filter(Boolean))];
     const git = gitIdentityOk(c.git) ? c.git : null;
+    // A tool's models: at pairing those given, else DEFAULT_MODELS. On a card only those the
+    // runner reports, as reported: an empty report (a runner that names none takes no model)
+    // leaves the key out, and an unreported tool's is a comment. A list merged into a file
+    // that names fewer would widen what it lets agents run, and break its default_model.
+    const reportedModels = (id) => Array.isArray((c.models || {})[id]);
     const modelsOf = (id) => {
       const raw = (c.models || {})[id];
       const given = (Array.isArray(raw) ? raw : []).filter((m) => typeof m === "string" && m);
-      return given.length ? [...new Set(given)] : (DEFAULT_MODELS[id] || []);
+      return given.length || kept ? [...new Set(given)] : (DEFAULT_MODELS[id] || []);
+    };
+    const modelsLine = (id) => {
+      if (modelsOf(id).length) return ["models = [" + modelsOf(id).map(q).join(", ") + "]"];
+      if (!kept || reportedModels(id)) return [];
+      const example = DEFAULT_MODELS[id] || [];
+      return ["# models: keep yours" + (example.length ? "; for example [" + example.map(q).join(", ") + "]" : "")];
     };
     const offer = (id) => (kept && kept.harnesses[id]) || null;
     const modesOf = (id) => (offer(id) && offer(id).modes.length ? offer(id).modes : MODE_NAMES);
@@ -326,9 +337,10 @@ window.Maity = window.Maity || {};
       ...installs(id),
       ...(id === "antigravity" && !offer(id) ? ["# agy has no installer in the runner: install it for the agents' user first (docs/runners.md, Antigravity)"] : []),
       modesLine(id),
-      ...(offer(id) && modesOf(id).includes(offer(id).default_mode) && offer(id).default_mode !== modesOf(id)[0]
+      // Only with the modes it reports: beside the file's own modes it might name one they lack.
+      ...(!unknownModes(id) && offer(id) && modesOf(id).includes(offer(id).default_mode) && offer(id).default_mode !== modesOf(id)[0]
         ? ["default_mode = " + q(offer(id).default_mode)] : []),
-      ...(modelsOf(id).length ? ["models = [" + modelsOf(id).map(q).join(", ") + "]"] : []),
+      ...modelsLine(id),
       ...(offer(id) && offer(id).efforts.length ? ["efforts = [" + offer(id).efforts.map(q).join(", ") + "]"] : []),
       "",
     ];
@@ -737,7 +749,9 @@ window.Maity = window.Maity || {};
       const caps = r.capabilities || null;
       const advertised = (caps && Array.isArray(caps.harnesses) ? caps.harnesses : []).filter((t) => t && HARNESS_CHOICES.includes(t.id));
       const existing = existingOf(caps);
-      const models = Object.fromEntries(advertised.filter((t) => Array.isArray(t.models) && t.models.length).map((t) => [t.id, t.models]));
+      // Each tool's models as reported, an empty list too (it takes no model); a tool without
+      // the list is unreported, and its models stay the file's.
+      const models = Object.fromEntries(advertised.filter((t) => Array.isArray(t.models)).map((t) => [t.id, t.models]));
       const key = JSON.stringify([r.projects, existing, models]);
       let kept = cardProposals.get(r.id);
       if (!kept || kept.key !== key) {
