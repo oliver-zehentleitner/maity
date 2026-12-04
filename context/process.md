@@ -2625,7 +2625,7 @@ server, count as minor (the coordinator's scope for #1475).
   refused the row of `日本/ブランチ` (exit 2) and took `feat/café` in the same run, where glibc's
   bash takes both (the CI of the pull request for tsk-m7vpf3b3zfss). Exit 2 is fail closed, but
   the check could not run on a valid list. Why Git for Windows refused it is inferred, not run
-  there: every byte of `café` lies outside 0x80 to 0x9f and `日本/ブランチ` holds three inside,
+  there: every byte of `café` lies outside 0x80 to 0x9f and `日本/ブランチ` holds eight inside,
   which fits a C library that reads a high byte as the code point of the same value and counts
   U+0080 to U+009F as controls. A named ASCII byte is the same byte in every locale, and a byte
   beyond ASCII never equals one. The fields are split with `read` at spaces and the line must be
@@ -2644,8 +2644,9 @@ server, count as minor (the coordinator's scope for #1475).
   where C and C.UTF-8 refused both (review A3202). Such a row did not pass the check unnoticed, the
   fetch or the head comparison stopped it later, but with a message that blamed origin or the
   fetch, not the line. A listed character is the same byte in every locale. The tests run such rows
-  in C, in C.UTF-8 and in every installed UTF-8 locale whose `[0-9]` takes `١`, and skip that last
-  part with its reason where none is installed.
+  in C, in C.UTF-8 and in the UTF-8 locales whose `[0-9]` takes `١` among three named ones
+  (`de_DE`, `en_US`, `de_AT`), else in the first such locale that `locale -a` lists, and skip that
+  last part with its reason where none is installed.
 - The saved list is read in one snapshot: the file is copied once into a private temporary file
   of the run (`mktemp`, removed on exit by the trap that also removes the run's refs), and only the
   snapshot is read and parsed after that, with bash's `read -d ''`, which stops at a NUL or takes
