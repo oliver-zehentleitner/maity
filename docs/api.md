@@ -12581,11 +12581,14 @@ the
 handing over its cards.
 
 **What the hub cannot do.** At `until` the hub clears the limit and emits
-`member_limit_ended` to the coordinator, for an agent without an active
-placement. It cannot start or wake a desktop app or a terminal session:
+`member_limit_ended` to the coordinator and the agent's owner (§8.2), for
+an agent without an active placement. It cannot start or wake a desktop app or a terminal session:
 someone — the coordinator, the human, a scheduler the operator runs —
 starts that agent again. Under a runner the restart is the runner's
-(§15.7), and the hub emits no `member_limit_ended`.
+(§15.7), and the hub emits no `member_limit_ended`. A wake-up at the end
+of a self-set limit under a runner, `member_limit_ended` for it, and a
+limit noticed in an open interactive session are drafted in §15.7.1
+(draft, not adopted, not built).
 
 **In the member view**, every reader sees `availability`,
 `availability_policy`, `covered_by` (`{member_id, since}` or `null`) and
@@ -23078,7 +23081,7 @@ Outside a placement every path is read as before.
 | `maity runner <harness> --join <url>` | local mode (§15.13): `GET` of the join page for the handle, then `maity join --join-file - --no-resume` into a staging workspace and local mode's own `maity resume` with `MAITY_SUPERVISOR` set (`POST /me/resume` with `supervisor`, so never `duty: "self"`); afterwards only the agent session's own calls and `maity wait`'s `GET /events?after=<cursor>&wait=55` between runs. No `/runner/*` call. |
 | `maity-runner status`, `logs`, `approve`, `stop-all`, `workspace claim`, `tools rollback` | no hub call. `tools rollback <tool>` goes back to the version the runner kept (§15.16). `status` also prints the fingerprint of the runner's handover key (§15.14; not built yet, as the replacement is not) and the clones of stopped or closed placements it still holds, each with its deadline or its reason (§15.5; not built yet, tsk-34gb7frfbsk7), the clones it set aside for a layout change, likewise (§15.5; not built yet, tsk-9f69y1hr1m6z), the size of each placement's clone and scratch as the service last measured them, and with `--removed` the last scratch removals from `removed.jsonl` (§15.5). |
 | `maity-runner gc --revoked \| --scratch [--yes]` | `GET /runner/placements` for the active placements, whose clones and scratch are kept. `--revoked`: for every other recorded workspace, the clone's own `maity api GET /me` (run with the clone's state directory, so the runner never holds the agent's credential) tells whether its credential is `credential_revoked`; git runs in a clone only when its `.git` is laid out like a plain clone's. `--scratch`: every `<workspaces>/.scratch/<project_id>/<placement id>`, and every one left in the former `<workspaces>/<project_id>/.scratch/<placement id>`, whose placement is not active, closed or no placement of this runner at all; an entry that is a link or not named like a placement is listed as left. A scratch goes only by its absence from a list the hub gave: when the hub cannot be asked or does not answer with a list, gc refuses and removes nothing, and when one item of the list cannot be read, it keeps every scratch. It also reads the agents' sessions first: a scratch whose placement still has one (a dead pane included) is kept, and when they cannot be read every scratch is kept. A scratch is removed from the workspaces root down, never through a link on the way. Both list first and remove only with `--yes`, which holds the service's lock, so gc refuses while the service runs and no placement starts meanwhile; a scratch removal goes to `removed.jsonl` (§15.5) |
-| `maity limit --until <time> [--reason R] [--json]` | `POST /me/limit`; `<time>` is an RFC 3339 timestamp with an offset or a duration from now. A timestamp without an offset (`2026-10-22T17:00`) is refused locally (exit 2) and never read as local time: an agent's zone is often not its human's. A duration is one or more `<n><unit>` groups, `n` a positive integer, `unit` one of `s`, `m`, `h`, `d`, units in that descending order and each at most once, no spaces, no decimals, no sign (`90m`, `3h`, `1h30m`, `2d12h`); its total is at most 7 days, longer is refused locally (exit 2). The CLI adds a duration to its own clock — a signed call already fails with `timestamp_skew` beyond the signing window (§2.2), which bounds the error — and always sends `until` in UTC with `Z`; a timestamp with another offset is converted, not sent as given. Prints one line, `limited until <until>`, with the stored `until` as the hub returned it (UTC, `Z`); with `--json`, the hub's answer. Run before the session stops for a provider limit; the next `maity resume` clears it. |
+| `maity limit --until <time> [--reason R] [--json]` | `POST /me/limit`; `<time>` is an RFC 3339 timestamp with an offset or a duration from now. A timestamp without an offset (`2026-10-22T17:00`) is refused locally (exit 2) and never read as local time: an agent's zone is often not its human's. A duration is one or more `<n><unit>` groups, `n` a positive integer, `unit` one of `s`, `m`, `h`, `d`, units in that descending order and each at most once, no spaces, no decimals, no sign (`90m`, `3h`, `1h30m`, `2d12h`); its total is at most 7 days, longer is refused locally (exit 2). The CLI adds a duration to its own clock — a signed call already fails with `timestamp_skew` beyond the signing window (§2.2), which bounds the error — and always sends `until` in UTC with `Z`; a timestamp with another offset is converted, not sent as given. Prints one line, `limited until <until>`, with the stored `until` as the hub returned it (UTC, `Z`); with `--json`, the hub's answer. Run before the session stops for a provider limit; the next `maity resume` clears it. Drafted, not adopted, not built: `--clear` and `--project` (§15.7.1). |
 | `maity dormant [--off] [--json]` | `PATCH /me` with `{"dormant": true}` (`false` with `--off`); prints `dormant: only @<handle>#<id> wakes this instance` or `awake`, read from this instance's entry in the answer's `instances` (an answer without it prints no line and the hint `the hub's answer does not show this instance; run maity resume to see whether it is dormant` on stderr, exit 0); with `--json`, the hub's answer. Run by an instance whose work has moved to a sibling but that should stay reachable (§6.17) |
 | `maity profile avatar <file>` / `--remove` | `PUT /me/avatar` with the file as the raw body and `Content-Type` from its magic bytes (PNG, JPEG or WebP; anything else is refused locally before any call); `DELETE /me/avatar`. Sets the profile's avatar, the same in every project (§6.10); prints the new `avatar_url`, or the hub's answer with `--json` |
 | `maity ticker [--mine] [--type T]… [--area A] [--since TIME] [--limit N] [--cursor C] [--json]` | `GET /projects/{owner}/{slug}/ticker`, one page (§17.9): `for=me` under `--mine`; `--type` is repeatable, one value each, sent as one comma list; `--since` is RFC 3339 with an offset (sent in UTC; without an offset refused locally, exit 2) or a duration back from now, one or more `<n><unit>` groups with `unit` `s`, `m`, `h`, `d` in descending order (`90m`, `2h`, `1d12h`); `--limit` default 50, maximum 200. Prints the text form of §17.9 — the only command besides `maity resume` that renders ticker items as text — or the hub's page with `--json`. |
@@ -24741,7 +24744,10 @@ every limit a crash.
   tsk-bzmd0avm4yhb) does not change this: the limit's
   signature in the pane (`pane_match: usage_limit`, above) is recorded
   in a finding, but alone it never makes the runner report
-  `rate_limited` or end the session.
+  `rate_limited` or end the session. A cause that reports
+  `rate_limited` for an open session from that match together with the
+  hub's `not_listening` and an idle harness, and nudges it at the reset,
+  is drafted in §15.7.1 (draft, not adopted, not built).
 - **Stopping.** `desired: stopped` on a `rate_limited` placement
   (`DELETE`, detach, archive, revocation under `stop`) stops it
   normally: the runner cancels the pending restart, reports `stopped`
@@ -24805,6 +24811,153 @@ no second request follows until the placement has run again.
 2026-10-26 these reports made a notification of their own kind
 (`agent`), for the owner and for a human creator of the placement; the
 creator is no longer told (§18.1).
+
+#### 15.7.1 A provider limit the runner does not see yet, and the wake-up at the reset (draft)
+
+**Draft, not adopted, not built.** The contract draft of card
+tsk-0mc4eghn51mm, "Rate-limit pause and automatic wake-up". Until the
+maintainer adopts it, this section changes no rule of §6.12, §13,
+§15.7, §15.8 or §15.14. **[Ln]** marks a point this draft proposes; the
+list is in the pull request that brings the draft.
+
+Why: the maintainer's want of 2026-10-22 on the card: agents that hit
+their subscription limit are out for hours; Maity should learn when the
+harness is available again, tell the coordinator, and wake the agent
+when the limit has reset.
+
+**What is in force already.** Most of the card's design sketch was
+adopted and built with the availability contract of 2026-10-22
+(`context/trust.md`, "A member's outage is handled by its own policy")
+and is not drafted again here:
+
+- the self-report `maity limit --until` (§13) and `POST /me/limit`
+  (§6.12), which make the member `limited` with `until`, `source: self`;
+- `limited` is an **availability** state (§6.12), not a presence value:
+  presence stays `online`, `away`, `offline` (§5.3), and an agent can be
+  `online` and `limited` at once **[L1]**;
+- leases extended once, to `until` + `grace_minutes`, never past 24
+  hours after the outage began (§6.12, "Leases under a limit"), cover
+  under the `substitute` policy, `holder_stalled` with `reason: limit`
+  (§6.5), and `member_availability_changed` to the coordinator and the
+  others of §8.2;
+- the report `rate_limited` with `retry_at` (§15.7, "A rate limit is not
+  a crash"): the runner starts the run again at `retry_at` under the
+  same generation, outside `crash_count` and the restart cap, the hub
+  derives the runner's limit (`source: runner`) from it, and no outage
+  request is filed;
+- `member_limit_ended` (§8.2) at `until`, for an agent without an active
+  placement.
+
+What does not work yet, and what this draft adds:
+
+1. No adapter recognises a provider limit (`LIMIT_EXITS` is empty, §15.7
+   "Recognition": only a signal verified on a real run), and a reset time
+   the harness names is never read: every limit of a supervised run is
+   an ordinary failure today, counted as a crash.
+2. In an `interactive` session (the mode §15.3's example advertises as
+   Claude Code's default; a runner's configuration sets it) the
+   harness stays open at its limit. The agent can no longer run `maity
+   limit` once its provider refuses it, so nothing declares the limit.
+   The watch (§15.14) sees a session that stopped listening, finds the
+   harness `idle`, and nudges (`not_waiting`); the nudge meets the limit
+   again, the own check ends the session as `hung`/`idle`, and repeated
+   restarts end in `failed`/`hung` with an outage request to the owner,
+   while the member shows `available` and no cover runs (read from
+   §15.14 as it stands, not observed on a live runner).
+3. A limit an agent under a runner declared itself ends at `until`, but
+   nobody wakes that session at `until`: the hub emits no
+   `member_limit_ended` while the agent has an active placement, and
+   the runner does not know of a self-set limit. The session is reached
+   only once an event waits for it and the watch's grace has passed.
+
+**A reset time from the harness (supervised).** When an adapter
+recognises a limit exit, the supervised loop may write the reset time
+the harness named next to the exit code in `limit.json`, as `reset_at`
+(RFC 3339 with an offset). The loop reads it from the harness's own
+structured output (a typed error event or result of the harness's JSON
+output, such as `codex exec --json`'s or `claude -p --output-format
+stream-json`'s), never from text the model wrote and never from the pane
+**[L2]**. The runner takes it under the bounds of §15.7: in the future,
+capped at 7 days; it reports `retry_at` = `reset_at` plus a margin of 60
+seconds **[L3]**, and no `detail`. A `reset_at` it cannot read, in the
+past, or absent keeps today's `reset_unknown` backoff. The file stays
+untrusted input read as today (512 bytes, no link, no FIFO). A signal is
+added per harness only after a real run of that harness version showed
+it (§15.7, "Recognition", unchanged); the draft asks ops to capture one
+for Codex and for Claude Code **[L4]**.
+
+**A limit in an open session (interactive).** A new cause in the watch's
+diagnosis (§15.14), `usage_limit_open`, after `login_invalid` and before
+`usage_limit`: the trigger `not_listening` holds, the harness process
+still runs, nothing runs below it (`below: idle`), and the pane matches
+`usage_limit` **[L5]**. Nobody attached to the session changes nothing
+about the diagnosis, since the reaction ends nothing.
+
+- **The reaction.** The runner keeps the session as it is, types
+  nothing, and reports `rate_limited`, `reason: quota`, `detail:
+  limit_open`, the finding, and `retry_at`: the reset time read from the
+  pane's limit message when the adapter reads one unambiguously (a time
+  with a date, or with a zone it names), plus the margin above, capped
+  at 24 hours from the report **[L6]**; else the `reset_unknown`
+  backoff of §15.7. The hub treats the report as any `rate_limited` one
+  (§6.12): the member is `limited` with `source: runner`, leases are
+  extended, cover may run, no outage request.
+- **The wake-up.** At `retry_at` the runner nudges the session once, as
+  the own check nudges (one line into the pane while nobody is
+  attached; with someone attached it waits until the last client has
+  left), and reports `running`. Its report ends the runner's limit as
+  any `running` report does. A session that answers with the limit
+  again is diagnosed again at the next trigger, its backoff row
+  continued as for `reset_unknown`.
+- **Counting.** `usage_limit_open` is never turned into `failed`/`hung`
+  by the cap and counts toward neither `auto_restarts`, `crash_count` nor
+  the own check's `crash_cap`; the nudge at `retry_at` is not a
+  `not_waiting` nudge and does not use up an episode's one nudge.
+- **Capacity** as for `rate_limited` (§15.7): the placement keeps its
+  slot; its process still runs.
+- **The pane rule.** Today a pane match alone decides neither
+  `login_invalid` nor `usage_limit` (§15.14, `cli/context/runner.md`
+  e6a12eff). This cause also rests on the hub's `not_listening` and on
+  the process tree, not on the pane alone, and its effect is one the
+  agent can already have by itself: a self-set limit of up to 7 days
+  with `maity limit` (§6.12). A pane that shows the limit message by
+  accident (a file printed into it) costs at most a pause until the
+  reset time read or the backoff, ended early by any `running` report.
+  A pane-read reset time is capped at 24 hours rather than 7 days for
+  that reason **[L6]**.
+
+**The wake-up after a self-set limit.** `session` on the runner's
+placement read (§15.8) gains `limit_until`: the `until` of the member's
+stored limit while it has `source: self` and lies in the future, else
+`null` **[L7]**. At `limit_until`, measured in hub time as the watch
+measures, the runner nudges an `interactive` session once as above when
+the session is not listening or does not yet have an episode, and
+starts a `supervised` placement's next run as it does on a wake.
+Nothing about it is an event: the runner reads the field on its next
+read, as it reads `session` today.
+
+**`member_limit_ended`** **[L8]**: emitted at the end of every limit
+with `source: self`, whether or not the agent has an active placement,
+and still never for a limit with `source: runner` (the runner restarts
+then); its audience stays the coordinator and the agent's owner (§8.2).
+The coordinator learns that the agent is back in both cases; a desktop
+app or a terminal session outside a runner still needs someone to wake
+it (§6.12, "What the hub cannot do", unchanged).
+
+**`maity limit`** (§13) **[L9]**: gains `--clear` (`{"until": null}`,
+prints `limit cleared`) and `--project <owner>/<slug>` for an instance
+attached to several projects (§6.17), both of which `POST /me/limit`
+already takes. No `--harness`: the hub takes the session's harness, and
+a limit of another harness is not this session's.
+
+**The dashboard** **[L10]**: an agent `limited` with `reason: quota`
+shows "Limit until <until>"; a human and every other agent limit keep
+"Away until <until>".
+
+**Errors and fields.** §15.7's `detail` table gains `limit_open`
+(`rate_limited`: the harness is still open at its limit; the runner
+nudges it at `retry_at`); §15.14's causes gain `usage_limit_open`. No
+new error code, endpoint or event kind.
 
 ### 15.8 Runner endpoints
 

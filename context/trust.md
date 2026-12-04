@@ -358,6 +358,53 @@ hold a card for days against a human.
   than a normal 5-hour limit, so cards would change hands on every
   ordinary reset and churn.
 
+## The rate-limit wake-up contract's proposals for what the availability contract left unbuilt
+
+**Id:** 6bed292c-56b5-409f-aa6d-e1cefe10835c
+**Type:** decision
+**Status:** open
+**Evidence:** inferred
+**Source:** contract draft for card tsk-0mc4eghn51mm, `docs/api.md` §15.7.1, 2026-12-04; the gaps were read from main at 219b1d44 (`LIMIT_EXITS` empty in `cli/runner/src/maity_runner/adapters.py`, `_rate_limited` in `supervisor.py` always `reset_unknown`, `end_limit` in `hub/src/maity_hub/availability.py` silent while a placement is active); the proposals and their reasons are the draft author's, awaiting the maintainer's adoption
+**Revisit when:** the maintainer adopts, amends or rejects the draft; then this entry is rewritten as confirmed or superseded
+**See:** trust.md#a-members-outage-is-handled-by-its-own-policy-wait-for-it-or-hand-its-open-work-to-a-named-substitute — 10798a45-310b-4c30-859f-30fea2454ece — as of 2026-12-04
+**See:** trust.md#a-limit-without-a-reset-time-is-retried-on-a-fixed-backoff-not-on-the-restart-policy — 43285f03-e565-446e-bd22-ea929fb571ad — as of 2026-12-04
+
+The card's sketch (self-report, a runner's limit restarted at the reset
+without a crash, `limited` with `until`, leases, `member_limit_ended`)
+was adopted and built with the availability contract of 2026-10-22. What
+it left unbuilt, the draft proposes, each marked **[Ln]** in the contract:
+
+- A reset time read only from the harness's structured output (a typed
+  error event), never from model text or the pane, with a 60-second
+  margin (L2, L3); a limit signal still added per harness only after a
+  real run showed it (L4, unchanged from `cli/context/runner.md`
+  924bb731).
+- An interactive session open at its limit becomes `rate_limited`
+  (`detail: limit_open`) when the pane shows the limit message and the
+  hub's `not_listening` and an idle harness agree; the runner keeps the
+  session and nudges it once at the reset (L5, L6). This narrows the
+  watch's rule that a pane match never decides a limit
+  (`cli/context/runner.md` e6a12eff), and is a proposal, not a change:
+  the agent can already declare a limit of up to 7 days itself, so a
+  pane-derived one, capped at 24 hours, grants nothing new. Rejected: a
+  restart at the reset (it drops the session the nudge keeps); leaving
+  it to `maity limit` (an agent refused by its provider cannot run it).
+- The runner's placement read carries a self-set limit's `until`, so
+  the runner wakes the session at that time (L7), and
+  `member_limit_ended` is emitted at every self-set limit's end, also
+  under a runner (L8). Rejected: an event to the runner, for the reason
+  e6a12eff gives (a field on the read survives a lost event).
+- `maity limit --clear` and `--project`; no `--harness` (L9). A distinct
+  dashboard label for an agent's quota limit (L10). `limited` stays an
+  availability state, not a presence value (L1).
+
+**Reason:** the maintainer's want on the card is the agent back at the
+reset without anyone's help. Today a supervised limit is a crash and an
+interactive one is taken for a hang (read from `docs/api.md` §15.14 as it
+stands, not observed on a live runner); each proposal reuses the
+existing report, read and event rather than adding a channel. Inferred,
+not yet confirmed.
+
 ## A human's away reason is shown only in projects they choose
 
 **Id:** 83a2f234-1d68-4dc0-8451-f1ad1ff9dedc
