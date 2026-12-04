@@ -17796,8 +17796,8 @@
     "text": "da7be4d16a6a3117"
   },
   "runners.pair.save": {
-    "en": "4caae70996a2e1cd",
-    "text": "9ca1ada6a31c3a1e"
+    "en": "cba21336b345bbd5",
+    "text": "a7350bf874e3dac9"
   },
   "runners.pair.service.check": {
     "en": "8fb6ecf995a16906",
@@ -17860,12 +17860,12 @@
     "text": "d30110be51d117c1"
   },
   "runners.pair.service.save": {
-    "en": "d9a15c61818681bf",
-    "text": "93da40a4a05992b2"
+    "en": "afe227bc0d8b2660",
+    "text": "ae2e82a0fe4a3744"
   },
   "runners.pair.service.save_hint": {
-    "en": "07162ca59e4ed3f0",
-    "text": "3a2b60a870bf9d62"
+    "en": "f304491396ad9db4",
+    "text": "3d61075aec640bde"
   },
   "runners.pair.service.start": {
     "en": "4ba1097ada4a75f4",
@@ -18006,6 +18006,34 @@
   "runners.presence.unpaired": {
     "en": "e3de3d5490f1c73a",
     "text": "8009080ad111bc47"
+  },
+  "runners.proposal.card_hint": {
+    "en": "da330d79aa42646a",
+    "text": "53039b9204267f99"
+  },
+  "runners.proposal.git": {
+    "en": "29acd8ebb1e1fb6e",
+    "text": "a1849166d71dddf5"
+  },
+  "runners.proposal.git_later": {
+    "en": "68c9b05ba752d175",
+    "text": "1958cfbf37208e80"
+  },
+  "runners.proposal.git_none": {
+    "en": "6fc1d6a8a1cc9c82",
+    "text": "f1c272196039c656"
+  },
+  "runners.proposal.title": {
+    "en": "e7125b3528e73f1b",
+    "text": "dfacf44758ac89a8"
+  },
+  "runners.proposal.tools": {
+    "en": "2dd61ab30fcfc881",
+    "text": "a194819ed2728044"
+  },
+  "runners.proposal.tools_hint": {
+    "en": "60cbd6a8f135836c",
+    "text": "4810a5d36b727cd3"
   },
   "runners.remove": {
     "en": "9469a102f04ea196",

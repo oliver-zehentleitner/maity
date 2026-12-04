@@ -4056,7 +4056,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "runners: the service's steps: packages, the CLI for every user, install with the code on stdin, restart, tool and forge login from a directory maity-runner can enter, then check " + JSON.stringify(serviceLines));
   expect(text(service).includes("with its home in /var/lib/maity-runner (not /home/maity-runner). Do not create that user by hand")
     && text(service).includes("until then it names what is missing (limits: required, harness: required)")
-    && text(service).includes("install = true works for Claude Code and Codex only")
+    && text(service).includes("The runner installs Claude Code, Codex and OpenCode itself (install = true); agy has to be installed for maity-runner first.")
     && text(service).includes("socat and bubblewrap give Claude Code its OS sandbox") && text(service).includes("git fetches the Keep the Why skill")
     && text(service).includes("/usr/lib/postgresql/<version>/bin") && text(service).includes("type /login"),
     "runners: the service's steps say who makes the user, what install waits for, which tools to list, and why each package");
@@ -4069,9 +4069,41 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   btn(service, "Copy as a command that writes the file").click(); await tick();
   expect(ctx.copied === "{ sudo test -e /etc/maity-runner/runner.toml.install || sudo cp -p /etc/maity-runner/runner.toml /etc/maity-runner/runner.toml.install; } && sudo tee /etc/maity-runner/runner.toml > /dev/null <<'EOF'\n" + serviceConfig + "EOF",
     "runners: the service's command writes /etc/maity-runner/runner.toml, install's file kept beside it " + JSON.stringify(ctx.copied));
+  // The proposal is the complete file (tsk-9s7wtctmpc67): max_agents, a grant per repository,
+  // [git] (a comment while no agent of one's own in these projects has an identity), and the
+  // tools the person picks, each with install and update where the runner has an installer.
+  {
+    const boxes = service.querySelectorAll(".proposal-tools input");
+    const pre = () => service.querySelector(".runner-config").textContent;
+    const val = (b) => b.getAttribute("value");
+    expect(JSON.stringify(boxes.map((b) => [val(b), b.checked])) === JSON.stringify([["claude-code", true], ["codex", false], ["antigravity", false]])
+      && text(service.querySelector(".proposal-tools")).includes("Tools for its agents") && text(service.querySelector(".proposal-tools")).includes("OpenCode is not proposed")
+      && text(service).includes("None of your agents in these projects has a git identity") && !service.querySelector("select.proposal-git"),
+      "runners: the service's proposal offers Claude Code, Codex and Antigravity, Claude Code picked; no git identity is said " + JSON.stringify(boxes.map(val)));
+    expect(serviceConfig.includes("[harness.claude-code]\ninstall = true\nupdate = \"daily\"\nmodes = [\"interactive\", \"supervised\"]\nmodels = [\"opus\", \"sonnet\"]\n")
+      && serviceConfig.includes("max_agents = 4\n") && serviceConfig.includes('repositories = ["github.com/oliver-zehentleitner/maity", "github.com/example/sample-shop"]')
+      && serviceConfig.includes('[repositories."github.com/oliver-zehentleitner/maity"]\npull_requests = true\n# allow = ')
+      && serviceConfig.includes('[repositories."github.com/example/sample-shop"]\npull_requests = true\n')
+      && serviceConfig.includes("\n# [git]\n# name = \"Your agents\"\n# email = \"agents@example.org\"\n") && !serviceConfig.includes("\n[git]")
+      && serviceConfig.includes("it holds no secret") && !serviceConfig.includes("[harness.codex]") && !serviceConfig.includes("[harness.opencode]"),
+      "runners: the service's proposal: Claude Code installed and kept current, max_agents, a grant per repository, [git] as a comment " + JSON.stringify(serviceConfig));
+    const pick = (id, on) => { const b = boxes.find((x) => val(x) === id); if (!b) return; b.checked = on; b.dispatch("change"); };
+    pick("codex", true); pick("antigravity", true); await tick();
+    const three = pre();
+    expect(three.includes("[harness.codex]\ninstall = true\nupdate = \"daily\"\nmodes = [\"interactive\", \"supervised\"]\n\n")
+      && three.includes("[harness.antigravity]\n# agy has no installer in the runner") && !/\[harness\.antigravity\][^[]*install = /.test(three),
+      "runners: Codex picked is installed and kept current; Antigravity, which has no installer, gets no install " + JSON.stringify(three));
+    pick("claude-code", false); pick("codex", false); pick("antigravity", false); await tick();
+    expect(boxes.some((b) => val(b) === "antigravity" && b.checked) && pre().includes("[harness.antigravity]") && !pre().includes("[harness.claude-code]"),
+      "runners: the last tool cannot be unpicked: the runner needs one harness");
+    ctx.copied = null;
+    btn(service, "Copy the configuration").click(); await tick();
+    expect(ctx.copied === pre(), "runners: the copy button copies the proposal as now picked");
+    pick("claude-code", true); pick("antigravity", false); await tick();
+  }
   byId("pair-way-terminal").checked = true; byId("pair-way-terminal").dispatch("change"); await tick();
   expect(service.hidden && !steps.hidden, "runners: choosing the terminal shows its steps instead");
-  const config = text(steps.querySelector(".runner-config"));
+  const config = steps.querySelector(".runner-config").textContent;
   const pairText = text(steps.querySelector(".pair-line-step pre"));
   expect(/^printf '%s\\n' 'FIXT-URE0-RUNR' \| maity-runner pair 'https:\/\/maity\.example\/r\/FIXTURE-\S+' --code-file -$/.test(pairText)
     && !text(steps).includes("--code FIXT"), "runners: the terminal's pair line pipes the code in too " + JSON.stringify(pairText));
@@ -4081,8 +4113,12 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     && config.includes('"github.com/oliver-zehentleitner/maity"') && config.includes('"github.com/example/sample-shop"')
     && config.includes("[harness.claude-code]") && config.includes('layout = "single"') && !config.includes("FIXT-URE0") && !config.includes("/r/FIXTURE"),
     "runners: the starter configuration names the hub, the projects and their repositories, and no secret");
-  expect(["state_dir", "workspaces", "tmux_socket", "max_agents", "default_mode", "default_model", "binary"].every((k) => !config.includes(k + " =")),
-    "runners: the starter configuration holds only the keys without a default");
+  // The terminal's proposal is complete too (tsk-9s7wtctmpc67), without the service's paths and
+  // installs: the person's own tools and default directories.
+  expect(["state_dir", "workspaces", "tmux_socket", "install", "update", "default_mode", "default_model", "binary"].every((k) => !config.includes(k + " ="))
+    && config.includes("max_agents = 4\n") && config.includes('[repositories."github.com/oliver-zehentleitner/maity"]\npull_requests = true\n')
+    && config.includes("\n# [git]\n# name = ") && config.includes("[harness.claude-code]\nmodes = [\"interactive\", \"supervised\"]\nmodels = [\"opus\", \"sonnet\"]\n"),
+    "runners: the terminal's proposal names max_agents, a grant per repository, [git] as a comment and Claude Code, and none of the service's paths or installs " + JSON.stringify(config));
   expect(text(steps).includes("Install the Maity runner and CLI:")
     && text(steps).includes("installs the runner (maity-runner pair, check, serve, stop-all) and the maity CLI its agents use")
     && text(steps).includes("Start it: maity-runner serve.") && !text(steps).includes("not in the CLI yet"),
@@ -4093,6 +4129,35 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(win.Maity.runnerConfigCommand("x\n").includes("(set -C; umask 077; cat > ~/.config/maity-runner/runner.toml) <<'EOF'\nx\nEOF"),
     "runners: the command writes the configuration owner-only and never over an existing one");
   expect(win.Maity.runnerShellWord("a'b c") === "'a'\\''b c'", "runners: a pairing line's words are single-quoted, a quote in one closed and escaped");
+  // The proposal's [git] and grants (tsk-9s7wtctmpc67): the identities of one's own agents in
+  // the chosen projects, the most common first, only those the runner takes; a repository once,
+  // as the runner names it, and none the runner would refuse.
+  {
+    const agent = (owner, project, git, extra) => Object.assign({ owner_id: owner, deleted_at: null, git_identity: git, memberships: [{ project }] }, extra || {});
+    const team = { name: "Shop agents", email: "agents@shop.example" };
+    const solo = { name: "Solo", email: "solo@shop.example" };
+    const ids = (win.Maity.runnerGitIdentities || (() => null))([
+      agent("hum-me", "me/shop", solo), agent("hum-me", "me/shop", team), agent("hum-me", "me/shop", team),
+      agent("hum-other", "me/shop", { name: "Other", email: "o@x.example" }),
+      agent("hum-me", "me/shop", { name: "Gone", email: "g@x.example" }, { deleted_at: "2026-11-01T00:00:00Z" }),
+      agent("hum-me", "me/elsewhere", { name: "Elsewhere", email: "e@x.example" }),
+      agent("hum-me", "me/shop", { name: "A <b>", email: "a@x.example" }), agent("hum-me", "me/shop", { name: " Padded", email: "p@x.example" }),
+      agent("hum-me", "me/shop", { name: "Zero​width", email: "z@x.example" }), agent("hum-me", "me/shop", { name: "Two", email: "two@@x.example" }),
+      agent("hum-me", "me/shop", null)], "hum-me", ["me/shop"]);
+    expect(JSON.stringify(ids) === JSON.stringify([team, solo]),
+      "runners: [git] is offered from one's own live agents in the chosen projects, most common first, never an identity the runner refuses " + JSON.stringify(ids));
+    const cfg = win.Maity.runnerStarterConfig("https://h.example", [
+      { full_name: "me/shop", repository: { url: "https://GitHub.com/Me/Shop.git/" } },
+      { full_name: "me/shop2", repository: { url: "ssh://git@github.com/Me/Shop" } },
+      { full_name: "me/odd", repository: { url: "git@github.com:me/odd.git" } }], "service", { harnesses: ["codex"], git: team, models: { codex: ["gpt-x", "gpt-x"] } });
+    expect(cfg.includes('repositories = ["github.com/Me/Shop"]\n') && cfg.split("[repositories.").length === 2 && !cfg.includes("github.com/me/odd") && !cfg.includes("github.com:me")
+      && cfg.includes('\n[git]\nname = "Shop agents"\nemail = "agents@shop.example"\n') && !cfg.includes("# [git]")
+      && cfg.includes('[harness.codex]\ninstall = true\nupdate = "daily"\nmodes = ["interactive", "supervised"]\nmodels = ["gpt-x"]\n') && !cfg.includes("[harness.claude-code]"),
+      "runners: a repository named twice is granted once, as the runner names it; one that is no host/owner/name is left out; [git] names the chosen identity " + JSON.stringify(cfg));
+    const bad = win.Maity.runnerStarterConfig("https://h.example", [], "terminal", { harnesses: [], git: { name: "x\ny", email: "a@b" } });
+    expect(bad.includes("[harness.claude-code]") && bad.includes("# [git]") && !bad.includes("\n[git]"),
+      "runners: no tool picked still names Claude Code, and an identity the runner would refuse stays a comment");
+  }
   // A tool the runner installs itself is not "not installed" while its install runs or after
   // it failed (review A2146): the runner's `tools` entry says which.
   {
@@ -4108,6 +4173,56 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   expect(text(main).includes("Open pairings") && text(main).includes("new-laptop"), "runners: the open pairing is listed, revocable");
   await go("#/all"); await go("#/runners"); await tick();
   expect(!main.querySelector(".pair-steps") && !text(main).includes("FIXT-URE0-RUNR"), "runners: the pairing line is gone after leaving the view");
+  // On one's own runner's card the same proposal (tsk-9s7wtctmpc67), closed until asked for: for
+  // the projects the hub allows it in, the tools it advertises picked with their models, the hub
+  // this page's own address, [git] from one's own agents. A periodic redraw keeps it as it was.
+  {
+    const pcAll = win.Maity.api.getAll, pcOrigin = win.location.origin;
+    win.location.origin = "https://maity.example";
+    win.Maity.api.getAll = (p) => (p !== "/agents" ? pcAll(p) : pcAll(p).then((a) => ({ items: a.items.map((x) => (x.id !== "agt-a" ? x
+      : Object.assign({}, x, { git_identity: { name: "Maity agents", email: "agents@maity.example" } }))), next_cursor: null })));
+    await go("#/all"); await go("#/runners"); await tick(); await tick();
+    const home = () => card("home-laptop");
+    const toggle = () => home().querySelector(".proposal-open");
+    const body = () => home().querySelector(".runner-proposal-body");
+    expect(toggle() && text(toggle()) === "Proposed configuration" && toggle().getAttribute("aria-expanded") === "false" && body().hidden,
+      "runners: one's own runner's card offers the proposal, closed");
+    if (toggle()) { // the rest needs the card's proposal; without it the expect above failed
+    toggle().click(); await tick();
+    const shown = () => body().querySelector(".runner-config").textContent;
+    const picked = () => body().querySelectorAll(".proposal-tools input").filter((b) => b.checked).map((b) => b.getAttribute("value"));
+    expect(!body().hidden && toggle().getAttribute("aria-expanded") === "true"
+      && text(body()).includes("the hub neither stores nor sends a runner's configuration")
+      && JSON.stringify(picked()) === JSON.stringify(["claude-code", "codex"])
+      && shown().startsWith("# Maity runner: /etc/maity-runner/runner.toml\n") && shown().includes('url = "https://maity.example"\n')
+      && shown().includes('projects = ["maintainer/maity"]\nrepositories = ["github.com/oliver-zehentleitner/maity"]\n')
+      && shown().includes('\n[git]\nname = "Maity agents"\nemail = "agents@maity.example"\n')
+      && shown().includes('[harness.claude-code]\ninstall = true\nupdate = "daily"\nmodes = ["interactive", "supervised"]\nmodels = ["opus", "sonnet"]\n')
+      && shown().includes('[harness.codex]\ninstall = true\n') && !shown().includes("opencode"),
+      "runners: the card's proposal: the runner's projects and repository, the tools it advertises with their models, [git] from one's agent " + JSON.stringify(shown()));
+    expect(body().querySelector("select.proposal-git") && JSON.stringify(body().querySelector("select.proposal-git").querySelectorAll("option").map((o) => text(o)))
+      === JSON.stringify(["Maity agents <agents@maity.example>", "Nobody yet ([git] stays a comment)"]),
+      "runners: the identity is chosen in a list that can also leave [git] a comment");
+    const sel = body().querySelector("select.proposal-git");
+    sel.value = "-1"; sel.dispatch("change"); await tick();
+    expect(shown().includes("\n# [git]\n") && !shown().includes("\n[git]\n"), "runners: Nobody yet leaves [git] a comment");
+    const wayInput = (way) => body().querySelectorAll("input").find((b) => b.getAttribute("type") === "radio" && b.getAttribute("value") === way);
+    const term = wayInput("terminal");
+    term.checked = true; term.dispatch("change"); await tick();
+    expect(shown().startsWith("# Maity runner: ~/.config/maity-runner/runner.toml\n") && !shown().includes("state_dir") && !shown().includes("install ="),
+      "runners: the card's proposal for a runner in a terminal has no service paths or installs");
+    await fireIntervals(); await tick();
+    expect(!body().hidden && wayInput("terminal").checked && shown().startsWith("# Maity runner: ~/.config/")
+      && body().querySelector("select.proposal-git").value === "-1",
+      "runners: the periodic redraw keeps the card's proposal open, its way and its choice");
+    ctx.copied = null;
+    btn(body(), "Copy as a command that writes the file").click(); await tick();
+    expect(ctx.copied === win.Maity.runnerConfigCommand(shown(), "terminal"), "runners: the card's proposal copies as the command that writes it");
+    expect(!rWrites.some((w) => /config|toml/i.test(JSON.stringify(w))), "runners: the proposal is never sent to the hub");
+    }
+    win.Maity.api.getAll = pcAll; win.location.origin = pcOrigin;
+    await go("#/all"); await go("#/runners"); await tick();
+  }
   // Re-pair keeps the runner and the configuration.
   btn(card("home-laptop"), "Re-pair").click(); await tick(); await tick(); await tick();
   expect(rWrites.some((w) => JSON.stringify(w[2]) === JSON.stringify({ runner_id: "rnr-0002" })) && text(main.querySelector(".pair-steps")).includes("Keep your existing configuration"),

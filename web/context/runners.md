@@ -134,7 +134,8 @@ paired into the person's own `~/.local/state` and left the service on its revoke
   its own, and the runner's managed copy (from the vendor, checked) is the one tool of the two it can
   install that the starter names. The login then comes as its own step, with the managed binary's
   path. Rejected: asking the person to install Claude Code for `maity-runner` by hand, which on the
-  host this card came from was the step that went wrong.
+  host this card came from was the step that went wrong. (The file's contents, "only keys without
+  a default" and Claude Code alone, are superseded by 5c634cc4: the proposal is the complete file.)
 - **Every pairing line pipes the code to `--code-file -`.** `printf` is a shell builtin, so the code
   is in no process's arguments. The terminal's and the re-pair's `pair` lines are built by the
   dashboard from the enrollment's `pair_url` and `code` too (review A2144). Rejected: showing the
@@ -210,3 +211,55 @@ pairing, used to land on a form that was always open; with the form closed by de
   hook on one menu item, and the address would still claim an open form that is closed.
 - A new history entry for each open and close (`pushState`): Back would draw the view again and
   lose what is typed, and opening a form is no stop a person expects Back to step through.
+
+## The dashboard proposes the complete runner.toml, built in the browser from what the person sees, text only
+
+**Id:** 5c634cc4-0e9c-417d-8ae6-a74415efa3c5
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-9s7wtctmpc67 (the owner's decision req-rh7yrgswcwam, 2026-12-03, after setting up a runner by the hub's own guide: the minimal file lacked `[git]`, the repository grants and the models, which were copied from another runner by hand; the card names the contents, text only with a copy button, no secrets, `install` only where the runner has an installer, no hub-side storage or push); `cli/runner/src/maity_runner/config.py`; where the identity comes from, which tools are offered and the card's place are the implementer's, 2026-12-04
+**Revisit when:** the hub learns a project-level git identity or a project's check commands, the runner gets an installer for agy, opencode runs in a sandbox the runner switches on, or the runner's reader accepts or refuses another key
+**See:** runners.md#pair-a-runner-offers-the-service-way-first-chosen-by-the-person-its-file-replaces-installs-after-install — 108b029e-4a36-4b22-ae92-f3a72afb4d7d — as of 2026-12-04
+
+At pairing, and afterwards under **Proposed configuration** on one's own runner's card, the
+Runners page shows the whole file a working runner needs: `[limits]` with the projects, their
+repositories and `max_agents = 4`; `[git]`; the tools the person ticks (Claude Code, Codex,
+Antigravity) with modes and models, and on the service way `install = true` and
+`update = "daily"` for those the runner has an installer for; a grant with
+`pull_requests = true` per repository, its `allow` list a comment. It replaces the earlier rule
+that the file holds only the keys without a default (108b029e, cli/context/runner.md f2a34d72).
+
+- **Built in the browser, never stored or sent.** Its sources are reads the page already makes:
+  the chosen projects (`GET /projects`), one's own agents' profiles (`GET /agents`, their
+  `git_identity`), and on the card the runner's advertised tools and models. The person copies
+  it. Rejected: a hub endpoint that renders or keeps a runner's configuration, which the card's
+  boundary excludes and which would make the hub a party to what a runner may do (the runner's
+  file is its own, `docs/api.md` §15).
+- **`[git]` from one's own agents' profiles.** The hub holds no other git identity: a runner's
+  is its configuration (§15.1). The identities of one's own live agents that are members of the
+  chosen projects are offered, the most common first, in a list with "Nobody yet"; none, or
+  Nobody yet, leaves `[git]` a comment that says what the agents commit as without it.
+  Rejected: a placeholder identity written as a value, which `check` would accept silently and
+  every commit would carry.
+- **Never a file the runner refuses.** Every key is one `config.py` reads; a repository is
+  written as `normalise_repository` names it, once, and one that is no host/owner/name is left
+  out; an identity the runner's `_git_name`/`_git_email` would refuse is not offered; the last
+  ticked tool cannot be unticked (`harness: required`); `install` only for `INSTALLERS`.
+  `tools/starter_configs.py` (CI, `maity-runner check`) and `cli/tests/test_dashboard_proposal.py`
+  (the runner's reader) load every case the page can write.
+- **No secret.** The credential is written by pairing; the tools' and the forge's logins stay
+  with the agents' user. The file's first comment says so. Nothing secret has a key in it.
+- **OpenCode is not offered.** It has no sandbox the runner switches on and docs/runners.md asks
+  for an OS user of its own, which the service's `single` layout is not; it also needs a model
+  the page cannot know. Rejected: offering it with an installer like Codex, which would put an
+  unsandboxed harness next to sandboxed ones by default.
+- **`allow` stays a comment.** Which commands a project's checks need is not data the hub has.
+  Rejected: proposing `make *`, which would grant a command the project may not use.
+- **The file's comments stay English and outside the catalog** (rendering.md: the starter
+  configuration is no text of the page), so `tools/strings-baseline.json` allows `runners.js`
+  seven such literals instead of four. Rejected: translating them, which would make the file
+  differ by the viewer's language and leave `starter_configs.py` checking only English.
+- **On the card, the page's own origin is the hub's URL**, since the dashboard is served by its
+  hub; at pairing it is the enrollment's `pair_url` origin as before. The card keeps whether it
+  is open, the way and what is ticked per runner across the 30-second redraw.

@@ -1270,11 +1270,18 @@ is used or expired, also while no runner is paired yet), then
 `maity-runner check` and `maity-runner serve`. Every pairing line is built by the
 page from the enrollment's URL and code, both single-quoted, the code piped
 into `--code-file -`, never the hub's `pair_line` with `--code`.
-The terminal's configuration holds only the keys without a default: this
-pairing's hub URL, the chosen projects and their repositories, the local
-backend's layout and Claude Code's modes and models; no secret. The
+The configuration is the complete file (tsk-9s7wtctmpc67), built in the
+browser and never sent: this pairing's hub URL, the chosen projects and
+their repositories as the runner names them, `max_agents = 4`, the local
+backend's layout, `[git]` from the git identity of one's own agents in
+those projects (chosen in a list; a comment without one), the tools the
+person picks (Claude Code, Codex, Antigravity) with their modes and models,
+and a grant with `pull_requests = true` per repository; no secret. The
 service's adds install's `state_dir` and `workspaces`, which it replaces
-install's file with, and `install = true` for Claude Code. The terminal's
+install's file with, and `install = true` with `update = "daily"` for the
+picked tools the runner has an installer for. One's own runner's card
+offers the same proposal under **Proposed configuration**, for the projects
+the hub allows it in, with the tools it advertises picked. The terminal's
 "copy as a command" form never overwrites an existing file (`set -C`) and
 writes it owner-only (`umask 077`); the service's writes the fixed path
 with `sudo tee`, root's and readable by the service's user, keeping
@@ -1883,7 +1890,9 @@ make starter-configs   # the Runners view's configurations through maity-runner 
 `make starter-configs` runs `tools/starter_configs.py`: the starter
 configurations the Runners view generates for one project, two (one
 repository URL with `.git`, one with a host in capitals), a project
-without a repository and none, each written by the page's own "copy as a
+without a repository, none, and the complete proposal (every tool offered,
+models, a `[git]` identity, a repository named twice and one in scp form),
+each written by the page's own "copy as a
 command" into a throwaway HOME under umask 002. The file has to be
 exactly the configuration, owner-only, not overwritten by a second run,
 and loaded by `maity-runner check --offline` without a word about the

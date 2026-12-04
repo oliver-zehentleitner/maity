@@ -72,16 +72,20 @@ The steps work as written on Debian 13 and Ubuntu 25.10 or later. `maity` and `m
    - writes `/etc/maity-runner/runner.toml` with the hub, the state directory `/var/lib/maity-runner/state` (where the credential goes) and the workspaces `/var/lib/maity-runner/workspaces`;
    - writes the systemd unit, pairs as `maity-runner` and enables the service;
    - **starts the service only once the configuration has `[limits]` and a `[harness.<id>]`.** Until then it prints `enabled maity-runner, not started`, lists what is missing (`limits: required`, `harness: required`) and the next steps. A service started on such a file would exit 78 (a configuration it cannot use) and not be restarted.
-4. **Give the runner its configuration.** Replace install's file with one that says what the runner may do, keeping install's `state_dir` and `workspaces`. The dashboard offers this file for the projects you chose, with a command that writes it (`sudo tee /etc/maity-runner/runner.toml`, install's file kept beside it as `runner.toml.install`, a copy a second paste does not overwrite). `tee` writes into install's file, so it stays root's and 0644 whatever your umask:
+4. **Give the runner its configuration.** Replace install's file with one that says what the runner may do, keeping install's `state_dir` and `workspaces`. The dashboard proposes the complete file for the projects you chose, with a command that writes it (`sudo tee /etc/maity-runner/runner.toml`, install's file kept beside it as `runner.toml.install`, a copy a second paste does not overwrite). `tee` writes into install's file, so it stays root's and 0644 whatever your umask. The proposal looks like this:
 
    ```toml
+   # Maity runner: /etc/maity-runner/runner.toml
+   # Proposed by the dashboard; it holds no secret. Pairing writes the credential, and the tools' and the forge's logins stay with the agents' user.
+
    [hub]
    url = "https://<hub>"
    state_dir = "/var/lib/maity-runner/state"
 
    [limits]
    projects = ["you/demo"]
-   repositories = ["github.com/you/*"]
+   repositories = ["github.com/you/demo"]
+   max_agents = 4
 
    [backend]
    kind = "local"
@@ -90,10 +94,34 @@ The steps work as written on Debian 13 and Ubuntu 25.10 or later. `maity` and `m
    layout = "single"
    workspaces = "/var/lib/maity-runner/workspaces"
 
+   [git]
+   name = "Your agents"
+   email = "agents@example.org"
+
    [harness.claude-code]
    install = true
+   update = "daily"
    modes = ["interactive", "supervised"]
+   models = ["opus", "sonnet"]
+
+   [harness.codex]
+   install = true
+   update = "daily"
+   modes = ["interactive", "supervised"]
+
+   [repositories."github.com/you/demo"]
+   pull_requests = true
+   # allow = ["make *"]   # the project's checks agents may run, each ending in " *"
    ```
+
+   The dashboard builds it in your browser from what the hub already shows you, and the hub neither stores nor sends it; you copy it. What goes in:
+   - `[limits]`: the projects you chose and their repositories, each as the runner names it (an https or ssh URL as `host/owner/name`; a URL that is neither is left out), and `max_agents = 4`, the runner's default, written out to change.
+   - `[git]`: who the agents commit as ([Who agents commit as](#who-agents-commit-as)), taken from the git identity of your own agents in those projects; with several you choose one. With none, or with **Nobody yet**, it stays a comment and the agents commit as `Maity agent <maity-agent@invalid>` until you fill it in.
+   - The tools you pick: Claude Code (with the models `opus` and `sonnet`), Codex and Antigravity. Codex and Claude Code get `install = true` and `update = "daily"`, so the runner installs them and keeps them current; Antigravity has no installer and gets a comment to install agy first. OpenCode is not proposed: it runs without a sandbox and should run as an OS user of its own ([OpenCode (Grok)](#opencode-grok)). Add it by hand on a runner meant for it.
+   - A grant per repository with `pull_requests = true` (agents open their pull requests with `maity gh`, which needs the forge login of step 7), and the project's checks as a comment: which commands they run is the project's to say ([Letting agents run a repository's checks](#letting-agents-run-a-repositorys-checks)).
+   - No secret: the runner's credential comes from pairing, the tools' and the forge's logins from steps 6 and 7.
+
+   A paired runner's card on the **Runners** page offers the same proposal under **Proposed configuration**, for the projects the hub allows it in and with the tools it reports picked, as a service or in a terminal.
 
    - **List only tools that are installed on the machine, or that the runner installs.** `install = true` works for Claude Code, Codex and OpenCode ([Keeping the harness tools current](#keeping-the-harness-tools-current)); it needs `gpgv` for Claude Code, which Debian and Ubuntu have installed with apt. The runner checks the download, not the installed binary at each start, and in this layout the binary belongs to the agents' user: add no harness that runs unsandboxed to this runner, as it could replace that binary ([Keeping the harness tools current](#keeping-the-harness-tools-current)). OpenCode is such a harness even when the runner installs it. agy has no runner installer yet and has to be installed for `maity-runner` first ([Antigravity (agy)](#antigravity-agy)). A tool that is listed but missing is an error in `maity-runner check`, and the runner offers it to no agent: the dashboard's **On a runner** form then says why under the empty tool choice ("… is not installed on …").
    - **Leave `agent_path` out** unless you need it. Without it the agents get the service's own `PATH`. If you set it, the agents' home is `/var/lib/maity-runner`: a directory under `/home/maity-runner` does not exist.
@@ -167,7 +195,7 @@ The steps work as written on Debian 13 and Ubuntu 25.10 or later. `maity` and `m
 
    This runs in the foreground. Until it runs, the runner stays offline and starts nothing. To run it as a service on Linux, take the [service way](#as-a-service-on-linux); `maity-runner unit` prints a unit for paths other than install's, set up by hand.
 
-The dashboard offers this way's starter configuration too, with a command that writes it to `~/.config/maity-runner/runner.toml` and never over an existing file.
+The dashboard proposes this way's complete configuration too, as for the service but without `state_dir`, `workspaces`, `install` and `update` (your own tools and default directories), with a command that writes it to `~/.config/maity-runner/runner.toml` and never over an existing file.
 
 > [!WARNING]
 > Allow rules and hooks in the runner user's own harness settings are inherited by every agent it starts. `maity-runner check` warns about them. Use a user of its own for the runner.

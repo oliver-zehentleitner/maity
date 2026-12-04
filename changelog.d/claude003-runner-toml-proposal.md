@@ -1,0 +1,20 @@
+### Changed
+
+- web: at pairing the dashboard proposes a complete runner.toml (tsk-9s7wtctmpc67): `[git]`
+  from the git identity of one's own agents in the chosen projects (chosen in a list, or left a
+  comment), a grant with `pull_requests = true` per repository, the tools one picks (Claude
+  Code, Codex, Antigravity) with their models, `install = true` and `update = "daily"` on the
+  service way for the tools the runner has an installer for, `max_agents = 4`, and install's
+  paths on the service way. It holds no secret and is text only, copied by hand: the hub
+  neither stores nor sends it. Repositories are named as the runner names them, once each, and
+  one whose URL is no host/owner/name is left out instead of making the runner refuse the file.
+- web: one's own runner's card on the Runners page offers the same proposal under **Proposed
+  configuration**, for the projects the hub allows it in, with the tools it advertises picked.
+- web: the service's hint no longer says `install = true` works for Claude Code and Codex
+  only; the runner installs OpenCode too.
+- docs/runners.md: the service way shows the complete proposal and says what goes into it.
+
+### Added
+
+- cli: a test reads every configuration the dashboard can propose with the runner's own
+  configuration reader (skipped without node).

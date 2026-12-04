@@ -177,30 +177,113 @@ window.Maity = window.Maity || {};
 
   M.runnerWords = { toolName, backendLabel, presenceText, presenceClass, capabilities, isolationSentence, unavailableText, MODES };
 
-  // ---- the starter configuration --------------------------------------------
+  // ---- the proposed configuration -------------------------------------------
 
   // The file's text stays English: it is the runner's configuration, which
   // tools/starter_configs.py checks as written, not words of the page.
   // From what the dashboard knows: this hub, the projects the human
-  // administers with their repositories. No secret: the credential comes
-  // from the pairing line and is written by maity-runner pair.
+  // administers with their repositories, their agents' git identities. No
+  // secret: the credential comes from the pairing line and is written by
+  // maity-runner pair or install; the logins stay with the agents' user.
   // A TOML basic string: quote, backslash, control characters and DEL
   // escaped; a lone surrogate, which TOML cannot carry, becomes U+FFFD.
   const q = (s) => "\"" + String(s).replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\ufffd")
     .replace(/["\\\u0000-\u001f\u007f]/g, (c) => (c === "\"" || c === "\\" ? "\\" + c : "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"))) + "\"";
 
-  // Only the keys without a default (design v2 §5.1): the runner refuses
-  // unknown keys, so the less it says, the less can disagree with it.
+  // The proposal is the complete file (tsk-9s7wtctmpc67): the identity the agents commit as,
+  // a grant for each repository, the tools the person picks with their models, max_agents
+  // and, on the service way, install's paths. Every key is one the runner reads
+  // (cli/runner/src/maity_runner/config.py, which refuses unknown keys), and
+  // tools/starter_configs.py loads each case with `maity-runner check`.
   // `way` "service": the file replaces the one `maity-runner install` wrote, so it
   // keeps install's state_dir (where install paired) and workspaces, and the runner
-  // installs Claude Code for its user, who has none (web/context/runners.md).
-  function starterConfig(hubUrl, projects, way) {
+  // installs and updates the tools it has an installer for (web/context/runners.md).
+  // The tools a proposal offers: the harnesses the runner runs unattended with a sandbox or a
+  // command allowlist of its own. OpenCode is left out: it has no sandbox, and docs/runners.md
+  // asks for an OS user of its own for it, which the service's single layout is not.
+  const HARNESS_CHOICES = ["claude-code", "codex", "antigravity"];
+  // The tools the runner has an installer for (cli/runner/src/maity_runner/installers.py,
+  // INSTALLERS): `install` or `update` on any other harness is refused.
+  const INSTALLERS = ["claude-code", "codex", "opencode"];
+  const DEFAULT_MODELS = { "claude-code": ["opus", "sonnet"] };
+  const MAX_AGENTS = 4; // agents at once: the runner's own default, written out to be seen and changed
+  // config.py REPOSITORY without the owner-wide `*`: host/owner/name after normalising.
+  const REPOSITORY = /^[a-z0-9.-]+(:[0-9]+)?\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+
+  // A project's repository URL as the runner names it (config.py normalise_repository): scheme
+  // and user dropped, trailing `/` and `.git` stripped, host lowercased. null where that is no
+  // host/owner/name, which the runner would refuse: such a repository is left out.
+  function repositoryOf(url) {
+    let rest = String(url).trim();
+    const scheme = rest.indexOf("://");
+    if (scheme !== -1) rest = rest.slice(scheme + 3);
+    rest = rest.replace(/\/+$/, "");
+    if (rest.endsWith(".git")) rest = rest.slice(0, -4).replace(/\/+$/, "");
+    const slash = rest.indexOf("/");
+    const host = (slash === -1 ? rest : rest.slice(0, slash));
+    const name = host.slice(host.lastIndexOf("@") + 1).toLowerCase() + (slash === -1 ? "" : "/" + rest.slice(slash + 1));
+    return REPOSITORY.test(name) ? name : null;
+  }
+
+  // What config.py's _git_name and _git_email take: printable as Python's str.isprintable()
+  // (no control, format, private, unassigned or separator character but the ASCII space),
+  // a name of 1 to 200 characters without < or > or a space at either end, an address of at
+  // most 200 with one @ and no space, < or >. Another identity is not proposed.
+  const printable = (s) => [...s].every((c) => c === " " || !/[\p{C}\p{Z}]/u.test(c));
+  function gitIdentityOk(g) {
+    if (!g || typeof g.name !== "string" || typeof g.email !== "string") return false;
+    const name = [...g.name].length;
+    return name >= 1 && name <= 200 && !/[<>]/.test(g.name) && g.name === g.name.trim() && printable(g.name)
+      && [...g.email].length <= 200 && /^[^<>\s@]+@[^<>\s@]+$/.test(g.email) && printable(g.email);
+  }
+
+  // The git identities of one's own agents that are members of these projects, the most
+  // common first: what the person set on their agents' profiles (§6.3), one of which the
+  // runner's [git] can name for every agent it starts.
+  function gitIdentities(agents, me, fullNames) {
+    const counts = new Map();
+    (agents || []).filter((a) => a.owner_id === me && !a.deleted_at && gitIdentityOk(a.git_identity)
+      && (a.memberships || []).some((m) => fullNames.includes(m.project)))
+      .forEach((a) => {
+        const key = JSON.stringify([a.git_identity.name, a.git_identity.email]);
+        counts.set(key, (counts.get(key) || 0) + 1);
+      });
+    return [...counts.entries()].sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : 1))
+      .map(([key]) => { const [name, email] = JSON.parse(key); return { name, email }; });
+  }
+
+  // choice: { harnesses: [ids], models: {id: [models]}, git: {name, email} | null }; without
+  // one, Claude Code alone and [git] as a comment.
+  function starterConfig(hubUrl, projects, way, choice) {
     const service = way === "service";
-    const repos = projects.map((p) => p.repository && p.repository.url).filter(Boolean)
-      .map((u) => u.replace(/^https:\/\//, "").replace(/\.git$/, "").replace(/\/$/, ""));
+    const c = choice || {};
+    const picked = HARNESS_CHOICES.filter((id) => (c.harnesses || []).includes(id));
+    const tools = picked.length ? picked : ["claude-code"]; // `harness: required`
+    const urls = projects.map((p) => p.repository && p.repository.url).filter(Boolean);
+    const repos = [...new Set(urls.map(repositoryOf).filter(Boolean))];
+    const git = gitIdentityOk(c.git) ? c.git : null;
+    const modelsOf = (id) => {
+      const given = ((c.models || {})[id] || []).filter((m) => typeof m === "string" && m);
+      return given.length ? [...new Set(given)] : (DEFAULT_MODELS[id] || []);
+    };
+    const harness = (id) => [
+      "[harness." + id + "]",
+      ...(service && INSTALLERS.includes(id) ? ["install = true", "update = \"daily\""] : []),
+      ...(id === "antigravity" ? ["# agy has no installer in the runner: install it for the agents' user first (docs/runners.md, Antigravity)"] : []),
+      "modes = [\"interactive\", \"supervised\"]",
+      ...(modelsOf(id).length ? ["models = [" + modelsOf(id).map(q).join(", ") + "]"] : []),
+      "",
+    ];
+    // A grant opens pull requests (through maity gh, which needs gh logged in as the agents'
+    // user); which checks the agents may run is the project's to say, so `allow` is a comment.
+    const grant = (repo) => [
+      "[repositories." + q(repo) + "]",
+      "pull_requests = true",
+      "# allow = [\"make *\"]   # the project's checks agents may run, each ending in \" *\"\n",
+    ];
     return [
       "# Maity runner: " + (service ? SERVICE.config : CONFIG_PATH),
-      "# Generated by the dashboard. It holds no secret; the credential is written by maity-runner " + (service ? "install" : "pair") + ".",
+      "# Proposed by the dashboard; it holds no secret. Pairing writes the credential, and the tools' and the forge's logins stay with the agents' user.",
       "",
       "[hub]",
       "url = " + q(hubUrl),
@@ -208,7 +291,9 @@ window.Maity = window.Maity || {};
       "",
       "[limits]",
       "projects = [" + projects.map((p) => q(p.full_name)).join(", ") + "]" + (projects.length ? "" : "   # none chosen: it starts nothing until you add one"),
+      // A repository whose URL is no host/owner/name is left out: the runner would refuse it.
       "repositories = [" + repos.map(q).join(", ") + "]",
+      "max_agents = " + MAX_AGENTS,
       "",
       "[backend]",
       "kind = \"local\"",
@@ -216,11 +301,11 @@ window.Maity = window.Maity || {};
       "[backend.local]",
       ...(service ? ["layout = \"single\"", "workspaces = " + q(SERVICE.workspaces)] : ["layout = \"single\"   # agents run as your user, together"]),
       "",
-      "[harness.claude-code]",
-      ...(service ? ["install = true"] : []),
-      "modes = [\"interactive\", \"supervised\"]",
-      "models = [\"opus\", \"sonnet\"]",
+      ...(git ? ["[git]", "name = " + q(git.name), "email = " + q(git.email)]
+        : ["# Who the agents commit as; without [git] they commit as \"Maity agent <maity-agent@invalid>\".\n# [git]\n# name = \"Your agents\"\n# email = \"agents@example.org\""]),
       "",
+      ...tools.flatMap(harness),
+      ...repos.flatMap(grant),
     ].join("\n");
   }
 
@@ -264,11 +349,47 @@ window.Maity = window.Maity || {};
   // A command to paste, with its copy button.
   const pasteLine = (command) => [h("pre", { class: "paste-line" }, command), copyButton(() => command)];
 
-  function configStep(text, config, way) {
-    const heredoc = writeCommand(config, way);
-    return [text, h("pre", { class: "runner-config", tabindex: "0", "aria-label": M.t("runners.pair.config_label") }, config),
-      copyButton(() => config, M.t("runners.pair.copy_config")), " ", copyButton(() => heredoc, M.t("runners.pair.copy_command"))];
+  // The proposal with what the person picks: the tools (one at least, the runner needs a
+  // harness) and which of their agents' git identities [git] names. Text only, copied by
+  // hand: the hub neither stores nor sends a runner's configuration.
+  // proposal: { build(way, choice), identities, models, state: {way: {harnesses, git}} }.
+  function proposalControls(proposal, way, prefix) {
+    // Kept per way; a way shown for the first time starts from what was picked in the other.
+    const other = Object.values(proposal.state)[0];
+    const state = proposal.state[way] = proposal.state[way]
+      || (other ? { harnesses: other.harnesses.slice(), git: other.git }
+        : { harnesses: proposal.harnesses ? proposal.harnesses.slice() : ["claude-code"], git: proposal.identities.length ? 0 : -1 });
+    const current = () => proposal.build(way, { harnesses: state.harnesses, models: proposal.models,
+      git: state.git >= 0 ? proposal.identities[state.git] : null });
+    const pre = h("pre", { class: "runner-config", tabindex: "0", "aria-label": M.t("runners.pair.config_label") }, current());
+    const draw = () => { pre.textContent = current(); };
+    const boxes = HARNESS_CHOICES.map((id) => {
+      const box = h("input", { type: "checkbox", id: prefix + "-tool-" + id, value: id, onchange: () => {
+        if (!boxes.some((b) => b.checked)) box.checked = true;
+        state.harnesses = HARNESS_CHOICES.filter((t, i) => boxes[i].checked);
+        draw();
+      } });
+      box.checked = state.harnesses.includes(id);
+      return box;
+    });
+    const tools = h("fieldset", { class: "proposal-tools" }, h("legend", null, M.t("runners.proposal.tools")),
+      boxes.map((box, i) => h("label", { class: "check", for: box.id }, box, " " + toolName(HARNESS_CHOICES[i]))),
+      h("p", { class: "hint" }, M.t("runners.proposal.tools_hint")));
+    let git;
+    if (proposal.identities.length) {
+      const select = h("select", { id: prefix + "-git", class: "proposal-git", onchange: () => { state.git = Number(select.value); draw(); } },
+        proposal.identities.map((g, i) => h("option", { value: String(i) }, g.name + " <" + g.email + ">")),
+        h("option", { value: "-1" }, M.t("runners.proposal.git_later")));
+      select.value = String(state.git);
+      git = h("div", { class: "proposal-git-field" }, h("label", { for: select.id }, M.t("runners.proposal.git")), select);
+    } else {
+      git = h("p", { class: "hint proposal-git-none" }, M.t("runners.proposal.git_none"));
+    }
+    return [tools, git, pre, copyButton(() => current(), M.t("runners.pair.copy_config")), " ",
+      copyButton(() => writeCommand(current(), way), M.t("runners.pair.copy_command"))];
   }
+
+  const configStep = (text, proposal, way) => [text, ...proposalControls(proposal, way, "pair-" + way)];
 
   // In a terminal: pair, configure, check and serve as the person's own user (Linux and macOS).
   function terminalSteps(enrollment, config) {
@@ -325,10 +446,10 @@ window.Maity = window.Maity || {};
   // The panel that makes a pairing end in a runner that starts. The person chooses the way,
   // the service by default; the dashboard cannot tell the runner's machine from the browser's,
   // so the person says which (web/context/runners.md). A re-pair keeps its configuration
-  // (`configFor` null) and pairs again the way the runner runs.
-  function pairSteps(enrollment, configFor, onHide) {
-    const terminal = terminalSteps(enrollment, configFor && configFor("terminal"));
-    const service = configFor ? serviceSteps(enrollment, configFor("service")) : serviceRepairSteps(enrollment);
+  // (`proposal` null) and pairs again the way the runner runs.
+  function pairSteps(enrollment, proposal, onHide) {
+    const terminal = terminalSteps(enrollment, proposal);
+    const service = proposal ? serviceSteps(enrollment, proposal) : serviceRepairSteps(enrollment);
     let choice = null;
     if (service) {
       terminal.hidden = true;
@@ -352,11 +473,21 @@ window.Maity = window.Maity || {};
 
   // args: ["pair"] (/runners/pair) opens the pairing form at once, its name field focused.
   M.views.runners = async function (ctx, root, args) {
-    const [runners, enrollments, projects] = await Promise.all([
+    // The agents' profiles name the git identity a proposal's [git] offers; without them the
+    // proposal leaves [git] as a comment, so a failed read costs only that.
+    const [runners, enrollments, projects, agents] = await Promise.all([
       M.api.getAll("/runners"),
       M.api.getAll("/runners/enrollments"),
       M.api.get("/projects"),
+      M.api.getAll("/agents").then((r) => r.items, () => []),
     ]);
+    // A proposal for these projects (objects of GET /projects): a builder, the identities of
+    // one's own agents in them, and what is picked, kept per way while the panel stays.
+    const proposalFor = (hubUrl, chosen, from) => ({
+      build: (way, choice) => starterConfig(hubUrl, chosen, way, choice),
+      identities: gitIdentities(agents, ctx.me.id, chosen.map((p) => p.full_name)),
+      harnesses: from && from.harnesses, models: (from && from.models) || {}, state: {},
+    });
     const admin = new Set(ctx.projects.filter((p) => M.trust.governs(p)).map((p) => p.full_name));
     const adminProjects = (projects.items || []).filter((p) => admin.has(p.full_name));
     const status = M.statusLine();
@@ -448,6 +579,50 @@ window.Maity = window.Maity || {};
       read.forEach(([id, lines]) => { if (lines) linesOf.set(id, lines); });
     }
 
+    // The proposal on one's own runner's card (tsk-9s7wtctmpc67): the file for the projects the
+    // hub allows it in, the tools it advertises picked with their models. The periodic read
+    // draws every card again, so whether it is open, the way and what is picked are kept per
+    // runner, and start over only when those projects or tools change. The hub's address is
+    // this page's: the dashboard is served by its hub.
+    const cardProposals = new Map();
+    function proposalOn(r) {
+      if (r.owner_id !== ctx.me.id || r.removed_at) return null;
+      const known = new Map((projects.items || []).map((p) => [p.full_name, p]));
+      const chosen = (r.projects || []).map((n) => known.get(n) || { full_name: n, repository: null });
+      const advertised = ((r.capabilities && r.capabilities.harnesses) || []).filter((t) => HARNESS_CHOICES.includes(t.id));
+      const key = JSON.stringify([r.projects, advertised.map((t) => [t.id, t.models])]);
+      let kept = cardProposals.get(r.id);
+      if (!kept || kept.key !== key) {
+        const raw = window.location && window.location.origin;
+        const hub = raw && raw !== "null" ? raw : "https://<hub>";
+        kept = { key, open: !!(kept && kept.open), way: (kept && kept.way) || "service",
+          proposal: proposalFor(hub, chosen, { harnesses: advertised.length ? advertised.map((t) => t.id) : null,
+            models: Object.fromEntries(advertised.filter((t) => (t.models || []).length).map((t) => [t.id, t.models])) }) };
+        cardProposals.set(r.id, kept);
+      }
+      const prefix = "proposal-" + r.id;
+      const body = h("div", { class: "runner-proposal-body", id: prefix });
+      const drawBody = () => {
+        clear(body);
+        const radio = (way, label) => {
+          const input = h("input", { type: "radio", name: prefix + "-way", id: prefix + "-way-" + way, value: way,
+            onchange: () => { kept.way = way; drawBody(); } });
+          input.checked = kept.way === way;
+          return h("label", { class: "check", for: input.id }, input, " " + label);
+        };
+        append(body, h("p", { class: "hint" }, M.t("runners.proposal.card_hint")),
+          h("fieldset", { class: "proposal-way" }, h("legend", null, M.t("runners.pair.way")),
+            radio("service", M.t("runners.pair.way_service")), radio("terminal", M.t("runners.pair.way_terminal"))),
+          ...proposalControls(kept.proposal, kept.way, prefix + "-" + kept.way));
+      };
+      drawBody();
+      body.hidden = !kept.open;
+      const toggle = h("button", { type: "button", class: "small proposal-open", "aria-expanded": String(kept.open), "aria-controls": prefix,
+        onclick: () => { kept.open = !kept.open; body.hidden = !kept.open; toggle.setAttribute("aria-expanded", String(kept.open)); } },
+      M.t("runners.proposal.title"));
+      return h("section", { class: "runner-proposal" }, toggle, body);
+    }
+
     function runnerCard(r) {
       const id = "runner-name-" + r.id;
       const nameInput = h("input", { id, value: r.name, pattern: NAME_PATTERN, required: true });
@@ -473,6 +648,7 @@ window.Maity = window.Maity || {};
           : h("p", { class: "muted" }, M.t("runners.allowed_nowhere")),
         capabilities(r),
         agentsOn(r),
+        proposalOn(r),
         cred
           ? h("p", { class: "muted" }, M.tn("runners.credential", { id: h("code", null, cred.id), time: formatTime(cred.created_at) }),
             cred.last_used_at ? " · " + M.t("runners.credential.used", { ago: formatAgo(cred.last_used_at) }) : "",
@@ -518,10 +694,10 @@ window.Maity = window.Maity || {};
         h("div", { class: "actions" }, h("button", { type: "button", onclick: () => clear(panel) }, M.t("runners.hide")))));
     }
 
-    function showPairing(enrollment, configFor, waiting) {
+    function showPairing(enrollment, proposal, waiting) {
       waitingFor = waiting;
       clear(panel);
-      append(panel, pairSteps(enrollment, configFor, () => { waitingFor = null; clear(panel); }));
+      append(panel, pairSteps(enrollment, proposal, () => { waitingFor = null; clear(panel); }));
     }
 
     let pairName = null; // the form's name field, where the focus goes when it opens
@@ -547,7 +723,7 @@ window.Maity = window.Maity || {};
           const chosen = adminProjects.filter((p) => attach.includes(p.full_name));
           const create = () => pairCall({ name: n, ttl_seconds: Number(ttl.value), attach });
           act(M.t("runners.busy.pairing"), M.t("runners.failed.pairing"), create,
-            (enr) => showPairing(enr, (way) => starterConfig(new URL(enr.pair_url).origin, chosen, way), { name: n, expires_at: enr.expires_at }));
+            (enr) => showPairing(enr, proposalFor(new URL(enr.pair_url).origin, chosen), { name: n, expires_at: enr.expires_at }));
         },
       },
       h("h3", null, M.t("runners.pair.title")),
@@ -674,6 +850,7 @@ window.Maity = window.Maity || {};
   };
 
   M.runnerStarterConfig = starterConfig;
+  M.runnerGitIdentities = gitIdentities;
   M.runnerConfigCommand = writeCommand;
   M.runnerShellWord = sq;
 })(window.Maity);

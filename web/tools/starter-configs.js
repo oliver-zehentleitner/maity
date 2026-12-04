@@ -30,12 +30,28 @@ const CASES = {
   "no-project": [],
 };
 
+// The complete proposal (tsk-9s7wtctmpc67): every tool the dashboard offers, models a runner
+// advertised, a git identity from an agent's profile, and repositories named twice or in a
+// form the runner refuses, so `maity-runner check` sees every key the page can write.
+CASES["complete"] = [
+  ...CASES["two-projects"],
+  { slug: "again", full_name: "maintainer/again", repository: repo("ssh://git@github.com/oliver-zehentleitner/maity") },
+  { slug: "scp", full_name: "maintainer/scp", repository: repo("git@github.com:example/scp.git") },
+];
+const CHOICES = {
+  "complete": {
+    harnesses: ["claude-code", "codex", "antigravity"],
+    models: { "claude-code": ["opus", "sonnet"], codex: ["gpt-5.1-codex"], antigravity: ["gemini-3-pro"] },
+    git: { name: "Maity agents", email: "agents@example.org" },
+  },
+};
+
 const out = {};
 for (const [name, projects] of Object.entries(CASES)) {
-  const config = generate("https://hub.example", projects);
+  const config = generate("https://hub.example", projects, "terminal", CHOICES[name]);
   out[name] = { config, command: command(config) };
   // The service way's file, which replaces the one `maity-runner install` wrote.
-  const service = generate("https://hub.example", projects, "service");
+  const service = generate("https://hub.example", projects, "service", CHOICES[name]);
   out[name + "-service"] = { config: service, command: command(service, "service"), way: "service" };
 }
 process.stdout.write(JSON.stringify(out, null, 2) + "\n");
