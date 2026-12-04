@@ -497,10 +497,15 @@ stored value: the hub and the command name each key by its key id, 12 hex charac
    those codes, so nothing can reseal them. Ask those humans to make new ones (account
    settings, second factor) before you go on. After step 5 an old code gets the answer of
    any wrong code.
-5. **Remove the old key.** Drop `secretKey.old` from the values and `helm upgrade` again. Then
-   run `maity-hub rekey` once more: it reseals nothing and deletes the address lock rows that
-   were taken under the old key during the rotation. Delete the old Secret and every copy of the
-   old key.
+5. **Remove the old key.** Take `secretKey.old` out of the values and `helm upgrade` again,
+   keeping `secretKey.existingSecret` on the new key. Any of these works: delete the `old` block
+   from your values file, set `secretKey.old.existingSecret: ""`, or pass
+   `--set secretKey.old=null` (or `--set secretKey.old.existingSecret=`) with your values. With
+   several replicas this can be a rolling update: once `rekey` printed `left with old key 0`, the
+   new key alone opens everything. Then run `maity-hub rekey` once more: it reseals nothing and
+   deletes the address lock rows that were taken under the old key during the rotation. Delete
+   the old Secret. Keep a copy of the old key only as long as you keep a backup taken before
+   step 3: restoring one needs the old key set next to the new one, and `rekey` again.
 
 What the rotation does not carry over: a notification position a client kept from before step 5
 answers `invalid`, and the client starts again without it. A known source that did not sign
