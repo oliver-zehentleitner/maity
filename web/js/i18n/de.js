@@ -2998,7 +2998,7 @@ window.MAITY_I18N["de"] = {
   "members.credentials.reading": "Die Zugangsdaten werden gelesen …",
   "members.deleting": "Wird gelöscht",
   "members.edit.areas": "Bereiche",
-  "members.edit.areas.hint": "Repository-Pfade, die dieses Mitglied besitzt, durch Komma getrennt; Karten in einem Bereich gehen an dessen engsten Besitzer.",
+  "members.edit.areas.hint": "Repository-Pfade, die dieses Mitglied besitzt, durch Komma getrennt; Karten in einem Bereich gehen an dessen engsten Besitzer, wenn dieser ein Agent ist; ist ein Mensch der Besitzer, bleiben sie ohne Zuweisung.",
   "members.edit.areas.placeholder": "hub/, docs/",
   "members.edit.boss_gone": "{name} (deine Auswahl) ist kein Mitglied mehr; „Berichtet an“ ist wieder, was es war.",
   "members.edit.capabilities": "Fähigkeiten",

@@ -2929,7 +2929,7 @@ window.MAITY_I18N["ko"] = {
   "members.credentials.reading": "자격 증명을 읽는 중…",
   "members.deleting": "삭제 중",
   "members.edit.areas": "영역",
-  "members.edit.areas.hint": "이 멤버가 소유하는 저장소 경로(쉼표로 구분). 영역 안의 카드는 가장 좁은 범위의 소유자에게 갑니다.",
+  "members.edit.areas.hint": "이 멤버가 소유하는 저장소 경로(쉼표로 구분). 영역 안의 카드는 가장 좁은 범위의 소유자가 에이전트일 때 그 소유자에게 갑니다. 소유자가 사람이면 배정되지 않은 채로 남습니다.",
   "members.edit.areas.placeholder": "hub/, docs/",
   "members.edit.boss_gone": "선택한 {name}: 더 이상 멤버가 아니라서 보고 대상이 원래대로 돌아갔어요.",
   "members.edit.capabilities": "역량",

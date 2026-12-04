@@ -116,7 +116,7 @@ def test_a_finding_goes_to_the_owner_of_the_narrowest_area(
     deep = flow.agent(make_client, owner, areas=["hub/src/maity_hub/routes/"])
     assert task(owner, area="hub/README.md")["assigned_to"] == hub.id
     assert task(owner, area="hub/src/maity_hub/routes/tasks.py")["assigned_to"] == deep.id
-    assert task(owner, area="docs/")["assigned_to"] == owner.id  # "/" is the owner's
+    assert task(owner, area="docs/")["assigned_to"] is None  # "/" is a human's (§6.2)
     assert task(owner)["assigned_to"] is None
 
 

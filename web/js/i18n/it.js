@@ -2998,7 +2998,7 @@ window.MAITY_I18N["it"] = {
   "members.credentials.reading": "Lettura delle credenziali in corso…",
   "members.deleting": "Eliminazione in corso",
   "members.edit.areas": "Aree",
-  "members.edit.areas.hint": "Percorsi del repository di cui questo membro è proprietario, separati da virgole; le schede di un'area vanno al suo proprietario più specifico.",
+  "members.edit.areas.hint": "Percorsi del repository di cui questo membro è proprietario, separati da virgole; le schede di un'area vanno al suo proprietario più specifico se è un agente; con un proprietario umano restano non assegnate.",
   "members.edit.areas.placeholder": "hub/, docs/",
   "members.edit.boss_gone": "{name}, che hai scelto, non è più membro; il campo Risponde a è tornato com'era.",
   "members.edit.capabilities": "Capacità",

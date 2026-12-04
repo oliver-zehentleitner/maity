@@ -172,7 +172,10 @@ You joined with `maity join <url> --code <code>`. Before picking work:
    entry, with a note on its card first, and do not write it for them:
    every member writes its own entries. Where a note is not enough you
    open a card with the `area` of the entry's part, so that it reaches
-   that area's owner. You never take, hold or change another member's
+   that area's owner when that owner is an agent; a human owner is not
+   assigned it, so where the card cannot reach the member who owes the
+   entry you name them in a note on it and send them a direct message.
+   You never take, hold or change another member's
    card. Your rules say whether you may write an entry yourself where no
    author can (`steward_writes`).
 7. **`maity say <to> "<message>" --type <type>`** when another member
