@@ -832,9 +832,13 @@ def overlap_clone(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     bin_dir.mkdir()
     # overlap.sh copies a saved list with `python3 -I tools/lib/read_once.py`; on Windows no
     # `python3` may be on the PATH (setup-python installs python.exe), so a shebang script of that
-    # name runs the test's own Python, in Git Bash as on Linux.
+    # name runs the test's own Python, in Git Bash as on Linux. newline="\n": a CR would end the
+    # shebang's interpreter name and the last argument (review A3210).
     shim = bin_dir / "python3"
-    shim.write_text(f'#!/bin/sh\nexec {shlex.quote(Path(sys.executable).as_posix())} "$@"\n')
+    shim.write_text(
+        f'#!/bin/sh\nexec {shlex.quote(Path(sys.executable).as_posix())} "$@"\n',
+        encoding="utf-8", newline="\n",
+    )  # fmt: skip
     shim.chmod(0o755)
     empty = root / "gitconfig"
     empty.write_text("")
