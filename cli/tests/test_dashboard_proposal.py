@@ -58,8 +58,11 @@ def test_the_complete_proposal_holds_what_a_working_runner_needs(cases: dict[str
     assert set(cfg.repositories) == repos and set(cfg.limits.repositories) == repos
     assert all(grant.pull_requests and not grant.allow for grant in cfg.repositories.values())
     assert cfg.limits.max_agents == 4
-    assert str(cfg.state_dir) == "/var/lib/maity-runner/state"
-    assert cfg.local is not None and str(cfg.local.workspaces) == "/var/lib/maity-runner/workspaces"
+    # as_posix(): the proposal names a Linux service's paths, which a Windows Path prints with
+    # backslashes.
+    assert cfg.state_dir.as_posix() == "/var/lib/maity-runner/state"
+    assert cfg.local is not None
+    assert cfg.local.workspaces.as_posix() == "/var/lib/maity-runner/workspaces"
 
 
 def test_the_terminal_proposal_installs_nothing(cases: dict[str, Any]) -> None:
