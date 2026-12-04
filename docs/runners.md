@@ -95,8 +95,51 @@ The steps work as written on Debian 13 and Ubuntu 25.10 or later. `maity` and `m
    modes = ["interactive", "supervised"]
    ```
 
-   - **List only tools that are installed on the machine, or that the runner installs.** `install = true` works for Claude Code, Codex and OpenCode ([Keeping the harness tools current](#keeping-the-harness-tools-current)); it needs `gpgv` for Claude Code, which Debian and Ubuntu have installed with apt. The runner checks the download, not the installed binary at each start, and in this layout the binary belongs to the agents' user: add no harness that runs unsandboxed to this runner, as it could replace that binary ([Keeping the harness tools current](#keeping-the-harness-tools-current)). OpenCode is such a harness even when the runner installs it. agy has no runner installer yet and has to be installed for `maity-runner` first ([Antigravity (agy)](#antigravity-agy)). A tool that is listed but missing is an error in `maity-runner check`, and the runner offers it to no agent: the dashboard's **On a runner** form then says why under the empty tool choice ("… is not installed on …").
-   - **Leave `agent_path` out** unless you need it. Without it the agents get the service's own `PATH`. If you set it, the agents' home is `/var/lib/maity-runner`: a directory under `/home/maity-runner` does not exist.
+   That file is the least the service starts with, and the dashboard's file is the same with `models` for Claude Code. Agents on it can commit only under a generic name, run none of the repository's checks and open no pull request. A runner you work with needs three more things:
+
+   - **`[git]`**, the name and address the agents commit as. Without it they commit as `Maity agent <maity-agent@invalid>`, and `maity-runner check` warns until you set it ([Who agents commit as](#who-agents-commit-as)).
+   - **A grant for each repository**, `[repositories."<host>/<owner>/<name>"]`. Without one an agent runs only `maity` and `git` there. `allow` lists the commands it may run besides those, such as the repository's checks; `network` lists the hosts its sandbox may reach besides the hub and the forge; `pull_requests = true` lets it open and read its pull requests with `maity gh` ([Letting agents run a repository's checks](#letting-agents-run-a-repositorys-checks), [Git in an agent's session](#git-in-an-agents-session)). The table names one repository: `<host>/<owner>/*` works under `[limits]` only.
+   - **`models` under each `[harness.<id>]`**, in the tool's own names: the models a placement may name. The hub refuses a model the runner does not list, so with no `models` every agent runs on the tool's own default, and the dashboard's start form leaves OpenCode out ([OpenCode (Grok)](#opencode-grok)).
+
+   A fuller file, for one project with one repository. Replace the hub's URL, the project, the repository, the commands and the `[git]` identity with your own:
+
+   ```toml
+   [hub]
+   url = "https://hub.example.org"                # placeholder: your hub
+   state_dir = "/var/lib/maity-runner/state"      # install's, keep it
+
+   [limits]
+   projects = ["you/demo"]                        # placeholder: <owner>/<slug>
+   repositories = ["github.com/you/demo"]         # placeholder: the project's repository
+
+   [backend]
+   kind = "local"
+
+   [backend.local]
+   layout = "single"
+   workspaces = "/var/lib/maity-runner/workspaces"   # install's, keep it
+
+   [harness.claude-code]
+   install = true
+   update = "daily"
+   modes = ["interactive", "supervised"]
+   models = ["opus", "sonnet"]                    # the models a placement may name
+
+   [repositories."github.com/you/demo"]           # placeholder: the same repository
+   allow = ["make *"]                             # placeholder: the commands of your checks
+   network = ["pypi.org"]                         # placeholder: hosts those commands need
+   pull_requests = true
+
+   [git]
+   name = "Your Team"                             # placeholder
+   email = "team@example.org"                     # placeholder
+   ```
+
+   `maity-runner check --explain` lists every key with its default, and [`maity-runner`](../cli/README.md#maity-runner) describes each. A key the runner does not know is an error, never ignored.
+
+   - **Warning: do not copy `agent_path` from another runner.** A file from a runner that ran in a terminal, or from an older setup, may carry `agent_path` with directories under `/home/maity-runner`. The service's user has its home in `/var/lib/maity-runner`, so those directories do not exist here, and a tool that is found only through them is not found: `maity-runner check` warns `agent_path entry … does not exist; /home/maity-runner is no home here, the agents' home is /var/lib/maity-runner` and reports the tool as not found. Leave `agent_path` out unless you need it: without it the agents get the service's own `PATH`. If you set it, name directories under `/var/lib/maity-runner`.
+   - **List only tools that are installed on the machine, or that the runner installs.** `install = true` works for Claude Code, Codex and OpenCode ([Keeping the harness tools current](#keeping-the-harness-tools-current)); it needs `gpgv` for Claude Code, which Debian and Ubuntu have installed with apt. The runner checks the download, not the installed binary at each start, and in this layout the binary belongs to the agents' user: add no harness that runs unsandboxed to this runner, as it could replace that binary ([Keeping the harness tools current](#keeping-the-harness-tools-current)). OpenCode is such a harness even when the runner installs it. A tool that is listed but missing is an error in `maity-runner check`, and the runner offers it to no agent: the dashboard's **On a runner** form then says why under the empty tool choice ("… is not installed on …").
+   - **Never set `install` or `update` under `[harness.antigravity]`.** The runner has no installer for agy, and it refuses the whole file for it, not only that tool: `maity-runner check` reports `harness.antigravity: the runner has no installer for this harness; drop install and update`, and the service exits 78 at its start and is not restarted, so no agent runs on this runner with any tool until the two keys are gone. The same holds for any harness other than Claude Code, Codex and OpenCode. Install agy for `maity-runner` by hand first ([Antigravity (agy)](#antigravity-agy)).
    - **`clone_venvs`** (for example `clone_venvs = ["hub", "cli"]`) gives each Claude Code agent a dev venv for those parts of its clone, so it can run the project's checks although its session cannot reach PyPI. At each start the runner reads `<part>/requirements/dev.txt` from the placement's branch in the project's repository, which must list every requirement pinned with its sha256 hashes, and installs wheels only. The venv sits in `~/.local/share/maity-runner/venvs/<placement>/<part>`, which the session reads and runs but never writes, and `<part>/.venv` in the clone links to it where nothing else stands there. The clone's own code comes from `<part>/src`, not from a build. A venv that cannot be built is named in the runner's log, and the agent starts without it. Only in this layout, `single`: the agent_user layout and ssh hosts get no venv yet, and the log says so.
 5. **Start it:**
 
@@ -112,13 +155,21 @@ The steps work as written on Debian 13 and Ubuntu 25.10 or later. `maity` and `m
    sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions/<version>/bin/claude'
    ```
 
-   `sudo` keeps the directory you run it in, which `maity-runner` may not be allowed to enter (Ubuntu's home directories are 0750), so Claude Code starts in `maity-runner`'s home instead (`cd` without an argument); trust that folder when Claude Code asks. The commands below start in `/` for the same reason. Codex the same way: `sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/codex/versions/<version>/codex/bin/codex login'`. Until the login of Claude Code or Codex, the runner reports that tool `login_needed`, the dashboard's runner card says it waits for its login, and no agent can be started with it; the runner checks once a minute and offers it as soon as you have logged in. A tool you installed yourself is logged in the same way, as `maity-runner` with `-H`. OpenCode signs in with your provider's key: `sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/opencode/versions/<version>/bin/opencode auth login'`. It has no `login_needed`: the runner cannot see whether OpenCode is signed in, so it offers OpenCode as soon as it is installed, and a start before the login fails.
+   `sudo` keeps the directory you run it in, which `maity-runner` may not be allowed to enter (Ubuntu's home directories are 0750), so Claude Code starts in `maity-runner`'s home instead (`cd` without an argument); trust that folder when Claude Code asks. The commands below start in `/` for the same reason. Codex the same way: `sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/codex/versions/<version>/codex/bin/codex login'`. On a machine without a browser, a server reached over ssh for example, add `--device-auth`: Codex then prints a URL and a code to enter in a browser on any other machine, instead of waiting for a browser on this one:
+
+   ```sh
+   sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/codex/versions/<version>/codex/bin/codex login --device-auth'
+   ```
+
+   Until the login of Claude Code or Codex, the runner reports that tool `login_needed`, the dashboard's runner card says it waits for its login, and no agent can be started with it; the runner checks once a minute and offers it as soon as you have logged in. A tool you installed yourself is logged in the same way, as `maity-runner` with `-H`. OpenCode signs in with your provider's key: `sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/opencode/versions/<version>/bin/opencode auth login'`. It has no `login_needed`: the runner cannot see whether OpenCode is signed in, so it offers OpenCode as soon as it is installed, and a start before the login fails.
 7. **Log the forge in as `maity-runner`.** An agent's `git push` uses the machine's forge login of the agents' user, and `maity gh` (pull requests, with `pull_requests = true` in the repository's grant) needs gh logged in as that user ([Git in an agent's session](#git-in-an-agents-session)). Without it the first push fails with `could not read Username`. For GitHub (`sudo apt install gh` on Debian 13 and Ubuntu):
 
    ```sh
-   cd / && sudo -u maity-runner -H gh auth login
+   cd / && sudo -u maity-runner -H BROWSER=false gh auth login
    cd / && sudo -u maity-runner -H gh auth setup-git
    ```
+
+   `BROWSER=false` keeps gh from trying to open a browser as the service's user, which has none: gh prints the URL and the one-time code instead, for a browser on any machine. `gh auth setup-git` makes gh the git credential helper for github.com, so an agent's `git push` over https uses gh's login; without it the push fails with `could not read Username`. Answering Yes to gh's question "Authenticate Git with your GitHub credentials?" during the login already does it.
 
    The login is stored under `/var/lib/maity-runner`, where gh finds it under `HOME`; a token in `GH_TOKEN` or `GITHUB_TOKEN` does not reach `maity gh`. Give it a login you would hand to the agents: code an allowed command runs can push wherever it may.
 8. **Check it** as its user, once the tools and the forge are logged in:
@@ -184,6 +235,41 @@ sudo systemctl restart maity-runner
 ```
 
 then check it as in step 8 above. In a terminal, move `~/.local/state/maity-runner/credential` aside (or the one in your `state_dir`), run the pairing line, and start `maity-runner serve` again.
+
+### Remove a runner
+
+A runner set up [as a service](#as-a-service-on-linux) is removed in three places, in this order: the service on the machine, the runner's entry on the hub, and the packages.
+
+1. **Let the agents push first.** Work that exists only in a clone on the runner is lost with the workspaces (`--purge`, below).
+2. **Remove the service**, on Linux and as root:
+
+   ```sh
+   sudo maity-runner uninstall
+   ```
+
+   `uninstall` stops and disables the service, ends the agents the runner started (`maity-runner stop-all`, as `maity-runner`) and removes the unit `/etc/systemd/system/maity-runner.service`. It keeps everything else and says so: `kept   /var/lib/maity-runner (state, credential, workspaces), /etc/maity-runner/runner.toml and user maity-runner; --purge removes them`. A later `sudo maity-runner install` with the runner's pairing URL sets the service up again on what was kept; an already paired runner needs no code.
+
+   It removes nothing while it cannot tell that the agents have stopped: when stopping the service or the agents fails, when `/etc/maity-runner/runner.toml` is missing or does not load, or when there is no `maity-runner` user of install's to run `stop-all` as. It then says why and ends with `nothing was removed (--force removes it anyway)`. That is also the case of a runner that was installed but never given its configuration (step 4 above), since install's own file does not load; no agent ever ran there, so `--force` is right for it (`sudo maity-runner uninstall --force`, with `--purge` as well if you want everything gone).
+3. **Or remove everything install made**:
+
+   ```sh
+   sudo maity-runner uninstall --purge
+   ```
+
+   `--purge` does the same and then removes the user `maity-runner`, its home `/var/lib/maity-runner` whole, `/etc/maity-runner`, and install's record of the account (`/var/lib/maity-runner-install.json`). The home holds the runner's state and credential, the workspaces **with any work that was not pushed**, the tools the runner installed, and the logins made as `maity-runner` (Claude Code, Codex, gh). Nothing of it can be brought back.
+
+   `--purge` removes only what install made. It refuses before any change when a `maity-runner` user exists that install's record does not name (`the user maity-runner was not made by install; --purge changes nothing`), and when there is neither such a user nor a record but `/var/lib/maity-runner` or `/etc/maity-runner` exists (`… exists, but install made no user maity-runner; nothing changed`). The user goes first: if `userdel` fails, because a process of that user still runs, nothing more is removed, and the next `--purge` goes on from there; the unit is already gone by then.
+4. **Remove the runner on the hub.** `uninstall` does not tell the hub, with `--purge` or without: the runner stays listed there, and `--purge` ends with `the hub still lists this runner: remove it under Runners in the dashboard`. Under **Runners**, **Remove** on the runner's card revokes its credential, closes its placements and detaches it from every project.
+5. **Remove the packages**, last, since `uninstall` is a command of `maity-runner`. The way they were installed in step 2 of the setup decides how:
+
+   ```sh
+   sudo pipx uninstall --global maity-runner
+   sudo pipx uninstall --global maity
+   ```
+
+   For the `/opt/maity` environment: `sudo rm /usr/local/bin/maity /usr/local/bin/maity-runner`, then `sudo rm -r /opt/maity`. Keep `maity` if someone on the machine still uses it for a session of their own.
+
+`uninstall` is for the service only, and refuses on macOS. A runner run [in a terminal](#in-a-terminal) has no service: end `maity-runner serve`, run `maity-runner stop-all` to end its agents, remove the runner under **Runners** in the dashboard, and delete what you no longer need of its files, by default the configuration `~/.config/maity-runner/runner.toml`, the state and credential in `~/.local/state/maity-runner`, the workspaces in `~/maity-workspaces` and the runner's tools, skills and venvs in `~/.local/share/maity-runner`.
 
 ### Upgrading from a maity that carried the runner
 
@@ -350,7 +436,9 @@ It is configured as:
 modes = ["supervised", "interactive"]
 ```
 
-Install agy for the user the agents run as (`~/.local/bin/agy`; add that to `agent_path` if the service's `PATH` lacks it) and sign in once by running `agy` as that user. The runner cannot install or update agy yet: `install` and `update` under `[harness.antigravity]` are refused. Google publishes no signature for agy, only a checksum from the same server as the binary, so how a runner installer would check it is still to be decided (`tsk-9hs09m3y4cm1`). Without a desktop keyring agy keeps the sign-in as a file in `~/.gemini/antigravity-cli/`, which `maity-runner check` looks for, and the onboarding questions of the first run are answered there once, not by the runner.
+Install agy for the user the agents run as (`~/.local/bin/agy`; add that to `agent_path` if the service's `PATH` lacks it) and sign in once by running `agy` as that user. The runner cannot install or update agy yet: `install` and `update` under `[harness.antigravity]` are refused, and the whole configuration with them. `maity-runner check` reports `harness.antigravity: the runner has no installer for this harness; drop install and update`, and the service does not start (exit 78, not restarted), so the runner's other tools do not run either until the two keys are removed. Google publishes no signature for agy, only a checksum from the same server as the binary, so how a runner installer would check it is still to be decided (`tsk-9hs09m3y4cm1`). Without a desktop keyring agy keeps the sign-in as a file in `~/.gemini/antigravity-cli/`, which `maity-runner check` looks for, and the onboarding questions of the first run are answered there once, not by the runner.
+
+**The CPU.** agy's installer needs a CPU with PCLMUL, AES and AVX, and fails on an older x86-64 CPU without them, an i5-750 for example. `maity-runner check` does not look at the CPU. Where agy could not be installed, it reports the missing binary as an error, ``harness antigravity: `agy` not found on <PATH>``; a binary that is there but does not run shows as ``harness antigravity: `<path> --version` failed``. On such a machine, leave `[harness.antigravity]` out of the configuration.
 
 **A workspace folder per placement.** agy loads the hooks, MCP servers, plugins, skills and rules of the directory it starts in, even headless and in a folder nobody trusted, and its hooks and MCP servers run outside its sandbox. So an antigravity placement gets a folder, `<workspaces>/<project id>/<clone>`, with the clone as `repo` inside it. agy starts in the folder, and the start prompt tells the agent to `cd repo`, read `repo/AGENTS.md` and work only there. Before every start, and in `supervised` mode before every run of the loop as well, the runner checks the folder and starts nothing (`failed`, `workspace_in_use`) when
 
@@ -444,7 +532,9 @@ A different value needs a separate diagnosis. The runner leaves existing configu
 
 `maity-runner check` reads `opencode --help` and `opencode run --help` (for the modes the harness lists) on both backends and reports an **error** when one of them does not name a flag the runner's start in that mode passes (`--standalone` and `--prompt` for interactive; `--model` and `--continue` for supervised), since opencode would exit at once on every such start; a help it cannot read is a **warning**. An opencode upgrade that drops or renames one of these flags shows there before a placement crash-loops.
 
-**Install and sign in as the agents' user.** Let the runner install and update opencode (`install = true`, `update = "daily"`, [Keeping the harness tools current](#keeping-the-harness-tools-current)), which takes OpenCode 2 from the npm registry, or install OpenCode 2 yourself for the user the agents run as (opencode's installer puts it in `~/.opencode/bin`; add the directory that holds the binary to `agent_path` if the service's `PATH` lacks it). Either way, sign in once by running `opencode auth login` as that user, so its login lands in that user's home where opencode finds it. opencode has no login question the runner could ask, so a runner-installed opencode is offered to placements as soon as it is installed, before you have signed in; its first start without a login fails. The runner neither signs in nor reads that login. The runner hides the listed home secrets from the sandboxed harnesses, but opencode runs without a sandbox, so an opencode agent is not kept from them: give opencode's agents an OS user of their own, whose home holds nothing other agents or the runner rely on.
+**Install and sign in as the agents' user.** Let the runner install and update opencode (`install = true`, `update = "daily"`, [Keeping the harness tools current](#keeping-the-harness-tools-current)), which takes OpenCode 2 from the npm registry, or install OpenCode 2 yourself for the user the agents run as (opencode's installer puts it in `~/.opencode/bin`; add the directory that holds the binary to `agent_path` if the service's `PATH` lacks it). **It has to be OpenCode 2, not 1.** OpenCode 2's installer is `https://opencode.ai/v2/install`; `https://opencode.ai/install` installs OpenCode 1, which lacks `--standalone`, the option every interactive start passes. With OpenCode 1 on the agents' `PATH`, `maity-runner check` reports the error above (`` `opencode --help` does not name --standalone ``) for a harness that lists `interactive`, and every such start exits at once. Either way, sign in once by running `opencode auth login` as that user, so its login lands in that user's home where opencode finds it. opencode has no login question the runner could ask, so a runner-installed opencode is offered to placements as soon as it is installed, before you have signed in; its first start without a login fails. The runner neither signs in nor reads that login. The runner hides the listed home secrets from the sandboxed harnesses, but opencode runs without a sandbox, so an opencode agent is not kept from them: give opencode's agents an OS user of their own, whose home holds nothing other agents or the runner rely on.
+
+**The CPU.** OpenCode's plain x64 build needs a CPU with AVX2; on an older x86-64 CPU without it, OpenCode needs its `-baseline` build. A runner that installs OpenCode chooses by itself: on Linux it reads the CPU's flags from `/proc/cpuinfo` and takes `@opencode/cli-linux-x64-baseline` where `avx2` is not among them, or where it cannot read them. If you install OpenCode yourself on such a machine, take the baseline build. `maity-runner check` does not look at the CPU: a binary on the agents' `PATH` that does not run shows as the error ``harness opencode: `<path> --version` failed``, and a version the runner installed that does not answer its version is not taken into use: its install fails with the reason `version_failed`.
 
 **The permission configuration the runner writes.** These rules steer the model and shape what an agent normally does; they are configuration, not a security boundary (above). Before each start the runner writes an `opencode.json` in its own directory for the agent and points opencode at it with `OPENCODE_CONFIG`, with `OPENCODE_DISABLE_PROJECT_CONFIG=1` so the repository's own `opencode.json` and `.opencode/` directories (agents, commands, plugins) do not win over it. The configuration denies tools by default and then allows:
 
@@ -688,7 +778,7 @@ update = "daily"    # look for a newer version once a day, and on "Update now"
 
 Without these lines nothing changes: the runner uses the tool it finds on the agents' PATH, and it reports no tools to the hub. With them it needs a hub that knows about managed tools (0.1.0a8 or later); an older hub refuses the runner at its start. With them it uses only its own copy, in `~/.local/share/maity-runner/tools/` of the runner's user, never one on the PATH; a `binary` setting for such a tool is refused. A newer version goes in beside the one in use and is used from the next start of a session, never under a running one; the version before stays, and `maity-runner tools rollback codex` goes back to it (a second rollback goes forward again; while an install or update of the tool runs, it is refused, try again after it). Older versions are removed once no running session uses them. With `install = false`, a missing tool is not installed by an update either. `maity-runner tools` lists what is installed. The owner can ask for an update at once ("Update now", above; the dashboard has no button for it yet); the runner reads it within a minute.
 
-Antigravity (agy) is not among them yet: `install` and `update` under `[harness.antigravity]` are refused, and agy is installed by hand ([Antigravity (agy)](#antigravity-agy)). Google publishes no signature for agy, only a SHA-512 in a manifest on the same server as the binary, so how the runner would check a download is still to be decided.
+Antigravity (agy) is not among them yet: `install` and `update` under `[harness.antigravity]` are refused, the whole configuration with them, so the service does not start until they are removed, and agy is installed by hand ([Antigravity (agy)](#antigravity-agy)). Google publishes no signature for agy, only a SHA-512 in a manifest on the same server as the binary, so how the runner would check a download is still to be decided.
 
 ### Which Claude Code version the update takes
 

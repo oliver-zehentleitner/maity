@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from maity_runner import asuser, commands, install
+from maity_runner import asuser, commands, config, install
 from maity_runner import cli as runner_cli
 
 from maity import state
@@ -578,6 +578,23 @@ def test_the_starter_configuration_quotes_any_url_as_toml_reads_it() -> None:
     """`json.dumps` would write the non-BMP character as a surrogate pair, which TOML refuses."""
     url = 'https://h\U0001f600.example/a"b\\c\x7f'
     assert tomllib.loads(install.starter_config(url))["hub"]["url"] == url
+
+
+def test_the_fuller_configuration_of_the_service_steps_in_the_docs_parses() -> None:
+    """docs/runners.md, step 4 of "As a service on Linux", shows a fuller runner.toml after
+    the minimal one: it parses as written and keeps install's state_dir and workspaces."""
+    docs = Path(__file__).resolve().parents[2] / "docs" / "runners.md"
+    step = docs.read_text(encoding="utf-8").split("4. **Give the runner its configuration.**")[1]
+    blocks = step.split("5. **Start it:**")[0].split("```toml\n")[1:]
+    assert len(blocks) == 2, "the minimal file, then the fuller one"
+    lines = blocks[1].split("```", 1)[0].splitlines()
+    example = "\n".join(line.removeprefix("   ") for line in lines)
+    cfg = config.parse(tomllib.loads(example), install.CONFIG)
+    assert cfg.state_dir == install.STATE_DIR
+    assert cfg.local is not None and cfg.local.workspaces == install.WORKSPACES
+    assert cfg.git.configured and cfg.harnesses["claude-code"].models
+    (grant,) = cfg.repositories.values()
+    assert grant.allow and grant.network and grant.pull_requests
 
 
 @pytest.mark.parametrize(
