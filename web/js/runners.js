@@ -48,6 +48,8 @@ window.Maity = window.Maity || {};
     login: "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions/<version>/bin/claude'",
     codexVersions: "sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/codex/versions",
     codexLogin: "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/codex/versions/<version>/codex/bin/codex login'",
+    agyVersions: "sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/antigravity/versions",
+    agyLogin: "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/antigravity/versions/<version>/bin/agy'",
     forge: "cd / && sudo -u maity-runner -H gh auth login",
     forgeGit: "cd / && sudo -u maity-runner -H gh auth setup-git",
     // A re-pair: the runner's credential moved aside, since `pair` refuses while one is there.
@@ -206,7 +208,7 @@ window.Maity = window.Maity || {};
   const HARNESS_CHOICES = ["claude-code", "codex", "antigravity"];
   // The tools the runner has an installer for (cli/runner/src/maity_runner/installers.py,
   // INSTALLERS): `install` or `update` on any other harness is refused.
-  const INSTALLERS = ["claude-code", "codex", "opencode"];
+  const INSTALLERS = ["claude-code", "codex", "opencode", "antigravity"];
   const DEFAULT_MODELS = { "claude-code": ["opus", "sonnet"] };
   const MAX_AGENTS = 4; // agents at once: the runner's own default, written out to be seen and changed
   // config.py REPOSITORY without the owner-wide `*`: host/owner/name after normalising.
@@ -335,7 +337,9 @@ window.Maity = window.Maity || {};
     const harness = (id) => [
       "[harness." + id + "]",
       ...installs(id),
-      ...(id === "antigravity" && !offer(id) ? ["# agy has no installer in the runner: install it for the agents' user first (docs/runners.md, Antigravity)"] : []),
+      // docs/runners.md: agy's download is checked against the vendor's own SHA-512 (no
+      // signature), its install is refused on a CPU without PCLMULQDQ, and it updates itself.
+      ...(id === "antigravity" && installs(id).length ? ["# installs agy: an unsigned download, needs a CPU with PCLMULQDQ, updates itself (docs/runners.md, Antigravity (agy))"] : []),
       modesLine(id),
       // Only with the modes it reports: beside the file's own modes it might name one they lack.
       ...(!unknownModes(id) && offer(id) && modesOf(id).includes(offer(id).default_mode) && offer(id).default_mode !== modesOf(id)[0]
@@ -550,11 +554,11 @@ window.Maity = window.Maity || {};
 
   // How each tool the service way proposes is logged in as maity-runner (docs/runners.md step
   // 6): the version the runner installed, then the binary started from maity-runner's home.
-  // agy, which the runner does not install, has no command the page knows: words only.
+  // agy signs in when it is run (docs/runners.md, Antigravity (agy)): no subcommand.
   const LOGINS = {
     "claude-code": { lines: [SERVICE.versions, SERVICE.login], hint: () => M.t("runners.pair.service.login_hint", { home: SERVICE.home }) },
     codex: { lines: [SERVICE.codexVersions, SERVICE.codexLogin], hint: () => M.t("runners.pair.service.login_codex", { home: SERVICE.home }) },
-    antigravity: { lines: [], hint: () => M.t("runners.pair.service.login_agy") },
+    antigravity: { lines: [SERVICE.agyVersions, SERVICE.agyLogin], hint: () => M.t("runners.pair.service.login_agy", { home: SERVICE.home }) },
   };
   // The login step for the tools picked on the service way, drawn again when they change.
   function loginStep(proposal) {

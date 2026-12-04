@@ -159,10 +159,10 @@ def test_the_complete_proposal_holds_what_a_working_runner_needs(cases: dict[str
     assert cfg.git.configured
     assert (cfg.git.name, cfg.git.email) == ("Maity agents", "agents@example.org")
     assert set(cfg.harnesses) == {"claude-code", "codex", "antigravity"}
-    for tool in ("claude-code", "codex"):
+    # Review A3231: the runner has an installer for agy too (installers.py), so the service
+    # proposal installs it and keeps it current like the others.
+    for tool in ("claude-code", "codex", "antigravity"):
         assert cfg.harnesses[tool].install and cfg.harnesses[tool].update == "daily"
-    assert not cfg.harnesses["antigravity"].install
-    assert cfg.harnesses["antigravity"].update == "never"
     assert cfg.harnesses["codex"].models == ("gpt-5.1-codex",)
     # The same repository from two projects (an https and an ssh URL) is one grant; an scp-style
     # URL, which is no host/owner/name, is left out rather than refused.
@@ -175,6 +175,25 @@ def test_the_complete_proposal_holds_what_a_working_runner_needs(cases: dict[str
     assert cfg.state_dir.as_posix() == "/var/lib/maity-runner/state"
     assert cfg.local is not None
     assert cfg.local.workspaces.as_posix() == "/var/lib/maity-runner/workspaces"
+
+
+def test_a_card_keeps_a_reported_agy_install(cases: dict[str, Any]) -> None:
+    """Review A3231: a runner that reports agy installed and kept current keeps both on its
+    card, and a tool it reports no install for gets no install key; merged into a file that
+    installs nothing, only agy is installed."""
+    for name in ("card-agy", "card-agy-service"):
+        settings = tomllib.loads(cases[name]["config"])
+        agy = settings["harness"]["antigravity"]
+        assert agy["install"] is True and agy["update"] == "daily", name
+        assert "install" not in settings["harness"]["claude-code"], name
+        assert "update" not in settings["harness"]["claude-code"], name
+        base = tomllib.loads(cases["complete"]["config"])
+        cfg = config.parse(merged(base, settings), Path(f"{name}.toml"))
+        assert config.unsupported(cfg) == [], name
+        assert cfg.harnesses["antigravity"].install, name
+        assert cfg.harnesses["antigravity"].update == "daily", name
+        assert not cfg.harnesses["claude-code"].install, name
+        assert cfg.harnesses["claude-code"].update == "never", name
 
 
 def test_the_terminal_proposal_installs_nothing(cases: dict[str, Any]) -> None:

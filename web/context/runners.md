@@ -219,7 +219,7 @@ pairing, used to land on a form that was always open; with the form closed by de
 **Status:** active
 **Evidence:** inferred
 **Source:** card tsk-9s7wtctmpc67 (the owner's decision req-rh7yrgswcwam, 2026-12-03, after setting up a runner by the hub's own guide: the minimal file lacked `[git]`, the repository grants and the models, which were copied from another runner by hand; the card names the contents, text only with a copy button, no secrets, `install` only where the runner has an installer, no hub-side storage or push); `cli/runner/src/maity_runner/config.py`; where the identity comes from, which tools are offered and the card's place are the implementer's, 2026-12-04
-**Revisit when:** the hub learns a project-level git identity or a project's check commands, the runner gets an installer for agy, opencode runs in a sandbox the runner switches on, or the runner's reader accepts or refuses another key
+**Revisit when:** the hub learns a project-level git identity or a project's check commands, the runner gets or drops an installer for a tool it offers, opencode runs in a sandbox the runner switches on, or the runner's reader accepts or refuses another key
 **See:** runners.md#pair-a-runner-offers-the-service-way-first-chosen-by-the-person-its-file-replaces-installs-after-install — 108b029e-4a36-4b22-ae92-f3a72afb4d7d — as of 2026-12-04
 
 At pairing (and, as settings to merge, under **Proposed configuration** on one's own runner's
@@ -292,9 +292,16 @@ that the file holds only the keys without a default (108b029e, cli/context/runne
   the reported values filled in, which still cannot know `[backend]`, ssh hosts, `agent_path`,
   `[limits.restart]` or any key the runner does not report; a diff command run on the runner's
   machine, which would be a second command to get right for both ways for little over a copy.
-- **The service way's login step names the tools ticked there**: Claude Code's and Codex's
-  version and login lines (docs/runners.md step 6), words only for agy, which the runner does not
-  install and for which the page knows no command; it is drawn again when the ticks change.
+- **The service way's login step names the tools ticked there**: each one's version and login
+  lines (docs/runners.md step 6); agy's starts the managed binary with no subcommand, since agy
+  signs in when it is run. It is drawn again when the ticks change. **agy is installed like the
+  others** (review A3231, 2026-12-04): main's runner gained an installer for it
+  (`installers.py`, `antigravity`), so `INSTALLERS` names it and a service proposal gives it
+  `install = true` and `update = "daily"`, with a comment that agy is an unsigned download (its
+  SHA-512 comes from the vendor's own servers), needs a CPU with PCLMULQDQ (the install refuses
+  one without) and updates itself (review A3213's security note). Rejected: keeping the earlier comment
+  and words-only login, which told an operator on the documented managed setup to install a
+  second binary.
 - **At pairing, a way's proposal is drawn when the way is first shown**, so the terminal starts
   from what was ticked on the service way, as on the card (review A3213).
 - **On the card, the page's own origin is the hub's URL**, since the dashboard is served by its

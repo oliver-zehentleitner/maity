@@ -4056,7 +4056,7 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     "runners: the service's steps: packages, the CLI for every user, install with the code on stdin, restart, tool and forge login from a directory maity-runner can enter, then check " + JSON.stringify(serviceLines));
   expect(text(service).includes("with its home in /var/lib/maity-runner (not /home/maity-runner). Do not create that user by hand")
     && text(service).includes("until then it names what is missing (limits: required, harness: required)")
-    && text(service).includes("The runner installs Claude Code, Codex and OpenCode itself (install = true); agy has to be installed for maity-runner first.")
+    && text(service).includes("The runner installs Claude Code, Codex, OpenCode and agy itself (install = true); agy needs a CPU with PCLMULQDQ")
     && text(service).includes("socat and bubblewrap give Claude Code its OS sandbox") && text(service).includes("git fetches the Keep the Why skill")
     && text(service).includes("/usr/lib/postgresql/<version>/bin") && text(service).includes("type /login"),
     "runners: the service's steps say who makes the user, what install waits for, which tools to list, and why each package");
@@ -4094,20 +4094,27 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const loginLines = () => login().querySelectorAll("pre.paste-line").map((p) => text(p));
     const CLAUDE_LOGIN = "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions/<version>/bin/claude'";
     const CODEX_LOGIN = "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/codex/versions/<version>/codex/bin/codex login'";
+    const AGY_VERSIONS = "sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/antigravity/versions";
+    const AGY_LOGIN = "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/antigravity/versions/<version>/bin/agy'";
     pick("codex", true); pick("antigravity", true); await tick();
     const three = pre();
+    // Review A3231: the runner installs agy too (installers.py), so it is installed and kept
+    // current like Codex, with a comment on the CPU it needs and its own updates.
     expect(three.includes("[harness.codex]\ninstall = true\nupdate = \"daily\"\nmodes = [\"interactive\", \"supervised\"]\n\n")
-      && three.includes("[harness.antigravity]\n# agy has no installer in the runner") && !/\[harness\.antigravity\][^[]*install = /.test(three),
-      "runners: Codex picked is installed and kept current; Antigravity, which has no installer, gets no install " + JSON.stringify(three));
+      && three.includes("[harness.antigravity]\ninstall = true\nupdate = \"daily\"\n# installs agy: an unsigned download, needs a CPU with PCLMULQDQ, updates itself")
+      && !three.includes("has no installer"),
+      "runners: Codex and Antigravity picked are installed and kept current " + JSON.stringify(three));
     expect(login() && JSON.stringify(loginLines()) === JSON.stringify(["sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions", CLAUDE_LOGIN,
-      "sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/codex/versions", CODEX_LOGIN])
-      && text(login()).includes("type /login") && text(login()).includes("runs codex login") && text(login()).includes("The runner does not install agy"),
-      "runners: with Claude Code, Codex and Antigravity picked, the login step names each: two commands for each tool the runner installs, words for agy " + JSON.stringify(login() && loginLines()));
+      "sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/codex/versions", CODEX_LOGIN, AGY_VERSIONS, AGY_LOGIN])
+      && text(login()).includes("type /login") && text(login()).includes("runs codex login") && text(login()).includes("The second line starts agy in maity-runner's home (/var/lib/maity-runner)")
+      && !text(login()).includes("does not install agy"),
+      "runners: with Claude Code, Codex and Antigravity picked, the login step names each with its version and login lines " + JSON.stringify(login() && loginLines()));
     pick("claude-code", false); pick("codex", false); pick("antigravity", false); await tick();
     expect(boxes.some((b) => val(b) === "antigravity" && b.checked) && pre().includes("[harness.antigravity]") && !pre().includes("[harness.claude-code]"),
       "runners: the last tool cannot be unpicked: the runner needs one harness");
-    expect(login() && !loginLines().length && text(login()).includes("The runner does not install agy") && !text(login()).includes("/login"),
-      "runners: Antigravity alone: the login step offers no command, only how to sign agy in " + JSON.stringify(login() && text(login())));
+    expect(login() && JSON.stringify(loginLines()) === JSON.stringify([AGY_VERSIONS, AGY_LOGIN]) && text(login()).includes("drop install and update from [harness.antigravity]")
+      && !text(login()).includes("/login"),
+      "runners: Antigravity alone: the login step names agy's version and login lines only " + JSON.stringify(login() && text(login())));
     ctx.copied = null;
     btn(service, "Copy the configuration").click(); await tick();
     expect(ctx.copied === pre(), "runners: the copy button copies the proposal as now picked");
@@ -4207,6 +4214,15 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
       && !/^pull_requests/m.test(merged) && !merged.includes('[repositories."github.com/other/new"]')
       && !/^\[(hub|backend)/m.test(merged) && !/^(url|state_dir|kind|layout|workspaces) =/m.test(merged) && !merged.includes("update = "),
       "runners: a paired runner's proposal keeps local approval, max_agents, its lists, modes, efforts and installs, and names no [hub] or [backend] " + JSON.stringify(merged));
+    // A runner that reports a managed agy keeps its install and update on the card (review
+    // A3231); one that reports agy but no install for it gets no install key, nor a CPU comment.
+    const agyCard = (tools) => win.Maity.runnerStarterConfig("https://h.example", [], "service", { harnesses: ["antigravity"],
+      existing: existingOf({ projects: [], repositories: [], harnesses: [{ id: "antigravity", modes: ["supervised"], default_mode: "supervised", efforts: [], models: [] }], tools }) });
+    const agyManaged = agyCard([{ id: "antigravity", install: true, update: "daily" }]);
+    const agyOwn = agyCard([{ id: "claude-code", install: true, update: "daily" }]);
+    expect(agyManaged.includes('[harness.antigravity]\ninstall = true\nupdate = "daily"\n# installs agy: an unsigned download, needs a CPU with PCLMULQDQ')
+      && !/\[harness\.antigravity\][^[]*(install|update) = /.test(agyOwn) && !agyOwn.includes("PCLMULQDQ"),
+      "runners: a card keeps a reported managed agy and writes no install for an agy it does not report managed " + JSON.stringify([agyManaged, agyOwn]));
     // Nothing reported yet: no active key that could allow more than its file (review A3212):
     // the lists, modes and pull requests are comments, the hub's attachments suggestions.
     const unknown = win.Maity.runnerStarterConfig("https://h.example", [{ full_name: "me/shop", repository: { url: "https://github.com/me/shop" } }], "terminal",

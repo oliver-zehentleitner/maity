@@ -86,14 +86,27 @@ const REPORTED = {
   },
   // A runner that has not reported yet.
   "card-unreported": null,
+  // A runner that installs agy and keeps it current (review A3231), its Claude Code not managed:
+  // the card keeps agy's install and update and writes none for Claude Code.
+  "card-agy": {
+    backend: "local", max_agents: 2, running: 0, targets: [],
+    harnesses: [
+      { id: "claude-code", modes: ["supervised"], default_mode: "supervised", models: ["opus"], efforts: [] },
+      { id: "antigravity", modes: ["supervised"], default_mode: "supervised", models: [], efforts: ["high"] },
+    ],
+    projects: ["maintainer/maity"], repositories: ["github.com/oliver-zehentleitner/maity"], require_local_approval: false,
+    tools: [{ id: "antigravity", install: true, update: "daily" }],
+  },
 };
+// The tools ticked on each card: Claude Code and Codex unless named here.
+const PICKED = { "card-agy": ["claude-code", "antigravity"] };
 for (const [name, caps] of Object.entries(REPORTED)) {
   // The models as the card takes them (runners.js proposalOn): each advertised tool's list,
   // an empty one too.
   const models = Object.fromEntries((caps ? caps.harnesses : []).filter((t) => Array.isArray(t.models)).map((t) => [t.id, t.models]));
   for (const way of ["terminal", "service"]) {
     const config = generate("https://hub.example", CASES["two-projects"], way, {
-      harnesses: ["claude-code", "codex"], git: CHOICES.complete.git, existing: existingOf(caps), models,
+      harnesses: PICKED[name] || ["claude-code", "codex"], git: CHOICES.complete.git, existing: existingOf(caps), models,
     });
     out[name + (way === "service" ? "-service" : "")] = { config, merge: true, way };
   }

@@ -20,11 +20,14 @@
   `require_local_approval` leaves it to the file in a comment, as no report does.
 - web: the service way's start step says the runner installs the tools picked that it can
   install, not Claude Code alone.
-- web: the service way's login step names the tools picked there: Claude Code's and Codex's
-  commands, words only for agy; at pairing the terminal way starts from the tools picked on the
-  service way.
+- web: the service way's login step names the tools picked there, each with the line that
+  shows the version the runner installed and the line that starts it to log in (agy signs in
+  when it is run); at pairing the terminal way starts from the tools picked on the service way.
 - web: the service's hint no longer says `install = true` works for Claude Code and Codex
-  only; the runner installs OpenCode too.
+  only, or that agy has to be installed first; the runner installs OpenCode and agy too. A
+  service proposal with agy gets `install = true` and `update = "daily"` and a comment that agy
+  is an unsigned download, needs a CPU with PCLMULQDQ and updates itself; a card keeps agy's install and update as the
+  runner reports them.
 - docs/runners.md: the service way shows the complete proposal and says what goes into it, and
   that a paired runner's card proposes settings to merge.
 
