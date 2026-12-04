@@ -8,7 +8,8 @@ import binascii
 import json
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, NamedTuple
 
 from sqlalchemy import Connection, and_, case, false, func, insert, or_, select, true, update
 from sqlalchemy.dialects import postgresql, sqlite
@@ -49,7 +50,7 @@ def counts(
     `mention` and `security` from unread items; `total` is what asks for the human. The
     keys are exactly these five. `confirming`: the projects where the human confirms, as
     `claim_requests.confirming_ids` observed them for the stamp of the same answer
-    (`held_stamp`); without it the counts look themselves."""
+    (`look`); without it the counts look themselves."""
     by_project: dict[str, dict[str, Any]] = {}
     chats = conversation_list.unread_chats(conn, where.memberships, where.human_id)
     for mine in where.memberships:
@@ -215,7 +216,9 @@ def stamp(
     the account records and their read marks, the event items' read marks, the
     chats' marks, the projects' claim requests and the projects where the human confirms
     them. A held long-poll compares it before it
-    derives everything again (§18.2). `confirming`: that last part as the caller observed it
+    derives everything again (§18.2), read with the rest in one statement (`look`, which
+    reads the same parts: a change here is a change there, and `tests/test_bell_statements.py`
+    compares the two). `confirming`: that last part as the caller observed it
     for its counts (`claim_requests.confirming_ids`), else read here. A pending registration's
     decision moves no record and no event, and is not a new item: the counts take it at
     the next answer."""
@@ -297,35 +300,143 @@ def stamp(
     )
 
 
-def held_stamp(
-    conn: Connection, human_id: str, confirming: tuple[str, ...] | None = None
-) -> tuple[Any, ...]:
-    """What a held long-poll compares between passes: `stamp`, and each member project's
-    highest `seq` of any kind, the position `quietly_moved` looks past. Only a call with `wait`
-    reads it, its first answer included when that answer lists no item; the mail pass stores
-    `stamp` alone, which card churn does not move. An answer passes the `confirming` its counts
-    took, so its stamp says what it answered; a comparison between passes passes none and
-    looks afresh, so the next change of who confirms moves it."""
-    found = stamp(conn, human_id, confirming)
-    project_ids = [project_id for _, project_id in found[0]]
-    tops = (
-        sorted(
-            conn.execute(
-                select(t.event.c.project_id, func.max(t.event.c.seq))
-                .where(t.event.c.project_id.in_(project_ids))
-                .group_by(t.event.c.project_id)
-            ).all()
-        )
-        if project_ids
-        else []
+class Look(NamedTuple):
+    """What a held long-poll reads in one statement (`look`)."""
+
+    session: Any  # the cookie session's `ended_at`, `expires_at`, `last_seen_at`; None if none
+    stamp: tuple[Any, ...]  # `(stamp, tops)`, what the held loop compares between passes
+    confirming: tuple[str, ...]  # `claim_requests.confirming_ids`, inside the stamp as well
+
+
+def look(conn: Connection, session_hash: str, human_id: str) -> Look:
+    """The cookie session, the held stamp and who confirms, in one statement: what a held
+    long-poll compares between passes, and what each of its answers reads before it derives.
+
+    The held stamp is `stamp`, its `confirms` part included, and each member project's highest
+    `seq` of any kind, the position `quietly_moved` looks past. `stamp`'s aggregates are scalar
+    subqueries; the memberships come as rows, outer-joined to the session's one row, each with
+    its project and its project's two heads as correlated subqueries (the index's one-row
+    lookup, as `head` reads them). Who confirms is `claim_requests.confirms_in` over those rows,
+    the rule `confirming_ids` asks, so it costs a statement only for a project that names the
+    human its coordinator substitute (`_seated`). Only a call with `wait` reads it; the mail pass
+    stores `stamp` alone, which card churn does not move. The values are those of `stamp`, the
+    positions' grouped read and `confirming_ids`, read in one snapshot (tsk-03bdryjrp9bt)."""
+    from maity_hub.access import Membership
+
+    s, e, p = t.human_session.c, t.event.c, t.project
+    m = t.membership.c
+    mine = t.membership.alias("mine")
+    agent = t.membership.alias("agent")
+    ar, nr, r, c = (
+        t.account_record.c,
+        t.notification_read.c,
+        t.conversation_read.c,
+        t.claim_request.c,
     )
-    return found, tuple(tops)
+
+    def scalar(*columns: Any, where: Any) -> Any:
+        return [select(column).where(where).scalar_subquery() for column in columns]
+
+    member_ids = select(mine.c.id).where(mine.c.human_id == human_id, mine.c.active.is_(True))
+    project_ids = select(mine.c.project_id).where(
+        mine.c.human_id == human_id, mine.c.active.is_(True)
+    )
+    # The human's mark of the chat of each agent of theirs with trust `outside`, held on the
+    # agent's membership, member of the project or not (`outside_chat.owned`, §9.1).
+    owned = (
+        select(agent.c.id)
+        .join(t.agent_profile, t.agent_profile.c.id == agent.c.agent_id)
+        .where(
+            agent.c.id == r.reader,
+            r.conversation_id == agent.c.agent_id,
+            agent.c.active.is_(True),
+            agent.c.trust == OUTSIDE,
+            t.agent_profile.c.owner_id == human_id,
+        )
+        .exists()
+    )
+    record_n, record_read = scalar(
+        func.max(ar.n), func.count(ar.read_at), where=ar.human_id == human_id
+    )
+    read_count, read_max = scalar(func.count(), func.max(nr.seq), where=nr.human_id == human_id)
+    chat_count, chat_sum = scalar(
+        func.count(),
+        func.sum(r.last_seq),
+        where=or_(r.reader.in_(member_ids), owned),
+    )
+    claim_count, claim_pending = scalar(
+        func.count(), func.count(c.pending), where=c.project_id.in_(project_ids)
+    )
+    head = (
+        select(func.max(e.seq))
+        .where(e.project_id == m.project_id, e.kind.in_(EVENT_KINDS))
+        .scalar_subquery()
+    )
+    top = select(func.max(e.seq)).where(e.project_id == m.project_id).scalar_subquery()
+    rows = conn.execute(
+        select(
+            s.ended_at,
+            s.expires_at,
+            s.last_seen_at,
+            record_n.label("record_n"),
+            record_read.label("record_read"),
+            read_count.label("read_count"),
+            read_max.label("read_max"),
+            chat_count.label("chat_count"),
+            chat_sum.label("chat_sum"),
+            claim_count.label("claim_count"),
+            claim_pending.label("claim_pending"),
+            head.label("head"),
+            top.label("top"),
+            *(column.label(f"m_{column.name}") for column in t.membership.c),
+            *(column.label(f"p_{column.name}") for column in p.c),
+        )
+        .select_from(
+            t.human_session.outerjoin(
+                t.membership, and_(m.human_id == human_id, m.active.is_(True))
+            ).outerjoin(p, p.c.id == m.project_id)
+        )
+        .where(s.id_hash == session_hash)
+    ).all()
+    if not rows:
+        return Look(None, (), ())
+    first = rows[0]
+    members = [row for row in rows if row.m_id is not None]
+    memberships = [
+        Membership(_part(row, "p_", p.c), _part(row, "m_", t.membership.c), "human")
+        for row in members
+        if row.p_id is not None
+    ]
+    confirms = tuple(
+        sorted(project.id for project in claim_requests.confirms_in(conn, memberships))
+    )
+    found = (
+        tuple(sorted((row.m_id, row.m_project_id) for row in members)),
+        tuple(sorted({(row.m_project_id, row.head) for row in members if row.head is not None})),
+        (first.record_n, first.record_read),
+        (first.read_count, first.read_max),
+        (first.chat_count, first.chat_sum),
+        (first.claim_count, first.claim_pending),
+        confirms,
+    )
+    tops = tuple(sorted({(row.m_project_id, row.top) for row in members if row.top is not None}))
+    session = SimpleNamespace(
+        ended_at=first.ended_at, expires_at=first.expires_at, last_seen_at=first.last_seen_at
+    )
+    return Look(session, (found, tops), confirms)
+
+
+def _part(row: Any, prefix: str, columns: Iterable[Any]) -> SimpleNamespace:
+    """A membership or project row out of `look`'s joined one, by its own column names."""
+    return SimpleNamespace(
+        **{column.name: getattr(row, prefix + column.name) for column in columns}
+    )
 
 
 def quietly_moved(
     conn: Connection, human_id: str, seen: tuple[Any, ...], now: tuple[Any, ...]
 ) -> bool:
-    """Whether a held stamp (`held_stamp`) moved by nothing but rows that can make no item of
+    """Whether a held stamp (`look`) moved by nothing but rows that can make no item of
     the human: the same memberships, account records and read marks, and in every member
     project only rows past the seen position, of any kind, that `items.derive_page` would leave
     out in SQL. A held long-poll then keeps holding with `now` as its stamp instead of deriving

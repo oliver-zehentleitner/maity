@@ -123,8 +123,8 @@ def test_agents_writing_to_each_other_derive_nothing_while_held(
 
     answers, derived, took = _while_held(owner, derives, chatter, wait=4)
     assert answers and answers[0]["items"] == []
-    # The deadline's last answer derives once; no pass in between did.
-    assert derived == 1, derived
+    # No pass derived, and the deadline answers from its last look (tsk-03bdryjrp9bt).
+    assert derived == 0, derived
     assert took >= 3.5  # it held to the deadline
 
 
@@ -377,6 +377,26 @@ def test_a_cover_among_agent_chatter_makes_an_older_request_an_item_at_once(
     _at_once(answers, took, "inbox")
 
 
+def test_a_cover_alone_makes_an_older_request_an_item_at_the_next_look(
+    make_client: ClientFactory, owner: flow.Human, derives: list[int], migrated: Engine
+) -> None:
+    """The cover moves the positions and no head, and nothing follows it: the next look reads
+    the rows past the seen positions and derives, so the item comes then, well before the
+    deadline. Before, a move of the positions alone held to the deadline, whose full answer found
+    it; the deadline now answers from the last look, which must not miss it, and with the wake
+    filter (tsk-g7q473gkannz) no chatter wakes the bell to a later look (tsk-03bdryjrp9bt)."""
+    one, two = flow.agent(make_client, owner), flow.agent(make_client, owner)
+
+    def cover_alone() -> None:
+        asked = one.post(f"{PROJECT}/requests", {"class": "decision", "title": "Go?", "to": two.id})
+        assert asked.status_code == 201, asked.text
+        time.sleep(1.2)  # a pass sees the request's head move and holds: it is not the human's
+        _cover(migrated, asked.json()["id"], two.id, owner.id)
+
+    answers, _, took = _while_held(owner, derives, cover_alone)
+    _at_once(answers, took, "inbox")
+
+
 def _cover(migrated: Engine, request_id: str, member_id: str, by: str) -> None:
     """A cover of `member_id` by `by` that takes the request, written as cover.py writes it,
     its wakes included: it moves no head of an item kind."""
@@ -438,21 +458,31 @@ def test_a_role_change_among_agent_chatter_derives_again(
         time.sleep(1.2)
 
     _, derived, _ = _while_held(owner, derives, role_then_chatter, wait=4)
-    assert derived >= 2, derived  # a pass after the change, then the deadline
+    # A pass after the change; the deadline answers from its last look (tsk-03bdryjrp9bt).
+    assert derived >= 1, derived
+
+
+def _flat(statements: list[str]) -> list[str]:
+    return [" ".join(s.lower().replace('"', "").split()) for s in statements]
 
 
 def _per_project_heads(statements: list[str]) -> list[str]:
-    """The statements that read each project's highest `seq` (`listing.stamp`'s heads and
-    `listing.held_stamp`'s positions), the grouped reads only a held call compares."""
-    flat = [" ".join(s.lower().replace('"', "").split()) for s in statements]
-    return [s for s in flat if "max(event.seq)" in s and "group by event.project_id" in s]
+    """The statements that read each project's highest `seq` grouped (`listing.stamp`'s heads),
+    which no bell call reads any more: a held one reads them in its look."""
+    return [s for s in _flat(statements) if "max(event.seq)" in s and "group by" in s]
+
+
+def _looks(statements: list[str]) -> list[str]:
+    """`listing.look`: the session, the stamp and the positions in one statement."""
+    return [s for s in _flat(statements) if "human_session" in s and "max(event.seq)" in s]
 
 
 def test_a_call_that_cannot_hold_reads_no_stamp(
     owner: flow.Human, migrated: Engine, make_client: ClientFactory
 ) -> None:
-    """The positions of any kind cost a grouped read per call: an answer without `wait` reads
-    neither them nor the heads, a held one reads both (fmzu, review of #1623)."""
+    """The positions of any kind cost a read per call: an answer without `wait` reads neither
+    them nor the heads, a held one reads both, in its look (fmzu, review of #1623;
+    tsk-03bdryjrp9bt)."""
     one, two = flow.agent(make_client, owner), flow.agent(make_client, owner)
     _between(one, two, 2)
     start = bell(owner, limit=0)["next_after"]  # the key's first use is behind
@@ -465,20 +495,26 @@ def test_a_call_that_cannot_hold_reads_no_stamp(
     try:
         bell(owner, limit=0)
         assert _per_project_heads(statements) == [], statements
+        assert _looks(statements) == [], statements
         statements.clear()
         bell(owner, after=start, wait=1)
-        heads = _per_project_heads(statements)
-        assert any("event.kind in " in s for s in heads), heads  # the stamp's heads
-        assert any("event.kind in " not in s for s in heads), heads  # the positions of any kind
+        assert _per_project_heads(statements) == [], statements
+        looks = _looks(statements)
+        assert looks, statements
+        assert all("event.kind in " in s for s in looks), looks  # the stamp's heads
+        # The positions of any kind: a second `max(event.seq)` with no kind beside it.
+        assert all(s.count("max(event.seq)") == 2 for s in looks), looks
     finally:
         event.remove(migrated, "before_cursor_execute", heard)
 
 
-def test_a_held_call_whose_first_answer_has_items_reads_no_stamp(
+def test_a_held_call_whose_first_answer_has_items_reads_its_stamp_in_its_one_look(
     owner: flow.Human, migrated: Engine, make_client: ClientFactory
 ) -> None:
-    """A held call with an item past `after` answers at once, so it compares no stamp and reads
-    none (gb8w, review of #1623)."""
+    """A held call with an item past `after` answers at once and compares no stamp (gb8w,
+    review of #1623). The stamp comes in the one statement that also reads the session and who
+    confirms, which every held answer reads before it derives (tsk-03bdryjrp9bt): no statement
+    of its own."""
     one = flow.agent(make_client, owner)
     start = bell(owner, limit=0)["next_after"]  # the key's first use is behind
     asked = one.post(f"{PROJECT}/requests", {"class": "decision", "title": "Go?", "to": "owner"})
@@ -494,6 +530,7 @@ def test_a_held_call_whose_first_answer_has_items_reads_no_stamp(
         answer = bell(owner, after=start, wait=5)
         assert time.monotonic() - took < 4 and answer["items"], answer
         assert _per_project_heads(statements) == [], statements
+        assert len(_looks(statements)) == 1, statements
     finally:
         event.remove(migrated, "before_cursor_execute", heard)
 
