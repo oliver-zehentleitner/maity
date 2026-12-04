@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -699,7 +700,7 @@ BRANCHES_KEPT = [
     "a,b=c%d!e&f'g\"h#i$j;k<l>m|n`o",
     "100%",
     "123",
-    "feat/café",  # a non-ASCII letter: git takes it, overlap.sh too in a UTF-8 locale
+    "feat/café",  # a non-ASCII letter: git takes it, overlap.sh too, in every locale (#2396)
     "日本/ブランチ",
     "x" * ghpr.HEAD_BRANCH_MAX,
 ]
@@ -736,8 +737,8 @@ BRANCHES_REFUSED = [
     "",
 ]
 # Names git takes and maity refuses on purpose (`head_branch`): longer than HEAD_BRANCH_MAX
-# bytes, a Unicode space or separator, which overlap.sh's `[:space:]` may count as space, and
-# format, private-use or unassigned characters, which print as something other than they are.
+# bytes, and a Unicode space or separator, format, private-use or unassigned character, which
+# prints as something other than it is (overlap.sh takes them since #2396).
 BRANCHES_NARROWER = [
     "@",  # git reads `@` as HEAD; check-ref-format --branch takes it, as refs/heads/@
     "x" * (ghpr.HEAD_BRANCH_MAX + 1),
@@ -816,31 +817,107 @@ def test_head_branch_against_git_check_ref_format(
     assert ghpr.head_branch(name) is (git_takes and name not in BRANCHES_NARROWER)
 
 
+OVERLAP = Path(__file__).resolve().parents[2] / "tools" / "overlap.sh"
+
+
+@pytest.fixture(scope="module")
+def overlap_clone(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """A clone for tools/overlap.sh, built once: `mine` changes c.txt against origin/main, and
+    one pull request head per kept name, under refs/pull/<n>/head, changes only b.txt. origin
+    is the clone itself, so the script's fetch of the heads needs no server."""
+    root = tmp_path_factory.mktemp("overlap")
+    clone = root / "clone"
+    clone.mkdir()
+    bin_dir = root / "bin"
+    bin_dir.mkdir()
+    # overlap.sh copies a saved list with `python3 -I tools/lib/read_once.py`; on Windows no
+    # `python3` may be on the PATH (setup-python installs python.exe), so a shebang script of that
+    # name runs the test's own Python, in Git Bash as on Linux. newline="\n": a CR would end the
+    # shebang's interpreter name and the last argument (review A3210). The shim touches `ran`
+    # first, so the test sees that this shim, not another python3, ran (review A3211).
+    ran = root / "shim-ran"
+    shim = bin_dir / "python3"
+    shim.write_text(
+        f"#!/bin/sh\n: > {shlex.quote(ran.as_posix())}\n"
+        f'exec {shlex.quote(Path(sys.executable).as_posix())} "$@"\n',
+        encoding="utf-8", newline="\n",
+    )  # fmt: skip
+    shim.chmod(0o755)
+    empty = root / "gitconfig"
+    empty.write_text("")
+    env = {
+        **_git_env(root),
+        "GIT_CONFIG_GLOBAL": str(empty),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.org",
+        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.org",
+        "MAITY_OVERLAP_NO_FETCH": "1",
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+    }  # fmt: skip
+    git = str(shutil.which("git"))
+
+    def run_git(*args: str) -> str:
+        done = subprocess.run(  # noqa: S603 - the test's own git on its own clone
+            [git, *args], cwd=clone, env=env, capture_output=True, text=True, check=True
+        )
+        return done.stdout.strip()
+
+    def commit(name: str, message: str) -> str:
+        (clone / name).write_text(f"{message}\n")
+        run_git("add", name)
+        run_git("commit", "-q", "-m", message)
+        return run_git("rev-parse", "HEAD")
+
+    run_git("init", "-q", "-b", "main")
+    base = commit("a.txt", "base")
+    run_git("checkout", "-q", "-b", "mine")
+    commit("c.txt", "mine")
+    run_git("checkout", "-q", "--detach", base)
+    head = commit("b.txt", "a pull request")
+    numbers = list(range(1, len(BRANCHES_KEPT) + 1))
+    for number in numbers:
+        run_git("update-ref", f"refs/pull/{number}/head", head)
+    run_git("checkout", "-q", "mine")
+    run_git("remote", "add", "origin", str(clone))
+    run_git("fetch", "-q", "origin", "main")
+    return {"clone": clone, "env": env, "head": head, "numbers": numbers, "ran": ran}
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash is not installed")
 @pytest.mark.parametrize("locale", ["C.UTF-8", "C"])
-@pytest.mark.parametrize("name", BRANCHES_KEPT)
-def test_every_kept_name_passes_overlap_s_row_check(name: str, locale: str, tmp_path: Path) -> None:
-    """The line maity prints for a kept name is one tools/overlap.sh's row check takes, in a
-    UTF-8 locale and in the C locale."""
-    if sys.platform == "win32" and locale == "C" and not name.isascii():
-        # Git for Windows' bash (MSYS) in the C locale matches no non-ASCII byte with
-        # `[^[:space:][:cntrl:]]`, so overlap.sh refuses such a row there (exit 2, never a wrong
-        # 0); Linux bash matches the bytes. A real mismatch, failing closed, fixed by a
-        # locale-independent branch-field check in tools/overlap.sh (tsk-enwdjj893ebj).
-        pytest.skip(
-            "tsk-enwdjj893ebj: overlap.sh under Git Bash in the C locale refuses a non-ASCII"
-            " branch (fails closed, exit 2)"
-        )
-    line = f"2359 {'a' * 40} false {name}"
-    check = (
-        r"[[ $1 =~ ^[0-9]+\ ([0-9a-f]{40}|[0-9a-f]{64})\ (true|false)\ "
-        r"[^[:space:][:cntrl:]]+$ ]]"
-    )
-    done = subprocess.run(  # noqa: S603 - the test's own bash and check
-        [str(shutil.which("bash")), "-c", check, "check", line],
-        cwd=tmp_path, env={**_git_env(tmp_path), "LC_ALL": locale}, check=False,
+def test_every_kept_name_passes_overlap_s_row_check(
+    locale: str, overlap_clone: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """What maity prints for a list of every kept name, saved and passed to tools/overlap.sh
+    with --prs-file, is taken by the script's own row check, in a UTF-8 locale and in the C
+    locale, on every platform the CLI tests run on (Git Bash on Windows): the run gets past the
+    check, verifies every head and exits 0. A refused row would stop it with exit 2 and name
+    the line (#2396 made the name check locale-independent, tsk-enwdjj893ebj)."""
+    answer = [
+        {"number": number, "headRefOid": overlap_clone["head"], "headRefName": name,
+         "isCrossRepository": False}
+        for number, name in zip(overlap_clone["numbers"], BRANCHES_KEPT, strict=True)
+    ]  # fmt: skip
+    done = subprocess.CompletedProcess([], 0, json.dumps(answer).encode(), b"")
+    assert ghpr._listed(done, len(answer), as_json=False) == 0
+    listing = overlap_clone["clone"].parent / f"prs-{locale}.txt"
+    # newline="": the lines as printed, never CRLF (Windows' text mode), which overlap refuses.
+    listing.write_text(capsys.readouterr().out, encoding="utf-8", newline="")
+    overlap_clone["ran"].unlink(missing_ok=True)  # each locale case shows its own shim run
+    done = subprocess.run(  # noqa: S603 - the test's own bash and the repository's overlap.sh
+        [str(shutil.which("bash")), OVERLAP.as_posix(), "--prs-file", listing.as_posix(), "mine"],
+        cwd=overlap_clone["clone"], env={**overlap_clone["env"], "LC_ALL": locale},
+        stdin=subprocess.DEVNULL, capture_output=True, check=False,
     )  # fmt: skip
-    assert done.returncode == 0, (name, locale)
+    out = done.stdout.decode("utf-8", "replace")
+    err = done.stderr.decode("utf-8", "replace")
+    assert (done.returncode, out, err) == (
+        0,
+        "overlap: no open pull request changes a file of mine\n",
+        "",
+    ), locale
+    assert overlap_clone["ran"].exists(), f"the python3 shim did not run ({locale})"
 
 
 @runs_gh
