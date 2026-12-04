@@ -6211,8 +6211,9 @@ passes, before anything is unpacked or run:
   HTTPS.
 - **opencode** had no installer here, since its install script checks
   no checksum; it has one now, OpenCode 2 from the npm registry checked
-  against the registry's SHA-512 (2026-12-03, the next entry). agy still
-  has none.
+  against the registry's SHA-512 (2026-12-03, the next entry). agy has
+  one since 2026-12-04, on the checks of Google's own installer
+  (9c6dd430-0ef5-416a-b294-b18b3233e146).
 
 Every request and every redirect is https (urllib alone would follow an
 https answer down to http); a download is capped at 2 GiB whatever size
@@ -6304,11 +6305,12 @@ What stands behind these facts, as of 2026-12-03:
   unattended with its updater switched off. The tests stand on fixtures
   built to that description.
 
-agy stays refused (`install` and `update` under `[harness.antigravity]`).
-Its checksum comes from the same server as its binary, so it proves the
-download arrived whole, not that it is Google's; the choice between
-pinning the checksums in maity, accepting that check, or refusing is a
-security decision that is the owner's.
+agy stayed refused here (`install` and `update` under
+`[harness.antigravity]`): its checksum comes from the same server as its
+binary, so it proves the download arrived whole, not that it is Google's,
+and the choice between pinning the checksums in maity, accepting that
+check, or refusing was the owner's. The owner has since decided; see
+runner.md#agy-is-installed-as-googles-own-installer-checks-it.
 
 `maity-runner check` warns when a managed tool shares a `single`-layout
 runner with opencode: an installed opencode still has no OS sandbox and
@@ -6343,9 +6345,85 @@ and the updater itself running unattended.
   own version before it is used; the answer is read tolerantly instead
   (the first word of the form 1.2.3, a leading `v` dropped).
 - Building agy's installer on its manifest's SHA-512 now: that would
-  decide the security question for the owner.
+  decide the security question for the owner (who later chose exactly
+  that, 9c6dd430-0ef5-416a-b294-b18b3233e146).
 - Always taking OpenCode's plain x64 build: it needs AVX2 and fails on
   older CPUs; the baseline build is the safe fallback.
+
+## agy is installed as Google's own installer checks it
+
+**Id:** 9c6dd430-0ef5-416a-b294-b18b3233e146
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** card tsk-p2hsxnhydz0w; the owner's decision req-d0y0e1cgkk90 ("A, like Google's installer"); the lead's direction (message seq 276731/276733): pin the manifest host and the payload's bucket path, caps as for OpenCode, the pclmul check, no signature recorded plainly; Google's installer `https://antigravity.google/cli/install.sh` and the live manifest for `linux_amd64` (1.5.24), both read 2026-12-04 from copies the coordinator fetched
+**Verification:** uncorroborated — the tests stand on fixtures built to the installer and the live manifest; no live download, tarball layout or downloaded agy binary was seen in this change
+**Revisit when:** Google signs agy releases or changes the installer's host, manifest fields or payload location; agy gains a switch for its own updater; a first live install shows a fact below other than described
+**See:** runner.md#opencode-2-is-installed-from-the-npm-registry-on-its-sha-512-integrity-agy-waits-for-a-decision — 34f47f6e-068d-4a45-b6fc-a59457c67763 — as of 2026-12-04
+
+The runner installs agy with the checks of Google's own installer and
+nothing weaker. The manifest is
+`https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/<platform>.json`,
+fetched only from that host (redirects too) and capped at 64 KiB;
+`<platform>` is the installer's name (`linux_amd64`, `linux_arm64`, `_musl`
+on a musl Linux, `darwin_<arch>`; the installer's Termux build is
+refused, as the runner runs on no Android). The manifest must give
+`version`, `url` and `sha512`, as the installer refuses one without `url`
+or `sha512`. The payload is taken only from `https://storage.googleapis.com`
+under `/antigravity-public/antigravity-cli/` (the lead's pin, from the live
+manifest's URL), and must match the SHA-512. Every redirect of the
+payload download must meet the whole payload rule (https, that host and
+path prefix, no port, user, escape or dot segment, and no space, control
+character, `?` or `#` anywhere in the raw string), not
+only the host: `storage.googleapis.com` serves every bucket, so a
+host-only rule would let a redirect leave Google's agy path (review
+A3225). Every transfer is capped at 512 MiB, the raw binary too; of a
+`.tar.gz` only the regular file `antigravity` is taken, at most 1 GiB,
+written as `agy`; any other payload is the binary itself. The installer's
+last step, `agy install` (shell setup), is not run: the runner keeps its
+tools in its own directory.
+
+Added beyond the installer, all stricter: a plain `X.Y.Z` version, each
+part at most 9 digits since it names a directory, that must be the one
+asked for (the manifest names only the newest, so an
+older one cannot be installed again, while the kept one still serves a
+rollback), a lowercase 128-digit SHA-512, a payload URL with no query,
+escape or dot segment, and the new binary's version answer before use.
+Musl is found by the installer's two loader paths or Python's libc probe,
+not by its `ldd /bin/ls`.
+
+**There is no signature.** The SHA-512 comes from the same vendor's
+servers as the binary, so it shows the download is the one the manifest
+names, not that the manifest is Google's beyond HTTPS. The owner accepted
+that check as Google's own installer makes it.
+
+**CPU.** agy failed on a host whose CPU lacks PCLMULQDQ. On a Linux x86-64
+the runner reads the `flags` of `/proc/cpuinfo` (a flag every CPU names):
+`check` reports such a CPU as an error, managed agy or not, and the
+runner refuses it before any fetch, the manifest included (the update
+check asks for the newest version first), its log naming the reason, since
+`tools.take` keeps only the reason code. Elsewhere, or where cpuinfo
+cannot be read, nothing is said and nothing refused.
+
+**agy updates itself** in the background during runs (its installer says
+so), and no switch for that is known, so unlike the other managed tools
+it runs with its updater on. That conflicts with the runner's rules for
+managed tools: only the runner changes the version, a version is used
+only after the runner checked it, and never under a running session.
+Where agy writes the new version is not known. If it replaces the binary
+it runs from, the version directory named for one version then holds
+another, unchecked by the runner, `maity-runner tools` and the hub keep
+showing the old version, and a rollback swaps to a directory whose binary
+may have moved on as well; the runner's own update still goes beside it
+into a new directory and switches atomically, so the runner's switch
+itself is not broken. `check` warns when a managed binary answers a
+version other than the one the runner installed. Whether to accept this,
+find or ask Google for a switch, or keep agy unmanaged is open and not
+decided here.
+
+Alternatives: unknown beyond what the earlier entry records (pinning the
+checksums in maity, accepting the vendor's check, refusing); the owner
+chose accepting the vendor's check.
 
 ## Placed sessions commit as the runner's `[git]` identity, set through the environment
 

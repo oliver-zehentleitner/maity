@@ -436,8 +436,8 @@ def test_codex_refuses_an_archive_that_reaches_outside(
 
 
 def test_the_installers_are_registered() -> None:
-    assert {"claude-code", "codex", "opencode"} <= set(tools.INSTALLERS)
-    assert "antigravity" not in tools.INSTALLERS  # its verification is still to be decided
+    assert {"claude-code", "codex", "opencode", "antigravity"} <= set(tools.INSTALLERS)
+    assert tools.INSTALLERS["antigravity"] is installers.Antigravity
 
 
 # --- OpenCode -----------------------------------------------------------------------------
@@ -515,10 +515,14 @@ class Downloads:
     def __init__(self, monkeypatch: pytest.MonkeyPatch, archives: dict[str, bytes]) -> None:
         self.archives = archives
         self.hosts: list[frozenset[str] | None] = []
+        self.checks: list[Any] = []
         monkeypatch.setattr(installers, "_open", self.open)
 
-    def open(self, url: str, hosts: frozenset[str] | None = None) -> io.BytesIO:
+    def open(
+        self, url: str, hosts: frozenset[str] | None = None, check: Any = None
+    ) -> io.BytesIO:  # fmt: skip
         self.hosts.append(hosts)
+        self.checks.append(check)
         if url not in self.archives:
             raise tools.InstallError("installer_failed", f"HTTP 404 {url}")
         return io.BytesIO(self.archives[url])
@@ -1222,7 +1226,7 @@ def test_a_download_cut_short_is_network(tmp_path: Path, monkeypatch: pytest.Mon
         def read(self, size: int | None = -1) -> bytes:
             raise http.client.IncompleteRead(b"", 10)
 
-    monkeypatch.setattr(installers, "_open", lambda url, hosts=None: CutShort(b""))
+    monkeypatch.setattr(installers, "_open", lambda url, hosts=None, check=None: CutShort(b""))
     into = tmp_path / "file"
     with pytest.raises(tools.InstallError) as caught:
         installers.download("https://vendor.example/x", into, "0" * 64)
@@ -1230,3 +1234,485 @@ def test_a_download_cut_short_is_network(tmp_path: Path, monkeypatch: pytest.Mon
     with pytest.raises(tools.InstallError) as caught:
         installers.fetch("https://vendor.example/x")
     assert caught.value.reason == "network"
+
+
+# --- Antigravity (agy) --------------------------------------------------------------------
+#
+# Built to the vendor's installer (https://antigravity.google/cli/install.sh) and the live
+# manifest for linux_amd64 of 2026-12-04 (1.5.24): `version`, `url`, `sha512`.
+
+AV = "1.5.24"
+AGY_MANIFEST = f"{installers.AGY_MANIFESTS}/linux_amd64.json"
+
+
+def agy_url(version: str = AV, name: str = "cli_linux_x64.tar.gz") -> str:
+    return (
+        f"https://storage.googleapis.com/antigravity-public/antigravity-cli/"
+        f"{version}-5270640559783936/linux-x64/{name}"
+    )
+
+
+def agy_binary(version: str) -> bytes:
+    return f"#!/bin/sh\necho {version}\n".encode()
+
+
+def agy_tarball(version: str = AV) -> bytes:
+    return oc_tarball({"antigravity": agy_binary(version), "LICENSE": b"license"})
+
+
+def agy_manifest(named: str, payload: bytes, at: str | None = None, **change: Any) -> bytes:
+    """The manifest as the live one is, naming version `named` and the payload at `at`
+    (default agy_url); `change` replaces a field, or with None leaves it out."""
+    data: dict[str, Any] = {
+        "version": named,
+        "url": at or agy_url(named),
+        "sha512": hashlib.sha512(payload).hexdigest(),
+    }
+    for key, value in change.items():
+        if value is None:
+            data.pop(key, None)
+        else:
+            data[key] = value
+    return json.dumps(data).encode()
+
+
+def agy_with(
+    monkeypatch: pytest.MonkeyPatch, payloads: dict[str, bytes], manifest: bytes
+) -> tuple[installers.Antigravity, Downloads]:  # fmt: skip
+    downloads = Downloads(monkeypatch, payloads)
+    return installers.Antigravity(serve({AGY_MANIFEST: manifest})), downloads
+
+
+def agy_plain(monkeypatch: pytest.MonkeyPatch, payload: bytes) -> installers.Antigravity:
+    return agy_with(monkeypatch, {agy_url(): payload}, agy_manifest(AV, payload))[0]
+
+
+@pytest.fixture
+def agy_host(monkeypatch: pytest.MonkeyPatch, linux_x64: None) -> None:
+    """A glibc Linux x86-64 whose CPU has PCLMULQDQ, no musl loader looked for on disk."""
+    monkeypatch.setattr(installers, "pclmul", lambda: True)
+    monkeypatch.setattr(installers, "_MUSL_LOADERS", ())
+
+
+@pytest.mark.parametrize(
+    "system, machine, libc, platform_name",
+    [
+        ("Linux", "x86_64", "glibc", "linux_amd64"),
+        ("Linux", "amd64", "glibc", "linux_amd64"),
+        ("Linux", "aarch64", "glibc", "linux_arm64"),
+        ("Linux", "arm64", "", "linux_arm64_musl"),
+        ("Linux", "x86_64", "", "linux_amd64_musl"),
+        ("Darwin", "arm64", "", "darwin_arm64"),
+        ("Darwin", "x86_64", "", "darwin_amd64"),
+    ],
+)
+def test_agy_takes_the_vendor_installers_platform_name(
+    monkeypatch: pytest.MonkeyPatch, system: str, machine: str, libc: str, platform_name: str
+) -> None:
+    monkeypatch.setattr(platform, "system", lambda: system)
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+    monkeypatch.setattr(platform, "libc_ver", lambda: (libc, "2.39" if libc else ""))
+    monkeypatch.setattr(installers, "_MUSL_LOADERS", ())
+    assert installers.Antigravity().platform() == platform_name
+
+
+def test_agy_finds_musl_by_the_loader_the_vendor_installer_looks_for(
+    tmp_path: Path, linux_x64: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    loader = tmp_path / "libc.musl-x86_64.so.1"
+    loader.write_bytes(b"")
+    monkeypatch.setattr(installers, "_MUSL_LOADERS", (str(loader),))
+    assert installers.Antigravity().platform() == "linux_amd64_musl"
+
+
+@pytest.mark.parametrize("system, machine", [("Windows", "AMD64"), ("FreeBSD", "amd64"),
+                                             ("Linux", "riscv64")])  # fmt: skip
+def test_agy_refuses_a_system_or_architecture_the_runner_does_not_run_it_on(
+    monkeypatch: pytest.MonkeyPatch, system: str, machine: str
+) -> None:
+    monkeypatch.setattr(platform, "system", lambda: system)
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+    with pytest.raises(tools.InstallError, match="unsupported"):
+        installers.Antigravity().platform()
+
+
+def test_agy_refuses_android(linux_x64: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The vendor's installer takes a Bionic build on Termux; the runner runs on no Android."""
+    monkeypatch.setattr(sys, "getandroidapilevel", lambda: 24, raising=False)
+    with pytest.raises(tools.InstallError, match="unsupported system"):
+        installers.Antigravity().platform()
+
+
+def test_agy_installs_the_member_of_the_tarball_whose_sha512_the_manifest_states(
+    into: Path, agy_host: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = agy_tarball()
+    agy, downloads = agy_with(monkeypatch, {agy_url(): payload}, agy_manifest(AV, payload))
+    assert agy.latest() == AV
+    found = agy.install(AV, into)
+    assert found == into / "bin" / "agy"
+    assert found.stat().st_mode & 0o777 == 0o755
+    assert agy.version_of(found) == AV
+    # Only the one member, as `agy`; the tarball does not stay.
+    assert sorted(str(p.relative_to(into)) for p in into.rglob("*")) == ["bin", "bin/agy"]
+    assert downloads.hosts == [frozenset({"storage.googleapis.com"})]
+    assert downloads.checks == [installers._agy_payload]  # every hop on the payload path
+
+
+def test_a_redirect_of_the_agy_payload_stays_on_its_bucket_path() -> None:
+    """storage.googleapis.com serves every bucket: a redirect is held to the whole payload
+    rule, not only to the host (review A3225)."""
+    handler = installers._Redirects(
+        frozenset({installers.AGY_PAYLOAD_HOST}), installers._agy_payload
+    )
+    within = agy_url("1.5.25")
+    assert follow(handler, within).full_url == within
+    base = "https://storage.googleapis.com"
+    for elsewhere in (
+        f"{base}/other-bucket/antigravity-cli/1.5.24/cli.tar.gz",
+        f"{base}/antigravity-public/other-tool/cli.tar.gz",
+        f"{base}/antigravity-public/antigravity-cli/../other/cli.tar.gz",
+        f"{base}/antigravity-public/antigravity-cli/x.tar.gz?alt=1",
+        f"{base}/antigravity-public/antigravity-cli/x.tar.gz?",
+        f"{base}/antigravity-public/antigravity-cli/x.tar.gz#",
+        f"{base}/antigravity-public/antigravity-cli/x\tz.tar.gz",
+        f"{base}/antigravity-public/antigravity-cli/x z.tar.gz",
+        f"{base}:8443/antigravity-public/antigravity-cli/x.tar.gz",
+        "https://evil.example/antigravity-public/antigravity-cli/x.tar.gz",
+        "http://storage.googleapis.com/antigravity-public/antigravity-cli/x.tar.gz",
+    ):
+        with pytest.raises(tools.InstallError, match="redirect refused"):
+            follow(handler, elsewhere)
+    # Without a check the other installers keep the host rule alone.
+    assert follow(
+        installers._Redirects(frozenset({installers.AGY_PAYLOAD_HOST})),
+        f"{base}/other-bucket/x",
+    ).full_url.endswith("/other-bucket/x")
+
+
+def test_download_applies_its_check_before_any_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        urllib.request, "build_opener", lambda *h: pytest.fail("opened a connection")
+    )
+    into = tmp_path / "file"
+    with pytest.raises(tools.InstallError, match="not on its bucket"):
+        installers.download(
+            "https://storage.googleapis.com/other-bucket/x", into, "0" * 128,
+            algorithm="sha512", check=installers._agy_payload,
+        )  # fmt: skip
+    assert not into.exists()
+
+
+@pytest.mark.parametrize("raw", [False, True])
+def test_agy_caps_every_download_at_the_download_cap(
+    tmp_path: Path, agy_host: None, monkeypatch: pytest.MonkeyPatch, raw: bool
+) -> None:
+    """A tarball and a payload that is the binary itself alike: at the cap taken, one byte
+    over refused."""
+    payload = agy_binary(AV) if raw else agy_tarball()
+    url = agy_url(name="agy") if raw else agy_url()
+    for cap, taken in ((len(payload), True), (len(payload) - 1, False)):
+        monkeypatch.setattr(installers, "_AGY_DOWNLOAD_LIMIT", cap)
+        into = tmp_path / f"{raw}-{cap}"
+        into.mkdir()
+        agy, _ = agy_with(monkeypatch, {url: payload}, agy_manifest(AV, payload, url))
+        if taken:
+            assert agy.install(AV, into).is_file()
+        else:
+            with pytest.raises(tools.InstallError, match="larger than stated"):
+                agy.install(AV, into)
+            assert list(into.rglob("*agy*")) == []
+
+
+def test_agy_caps_the_binary_taken_from_a_tarball(
+    tmp_path: Path, agy_host: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    binary = agy_binary(AV)
+    alone = oc_tarball({"antigravity": binary})  # the members' declared sizes count too
+    for cap, taken in ((len(binary), True), (len(binary) - 1, False)):
+        monkeypatch.setattr(installers, "_AGY_BINARY_LIMIT", cap)
+        into = tmp_path / str(cap)
+        into.mkdir()
+        if taken:
+            assert agy_plain(monkeypatch, alone).install(AV, into).is_file()
+        else:
+            with pytest.raises(tools.InstallError, match="larger than"):
+                agy_plain(monkeypatch, alone).install(AV, into)
+            assert not (into / "bin" / "agy").exists()
+
+
+def test_agy_takes_a_payload_that_is_no_tarball_as_the_binary_itself(
+    into: Path, agy_host: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = agy_binary(AV)
+    url = agy_url(name="agy")
+    agy, _ = agy_with(monkeypatch, {url: payload}, agy_manifest(AV, payload, url))
+    found = agy.install(AV, into)
+    assert found.read_bytes() == payload and found.stat().st_mode & 0o777 == 0o755
+
+
+def test_agy_reads_the_manifest_only_from_its_host_and_small(
+    monkeypatch: pytest.MonkeyPatch, agy_host: None
+) -> None:
+    asked: list[tuple[str, int, frozenset[str] | None]] = []
+
+    def fetch(url: str, limit: int = 0, hosts: frozenset[str] | None = None) -> bytes:
+        asked.append((url, limit, hosts))
+        return agy_manifest(AV, b"x")
+
+    monkeypatch.setattr(installers, "fetch", fetch)
+    assert installers.Antigravity().latest() == AV
+    assert asked == [(
+        "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/"
+        "linux_amd64.json", 64 << 10,
+        frozenset({"antigravity-cli-auto-updater-974169037036.us-central1.run.app"}),
+    )]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"url": None},
+        {"sha512": None},
+        {"sha512": ""},
+        {"sha512": "A" * 128},  # sha512sum prints lowercase, as the installer compares
+        {"sha512": "0" * 127},
+        {"sha512": 7},
+        {"version": None},
+        {"version": "1.5.24-beta"},
+        {"version": "1.5"},
+        {"version": "1.5.２4"},
+        {"url": "http://storage.googleapis.com/antigravity-public/antigravity-cli/x.tar.gz"},
+        {"url": "https://storage.googleapis.com/other-bucket/antigravity-cli/x.tar.gz"},
+        {"url": "https://storage.googleapis.com/antigravity-public/antigravity-cli2/x.tar.gz"},
+        {"url": "https://evil.example/antigravity-public/antigravity-cli/x.tar.gz"},
+        {"url": "https://storage.googleapis.com:8443/antigravity-public/antigravity-cli/x"},
+        {"url": "https://u:p@storage.googleapis.com/antigravity-public/antigravity-cli/x"},
+        {"url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/../x"},
+        {"url": "https://storage.googleapis.com/antigravity-public/antigravity-cli//x"},
+        {"url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/%2e%2e/x"},
+        {"url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/x?a=b"},
+        {"url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/x#y"},
+        {"url": ["https://storage.googleapis.com/antigravity-public/antigravity-cli/x"]},
+        # The raw string: an empty query or fragment, whitespace and control characters,
+        # which urlsplit drops or keeps silently.
+        {"url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/x?"},
+        {"url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/x#"},
+        {"url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/x y"},
+        {"url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/x\ty"},
+        {"url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/x\n"},
+        {"url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/x\r"},
+        {"url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/x\x00"},
+        {"url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/x\x7f"},
+        {"url": " https://storage.googleapis.com/antigravity-public/antigravity-cli/x"},
+        {"url": "https://storage.goo\tgleapis.com/antigravity-public/antigravity-cli/x"},
+    ],
+)
+def test_agy_refuses_a_manifest_it_cannot_check(
+    into: Path, agy_host: None, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any]
+) -> None:
+    payload = agy_tarball()
+    manifest = agy_manifest(AV, payload, **change)
+    agy, downloads = agy_with(monkeypatch, {agy_url(): payload}, manifest)
+    with pytest.raises(tools.InstallError) as refused:
+        agy.install(AV, into)
+    assert refused.value.reason == "installer_failed"
+    assert downloads.hosts == [] and list(into.iterdir()) == []
+
+
+@pytest.mark.parametrize("answer", [b"not json", b"[]", b'"1.5.24"'])
+def test_agy_refuses_a_manifest_that_is_no_object(
+    agy_host: None, answer: bytes
+) -> None:  # fmt: skip
+    with pytest.raises(tools.InstallError):
+        installers.Antigravity(serve({AGY_MANIFEST: answer})).latest()
+
+
+def test_a_manifest_nested_past_the_recursion_limit_is_a_failed_install(
+    agy_host: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Where json raises RecursionError on deep nesting (Python before 3.14 at this depth),
+    the read ends as installer_failed, never an error that escapes. The loader is made to
+    raise it here, so the path is tested on every Python version."""
+
+    def too_deep(*args: Any, **kwargs: Any) -> Any:
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(json, "loads", too_deep)
+    with pytest.raises(tools.InstallError, match="nested too deep") as refused:
+        installers.Antigravity(serve({AGY_MANIFEST: b"[]"})).latest()
+    assert refused.value.reason == "installer_failed"
+
+
+def test_a_deeply_nested_manifest_is_refused_cleanly(agy_host: None) -> None:
+    """The real input, within the manifest's cap: refused as installer_failed whether json
+    raises RecursionError or parses it (nested lists are no object)."""
+    deep = b"[" * 30000 + b"]" * 30000
+    assert len(deep) <= installers._AGY_MANIFEST_LIMIT
+    with pytest.raises(tools.InstallError) as refused:
+        installers.Antigravity(serve({AGY_MANIFEST: deep})).latest()
+    assert refused.value.reason == "installer_failed"
+
+
+def test_agy_refuses_a_version_the_manifest_does_not_name(
+    into: Path, agy_host: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The manifest names only the newest: an older version cannot be installed again."""
+    with pytest.raises(tools.InstallError, match="names 1.5.24"):
+        agy_plain(monkeypatch, agy_tarball()).install("1.5.23", into)
+    assert list(into.iterdir()) == []
+
+
+def test_agy_refuses_a_payload_whose_sha512_does_not_match(
+    into: Path, agy_host: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stated = agy_tarball()
+    swapped = oc_tarball({"antigravity": agy_binary(AV) + b"# not the vendor's\n"})
+    agy, _ = agy_with(monkeypatch, {agy_url(): swapped}, agy_manifest(AV, stated))
+    with pytest.raises(tools.InstallError, match="checksum does not match"):
+        agy.install(AV, into)
+    assert list(into.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "members, kinds",
+    [
+        ({"bin/antigravity": b"x"}, None),  # not where the installer takes it
+        ({"./antigravity": b"x"}, None),
+        ({"antigravity": b"/bin/sh"}, {"antigravity": tarfile.SYMTYPE}),
+        ({"antigravity": b"LICENSE", "LICENSE": b"x"}, {"antigravity": tarfile.LNKTYPE}),
+        ({"antigravity": b""}, {"antigravity": tarfile.DIRTYPE}),
+    ],
+)
+def test_agy_takes_only_a_regular_member_antigravity(
+    tmp_path: Path, agy_host: None, monkeypatch: pytest.MonkeyPatch,
+    members: dict[str, bytes], kinds: dict[str, bytes] | None,
+) -> None:  # fmt: skip
+    payload = oc_tarball(members, kinds)
+    with pytest.raises(tools.InstallError) as refused:
+        agy_plain(monkeypatch, payload).install(AV, tmp_path)
+    assert refused.value.reason == "installer_failed"
+    assert not (tmp_path / "bin" / "agy").exists()
+
+
+def test_agy_refuses_the_member_named_twice(
+    tmp_path: Path, agy_host: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as bundle:
+        for data in (agy_binary(AV), b"second"):
+            info = tarfile.TarInfo("antigravity")
+            info.size = len(data)
+            bundle.addfile(info, io.BytesIO(data))
+    with pytest.raises(tools.InstallError, match="named twice"):
+        agy_plain(monkeypatch, out.getvalue()).install(AV, tmp_path)
+    assert not (tmp_path / "bin" / "agy").exists()
+
+
+def test_agy_is_refused_before_any_fetch_on_a_cpu_without_pclmul(
+    into: Path, linux_x64: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(installers, "pclmul", lambda: False)
+    agy = installers.Antigravity(lambda url: pytest.fail(f"fetched {url}"))
+    for call in (agy.latest, lambda: agy.install(AV, into)):
+        with pytest.raises(tools.InstallError, match="PCLMULQDQ") as refused:
+            call()
+        assert refused.value.reason == "installer_failed"
+    assert installers.agy_cpu_refusal() == installers.AGY_CPU
+
+
+def test_tools_take_refuses_agy_on_such_a_cpu_without_a_fetch(
+    tmp_path: Path, linux_x64: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The runner's own path (keeper → tools.take → latest): no manifest is asked for, and
+    the attempt ends as a failed install, not as a network error."""
+    monkeypatch.setattr(installers, "pclmul", lambda: False)
+    fetched: list[str] = []
+
+    def get(url: str) -> bytes:
+        fetched.append(url)
+        return agy_manifest(AV, b"x")
+
+    state = tools.take(tmp_path / "tools", "antigravity", installers.Antigravity(get), "t")
+    assert (state.state, state.reason, state.version) == ("failed", "installer_failed", None)
+    assert fetched == []
+
+
+@pytest.mark.parametrize(
+    "version, plain",
+    [("123456789.123456789.123456789", True), ("1234567890.0.0", False),
+     ("1.1234567890.0", False), ("1.5." + "9" * 200, False)],
+)  # fmt: skip
+def test_agy_bounds_the_version_it_takes(
+    agy_host: None, version: str, plain: bool
+) -> None:  # fmt: skip
+    """The version names a directory: each part at most 9 digits."""
+    agy = installers.Antigravity(serve({AGY_MANIFEST: agy_manifest(version, b"x")}))
+    if plain:
+        assert agy.latest() == version
+    else:
+        with pytest.raises(tools.InstallError, match="manifest version"):
+            agy.latest()
+
+
+def test_pclmul_is_read_from_the_flags_every_cpu_names(
+    linux_x64: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    info = {"text": "processor\t: 0\nflags\t\t: fpu sse2 pclmulqdq avx\n"}
+
+    def read_text(self: Path, *args: Any, **kwargs: Any) -> str:
+        if str(self) != "/proc/cpuinfo":
+            raise OSError("not here")
+        return info["text"]
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert installers.pclmul() is True and installers.agy_cpu_refusal() is None
+    info["text"] = "flags\t\t: fpu sse2 avx\n"
+    assert installers.pclmul() is False
+    info["text"] = "flags\t: pclmulqdq\nflags\t: fpu\n"  # one CPU without it is enough
+    assert installers.pclmul() is False
+    info["text"] = ""  # nothing to tell: unknown, never a refusal
+    assert installers.pclmul() is None and installers.agy_cpu_refusal() is None
+
+
+@pytest.mark.parametrize("system, machine", [("Linux", "aarch64"), ("Darwin", "x86_64")])
+def test_pclmul_reads_nothing_off_linux_x86_64(
+    monkeypatch: pytest.MonkeyPatch, system: str, machine: str
+) -> None:
+    monkeypatch.setattr(platform, "system", lambda: system)
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+    monkeypatch.setattr(Path, "read_text", lambda *a, **k: pytest.fail("read a file"))
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("ran a command"))
+    assert installers.pclmul() is None
+
+
+def test_agy_updates_beside_the_version_in_use_and_rolls_back(
+    tmp_path: Path, agy_host: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The whole §15.16 round with the real installer and fake vendor answers."""
+    first, second = agy_tarball("1.5.24"), agy_tarball("1.5.25")
+    payloads = {agy_url("1.5.24"): first, agy_url("1.5.25"): second}
+    tools_dir = tmp_path / "tools"
+    agy, _ = agy_with(monkeypatch, payloads, agy_manifest("1.5.24", first))
+    state = tools.take(tools_dir, "antigravity", agy, "t1")
+    assert (state.version, state.state) == ("1.5.24", "current")
+    older = tools.binary(tools_dir, "antigravity")
+    assert older == tools.version_dir(tools_dir, "antigravity", "1.5.24") / "bin" / "agy"
+    agy, _ = agy_with(monkeypatch, payloads, agy_manifest("1.5.25", second))
+    state = tools.take(tools_dir, "antigravity", agy, "t2")
+    assert (state.version, state.previous_version) == ("1.5.25", "1.5.24")
+    assert older.is_file()
+    back = tools.rollback(tools_dir, "antigravity")
+    assert (back.version, back.previous_version, back.state) == ("1.5.24", "1.5.25", "rolled_back")
+    assert tools.binary(tools_dir, "antigravity") == older
+
+
+def test_an_agy_that_answers_another_version_is_not_taken(
+    tmp_path: Path, agy_host: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    payload = oc_tarball({"antigravity": agy_binary("1.5.23")})
+    agy, _ = agy_with(monkeypatch, {agy_url(): payload}, agy_manifest(AV, payload))
+    state = tools.take(tmp_path / "tools", "antigravity", agy, "t")
+    assert (state.version, state.state, state.reason) == (None, "failed", "version_failed")
