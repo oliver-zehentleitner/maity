@@ -1531,15 +1531,27 @@ def test_agy_refuses_a_manifest_that_is_no_object(
 
 
 def test_a_manifest_nested_past_the_recursion_limit_is_a_failed_install(
-    agy_host: None,
+    agy_host: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """json raises RecursionError, not ValueError, on deep nesting: within the manifest's cap
-    it still ends as installer_failed, never an error that escapes."""
+    """Where json raises RecursionError on deep nesting (Python before 3.14 at this depth),
+    the read ends as installer_failed, never an error that escapes. The loader is made to
+    raise it here, so the path is tested on every Python version."""
+
+    def too_deep(*args: Any, **kwargs: Any) -> Any:
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(installers.json, "loads", too_deep)
+    with pytest.raises(tools.InstallError, match="nested too deep") as refused:
+        installers.Antigravity(serve({AGY_MANIFEST: b"[]"})).latest()
+    assert refused.value.reason == "installer_failed"
+
+
+def test_a_deeply_nested_manifest_is_refused_cleanly(agy_host: None) -> None:
+    """The real input, within the manifest's cap: refused as installer_failed whether json
+    raises RecursionError or parses it (nested lists are no object)."""
     deep = b"[" * 30000 + b"]" * 30000
     assert len(deep) <= installers._AGY_MANIFEST_LIMIT
-    with pytest.raises(RecursionError):
-        json.loads(deep)  # the premise: this nesting does trip the limit
-    with pytest.raises(tools.InstallError, match="nested too deep") as refused:
+    with pytest.raises(tools.InstallError) as refused:
         installers.Antigravity(serve({AGY_MANIFEST: deep})).latest()
     assert refused.value.reason == "installer_failed"
 
