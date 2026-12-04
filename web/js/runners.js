@@ -46,6 +46,8 @@ window.Maity = window.Maity || {};
     check: "cd / && sudo -u maity-runner -H maity-runner check --config /etc/maity-runner/runner.toml",
     versions: "sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions",
     login: "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/claude-code/versions/<version>/bin/claude'",
+    codexVersions: "sudo ls /var/lib/maity-runner/.local/share/maity-runner/tools/codex/versions",
+    codexLogin: "sudo -u maity-runner -H sh -c 'cd && exec /var/lib/maity-runner/.local/share/maity-runner/tools/codex/versions/<version>/codex/bin/codex login'",
     forge: "cd / && sudo -u maity-runner -H gh auth login",
     forgeGit: "cd / && sudo -u maity-runner -H gh auth setup-git",
     // A re-pair: the runner's credential moved aside, since `pair` refuses while one is there.
@@ -252,26 +254,74 @@ window.Maity = window.Maity || {};
       .map(([key]) => { const [name, email] = JSON.parse(key); return { name, email }; });
   }
 
-  // choice: { harnesses: [ids], models: {id: [models]}, git: {name, email} | null }; without
-  // one, Claude Code alone and [git] as a comment.
+  // What a paired runner reports that its file says (GET /runners capabilities, §15.3), for a
+  // proposal on its card: a merge, which keeps these restrictions. null fields are unknown
+  // (no report yet), and the proposal then leaves those keys to the person's file.
+  const MODE_NAMES = ["interactive", "supervised"];
+  const strings = (v, ok) => (Array.isArray(v) ? [...new Set(v.filter((s) => typeof s === "string" && ok(s)))] : []);
+  function existingOf(caps) {
+    if (!caps) return { projects: null, repositories: null, maxAgents: null, approval: null, harnesses: {}, tools: {} };
+    const harnesses = {};
+    (Array.isArray(caps.harnesses) ? caps.harnesses : []).forEach((t) => {
+      if (!t || !HARNESS_CHOICES.includes(t.id)) return;
+      harnesses[t.id] = { modes: strings(t.modes, (m) => MODE_NAMES.includes(m)), default_mode: t.default_mode,
+        // config.py EFFORT_HARNESSES and EFFORTS_MAX: an effort elsewhere, or a 17th, is refused.
+        efforts: ["codex", "antigravity"].includes(t.id) ? strings(t.efforts, (e) => /^[a-z]{1,16}$/.test(e)).slice(0, 16) : [] };
+    });
+    const tools = {};
+    (Array.isArray(caps.tools) ? caps.tools : []).forEach((t) => {
+      if (t && INSTALLERS.includes(t.id)) tools[t.id] = { install: t.install === true, update: t.update === "daily" ? "daily" : "never" };
+    });
+    return {
+      projects: strings(caps.projects, Boolean),
+      repositories: strings(caps.repositories, Boolean),
+      maxAgents: Number.isInteger(caps.max_agents) && caps.max_agents >= 1 ? caps.max_agents : null,
+      approval: caps.require_local_approval === true,
+      harnesses, tools,
+    };
+  }
+  // A repository the runner's `repositories` allows: named, or under an owner-wide `host/owner/*`.
+  const allowedBy = (list, repo) => list.some((e) => e === repo || (e.endsWith("/*") && repo.startsWith(e.slice(0, -1))));
+
+  // choice: { harnesses: [ids], models: {id: [models]}, git: {name, email} | null,
+  // existing: existingOf(...) }; without one, Claude Code alone and [git] as a comment.
+  // With `existing` (a paired runner's card) the text is settings to merge into the runner's
+  // file, not the file (web/context/runners.md): the page cannot see the rest of it, such as
+  // [backend] and its layout, so it names neither [hub] nor [backend], and it keeps what the
+  // runner reports it restricts: require_local_approval, max_agents, the projects and
+  // repositories it allows, each tool's modes and efforts and whether the runner installs it.
   function starterConfig(hubUrl, projects, way, choice) {
     const service = way === "service";
     const c = choice || {};
-    const picked = HARNESS_CHOICES.filter((id) => (c.harnesses || []).includes(id));
+    const kept = c.existing || null;
+    const picked = HARNESS_CHOICES.filter((id) => (Array.isArray(c.harnesses) ? c.harnesses : []).includes(id));
     const tools = picked.length ? picked : ["claude-code"]; // `harness: required`
     const urls = projects.map((p) => p.repository && p.repository.url).filter(Boolean);
     const repos = [...new Set(urls.map(repositoryOf).filter(Boolean))];
     const git = gitIdentityOk(c.git) ? c.git : null;
     const modelsOf = (id) => {
-      const given = ((c.models || {})[id] || []).filter((m) => typeof m === "string" && m);
+      const raw = (c.models || {})[id];
+      const given = (Array.isArray(raw) ? raw : []).filter((m) => typeof m === "string" && m);
       return given.length ? [...new Set(given)] : (DEFAULT_MODELS[id] || []);
+    };
+    const offer = (id) => (kept && kept.harnesses[id]) || null;
+    const modesOf = (id) => (offer(id) && offer(id).modes.length ? offer(id).modes : MODE_NAMES);
+    // Where the runner installs a tool: on the service way at pairing; on a card as it reports.
+    const installs = (id) => {
+      if (!INSTALLERS.includes(id)) return [];
+      if (!kept) return service ? ["install = true", "update = \"daily\""] : [];
+      const t = kept.tools[id];
+      return t ? [...(t.install ? ["install = true"] : []), ...(t.update === "daily" ? ["update = \"daily\""] : [])] : [];
     };
     const harness = (id) => [
       "[harness." + id + "]",
-      ...(service && INSTALLERS.includes(id) ? ["install = true", "update = \"daily\""] : []),
-      ...(id === "antigravity" ? ["# agy has no installer in the runner: install it for the agents' user first (docs/runners.md, Antigravity)"] : []),
-      "modes = [\"interactive\", \"supervised\"]",
+      ...installs(id),
+      ...(id === "antigravity" && !offer(id) ? ["# agy has no installer in the runner: install it for the agents' user first (docs/runners.md, Antigravity)"] : []),
+      "modes = [" + modesOf(id).map(q).join(", ") + "]",
+      ...(offer(id) && modesOf(id).includes(offer(id).default_mode) && offer(id).default_mode !== modesOf(id)[0]
+        ? ["default_mode = " + q(offer(id).default_mode)] : []),
       ...(modelsOf(id).length ? ["models = [" + modelsOf(id).map(q).join(", ") + "]"] : []),
+      ...(offer(id) && offer(id).efforts.length ? ["efforts = [" + offer(id).efforts.map(q).join(", ") + "]"] : []),
       "",
     ];
     // A grant opens pull requests (through maity gh, which needs gh logged in as the agents'
@@ -281,6 +331,36 @@ window.Maity = window.Maity || {};
       "pull_requests = true",
       "# allow = [\"make *\"]   # the project's checks agents may run, each ending in \" *\"\n",
     ];
+    const gitLines = git ? ["[git]", "name = " + q(git.name), "email = " + q(git.email)]
+      : ["# Who the agents commit as; without [git] they commit as \"Maity agent <maity-agent@invalid>\".\n# [git]\n# name = \"Your agents\"\n# email = \"agents@example.org\""];
+    if (kept) {
+      // The runner's own lists stay as it reports them; what the hub attaches it to beyond them
+      // is named in a comment, for the person to add.
+      const names = projects.map((p) => p.full_name);
+      const allowedProjects = kept.projects || names;
+      const moreProjects = kept.projects ? names.filter((n) => !kept.projects.includes(n)) : [];
+      const allowedRepos = kept.repositories || repos;
+      const moreRepos = kept.repositories ? repos.filter((r) => !allowedBy(kept.repositories, r)) : [];
+      return [
+        "# Maity runner: settings to merge into " + (service ? SERVICE.config : CONFIG_PATH)
+          + "\n# Proposed by the dashboard from what it shows and what the runner reports; it holds no secret."
+          + "\n# Change or add only the keys below and keep every other one: [hub], [backend], [backend.local] and the rest of your file stay as they are.",
+        "",
+        "[limits]",
+        "projects = [" + allowedProjects.map(q).join(", ") + "]",
+        ...(moreProjects.length ? ["# the hub attaches it to these too, which this file does not allow yet: " + moreProjects.map(q).join(", ")] : []),
+        "repositories = [" + allowedRepos.map(q).join(", ") + "]",
+        ...(moreRepos.length ? ["# these projects' repositories, which this file does not allow yet: " + moreRepos.map(q).join(", ")] : []),
+        kept.maxAgents ? "max_agents = " + kept.maxAgents : "# max_agents: keep yours",
+        ...(kept.approval === true ? ["require_local_approval = true"]
+          : kept.approval === null ? ["# require_local_approval: keep yours"] : []),
+        "",
+        ...gitLines,
+        "",
+        ...tools.flatMap(harness),
+        ...repos.filter((r) => allowedBy(allowedRepos, r)).flatMap(grant),
+      ].join("\n");
+    }
     return [
       "# Maity runner: " + (service ? SERVICE.config : CONFIG_PATH),
       "# Proposed by the dashboard; it holds no secret. Pairing writes the credential, and the tools' and the forge's logins stay with the agents' user.",
@@ -301,8 +381,7 @@ window.Maity = window.Maity || {};
       "[backend.local]",
       ...(service ? ["layout = \"single\"", "workspaces = " + q(SERVICE.workspaces)] : ["layout = \"single\"   # agents run as your user, together"]),
       "",
-      ...(git ? ["[git]", "name = " + q(git.name), "email = " + q(git.email)]
-        : ["# Who the agents commit as; without [git] they commit as \"Maity agent <maity-agent@invalid>\".\n# [git]\n# name = \"Your agents\"\n# email = \"agents@example.org\""]),
+      ...gitLines,
       "",
       ...tools.flatMap(harness),
       ...repos.flatMap(grant),
@@ -352,14 +431,17 @@ window.Maity = window.Maity || {};
   // The proposal with what the person picks: the tools (one at least, the runner needs a
   // harness) and which of their agents' git identities [git] names. Text only, copied by
   // hand: the hub neither stores nor sends a runner's configuration.
-  // proposal: { build(way, choice), identities, models, state: {way: {harnesses, git}} }.
+  // proposal: { build(way, choice), identities, models, existing, state: {way: {harnesses, git}},
+  // watchers: [f(way)] told when a way's tools change }.
+  // With `existing` (a paired runner's card) the text is settings to merge, so there is no
+  // command that writes the file: it would replace settings the page cannot see.
   function proposalControls(proposal, way, prefix) {
     // Kept per way; a way shown for the first time starts from what was picked in the other.
     const other = Object.values(proposal.state)[0];
     const state = proposal.state[way] = proposal.state[way]
       || (other ? { harnesses: other.harnesses.slice(), git: other.git }
         : { harnesses: proposal.harnesses ? proposal.harnesses.slice() : ["claude-code"], git: proposal.identities.length ? 0 : -1 });
-    const current = () => proposal.build(way, { harnesses: state.harnesses, models: proposal.models,
+    const current = () => proposal.build(way, { harnesses: state.harnesses, models: proposal.models, existing: proposal.existing,
       git: state.git >= 0 ? proposal.identities[state.git] : null });
     const pre = h("pre", { class: "runner-config", tabindex: "0", "aria-label": M.t("runners.pair.config_label") }, current());
     const draw = () => { pre.textContent = current(); };
@@ -368,6 +450,7 @@ window.Maity = window.Maity || {};
         if (!boxes.some((b) => b.checked)) box.checked = true;
         state.harnesses = HARNESS_CHOICES.filter((t, i) => boxes[i].checked);
         draw();
+        (proposal.watchers || []).forEach((f) => f(way));
       } });
       box.checked = state.harnesses.includes(id);
       return box;
@@ -385,29 +468,41 @@ window.Maity = window.Maity || {};
     } else {
       git = h("p", { class: "hint proposal-git-none" }, M.t("runners.proposal.git_none"));
     }
-    return [tools, git, pre, copyButton(() => current(), M.t("runners.pair.copy_config")), " ",
-      copyButton(() => writeCommand(current(), way), M.t("runners.pair.copy_command"))];
+    return [tools, git, pre, copyButton(() => current(), M.t("runners.pair.copy_config")),
+      ...(proposal.existing ? [] : [" ", copyButton(() => writeCommand(current(), way), M.t("runners.pair.copy_command"))])];
   }
 
-  const configStep = (text, proposal, way) => [text, ...proposalControls(proposal, way, "pair-" + way)];
+  // A way's proposal is drawn when the way is first shown (`ol.showProposal`), so it starts
+  // from what was picked in the way shown before, as on a runner's card.
+  function configStep(text, proposal, way) {
+    const slot = h("div", { class: "proposal-slot" });
+    let drawn = false;
+    const show = () => { if (!drawn) { drawn = true; append(slot, ...proposalControls(proposal, way, "pair-" + way)); } };
+    return { nodes: [text, slot], show };
+  }
+  const noProposal = () => {};
 
   // In a terminal: pair, configure, check and serve as the person's own user (Linux and macOS).
   function terminalSteps(enrollment, config) {
-    return h("ol", { class: "pair-way-terminal" },
+    const step = config ? configStep(M.t("runners.pair.save", { path: CONFIG_PATH }), config, "terminal") : null;
+    const ol = h("ol", { class: "pair-way-terminal" },
       h("li", null, M.t("runners.pair.install"), pasteLine(CLI_INSTALL),
         h("p", { class: "hint" }, M.t("runners.pair.install_hint"))),
-      config ? h("li", null, configStep(M.t("runners.pair.save", { path: CONFIG_PATH }), config, "terminal"))
+      step ? h("li", null, step.nodes)
         : h("li", null, M.t("runners.pair.keep_config"), " ", M.t("runners.pair.aside"), pasteLine(TERMINAL_ASIDE)),
       h("li", { class: "pair-line-step" }, M.t("runners.pair.line", { time: formatTime(enrollment.expires_at) }), pasteLine(pairLine(enrollment))),
       h("li", null, M.tn("runners.pair.check", { command: h("code", null, "maity-runner check") })),
       h("li", null, M.tn("runners.pair.start", { command: h("code", null, "maity-runner serve") })));
+    ol.showProposal = step ? step.show : noProposal;
+    return ol;
   }
 
   // As a service (Linux, systemd): `maity-runner install` makes the user, the files and the
   // unit and pairs; the steps around it are what install cannot do (docs/runners.md).
   function serviceSteps(enrollment, config) {
     const line = installLine(enrollment);
-    return h("ol", { class: "pair-way-service" },
+    const step = configStep(M.t("runners.pair.service.save", { path: SERVICE.config }), config, "service");
+    const ol = h("ol", { class: "pair-way-service" },
       h("li", null, M.t("runners.pair.service.packages"), pasteLine(SERVICE.packages),
         h("p", { class: "hint" }, M.t("runners.pair.service.packages_hint")),
         h("p", null, M.t("runners.pair.service.checks")), pasteLine(SERVICE.checks),
@@ -417,17 +512,42 @@ window.Maity = window.Maity || {};
       h("li", null,
         h("div", { class: "pair-line-step" }, M.t("runners.pair.service.install", { time: formatTime(enrollment.expires_at) }), pasteLine(line)),
         h("p", { class: "hint" }, M.t("runners.pair.service.install_hint", { home: SERVICE.home, path: SERVICE.config }))),
-      h("li", null, configStep(M.t("runners.pair.service.save", { path: SERVICE.config }), config, "service"),
+      h("li", null, step.nodes,
         h("p", { class: "hint" }, M.t("runners.pair.service.save_hint"))),
       h("li", null, M.t("runners.pair.service.start"), pasteLine(SERVICE.start)),
-      ...afterStart());
+      ...afterStart(config));
+    ol.showProposal = step.show;
+    return ol;
   }
 
-  // The tool's and the forge's login, then the check: with install = true the runner installs
-  // Claude Code after its start, and check runs Claude Code headless, which needs the login.
-  const afterStart = () => [
-    h("li", null, M.t("runners.pair.service.login"), pasteLine(SERVICE.versions), pasteLine(SERVICE.login),
-      h("p", { class: "hint" }, M.t("runners.pair.service.login_hint", { home: SERVICE.home }))),
+  // How each tool the service way proposes is logged in as maity-runner (docs/runners.md step
+  // 6): the version the runner installed, then the binary started from maity-runner's home.
+  // agy, which the runner does not install, has no command the page knows: words only.
+  const LOGINS = {
+    "claude-code": { lines: [SERVICE.versions, SERVICE.login], hint: () => M.t("runners.pair.service.login_hint", { home: SERVICE.home }) },
+    codex: { lines: [SERVICE.codexVersions, SERVICE.codexLogin], hint: () => M.t("runners.pair.service.login_codex", { home: SERVICE.home }) },
+    antigravity: { lines: [], hint: () => M.t("runners.pair.service.login_agy") },
+  };
+  // The login step for the tools picked on the service way, drawn again when they change.
+  function loginStep(proposal) {
+    const li = h("li", { class: "pair-login" });
+    const draw = () => {
+      const state = proposal.state.service;
+      const ids = HARNESS_CHOICES.filter((id) => (state ? state.harnesses : proposal.harnesses || ["claude-code"]).includes(id));
+      clear(li);
+      append(li, M.t("runners.pair.service.login"), ...ids.map((id) => h("div", { class: "pair-login-tool", "data-tool": id },
+        h("p", null, h("strong", null, toolName(id))), ...LOGINS[id].lines.map(pasteLine),
+        h("p", { class: "hint" }, LOGINS[id].hint()))));
+    };
+    draw();
+    proposal.watchers.push((way) => { if (way === "service") draw(); });
+    return li;
+  }
+
+  // The tools' and the forge's login, then the check: with install = true the runner installs
+  // the tools after its start, and check runs them headless, which needs the login.
+  const afterStart = (proposal) => [
+    loginStep(proposal),
     h("li", null, M.t("runners.pair.service.forge"), pasteLine(SERVICE.forge), pasteLine(SERVICE.forgeGit),
       h("p", { class: "hint" }, M.t("runners.pair.service.forge_hint"))),
     h("li", null, M.t("runners.pair.service.check"), pasteLine(SERVICE.check)),
@@ -436,11 +556,13 @@ window.Maity = window.Maity || {};
   // A service's re-pair: the service stopped, its credential moved aside, paired again as
   // maity-runner with install's configuration (so into install's state directory), started.
   function serviceRepairSteps(enrollment) {
-    return h("ol", { class: "pair-way-service" },
+    const ol = h("ol", { class: "pair-way-service" },
       h("li", null, M.t("runners.pair.service.repair_stop"), pasteLine(SERVICE.stop), pasteLine(SERVICE.aside)),
       h("li", { class: "pair-line-step" }, M.t("runners.pair.service.repair_line", { time: formatTime(enrollment.expires_at) }), pasteLine(servicePairLine(enrollment))),
       h("li", null, M.t("runners.pair.service.start"), pasteLine(SERVICE.start)),
       h("li", null, M.t("runners.pair.service.check"), pasteLine(SERVICE.check)));
+    ol.showProposal = noProposal;
+    return ol;
   }
 
   // The panel that makes a pairing end in a runner that starts. The person chooses the way,
@@ -450,12 +572,17 @@ window.Maity = window.Maity || {};
   function pairSteps(enrollment, proposal, onHide) {
     const terminal = terminalSteps(enrollment, proposal);
     const service = proposal ? serviceSteps(enrollment, proposal) : serviceRepairSteps(enrollment);
+    // The service, shown first, draws its proposal now; the terminal's when first chosen.
+    service.showProposal();
     let choice = null;
     if (service) {
       terminal.hidden = true;
       const radio = (way, label) => {
         const input = h("input", { type: "radio", name: "pair-way", id: "pair-way-" + way, value: way,
-          onchange: () => { service.hidden = way !== "service"; terminal.hidden = way === "service"; } });
+          onchange: () => {
+            (way === "service" ? service : terminal).showProposal();
+            service.hidden = way !== "service"; terminal.hidden = way === "service";
+          } });
         input.checked = way === "service";
         return h("label", { class: "check", for: input.id }, input, " " + label);
       };
@@ -486,7 +613,8 @@ window.Maity = window.Maity || {};
     const proposalFor = (hubUrl, chosen, from) => ({
       build: (way, choice) => starterConfig(hubUrl, chosen, way, choice),
       identities: gitIdentities(agents, ctx.me.id, chosen.map((p) => p.full_name)),
-      harnesses: from && from.harnesses, models: (from && from.models) || {}, state: {},
+      harnesses: from && from.harnesses, models: (from && from.models) || {}, existing: (from && from.existing) || null,
+      state: {}, watchers: [],
     });
     const admin = new Set(ctx.projects.filter((p) => M.trust.governs(p)).map((p) => p.full_name));
     const adminProjects = (projects.items || []).filter((p) => admin.has(p.full_name));
@@ -579,25 +707,28 @@ window.Maity = window.Maity || {};
       read.forEach(([id, lines]) => { if (lines) linesOf.set(id, lines); });
     }
 
-    // The proposal on one's own runner's card (tsk-9s7wtctmpc67): the file for the projects the
-    // hub allows it in, the tools it advertises picked with their models. The periodic read
+    // The proposal on one's own runner's card (tsk-9s7wtctmpc67): settings to merge into its
+    // file (review A3212), for the projects the hub allows it in, the tools it advertises picked
+    // with their models, and what it reports it restricts kept (existingOf). The periodic read
     // draws every card again, so whether it is open, the way and what is picked are kept per
-    // runner, and start over only when those projects or tools change. The hub's address is
-    // this page's: the dashboard is served by its hub.
+    // runner, and start over only when those projects or what it reports change. The hub's
+    // address is this page's: the dashboard is served by its hub.
     const cardProposals = new Map();
     function proposalOn(r) {
       if (r.owner_id !== ctx.me.id || r.removed_at) return null;
       const known = new Map((projects.items || []).map((p) => [p.full_name, p]));
       const chosen = (r.projects || []).map((n) => known.get(n) || { full_name: n, repository: null });
-      const advertised = ((r.capabilities && r.capabilities.harnesses) || []).filter((t) => HARNESS_CHOICES.includes(t.id));
-      const key = JSON.stringify([r.projects, advertised.map((t) => [t.id, t.models])]);
+      const caps = r.capabilities || null;
+      const advertised = (caps && Array.isArray(caps.harnesses) ? caps.harnesses : []).filter((t) => t && HARNESS_CHOICES.includes(t.id));
+      const existing = existingOf(caps);
+      const models = Object.fromEntries(advertised.filter((t) => Array.isArray(t.models) && t.models.length).map((t) => [t.id, t.models]));
+      const key = JSON.stringify([r.projects, existing, models]);
       let kept = cardProposals.get(r.id);
       if (!kept || kept.key !== key) {
         const raw = window.location && window.location.origin;
         const hub = raw && raw !== "null" ? raw : "https://<hub>";
         kept = { key, open: !!(kept && kept.open), way: (kept && kept.way) || "service",
-          proposal: proposalFor(hub, chosen, { harnesses: advertised.length ? advertised.map((t) => t.id) : null,
-            models: Object.fromEntries(advertised.filter((t) => (t.models || []).length).map((t) => [t.id, t.models])) }) };
+          proposal: proposalFor(hub, chosen, { harnesses: advertised.length ? advertised.map((t) => t.id) : null, models, existing }) };
         cardProposals.set(r.id, kept);
       }
       const prefix = "proposal-" + r.id;
@@ -850,6 +981,7 @@ window.Maity = window.Maity || {};
   };
 
   M.runnerStarterConfig = starterConfig;
+  M.runnerExistingOf = existingOf;
   M.runnerGitIdentities = gitIdentities;
   M.runnerConfigCommand = writeCommand;
   M.runnerShellWord = sq;

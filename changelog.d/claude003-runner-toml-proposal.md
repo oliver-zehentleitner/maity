@@ -8,11 +8,18 @@
   paths on the service way. It holds no secret and is text only, copied by hand: the hub
   neither stores nor sends it. Repositories are named as the runner names them, once each, and
   one whose URL is no host/owner/name is left out instead of making the runner refuse the file.
-- web: one's own runner's card on the Runners page offers the same proposal under **Proposed
-  configuration**, for the projects the hub allows it in, with the tools it advertises picked.
+- web: one's own runner's card on the Runners page offers, under **Proposed configuration**,
+  settings to merge into the runner's existing file, never a replacement: no `[hub]` or
+  `[backend]`, no command that writes the file, and what the runner reports it restricts kept
+  (`require_local_approval = true`, `max_agents`, its projects and repositories, each tool's
+  modes, default mode, efforts, install and update), with the tools it advertises picked.
+- web: the service way's login step names the tools picked there: Claude Code's and Codex's
+  commands, words only for agy; at pairing the terminal way starts from the tools picked on the
+  service way.
 - web: the service's hint no longer says `install = true` works for Claude Code and Codex
   only; the runner installs OpenCode too.
-- docs/runners.md: the service way shows the complete proposal and says what goes into it.
+- docs/runners.md: the service way shows the complete proposal and says what goes into it, and
+  that a paired runner's card proposes settings to merge.
 
 ### Added
 

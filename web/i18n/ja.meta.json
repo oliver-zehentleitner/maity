@@ -17836,12 +17836,20 @@
     "text": "1e65608c1ea3c44f"
   },
   "runners.pair.service.login": {
-    "en": "de2e704b6a1307f8",
-    "text": "1e557b25134e6252"
+    "en": "b9fac68c6301a2be",
+    "text": "4f1fa22ac5aa3fa3"
+  },
+  "runners.pair.service.login_agy": {
+    "en": "1a73bb3d8e633241",
+    "text": "73938bfbfc8068fe"
+  },
+  "runners.pair.service.login_codex": {
+    "en": "5049ce86dbb0df8d",
+    "text": "b9eebdc140544a90"
   },
   "runners.pair.service.login_hint": {
-    "en": "a60e298294e6d9b9",
-    "text": "bf4f9cf7e6747d3c"
+    "en": "f9c97ce8a79e5efc",
+    "text": "0e6f20b426dfb423"
   },
   "runners.pair.service.packages": {
     "en": "d9bb5dc6f69f6a0a",
@@ -18008,8 +18016,8 @@
     "text": "33007c5e687c937c"
   },
   "runners.proposal.card_hint": {
-    "en": "da330d79aa42646a",
-    "text": "d51d58c36c41294e"
+    "en": "59e1cf1a2d310337",
+    "text": "f5133dd967875823"
   },
   "runners.proposal.git": {
     "en": "29acd8ebb1e1fb6e",

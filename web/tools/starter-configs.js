@@ -54,4 +54,33 @@ for (const [name, projects] of Object.entries(CASES)) {
   const service = generate("https://hub.example", projects, "service", CHOICES[name]);
   out[name + "-service"] = { config: service, command: command(service, "service"), way: "service" };
 }
+
+// A paired runner's card (review A3212): settings to merge into its file, `merge` set, with no
+// command. Not a file of its own, so tools/starter_configs.py leaves them out;
+// cli/tests/test_dashboard_proposal.py merges each into a complete proposal and reads that.
+const { runnerExistingOf: existingOf } = ctx.window.Maity;
+const REPORTED = {
+  // What a runner with mandatory local approval, an owner-wide grant, its own modes, efforts
+  // and installs reports (GET /runners capabilities).
+  "card-approval": {
+    backend: "local", max_agents: 2, running: 0, targets: [],
+    harnesses: [
+      { id: "claude-code", modes: ["supervised"], default_mode: "supervised", models: ["opus"], efforts: [] },
+      { id: "codex", modes: ["supervised", "interactive"], default_mode: "interactive", models: ["gpt-5.1-codex"], efforts: ["low", "high"] },
+    ],
+    projects: ["maintainer/maity"], repositories: ["github.com/oliver-zehentleitner/*"], require_local_approval: true,
+    tools: [{ id: "claude-code", install: true, update: "daily" }, { id: "codex", install: true, update: "never" }],
+  },
+  // A runner that has not reported yet.
+  "card-unreported": null,
+};
+for (const [name, caps] of Object.entries(REPORTED)) {
+  for (const way of ["terminal", "service"]) {
+    const config = generate("https://hub.example", CASES["two-projects"], way, {
+      harnesses: ["claude-code", "codex"], git: CHOICES.complete.git, existing: existingOf(caps),
+      models: { codex: ["gpt-5.1-codex"] },
+    });
+    out[name + (way === "service" ? "-service" : "")] = { config, merge: true, way };
+  }
+}
 process.stdout.write(JSON.stringify(out, null, 2) + "\n");

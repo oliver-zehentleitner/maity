@@ -222,8 +222,8 @@ pairing, used to land on a form that was always open; with the form closed by de
 **Revisit when:** the hub learns a project-level git identity or a project's check commands, the runner gets an installer for agy, opencode runs in a sandbox the runner switches on, or the runner's reader accepts or refuses another key
 **See:** runners.md#pair-a-runner-offers-the-service-way-first-chosen-by-the-person-its-file-replaces-installs-after-install — 108b029e-4a36-4b22-ae92-f3a72afb4d7d — as of 2026-12-04
 
-At pairing, and afterwards under **Proposed configuration** on one's own runner's card, the
-Runners page shows the whole file a working runner needs: `[limits]` with the projects, their
+At pairing (and, as settings to merge, under **Proposed configuration** on one's own runner's
+card; see below) the Runners page shows the whole file a working runner needs: `[limits]` with the projects, their
 repositories and `max_agents = 4`; `[git]`; the tools the person ticks (Claude Code, Codex,
 Antigravity) with modes and models, and on the service way `install = true` and
 `update = "daily"` for those the runner has an installer for; a grant with
@@ -258,8 +258,29 @@ that the file holds only the keys without a default (108b029e, cli/context/runne
   Rejected: proposing `make *`, which would grant a command the project may not use.
 - **The file's comments stay English and outside the catalog** (rendering.md: the starter
   configuration is no text of the page), so `tools/strings-baseline.json` allows `runners.js`
-  seven such literals instead of four. Rejected: translating them, which would make the file
-  differ by the viewer's language and leave `starter_configs.py` checking only English.
+  twelve such literals (seven, then the card's merge header and comments). Rejected:
+  translating them, which would make the file differ by the viewer's language and leave
+  `starter_configs.py` checking only English.
+- **On a paired runner's card: settings to merge, never a replacement** (review A3212, 2026-12-04).
+  The page sees only what the runner reports, not its file: a replacement built from that
+  dropped `require_local_approval` (the runner reads an absent key as false) and forced
+  `kind = "local"`, `layout = "single"` over whatever backend and isolation the runner has. So
+  the card names neither `[hub]` nor `[backend]`, has no command that writes the file (the copy
+  button stays), says to change or add only its keys, and keeps every restriction the runner
+  reports that has a key: `require_local_approval = true`, `max_agents`, its own `projects` and
+  `repositories` (the hub's beyond them in a comment), each tool's `modes`, `default_mode` and
+  `efforts`, and `install`/`update` from its `tools`. A runner that has not reported leaves
+  approval and `max_agents` to its file in a comment. Pairing, a new runner with no file but
+  install's, keeps the complete file and its command. `cli/tests/test_dashboard_proposal.py`
+  reads the card's cases merged key by key into a complete file. Rejected: the replacement with
+  the reported values filled in, which still cannot know `[backend]`, ssh hosts, `agent_path`,
+  `[limits.restart]` or any key the runner does not report; a diff command run on the runner's
+  machine, which would be a second command to get right for both ways for little over a copy.
+- **The service way's login step names the tools ticked there**: Claude Code's and Codex's
+  version and login lines (docs/runners.md step 6), words only for agy, which the runner does not
+  install and for which the page knows no command; it is drawn again when the ticks change.
+- **At pairing, a way's proposal is drawn when the way is first shown**, so the terminal starts
+  from what was ticked on the service way, as on the card (review A3213).
 - **On the card, the page's own origin is the hub's URL**, since the dashboard is served by its
   hub; at pairing it is the enrollment's `pair_url` origin as before. The card keeps whether it
   is open, the way and what is ticked per runner across the 30-second redraw.
