@@ -29,7 +29,9 @@ needs_gpgv = pytest.mark.skipif(shutil.which("gpgv") is None, reason="gpgv not i
 
 
 def serve(pages: dict[str, bytes]) -> Any:
-    def get(url: str) -> bytes:
+    """A fake `get`; OpenCode's also passes a `limit`, which `fetch` enforces, not this."""
+
+    def get(url: str, limit: int | None = None) -> bytes:
         if url not in pages:
             raise tools.InstallError("installer_failed", f"HTTP 404 {url}")
         return pages[url]
@@ -527,7 +529,7 @@ def oc_statement(
 
 
 def oc_entry(
-    statement: Any, predicate_type: str = SLSA, media_type: str = BUNDLE_03,
+    statement: Any, predicate_type: str = SLSA, media_type: Any = BUNDLE_03,
     payload: str | None = None, payload_type: str = "application/vnd.in-toto+json",
 ) -> dict[str, Any]:  # fmt: skip
     """One entry of the attestations answer: a Sigstore bundle holding a DSSE envelope."""
@@ -886,6 +888,7 @@ def b64(data: bytes) -> str:
 OTHER = hashlib.sha512(b"another tarball").hexdigest()
 UNQUOTED = "pkg:npm/@opencode/cli-linux-x64@2.4.4"  # the purl writes the scope's @ as %40
 SELF = "https://example.com/self-hosted/v1"
+DEEP = 100_000  # JSON nesting past the parser's recursion limit, in well under 1 MiB
 
 
 def only_publish(h: str) -> bytes:
@@ -932,11 +935,30 @@ def only_publish(h: str) -> bytes:
          "not built by a GitHub Actions"),  # fmt: skip
         (statement_with(lambda s: s.pop("predicate")), "not built by a GitHub Actions"),
         (statement_with(lambda s: s.update(predicateType=PUBLISH)), "not SLSA v1 provenance"),
+        # The statement's own type and version, checked before any other field.
+        (statement_with(lambda s: s.pop("_type")),
+         "the statement is not an https://in-toto.io/Statement/v1"),  # fmt: skip
+        (statement_with(lambda s: s.update(_type="https://in-toto.io/Statement/v0.1")),
+         "not an https://in-toto.io/Statement/v1"),  # fmt: skip
+        (statement_with(lambda s: s.update(_type="https://evil.example/not-intoto")),
+         "not an https://in-toto.io/Statement/v1"),  # fmt: skip
+        (statement_with(lambda s: s.update(_type=["https://in-toto.io/Statement/v1"])),
+         "not an https://in-toto.io/Statement/v1"),  # fmt: skip
+        (statement_with(lambda s: s.update(_type=None, predicateType=PUBLISH)),
+         "not an https://in-toto.io/Statement/v1"),  # fmt: skip
         # Malformed.
-        (lambda h: b"<html>blocked</html>", "not JSON"),
+        (lambda h: b"<html>blocked</html>", "provenance: npm attestations is not JSON"),
+        (lambda h: b"[]", "provenance: npm attestations is not an object"),
+        (lambda h: b"[" * DEEP + b"]" * DEEP, "provenance: npm attestations is nested too deeply"),
         (lambda h: answer_of({"predicateType": SLSA}), "not a known Sigstore bundle"),
         (lambda h: answer_of(oc_entry(oc_statement(V, h), media_type="application/json")),
          "not a known Sigstore bundle"),  # fmt: skip
+        (lambda h: answer_of(oc_entry(oc_statement(V, h), media_type=[BUNDLE_03])),
+         "not a known Sigstore bundle"),  # fmt: skip
+        (lambda h: answer_of(oc_entry(oc_statement(V, h), media_type={BUNDLE_03: 1})),
+         "not a known Sigstore bundle"),  # fmt: skip
+        (lambda h: answer_of(oc_entry(None, payload=b64(b"[" * DEEP + b"]" * DEEP))),
+         "provenance: the DSSE payload is nested too deeply"),  # fmt: skip
         (lambda h: answer_of(oc_entry(oc_statement(V, h), payload_type="text/plain")),
          "no in-toto DSSE payload"),  # fmt: skip
         (lambda h: answer_of(oc_entry(None, payload="not*base64")), "not base64 JSON"),
@@ -959,7 +981,7 @@ def test_opencode_refuses_a_version_without_the_vendors_provenance(
     with pytest.raises(tools.InstallError, match=re.escape(why)) as refused:
         opencode.install(V, into)
     # A page that is no JSON at all is the network's (a portal's answer), as for the metadata.
-    assert refused.value.reason == ("network" if why == "not JSON" else "installer_failed")
+    assert refused.value.reason == ("network" if why.endswith("not JSON") else "installer_failed")
     assert downloads.hosts == [] and list(into.iterdir()) == []
 
 
@@ -975,6 +997,16 @@ def test_opencode_refuses_a_version_without_the_vendors_provenance(
          "lists no attestations"),  # fmt: skip
         ({"attestations": {"url": "https://evil.example/-/npm/v1/attestations/@opencode%2fcli-"
                                   "linux-x64@2.4.4", "provenance": {"predicateType": SLSA}}},
+         "lists no attestations"),  # fmt: skip
+        # Only the scope's slash may be written otherwise; no other part percent-encoded.
+        ({"attestations": {"url": att_url().replace("registry.npmjs.org", "registry%2Enpmjs.org"),
+                           "provenance": {"predicateType": SLSA}}},
+         "lists no attestations"),  # fmt: skip
+        ({"attestations": {"url": att_url().replace("attestations", "attestation%73"),
+                           "provenance": {"predicateType": SLSA}}},
+         "lists no attestations"),  # fmt: skip
+        ({"attestations": {"url": att_url().replace("%2f", "/"),
+                           "provenance": {"predicateType": SLSA}}},
          "lists no attestations"),  # fmt: skip
         ({"attestations": {"url": att_url()}}, "lists no SLSA v1 provenance"),
         ({"attestations": {"url": att_url(), "provenance": {"predicateType": PUBLISH}}},
@@ -1032,17 +1064,76 @@ def test_opencode_fetches_the_attestations_from_the_registry_only(
     assert downloads.hosts == [frozenset({"registry.npmjs.org"})] * 3
 
 
-def test_opencode_refuses_attestations_past_their_cap(
+class Reads(io.BytesIO):
+    """An answer that records how many bytes each read asked for."""
+
+    def __init__(self, data: bytes, asked: list[int]) -> None:
+        super().__init__(data)
+        self.asked = asked
+
+    def read(self, size: int | None = -1) -> bytes:
+        self.asked.append(-1 if size is None else size)
+        return super().read(size)
+
+
+def test_opencode_reads_no_more_than_1_mib_of_the_attestations(
     into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The default fetch stops reading the attestations at 1 MiB and one byte, and refuses
+    them as provenance; a larger answer is never read whole (the metadata may be 4 MiB)."""
     archive = oc_package()
     pages = registry_pages(archive)
-    monkeypatch.setattr(installers, "_ATTESTATIONS_LIMIT", len(pages[att_url()]) - 1)
-    downloads = Downloads(monkeypatch, pages)
-    with pytest.raises(tools.InstallError, match="provenance: attestations larger than") as refused:
+    pages[att_url()] = b" " * (8 << 20) + pages[att_url()]  # 8 MiB of JSON whitespace first
+    asked: dict[str, list[int]] = {}
+
+    def open_(url: str, hosts: frozenset[str] | None = None) -> io.BytesIO:
+        if url not in pages:
+            raise tools.InstallError("installer_failed", f"HTTP 404 {url}")
+        return Reads(pages[url], asked.setdefault(url, []))
+
+    monkeypatch.setattr(installers, "_open", open_)
+    capped = r"^provenance: .*larger than 1048576 bytes$"
+    with pytest.raises(tools.InstallError, match=capped) as refused:
         installers.OpenCode().install(V, into)
     assert refused.value.reason == "installer_failed"
-    assert len(downloads.hosts) == 2 and list(into.iterdir()) == []  # metadata, attestations
+    assert asked == {meta_url(): [(4 << 20) + 1], att_url(): [(1 << 20) + 1]}
+    assert list(into.iterdir()) == []
+
+
+def test_opencode_still_refuses_attestations_past_the_cap_from_a_get_of_its_own(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A `get` that ignores the limit is held to it after the read."""
+    archive = oc_package()
+    answer = b" " * (1 << 20) + oc_attestations(V, hashlib.sha512(archive).hexdigest())
+    opencode, downloads = attested(monkeypatch, archive, answer)
+    with pytest.raises(tools.InstallError, match="provenance: attestations larger than 1048576"):
+        opencode.install(V, into)
+    assert downloads.hosts == [] and list(into.iterdir()) == []
+
+
+@pytest.mark.parametrize("error", [TypeError("unhashable type: 'list'"), RecursionError()])
+@pytest.mark.parametrize("where", ["_provenance_statement", "check_provenance"])
+def test_opencode_refuses_what_the_provenance_checks_did_not_foresee_as_provenance(
+    into: Path, linux_x64: None, avx2: None, monkeypatch: pytest.MonkeyPatch,
+    error: Exception, where: str,
+) -> None:  # fmt: skip
+    """The outer handler: a TypeError or RecursionError from reading a hostile answer is a
+    provenance refusal with its diagnostic, before the download, not a bare crash."""
+    archive = oc_package()
+    opencode, downloads = attested(
+        monkeypatch, archive, oc_attestations(V, hashlib.sha512(archive).hexdigest())
+    )
+
+    def fail(*args: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(installers, where, fail)
+    why = f"provenance: unreadable attestations ({type(error).__name__})"
+    with pytest.raises(tools.InstallError, match=re.escape(why)) as refused:
+        opencode.install(V, into)
+    assert refused.value.reason == "installer_failed"
+    assert downloads.hosts == [] and list(into.iterdir()) == []
 
 
 def test_opencode_refuses_a_redirect_of_the_attestations_off_the_registry(

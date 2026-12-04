@@ -6348,7 +6348,7 @@ and the updater itself running unattended.
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** card tsk-jpffh4vavy3z (verify the npm provenance of the managed OpenCode download, closing the gap of a compromised publish token); the feasibility brief on that card (2026-12-04: the runner is standard library only, which has no X.509 or ECDSA, so no Sigstore bundle and no `dist.signatures` can be verified without a new dependency or host tool); the lead's decision of 2026-12-04 to build option E now, the owner still choosing between A and E; the lead's live read of 2026-12-04 for `@opencode/cli-linux-x64@2.4.4`: the attestations endpoint and its two entries (npm publish v0.1 in a v0.2 bundle, SLSA v1 provenance in a v0.3 bundle), the build type, `externalParameters.workflow` with ref `refs/heads/dev`, repository and path, the DSSE subject `pkg:npm/%40opencode/cli-linux-x64@2.4.4` with a sha512 digest, and the packument's `dist.signatures` and `dist.attestations`
+**Source:** card tsk-jpffh4vavy3z (verify the npm provenance of the managed OpenCode download, closing the gap of a compromised publish token); the feasibility brief on that card (2026-12-04: the runner is standard library only, which has no X.509 or ECDSA, so no Sigstore bundle and no `dist.signatures` can be verified without a new dependency or host tool); the lead's decision of 2026-12-04 to build option E now, the owner still choosing between A and E; the lead's live read of 2026-12-04 for `@opencode/cli-linux-x64@2.4.4`: the attestations endpoint and its two entries (npm publish v0.1 in a v0.2 bundle, SLSA v1 provenance in a v0.3 bundle), the build type, `externalParameters.workflow` with ref `refs/heads/dev`, repository and path, the DSSE subject `pkg:npm/%40opencode/cli-linux-x64@2.4.4` with a sha512 digest, and the packument's `dist.signatures` and `dist.attestations`; the reviews A3218 and A3219 of #2404 (messages seq 276888 and 276864, 2026-12-04: the statement's `_type` not required, the 1 MiB cap only checked after a 4 MiB read, an unhashable `mediaType` and deep nesting escaping as TypeError and RecursionError)
 **Revisit when:** the owner decides between A and E, the runner gains a Sigstore verifier, the vendor moves its release workflow or repository, the registry serves another bundle version or changes the attestation fields, or a live install shows the subject digest in another form than hex
 **See:** runner.md#opencode-2-is-installed-from-the-npm-registry-on-its-sha-512-integrity-agy-waits-for-a-decision — 34f47f6e-068d-4a45-b6fc-a59457c67763 — as of 2026-12-04
 
@@ -6356,9 +6356,10 @@ Before the download, OpenCode's installer requires the npm provenance
 of exactly `@opencode/cli-<target>@<version>`. The metadata's
 `dist.attestations` must name the registry's attestations endpoint for
 it, with an SLSA v1 provenance. That endpoint, fetched from the
-registry like the metadata (host, redirects, https) and capped at 1 MiB,
-must hold one SLSA v1 entry in a known Sigstore bundle whose DSSE
-payload is an in-toto statement for `pkg:npm/%40opencode/cli-<target>@<version>`
+registry like the metadata (host, redirects, https) and read no further
+than 1 MiB, must hold one SLSA v1 entry in a known Sigstore bundle whose
+DSSE payload is an in-toto Statement v1 (`_type`
+`https://in-toto.io/Statement/v1`) for `pkg:npm/%40opencode/cli-<target>@<version>`
 with the tarball's SHA-512 in hex, the GitHub Actions workflow build
 type, the repository `https://github.com/anomalyco/opencode` and the
 workflow `.github/workflows/release.yml`. Anything else is refused
@@ -6380,6 +6381,21 @@ refused rather than guessed at. The location of the DSSE payload
 (`dsseEnvelope.payload`, base64, `application/vnd.in-toto+json`) and the
 SLSA v1 nesting (`predicate.buildDefinition`) follow the Sigstore and
 SLSA specifications; they were not read in the live answer.
+
+The statement's `_type` is required to be exactly in-toto Statement v1
+before any other field is read (review of #2404, 2026-12-04): the
+subject, predicate type and predicate mean what is checked here only in
+that layout, so another or a missing type is refused rather than read
+as if it were v1. The 1 MiB cap is passed to the fetch itself, which
+stops reading at 1 MiB and one byte; a check of the length after a read
+under the metadata's 4 MiB cap would first take up to 4 MiB of a hostile
+answer into memory (same review). The live answer is two bundles of a
+few KiB each, so 1 MiB leaves ample room. An answer that is nested past
+the JSON parser's recursion limit, or that holds a value of a type the
+checks do not foresee, is refused as provenance with that named
+(`provenance: ... nested too deeply`, `unreadable attestations`), not
+left to escape as a bare RecursionError or TypeError, which would lose
+the diagnostic.
 
 Open, pending the owner: A against E.
 - **A, the `sigstore` library in the runner, pinned:** full
