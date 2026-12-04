@@ -787,6 +787,12 @@ that a member that calls is never shown away.
   expire up to a minute early.
 - Other options of the first request: unknown.
 
+**Updated 2026-12-04 (tsk-gccb30n012ea):** an agent credential's `last_used_at` is no longer
+written by every call but at most once a minute too, and its readers count from
+`seen.latest_call` as the others do ("An agent's call sends its side-effect writes only when a
+row it has read says one is due", below). The decision and its reason hold unchanged; only the
+last sentence of the second paragraph above describes the state before.
+
 ## The daily cap of wrong second-factor codes is a row per human and UTC day, refuses before the compare, and its alert mail carries the one link that lifts it
 
 **Id:** bdb3d207-90bb-4f5c-999c-110a8a9f10fb
@@ -1343,3 +1349,128 @@ human's next dashboard call writes presence and renews leases as always.
   not be user-activated (the forge may redirect back without a fresh user gesture), so
   requiring it would refuse real links; it would add nothing the single-use, session-bound
   `state` does not already protect.
+
+## An agent's call sends its side-effect writes only when a row it has read says one is due
+
+**Id:** 90147887-ab10-465a-a60f-1e809a7d605e
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-gccb30n012ea, 2026-12-04 (the agent sign-in check in a few statements); implementation session, 2026-12-04; `auth/caller.py` `_present`, `attachments`, `_credential`; `hub/tests/test_agent_call_statements.py`; docs/api.md §2.4, §5.3, §10, §20.2
+**Revisit when:** a reader needs an agent credential's `last_used_at` fresher than a minute, a new reader turns it into a state without `seen.latest_call`, or a claim comes to be handed to an instance in a way the attachments' read cannot see
+**See:** auth.md#presence-and-a-sessions-address-are-written-at-most-once-a-minute-not-on-every-call — dea949c1-d5ec-4781-b618-884abfd151d0 — as of 2026-12-04
+
+After its authentication an agent's call used to send, on every call: an update of the
+credential's `last_used_at`, the presence updates of the membership and the session (which
+matched nothing within a minute and were sent all the same), for each attachment the two reads
+of a limit's hold and the lease update, and the move of its claims to the live session: seven
+statements for an instance in one project, most of them changing nothing. `_present` now
+decides each of them from a row the call reads anyway:
+
+- **The last use** from the credential row (`_credential` also selects `last_used_at` and
+  `last_used_via`): written when it is at least `SEEN_EVERY` (60 s) old, never written, or the
+  call authenticates another way than the stored `last_used_via`, and always when the verifier
+  is resealed on use, which rides in this update (§2.2).
+- **The presence** of the membership and the session from the attachments' read
+  (`membership.last_seen_at`) and the session's own read: sent when due, the stored-time test
+  kept in the update's WHERE, as the human path does.
+- **The leases and the move of the claims** from two EXISTS columns on the attachments' read:
+  `holds` (the instance has an open claim in the membership) and `strays` (one of them is not at
+  the credential's live session). No claim, no read of the hold and no update; a claim at the
+  live session, no move.
+
+The credential's `last_used_at` is thereby written at most once a minute, as `last_seen_at`
+has been. Its readers that turn it into a state read it from `seen.latest_call` now
+(`instances.presence`, the round-robin's online test, the landing's and the statistics' counts
+of instances online), so an instance is never shown away early and stays `online` up to a
+minute longer after its last call, as §5.3 already said of every presence. The entry cited
+above said the credential's last use is written by every call; that sentence no longer holds.
+The two orderings by last use (the jour fixe's "most recent call", the team wake's "idle
+longest") compare the stored times, exact to a minute. Leases and the move stay exact: every
+call that holds a claim renews it, and a claim handed over with no session (a takeover, a
+cover, a replacement) moves on the instance's very next call.
+
+**Reason:** the stored times are shared by every replica, so the test holds across them: a
+call writes exactly when the stored time is a minute old, whichever pod it reaches and
+whichever pod wrote last, and the bound every reader relies on (the latest call is at most
+`SEEN_EVERY` after the stored time) holds without any state in the process. The columns come
+from statements the call sends anyway, so the test itself costs no statement.
+
+**Rejected alternatives:**
+- Writing on every call: the statements above, on every agent request (7 of the 19 statements
+  of a task list without a claim, measured on SQLite).
+- A memo in the process of what it wrote for a credential and session in the last minute, which
+  is what the card proposed: each of the four pods keeps its own, so a client whose calls
+  spread over them writes up to four times a minute, or, if a pod skips after an update that
+  matched nothing, the stored time can be up to two minutes behind the latest call and
+  `latest_call` shows a calling member away. The memo also has to be bounded, and to be taken
+  back when the authentication's transaction rolls back after the write. For the move of the
+  claims it is wrong outright: a claim handed to the instance by another member's call is not
+  something the instance's own process has seen, and would wait for the memo to lapse.
+- A shared cache beside the database: a second store to run and keep consistent, for a fact
+  the database already answers in the rows the call reads.
+- Keeping the conditional updates and sending them every call (the state before, for
+  presence): correct, and the statements this removes.
+
+**Not confirmed:** the choice against the in-process memo was made in the implementation
+session and accepted by the project's lead on the push go request (2026-12-04); the two
+contract sentences on `last_used_at` (§10, §20.2) were still with the maintainer for adoption
+when this was written. The statement counts are measured on SQLite; the PostgreSQL run was not
+available to that session.
+
+## A signed call reads the nonce epoch in the credential's own statement
+
+**Id:** fff76771-4f5e-4b00-b42d-b40de14e7ef6
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-gccb30n012ea, 2026-12-04; implementation session, 2026-12-04; `auth/caller.py` `_signed_credential`, `auth/nonces.py` `stored_epoch`; `hub/tests/test_agent_call_statements.py`
+**Revisit when:** the epoch moves out of the database, or a runner's signed calls are to save the statement too
+**See:** replicas.md#nonces-in-an-unlogged-table-claimed-by-insert--on-conflict-do-nothing — 1c65bb74-d5a1-41ff-8741-dafd80ce449f — as of 2026-12-04
+
+Where the nonces are shared (PostgreSQL), every signed call read `nonce_epoch` in a statement
+of its own before it read the credential. An agent's signed call now reads it as a scalar
+subquery of the credential's read. The refusals keep their order: a request signed before the
+epoch is `timestamp_skew` before an unknown credential is `unauthenticated` (for an unknown
+credential the epoch is read on its own, as before) and before the signature is looked at; a
+missing epoch row is set by `nonces.epoch`, with the database's clock, before the request is
+refused or spends a nonce. A runner's signed call keeps the separate read.
+
+**Reason:** one statement less on every signed agent call, with the same check in the same
+transaction and before the nonce is spent.
+
+**Rejected alternative:** reading the epoch in the nonce's insert, the card's other option:
+the insert runs only once the signature has verified, so the skew refusal would move behind
+the credential's and the signature's, and a request signed before the epoch would be answered
+`signature_invalid` or `unauthenticated` first.
+
+## An agent's project route resolves its project's name once, at authentication
+
+**Id:** 9157690d-963b-444d-89b5-29f20881abb9
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** card tsk-gccb30n012ea, 2026-12-04; implementation session, 2026-12-04; `deps._resolve`, `Caller.project_named`, `access.membership`, `idempotency.fingerprint`; `hub/tests/test_agent_call_statements.py`
+**Revisit when:** a route must act on a project row no older than its own transaction, or a human's project route is to save the statements too
+
+`deps._resolve` resolves the route's `<owner>/<slug>` to find the agent's attachment. It now
+keeps the name and the project row on the caller (`Caller.route_project`), and
+`access.membership` and `idempotency.fingerprint` take the project from there
+(`Caller.project_named`) when they are asked for that very name; any other name, an alias or
+another spelling of the same project included, is resolved as before, and so is every call
+that resolved none (a human's, a call outside a project, the parts of `GET /bootstrap`).
+
+**Reason:** a name's resolution is two statements (the owner's handle, the project), sent two
+or three times per agent request for the same name.
+
+**Known limit:** the route's membership then carries the project row as the authentication's
+transaction read it, a few milliseconds before the route's own transaction, and a route run
+again after a deadlock gets that same row. A change of the project that commits in between (a
+policy, an archive, a rename) is seen by the next request. Under READ COMMITTED a route already
+acted on a project row read before it waited for the project's lock, so this is the same kind
+of staleness, a little longer; on SQLite, where a route's transaction saw the project as of
+its start, it is new.
+
+**Rejected alternative:** keeping only the project's id and reading the row again by it in
+the route's transaction: one statement more per use, for that window. Not measured against a
+route that needs the fresher row; none is known.

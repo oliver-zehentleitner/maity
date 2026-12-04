@@ -25,7 +25,7 @@ from maity_hub.events import Actor, emit, lock_project
 from maity_hub.ids import new_instance_id
 from maity_hub.models import Strict
 from maity_hub.scopes import tokens_of
-from maity_hub.seen import ONLINE, presence_by_age
+from maity_hub.seen import ONLINE, latest_call, presence_by_age
 
 INSTANCE_PATTERN = re.compile(r"[2-9a-hjkmnp-z]{4,5}")
 BOUND = 1000  # the hub's bound of `max_instances`; its ceiling is in ceilings.py (§6.31)
@@ -395,12 +395,13 @@ def resolve(
 
 def presence(last_used_at: datetime | None, live: bool, listening: bool) -> str:
     """One instance's presence by the table of §5.3; the membership's pause is applied
-    by the caller. Every call writes `last_used_at`, so it is the latest call itself."""
+    by the caller. `last_used_at` is written at most once every `SEEN_EVERY` (§2.4), so the
+    instance's latest call is read from `latest_call`: never away or offline early."""
     if listening:
         return "online"
     if not live or last_used_at is None:
         return "offline"
-    return presence_by_age(clock.now() - last_used_at)
+    return presence_by_age(clock.now() - latest_call(last_used_at))
 
 
 def views(
@@ -686,7 +687,7 @@ def round_robin(conn: Connection, member: Any) -> str | None:
         if session is not None and session.id in heard:
             return True
         seen = c.last_used_at
-        return session is not None and seen is not None and now - seen <= ONLINE
+        return session is not None and seen is not None and now - latest_call(seen) <= ONLINE
 
     chosen: str = next((c for c in order if online(c)), order[0]).instance
     conn.execute(

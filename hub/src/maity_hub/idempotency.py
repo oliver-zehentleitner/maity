@@ -167,7 +167,10 @@ def fingerprint(conn: Connection, request: Request) -> str:
     params = dict(request.path_params)
     slug = params.get("slug")
     if isinstance(slug, str):
-        project = namespace.resolve(conn, slug)
+        # An agent's call on a project route resolved this name when it was authenticated.
+        caller: Caller | None = getattr(request.state, "caller", None)
+        known = caller.project_named(slug) if caller is not None else None
+        project = known or namespace.resolve(conn, slug)
         if project is not None:
             params["slug"] = project.id
     head = json.dumps([request.method, template, sorted(params.items())])

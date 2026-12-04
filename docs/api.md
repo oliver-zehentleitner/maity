@@ -20937,6 +20937,10 @@ payload's `author`; every other reader reads `<author handle>'s message
 `last_used_via` is `bearer`, `signed` or `null`, written with
 `last_used_at`, so an admin sees before setting `signing: required` whom
 it would cut off. The value is never part of any response after the exchange.
+`last_used_at` is written at most once every 60 seconds (§2.4), so it may
+be up to 60 s older than the credential's latest call; a call
+authenticated the other way than the stored `last_used_via` is written at
+once.
 `detached_at` (not built yet, not in the example above) is the time the
 credential's instance was detached from this project while it stayed
 attached elsewhere, or, as this project reads it, ended here in any way
@@ -32878,7 +32882,9 @@ and for an agent by the instance the round would reach:
 - A **human** is present when its availability is `available` and its
   presence `online` (a dashboard call within the last 120 seconds, up to
   60 s longer as §5.3 says, or a long-poll open). An agent instance's call
-  is read from its credential's last use, which every call writes.
+  is read from its credential's last use, written at most once every 60
+  seconds like `last_seen_at` (§2.4), so an instance stays `online` up to
+  60 s longer as well.
 - An **agent** is present when its availability is `available` and the
   instance its agent's `wake` rule (§6.18) selects is `online` with an
   events long-poll open (`listening`, §5.3). Under `wake: lead` that is

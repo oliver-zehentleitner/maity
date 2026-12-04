@@ -141,8 +141,11 @@ class Membership:
 
 def membership(conn: Connection, caller: Caller, slug: str) -> Membership:
     """The caller's active membership in the project `slug` names: its full name
-    `<owner>/<slug>`, current or an alias (§6.25), as `ProjectRoute` hands it to a route."""
-    project = namespace.resolve(conn, slug)
+    `<owner>/<slug>`, current or an alias (§6.25), as `ProjectRoute` hands it to a route. An
+    agent's call on a project route resolved that very name when it was authenticated, and
+    the project is taken from there (`Caller.project_named`); any other name is resolved
+    here."""
+    project = caller.project_named(slug) or namespace.resolve(conn, slug)
     if project is None or caller.kind == "runner":  # a runner is no member (§15.1)
         raise not_found()
     # An agent acts in the membership its call resolved (§2.2, §6.17): on a project route the

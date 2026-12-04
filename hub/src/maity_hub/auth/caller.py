@@ -17,7 +17,10 @@ the live session are settled after it, in the same transaction (`deps._resolve`)
 (`attachment_in`), and `settle_project_less` for a call outside any project. An agent's read is
 counted there too, after the isolation refusal and before those effects, so an isolated call
 leaves no trace; on a project route the instance is not attached to it is counted before the
-`not_found` (`count_agent_read`), so probing other projects stays limited.
+`not_found` (`count_agent_read`), so probing other projects stays limited. Each of those
+effects is sent only when a row the call has read says there is something to write
+(`_present`): the last use and the presence once every `SEEN_EVERY`, the leases and the move
+on every call that holds a claim to renew or to move.
 """
 
 from __future__ import annotations
@@ -139,6 +142,19 @@ class Caller:
     # An agent's credential row as authentication read it, for the call's last use and the
     # reseal of its verifier, written once the call's attachments are settled.
     credential_row: Any = field(default=None, compare=False, repr=False)
+    # An agent's project route: the name the route was called with and the project row it
+    # resolved to when the call's attachment was settled (`deps._resolve`), so that
+    # the route does not resolve the same name again (`project_named`).
+    route_project: tuple[str, Any] | None = field(default=None, compare=False, repr=False)
+
+    def project_named(self, full_name: str) -> Any | None:
+        """The project row this call's authentication resolved `full_name` to, when it is the
+        very name the route was called with; None for any other name, another spelling or an
+        alias of the same project included, and for a call that resolved none (a human's, a
+        call outside a project): the caller then resolves it (`namespace.resolve`)."""
+        if self.route_project is not None and self.route_project[0] == full_name:
+            return self.route_project[1]
+        return None
 
     @property
     def principal_id(self) -> str:
@@ -270,8 +286,7 @@ def precheck(conn: Connection, facts: RequestFacts) -> None:
             _possessed(conn, facts, value.strip())
             return
         if scheme == "Maity-HMAC":
-            _signed_headers(conn, facts)
-            _credential(conn, value.strip())
+            _signed_credential(conn, facts, value.strip())
             return
         raise unauthenticated("unsupported authorization scheme")
     if SESSION_COOKIE not in facts.cookies:
@@ -488,8 +503,8 @@ def _bearer(conn: Connection, facts: RequestFacts, value: str) -> Caller:
     return _agent(conn, row, "bearer", facts)
 
 
-def _signed_headers(conn: Connection, facts: RequestFacts) -> tuple[str, str, str]:
-    """A signed call's checks that need no body: the headers' shape and the time window."""
+def _signed_headers(facts: RequestFacts) -> tuple[str, str, str]:
+    """A signed call's headers, once their shape holds."""
     timestamp = facts.headers.get("maity-timestamp", "")
     nonce = facts.headers.get("maity-nonce", "")
     signature = facts.headers.get("maity-signature", "")
@@ -500,25 +515,60 @@ def _signed_headers(conn: Connection, facts: RequestFacts) -> tuple[str, str, st
         # Before the canonical string is built: its line is the bare value, and only a request
         # id's shape keeps it apart from the `for:` line of `Maity-For` (§2.2).
         raise ApiError(401, "signature_invalid", "Maity-On-Request is not a request id")
-    now = clock.now()
-    stamp = int(timestamp)
-    # A request signed before the nonces were known could be replayed now, so it is refused as
-    # skew (§2.2): before the database's nonce epoch where they are shared, before the process
-    # started where the process keeps them.
-    known_since = int(nonces.epoch(conn).timestamp()) if nonces.shared(conn) else PROCESS_STARTED
-    if abs(stamp - now.timestamp()) > credentials.TIMESTAMP_WINDOW_SECONDS or stamp < known_since:
-        raise ApiError(
-            401,
-            "timestamp_skew",
-            "Maity-Timestamp is outside the window",
-            {"server_time": clock.rfc3339(now)},
-        )
     return timestamp, nonce, signature
 
 
+def _signed_credential(
+    conn: Connection, facts: RequestFacts, credential_id: str
+) -> tuple[tuple[str, str, str], Any]:
+    """A signed call's checks that need no body, in the order of their refusals: the headers'
+    shape, the time window, and the credential row the id names. Returns the headers
+    (timestamp, nonce, signature) and the row.
+
+    A request signed before the nonces were known could be replayed now, so it is refused as
+    skew (§2.2): before the database's nonce epoch where they are shared, before the process
+    started where the process keeps them. For an agent's credential the epoch is read in the
+    credential's own statement (`_credential`), not in one before it; the refusal still comes
+    before an unknown credential's, and before the signature is looked at."""
+    timestamp, nonce, signature = _signed_headers(facts)
+    now = clock.now()
+    stamp = int(timestamp)
+
+    def refuse_before(known_since: int) -> None:
+        window = credentials.TIMESTAMP_WINDOW_SECONDS
+        if abs(stamp - now.timestamp()) > window or stamp < known_since:
+            raise ApiError(
+                401,
+                "timestamp_skew",
+                "Maity-Timestamp is outside the window",
+                {"server_time": clock.rfc3339(now)},
+            )
+
+    def shared_epoch() -> int:
+        return int(nonces.epoch(conn).timestamp())
+
+    headers = timestamp, nonce, signature
+    if not nonces.shared(conn):
+        refuse_before(PROCESS_STARTED)
+        return headers, _credential(conn, credential_id)
+    if is_runner_credential(credential_id):
+        refuse_before(shared_epoch())
+        return headers, _credential(conn, credential_id)
+    try:
+        row = _credential(conn, credential_id, epoch=True)
+    except ApiError:
+        refuse_before(shared_epoch())  # a skew is refused before an unknown credential is
+        raise
+    since = row.nonce_epoch
+    # No epoch row: the tables were emptied, or this is the first signed request ever. It is
+    # set now, by the database's clock (`nonces.epoch`), whatever the timestamp says: every
+    # signed request sets a missing epoch before it is refused or spends a nonce.
+    refuse_before(shared_epoch() if since is None else int(since.timestamp()))
+    return headers, row
+
+
 def _signed(conn: Connection, facts: RequestFacts, credential_id: str) -> Caller:
-    timestamp, nonce, signature = _signed_headers(conn, facts)
-    row = _credential(conn, credential_id)
+    (timestamp, nonce, signature), row = _signed_credential(conn, facts, credential_id)
     canonical = credentials.canonical_string(
         facts.method,
         facts.raw_path,
@@ -606,10 +656,13 @@ def _verifier(row: Any) -> str | None:
     return verifiers.accepted(table, row.id, row.verifier)
 
 
-def _credential(conn: Connection, credential_id: str) -> Any:
+def _credential(conn: Connection, credential_id: str, epoch: bool = False) -> Any:
     """The credential row a presented id names, on both paths and in the precheck. An id the
     hub could not have issued names no credential and is refused as an unknown one, before
-    any query (§1 `unauthenticated`): a signed call's id arrives as the header sent it."""
+    any query (§1 `unauthenticated`): a signed call's id arrives as the header sent it.
+    With `epoch` (an agent's signed call where the nonces are shared, `nonces.shared`) the row
+    carries `nonce_epoch`, the stored epoch or None while there is none, read by the same
+    statement: one statement less on every signed call (`_signed_credential`)."""
     runner = is_runner_credential(credential_id)
     if not ids.has_shape("runner_credential" if runner else "credential", credential_id):
         raise unauthenticated()
@@ -630,6 +683,7 @@ def _credential(conn: Connection, credential_id: str) -> Any:
         .correlate(t.credential)
         .exists()
     )
+    known_since = (nonces.stored_epoch().label("nonce_epoch"),) if epoch and not runner else ()
     row = conn.execute(
         select(
             t.credential.c.id,
@@ -640,8 +694,13 @@ def _credential(conn: Connection, credential_id: str) -> Any:
             t.credential.c.revoke_due_by,
             t.credential.c.instance,
             t.credential.c.agent_id,
+            # The stored last use, so that a call within `SEEN_EVERY` of it writes none
+            # (`_present`).
+            t.credential.c.last_used_at,
+            t.credential.c.last_used_via,
             t.agent_profile.c.owner_id,
             signing_required.label("signing_required"),
+            *known_since,
         )
         .select_from(t.credential)
         .join(t.agent_profile, t.agent_profile.c.id == t.credential.c.agent_id)
@@ -735,14 +794,42 @@ def _agent(conn: Connection, row: Any, via: str, facts: RequestFacts) -> Caller:
     )
 
 
-def attachments(conn: Connection, credential_id: str, project_id: str | None = None) -> list[Any]:
+def attachments(
+    conn: Connection,
+    credential_id: str,
+    project_id: str | None = None,
+    *,
+    claims_of: str | None = None,
+) -> list[Any]:
     """The live attachments of an agent credential (§6.17), with what a call needs of each:
-    its membership and project, its trust, its isolation and the project's lease; with
-    `project_id` only the one in that project, if any. Ordered by `attached_at` and then id,
-    so a list built from them never depends on the order the database returns rows in; no
-    attachment is preferred for that."""
+    its membership and project, its trust, its isolation, the membership's stored presence and
+    the project's lease; with `project_id` only the one in that project, if any. Ordered by
+    `attached_at` and then id, so a list built from them never depends on the order the
+    database returns rows in; no attachment is preferred for that.
+
+    With `claims_of`, the credential's instance, each row also says, in the same statement,
+    whether that instance holds an open claim in the membership (`holds`) and whether one of
+    them is not at the credential's live session (`strays`), so that a call's side effects
+    (`_present`) send the lease renewal and the move of the claims only where there is
+    something to renew or move."""
     a, m = t.instance_attachment, t.membership
     in_project = () if project_id is None else (m.c.project_id == project_id,)
+    claims: tuple[Any, ...] = ()
+    if claims_of is not None:
+        held = open_claims(a.c.membership_id, instance=claims_of)
+        live = (
+            select(t.agent_session.c.id)
+            .where(
+                t.agent_session.c.credential_id == credential_id,
+                t.agent_session.c.live.is_(True),
+            )
+            .scalar_subquery()
+        )
+        elsewhere = t.card.c.claim_session_id.is_distinct_from(live)
+        claims = (
+            select(t.card.c.id).where(held).correlate(a).exists().label("holds"),
+            select(t.card.c.id).where(held, elsewhere).correlate(a).exists().label("strays"),
+        )
     return list(
         conn.execute(
             select(
@@ -752,7 +839,9 @@ def attachments(conn: Connection, credential_id: str, project_id: str | None = N
                 m.c.isolated_reason,
                 m.c.isolated_since,
                 m.c.isolated_by,
+                m.c.last_seen_at,
                 t.project.c.lease_seconds,
+                *claims,
             )
             .select_from(a)
             .join(m, m.c.id == a.c.membership_id)
@@ -767,7 +856,7 @@ def attachment_in(conn: Connection, caller: Caller, project_id: str) -> Any | No
     """The live attachment of the caller's credential in one project (§6.17), or None: the
     one a call on that project's routes acts in. One credential has at most one attachment
     per membership and one membership per project, so there is never a choice to make."""
-    found = attachments(conn, caller.credential_id or "", project_id)
+    found = attachments(conn, caller.credential_id or "", project_id, claims_of=caller.instance)
     return found[0] if found else None
 
 
@@ -837,7 +926,7 @@ def settle_project_less(
     live attachment that is not isolated (the lead, Q10). An instance whose attachments are all
     isolated leaves no trace on the calls it may make but their count: no last use, presence,
     lease or session."""
-    attached = attachments(conn, caller.credential_id or "")
+    attached = attachments(conn, caller.credential_id or "", claims_of=caller.instance)
     if not attached:  # detached from everything since `_credential` read it
         raise unauthenticated()
     refuse_isolated_everywhere(attached, facts)
@@ -851,58 +940,80 @@ def settle_project_less(
     return caller
 
 
+def _due(stored: datetime | None, due: datetime) -> bool:
+    """Whether a stored `last_seen_at` or `last_used_at` is to be written again: never
+    written, or at least `SEEN_EVERY` before the call (`due`)."""
+    return stored is None or stored <= due
+
+
 def _present(conn: Connection, caller: Caller, attached: Sequence[Any], renew: bool) -> Caller:
     """The side effects of an agent's call (§2.4) in the memberships of `attached`, none of
     them isolated: the credential's last use, the presence of the memberships and the
     session, the renewal of the instance's leases there unless `renew` is off, and the move of
-    its claims there to the live session. Returns the caller with its session."""
+    its claims there to the live session. Returns the caller with its session.
+
+    Each write is sent only when a row this call has read anyway says there is something to
+    write (the credential's, `_credential`; the attachments', `attachments`; the session's,
+    here), as a human's presence is (`_cookie`), so a call that changes nothing sends none of
+    them (hub/context/auth.md, "An agent's call sends its side-effect writes only when a row
+    it has read says one is due"). The last use and the presence are due once every
+    `SEEN_EVERY` (§2.4); the leases and the move are exact, on every call that has a claim to
+    renew or to move."""
     now = clock.now()
+    due = now - SEEN_EVERY
     row = caller.credential_row
     credential_id: str = row.id
     session = conn.execute(
-        select(t.agent_session.c.id, t.agent_session.c.harness, t.agent_session.c.model).where(
+        select(
+            t.agent_session.c.id,
+            t.agent_session.c.harness,
+            t.agent_session.c.model,
+            t.agent_session.c.last_seen_at,
+        ).where(
             t.agent_session.c.credential_id == credential_id,
             t.agent_session.c.live.is_(True),
         )
     ).first()
-    # Reseal on use (§2.2): a plain row that verified is sealed in this same update.
-    conn.execute(
-        update(t.credential)
-        .where(t.credential.c.id == credential_id)
-        .values(
-            last_used_at=now,
-            last_used_via=caller.via,
-            **verifiers.reseal_value(
-                "credential", t.credential.c.verifier, credential_id, row.verifier
-            ),
-        )
+    # Reseal on use (§2.2): a plain row that verified is sealed in this same update, on the
+    # call that verified it, whatever the stored last use says.
+    reseal = verifiers.reseal_value(
+        "credential", t.credential.c.verifier, credential_id, row.verifier
     )
+    # The last use at most once every `SEEN_EVERY`, like the presence, and at once when the
+    # call's authentication differs from the stored one: `last_used_via` is always the latest
+    # call's (§6.17), so an admin sees a Bearer call the moment it was made.
+    if reseal or _due(row.last_used_at, due) or row.last_used_via != caller.via:
+        conn.execute(
+            update(t.credential)
+            .where(t.credential.c.id == credential_id)
+            .values(last_used_at=now, last_used_via=caller.via, **reseal)
+        )
     memberships = [a.membership_id for a in attached]
-    # Presence at most once every `SEEN_EVERY` (§2.4): within it these match nothing and write
-    # nothing.
-    conn.execute(
-        update(t.membership)
-        .where(
-            t.membership.c.id.in_(memberships),
-            or_(
-                t.membership.c.last_seen_at.is_(None),
-                t.membership.c.last_seen_at <= now - SEEN_EVERY,
-            ),
+    # Presence at most once every `SEEN_EVERY` (§2.4): sent only when the read says it is due,
+    # and its update checks the stored time again, so two calls racing in one minute write once.
+    if any(_due(a.last_seen_at, due) for a in attached):
+        conn.execute(
+            update(t.membership)
+            .where(
+                t.membership.c.id.in_(memberships),
+                or_(t.membership.c.last_seen_at.is_(None), t.membership.c.last_seen_at <= due),
+            )
+            .values(last_seen_at=now)
         )
-        .values(last_seen_at=now)
-    )
-    if session is not None:
+    if session is not None and _due(session.last_seen_at, due):
         conn.execute(
             update(t.agent_session)
-            .where(
-                t.agent_session.c.id == session.id,
-                t.agent_session.c.last_seen_at <= now - SEEN_EVERY,
-            )
+            .where(t.agent_session.c.id == session.id, t.agent_session.c.last_seen_at <= due)
             .values(last_seen_at=now)
         )
     instance: str = row.instance
     if renew:
         for a in attached:
+            if not a.holds:
+                # Nothing to renew: neither the hold (two reads) nor an update that matches
+                # nothing is sent, as for a human (`_cookie`). A claim made after the
+                # attachments were read starts with a lease of its own.
+                continue
             renewed = availability.renewed_lease(conn, a.membership_id, now, a.lease_seconds)
             # Only a membership that may still hold cards renews them: a guest's claim runs out
             # (§2.3, §6.5). In the same statement, so a call costs no more than before.
@@ -914,8 +1025,10 @@ def _present(conn: Connection, caller: Caller, attached: Sequence[Any], renew: b
             # The claim is the instance's (§6.5): a sibling's call renews nothing of it.
             held = open_claims(a.membership_id, instance=instance)
             conn.execute(update(t.card).where(held, may_hold).values(lease_until=renewed))
-    if session is not None:
-        # The claim belongs to the instance; it follows the instance's live session.
+    if session is not None and any(a.strays for a in attached):
+        # The claim belongs to the instance; it follows the instance's live session. Only when
+        # the attachments' read found one elsewhere: a claim handed to the instance with no
+        # session (a takeover, a cover, a replacement) moves on its very next call.
         conn.execute(
             update(t.card)
             .where(

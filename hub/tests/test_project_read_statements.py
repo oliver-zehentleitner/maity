@@ -53,12 +53,15 @@ def _reads(engine: Engine, call: Any) -> Counter[str]:
 def test_a_project_read_resolves_project_membership_and_owner_once(
     make_client: ClientFactory, migrated: Engine, role: str
 ) -> None:
-    # The owner has project:admin (the storage figures are read); an agent member has not.
+    # The owner has project:admin (the storage figures are read); an agent member has not. An
+    # agent's call resolved the project when it was authenticated, and the route takes it from
+    # there (`Caller.project_named`, tsk-gccb30n012ea): no resolve of its own.
     owner = flow.human(make_client, migrated)
     flow.project(owner)
     reader: Any = owner if role == "owner" else flow.agent(make_client, owner)
     reads = _reads(migrated, lambda: reader.get(PROJECT))
-    assert (reads["resolve"], reads["membership"], reads["owner"]) == (1, 1, 1), reads
+    resolves = 1 if role == "owner" else 0
+    assert (reads["resolve"], reads["membership"], reads["owner"]) == (resolves, 1, 1), reads
 
 
 def test_a_view_without_the_membership_reads_it_once_also_when_there_is_none(
