@@ -263,13 +263,22 @@ def test_a_look_costs_one_statement(
 ) -> None:
     """Three looks instead of one add the two looks' statements alone: two each on SQLite, the
     look and its transaction's explicit `BEGIN` (`db._sqlite_begin_immediate`), one elsewhere.
-    The poll can fit two looks or three into the wait, so the bound is one of at most two
-    looks more (reviews A3223, A3224: the parity alone held for any cost)."""
+    The pause can fit two looks or three into the wait, so the bound is one of at most two
+    looks more (reviews A3223, A3224: the parity alone held for any cost). The pause is set
+    for every engine: without a listener a hold sleeps `routes.POLL`, with one (PostgreSQL) the
+    fallback or the bell's safety (`wakeups.Held.pause`), both longer than the wait, which
+    left PostgreSQL the same looks in both calls (A3224 closure)."""
+
+    def pause(seconds: float) -> None:
+        monkeypatch.setattr(routes, "POLL", seconds)
+        monkeypatch.setattr(wakeups, "FALLBACK_SECONDS", seconds)
+        monkeypatch.setattr(wakeups, "fallback", lambda short, safety=None: short)
+
     start = bell(owner, limit=0)["next_after"]
     bell(owner, after=start, wait=1)
-    monkeypatch.setattr(routes, "POLL", 30.0)
+    pause(30.0)
     once = _held(caplog, lambda: bell(owner, after=start, wait=1))
-    monkeypatch.setattr(routes, "POLL", 0.4)  # looks at 0.4 s, 0.8 s and the deadline
+    pause(0.4)  # looks at 0.4 s, 0.8 s and the deadline
     began = time.monotonic()
     thrice = _held(caplog, lambda: bell(owner, after=start, wait=1))
     assert time.monotonic() - began < 2
@@ -298,25 +307,58 @@ def _statements(engine: Engine, human_id: str) -> list[tuple[str, Any]]:
 
 
 def _plan(engine: Engine, statement: str, parameters: Any) -> list[str]:
-    """The query plan of a statement `look` sent: SQLite's `EXPLAIN QUERY PLAN`, PostgreSQL's
-    `EXPLAIN` with sequential scans priced out, since a test's few rows make any table cheaper
-    to scan than to search: what is asked is whether an index can serve each read."""
+    """The query plan of a statement `look` sent, a line per step: SQLite's `EXPLAIN QUERY
+    PLAN`; PostgreSQL's `EXPLAIN` with sequential scans priced out, since a test's few rows make
+    any table cheaper to scan than to search, and what is asked is whether an index can serve
+    each read; MariaDB's tabular `EXPLAIN`, a line per row of `table`, `type` and `key`, with
+    `max_seeks_for_key` at 1, MariaDB's way to price a key's lookups below a full scan."""
+    dialect = engine.dialect.name
     with engine.begin() as conn:
-        if engine.dialect.name == "sqlite":
+        if dialect == "sqlite":
             rows = conn.exec_driver_sql(f"EXPLAIN QUERY PLAN {statement}", parameters).all()
             return [str(row[-1]) for row in rows]
-        conn.exec_driver_sql("SET LOCAL enable_seqscan = off")
-        return [str(row[0]) for row in conn.exec_driver_sql(f"EXPLAIN {statement}", parameters)]
+        if dialect == "postgresql":
+            conn.exec_driver_sql("SET LOCAL enable_seqscan = off")
+            found = conn.exec_driver_sql(f"EXPLAIN {statement}", parameters)
+            return [str(row[0]) for row in found]
+        assert dialect in ("mysql", "mariadb"), dialect
+        conn.exec_driver_sql("SET SESSION max_seeks_for_key = 1")
+        try:
+            steps = conn.exec_driver_sql(f"EXPLAIN {statement}", parameters).mappings().all()
+        finally:
+            conn.exec_driver_sql("SET SESSION max_seeks_for_key = DEFAULT")
+        return [f"table={row['table']} type={row['type']} key={row['key']}" for row in steps]
+
+
+def look_searches_the_chat_marks(engine: Engine, human_id: str) -> None:
+    """`listing.look` of the human's newest session, a human who is no coordinator substitute,
+    sends exactly one statement, and its plan reads `conversation_read` by its key in each part:
+    the human's own marks by `reader IN (…)`, those of their outside agents by an explicit join
+    to `(reader, conversation_id)`. With the two under one OR, the second a correlated EXISTS,
+    the table was scanned twice per look (review A3224). The outside chat calls it as well
+    (`test_outside_owner_chat.py`)."""
+    [(statement, parameters)] = _statements(engine, human_id)
+    plan = _plan(engine, statement, parameters)
+    print("\nlook plan:\n" + "\n".join(plan))  # noqa: T201
+    marks = [line for line in plan if "conversation_read" in line]
+    assert len(marks) >= 2, plan  # the two parts
+    dialect = engine.dialect.name
+    if dialect == "sqlite":
+        assert all(line.startswith("SEARCH") for line in marks), marks
+    elif dialect == "postgresql":
+        assert not any("Seq Scan on conversation_read" in line for line in marks), marks
+    else:  # MariaDB: an access by a chosen key, no full scan (`type` ALL)
+        assert all(
+            " type=ALL " not in line and not line.endswith(("key=None", "key=")) for line in marks
+        ), marks
 
 
 def test_a_look_is_one_statement_that_searches_the_chat_marks(
     make_client: ClientFactory, owner: flow.Human, migrated: Engine
 ) -> None:
-    """`listing.look` of a human who is no coordinator substitute sends exactly one statement,
-    with memberships, an outside chat and another tenant's chats around, and reads the chat
-    marks by their primary key: the human's own by `reader IN (…)`, those of their outside
-    agents by an explicit join to `(reader, conversation_id)`. With the two under one OR,
-    the second a correlated EXISTS, the table was scanned twice per look (review A3224)."""
+    """`look_searches_the_chat_marks` for a member with two projects and the chat of an agent
+    of theirs that is a member, read, beside another human's project and chat. The chat of an
+    agent with trust `outside` is in `test_outside_owner_chat.py`."""
     flow.project(owner, "second")
     agent = flow.agent(make_client, owner)
     chat = f"{PROJECT}/conversations/{agent.id}/messages"
@@ -328,13 +370,4 @@ def test_a_look_is_one_statement_that_searches_the_chat_marks(
     their_chat = f"/projects/other/theirs/conversations/{theirs.id}/messages"
     assert theirs.post(their_chat, {"body": "hi"}).status_code in (200, 201)
     assert other.get(their_chat).status_code == 200
-
-    [(statement, parameters)] = _statements(migrated, owner.id)
-    plan = _plan(migrated, statement, parameters)
-    print("\nlook plan:\n" + "\n".join(plan))  # noqa: T201
-    marks = [line for line in plan if "conversation_read" in line]
-    assert len(marks) >= 2, plan  # the two parts
-    if migrated.dialect.name == "sqlite":
-        assert all(line.startswith("SEARCH") for line in marks), marks
-    else:
-        assert not any("Seq Scan on conversation_read" in line for line in marks), marks
+    look_searches_the_chat_marks(migrated, owner.id)
