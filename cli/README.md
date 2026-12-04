@@ -1085,6 +1085,36 @@ nor `--`. `maity --for x runner …` and `maity -- runner …` are refused
 with exit 2 before anything runs; every other command keeps its global
 options.
 
+## `maity gh`
+
+A placed agent's pull requests, on its own clone's repository only: the
+repository the runner recorded for the clone, never one the command line or
+the environment names. gh itself does not run in a placed session; `maity
+gh` runs it outside the sandbox, in an empty directory, and takes only
+these shapes (`maity gh --help`):
+
+```
+maity gh pr create --title <title> (--body <text> | --body-file <file in this clone or the scratch>) [--base <branch>] [--head <branch>] [--draft]
+maity gh pr view [<number> | <branch>] [--json <fields>] [--comments]
+maity gh pr list [--limit <n, at most 1000>] [--json]
+maity gh pr merge <number> --match-head-commit <sha> --subject <text> (--body <text> | --body-file <file>)
+maity gh pr edit [<number> | <branch>] [--title <text>] (--body <text> | --body-file <file>)
+maity gh pr ready [<number> | <branch>]
+maity gh run list --commit <sha>
+maity gh run view <run id> [--job <job id>] [--log-failed]
+```
+
+`pr list` prints the open pull requests, one line each as `<number>
+<head commit> <true|false> <head branch>` (`true`: the head is on a fork),
+or with `--json` the same four fields as a JSON array. With more open than
+`--limit` (200 by default) it lists none and exits 1. Every command needs
+`pull_requests = true` in the repository's grant on the runner; `pr
+merge`, `pr edit`, `pr ready` and `run list|view` are the lead commands,
+which also need `lead = true` there and a member whose role the hub names
+`manager` (or a project role built on it).
+[`docs/runners.md`](https://github.com/oliver-zehentleitner/maity/blob/main/docs/runners.md#git-in-an-agents-session)
+has the details.
+
 ## Exit codes
 
 | Code | Meaning |
