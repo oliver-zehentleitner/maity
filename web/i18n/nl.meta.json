@@ -5271,6 +5271,14 @@
     "en": "66d7dfa128f2c01b",
     "text": "798a9b21a995e689"
   },
+  "factor_banner.codes": {
+    "en": "89a861aa5dc4f623",
+    "text": "32f0aa06a15012af"
+  },
+  "factor_banner.codes_link": {
+    "en": "6e09daf88c494524",
+    "text": "fd725d3349649332"
+  },
   "factor_banner.label": {
     "en": "ca4ae1ba2d424523",
     "text": "f25a75533294dafa"
@@ -18150,6 +18158,14 @@
   "security.codes.title": {
     "en": "76c9cf9570646666",
     "text": "26ee0b7ffb082072"
+  },
+  "security.codes_expiring": {
+    "en": "2a6cebcfc279c155",
+    "text": "e5898cc12e9d9253"
+  },
+  "security.codes_none": {
+    "en": "5081d5780326ece4",
+    "text": "641af40461295799"
   },
   "security.confirm": {
     "en": "4716744f82ea9a0d",

@@ -14,8 +14,12 @@ the rollout and this run need no downtime. What each kind of value gets:
   - known sources' fingerprints: deleted where not under the new key (`key_id`); a sign-in
     during the rotation rewrites a known one under the new key, the rest count as new
     sources at their next sign-in;
-  - recovery codes: counted, never changed. A code made under the old key works until the
-    old key is removed, then answers as a wrong code; its human makes new codes first;
+  - recovery codes: counted, never resealed. A code made under the old key works until the
+    old key is removed, then answers as a wrong code; its human makes new codes first. The
+    rotation's start, or this run if no pod with both keys started yet, tells each such
+    human once, in the web and by mail (`second_factor.tell_rotation`). Codes under a key
+    an earlier rotation removed are counted apart: they no longer work, whatever this run
+    keeps;
   - address and registration locks: rows that only serialise, made again at their next use.
     Every row that is not the new key's row of a stored address is deleted, so nothing under
     a retired key is left to confirm a guessed address. They are taken under both keys while
@@ -173,7 +177,15 @@ class Report:
     old_key_id: str | None
     sealed: dict[str, Count] = field(default_factory=dict)
     deleted: dict[str, Count] = field(default_factory=dict)
-    recovery_humans: int = 0  # humans with unused recovery codes not under the new key
+    # Enrolled humans with unused recovery codes that stop working when the old key goes:
+    # under it, or from before key ids (`second_factor.tell_rotation` labels them with it).
+    recovery_humans: int = 0
+    told: int = 0  # of them, told by this run (`second_factor.tell_rotation`); 0 if told before
+    # Of them, not told about this rotation yet: after a real run 0; a dry run tells nobody.
+    untold: int = 0
+    # Enrolled humans with unused recovery codes under neither key: a key an earlier rotation
+    # removed. Those codes no longer work; keeping the old key does not change that.
+    recovery_dead: int = 0
     refused: bool = False  # a value opened with neither key: nothing written
     ids_collide: bool = False  # the two keys share a key id: nothing read or written
 
@@ -311,15 +323,33 @@ def _known_sources(engine: Engine, new_id: str, dry_run: bool) -> Count:
     return Count(done=done, already=int(total) - int(stale), old=int(left))
 
 
-def _recovery_humans(conn: Connection, new_id: str) -> int:
+def _recovery_humans_where(conn: Connection, which: Any) -> int:
+    """Enrolled humans with an unused recovery code that `which` selects; as
+    `second_factor.tell_rotation` selects whom it tells."""
+    code = t.recovery_code.c
     return int(
         conn.execute(
-            select(func.count(func.distinct(t.recovery_code.c.human_id))).where(
-                t.recovery_code.c.used_at.is_(None),
-                _not_new(t.recovery_code.c.key_id, new_id),
-            )
+            select(func.count(func.distinct(code.human_id)))
+            .select_from(t.recovery_code)
+            .join(t.second_factor, t.second_factor.c.human_id == code.human_id)
+            .where(t.second_factor.c.secret.is_not(None), code.used_at.is_(None), which)
         ).scalar_one()
     )
+
+
+def _recovery_humans(conn: Connection, old_id: str) -> int:
+    """Codes that end when the old key goes: under it, or from before key ids (the key in
+    force then, the old one at the first rotation)."""
+    key = t.recovery_code.c.key_id
+    return _recovery_humans_where(conn, or_(key.is_(None), key == old_id))
+
+
+def _recovery_dead(conn: Connection, new_id: str, old_id: str | None) -> int:
+    """Codes under neither key: a key an earlier rotation removed. A code from before key ids
+    is not among them: without a rotation it is under the key in force."""
+    key = t.recovery_code.c.key_id
+    live = [new_id] + ([old_id] if old_id else [])
+    return _recovery_humans_where(conn, and_(key.is_not(None), key.not_in(live)))
 
 
 def run(engine: Engine, new: bytes, old: bytes | None, *, dry_run: bool = False) -> Report:
@@ -356,8 +386,15 @@ def run(engine: Engine, new: bytes, old: bytes | None, *, dry_run: bool = False)
             return report
     report.deleted = _locks(engine, new, old, dry_run)
     report.deleted["known sources"] = _known_sources(engine, new_id, dry_run)
+    if not dry_run:
+        # Normally a pod with both keys told them at its start; a run before any did tells.
+        with engine.begin() as conn:
+            report.told = second_factor.tell_rotation(conn, new, old)
     with engine.connect() as conn:
-        report.recovery_humans = _recovery_humans(conn, new_id)
+        if old is not None and report.old_key_id is not None:
+            report.recovery_humans = _recovery_humans(conn, report.old_key_id)
+            report.untold = second_factor.untold_about_rotation(conn, old)
+        report.recovery_dead = _recovery_dead(conn, new_id, report.old_key_id)
     return report
 
 
@@ -386,9 +423,23 @@ def lines(report: Report, dry_run: bool) -> list[str]:
     for name, c in report.deleted.items():
         out.append(f"{name}: {gone} {c.done}, kept {c.already}")
     if report.recovery_humans:
+        if not report.untold:
+            told = f", {report.told} told by this run" if report.told else ""
+            state = f"warned in the web and by mail{told}"
+        else:  # a dry run: it tells nobody, so it names who a run or a start would tell
+            state = (
+                f"{report.untold} of them not warned yet: a start with both keys, or a run "
+                "without --dry-run, warns them in the web and by mail"
+            )
         out.append(
-            f"recovery codes on another key: {report.recovery_humans} human(s); their codes stop "
-            "working when MAITY_SECRET_KEY_OLD is removed, so they make new ones first"
+            f"recovery codes on the old key: {report.recovery_humans} human(s), {state}; their "
+            "codes stop working when MAITY_SECRET_KEY_OLD is removed. Keep it until this line "
+            "is gone, or accept that they lose them"
+        )
+    if report.recovery_dead:
+        out.append(
+            f"recovery codes on a removed key: {report.recovery_dead} human(s); those codes no "
+            "longer work, and the security page shows these humans none left"
         )
     if report.unopenable:
         bad = ", ".join(f"{name} {c.neither}" for name, c in report.sealed.items() if c.neither)

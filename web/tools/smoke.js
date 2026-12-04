@@ -11762,6 +11762,26 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
   win.Maity.api.get = (p) => (p === "/auth/second-factor" ? Promise.resolve({ enrolled: true, enrolled_at: "2026-10-20T09:00:00Z", recovery_codes_left: 3, last_used_at: null, required: true, via: "totp" }) : secGet(p));
   await go("#/account/security"); await secPass();
   expect(secBtn("New recovery codes") && !secBtn("Turn off"), "security: a required factor cannot be turned off here");
+  // A key rotation (§2.8.1, tsk-zrq6xd39axpw): codes that end with it are warned of; after it, or
+  // once all are used, none work, and the page says so rather than a count; new codes either way.
+  const secState = (left, expiring) => (p) => (p === "/auth/second-factor" ? Promise.resolve({ enrolled: true, enrolled_at: "2026-10-20T09:00:00Z",
+    recovery_codes_left: left, recovery_codes_expiring: expiring, last_used_at: null, required: false, via: "totp" }) : secGet(p));
+  win.Maity.api.get = secState(10, 10);
+  await go("#/account/security"); await secPass();
+  expect(text(secBox()).includes("Your recovery codes stop working soon: this hub is changing its key, and codes made before the change end with it. Make new ones below.")
+    && secBtn("New recovery codes"), "security: codes that end with the key rotation are warned of, new ones offered");
+  win.Maity.api.get = secState(0, 0);
+  await go("#/account/security"); await secPass();
+  expect(text(secBox()).includes("You have no recovery codes that work.") && !text(secBox()).includes("stop working soon") && secBtn("New recovery codes"),
+    "security: no working recovery codes is said, new ones offered");
+  win.Maity.api.get = secState(8, 0);
+  await go("#/account/security"); await secPass();
+  expect(!text(secBox()).includes("stop working soon") && !text(secBox()).includes("no recovery codes that work"), "security: working codes, no warning");
+  // With the factor off for the instance, new codes are refused: no warning asks for them.
+  win.Maity.api.get = (p) => (p === "/auth/second-factor" ? Promise.resolve({ instance_off: true, enrolled: true, enrolled_at: "2026-10-20T09:00:00Z",
+    recovery_codes_left: 10, recovery_codes_expiring: 10, last_used_at: null, required: false, via: null }) : secGet(p));
+  await go("#/account/security"); await secPass();
+  expect(!text(secBox()).includes("stop working soon"), "security: no codes warning while the instance has the factor off");
   win.Maity.api.get = secGet;
   await win.Maity.api.post("/auth/second-factor/totp/confirm", { code: "123456" });
   // A view left open when the hub moves the session into enrolment (§2.8.5): a real refusal, through the
@@ -19024,9 +19044,9 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     const fbStore = {};
     win.localStorage = { getItem: (k) => (k in fbStore ? fbStore[k] : null), setItem: (k, v) => { fbStore[k] = String(v); }, removeItem: (k) => { delete fbStore[k]; } };
     const fbBox = () => main.querySelector(".factor-banner");
-    let fbVia = "totp", fbOffered = true, fbOwn = true, fbReads = 0;
+    let fbVia = "totp", fbOffered = true, fbOwn = true, fbReads = 0, fbExpiring = 0;
     win.Maity.api.get = async (p, o) => {
-      if (p === "/auth/second-factor") { fbReads += 1; return { enrolled: fbVia === "totp", enrolled_at: null, recovery_codes_left: 0, last_used_at: null, required: false, via: fbVia }; }
+      if (p === "/auth/second-factor") { fbReads += 1; return { enrolled: fbVia === "totp", enrolled_at: null, recovery_codes_left: 0, recovery_codes_expiring: fbVia === "totp" ? fbExpiring : 0, last_used_at: null, required: false, via: fbVia }; }
       const v = await fbGet(p, o);
       if (p === "/auth/methods") return Object.assign({}, v, { password_reset: fbOffered });
       if (p === "/me/notification-settings") return Object.assign({}, v, { email: Object.assign({}, v.email, { password_reset: fbOwn }) });
@@ -19154,6 +19174,22 @@ ctx.navigator = { clipboard: { writeText: async (t) => { ctx.copied = t; } } };
     await fbGo("#/maintainer/maity/board");
     expect(!fbBox(), "authenticator banner: Later without storage holds for this page load");
     fbVia = "totp"; win.Maity.factorBanner.forget();
+    // A key rotation's end (§2.8.1, tsk-zrq6xd39axpw): an app enrolled and recovery codes that stop
+    // working with the rotation; the same banner says so, linked to Security; new codes end it.
+    // A browser that keeps things again, with no Later in it (the case above held it for this page
+    // load, under another session id than this one).
+    win.localStorage = { getItem: (k) => (k in fbStore ? fbStore[k] : null), setItem: (k, v) => { fbStore[k] = String(v); }, removeItem: (k) => { delete fbStore[k]; } };
+    delete fbStore["maity.factor-banner.later"];
+    fbExpiring = 10; win.Maity.factorBanner.forget();
+    await fbGo("#/maintainer/maity/inbox");
+    const fbCodes = fbBox() && fbBox().querySelector('a[href="#/account/security"]');
+    expect(fbBox() && text(fbBox()).startsWith("Your recovery codes stop working soon: this hub is changing its key, and codes made before the change end with it. Make new recovery codes.")
+      && fbCodes && text(fbCodes) === "Make new recovery codes" && btn(fbBox(), "Later"),
+      "recovery codes banner: codes that end with the key rotation, linked to Security, with Later");
+    fbExpiring = 0; win.Maity.onWrite("/auth/second-factor/recovery-codes");
+    await fbGo("#/maintainer/maity/board");
+    expect(!fbBox(), "recovery codes banner: new recovery codes end it");
+    win.Maity.factorBanner.forget();
     win.localStorage = fbLs;
     win.Maity.api.get = fbGet;
   }
