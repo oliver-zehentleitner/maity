@@ -25017,20 +25017,48 @@ changes nothing about the diagnosis, since the reaction ends nothing.
   waiting` or `working`), say because a person typed into the pane.
   That `running` report ends the runner's limit early and starts the
   backoff row over.
-- **The wake-up.** At `retry_at` the runner nudges the session once, as
-  the own check nudges (its fixed line, typed while nobody is attached;
-  with someone attached it waits until the last client has left). It
-  does not report `running` at the nudge: the placement stays
-  `rate_limited` while the runner checks what the nudge did, for up to
-  the own check's `reply_within_minutes` (§15.14). The member's limit,
-  its outage and any cover therefore run on unchanged through the check,
-  and the outage's start, which bounds the lease extension to 24 hours
-  (§6.12), stays the same. The check has three outcomes:
+- **The wake-up.** For `detail: limit_open` the reported `retry_at` is
+  the end of the wake-up, not its start. The runner nudges at the
+  **nudge time**: the reset time read plus the margin, or the backoff's
+  time for `reset_unknown`. It reports `retry_at` = nudge time +
+  `reply_within_minutes` (§15.14) + 60 seconds, the 24-hour cap
+  applying to that sum (when the cap cuts it, the nudge time moves
+  earlier by the same amount). At the nudge time the runner nudges the
+  session once, as the own check nudges (its fixed line, typed while
+  nobody is attached). It does not report `running` at the nudge: the
+  placement stays `rate_limited` while the runner checks what the nudge
+  did, for up to `reply_within_minutes`, so the check ends at least 60
+  seconds before the stored `until`.
+- **Why the outage and the cap hold.** The hub's sweep clears a limit
+  only once its `until` has passed (§6.12), and a member that returns to
+  `available` ends its outage and its cover. The runner therefore never
+  lets the stored `until` pass while it still holds the session for the
+  limit: every outcome below, and every wait, is reported before that
+  `until`. A report that replaces the runner's limit with a later
+  `until` before the old one passed leaves the member `limited`
+  throughout, so §6.12's outage goes on: its start stays, the lease
+  extension stays bounded to 24 hours from that start ("a new limit
+  within the same outage"), and cover keeps running. This needs no hub
+  rule beyond §6.12's. A report that arrives after `until` has passed
+  (the runner was down, the hub unreachable) finds the member
+  `available` again: the outage and cover have ended, and the new
+  `rate_limited` report opens a new outage, as any limit after a gap
+  does.
+- **Someone attached.** While a client is attached at the nudge time,
+  the runner types nothing and waits until the last client has left.
+  Before the stored `until` would pass it reports `rate_limited` again
+  with `retry_at` moved on by `reply_within_minutes` + 60 seconds, and
+  again each time, never past 24 hours after this limit's first report.
+  At that bound it reports `running` instead: the limit ends, and the
+  session stays with the person attached, which the own check never
+  ends while attached (§15.14).
+- **The outcomes of the check:**
   - **It works again:** something runs below the harness (`below:
     waiting` or `working`). The runner reports `running`, which ends the
     runner's limit as any `running` report does, and starts the backoff
     row over.
-  - **It answers with the limit again:** the harness has written the
+  - **It answers with the limit again** (this continuation waits for
+    the maintainer's answer, req-tq7xacrb96z7): the harness has written the
     limit signature's whole line anew after the nudge, below the nudge's
     own echo, and nothing runs below the harness. A screen that changed
     elsewhere (a status line, a clock) while the line matched before the
@@ -25038,14 +25066,14 @@ changes nothing about the diagnosis, since the reaction ends nothing.
     (below). This continues the diagnosis already made:
     the hub's `not_listening` cannot be asked again here, since §5.3
     suppresses it while the member is `limited` or `offline`. The runner
-    reports `rate_limited` again with the next `retry_at`: a reset time
-    read from the new message as above, else the backoff row continued
-    as for `reset_unknown`.
+    reports `rate_limited` again, before the stored `until`, with the
+    next `retry_at` formed as above: from a reset time read from the new
+    message, else from the backoff row continued as for `reset_unknown`.
   - **No answer:** within that time no limit line was written anew
     after the nudge and no work started: the screen has not changed
     beyond the nudge's echo, or it changed only elsewhere, the old limit
     line included. No fresh limit is shown, so this ends `usage_limit_open`: the runner reports
-    `running`, and the own check takes the session from there as after
+    `running` by the end of the check, before the stored `until`, and the own check takes the session from there as after
     an unanswered nudge (§15.14): it ends it as `hung`/`idle`, counted
     toward `crash_cap`.
 - **Counting.** `usage_limit_open` and its continuations are never
