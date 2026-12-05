@@ -201,6 +201,61 @@ writer's draft of that note, so a redraw of the list must not throw it away.
 - A dialog of its own for the removal's reason: a second pattern beside the
   chat's prompt for the same act.
 
+## A card's history entry is removed from the card panel, as a note is; the hub redacts the entry's events
+
+**Id:** bf775bc9-9fb1-4814-9d3f-e319b0e7ad4f
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** Oliver's decision of 2026-12-05 (request req-th8n7knrgk87, card tsk-jcbgpje9fzc5); contract in `docs/api.md` §6.15 and §8.5; the note removal above (5260ca07-539c-40fb-bdcb-5cd21d3c181e)
+**Revisit when:** the hub's history listing takes a card filter or pages beyond its first page in the panel, or an agent may redact
+
+The hub had `POST …/tasks/{id}/history/{history_id}/redact` (§6.15, scope
+`events:admin`, humans only) with no button: a secret pasted into a body
+stays in the history after the body is edited, and a human admin could
+remove a note or a chat message but not that. Under every history entry not
+removed yet the panel now shows Remove, only to a human with `events:admin`
+(`ctx.canAdmin` and a human member): an agent, a member without the scope
+and an outsider see none. It asks the reason with the same prompt loop as a
+note's removal, and posts `{reason}` alone (a history entry has no
+`version`, so no `base_version`). A closed project's admin still sees it: the
+hub allows removal whatever the project's state. When the hub answers, the
+list is read again, not patched: the tombstone then carries the reason the
+hub gives this reader, and a secret that sits in two entries (the one that
+added it, the one that removed it) shows the other still removable. The
+tombstone line, under the entry's own line, names who and when for every
+reader and the reason only where the hub sends it (§8.5); the entry keeps
+its field and its place, its diff and values gone. The focus moves to the
+tombstone only if it was still where the click left it. Remove is disabled
+while a read runs (`aria-busy`), as the note buttons are.
+
+The card asked whether the `task_created` and `task_updated` events that
+carry the same values are redacted with the entry. The contract says they
+are, and the hub does it: `history.redact` tombstones the field's value in
+the event of the write that made the entry (every field value for a
+`created` entry), and the redaction emits `event_redacted` with `history_id`
+and `task_id`. So the web needed nothing there, and the hub is unchanged. The
+card's title in the `mentioned` and `note_added` events stays, as §6.15 says;
+the owner removes it there event by event.
+
+**Reason:** the buttons follow who the hub lets act, so nobody meets a
+`forbidden` for a button that should not have been there, and an agent,
+which the hub refuses with `humans_only`, is never offered one; one way of
+asking a removal's reason in the dashboard; the list is read again because
+only the hub knows what this reader may see of the tombstone and which other
+entries hold the same value. The button says Remove, as the note's and the
+chat message's do and as the tombstone says "removed" (§8.5), not "Redact":
+the dashboard's word for this act is the same in all ten languages' catalogs.
+
+**Rejected alternatives:**
+- Patching the entry in place from the hub's answer: the answer already
+  carries the reason for this reader, but the list also changes for the other
+  entries a redaction reaches, and one read says it all.
+- A `base_version` as for notes: the contract has none for a history entry,
+  which is never edited.
+- Showing Remove to every reader and letting the hub refuse: a button that
+  always fails for most readers.
+
 ## A report's why links its entry's file at the reported head; the dashboard builds the link
 
 **Id:** bae95d1f-f84a-4261-ae51-6a0f7f51296a

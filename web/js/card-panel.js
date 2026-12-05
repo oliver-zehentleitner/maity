@@ -44,6 +44,10 @@ window.Maity = window.Maity || {};
   const byline = (ctx, who) => (who && (who.member_id || who.handle)
     ? M.dom.memberRef(ctx, who, { text: "handle", instance: who.instance }) : "@?");
 
+  // The same as plain text, for a button's label: a screen reader's list of buttons then
+  // tells one entry's Remove from the next.
+  const whoText = (ctx, who) => { const b = byline(ctx, who); return typeof b === "string" ? b : b.textContent; };
+
   // A redacted note keeps its place; its body is §8.5's tombstone, {redacted, reason,
   // by, at}, never Markdown (§6.16). The reason reaches the owners and admins and
   // the redactor; every other reader gets reason null and reads the removal alone.
@@ -65,26 +69,45 @@ window.Maity = window.Maity || {};
       ? M.tn("cardpanel.notes.edited_reason", Object.assign(o, { reason: e.reason })) : M.tn("cardpanel.notes.edited", o));
   }
 
-  // The hub asks for a reason to remove a note (§8.5): asked again until one is
-  // given; null when cancelled.
-  function askRemoveReason() {
-    let reason = window.prompt(M.t("cardpanel.notes.remove.ask"), "");
-    while (reason !== null && !reason.trim()) reason = window.prompt(M.t("cardpanel.notes.remove.reason_needed"), "");
+  // The hub asks for a reason to remove a note or a history entry (§8.5): asked again until
+  // one is given; null when cancelled. `ask` and `needed` are the words of the two prompts.
+  function askRemoveReason(ask, needed) {
+    let reason = window.prompt(ask, "");
+    while (reason !== null && !reason.trim()) reason = window.prompt(needed, "");
     return reason === null ? null : reason.trim();
   }
 
-  function historyLine(ctx, e) {
+  // A redacted history entry keeps its place and its field; `before`, `after` and `diff` are
+  // each §8.5's tombstone, {redacted, reason, by, at} (§6.15). `by` and `at` reach every
+  // reader; the reason only the owners, the admins and the redactor, the rest read null.
+  function historyTombstone(ctx, e) {
+    const t = [e.after, e.before, e.diff].find((v) => v && typeof v === "object" && v.redacted) || {};
+    const reason = t.reason || "";
+    const who = t.by ? M.dom.memberRef(ctx, t.by) : null;
+    const said = who
+      ? (reason ? M.tn("cardpanel.history.removed_by", { who, reason }) : M.tn("cardpanel.history.removed_by.unsaid", { who }))
+      : (reason ? M.t("cardpanel.history.removed", { reason }) : M.t("cardpanel.history.removed.unsaid"));
+    return h("p", { class: "muted msg-redacted history-removed", tabindex: "-1" }, said, t.at ? " · " + formatTime(t.at) : "");
+  }
+
+  // `act` is {may(e), remove(e)} for a reader who may redact (§6.15), else null: Remove stands
+  // under every entry that is not removed yet, and the tombstone under one that is.
+  function historyLine(ctx, e, act) {
     const who = h("span", null, byline(ctx, e.actor));
     const when = h("span", { class: "muted" }, " · " + formatAgo(e.at, M.api.now()));
     const field = fieldWord(e.field);
-    if (e.field === "created") return h("li", null, M.tn("cardpanel.history.created", { who }), when);
-    if (e.redacted) return h("li", null, M.tn("cardpanel.history.changed_removed", { who, field }), when);
+    const attrs = { "data-history": e.id };
+    const tail = e.redacted ? historyTombstone(ctx, e)
+      : act && act.may(e) ? h("p", { class: "history-actions" },
+        h("button", { type: "button", class: "small history-remove", "aria-label": e.field === "created" ? M.t("cardpanel.history.remove.label_of_created", { who: whoText(ctx, e.actor), when: formatTime(e.at) }) : M.t("cardpanel.history.remove.label_of", { who: whoText(ctx, e.actor), field, when: formatTime(e.at) }), onclick: () => act.remove(e) }, M.t("cardpanel.history.remove"))) : null;
+    if (e.field === "created") return h("li", attrs, M.tn("cardpanel.history.created", { who }), when, tail);
+    if (e.redacted) return h("li", attrs, M.tn("cardpanel.history.changed_removed", { who, field }), when, tail);
     if (e.diff) {
-      return h("li", null, M.tn("cardpanel.history.changed", { who, field }), when,
-        h("details", null, h("summary", null, M.t("cardpanel.history.what_changed")), h("pre", { class: "history-diff" }, e.diff)));
+      return h("li", attrs, M.tn("cardpanel.history.changed", { who, field }), when,
+        h("details", null, h("summary", null, M.t("cardpanel.history.what_changed")), h("pre", { class: "history-diff" }, e.diff)), tail);
     }
-    return h("li", null, M.tn("cardpanel.history.changed_value", { who, field,
-      before: h("span", { class: "history-before" }, fieldValue(e.field, e.before)), after: h("span", { class: "history-after" }, fieldValue(e.field, e.after)) }), when);
+    return h("li", attrs, M.tn("cardpanel.history.changed_value", { who, field,
+      before: h("span", { class: "history-before" }, fieldValue(e.field, e.before)), after: h("span", { class: "history-after" }, fieldValue(e.field, e.after)) }), when, tail);
   }
 
   // A commit's checks and its required check's status (§6.13, §6.6), in words.
@@ -139,7 +162,12 @@ window.Maity = window.Maity || {};
     const heading = h("h2", { class: "panel-title", id: "card-panel-title", tabindex: "-1" }, M.ids.link(c.title, where));
     const cardSlot = h("div", { class: "card-panel-card" }, cardEl);
     const notesBox = h("div", { class: "card-notes" });
+    // The history list is drawn again by each read; a removal's line stays below it.
     const historyBox = h("div", { class: "card-history" });
+    const historyList = h("div", { class: "card-history-items" });
+    const historyStatus = M.statusLine();
+    append(historyBox, historyList, historyStatus.el);
+    let historyRead = 0;
     const updatesBox = h("div", { class: "card-updates" });
     // Only the hub knows whether a card of the reader's depends on this one:
     // an implied watch shows as any other, and taking it away is refused.
@@ -214,7 +242,7 @@ window.Maity = window.Maity || {};
 
     // A note's author as the byline says it (@handle), as plain text for a button's label,
     // so a screen reader's list of buttons tells one note's Edit from the next.
-    const whoOf = (n) => { const b = byline(ctx, n.author); return typeof b === "string" ? b : b.textContent; };
+    const whoOf = (n) => whoText(ctx, n.author);
 
     function noteLine(n) {
       const actions = mayEdit(n) || mayRemove(n) ? h("span", { class: "card-note-actions" },
@@ -324,7 +352,7 @@ window.Maity = window.Maity || {};
       if (reading()) return;
       // The note's line as it is now: Remove, which had the focus, is in it.
       const line = noteItem(n.id);
-      const reason = askRemoveReason();
+      const reason = askRemoveReason(M.t("cardpanel.notes.remove.ask"), M.t("cardpanel.notes.remove.reason_needed"));
       if (reason === null) return;
       removeStatus.busy(M.t("cardpanel.notes.remove.busy"));
       try {
@@ -506,16 +534,51 @@ window.Maity = window.Maity || {};
       }
     }
 
+    // Who may remove a history entry (§6.15): a human holding events:admin (owner, admin),
+    // whatever the project's state; an agent gets `humans_only`, so it is never offered.
+    const mayRedact = (e) => !e.redacted && !!ctx.canAdmin && !!ctx.me && ctx.me.kind === "human";
+    const historyItem = (id) => Array.from(historyList.querySelectorAll("li")).find((li) => li.getAttribute("data-history") === id);
+
+    // Remove for everyone (§8.5): the entry's values become the tombstone, the entry keeps its place.
+    // The hub redacts the same values in the task_created or task_updated event of the write.
+    async function removeHistory(e) {
+      if (historyList.getAttribute("aria-busy") === "true") return;
+      const line = historyItem(e.id);
+      const reason = askRemoveReason(M.t("cardpanel.history.remove.ask"), M.t("cardpanel.history.remove.reason_needed"));
+      if (reason === null) return;
+      historyStatus.busy(M.t("cardpanel.history.remove.busy"));
+      try {
+        await M.api.post(base + "/history/" + encodeURIComponent(e.id) + "/redact", { reason });
+      } catch (err) {
+        historyStatus.fail(M.t("cardpanel.history.remove.failed"), err);
+        return;
+      }
+      // The list as the hub has it now: the tombstone with the reason this reader may see.
+      await history();
+      historyStatus.done();
+      // The button that had the focus is gone with the entry's values.
+      const stone = historyItem(e.id) && historyItem(e.id).querySelector(".history-removed");
+      const a = document.activeElement;
+      if (stone && (!a || a === document.body || a.isConnected === false || (line && line.contains(a)))) stone.focus();
+    }
+
+    // The latest read alone draws; Remove waits while one runs (`aria-busy`).
     async function history() {
-      clear(historyBox);
+      const read = ++historyRead;
+      historyList.setAttribute("aria-busy", "true");
+      historyList.querySelectorAll("button.history-remove").forEach((b) => { b.disabled = true; });
       try {
         const page = await M.api.get(base + "/history");
-        append(historyBox, page.items.length
-          ? h("ul", { class: "card-history-list" }, page.items.map((e) => historyLine(ctx, e)))
+        if (read !== historyRead) return;
+        const act = ctx.canAdmin && M.trust.writes(ctx) ? { may: mayRedact, remove: removeHistory } : null;
+        append(clear(historyList), page.items.length
+          ? h("ul", { class: "card-history-list" }, page.items.map((e) => historyLine(ctx, e, act)))
           : h("p", { class: "muted" }, M.t("cardpanel.history.none")));
       } catch (err) {
-        append(historyBox, h("p", { class: "send-status failed" }, M.t("cardpanel.history.read_failed", { reason: err.message })));
+        if (read !== historyRead) return;
+        append(clear(historyList), h("p", { class: "send-status failed" }, M.t("cardpanel.history.read_failed", { reason: err.message })));
       }
+      historyList.removeAttribute("aria-busy");
     }
 
     notes();
