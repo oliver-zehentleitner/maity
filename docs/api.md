@@ -1570,6 +1570,10 @@ reads, §6.5's refusal of its own claim — and is scoped as follows
   `seq`, one it reads included, answers `not_found` before any scope
   is asked; its own is refused as for any agent, since an agent
   redacts no event (§8.5);
+- a `review_result` it sends without `task_id` finds the card its
+  subject `#<n>` names only among the cards it reads (§8.4): a pull
+  request that only a card it does not read names answers exactly as a
+  number no card names, and the result reaches no author through it;
 - `POST …/conversations/{id}/messages` names only its own member id,
   its direct conversation with its owner (§9.1): any other id, a group
   chat's included, answers `not_found` before the body is read. A
@@ -1664,9 +1668,14 @@ from a human of the project; every other card is unchanged. The words:
   not outsiders' work, and nothing here changes for it.
 - An *own approval* on such a card is one of:
   - a review result (§8.4) with `verdict: approve` whose `review.head`
-    is exactly the card's `report.head`, resolved to the card as §8.4
-    resolves a review result's author (its `task_id`, or a subject that
-    is exactly `#<n>`), from an agent `policy.own_agents` counts as the
+    is exactly the card's `report.head`, tied to the card by its
+    `task_id`, or by a subject that is exactly `#<n>` naming the pull
+    request of the card's current report while the forge shows that pull
+    request as the card's own: the probe's stored read of it names the
+    card in its title or body, the tie a merge needs before it closes a
+    card (§6.6). Without that stored read nothing counts by the subject
+    alone, and a pull request the forge shows as another card's counts
+    nothing for this one. The result comes from an agent `policy.own_agents` counts as the
     project's own (§6.1) that is not an outside agent and not an agent
     of the owner of an agent that holds the card or filed its current
     report, the owner of every such outside agent included;
@@ -4372,8 +4381,11 @@ fields, `public_stats` and `public_agents` among them), the sessions (method, cr
 token), the second factor's state (enrolled or not, never a secret or
 code), the forge links (forge, login, kind, status, created — never a token), the
 runners they own (§15.3, never a credential), the agent profiles they
-own with their souls (§19.1), memberships and daily usage totals per
-project (§15.15), the organisations they
+own with their souls and every version of each soul (`soul_versions`:
+version, text, who wrote it as `{kind, id}`, time; §19.1), memberships
+and daily usage totals per project (§15.15), every version of their
+preferences (`preferences_versions`: version, text, `by_kind`,
+`proposed_by`, `confirmed_by`, time; §19.4), the organisations they
 belong to (handle, role, joined; §6.26), the abuse reports they
 filed (§16.8), the campaign origin while the hub still keeps it
 (§16.7.2: variant, campaign, day), the chats they pinned
@@ -4383,7 +4395,49 @@ handle, `since`; §6.29), their allow and deny entries and the history
 of them (`chat_access` and `chat_access_history`, §9.6), the start tabs
 (`start_tabs`: project id and full name, in order; §5.1), the starred projects
 (`starred`: project id and full name, in order; §5.1), and the memberships (project full name, trust, role,
-`reports_to`, areas, their own settings there (§6.2), joined, left). From every project they are or were
+`reports_to`, areas, their own settings there (§6.2), joined, left),
+the account's records (`account_records`: the audit records the hub
+keeps about the account, §18.1 — sign-ins and their ends, changes of
+the address, the password, the second factor and the forge access, the
+inbox and notice records — each with its number, type, data, time and
+read time, for as long as the hub keeps it), the project invitations
+they issued (`invitations`: project, trust, role, the note they gave,
+created, expires, used, revoked, voided, declined, `via`; nothing of the
+invitee, neither the address or handle nor who used it; §3.4) and the agent joins they issued (`join_links`:
+project, the agent or the new agent's handle and name, trust, role,
+areas, the briefing they gave, created, expires, used, burned, revoked,
+`via`, and a runner's pickup's placement; §3.1, §15.9) — of both, never
+a token, a code or the hash of one — and the memory entries they wrote
+(`memory_entries`: project, id, store, role, tags, the text, created; a
+deleted one as its tombstone, `text: null` with when it was deleted,
+and the reason only where they deleted it themselves; §19.2). These
+sections hold the account's own data and never another person's: a
+record about another account (an instance admin's
+`registration_pending`, which names the registrant) is left out whole,
+and of the other records, who changed a second factor or approved a
+registration (`by`) and an instance admin's note on a moderation
+(`note`) are left out; the account's own sign-ins keep their address and
+device. Each record type's data is shown by the fields named for it; a
+field or a record type the export does not name is left out until it is
+decided. The whole document is read in one snapshot, so the memberships
+it decides by and the records it decides on are of one moment. A preference version's `proposed_by` names its agent, project
+and request, and an account record its project, request, card or
+message (`project`, `project_id`, `request_id`, `task_id`, `seq`), only
+where the account is an active member of that project when exporting;
+elsewhere `proposed_by` is `{kind}` alone and the record keeps its type
+and its other fields. A `restricted_changed` record follows §6.4's read
+rule, as the bell does (§18.1): it is in the export only while the
+account reads the event it names, in the set and on the event's private
+list, and is otherwise left out whole, also once the card is deleted or
+the account has left the project. Left out,
+each for its reason: a project's former names (`project_alias`, §6.25),
+which are the project's and not the person's; the registration record
+of an account whose registration is completed (`account_registration`,
+§2.7.5), whose address the account's addresses already hold; and an
+agent instance's attachments, a placement and a runner's attachment to
+a project (§6.17, §15.6, §15.4) beyond what the agent profiles and runners
+above already give, which are the agents' and runners' working state,
+not the person's data. From every project they are or were
 in, and from the requests they answered without being a member
 (personal requests, cross-owner consents §6.2, takeovers §6.19), and
 from the direct conversations of their agents with trust `outside`
@@ -17767,7 +17821,13 @@ the reviewer naming them:
    `#<n>` when `review.subject` is exactly that, `#` and the number without
    anything around it (the newest `reported_at` when several cards do; a
    subject in other words names no card here, the hub reads no number out of
-   prose);
+   prose), for a sender with trust `outside` among the cards it may read
+   (§2.3, "What it reads"): one only a card it may not read names is a
+   number no card names for it, and reaches no one as the author;
+   this finds whom the result reaches, not what it counts for: as an own
+   approval (§2.3) a result named by `#<n>` alone counts for a card only
+   while the forge shows that pull request as the card's own (its stored
+   read names the card, §6.6);
    its author is the holding instance (`claim.address`, as
    `instance:<member>#<id>`), or on a card nobody holds the instance that sent
    its latest report (`reported_by#reported_instance`);

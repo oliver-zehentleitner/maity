@@ -1028,3 +1028,59 @@ def test_a_cycle_through_a_card_it_does_not_read_is_refused_naming_only_the_fiel
         assert error["details"] == {"fields": {field: "cycle" for field in fields}}
         assert named not in answer.text and not re.search(r"tsk-[0-9a-z]{12}", answer.text)
     assert team.owner.get(f"{P}/tasks/{card_id}").json()["depends_on"] == []
+
+
+def test_an_outside_agents_review_result_by_number_finds_only_the_cards_it_reads(
+    team: Team,
+) -> None:
+    """§2.3, §8.4: a review result whose subject names a pull request only by its number
+    finds, for an agent with trust `outside`, only a card it reads. A pull request that only a
+    card it does not read names answers exactly as a number no card names, and reaches nobody;
+    one a card it reads names reaches that card's holder."""
+    from tests.test_probe import _report
+
+    def reported(card_id: str, number: int) -> None:
+        path = f"{P}/tasks/{card_id}"
+        assert team.member.post(path + "/claim", {}).status_code == 200
+        pr = {
+            "number": number,
+            "url": f"https://github.com/acme/maity/pull/{number}",
+            "head": "a" * 40,
+            "state": "open",
+        }
+        stored = team.member.post(path + "/report", _report(pr=pr))
+        assert stored.status_code == 200, stored.text
+
+    reported(team.secret, 7)
+    reported(team.open, 8)
+
+    def review(subject: str) -> Any:
+        return team.agent.post(
+            f"{P}/events",
+            {
+                "kind": "message",
+                "type": "review_result",
+                "body": "Reviewed.",
+                "review": {
+                    "subject": subject,
+                    "head": "a" * 40,
+                    "verdict": "comment",
+                    "cites": [{"path": "docs/api.md", "line": 1, "quote": "x"}],
+                },
+            },
+        )
+
+    shown = review("#8")
+    assert shown.status_code == 201, shown.text
+    assert any(token.startswith(f"instance:{team.member.id}") for token in shown.json()["audience"])
+    hidden, unused = review("#7"), review("#999")
+    assert hidden.status_code == unused.status_code == 400, hidden.text
+    assert hidden.json()["error"] == unused.json()["error"]
+    with team.engine.connect() as conn:
+        subjects = [
+            (payload or {}).get("review", {}).get("subject")
+            for payload in conn.execute(
+                select(t.event.c.payload).where(t.event.c.kind == "message")
+            ).scalars()
+        ]
+    assert "#7" not in subjects and "#999" not in subjects

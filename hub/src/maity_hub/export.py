@@ -85,7 +85,16 @@ def build(conn: Connection, human_id: str, now: datetime) -> dict[str, Any]:
         "organisation_invitations": _org_invitations(conn, human_id),
         "runners": _runners(conn, human_id),
         "agent_profiles": _agent_views(conn, agents, agent_memberships, names, member_ids),
+        # A project or request is named in these two only where the account is a member of
+        # that project now (`readers`, its active memberships); elsewhere the kind alone.
+        "preferences_versions": _preferences_versions(conn, human_id, set(readers)),  # §19.4
         "memberships": [_membership_view(row, names, member_ids) for row in mine],
+        "account_records": _account_records(conn, human_id, readers),  # §18.1
+        # What they issued: metadata and their own note or briefing, never a token, code or
+        # the hash of one (§2.9, §3.4, §3.1).
+        "invitations": _invitations(conn, human_id),
+        "join_links": _join_links(conn, human_id),
+        "memory_entries": _memory_entries(conn, my_ids),  # §19.2, what they wrote
         "messages": _messages(conn, member_project_ids, my_ids, names, titles, chat=False),
         # Also those written as the owner outside the project of an agent with trust `outside`
         # in its direct conversation (§9.1), which only their agents' projects can hold.
@@ -521,6 +530,310 @@ def _runners(conn: Connection, human_id: str) -> list[dict[str, Any]]:
     ]
 
 
+def _request_projects(conn: Connection, request_ids: Iterable[str]) -> dict[str, str | None]:
+    """The project of each request, from the request row: never a name stored beside it."""
+    found: dict[str, str | None] = {}
+    for chunk in chunks(set(request_ids)):
+        for row in conn.execute(
+            select(t.request.c.id, t.request.c.project_id).where(t.request.c.id.in_(chunk))
+        ):
+            found[row.id] = row.project_id
+    return found
+
+
+def _preferences_versions(
+    conn: Connection, human_id: str, member_of: set[str]
+) -> list[dict[str, Any]]:
+    """Every version of the person's preferences, the current one included, oldest first
+    (§19.4): the text, who wrote it, the proposal it came from and who confirmed it. The
+    proposal names its agent, project and request only where the account is a member of the
+    request's project now; elsewhere `proposed_by` is its kind alone (§2.9)."""
+    c = t.preferences_version.c
+    rows = conn.execute(
+        select(c.version, c.markdown, c.by_kind, c.proposed_by, c.confirmed_by, c.at)
+        .where(c.human_id == human_id)
+        .order_by(c.version)
+    ).all()
+    projects = _request_projects(
+        conn,
+        (
+            str(row.proposed_by["request_id"])
+            for row in rows
+            if isinstance(row.proposed_by, dict) and row.proposed_by.get("request_id")
+        ),
+    )
+
+    def proposal(stored: Any) -> Any:
+        if not isinstance(stored, dict):
+            return stored
+        project = projects.get(str(stored.get("request_id")))
+        if project is not None and project in member_of:
+            return stored
+        return {"kind": stored.get("kind")}
+
+    return [
+        {
+            "version": row.version,
+            "markdown": row.markdown,
+            "by_kind": row.by_kind,
+            "proposed_by": proposal(row.proposed_by),
+            "confirmed_by": row.confirmed_by,
+            "at": ts(row.at),
+        }
+        for row in rows
+    ]
+
+
+# The keys of a record's data that name a project, a request or a thing in a project.
+_RECORD_REFERENCES = ("project", "project_id", "request_id", "task_id", "seq")
+# What the export shows of each record type's data, by name: a type not listed stays out
+# whole, a key not listed stays out, so a writer that adds a field or a type later adds
+# nothing here until someone decides it (§2.9). Taken from every writer of
+# `notifications.records.write` and the migrations that wrote records. Another person's data
+# never leaves in this account's export: `registration_pending` (it names the registrant) is
+# not listed; `by` (who changed a second factor or approved a registration, an admin's handle
+# or id) and `note` (an instance admin's text on a moderation) are not listed. The account's
+# own sign-in address and device are.
+_DEVICE = ("ip", "browser", "os")
+_PERSONAL_REQUEST = ("request_id", "project_id", "org_id", "status")
+_RECORD_FIELDS: dict[str, tuple[str, ...]] = {
+    "session_created": ("session_id", "method", *_DEVICE, "approved_by", "second_factor"),
+    "session_ended": ("session_id", "ended_by"),
+    # `recovery_codes_left` after a recovery code was used, `rotation` the key id a rotation's
+    # warning names (auth/second_factor.py `changed`).
+    "second_factor_changed": ("change", "rotation", "recovery_codes_left"),
+    # The daily limit's alert adds the day, how often the cap was lifted that day and the
+    # password generation (§2.8.2, auth/second_factor.py): counters, no secret.
+    "second_factor_failed": ("method", *_DEVICE, "day", "unlocks", "password_generation"),
+    "password_reset": _DEVICE,
+    "password_changed": _DEVICE,
+    "forge_access_changed": ("forge", "source", "change", "login"),
+    "email_address_changed": ("masked", "removed"),
+    "mail_disabled": ("address",),
+    "registration_approved": ("human",),
+    "personal_request_created": _PERSONAL_REQUEST,
+    "personal_request_answered": _PERSONAL_REQUEST,
+    "personal_request_withdrawn": _PERSONAL_REQUEST,
+    "outside_chat": ("project", "agent_id", "seq"),
+    "restricted_changed": ("project_id", "task_id", "seq"),
+    "moderation_applied": ("report", "action", "type"),
+    "agents_not_listening": ("instances", "holding"),
+}
+
+
+def _account_records(
+    conn: Connection, human_id: str, readers: dict[str, Membership]
+) -> list[dict[str, Any]]:
+    """The audit records about the account (§18.1), as long as the hub keeps them. Their
+    data holds ids, states, a login, a masked or disabled address and a sign-in's device and
+    address, never a token or code (`notifications.records` and its writers). A record that
+    names a project or request keeps those references only where the account is a member of
+    that project now; elsewhere they are left out and the record keeps its type (§2.9).
+    A `restricted_changed` notice follows §6.4's read rule, as the bell does: it is in the
+    export only while the account reads the event it names (in the set, on the event's
+    private list), and otherwise left out without a trace, also once the card is deleted
+    or the account has left the project."""
+    from maity_hub.notifications.items import RestrictedNotices
+
+    member_of = set(readers)
+    notices = RestrictedNotices(conn)
+
+    def kept(row: Any) -> bool:
+        if row.type not in _RECORD_FIELDS:
+            return False
+        if row.type == restricted.NOTICE:
+            data = row.data if isinstance(row.data, dict) else {}
+            mine = readers.get(str(data.get("project_id")))
+            return mine is not None and notices.reads(mine, data.get("seq"))
+        return True
+
+    c = t.account_record.c
+    rows = [
+        row
+        for row in conn.execute(
+            select(c.n, c.type, c.data, c.at, c.read_at).where(c.human_id == human_id).order_by(c.n)
+        )
+        if kept(row)
+    ]
+    datas = [
+        (
+            {k: v for k, v in row.data.items() if k in _RECORD_FIELDS[row.type]}
+            if isinstance(row.data, dict)
+            else {}
+        )
+        for row in rows
+    ]
+    projects = _request_projects(
+        conn,
+        (
+            str(d["request_id"])
+            for d in datas
+            if d.get("request_id") and not (d.get("project_id") or d.get("project"))
+        ),
+    )
+
+    def shown(data: dict[str, Any]) -> dict[str, Any]:
+        if not any(key in data for key in _RECORD_REFERENCES):
+            return data
+        project = data.get("project_id") or data.get("project")
+        if project is None and data.get("request_id"):
+            project = projects.get(str(data["request_id"]))
+        if project is not None and project in member_of:
+            return data
+        return {k: v for k, v in data.items() if k not in _RECORD_REFERENCES}
+
+    return [
+        {
+            "id": f"acr-{row.n}",
+            "type": row.type,
+            "data": shown(data),
+            "at": ts(row.at),
+            "read_at": ts(row.read_at),
+        }
+        for row, data in zip(rows, datas, strict=True)
+    ]
+
+
+def _invitations(conn: Connection, human_id: str) -> list[dict[str, Any]]:
+    """The project invitations the caller issued (§3.4), by named columns: never
+    `token_hash`, and nothing of the invitee, neither the address or handle it was issued to
+    nor who used it, only that it was used: metadata only (§2.9)."""
+    c = t.invitation.c
+    rows = conn.execute(
+        select(
+            c.id,
+            c.project_id,
+            c.trust,
+            c.role,
+            c.note,
+            c.via,
+            c.created_at,
+            c.expires_at,
+            c.used_at,
+            c.revoked_at,
+            c.voided_at,
+            c.void_reason,
+            c.declined_at,
+        )
+        .where(c.created_by == human_id)
+        .order_by(c.created_at, c.id)
+    ).all()
+    names = namespace.full_names(conn, {row.project_id for row in rows})
+    return [
+        {
+            "project": names.get(row.project_id),
+            "id": row.id,
+            "trust": row.trust,
+            "role": row.role,
+            "note": row.note,
+            "via": row.via,
+            "created_at": ts(row.created_at),
+            "expires_at": ts(row.expires_at),
+            "used_at": ts(row.used_at),
+            "revoked_at": ts(row.revoked_at),
+            "voided_at": ts(row.voided_at),
+            "void_reason": row.void_reason,
+            "declined_at": ts(row.declined_at),
+        }
+        for row in rows
+    ]
+
+
+def _join_links(conn: Connection, human_id: str) -> list[dict[str, Any]]:
+    """The agent joins the caller issued (§3.1), a runner's pickups for their placements
+    among them (§15.9), by named columns: never `token_hash` or `code_hash`."""
+    c = t.join_link.c
+    rows = conn.execute(
+        select(
+            c.id,
+            c.project_id,
+            c.agent_id,
+            c.new_agent_handle,
+            c.new_agent_display_name,
+            c.trust,
+            c.role,
+            c.areas,
+            c.briefing,
+            c.via,
+            c.placement_id,
+            c.created_at,
+            c.expires_at,
+            c.used_at,
+            c.burned_at,
+            c.revoked_at,
+        )
+        .where(c.created_by == human_id)
+        .order_by(c.created_at, c.id)
+    ).all()
+    names = namespace.full_names(conn, {row.project_id for row in rows})
+    return [
+        {
+            "project": names.get(row.project_id),
+            "id": row.id,
+            "agent_id": row.agent_id,
+            "new_agent_handle": row.new_agent_handle,
+            "new_agent_display_name": row.new_agent_display_name,
+            "trust": row.trust,
+            "role": row.role,
+            "areas": list(row.areas or []),
+            "briefing": row.briefing,
+            "via": row.via,
+            "placement_id": row.placement_id,
+            "created_at": ts(row.created_at),
+            "expires_at": ts(row.expires_at),
+            "used_at": ts(row.used_at),
+            "burned_at": ts(row.burned_at),
+            "revoked_at": ts(row.revoked_at),
+        }
+        for row in rows
+    ]
+
+
+def _memory_entries(conn: Connection, my_ids: set[int]) -> list[dict[str, Any]]:
+    """The memory entries the caller wrote as a human member (§19.2): an agent's entry, one
+    they only confirmed, is the agent's text. A deleted entry is its tombstone; whoever
+    deleted it wrote the reason, so it is shown only when that was the caller."""
+    c = t.memory_entry.c
+    rows: list[Any] = []
+    for chunk in chunks(my_ids):
+        rows += conn.execute(
+            select(
+                c.id,
+                c.project_id,
+                c.store,
+                c.role,
+                c.text,
+                c.tags,
+                c.created_at,
+                c.deleted_at,
+                c.deleted_by_membership,
+                c.deleted_reason,
+            ).where(c.by_kind == "human", c.by_membership.in_(chunk))
+        ).all()
+    rows.sort(key=lambda r: (r.created_at, r.id))
+    names = namespace.full_names(conn, {row.project_id for row in rows})
+    return [
+        {
+            "project": names.get(row.project_id),
+            "id": row.id,
+            "store": row.store,
+            "role": row.role,
+            "tags": list(row.tags or []),
+            "text": row.text,
+            "created_at": ts(row.created_at),
+            "deleted": (
+                {
+                    "at": ts(row.deleted_at),
+                    "reason": (row.deleted_reason if row.deleted_by_membership in my_ids else None),
+                }
+                if row.deleted_at is not None
+                else None
+            ),
+        }
+        for row in rows
+    ]
+
+
 # --- profiles and memberships ----------------------------------------------------------
 
 _MEMBERSHIP_COLUMNS = (
@@ -631,6 +944,28 @@ def _agent_views(
                 ).all()
             }
         )
+    versions: dict[str, list[dict[str, Any]]] = {}
+    for chunk in chunks(a.id for a in agents):
+        for row in conn.execute(
+            select(
+                t.soul_version.c.agent_id,
+                t.soul_version.c.version,
+                t.soul_version.c.markdown,
+                t.soul_version.c.by_kind,
+                t.soul_version.c.by_id,
+                t.soul_version.c.at,
+            )
+            .where(t.soul_version.c.agent_id.in_(chunk))
+            .order_by(t.soul_version.c.agent_id, t.soul_version.c.version)
+        ):
+            versions.setdefault(row.agent_id, []).append(
+                {
+                    "version": row.version,
+                    "markdown": row.markdown,
+                    "by": {"kind": row.by_kind, "id": row.by_id},
+                    "at": ts(row.at),
+                }
+            )
     by_agent: dict[str, list[Any]] = {}
     for row in memberships:
         by_agent.setdefault(row.agent_id, []).append(row)
@@ -654,6 +989,8 @@ def _agent_views(
                     if soul is not None
                     else None
                 ),
+                # Every version, the current one included, oldest first (§19.1).
+                "soul_versions": versions.get(agent.id, []),
                 "memberships": [
                     _membership_view(row, names, member_ids) for row in by_agent.get(agent.id, [])
                 ],

@@ -853,7 +853,7 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
         conn,
         {r.asked_by_human for r in requests_by_id.values() if not r.asked_by and r.asked_by_human},
     )
-    restricted_reads = _RestrictedNotices(conn)
+    restricted_reads = RestrictedNotices(conn)
     items = []
     for row in rows:
         data = row.data or {}
@@ -1157,9 +1157,10 @@ def _record_items(conn: Connection, where: Scope, now: datetime, rows: Sequence[
     return items
 
 
-class _RestrictedNotices:
+class RestrictedNotices:
     """Whether the human reads the event a `restricted_changed` notice names (§6.4, §18.1):
-    on its private list and in the set at this read, the set resolved once per project."""
+    on its private list and in the set at this read, the set resolved once per project. The
+    bell and the export (`export._account_records`) read the notices through it."""
 
     def __init__(self, conn: Connection) -> None:
         self.conn = conn
