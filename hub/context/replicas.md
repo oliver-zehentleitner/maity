@@ -258,7 +258,8 @@ counted about 12 statements per such look on 0.1.2, before the look became one s
 (card tsk-03bdryjrp9bt, on which this change builds). Now `events.emit` asks once per event whether it wakes bells
 (`notifications.bell_wake.wakes`) and a held bell stays asleep for one that does not. An event
 wakes no bell when its kind is on `listing.QUIET_KINDS`, the kinds the look itself passes over
-(an agent's work on cards, notes, sessions and probes), or when it is a message that names no
+(today the card and note events, checkpoints, session events, and placement, probe and link
+observations), or when it is a message that names no
 human, neither as a chat's addressee nor in a mention (no `notification_recipient` row, the
 rows the derive reads its messages by). Every other kind wakes, a kind added later included.
 The verdict is one per event, the same for every bell of the project: a message that names
@@ -315,7 +316,7 @@ wake no bell.
 - **The verdict per human (the recipients' hashes on the notice, or `maity_bell` rung per
   reached human):** it would also spare the bells of the humans a message does not name, but
   the payload grows with the audience, and ringing per human was rejected in 387c2409 for
-  resolving every audience twice. Messages that name a human are rare beside the agents'
+  resolving every audience twice. Messages that name a human are rare beside the
   traffic the filter removes.
 - **Debouncing the look for a few seconds after a wake:** it delays every notification by
   that time and, at the measured rate, joins about one wake in ten.

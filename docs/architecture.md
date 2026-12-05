@@ -726,9 +726,10 @@ transaction adds `pg_notify('maity_events', …)`, and each process holds
 one `LISTEN` connection outside the pool that wakes its own waiters and
 carries the supersede rule across replicas (`wakeups.py`,
 `hub/context/replicas.md`). A human's held notifications read sleeps
-through an agent's work on cards, notes and sessions and through a
-message that names no human; any other event in one of the human's
-projects wakes it. SQLite and MariaDB run one process and need
+through the events of the kinds on `listing.QUIET_KINDS` (today the
+card and note events, checkpoints, session events, and placement, probe
+and link observations) and through a message that names no human; any
+other event in one of the human's projects wakes it. SQLite and MariaDB run one process and need
 no listener. The 55-second re-poll stays under reverse-proxy idle
 timeouts, provided the proxy does not buffer the response. A `wait=0`
 read returns everything the member may read; only a `wait` returns the

@@ -1,6 +1,6 @@
 """tsk-g7q473gkannz, hub/context/replicas.md 7030a981: a held bell (`GET /me/notifications`
 with `wait`, docs/api.md §18.2) is woken only by the events that wake bells
-(`notifications.bell_wake.wakes`): not by an agent's card, note or session work, nor by a
+(`notifications.bell_wake.wakes`): not by one of a kind on `listing.QUIET_KINDS`, nor by a
 message that names no human. The verdict travels on the `WakeHint` in the writing process and
 as a mark of the notice to every other replica (`events.notice`).
 

@@ -1,8 +1,8 @@
 ### Changed
 
 - hub: on PostgreSQL two kinds of traffic no longer wake a held `GET /me/notifications`:
-  an agent's work on cards and notes, its checkpoints, session events, and probe, link and
-  placement observations, and a message that names no human as a chat's addressee or in a
+  the card and note events, checkpoints, session events, and placement, probe and link
+  observations, whoever wrote them, and a message that names no human as a chat's addressee or in a
   mention. Any other event in one of the human's projects still wakes the read, a message
   that names another human included: the filter is per event, not per reader. What a held
   read answers on is unchanged; a change that sends no notice of its own (a new membership)
